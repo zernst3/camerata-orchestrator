@@ -854,6 +854,7 @@ mod tests {
     fn healthy_input() -> ScanInputFacts {
         ScanInputFacts {
             files_scanned: 87,
+            unrecognized_types: Vec::new(),
             files_excluded: 12,
             code_chars: 98_522,
             engine_artifacts_admitted: 0,

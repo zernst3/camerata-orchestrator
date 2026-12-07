@@ -31,6 +31,10 @@ pub(crate) struct StackView {
     /// server sent it.
     #[serde(default)]
     pub ai_signals: Vec<camerata_ui_core::scan::ai_app::AiSignalView>,
+    /// The blockchain client libraries behind a `Blockchain client` framework (#856 story 1),
+    /// shown with it: "Blockchain client (ethers)". Empty otherwise.
+    #[serde(default)]
+    pub chain_libraries: Vec<String>,
 }
 
 /// True when a rule id is a user-authored custom rule (so apply routes it through the project's
@@ -134,20 +138,38 @@ pub(in crate::cockpit) async fn preflight_apply(
 }
 
 /// Open the governance PR for each repo from the already-applied branch (separate step).
-pub(in crate::cockpit) async fn open_governance_pr(repos: &[String]) -> Option<Vec<ArmResultView>> {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/onboard/open-pr", crate::bff_base()))
-        .json(&serde_json::json!({ "repos": repos }))
+pub(in crate::cockpit) async fn open_governance_pr(
+    repos: &[String],
+) -> crate::delivery_notice::Delivery<Vec<ArmResultView>> {
+    use crate::delivery_notice::Delivery;
+    let Some(v) = post_json(
+        "/api/onboard/open-pr",
+        &serde_json::json!({ "repos": repos }),
+    )
+    .await
+    else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+            return None;
+        }
+        serde_json::from_value(v.get("results").cloned()?).ok()
+    })
+}
+
+/// POST `body` to `route` on the server and read the JSON answer whatever the status (a delivery
+/// refusal is a 409 with a body the screen shows).
+async fn post_json(route: &str, body: &serde_json::Value) -> Option<serde_json::Value> {
+    reqwest::Client::new()
+        .post(format!("{}{route}", crate::bff_base()))
+        .json(body)
         .send()
         .await
         .ok()?
         .json()
         .await
-        .ok()?;
-    if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
-        return None;
-    }
-    serde_json::from_value(v.get("results").cloned()?).ok()
+        .ok()
 }
 
 /// Accept selected findings as tech debt: open a GitHub issue (the story). `title` lets the
@@ -156,21 +178,23 @@ pub(in crate::cockpit) async fn create_ticket(
     repo: &str,
     findings: &[FindingView],
     title: Option<&str>,
-) -> Option<String> {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/onboard/ticket", crate::bff_base()))
-        .json(&serde_json::json!({ "repo": repo, "findings": findings, "title": title }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
-        v.get("url").and_then(|u| u.as_str()).map(|s| s.to_string())
-    } else {
-        None
-    }
+) -> crate::delivery_notice::Delivery<String> {
+    use crate::delivery_notice::Delivery;
+    let Some(v) = post_json(
+        "/api/onboard/ticket",
+        &serde_json::json!({ "repo": repo, "findings": findings, "title": title }),
+    )
+    .await
+    else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+            v.get("url").and_then(|u| u.as_str()).map(|s| s.to_string())
+        } else {
+            None
+        }
+    })
 }
 
 /// The deterministic security-floor rule ids — the gate's content arms. A finding carrying one

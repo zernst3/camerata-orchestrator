@@ -20,14 +20,22 @@
 //! edits only its own file. The map's sections each have their own file under [`inventory`] for
 //! the same reason.
 //!
+//! # Pattern rules
+//!
+//! A rule the code settles on its own, without the map (a named switch, a call shape), is a
+//! pattern checker in [`patterns`]: an ordinary `ArchChecker` the inspection runs today. That
+//! module also holds what the extractors reuse: code tokens without comments and strings, and
+//! which runtime a file runs in.
+//!
 //! The keyed sample app for this domain is `crates/checks/tests/fixtures/acme-ai-sample/`.
 //!
-//! Not wired into the scan yet: the wire-up story (wave 3 of the lane plan on #369) builds the
-//! map from the scan's files, runs the checks and hands their results to the package.
+//! The map is not wired into the scan yet: the wire-up story (wave 3 of the lane plan on #369)
+//! builds the map from the scan's files, runs the checks and hands their results to the package.
 
 pub mod checks;
 pub mod extractors;
 pub mod inventory;
+pub mod patterns;
 pub mod registry;
 
 #[cfg(test)]

@@ -323,3 +323,21 @@ fn a_file_that_ends_inside_a_string_or_a_character_literal_is_still_read() {
         assert_eq!(signals(&[(path, &code)]), host_in(path), "{tail}");
     }
 }
+
+// ── The shared host accessor (#371) ─────────────────────────────────────────────────────────
+
+#[test]
+fn provider_host_in_reads_the_same_table_as_detection() {
+    use crate::provider_host_in;
+    assert_eq!(
+        provider_host_in("https://API.OpenAI.com/v1/chat/completions").as_deref(),
+        Some("api.openai.com")
+    );
+    assert_eq!(
+        provider_host_in("https://acme.openai.azure.com/openai").as_deref(),
+        Some("acme.openai.azure.com")
+    );
+    assert_eq!(provider_host_in("https://api.openai.com.acme.dev/x"), None);
+    assert_eq!(provider_host_in("/api/chat"), None);
+    assert_eq!(provider_host_in("openai"), None);
+}

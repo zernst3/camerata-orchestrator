@@ -548,6 +548,11 @@ pub const GAP_TOOL_NOTE: &str = "Tool did not run";
 pub const GAP_DEPENDENCY: &str = "Dependency check";
 pub const GAP_REVIEW_PASS: &str = "Review pass or scope";
 pub const GAP_LEFT_TO_CI: &str = "Rule left to your CI";
+/// #855: the Area of the Rules checked row that names the areas whose rules ran on a repo. Not a
+/// gap: it never appears on Not checked.
+pub const RULES_APPLIED_AREA: &str = "Rules applied";
+/// #855: a detected language or framework with no rule group of its own.
+pub const GAP_GENERAL_RULES_ONLY: &str = "Read under the general rules only";
 
 // ── Provenance labels (the PDF cover's words) ───────────────────────────────────────────
 
@@ -2438,6 +2443,10 @@ mod tests {
             crate::scan_ledger::SkipReason::NotInspectedVersionsOnly.label(),
             crate::scan_ledger::SkipReason::Symlink.label(),
             crate::scan_ledger::SkipReason::NameNotText.label(),
+            crate::scan_ledger::SkipReason::SmartContract.label(),
+            crate::scan_ledger::SkipReason::UnrecognizedType.label(),
+            crate::onboard::files::smart_contract_in_a_list(),
+            crate::onboard::files::unrecognized_type_in_a_list(),
             crate::onboard::files::not_inspected_versions_in_a_list(),
             closes_rules(&["A".to_string(), "B".to_string()]),
             places_count(3),

@@ -1,0 +1,417 @@
+//! A source file split into code and the rest: comments and string literals masked out of the
+//! code, and the string literals listed with their positions. Built from the syntax
+//! highlighter's spans ([`crate::extract::highlight`]), so a pattern rule matches code tokens
+//! only, never a comment or a string that merely mentions what it looks for.
+
+use std::ops::Range;
+
+use crate::extract::highlight::{
+    highlight, highlight_lang_for_path, line_ranges, HighlightStatus, TokenClass,
+};
+
+/// One string literal: its byte range in the file (quotes included, as the highlighter spans
+/// it) and its text without the quotes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StringLit {
+    pub range: Range<usize>,
+    pub text: String,
+}
+
+/// A file read as code tokens.
+#[derive(Debug, Clone)]
+pub struct CodeView<'a> {
+    pub path: &'a str,
+    pub content: &'a str,
+    /// The file with every comment and string byte replaced by a space (newlines kept), so an
+    /// offset into `code` is the same offset into `content`, on the same line.
+    pub code: String,
+    /// Every string literal, in file order. A literal that spans lines is one entry per line,
+    /// as the highlighter splits it.
+    pub strings: Vec<StringLit>,
+    line_starts: Vec<usize>,
+}
+
+impl<'a> CodeView<'a> {
+    /// Read `content` as code tokens. `None` when the highlighter has no grammar for the path,
+    /// or could not read the file within its limits (time, line length and nesting depth): the
+    /// caller then reads nothing from it and never guesses.
+    pub fn new(path: &'a str, content: &'a str) -> Option<Self> {
+        let lang = highlight_lang_for_path(path)?;
+        let highlighted = highlight(Some(lang), content);
+        if highlighted.status != HighlightStatus::Highlighted {
+            return None;
+        }
+        let ranges = line_ranges(content);
+        let mut masked = content.as_bytes().to_vec();
+        let mut strings = Vec::new();
+        for (spans, line) in highlighted.lines.iter().zip(&ranges) {
+            for (class, span) in spans {
+                let absolute = line.start + span.start..line.start + span.end;
+                match class {
+                    TokenClass::Comment => {}
+                    TokenClass::String => {
+                        let text = content.get(absolute.clone()).unwrap_or_default();
+                        strings.push(StringLit {
+                            range: absolute.clone(),
+                            text: unquote(text).to_string(),
+                        });
+                    }
+                    _ => continue,
+                }
+                for byte in &mut masked[absolute] {
+                    if *byte != b'\n' {
+                        *byte = b' ';
+                    }
+                }
+            }
+        }
+        // Masking replaced whole spans, which the highlighter cuts on character boundaries, so
+        // the bytes are still UTF-8; a lossy read is only a guard.
+        let code = String::from_utf8(masked)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        let line_starts = std::iter::once(0)
+            .chain(
+                content
+                    .bytes()
+                    .enumerate()
+                    .filter(|(_, b)| *b == b'\n')
+                    .map(|(i, _)| i + 1),
+            )
+            .collect();
+        Some(CodeView {
+            path,
+            content,
+            code,
+            strings,
+            line_starts,
+        })
+    }
+
+    /// The 1-based line of a byte offset.
+    pub fn line_of(&self, offset: usize) -> usize {
+        self.line_starts.partition_point(|start| *start <= offset)
+    }
+
+    /// Every whole-word occurrence of `word` in the code (never in a comment or a string), as
+    /// byte offsets.
+    pub fn word_offsets(&self, word: &str) -> Vec<usize> {
+        self.code
+            .match_indices(word)
+            .map(|(at, _)| at)
+            .filter(|at| word_boundary(&self.code, *at, at + word.len()))
+            .collect()
+    }
+
+    /// The offset of the parenthesis that closes the one opening at `open`, counted on code
+    /// tokens only. `None` when it never closes.
+    pub fn closing_paren(&self, open: usize) -> Option<usize> {
+        let bytes = self.code.as_bytes();
+        let mut depth = 0usize;
+        for (i, b) in bytes.iter().enumerate().skip(open) {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The nearest parenthesis before `at` that is still open at `at`, counted on code tokens.
+    pub fn enclosing_paren(&self, at: usize) -> Option<usize> {
+        let bytes = self.code.as_bytes();
+        let mut depth = 0usize;
+        for i in (0..at.min(bytes.len())).rev() {
+            match bytes[i] {
+                b')' => depth += 1,
+                b'(' if depth == 0 => return Some(i),
+                b'(' => depth -= 1,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// The string literals that start inside `range`.
+    pub fn strings_in(&self, range: Range<usize>) -> impl Iterator<Item = &StringLit> {
+        self.strings
+            .iter()
+            .filter(move |s| range.contains(&s.range.start))
+    }
+
+    /// The identifiers in the code inside `range`, each once, in order.
+    pub fn identifiers_in(&self, range: Range<usize>) -> Vec<&str> {
+        let text = self.code.get(range).unwrap_or_default();
+        let mut out: Vec<&str> = Vec::new();
+        for word in text.split(|c: char| !is_ident_char(c)) {
+            let starts_like_an_identifier = word
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$');
+            if starts_like_an_identifier && !out.contains(&word) {
+                out.push(word);
+            }
+        }
+        out
+    }
+
+    /// The initializer of a same-file `const`, `let` or `var` binding of `name`: the code from
+    /// after its `=` to the end of the statement (a `;` or the end of the line, outside any
+    /// bracket). The first binding in the file wins. `None` when the file binds no such name.
+    pub fn initializer_of(&self, name: &str) -> Option<Range<usize>> {
+        let bytes = self.code.as_bytes();
+        for at in self.word_offsets(name) {
+            let before = self.code[..at].trim_end();
+            let declared = ["const", "let", "var"].iter().any(|kw| {
+                before.ends_with(kw) && word_boundary(before, before.len() - kw.len(), before.len())
+            });
+            if !declared {
+                continue;
+            }
+            let Some(eq) = binding_equals(bytes, at + name.len()) else {
+                continue;
+            };
+            let start = eq + 1;
+            return Some(start..statement_end(bytes, start));
+        }
+        None
+    }
+}
+
+/// The `=` of a binding whose name ends at `from`: right after the name, or after a type
+/// annotation (`: Type`). The annotation may hold brackets and span lines inside them
+/// (`GetServerSideProps<{\n  repo: Repo;\n}>`) and arrows (`() => void`); the `=` may open the
+/// next line. `None` when the name is not followed by `=` or `:`, when a `;` comes first, or a
+/// line end outside every bracket ends an annotation (no initializer), or for `==`.
+fn binding_equals(bytes: &[u8], from: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut annotated = false;
+    let mut i = from;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'=' if bytes.get(i + 1) == Some(&b'>') => i += 1, // an arrow in a type
+            b'=' if depth == 0 => {
+                return (bytes.get(i + 1) != Some(&b'=')).then_some(i);
+            }
+            b'(' | b'[' | b'{' | b'<' => depth += 1,
+            b')' | b']' | b'}' | b'>' => depth = depth.checked_sub(1)?,
+            b':' => annotated = true,
+            b';' if depth == 0 => return None,
+            b'\n' if annotated && depth == 0 => return None,
+            b if b.is_ascii_whitespace() => {}
+            _ if !annotated => return None,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The end of the statement that starts at `start`: the first `;`, or the first line end with
+/// content before it, outside any bracket.
+fn statement_end(bytes: &[u8], start: usize) -> usize {
+    let mut depth = 0i32;
+    let mut seen = false;
+    for (i, b) in bytes.iter().enumerate().skip(start) {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return i;
+                }
+            }
+            b';' if depth == 0 => return i,
+            b'\n' if depth == 0 && seen => return i,
+            b if !b.is_ascii_whitespace() => seen = true,
+            _ => {}
+        }
+    }
+    bytes.len()
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// Whether `text[start..end]` is a whole word: no identifier character on either side.
+pub fn word_boundary(text: &str, start: usize, end: usize) -> bool {
+    let before = text[..start].chars().next_back();
+    let after = text[end..].chars().next();
+    !before.is_some_and(is_ident_char) && !after.is_some_and(is_ident_char)
+}
+
+/// A string literal's text without its quotes (`"x"`, `'x'`, `` `x` ``).
+fn unquote(text: &str) -> &str {
+    let t = text.trim();
+    let quote = |c: char| c == '"' || c == '\'' || c == '`';
+    t.strip_prefix(quote)
+        .map(|rest| rest.strip_suffix(quote).unwrap_or(rest))
+        .unwrap_or(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view<'a>(path: &'a str, content: &'a str) -> CodeView<'a> {
+        CodeView::new(path, content).expect("the highlighter reads it")
+    }
+
+    #[test]
+    fn comments_and_strings_are_masked_out_of_the_code() {
+        let src = "// dangerouslyAllowBrowser\nconst a = \"dangerouslyAllowBrowser\";\nb({ dangerouslyAllowBrowser: true });\n";
+        let v = view("a.ts", src);
+        let hits = v.word_offsets("dangerouslyAllowBrowser");
+        assert_eq!(hits.len(), 1, "{:?}", v.code);
+        assert_eq!(v.line_of(hits[0]), 3);
+        assert_eq!(v.code.len(), src.len());
+        assert!(v
+            .strings
+            .iter()
+            .any(|s| s.text == "dangerouslyAllowBrowser"));
+    }
+
+    #[test]
+    fn parentheses_inside_strings_do_not_count() {
+        let src = "fetch(\"a)\", { b: (1) }) + 1";
+        let v = view("a.js", src);
+        let close = v.closing_paren(5).unwrap();
+        assert_eq!(&src[close..], ") + 1");
+        assert_eq!(v.enclosing_paren(src.find("b:").unwrap()), Some(5));
+    }
+
+    #[test]
+    fn a_same_file_binding_resolves_to_its_initializer() {
+        let src =
+            "const URL: string = \"https://x\";\nlet headers = {\n  a: 1,\n};\nif (URL == 2) {}\n";
+        let v = view("a.ts", src);
+        let url = v.initializer_of("URL").unwrap();
+        assert!(src[url].contains("https://x"));
+        let headers = v.initializer_of("headers").unwrap();
+        assert!(src[headers].contains("a: 1"));
+        assert_eq!(v.initializer_of("missing"), None);
+    }
+
+    #[test]
+    fn the_enclosing_parenthesis_skips_closed_pairs_before_the_offset() {
+        let src = "f(a, g(b), h(), c)";
+        let v = view("a.js", src);
+        assert_eq!(v.enclosing_paren(src.find('c').unwrap()), Some(1));
+        assert_eq!(v.enclosing_paren(src.find('b').unwrap()), Some(6));
+        assert_eq!(v.enclosing_paren(0), None);
+    }
+
+    #[test]
+    fn identifiers_are_listed_once_and_numbers_are_not_identifiers() {
+        let src = "f(_key, $env, 1x, plain, plain, 2)";
+        let v = view("a.js", src);
+        assert_eq!(
+            v.identifiers_in(0..src.len()),
+            vec!["f", "_key", "$env", "plain"]
+        );
+        assert!(v.identifiers_in(0..src.len() + 1).is_empty());
+    }
+
+    #[test]
+    fn the_initializer_is_exactly_the_bound_value() {
+        let src = "const URL: string = \"https://x\";\nlet headers = {\n  a: 1,\n};\n";
+        let v = view("a.ts", src);
+        assert_eq!(
+            &src[v.initializer_of("URL").unwrap()].trim(),
+            &"\"https://x\""
+        );
+        assert_eq!(
+            &src[v.initializer_of("headers").unwrap()].trim(),
+            &"{\n  a: 1,\n}"
+        );
+    }
+
+    #[test]
+    fn a_use_before_the_binding_is_not_a_binding() {
+        let src = "KEY;\nconst KEY = \"a\";\n";
+        let v = view("a.ts", src);
+        assert_eq!(&src[v.initializer_of("KEY").unwrap()].trim(), &"\"a\"");
+    }
+
+    #[test]
+    fn the_equals_sign_may_open_the_next_line() {
+        let src = "const KEY\n  = \"a\";\n";
+        let v = view("a.ts", src);
+        assert_eq!(&src[v.initializer_of("KEY").unwrap()].trim(), &"\"a\"");
+    }
+
+    #[test]
+    fn a_declaration_without_a_value_has_no_initializer() {
+        let src = "let token;\ntoken = \"a\";\n";
+        let v = view("a.ts", src);
+        assert_eq!(v.initializer_of("token"), None);
+        // No `;`: the next statement's `=` is not this binding's.
+        for src in [
+            "let token\nexport const a = 1;\n",
+            "let token: string\nother = 1;\n",
+            "let token: string; token = \"a\";\n",
+            "const token == other;\n",
+            "let token: string",
+        ] {
+            assert_eq!(view("a.ts", src).initializer_of("token"), None, "{src}");
+        }
+    }
+
+    /// A type annotation with brackets, lines inside them and arrows is skipped to its `=`.
+    #[test]
+    fn a_type_annotation_is_skipped_whole() {
+        for (src, value) in [
+            ("const p: P<{ a: B }> = load();\n", "load()"),
+            ("const p: P<{\n  a: B;\n}> = load();\n", "load()"),
+            ("const f: (x: number) => void = run;\n", "run"),
+            ("const m: Map<string, () => X> = new Map();\n", "new Map()"),
+            ("const g: <T = string>() => T = make;\n", "make"),
+        ] {
+            let v = view("a.ts", src);
+            let name = &src[6..7];
+            assert_eq!(
+                &src[v.initializer_of(name).unwrap()].trim(),
+                &value,
+                "{src}"
+            );
+        }
+    }
+
+    /// Where a statement ends, from just after its `=`: the index returned, on each shape.
+    #[test]
+    fn a_statement_ends_at_its_semicolon_or_line_end_outside_brackets() {
+        let end = |text: &str| statement_end(text.as_bytes(), 0);
+        // A `;` ends it; one inside brackets does not.
+        assert_eq!(end(" \"a\";\nnext"), 4);
+        assert_eq!(end(" f(a; b);"), 8);
+        // A line end ends it once the value has started, not before.
+        assert_eq!(end(" 1\nnext"), 2);
+        assert_eq!(end(" \n 1\nnext"), 4);
+        // A bracket spanning lines holds the statement open until it closes.
+        assert_eq!(end(" {\n a: 1,\n}\nnext"), 11);
+        // A closing bracket the statement did not open ends it (a binding inside a call).
+        assert_eq!(end(" 1)"), 2);
+        // No end: the rest of the file.
+        assert_eq!(end(" 1"), 2);
+    }
+
+    #[test]
+    fn every_quote_kind_is_taken_off() {
+        assert_eq!(unquote("\"x\""), "x");
+        assert_eq!(unquote("'x'"), "x");
+        assert_eq!(unquote("`x`"), "x");
+        assert_eq!(unquote(" x "), "x");
+    }
+
+    #[test]
+    fn a_file_without_a_grammar_gives_no_view() {
+        assert!(CodeView::new("README.md", "fetch()").is_none());
+    }
+}

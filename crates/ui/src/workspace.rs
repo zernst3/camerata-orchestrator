@@ -182,9 +182,21 @@ async fn start_branch(project_id: &str, repo: &str, branch: &str) -> Option<Repo
         .ok()
 }
 
-/// Returns the PR URL on success.
-async fn ship(project_id: &str, repo: &str, branch: &str, title: &str) -> Option<String> {
-    let v: serde_json::Value = reqwest::Client::new()
+/// What a Ship came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ShipOutcome {
+    /// The branch was pushed and a pull request opened: its URL.
+    Opened(String),
+    /// A client engagement: nothing was sent, and this is the notice to show (#785).
+    Refused(String),
+    /// The ship did not happen for any other reason.
+    Failed,
+}
+
+/// Push the branch and open a pull request. On a client engagement the server refuses and
+/// sends nothing (#785): the answer is [`ShipOutcome::Refused`] with the notice.
+async fn ship(project_id: &str, repo: &str, branch: &str, title: &str) -> ShipOutcome {
+    let Ok(resp) = reqwest::Client::new()
         .post(format!(
             "{}/api/projects/{}/ship",
             crate::bff_base(),
@@ -193,11 +205,19 @@ async fn ship(project_id: &str, repo: &str, branch: &str, title: &str) -> Option
         .json(&serde_json::json!({ "repo": repo, "branch": branch, "title": title, "body": "" }))
         .send()
         .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    v.get("pr_url").and_then(|u| u.as_str()).map(String::from)
+    else {
+        return ShipOutcome::Failed;
+    };
+    let Ok(v) = resp.json::<serde_json::Value>().await else {
+        return ShipOutcome::Failed;
+    };
+    if let Some(notice) = crate::delivery_notice::refusal_notice(&v) {
+        return ShipOutcome::Refused(notice);
+    }
+    match v.get("pr_url").and_then(|u| u.as_str()) {
+        Some(url) if !url.is_empty() => ShipOutcome::Opened(url.to_string()),
+        _ => ShipOutcome::Failed,
+    }
 }
 
 // ── Git panel API calls (issue #37) ──────────────────────────────────────────
@@ -320,7 +340,17 @@ async fn api_git_commit(project_id: &str, repo: &str, message: &str) -> (bool, S
     (ok, out)
 }
 
-async fn api_git_push(project_id: &str, repo: &str, branch: &str) -> (bool, String) {
+/// What a Push came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PushOutcome {
+    Pushed,
+    /// A client engagement: nothing was sent, and this is the notice to show (#785).
+    Refused(String),
+    /// The push failed: the server's message.
+    Failed(String),
+}
+
+async fn api_git_push(project_id: &str, repo: &str, branch: &str) -> PushOutcome {
     let v: serde_json::Value = match reqwest::Client::new()
         .post(format!(
             "{}/api/projects/{}/git/push",
@@ -333,15 +363,22 @@ async fn api_git_push(project_id: &str, repo: &str, branch: &str) -> (bool, Stri
         .ok()
     {
         Some(r) => r.json().await.unwrap_or_default(),
-        None => return (false, "network error".to_string()),
+        None => return PushOutcome::Failed("network error".to_string()),
     };
+    if let Some(notice) = crate::delivery_notice::refusal_notice(&v) {
+        return PushOutcome::Refused(notice);
+    }
     let ok = v.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     let msg = v
         .get("message")
         .and_then(|m| m.as_str())
         .unwrap_or("")
         .to_string();
-    (ok, msg)
+    if ok {
+        PushOutcome::Pushed
+    } else {
+        PushOutcome::Failed(msg)
+    }
 }
 
 async fn api_git_pull(project_id: &str, repo: &str, branch: &str) -> (bool, String) {
@@ -838,6 +875,8 @@ fn RepoCard(
     let mut pr_url = use_signal(String::new);
     let mut msg = use_signal(String::new);
     let mut working = use_signal(|| false);
+    // The notice under Ship when the server refuses it on a client engagement (#785).
+    let mut ship_notice = use_signal(|| Option::<String>::None);
     // Inline error surfaced from a rejected "Link to this folder" (origin mismatch / not-a-git
     // folder). Cleared on the next attempt; never mutates the checkout status on failure.
     let mut link_err = use_signal(String::new);
@@ -986,29 +1025,37 @@ fn RepoCard(
                             oninput: move |e| title.set(e.value()),
                         }
                     }
-                    button {
-                        class: "btn-run",
-                        disabled: working(),
-                        onclick: {
-                            let (pid, rp) = (project_id.clone(), repo.clone());
-                            move |_| {
-                                let (pid, rp, br, ti) = (pid.clone(), rp.clone(), branch(), title());
-                                working.set(true);
-                                pr_url.set(String::new());
-                                msg.set(String::new());
-                                spawn(async move {
-                                    match ship(&pid, &rp, &br, &ti).await {
-                                        Some(url) if !url.is_empty() => {
-                                            pr_url.set(url);
-                                            refresh += 1;
+                    div { class: "delivery-control",
+                        button {
+                            class: "btn-run",
+                            "data-control": crate::delivery_notice::CTRL_SHIP,
+                            disabled: working(),
+                            onclick: {
+                                let (pid, rp) = (project_id.clone(), repo.clone());
+                                move |_| {
+                                    let (pid, rp, br, ti) = (pid.clone(), rp.clone(), branch(), title());
+                                    working.set(true);
+                                    pr_url.set(String::new());
+                                    msg.set(String::new());
+                                    ship_notice.set(None);
+                                    spawn(async move {
+                                        match ship(&pid, &rp, &br, &ti).await {
+                                            ShipOutcome::Opened(url) => {
+                                                pr_url.set(url);
+                                                refresh += 1;
+                                            }
+                                            ShipOutcome::Refused(notice) => ship_notice.set(Some(notice)),
+                                            ShipOutcome::Failed => msg.set("ship failed (check the branch has commits and the token can push)".to_string()),
                                         }
-                                        _ => msg.set("ship failed (check the branch has commits and the token can push)".to_string()),
-                                    }
-                                    working.set(false);
-                                });
-                            }
-                        },
-                        if working() { "Working…" } else { "Ship (push + PR)" }
+                                        working.set(false);
+                                    });
+                                }
+                            },
+                            if working() { "Working…" } else { "Ship (push + PR)" }
+                        }
+                        if let Some(notice) = ship_notice() {
+                            crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_SHIP.to_string() }
+                        }
                     }
                 }
                 if dirty {
@@ -1155,6 +1202,8 @@ fn GitPanel(
 
     // Push / pull state
     let mut net_working = use_signal(|| false);
+    // The notice under Push when the server refuses it on a client engagement (#785).
+    let mut push_notice = use_signal(|| Option::<String>::None);
 
     // Filter queries: narrow the branch chips + commit rows by a case-insensitive substring. The
     // pure predicates live in `camerata_ui_core::git`; here we just hold the query text.
@@ -1448,31 +1497,42 @@ fn GitPanel(
                         },
                         if net_working() { "Working…" } else { "Pull" }
                     }
-                    button {
-                        class: "btn-run-sm",
-                        disabled: net_working() || current_branch.is_empty(),
-                        onclick: {
-                            let pid = project_id.clone();
-                            let rp = repo.clone();
-                            let br = current_branch.clone();
-                            move |_| {
-                                let pid = pid.clone();
-                                let rp = rp.clone();
-                                let br = br.clone();
-                                net_working.set(true);
-                                spawn(async move {
-                                    let (ok, out) = api_git_push(&pid, &rp, &br).await;
-                                    net_working.set(false);
-                                    if ok {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Pushed {br} to origin."));
-                                        git_refresh += 1;
-                                    } else {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, format!("Push failed: {out}"));
-                                    }
-                                });
-                            }
-                        },
-                        if net_working() { "Working…" } else { "Push" }
+                    div { class: "delivery-control",
+                        button {
+                            class: "btn-run-sm",
+                            "data-control": crate::delivery_notice::CTRL_PUSH,
+                            disabled: net_working() || current_branch.is_empty(),
+                            onclick: {
+                                let pid = project_id.clone();
+                                let rp = repo.clone();
+                                let br = current_branch.clone();
+                                move |_| {
+                                    let pid = pid.clone();
+                                    let rp = rp.clone();
+                                    let br = br.clone();
+                                    net_working.set(true);
+                                    push_notice.set(None);
+                                    spawn(async move {
+                                        let outcome = api_git_push(&pid, &rp, &br).await;
+                                        net_working.set(false);
+                                        match outcome {
+                                            PushOutcome::Pushed => {
+                                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Pushed {br} to origin."));
+                                                git_refresh += 1;
+                                            }
+                                            PushOutcome::Refused(notice) => push_notice.set(Some(notice)),
+                                            PushOutcome::Failed(out) => {
+                                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, format!("Push failed: {out}"));
+                                            }
+                                        }
+                                    });
+                                }
+                            },
+                            if net_working() { "Working…" } else { "Push" }
+                        }
+                        if let Some(notice) = push_notice() {
+                            crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_PUSH.to_string() }
+                        }
                     }
                     button {
                         class: "btn-edit-sm",
@@ -1863,8 +1923,8 @@ mod tests {
         .await;
 
         assert_eq!(
-            out.as_deref(),
-            Some("https://github.com/zernst3/agora/pull/42")
+            out,
+            super::ShipOutcome::Opened("https://github.com/zernst3/agora/pull/42".to_string())
         );
     }
 
@@ -2060,9 +2120,9 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let (ok, _msg) = super::api_git_push("proj-7", "zernst3/agora", "camerata/work").await;
+        let out = super::api_git_push("proj-7", "zernst3/agora", "camerata/work").await;
 
-        assert!(ok);
+        assert_eq!(out, super::PushOutcome::Pushed);
     }
 
     #[tokio::test]
@@ -2475,5 +2535,144 @@ mod tests {
             html.contains("No commits yet."),
             "empty log hint renders while log fetch is pending"
         );
+    }
+
+    // ── Delivery controls on a client engagement (#785), Tier 3 ──────────────────────────────
+
+    use crate::delivery_notice::click_support::{
+        assert_refused_and_nothing_else_sent, escaped, posts, refusal_body, Mounted,
+    };
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn git_panel_page() -> Element {
+        use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+        rsx! { GitPanel { repo: "acme/app".to_string(), project_id: "proj-7".to_string() } }
+    }
+
+    fn repo_card_page() -> Element {
+        use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+        rsx! {
+            RepoCard {
+                repo: "acme/app".to_string(),
+                project_id: "proj-7".to_string(),
+                status: Some(checkout_with(present_source("abc1234", "abc1234", None, true))),
+                on_linked: move |_| {},
+            }
+        }
+    }
+
+    /// A stub server that answers the git panel's reads and `route` with `answer`.
+    async fn stub_for(route: &str, answer: ResponseTemplate) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/projects/proj-7/git/branches"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "ok": true, "current": "main", "branches": ["main"],
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(route.to_string()))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn clicking_push_on_a_client_engagement_shows_the_notice_and_sends_nothing_more() {
+        let server = stub_for(
+            "/api/projects/proj-7/git/push",
+            ResponseTemplate::new(409).set_body_json(refusal_body()),
+        )
+        .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut page = Mounted::mount(git_panel_page);
+        page.until("the current branch", |h| h.contains("git-branch current"))
+            .await;
+        assert!(
+            !page
+                .html()
+                .contains(&escaped(crate::delivery_notice::NOTICE)),
+            "no notice before the click"
+        );
+        page.click("push");
+        assert_refused_and_nothing_else_sent(
+            &mut page,
+            &server,
+            "push",
+            "/api/projects/proj-7/git/push",
+        )
+        .await;
+        // The control stays visible and enabled, and no failure toast text replaced the notice.
+        let html = page.html();
+        assert!(html.contains(">Push<"), "{html}");
+        assert!(!html.contains("Push failed"), "{html}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn clicking_push_on_an_internal_project_pushes_and_shows_no_notice() {
+        let server = stub_for(
+            "/api/projects/proj-7/git/push",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })),
+        )
+        .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut page = Mounted::mount(git_panel_page);
+        page.until("the current branch", |h| h.contains("git-branch current"))
+            .await;
+        page.click("push");
+        page.pump(300).await;
+        assert_eq!(posts(&server).await.len(), 1);
+        assert!(!page.html().contains("delivery-notice"), "{}", page.html());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn clicking_ship_on_a_client_engagement_shows_the_notice_and_sends_nothing_more() {
+        let server = stub_for(
+            "/api/projects/proj-7/ship",
+            ResponseTemplate::new(409).set_body_json(refusal_body()),
+        )
+        .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut page = Mounted::mount(repo_card_page);
+        page.pump(200).await;
+        page.click("ship");
+        assert_refused_and_nothing_else_sent(
+            &mut page,
+            &server,
+            "ship",
+            "/api/projects/proj-7/ship",
+        )
+        .await;
+        let html = page.html();
+        assert!(
+            html.contains("Ship (push + PR)"),
+            "the control stays: {html}"
+        );
+        assert!(!html.contains("ship failed"), "{html}");
+        assert!(!html.contains("Opened PR"), "{html}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn clicking_ship_on_an_internal_project_opens_the_pull_request_with_no_notice() {
+        let server = stub_for(
+            "/api/projects/proj-7/ship",
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "pr_url": "https://github.com/acme/app/pull/9",
+            })),
+        )
+        .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut page = Mounted::mount(repo_card_page);
+        page.pump(200).await;
+        page.click("ship");
+        let html = page.until("the PR link", |h| h.contains("pull/9")).await;
+        assert!(!html.contains("delivery-notice"), "{html}");
     }
 }

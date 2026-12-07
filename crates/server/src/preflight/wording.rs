@@ -547,6 +547,8 @@ mod tests {
             generated_lines: 0,
             generated_paths: Vec::new(),
             not_inspected_paths: Vec::new(),
+            unrecognized_paths: Vec::new(),
+            general_rules_only: Vec::new(),
             matched_patterns: Vec::new(),
         }
     }
@@ -922,6 +924,8 @@ mod tests {
             generated_lines: 0,
             generated_paths: Vec::new(),
             not_inspected_paths: Vec::new(),
+            unrecognized_paths: Vec::new(),
+            general_rules_only: Vec::new(),
             matched_patterns: Vec::new(),
         }
     }

@@ -392,12 +392,13 @@ pub async fn pr_checks(repo: &str, head_sha: &str, token: &str) -> anyhow::Resul
 /// number, so this mirrors [`crate::github_issues::comment_on_issue`]. Returns the
 /// created comment's `html_url`.
 pub async fn post_pr_comment(
+    projects: &crate::project::ProjectStore,
     repo: &str,
     number: u64,
     body: &str,
     token: &str,
 ) -> anyhow::Result<String> {
-    crate::github_issues::comment_on_issue(repo, number, body, token).await
+    crate::github_issues::comment_on_issue(projects, repo, number, body, token).await
 }
 
 // ── discovery + store (idempotent) ───────────────────────────────────────────────

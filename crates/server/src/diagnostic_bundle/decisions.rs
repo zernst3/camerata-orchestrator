@@ -56,6 +56,8 @@ pub mod enums {
         "not_inspected_versions_only",
         "symlink",
         "name_not_text",
+        "smart_contract",
+        "unrecognized_type",
     ];
     pub const STAGE: &[&str] = &[
         "scan_pass",

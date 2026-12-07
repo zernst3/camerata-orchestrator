@@ -464,8 +464,10 @@ enum Command {
         #[arg(long)]
         data_dir: PathBuf,
         /// `base` (one inspection), `moved` (a second inspection after the code moved, so a
-        /// decision and an edit are stale and one site is new since a group decision) or `clean`
-        /// (the base project with every held row released, so the export has nothing refused).
+        /// decision and an edit are stale and one site is new since a group decision), `clean`
+        /// (the base project with every held row released, so the export has nothing refused) or
+        /// `pack` (the Agent Pack's client project: the clean inspection of a sample repository
+        /// whose clone holds the files a coding tool reads).
         #[arg(long, value_enum, default_value = "base")]
         variant: camerata::seed_review_cmd::VariantArg,
         /// Seed a data directory that is not empty, adding the project beside what is there.
@@ -572,12 +574,12 @@ enum RunAction {
     /// record and its saved report and never changes the run folder. A complete run and a held
     /// run (every part done, only the client release gate refused the export, so you decide the
     /// held rows in the app) are accepted. Refused with the reason when: the run is neither; a
-    /// process is working on it; its engine pin is missing or does not match its report; the rule
-    /// library loaded now is not the run's; the report is missing or cannot be read; the project
-    /// does not hold exactly the run's repositories or disagrees on client engagement. Importing
-    /// a run twice changes nothing; importing it again after `--recheck-saved` replaces the
-    /// earlier import only when every decision, edit and ruling you made still lands on the same
-    /// row. Close the app first: it reads its store when it opens.
+    /// process is working on it; its engine pin is missing or does not match its report; the rules
+    /// it ran with cannot be read back from its folder; the report is missing or cannot be read;
+    /// the project does not hold exactly the run's repositories or disagrees on client engagement.
+    /// Importing a run twice changes nothing; importing it again after `--recheck-saved` replaces
+    /// the earlier import only when every decision, edit and ruling you made still lands on the
+    /// same row. Close the app first: it reads its store when it opens.
     Import {
         /// The run's id, as `camerata inspect` printed it.
         #[arg(long, value_name = "ID")]

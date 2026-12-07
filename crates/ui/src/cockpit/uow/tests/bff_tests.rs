@@ -657,7 +657,7 @@ async fn comment_on_uow_pr_returns_url_on_success() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::comment_on_uow_pr("CAM-1", "ship it").await;
+    let url = super::comment_on_uow_pr("CAM-1", "ship it").await.done();
 
     assert_eq!(url.as_deref(), Some("http://gh/c/1"));
 }
@@ -676,7 +676,7 @@ async fn comment_on_uow_pr_returns_none_on_non_2xx() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::comment_on_uow_pr("CAM-1", "x").await;
+    let url = super::comment_on_uow_pr("CAM-1", "x").await.done();
 
     assert!(url.is_none());
 }

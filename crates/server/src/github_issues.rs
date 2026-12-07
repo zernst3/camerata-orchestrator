@@ -401,11 +401,17 @@ pub async fn get_issue_detail(repo: &str, number: u64, token: &str) -> anyhow::R
 /// status rollups / clarify markers). A free-text comment from the dev surface uses
 /// this so it does not get a status-rollup or clarify-marker wrapper.
 pub async fn comment_on_issue(
+    projects: &crate::project::ProjectStore,
     repo: &str,
     number: u64,
     body: &str,
     token: &str,
 ) -> anyhow::Result<String> {
+    crate::client_delivery::refuse_client_repo(projects, repo)?;
+    #[cfg(test)]
+    if let Some(e) = crate::workspace::outbound::intercept("comment_on_issue", repo) {
+        return Err(e);
+    }
     let coord = RepoCoord::parse(repo)
         .ok_or_else(|| anyhow::anyhow!("repo must be `owner/name`, got `{repo}`"))?;
     let transport = ReqwestTransport::new(format!("Bearer {token}"))?;
@@ -606,11 +612,17 @@ pub fn parse_issue_assign_outcome(json: &str) -> anyhow::Result<AssignOutcome> {
 /// `repo` must be `owner/name`. GitHub treats assignment as additive (idempotent for an
 /// already-assigned user).
 pub async fn add_assignee_to_issue(
+    projects: &crate::project::ProjectStore,
     repo: &str,
     number: u64,
     assignee: &str,
     token: &str,
 ) -> anyhow::Result<AssignOutcome> {
+    crate::client_delivery::refuse_client_repo(projects, repo)?;
+    #[cfg(test)]
+    if let Some(e) = crate::workspace::outbound::intercept("add_assignee_to_issue", repo) {
+        return Err(e);
+    }
     let coord = RepoCoord::parse(repo)
         .ok_or_else(|| anyhow::anyhow!("repo must be `owner/name`, got `{repo}`"))?;
     let transport = ReqwestTransport::new(format!("Bearer {token}"))?;
@@ -731,12 +743,21 @@ struct RawCreatedIssue {
 /// (`id`, the large integer used by the sub-issue API). Identical to
 /// `crate::onboard::create_issue` except the response carries both fields.
 pub async fn create_issue_returning_id(
+    projects: &crate::project::ProjectStore,
     owner: &str,
     repo: &str,
     token: &str,
     title: &str,
     body: &str,
 ) -> anyhow::Result<(String, u64)> {
+    crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    #[cfg(test)]
+    if let Some(e) = crate::workspace::outbound::intercept(
+        "create_issue_returning_id",
+        &format!("{owner}/{repo}"),
+    ) {
+        return Err(e);
+    }
     let transport = ReqwestTransport::new(format!("Bearer {token}"))?;
     let url = format!("https://api.github.com/repos/{owner}/{repo}/issues");
     let payload = serde_json::to_string(&serde_json::json!({
@@ -791,12 +812,20 @@ pub async fn fetch_issue_db_id(
 /// Returns the raw response body on success so callers can log it. The caller is
 /// responsible for fail-soft handling (not propagating errors to the publish response).
 pub async fn link_sub_issue(
+    projects: &crate::project::ProjectStore,
     owner: &str,
     repo: &str,
     parent_number: u64,
     child_issue_id: u64,
     token: &str,
 ) -> anyhow::Result<()> {
+    crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    #[cfg(test)]
+    if let Some(e) =
+        crate::workspace::outbound::intercept("link_sub_issue", &format!("{owner}/{repo}"))
+    {
+        return Err(e);
+    }
     let transport = ReqwestTransport::new(format!("Bearer {token}"))?;
     let url =
         format!("https://api.github.com/repos/{owner}/{repo}/issues/{parent_number}/sub_issues");
@@ -822,12 +851,20 @@ pub async fn link_sub_issue(
 /// Labels that do not yet exist in the repo are created on the fly by the API.
 /// Fail-soft caller: errors are surfaced as warnings rather than publish failures.
 pub async fn add_labels_to_issue(
+    projects: &crate::project::ProjectStore,
     owner: &str,
     repo: &str,
     number: u64,
     labels: &[&str],
     token: &str,
 ) -> anyhow::Result<()> {
+    crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    #[cfg(test)]
+    if let Some(e) =
+        crate::workspace::outbound::intercept("add_labels_to_issue", &format!("{owner}/{repo}"))
+    {
+        return Err(e);
+    }
     if labels.is_empty() {
         return Ok(());
     }

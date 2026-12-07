@@ -83,7 +83,30 @@ pub(crate) enum DetailEvent {
 pub(crate) struct DetailBanner {
     pub message: String,
     pub button: &'static str,
-    pub seconds_left: u64,
+    /// Whole seconds left in the window; `None` once it has closed. A closed bar is drawn spent:
+    /// its words stay and its button is disabled.
+    pub seconds_left: Option<u64>,
+    /// The undo was pressed (the words say "Undone."), as against the window running out.
+    pub undone: bool,
+}
+
+/// The undo bar to draw at `now_ms`, if any. The bar sits above the fields, so it keeps its place
+/// after its window closes (drawn spent) until the pane moves to another site: if it went away,
+/// everything under it would move up under the reviewer's pointer, and a press aimed at a stale
+/// decision's Reapply could land on Confirmed (#779).
+pub(crate) fn undo_banner(undo: Option<&DetailUndo>, now_ms: u64) -> Option<DetailBanner> {
+    undo.map(|u| DetailBanner {
+        message: u.message.clone(),
+        button: u.button(),
+        seconds_left: u.seconds_left(now_ms),
+        undone: u.done,
+    })
+}
+
+/// Whether the pane keeps `undo` when it moves to another site: a live one goes with it (it can
+/// still be undone there); a closed one is dropped, since the new site's pane is drawn anew.
+pub(crate) fn keeps_undo_on_site_change(undo: &DetailUndo, now_ms: u64) -> bool {
+    undo.seconds_left(now_ms).is_some()
 }
 
 /// A line under the head saying what just happened or what is wrong.
@@ -182,6 +205,29 @@ pub(crate) fn SiteDetailView(
     let thrown_out = is_thrown_out(&row);
     rsx! {
         div { class: "site-detail",
+            // First in the pane, above even the head: the head's chips change with an edit or a
+            // decision (a "stale" or "edited" chip comes or goes, and the head can wrap onto
+            // another line), and anything below it moves with them. The bar is the one thing a
+            // second click of a double click must still find in the same place.
+            if let Some(banner) = panel.undo.clone() {
+                div {
+                    class: if banner.seconds_left.is_some() { "pane-undo site-detail-undo" } else { "pane-undo site-detail-undo spent" },
+                    // Only the words are announced; the countdown beside them is not.
+                    span { class: "pane-undo-msg", role: "status",
+                        "{banner.message}"
+                        if banner.seconds_left.is_none() && !banner.undone {
+                            span { class: "visually-hidden", "Undo no longer available" }
+                        }
+                    }
+                    button {
+                        class: "btn-edit-sm pane-undo-btn",
+                        disabled: banner.seconds_left.is_none(),
+                        onclick: move |_| on_event.call(DetailEvent::Undo),
+                        "{banner.button}"
+                    }
+                    span { class: "pane-undo-left", aria_hidden: "true", "{banner.seconds_left.unwrap_or(0)}s" }
+                }
+            }
             div { class: "site-detail-head",
                 span { class: "pane-rule", "{row.rule_id}" }
                 span { class: "{kind_class}", title: "{kind_tip}", "{kind_label}" }
@@ -219,17 +265,6 @@ pub(crate) fn SiteDetailView(
                 p { class: "site-detail-line site-detail-thrown",
                     span { class: "site-detail-label", "Thrown out" }
                     span { class: "site-detail-value", "{reason}" }
-                }
-            }
-            if let Some(banner) = panel.undo.clone() {
-                div { class: "pane-undo site-detail-undo",
-                    span { class: "pane-undo-msg", "{banner.message}" }
-                    button {
-                        class: "btn-edit-sm pane-undo-btn",
-                        onclick: move |_| on_event.call(DetailEvent::Undo),
-                        "{banner.button}"
-                    }
-                    span { class: "pane-undo-left", "{banner.seconds_left}s" }
                 }
             }
             if let Some(notice) = panel.notice.clone() {
@@ -1205,12 +1240,18 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     let undo = use_signal(|| Option::<DetailUndo>::None);
     let notice = use_signal(|| Option::<DetailNotice>::None);
     let mut now_ms = use_signal(|| 0u64);
-    // The undo clock: four ticks a second, only while an undo is armed.
+    // The undo clock: four ticks a second, only while an undo's window is open (the last tick
+    // lands after it closes and draws the bar spent).
     use_future(move || async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            if undo.peek().is_some() {
-                now_ms.set(epoch.elapsed().as_millis() as u64);
+            let shown = *now_ms.peek();
+            if undo
+                .peek()
+                .as_ref()
+                .is_some_and(|u| u.seconds_left(shown).is_some())
+            {
+                now_ms.set(crate::cockpit::undo_clock::now_ms(epoch));
             }
         }
     });
@@ -1232,13 +1273,7 @@ impl DetailCtl {
         let now = (self.now_ms)();
         DetailPanel {
             mode: self.mode.read().clone(),
-            undo: self.undo.read().as_ref().and_then(|u| {
-                u.seconds_left(now).map(|seconds_left| DetailBanner {
-                    message: u.message.clone(),
-                    button: u.button(),
-                    seconds_left,
-                })
-            }),
+            undo: undo_banner(self.undo.read().as_ref(), now),
             notice: self.notice.read().clone(),
         }
     }
@@ -1257,6 +1292,15 @@ impl DetailCtl {
         }
         if notice.peek().is_some() {
             notice.set(None);
+        }
+        let mut undo = self.undo;
+        let now = self.now();
+        if undo
+            .peek()
+            .as_ref()
+            .is_some_and(|u| !keeps_undo_on_site_change(u, now))
+        {
+            undo.set(None);
         }
     }
 
@@ -1346,7 +1390,7 @@ impl DetailCtl {
     }
 
     fn now(&self) -> u64 {
-        self.epoch.elapsed().as_millis() as u64
+        crate::cockpit::undo_clock::now_ms(self.epoch)
     }
 
     fn commit(&self, row: &SiteRow, ctx: &DetailContext, run_id: &str) {
@@ -1432,7 +1476,17 @@ impl DetailCtl {
         let Some(entry) = undo.peek().clone() else {
             return;
         };
-        undo.set(None);
+        // A spent bar's button is disabled; a press that raced the window's close does nothing.
+        if entry.seconds_left(self.now()).is_none() {
+            return;
+        }
+        // The bar stays, spent, instead of going at once: a double click on Undo edit would
+        // otherwise land on whatever moves up under it. Its words say "Undone." only once the
+        // write has succeeded.
+        let mut spent = entry.clone();
+        spent.spend();
+        undo.set(Some(spent));
+        let armed = entry.armed_at_ms;
         let this = *self;
         spawn(async move {
             let writes = this.api.peek().writes.clone();
@@ -1441,7 +1495,16 @@ impl DetailCtl {
                 UndoAction::RevokeDecision(id) => writes.revoke_decision(&id).await.map(|_| ()),
             };
             match result {
-                Ok(()) => this.on_changed.call(()),
+                Ok(()) => {
+                    // Only if the bar is still this one (the pane may have moved on).
+                    let mut undo = this.undo;
+                    let current = undo.peek().clone();
+                    if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed) {
+                        cur.mark_undone();
+                        undo.set(Some(cur));
+                    }
+                    this.on_changed.call(());
+                }
                 Err(e) => {
                     let mut notice = this.notice;
                     notice.set(Some(DetailNotice {

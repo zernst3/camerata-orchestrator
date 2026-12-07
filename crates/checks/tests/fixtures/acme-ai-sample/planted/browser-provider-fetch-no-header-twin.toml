@@ -1,0 +1,7 @@
+# Twin: a client fetch to a model host with no auth header.
+id = "browser-provider-fetch-no-header-twin"
+issue = 371
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/components/ModelStatus.tsx"
+marker = "planted: browser-provider-fetch-no-header-twin"
+expect = "no finding"
