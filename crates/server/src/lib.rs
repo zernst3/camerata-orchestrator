@@ -41,6 +41,7 @@ mod chat_review_context;
 pub mod checkpoint;
 pub mod clarify;
 pub mod clarify_resume;
+pub mod client_delivery;
 pub mod client_lock;
 pub mod client_provenance;
 pub mod client_source;
@@ -1562,6 +1563,11 @@ pub fn router(state: AppState) -> Router {
         state.clone(),
         crate::client_source::resolution::scope_gate,
     );
+    // Every route that can send code to a repository refuses on a client engagement, before its
+    // handler runs (#785). Layered INSIDE the source gate, so a deleted source is still reported
+    // first. The list is `client_delivery::GUARDED_ROUTES`.
+    let delivery_gate =
+        axum::middleware::from_fn_with_state(state.clone(), crate::client_delivery::delivery_gate);
     Router::new()
         .route("/api/health", get(health))
         .route("/api/rules", get(rules))
@@ -1604,7 +1610,10 @@ pub fn router(state: AppState) -> Router {
             get(export_project_ruleset).post(import_project_ruleset),
         )
         .route("/api/projects/:id/reconcile", get(reconcile_project))
-        .route("/api/projects/:id/emit", post(emit_project))
+        .route(
+            "/api/projects/:id/emit",
+            post(emit_project).layer(delivery_gate.clone()),
+        )
         // Writes into every repo's local clone (and clones a missing one): turned away with
         // `409 source_deleted` when any repo of the project had its source deleted.
         .route(
@@ -1797,14 +1806,21 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/finding-fix", get(onboard_finding_fix))
         .route("/api/git/detect-repo", post(detect_repo))
         .route("/api/gate-probe", post(gate_probe))
-        .route("/api/onboard/ticket", post(onboard_ticket))
+        .route(
+            "/api/onboard/ticket",
+            post(onboard_ticket).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/onboard/arm",
-            post(onboard_arm).layer(source_gate.clone()),
+            post(onboard_arm)
+                .layer(delivery_gate.clone())
+                .layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/apply",
-            post(onboard_apply).layer(source_gate.clone()),
+            post(onboard_apply)
+                .layer(delivery_gate.clone())
+                .layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/apply/preflight",
@@ -1812,7 +1828,9 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/onboard/open-pr",
-            post(onboard_open_pr).layer(source_gate.clone()),
+            post(onboard_open_pr)
+                .layer(delivery_gate.clone())
+                .layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/draft",
@@ -1821,7 +1839,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/draft/clear", post(onboard_draft_clear))
         .route("/api/projects/:id/repo-health", get(project_repo_health))
         .route("/api/repo-path", post(set_repo_path))
-        .route("/api/onboard/ci-rules", post(onboard_ci_rules))
+        .route(
+            "/api/onboard/ci-rules",
+            post(onboard_ci_rules).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/projects/active/generate-ci-workflow",
             post(generate_ci_workflow),
@@ -1829,7 +1850,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/greenfield", post(onboard_greenfield))
         .route("/api/onboard/complete", post(onboard_complete))
         .route("/api/projects/:id/suppressions", get(project_suppressions))
-        .route("/api/onboard/ignore", post(onboard_ignore))
+        .route(
+            "/api/onboard/ignore",
+            post(onboard_ignore).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/stories/:id/clarify/suggest",
             post(suggest_clarifications),
@@ -1942,14 +1966,20 @@ pub fn router(state: AppState) -> Router {
         .route("/api/projects/:id/repos/:repo/link", post(link_repo))
         .route("/api/projects/:id/reset-onboarding", post(reset_onboarding))
         .route("/api/projects/:id/branch", post(checkout_branch))
-        .route("/api/projects/:id/ship", post(ship_repo))
+        .route(
+            "/api/projects/:id/ship",
+            post(ship_repo).layer(delivery_gate.clone()),
+        )
         // ── Local git controls (issue #37) ───────────────────────────────────
         .route("/api/projects/:id/git/branches", get(git_branches))
         .route("/api/projects/:id/git/log", get(git_log))
         .route("/api/projects/:id/git/status", get(git_status_endpoint))
         .route("/api/projects/:id/git/checkout", post(git_checkout))
         .route("/api/projects/:id/git/commit", post(git_commit))
-        .route("/api/projects/:id/git/push", post(git_push))
+        .route(
+            "/api/projects/:id/git/push",
+            post(git_push).layer(delivery_gate.clone()),
+        )
         .route("/api/projects/:id/git/pull", post(git_pull))
         .route("/api/projects/:id/git/fetch", post(git_fetch))
         .route("/api/projects/:id/git/cherry-pick", post(git_cherry_pick))
@@ -1960,15 +1990,24 @@ pub fn router(state: AppState) -> Router {
         // ref) and drive it through the EXISTING governed-dev endpoints (the gate).
         .route("/api/workitems/pull", post(workitems_pull))
         .route("/api/workitems/refresh", post(workitems_refresh))
-        .route("/api/workitems/comment", post(workitems_comment))
+        .route(
+            "/api/workitems/comment",
+            post(workitems_comment).layer(delivery_gate.clone()),
+        )
         .route("/api/workitems/comments", post(workitems_comments))
         .route("/api/workitems/assignees", post(workitems_assignees))
-        .route("/api/workitems/assign", post(workitems_assign))
+        .route(
+            "/api/workitems/assign",
+            post(workitems_assign).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/workitems/updated-check",
             post(workitems_updated_check),
         )
-        .route("/api/workitems/set-parent", post(workitems_set_parent))
+        .route(
+            "/api/workitems/set-parent",
+            post(workitems_set_parent).layer(delivery_gate.clone()),
+        )
         .route("/api/me", get(me))
         .route("/api/uows", get(uows_list))
         .route("/api/uow/from-workitem", post(uow_from_workitem))
@@ -2005,7 +2044,10 @@ pub fn router(state: AppState) -> Router {
             "/api/designs/:id/nodes/:node_id",
             axum::routing::delete(design_delete_node),
         )
-        .route("/api/designs/:id/publish", post(design_publish))
+        .route(
+            "/api/designs/:id/publish",
+            post(design_publish).layer(delivery_gate.clone()),
+        )
         .route("/api/designs/:id/status", post(design_set_status))
         .route("/api/designs/:id", axum::routing::delete(design_delete))
         .route("/api/projects/:id/designs", get(list_project_designs))
@@ -2013,7 +2055,10 @@ pub fn router(state: AppState) -> Router {
             "/api/uow/:story_id/set-draft-parent",
             post(uow_set_draft_parent),
         )
-        .route("/api/uow/:story_id/publish", post(uow_publish))
+        .route(
+            "/api/uow/:story_id/publish",
+            post(uow_publish).layer(delivery_gate.clone()),
+        )
         .route("/api/uow", get(uow_list))
         .route("/api/uow/:story_id", get(uow_get).delete(uow_delete))
         .route("/api/uow/:story_id/status", post(uow_set_status))
@@ -2034,7 +2079,10 @@ pub fn router(state: AppState) -> Router {
         )
         // Per-repo Ship (R3.f / R6): push + open PR for each in-scope repo's story branch.
         // This is the multi-repo generalisation of `POST /api/uow/:story_id/pr/open`.
-        .route("/api/uow/:story_id/intake/ship", post(uow_intake_ship))
+        .route(
+            "/api/uow/:story_id/intake/ship",
+            post(uow_intake_ship).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/uow/:story_id/investigation/chat",
             post(uow_append_investigation_chat),
@@ -2062,9 +2110,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/uow/:story_id/branches", post(uow_list_branches))
         .route("/api/uow/:story_id/update-branch", post(uow_update_branch))
         // ── Per-UoW PR lifecycle (Decision 2) ─────────────────────────────────
-        .route("/api/uow/:story_id/pr/open", post(uow_pr_open))
+        .route(
+            "/api/uow/:story_id/pr/open",
+            post(uow_pr_open).layer(delivery_gate.clone()),
+        )
         .route("/api/uow/:story_id/pr", get(uow_pr_get))
-        .route("/api/uow/:story_id/pr/comment", post(uow_pr_comment))
+        .route(
+            "/api/uow/:story_id/pr/comment",
+            post(uow_pr_comment).layer(delivery_gate.clone()),
+        )
         .route("/api/uow/:story_id/pr/resolve", post(uow_pr_resolve))
         .route(
             "/api/uow/:story_id/begin-investigation",
@@ -5825,6 +5879,10 @@ impl AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        // A delivery primitive refused a client repository (#785): answer the one refusal shape.
+        if let Some(refusal) = crate::client_delivery::refusal_in(&self.err) {
+            return refusal.into_response();
+        }
         let body = Json(serde_json::json!({ "error": self.err.to_string() }));
         (self.status, body).into_response()
     }

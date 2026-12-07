@@ -167,8 +167,12 @@ pub(in crate::cockpit) async fn save_meta(story_id: &str, body: serde_json::Valu
 }
 
 /// Post a comment on the UoW's PR. Returns the created comment url on success.
-pub(in crate::cockpit) async fn comment_on_uow_pr(story_id: &str, body: &str) -> Option<String> {
-    let resp = reqwest::Client::new()
+pub(in crate::cockpit) async fn comment_on_uow_pr(
+    story_id: &str,
+    body: &str,
+) -> crate::delivery_notice::Delivery<String> {
+    use crate::delivery_notice::Delivery;
+    let Some(resp) = reqwest::Client::new()
         .post(format!(
             "{}/api/uow/{}/pr/comment",
             crate::bff_base(),
@@ -177,10 +181,18 @@ pub(in crate::cockpit) async fn comment_on_uow_pr(story_id: &str, body: &str) ->
         .json(&serde_json::json!({ "body": body }))
         .send()
         .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let v = resp.json::<serde_json::Value>().await.ok()?;
-    v.get("url").and_then(|u| u.as_str()).map(String::from)
+        .ok()
+    else {
+        return Delivery::Failed;
+    };
+    let success = resp.status().is_success();
+    let Ok(v) = resp.json::<serde_json::Value>().await else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        if !success {
+            return None;
+        }
+        v.get("url").and_then(|u| u.as_str()).map(String::from)
+    })
 }
