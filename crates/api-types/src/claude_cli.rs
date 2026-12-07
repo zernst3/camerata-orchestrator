@@ -79,7 +79,7 @@ fn validated_from(env: Option<std::ffi::OsString>) -> Result<std::ffi::OsString,
 pub fn engine_empty_cwd() -> std::path::PathBuf {
     static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("camerata-claude-cwd-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("{EMPTY_CWD_PREFIX}{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         // The resolved path: Claude Code names the session folder after the real directory, and
         // the recorded session must point at the folder it wrote (macOS temp is a symlink).
@@ -381,6 +381,46 @@ pub fn sweep_leftover_system_prompts() -> usize {
     sweep_leftover_system_prompts_in(&system_prompt_root())
 }
 
+/// The name of [`engine_empty_cwd`]'s folder, before the process id.
+const EMPTY_CWD_PREFIX: &str = "camerata-claude-cwd-";
+
+/// At start, remove the empty working folders ([`engine_empty_cwd`]) under `temp_root` that a
+/// process that is gone left behind. The folder lives as long as its process (it is held in a
+/// static, which is never dropped), so no destructor can remove it; this sweep is its cleanup
+/// (#82). This process's own folder and a live process's are left alone, and so is anything that
+/// is not a folder of that exact name. Returns how many were removed.
+pub fn sweep_leftover_empty_cwds_in(temp_root: &std::path::Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(temp_root) else {
+        return 0;
+    };
+    let own = std::process::id();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let pid = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.strip_prefix(EMPTY_CWD_PREFIX))
+            .and_then(|p| p.parse::<u32>().ok());
+        let Some(pid) = pid else {
+            continue;
+        };
+        // `file_type` does not follow a link: only a real folder of that name is ours.
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        if !is_dir || pid == own || crate::process_alive::is_alive(pid) {
+            continue;
+        }
+        if std::fs::remove_dir_all(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// [`sweep_leftover_empty_cwds_in`] over the system temp folder.
+pub fn sweep_leftover_empty_cwds() -> usize {
+    sweep_leftover_empty_cwds_in(&std::env::temp_dir())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -664,6 +704,60 @@ mod tests {
     }
 
     /// The shutdown handler ends the process without destructors: it removes what is in flight.
+    /// Every process makes one empty working folder for its `claude` calls and cannot remove it
+    /// itself; the next start removes a gone process's, and leaves the rest alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_gone_process_empty_working_folder_is_removed_at_start() {
+        let root = Root::new("cwd-sweep");
+        std::fs::create_dir_all(&root.0).unwrap();
+        let folder = |suffix: &str| root.0.join(format!("{EMPTY_CWD_PREFIX}{suffix}"));
+        // A pid that is certainly gone: above any pid the OS hands out.
+        let gone = folder("3999999");
+        // Another live process's (the parent shell of the test run is alive).
+        let live_other = folder(&std::os::unix::process::parent_id().to_string());
+        // This process's own, still in use.
+        let own = folder(&std::process::id().to_string());
+        // Not a name this module makes.
+        let foreign = folder("notes");
+        for dir in [&gone, &live_other, &own, &foreign] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        // A file (not a folder) with a gone process's name.
+        let file = folder("3999998");
+        std::fs::write(&file, "not a folder").unwrap();
+        // A link with a gone process's name (the temp folder is shared): not ours, even though
+        // what it points at is a folder.
+        let target = root.0.join("linked");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = folder("3999996");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        assert_eq!(sweep_leftover_empty_cwds_in(&root.0), 1);
+        assert!(!gone.exists(), "the gone process's folder is removed");
+        assert!(live_other.exists(), "a live process's is left alone");
+        assert!(own.exists(), "this process's own is left alone");
+        assert!(
+            foreign.exists(),
+            "a name this module did not make is left alone"
+        );
+        assert!(file.exists(), "a file is not a working folder");
+        assert!(link.symlink_metadata().is_ok(), "a link is left alone");
+        assert!(target.exists());
+    }
+
+    /// The start-up entry point sweeps the system temp folder, where [`engine_empty_cwd`] makes
+    /// its folder.
+    #[cfg(unix)]
+    #[test]
+    fn the_start_up_sweep_reads_the_system_temp_folder() {
+        // A pid that is certainly gone, distinct from the other sweep test's.
+        let gone = std::env::temp_dir().join(format!("{EMPTY_CWD_PREFIX}3999995"));
+        std::fs::create_dir_all(&gone).unwrap();
+        assert!(sweep_leftover_empty_cwds() >= 1);
+        assert!(!gone.exists());
+    }
+
     #[test]
     fn the_shutdown_cleanup_removes_a_live_registered_directory() {
         let _registry = registry_lock();
