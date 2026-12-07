@@ -979,9 +979,9 @@ fn read_record_at(run_dir: &Path) -> Result<RunRecord, ImportRefusal> {
 }
 
 /// The run's pin, when it names its build.
-fn check_pin<'r>(
-    record: &'r RunRecord,
-) -> Result<&'r crate::run_store::engine_pin::EnginePin, ImportRefusal> {
+fn check_pin(
+    record: &RunRecord,
+) -> Result<&crate::run_store::engine_pin::EnginePin, ImportRefusal> {
     let run_id = || record.run_id.clone();
     let Some(pin) = record.pin.as_ref() else {
         return Err(ImportRefusal::PinMissing {
