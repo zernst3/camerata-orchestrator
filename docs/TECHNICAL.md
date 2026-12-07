@@ -10084,8 +10084,8 @@ the resume and its results replace the gap, because the report states what the a
 wrote it ran. The tests that compare a resumed export with an uninterrupted one therefore hold
 the tool set fixed: `inspect_resume_e2e` turns semgrep off in every run
 (`scan_tools::DISABLE_SEMGREP_ENV_VAR`), because the shared per-user tooling folder can be
-provisioned by another process while a test runs, and that is how the two exports came to differ
-in CI. Prompt delimiter tokens are drawn from the
+provisioned by another process while a test runs. That is how the two exports came to differ in
+CI: a spawned binary of a build before #587 installed semgrep there mid-suite. Prompt delimiter tokens are drawn from the
 run's own random seed and the framed text (`prompt_frame::with_seed`), so a prompt is the same
 text on a resume and a stored answer matches it; the seed never leaves the run folder.
 

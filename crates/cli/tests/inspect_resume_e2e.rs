@@ -628,9 +628,11 @@ struct Env {
     _g2: camerata_test_env::EnvGuard,
     /// Semgrep is not run, on every machine and in every run of a test (#637). Without this the
     /// tests read semgrep from the shared per-user tooling folder, which another process can
-    /// provision while a test runs: the uninterrupted run then disclosed semgrep as not run and
-    /// the resume, a few seconds later, ran it, so the two exports differed. The switch keeps the
-    /// real "did not run" disclosure path, the same in every run of a test.
+    /// provision while a test runs. In CI a spawned binary did (before #587 made spawned binaries
+    /// offline): the uninterrupted run disclosed semgrep as not run and the resume, a few seconds
+    /// later, ran it, so the two exports differed. A developer's own folder or any later process
+    /// can do the same. The switch keeps the real "did not run" disclosure path, the same in every
+    /// run of a test.
     _semgrep: camerata_test_env::EnvGuard,
     /// The scripted provider fails instantly, so the outage stop's 120 s span could never pass:
     /// these tests are about resuming after a stop, not about how long it takes to trip (the

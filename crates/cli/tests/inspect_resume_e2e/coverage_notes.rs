@@ -4,7 +4,7 @@
 //! every coverage note and every failed pass is made again by the attempt that writes the report.
 //! These tests pin that down for a pass whose gap is found before the interruption (the run stops
 //! in the group review, after the scan tools ran) and one whose gap is found only after it (the
-//! run stops in the fix stage, before the scan tools run), and for a run resumed twice.
+//! run stops in the fix stage, before the scan tools run). They also cover a run resumed twice.
 //!
 //! The gaps are real "did not run" disclosures that do not depend on the machine: semgrep is held
 //! off by the test switch in [`super::env`], and `cargo clippy` is withheld because a client
@@ -233,10 +233,12 @@ async fn a_run_resumed_twice_discloses_each_gap_once() {
 }
 
 /// The order that failed in CI (#637): semgrep was not provisioned in the shared tooling folder
-/// when the uninterrupted run ran, and another process had finished provisioning it by the time
-/// the resume ran. The resume then ran semgrep and the uninterrupted run had disclosed it as not
-/// run, so the exports differed. Here the resume is handed a tooling folder in which semgrep is
-/// installed: the tests' semgrep switch keeps it from running, so both runs disclose the same gap.
+/// when the uninterrupted run ran, and another process (a spawned binary of that build) had
+/// finished provisioning it by the time the resume ran. The resume then ran semgrep and the
+/// uninterrupted run had disclosed it as not run, so the exports differed. Here the resume is
+/// handed a tooling folder in which semgrep is installed (checked before the resume starts): the
+/// tests' semgrep switch keeps it from running, so both runs disclose the same gap. Without the
+/// switch the resume runs the installed semgrep and this test fails as CI did.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn semgrep_provisioned_between_the_runs_does_not_change_what_the_resume_discloses() {
@@ -255,9 +257,17 @@ async fn semgrep_provisioned_between_the_runs_does_not_change_what_the_resume_di
     let (_repo, run_id) = interrupted(&llm, &export).await;
     llm.set(Outage::default());
 
-    // A tooling folder in which semgrep is provisioned (the fakes install it), as the shared
-    // folder was by the time the CI resume ran.
+    // A tooling folder in which semgrep is provisioned, as the shared folder was by the time the
+    // CI resume ran. Installed here, not by the run: with the switch set the run's own
+    // provisioning leaves semgrep out.
     let fakes = camerata_server::pinned_tools::fixtures::FakeTools::new();
+    camerata_server::pinned_tools::ensure_semgrep(&fakes.env)
+        .await
+        .expect("the fakes install semgrep");
+    assert!(
+        camerata_server::pinned_tools::semgrep_is_installed(&fakes.env),
+        "semgrep is installed in the folder the resume is given"
+    );
     let sink = Mutex::new(Vec::new());
     let mut seams = seams(&llm, &sink);
     seams.tools = Some(&fakes.env);
