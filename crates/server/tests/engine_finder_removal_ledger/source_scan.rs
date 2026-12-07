@@ -78,8 +78,9 @@ pub fn holds(text: &str, term: &Term) -> bool {
         }
         let before = text[..at].chars().next_back();
         let after = text[at + t.len()..].chars().next();
-        !(starts_ident && before.is_some_and(is_ident))
-            && !(ends_ident && after.is_some_and(is_ident))
+        let runs_on_before = starts_ident && before.is_some_and(is_ident);
+        let runs_on_after = ends_ident && after.is_some_and(is_ident);
+        !(runs_on_before || runs_on_after)
     })
 }
 

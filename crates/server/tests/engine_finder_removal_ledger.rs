@@ -207,13 +207,13 @@ fn caller_problems(
     out
 }
 
+/// The items a leaving file shares, each with the files that use it.
+type Shared = Vec<(String, Vec<String>)>;
+
 /// What is wrong with the rows of files marked move or delete: every top-level `pub` item such
 /// a file defines that code elsewhere uses must be named in its row (where it is carried over,
 /// or that it goes with the file). `shared` gives, for a file, each such item and the files using it.
-fn carry_over_problems(
-    ledger: &str,
-    shared: &dyn Fn(&str) -> Vec<(String, Vec<String>)>,
-) -> Vec<String> {
+fn carry_over_problems(ledger: &str, shared: &dyn Fn(&str) -> Shared) -> Vec<String> {
     let mut out = Vec::new();
     for row in table_rows(ledger).iter().filter(|r| in_folder(&r.path)) {
         if row.verdict != "move" && row.verdict != "delete" {
@@ -346,7 +346,7 @@ fn every_item_a_leaving_file_shares_is_named_in_its_row() {
             users.entry(name).or_default().push(file.clone());
         }
     }
-    let shared = |path: &str| -> Vec<(String, Vec<String>)> {
+    let shared = |path: &str| -> Shared {
         items[path]
             .iter()
             .filter_map(|name| {
