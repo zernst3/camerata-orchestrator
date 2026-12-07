@@ -18,7 +18,7 @@ use std::{
 /// Where the manual clock lives, when a harness asked for one.
 #[cfg(feature = "liveview-review")]
 fn manual_clock() -> Option<&'static PathBuf> {
-    static FILE: std::sync::OnceLock<Option<PathBuf>> = OnceLock::new();
+    static FILE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FILE.get_or_init(|| std::env::var_os("CAMERATA_UNDO_CLOCK_FILE").map(PathBuf::from))
         .as_ref()
 }
