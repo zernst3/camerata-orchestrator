@@ -194,7 +194,7 @@ pub(super) struct Layout<'a> {
     pub first_dep_of_fix: HashMap<String, u32>,
     /// Fix id to how many distinct advisories of it are still to fix: an advisory found in two
     /// lockfiles counts once.
-    pub open_advisories_of_fix: HashMap<String, usize>,
+    pub to_do_advisories_of_fix: HashMap<String, usize>,
     /// Rule id to the Row id of its first convention row, for rules that only hold conventions.
     pub convention_place_of_rule: HashMap<String, String>,
     /// Rules that hold rows which could not be completed.
@@ -218,19 +218,19 @@ impl<'a> Layout<'a> {
         // A fix is a fix only when something on All problems or Dependencies belongs to it.
         let with_problems = fixes_with_problems(rows, sorted_deps);
         let mut first_dep_of_fix = HashMap::new();
-        let mut open_advisories: HashMap<String, std::collections::HashSet<&str>> = HashMap::new();
+        let mut to_do_advisories: HashMap<String, std::collections::HashSet<&str>> = HashMap::new();
         for (i, d) in sorted_deps.iter().enumerate() {
             if !d.facts.fix_id.is_empty() && !crate::finding_status::is_suppressed(&d.status) {
                 first_dep_of_fix
                     .entry(d.facts.fix_id.clone())
                     .or_insert(i as u32 + 1);
-                open_advisories
+                to_do_advisories
                     .entry(d.facts.fix_id.clone())
                     .or_default()
                     .insert(d.advisory_id.as_str());
             }
         }
-        let open_advisories_of_fix: HashMap<String, usize> = open_advisories
+        let to_do_advisories_of_fix: HashMap<String, usize> = to_do_advisories
             .into_iter()
             .map(|(fix, ids)| (fix, ids.len()))
             .collect();
@@ -324,7 +324,7 @@ impl<'a> Layout<'a> {
             first_problem_of_fix,
             first_problem_of_rule,
             first_dep_of_fix,
-            open_advisories_of_fix,
+            to_do_advisories_of_fix,
             convention_place_of_rule,
             not_checked_rules,
             tasks,
@@ -1044,7 +1044,9 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
                     *row,
                     // The advisories still to fix, as listed on the Dependencies sheet: not the
                     // places (`to_do_places`), which count one package in a lockfile once.
-                    dependency_go_text(lay.open_advisories_of_fix.get(&g.id).copied().unwrap_or(0)),
+                    dependency_go_text(
+                        lay.to_do_advisories_of_fix.get(&g.id).copied().unwrap_or(0),
+                    ),
                 ),
                 None => Cell::Empty,
             },

@@ -22,8 +22,13 @@
 //! their values unchanged: a pattern's `fix_order` (once `sequence`, named for a rule that no
 //! longer exists) and its `to_do_places` (once `open_sites`).
 //!
+//! Any PR that means to move a count rewrites `before.json` and must paste the entry diff in its
+//! PR body, because the snapshot holds only a number and a SHA-256 for each surface and a
+//! reviewer could not otherwise see what moved.
+//!
 //! To write `before.json` again (only for a change that means to move a count), run this test
-//! with `CAMERATA_WRITE_COUNT_SURFACES=1`. On a mismatch the entries are written to the temp
+//! with `CAMERATA_WRITE_COUNT_SURFACES=1`. The test refuses to write when the `CI` variable is
+//! set, so a stray variable in CI cannot make it pass on anything. On a mismatch the entries are written to the temp
 //! folder, one file for each input and surface, so they can be compared with the same run on
 //! the commit before.
 
@@ -202,6 +207,7 @@ async fn every_count_of_the_pdf_data_the_workbook_and_the_json_is_as_it_was_befo
     let now = Value::Object(now);
     let golden = format!("{FIXTURES}/before.json");
     if std::env::var_os("CAMERATA_WRITE_COUNT_SURFACES").is_some() {
+        refuse_to_write_in_ci(std::env::var_os("CI").is_some());
         std::fs::write(
             &golden,
             serde_json::to_string_pretty(&now).expect("serializes") + "\n",
@@ -247,4 +253,25 @@ async fn every_count_of_the_pdf_data_the_workbook_and_the_json_is_as_it_was_befo
         "before.json holds the same inputs"
     );
     assert!(drifted.is_empty(), "{}", drifted.join("\n"));
+}
+
+/// Writing the golden is for a person at a desk: in CI it would turn the drift test into a test
+/// that passes on anything.
+fn refuse_to_write_in_ci(ci: bool) {
+    assert!(
+        !ci,
+        "CAMERATA_WRITE_COUNT_SURFACES rewrites before.json and is refused when CI is set; \
+         run it locally and paste the entry diff in the PR body"
+    );
+}
+
+#[test]
+#[should_panic(expected = "is refused when CI is set")]
+fn writing_the_golden_is_refused_in_ci() {
+    refuse_to_write_in_ci(true);
+}
+
+#[test]
+fn writing_the_golden_is_allowed_outside_ci() {
+    refuse_to_write_in_ci(false);
 }

@@ -151,6 +151,7 @@ fn the_fields_named_for_a_deleted_rule_or_for_open_are_renamed() {
         ("report_export/marking.rs", "pub open_sites:"),
         ("xlsx_export/subgroups.rs", "pub open_site_total:"),
         ("xlsx_export/subgroups.rs", "pub open: Vec<SiteFact>"),
+        ("xlsx_export/sheets.rs", "open_advisories"),
     ];
     let sources = production_sources();
     let mut offenders = Vec::new();

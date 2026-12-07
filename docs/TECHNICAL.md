@@ -6999,7 +6999,7 @@ Each of these is computed in one place on the producer side; the release gate ke
 on purpose, because a check that calls the code it checks proves nothing.
 
 - **The grouping.** `review_tree/places.rs::group_by_place` is the one function that groups rows
-  into places, by `place_key` (repo, path, line, and for a whole-file row its rule and, for a
+  into places, by `place_key` (repo, path and line; for a whole-file row its rule as well and, for a
   dependency advisory, its package), in the order places first appear, each with its rows in the
   order they arrive. `places_of` (the counts, the PDF's grid, All problems and the place classes of
   every Fix), `merge_places_where` (the stored places and the export's carriers: the groups of two
