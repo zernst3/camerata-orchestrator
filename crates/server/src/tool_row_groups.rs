@@ -157,7 +157,7 @@ pub(crate) fn share_tool_causes(
         };
         for &i in &idxs {
             if findings[i].group_path != path {
-                findings[i].group_path = path.clone();
+                findings[i].group_path.clone_from(&path);
                 moved = true;
             }
             if folded {

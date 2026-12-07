@@ -246,7 +246,7 @@ fn collapse_shared_fix(
             .collect();
         for mut f in group {
             if f.rule_id == primary {
-                f.also_matches = others.clone();
+                f.also_matches.clone_from(&others);
                 out.push(f);
             } else {
                 absorbed.entry((path.clone(), line)).or_default().push(f);

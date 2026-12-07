@@ -179,7 +179,7 @@ impl DraftStore {
                 }
                 Self::merge(&mut mem, eligible, false);
                 if let Ok(mut m) = store.mem.lock() {
-                    *m = mem.clone();
+                    (*m).clone_from(&mem);
                 }
                 let all_written = ids.iter().all(|id| store.write_project(id).is_ok());
                 // The shared file is moved aside only when every project in it is accounted for:

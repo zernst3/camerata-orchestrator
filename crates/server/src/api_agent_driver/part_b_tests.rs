@@ -164,7 +164,7 @@ fn llm_response_or_cache_discount_field_exists_and_defaults_none() {
     // A response with a discount set (simulates what call_api_inner would produce).
     let resp_cached = LlmResponse {
         or_cache_discount: Some(0.75),
-        ..resp.clone()
+        ..resp
     };
     assert_eq!(resp_cached.or_cache_discount, Some(0.75));
 }

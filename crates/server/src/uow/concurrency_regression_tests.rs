@@ -325,7 +325,7 @@ fn create_blank_makes_a_draft_uow_with_authoring_state() {
 fn append_authoring_turn_records_chat_and_draft() {
     let store = UowStore::new();
     let draft = store.create_blank();
-    let id = draft.story_id.clone();
+    let id = draft.story_id;
 
     let updated = store.append_authoring_turn(
         &id,
@@ -361,7 +361,7 @@ fn append_authoring_turn_records_chat_and_draft() {
 fn link_work_item_links_without_rekey() {
     let store = UowStore::new();
     let draft = store.create_blank();
-    let id = draft.story_id.clone();
+    let id = draft.story_id;
 
     let linked = store.link_work_item(&id, "me/api#7");
     // Key unchanged; ref carries the real id.
@@ -511,7 +511,7 @@ fn add_attachment_stores_and_replaces_by_name() {
         mime: "text/html".to_string(),
         content: "<html>First</html>".to_string(),
     };
-    let updated = store.add_attachment("S-1", a1.clone());
+    let updated = store.add_attachment("S-1", a1);
     assert_eq!(updated.attachments.len(), 1);
     assert_eq!(updated.attachments[0].name, "mockup.html");
     assert_eq!(updated.attachments[0].content, "<html>First</html>");
@@ -784,7 +784,7 @@ fn create_blank_design_marks_root_and_defaults_status() {
     // A child (has draft_parent_id) is NOT a root and carries no status.
     let child = store.create_blank_design(
         Some("Feature".to_string()),
-        Some(root.story_id.clone()),
+        Some(root.story_id),
         Some("p".to_string()),
     );
     assert!(!child.is_design_root, "child is not a root");
@@ -844,7 +844,7 @@ fn set_design_status_persists_and_guards_non_roots() {
     // Setting status on a child node (not a root) is a no-op returning None.
     let child = store.create_blank_design(
         Some("Feature".to_string()),
-        Some(root.story_id.clone()),
+        Some(root.story_id),
         Some("p".to_string()),
     );
     assert!(store

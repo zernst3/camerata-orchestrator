@@ -241,7 +241,7 @@ pub fn adopt_from_applied(
             });
             if entry.body.is_empty() {
                 if let Some(b) = &a.body {
-                    entry.body = b.clone();
+                    entry.body.clone_from(b);
                 }
             }
             if !entry.repos.contains(&a.repo) {
@@ -255,7 +255,7 @@ pub fn adopt_from_applied(
                 ..Default::default()
             });
             if entry.chosen_option.is_none() {
-                entry.chosen_option = a.chosen_option.clone();
+                entry.chosen_option.clone_from(&a.chosen_option);
             }
             if !entry.repos.contains(&a.repo) {
                 entry.repos.push(a.repo.clone());

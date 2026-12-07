@@ -65,7 +65,7 @@ pub(super) fn fixture_report() -> ScanReport {
         ));
     }
     let mut leaky = row("SEC-NO-VENDOR-TOKEN-1", ".env", 3, "critical");
-    leaky.snippet = secret().text.clone();
+    leaky.snippet = secret().text;
     leaky.detail = format!("The line `{}` holds a credential.", secret().text);
     report.findings.push(leaky);
     report.coverage_notes.push(CoverageNote {

@@ -324,7 +324,7 @@ fn return_doubted_row_to_reviewed_severity(
             {
                 return;
             }
-            f.severity = reviewed.clone();
+            f.severity.clone_from(&reviewed);
             f.needs_review = true;
             // The client reads one sentence. The raise notes that put the row at `shown` go to
             // the operator-only detail, and the held note is not written twice.

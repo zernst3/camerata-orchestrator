@@ -76,7 +76,7 @@ fn seed(
     let state = &fx.state;
     let roots = fx.roots();
     let cli = roots.cli_state_dir.clone().unwrap();
-    let claude = roots.claude_projects_dir.clone().unwrap();
+    let claude = roots.claude_projects_dir.unwrap();
     let mut files = Vec::new();
     let mut put = |p: PathBuf, body: String| {
         write(&p, &body);

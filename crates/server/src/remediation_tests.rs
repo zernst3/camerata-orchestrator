@@ -376,7 +376,7 @@ async fn units_that_edit_the_same_file_record_the_earlier_unit_as_a_dependency()
     assert!(first.findings_source().unwrap().depends_on.is_empty());
     assert_eq!(
         second.findings_source().unwrap().depends_on,
-        vec![first.story_id.clone()],
+        vec![first.story_id],
         "the later unit names the earlier one by its story id"
     );
 }

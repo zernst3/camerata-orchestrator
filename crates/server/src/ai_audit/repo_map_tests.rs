@@ -128,7 +128,7 @@ impl LlmPort for Capture {
         self.prompts
             .lock()
             .unwrap()
-            .push((req.prompt.clone(), req.cache_breakpoints.clone()));
+            .push((req.prompt.clone(), req.cache_breakpoints));
         Ok(LlmResponse {
             reported_model: None,
             cli_cost_usd: None,

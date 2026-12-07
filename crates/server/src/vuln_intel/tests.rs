@@ -920,7 +920,7 @@ async fn kev_present_and_epss_unavailable_labels_kev_attaches_no_epss_and_stamps
         );
     }
     // The two stamp lines say so, in the README and in the manifest, and the gate agrees.
-    let provenance = provenance_with(Some(stamp.clone()));
+    let provenance = provenance_with(Some(stamp));
     let readme = crate::product_export_readme("acme-stem", &provenance, true);
     assert!(
         readme.contains("Vulnerability data (CISA KEV) as of 2026-10-27\n"),
@@ -1124,7 +1124,7 @@ fn write_cache_replaces_the_file_whole_and_leaves_no_temp_file() {
     let path = dir.path().join("vuln-intel").join("kev.json");
     let first = feeds::parse_kev(kev_json()).unwrap();
     feeds::write_cache(&path, &first, now());
-    let mut second = first.clone();
+    let mut second = first;
     second.date_released = "2026-10-28".to_string();
     feeds::write_cache(&path, &second, now());
 

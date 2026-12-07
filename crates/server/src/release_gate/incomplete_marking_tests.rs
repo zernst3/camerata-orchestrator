@@ -46,7 +46,6 @@ fn the_cover_of_an_internal_incomplete_export_names_every_part_that_failed_or_di
         .report_json
         .cover
         .internal_incomplete
-        .clone()
         .expect("the cover is marked");
     assert_marks(&cover, "the cover marking");
 }

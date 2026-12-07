@@ -63,7 +63,7 @@ fn cover_brand_is_some_when_report_options_brand_is_set() {
     let mut opts = empty_opts();
     opts.brand = "Cantus Works".to_string();
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &opts,
     );
@@ -80,7 +80,7 @@ fn cover_brand_is_none_with_no_brand_option_set_the_neutral_fallback_case() {
     let f = finding("SEC-1", "a.rs", 1, "low");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -138,7 +138,7 @@ fn priority_grid_places_findings_in_the_right_severity_by_effort_cell() {
         vec![],
     );
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -190,7 +190,7 @@ fn priority_grid_excludes_accepted_and_informational_but_counts_them() {
     );
     let report = report_with(vec![accepted, info], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -214,7 +214,7 @@ fn priority_grid_excludes_accepted_and_informational_but_counts_them() {
 fn priority_grid_is_empty_when_no_action_tier_findings_exist() {
     let report = report_with(vec![], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -249,7 +249,7 @@ fn three_things_items_carry_the_authored_impact_when_present() {
     f.effort = Some("low".to_string());
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -264,7 +264,7 @@ fn three_things_items_impact_is_none_for_an_unauthored_rule() {
     let f = finding("ARCH-1", "a.rs", 1, "critical");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -277,7 +277,7 @@ fn three_things_items_impact_is_none_for_an_unauthored_rule() {
 fn methodology_next_steps_reports_no_fix_rate_for_a_zero_candidate_run() {
     let report = report_with(vec![], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -310,7 +310,7 @@ fn methodology_next_steps_states_the_decision_count_not_the_placeholder_sentence
     );
     let report = report_with(vec![f1, f2, f3, f4], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -442,7 +442,7 @@ fn a_failed_pass_renders_the_not_computed_disclosure_in_both_methodology_and_sum
         scope_note: false,
     }];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &internal_opts(),
     );
@@ -480,7 +480,7 @@ fn no_failed_pass_means_no_not_computed_disclosure_anywhere() {
         "sanity: the base fixture has no failed pass"
     );
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -587,7 +587,7 @@ fn a_failed_estimation_pass_is_disclosed_and_unestimated_rows_still_ship() {
         scope_note: false,
     }];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &internal_opts(),
     );
@@ -956,7 +956,7 @@ fn no_dispositions_at_all_is_raw_review_state() {
     let f = finding("SEC-1", "a.rs", 1, "critical");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -976,7 +976,7 @@ fn baseline_or_inline_disposition_alone_does_not_flip_review_state_to_reviewed()
     inline.status = "suppressed-inline".to_string();
     let report = report_with(vec![baseline, inline], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -998,7 +998,7 @@ fn a_single_auditor_disposition_flips_the_whole_export_to_reviewed() {
     dispositions.insert(finding_key(&f1), wire("Ignored", "defense in depth", ""));
     let report = report_with(vec![f1, f2], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -1027,9 +1027,9 @@ fn req_pass2_10_a_confirmed_finding_is_distinguishable_from_an_unopened_one_in_t
     let never_opened = finding("SEC-2", "b.rs", 2, "critical");
     let mut dispositions = HashMap::new();
     dispositions.insert(finding_key(&confirmed), wire("Confirmed", "", ""));
-    let report = report_with(vec![confirmed.clone(), never_opened.clone()], vec![]);
+    let report = report_with(vec![confirmed, never_opened], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -1096,9 +1096,9 @@ fn req_pass2_10_confirmed_keeps_the_severity_derived_bucket_and_still_counts_as_
     let confirmed = finding("SEC-1", "a.rs", 1, "critical");
     let mut dispositions = HashMap::new();
     dispositions.insert(finding_key(&confirmed), wire("Confirmed", "", ""));
-    let report = report_with(vec![confirmed.clone()], vec![]);
+    let report = report_with(vec![confirmed], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -1122,7 +1122,7 @@ fn raw_export_carries_the_draft_flag_and_a_fully_reconciling_engine_voiced_narra
     f2.confidence = Some("needs-review".to_string());
     let report = report_with(vec![f1, f2], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1205,7 +1205,7 @@ fn reviewed_export_reconciles_in_auditor_voice_with_no_draft_flag() {
 
     let report = report_with(vec![ignored, held, excluded], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -1270,7 +1270,7 @@ fn reviewed_export_reconciles_in_auditor_voice_with_no_draft_flag() {
 fn zero_candidates_raw_scan_keeps_the_empty_state_sentence() {
     let report = report_with(vec![], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1647,7 +1647,7 @@ fn cover_prepared_by_is_never_blank_with_default_options() {
     let f = finding("SEC-1", "a.rs", 1, "low");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1664,7 +1664,7 @@ fn cover_code_volume_is_none_when_the_scan_has_no_real_line_count() {
     report.code_lines = 0;
     report.code_lines_by_language = Vec::new();
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1682,7 +1682,7 @@ fn cover_code_volume_is_some_with_real_lines_and_language_breakdown_when_known()
     let f = finding("SEC-1", "a.rs", 1, "low");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1736,7 +1736,7 @@ async fn cover_stats_high_bucket_also_reflects_post_merge_counts() {
     );
     let report = report_with(merged, vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );

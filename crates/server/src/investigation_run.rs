@@ -1474,8 +1474,8 @@ mod tests {
         }
 
         // Reload BOTH stores from disk — the pause point survived the restart.
-        let clarifications = ClarificationStore::at(clar_path.clone());
-        let resume = ClarifyResumeStore::at(resume_path.clone());
+        let clarifications = ClarificationStore::at(clar_path);
+        let resume = ClarifyResumeStore::at(resume_path);
 
         // The clarification survived and is still open.
         let restored_q = clarifications
@@ -1734,7 +1734,7 @@ mod tests {
         let existing = vec![
             approved.clone(),
             rejected.clone(),
-            pending.clone(),
+            pending,
             hand_typed.clone(),
         ];
 

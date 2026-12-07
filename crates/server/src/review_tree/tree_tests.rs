@@ -644,7 +644,7 @@ fn collapse_requires_same_family_same_file_and_same_place() {
 
     // The external tool that enforces the native rule IS the same family.
     let out = collapse(vec![
-        base.clone(),
+        base,
         tool_row(
             "camerata.security.sql-string-concat-python",
             "semgrep",

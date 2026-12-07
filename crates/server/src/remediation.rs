@@ -1168,7 +1168,7 @@ mod tests {
             fp.clone(),
             ignored.clone(),
             debt.clone(),
-            untouched.clone(),
+            untouched,
         ];
         let dispositions = triage(&[
             (&confirmed, "Confirmed"),
@@ -1360,7 +1360,7 @@ mod tests {
     #[test]
     fn retest_verdict_does_not_confuse_another_rule_with_the_same_snippet() {
         let a = sf("A-1", "src/a.rs", 1, "same");
-        let src = source_with(vec![a.clone()], &["A-1"]);
+        let src = source_with(vec![a], &["A-1"]);
         // Another rule on the same line, and the same line under another rule elsewhere: neither
         // is this finding.
         let report = report_with(vec![
@@ -1664,7 +1664,7 @@ mod tests {
         let twin = sf("SEC-A-1", "src/new.rs", 5, "risky call");
         let src = source_with(vec![old.clone(), twin], &["SEC-A-1"]);
         let v = retest_verdict(&src, &report, &covered);
-        assert_eq!(v.resolved, vec![old.fingerprint.clone()]);
+        assert_eq!(v.resolved, vec![old.fingerprint]);
         assert!(v.moved.is_empty());
     }
 

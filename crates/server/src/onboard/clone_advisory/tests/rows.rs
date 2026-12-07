@@ -72,7 +72,7 @@ async fn the_four_rows_land_in_one_sub_group_of_the_tree() {
     let (all, outcome) = four_site_outcome().await;
     let tools = ToolMap::builtin();
     let mut alloc = SubgroupAllocator::new();
-    let (mut rows, sub_nodes) = group_semantic(outcome.findings.clone(), &all, &tools, &mut alloc);
+    let (mut rows, sub_nodes) = group_semantic(outcome.findings, &all, &tools, &mut alloc);
     assert_eq!(rows.len(), 4, "grouping returns every row");
     let tree = build_tree(
         &mut rows,

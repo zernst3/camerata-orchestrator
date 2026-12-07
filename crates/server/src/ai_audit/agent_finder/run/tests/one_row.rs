@@ -278,7 +278,7 @@ async fn a_problem_listing_six_places_is_six_rows_in_one_fix() {
         "the problem and six places (its own place skipped, a repeat once): {rows:?}"
     );
     assert!(own.iter().all(|f| f.also_locations.is_empty()), "A11");
-    let ids = fix_ids_of(rows.clone(), |f| f.rule_id == "ARCH-ONE-1");
+    let ids = fix_ids_of(rows, |f| f.rule_id == "ARCH-ONE-1");
     assert_eq!(ids.len(), 1, "one Fix, never six: {ids:?}");
 }
 

@@ -905,7 +905,7 @@ pub fn settle_dependency_scopes(
             }
             f.captures
                 .insert(ORIGINAL_SEVERITY_CAPTURE.to_string(), base.clone());
-            f.severity = target.clone();
+            f.severity.clone_from(&target);
             crate::severity_bounds::record_adjustment(f, lowered_sentence(&base, &target));
         }
         let lowered = (target != base).then_some((base.as_str(), target.as_str()));

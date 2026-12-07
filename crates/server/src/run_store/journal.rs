@@ -1198,6 +1198,8 @@ impl StoredRow {
 }
 
 /// The files of a batch and of every batch sent after it for its failed rows, oldest first.
+// The loop's `while let` moves `next`, so `clone_from` has no buffer to reuse.
+#[allow(clippy::assigning_clones)]
 fn batch_chain(dir: &Path, key: &str, n: usize) -> Vec<(String, usize, BatchFile)> {
     let mut chain = Vec::new();
     let mut next = Some((key.to_string(), n));
@@ -1517,7 +1519,7 @@ impl BatchApi for JournalBatchApi {
                     && !chain.iter().any(|(k, i, _)| *k == key2 && *i == n2)
                     && !linked_from_elsewhere.contains(&(key2.clone(), n2))
                 {
-                    link_to = Some(file.batch_id.clone());
+                    link_to = Some(file.batch_id);
                     break;
                 }
                 n2 += 1;

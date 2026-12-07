@@ -541,7 +541,7 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
         let own = sealed.findings.iter().find(|f| f.line == 61).unwrap();
         let confirmed = Decision {
             key: own.site_key.clone(),
-            ..confirmed.clone()
+            ..confirmed
         };
         build_report_json(
             &apply_overlay(&sealed, &[confirmed], &[], &[]),
