@@ -4,7 +4,7 @@
 //! editable in Settings. This module is the one registry of those numbers:
 //!
 //! - [`LimitKey`] names each run limit and [`LimitKey::spec`] gives its label, help sentence, unit,
-//!   default and bounds, and which code reads it ([`ReadBy`]).
+//!   default, bounds and which code reads it ([`ReadBy`]).
 //! - [`SavedLimits`] is what a project stores (`Project::limits` in `camerata_app_core`). It keeps
 //!   the saved values raw, so a value that cannot be read never breaks loading the project: it is
 //!   refused when the limits are resolved, with a sentence naming the setting.
@@ -18,7 +18,7 @@
 //! A run reads its limits once, when it starts. A setting changed while a run is going applies to
 //! the next run start; the running run keeps the values it started with.
 //!
-//! The effort settings (Automatic effort, the per-tier effort used when it is off, and each
+//! The effort settings (Automatic effort, the per-tier effort used when it is off and each
 //! inspection stage's effort) are saved beside the run limits and shown in the same Settings
 //! section.
 
@@ -511,7 +511,7 @@ fn effort_value(setting: &str, raw: &Value) -> Result<&'static str, LimitError> 
 
 impl SavedLimits {
     /// Check every saved value and build the [`Limits`] a run reads. Fails closed: an unknown
-    /// key, a value that is not a whole number, or one outside its bounds is refused with a
+    /// key, a value that is not a whole number or one outside its bounds is refused with a
     /// sentence naming the setting. It never falls back to the default.
     pub fn resolve(&self) -> Result<Limits, LimitError> {
         let mut limits = Limits::defaults();

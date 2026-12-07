@@ -4247,7 +4247,7 @@ asks "Reset all limits on this project to their defaults?" with **Cancel** and *
 **Effort** holds the check box **Automatic effort** (on by default: Camerata picks each agent's
 effort). Turn it off and one select per model tier appears (Haiku, Sonnet, Opus, Fable; each
 defaults to high). Below, **Inspection stage effort** lists each inspection stage with the effort it
-asks for: scan passes high, fix writing low, and alternatives, detail writing, calibration, group
+asks for: scan passes high, fix writing low; alternatives, detail writing, calibration, group
 review and rule fit medium. It never changes on its own.
 
 **Context per role** and **Review table** are filled by their own stories; for now each says it is

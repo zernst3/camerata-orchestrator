@@ -1184,7 +1184,7 @@ child driver shares. A setting saved while a run is going applies from the next 
 
 **Fail closed.** An unknown key, a value that is not a whole number or one outside its bounds is
 refused with a `LimitError` whose sentence names the setting and says where to fix it. The run
-start answers 409 with it, a dev run fails with it, and `GET /api/projects/:id/limits` returns the
+start answers 409 with it, a dev run fails with it and `GET /api/projects/:id/limits` returns the
 defaults with `refused` set to it. Nothing falls back to a default silently.
 
 **Agents at once** counts every run that holds an agent (`Planned`, `Executing`, `Gating`); a run
@@ -1198,7 +1198,7 @@ whole set; 400 with `{ error, setting }` for a value out of its bounds, and noth
 
 **The guard.** `crates/api-types/src/limits/guard_tests.rs` scans every crate's `src/` and
 `tests/` and fails if a constant or static is declared for a registered limit (its own name such
-as `AGENTS_AT_ONCE`, `DEFAULT_` / `MAX_` forms, or a name it replaced such as `MAX_ITERATIONS`). It
+as `AGENTS_AT_ONCE`, `DEFAULT_` / `MAX_` forms or a name it replaced such as `MAX_ITERATIONS`). It
 also checks every `ReadBy::Code` file really reads its limit. Together with the private `Limits`
 type this is the test that fails if a limit constant is read without a setting behind it.
 

@@ -51,7 +51,7 @@ fn workspace_sources() -> Vec<(PathBuf, String)> {
 }
 
 /// The constant names a limit may not be declared under: its own name in capitals with the usual
-/// prefixes, and every name it replaced.
+/// prefixes and every name it replaced.
 fn forbidden_names(key: LimitKey) -> Vec<String> {
     let own = key.id().to_ascii_uppercase();
     let mut names = vec![

@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! The limits routes and the run start check (#673): load and save contracts, the refusal of an
-//! out-of-range or unreadable value by name, and a run started after a change seeing it.
+//! out-of-range or unreadable value by name and a run started after a change seeing it.
 
 use std::sync::Arc;
 

@@ -379,7 +379,7 @@ fn RunLimitsPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Eleme
     }
 }
 
-/// Effort: Automatic effort, the per-tier pickers when it is off, and each inspection stage.
+/// Effort: Automatic effort, the per-tier pickers when it is off and each inspection stage.
 #[component]
 fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element {
     let Some(d) = draft() else {
