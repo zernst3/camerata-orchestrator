@@ -1,10 +1,14 @@
 //! The Fix of a dependency advisory that reaches the project through a parent package (#643).
 //!
 //! Installing the transitive package's fixed version as a direct dependency does not change the
-//! version the parent pulls in: the package manager resolves it inside the range the parent asks
-//! for. So the action is on the parent: it must pull in the fixed transitive version. This module is the ONE producer of that sentence. The row's own Fix (the
-//! app's detail), the Dependencies sheet and its JSON dataset, the workbook's Fix and worked
-//! example and the PDF's data all read it from here, so they agree.
+//! version the parent pulls in: the package manager resolves it inside the version ranges of the
+//! parent's dependency tree (the parent's own range, or that of a package further down when the
+//! package comes in at depth two or more). So the action is on the parent: it must pull in the
+//! fixed transitive version.
+//!
+//! This module is the ONE producer of that sentence. The row's own Fix (the app's detail), the
+//! Dependencies sheet and its JSON dataset, the workbook's Fix and worked example and the PDF's
+//! data all read it from here, so they agree.
 //!
 //! Everything is read from the row's stored captures: the upgrade action (`dep_upgrade`, written
 //! by the regroup from the lockfile's tree), the parent's version in the lockfile
@@ -169,8 +173,12 @@ pub(crate) fn label(ups: &[&ParentUpgrade]) -> Option<String> {
 }
 
 /// The Fix's cause: the sentence, then what the client does with it, because the inspection
-/// does not look up which parent version pulls the fix in (#624). The range the parent asks for
-/// may already allow the fixed version, and no parent release may pull it in yet: both are said.
+/// does not look up which parent version pulls the fix in (#624). The version ranges inside the
+/// parent's dependency tree may already allow the fixed version, and no parent release may pull
+/// it in yet: both are said. The parent is the direct dependency whose tree reaches the package at
+/// any depth (web -> body-parser -> qs), so the cause speaks of the ranges inside the parent's
+/// tree, never of the range the parent itself asks for, which may not name the package at all.
+/// Checking those ranges offline from the lockfile is #827.
 pub(crate) fn cause(ups: &[&ParentUpgrade]) -> Option<String> {
     let (parent, _, needs) = gathered(ups)?;
     let (fixed, override_for) = match needs.iter().next() {
@@ -178,10 +186,10 @@ pub(crate) fn cause(ups: &[&ParentUpgrade]) -> Option<String> {
         _ => ("the fixed versions".to_string(), "each package".to_string()),
     };
     Some(format!(
-        "{} This inspection does not look up which {parent} version does that. If the range \
-         {parent} asks for already allows {fixed}, updating the lockfile is enough. Otherwise \
-         check the {parent} releases for one that does, and if none does yet, add an override \
-         for {override_for} until one ships.",
+        "{} This inspection does not look up which {parent} version does that. If the version \
+         ranges inside {parent}'s dependency tree already allow {fixed}, updating the lockfile is \
+         enough. Otherwise check the {parent} releases for one that does, and if none does yet, \
+         add an override for {override_for} until one ships.",
         fix_text(ups)?
     ))
 }

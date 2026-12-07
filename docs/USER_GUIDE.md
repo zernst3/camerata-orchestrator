@@ -3343,16 +3343,21 @@ problem once except All source rows. The full list, with the glossary, is in
 action in one repo, not one lockfile. A direct dependency gets "Upgrade <package> to >= <version>",
 with the highest fixed version among its advisories, and the fix lists every advisory that upgrade
 closes, across every lockfile of the repo. A package that comes in through another package is grouped
-under the direct dependency that brings it in, and its fix tells you to act on that parent, not to
-install the package yourself, because the package manager picks the version inside the range the
-parent asks for. The fix names the
-parent, its version in your lockfile, the package with the advisory and the lowest version that fixes
-it, for example: "Upgrade web from version 1.0.0 to a version that pulls in qs 6.2.0 or later. qs is
-not a direct dependency. It comes in through web, so web is the package to upgrade." The inspection
-does not look up which release of the parent does that. If the range the parent asks for already
-allows the fixed version, updating the lockfile is enough. Otherwise check the parent's releases for
-one that does, and if none does yet, add an override for the package until one ships. The same sentence appears in the fix, its worked example, the advisory's own fix in
-the app, the What to do column of the Dependencies sheet and the PDF. A package no direct
+under the direct dependency that brings it in, at any depth, and its fix tells you to act on that
+parent, not to install the package yourself, because the package manager picks the version inside
+the version ranges of the parent's dependency tree. The fix names the parent, its version in your
+lockfile, the package with the advisory and the lowest version that fixes it, for example: "Upgrade
+web from version 1.0.0 to a version that pulls in qs 6.2.0 or later. qs is not a direct dependency.
+It comes in through web, so web is the package to upgrade." The inspection does not look up which
+release of the parent does that. If the version ranges inside the parent's dependency tree already
+allow the fixed version (when qs comes in through body-parser, which web depends on, the range that
+matters is body-parser's), updating the lockfile is enough. Otherwise check the parent's releases
+for one that does, and if none does yet, add an override for the package until one ships. Each
+advisory's own fix in the app and its What to do cell on the Dependencies sheet name that
+advisory's lowest fixed version. The fix, its worked example and the PDF use the same wording but
+name every package the parent brings in, each with the highest of its lowest fixed versions: two
+advisories of qs fixed in 6.0.4 and 6.2.0 have rows that name 6.0.4 and 6.2.0, and a fix that names
+qs 6.2.0. A package no direct
 dependency reaches gets an override fix (unless a workspace folder pattern could not be read, when
 the fix says to upgrade the package and makes no claim about who brings it in), and an advisory with
 no fixed version yet gets its own fix. Direct and transitive status is read from `package-lock.json`

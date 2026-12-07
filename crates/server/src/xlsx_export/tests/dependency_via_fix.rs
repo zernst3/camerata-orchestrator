@@ -42,6 +42,12 @@ fn advisory(coord: &str, fixed: &str, severity: &str, id: &str) -> Finding {
 }
 
 /// A project whose direct dependencies are `web` (which brings `qs` in) and `lodash`.
+///
+/// web 1.0.0 asks for qs `^6.0.0`, which already allows the fixed 6.2.0: here a lockfile refresh
+/// would fix the advisory with no web upgrade, as the Fix's cause says. The row text still names
+/// the web upgrade, as #643 asks. When the offline range check (#827) is built, the expected text
+/// for this fixture changes to the lockfile refresh; the two-level fixture below is the one to
+/// give a range that does not allow the fix.
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -165,9 +171,9 @@ fn a_via_dependency_fix_names_the_parent_upgrade_on_every_surface() {
         fix.cause,
         format!(
             "{VIA_FIX} This inspection does not look up which web version does that. If the \
-             range web asks for already allows qs 6.2.0 or later, updating the lockfile is \
-             enough. Otherwise check the web releases for one that does, and if none does yet, \
-             add an override for qs until one ships."
+             version ranges inside web's dependency tree already allow qs 6.2.0 or later, \
+             updating the lockfile is enough. Otherwise check the web releases for one that does, \
+             and if none does yet, add an override for qs until one ships."
         )
     );
     for text in [
@@ -382,6 +388,29 @@ fn a_fix_with_several_transitive_packages_names_each_minimum_once() {
         ],
         &sources(&dir),
     );
+    // Each row names its own advisory's minimum, as a direct row does; the Fix names every
+    // package once, with the highest minimum of each.
+    let row_fix = |id: &str| -> Option<String> {
+        report
+            .findings
+            .iter()
+            .find(|f| f.captures.get("advisory").map(String::as_str) == Some(id))
+            .and_then(|f| f.fix_specific.clone())
+    };
+    for (id, needs) in [
+        ("GHSA-1", "qs 6.0.4 or later"),
+        ("GHSA-2", "qs 6.2.0 or later"),
+        ("GHSA-3", "minimist 1.2.6 or later"),
+    ] {
+        let text = row_fix(id).expect("the row's Fix");
+        assert!(
+            text.starts_with(&format!(
+                "Upgrade web from version 1.0.0 to a version that pulls in {needs}."
+            )),
+            "{id}: {text:?}"
+        );
+    }
+
     let sealed = report.seal();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
     let (rows, deps) = partition_rows_for(&reviewed, None, &HashMap::new(), false);
@@ -416,5 +445,64 @@ fn a_fix_with_more_than_five_transitive_packages_names_five_and_counts_the_rest(
              These packages are not direct dependencies. They come in through web, so web is the \
              package to upgrade."
         )
+    );
+}
+
+/// A project whose direct dependency `web` asks for no `qs` range at all: `qs` comes in two levels
+/// down, through `body-parser`, and the range that decides its version is body-parser's.
+fn two_level_project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"dependencies":{"web":"^1.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("package-lock.json"),
+        r#"{"lockfileVersion":3,"packages":{
+ "":{"dependencies":{"web":"^1.0.0"}},
+ "node_modules/web":{"version":"1.0.0","dependencies":{"body-parser":"^1.0.0"}},
+ "node_modules/body-parser":{"version":"1.19.0","dependencies":{"qs":"^6.0.0"}},
+ "node_modules/qs":{"version":"6.0.1"}}}"#,
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn a_package_two_levels_down_names_the_direct_parent_and_the_cause_reads_for_any_depth() {
+    // web -> body-parser -> qs. The direct dependency web is the package to upgrade, and the cause
+    // must not send the client to web's own range for qs: web asks for none. It speaks of the
+    // ranges inside web's dependency tree, which is true at any depth.
+    let dir = two_level_project();
+    let report = settled(
+        vec![advisory("qs@6.0.1", "6.2.0", "high", "GHSA-1")],
+        &sources(&dir),
+    );
+    let qs = row(&report, "qs");
+    assert_eq!(qs.fix_specific.as_deref(), Some(VIA_FIX), "the row's Fix");
+    assert!(!VIA_FIX.contains("body-parser"));
+
+    let sealed = report.seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let (rows, deps) = partition_rows_for(&reviewed, None, &HashMap::new(), false);
+    assert_eq!(sheet_action(&deps, "qs"), VIA_FIX, "the Dependencies sheet");
+    let fixes = subgroups::fix_facts(&reviewed, &rows, &deps, None, true);
+    let fix = fix_of(&fixes, "qs");
+    assert_eq!(fix.fix, VIA_FIX, "the Fix's fix");
+    assert_eq!(fix.label, "Upgrade web to pull in qs 6.2.0 or later");
+    assert_eq!(
+        fix.cause,
+        format!(
+            "{VIA_FIX} This inspection does not look up which web version does that. If the \
+             version ranges inside web's dependency tree already allow qs 6.2.0 or later, \
+             updating the lockfile is enough. Otherwise check the web releases for one that does, \
+             and if none does yet, add an override for qs until one ships."
+        )
+    );
+    assert!(
+        !fix.cause.contains("range web asks for"),
+        "web asks for no qs range: {:?}",
+        fix.cause
     );
 }

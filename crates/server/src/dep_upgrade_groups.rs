@@ -171,18 +171,32 @@ impl Reach {
     /// The versions of the direct dependency `direct` whose tree reaches `package` at `version`
     /// (at any installed version when `version` is empty, as [`Self::parents_of`] reads it).
     /// Empty when none does or the lockfile gives it no version.
+    ///
+    /// With a version this is one map lookup; only a row with no stored version scans the map,
+    /// so a large monorepo lockfile does not cost rows times map entries.
     pub(crate) fn versions_of(
         &self,
         direct: &str,
         package: &str,
         version: &str,
     ) -> BTreeSet<String> {
+        let non_empty = |vs: &BTreeSet<String>| -> BTreeSet<String> {
+            vs.iter().filter(|v| !v.is_empty()).cloned().collect()
+        };
+        if !version.is_empty() {
+            return self
+                .via_versions
+                .get(&(
+                    (package.to_string(), version.to_string()),
+                    direct.to_string(),
+                ))
+                .map(non_empty)
+                .unwrap_or_default();
+        }
         self.via_versions
             .iter()
-            .filter(|(((name, v), d), _)| {
-                name == package && d == direct && (version.is_empty() || v == version)
-            })
-            .flat_map(|(_, vs)| vs.iter().filter(|v| !v.is_empty()).cloned())
+            .filter(|(((name, _), d), _)| name == package && d == direct)
+            .flat_map(|(_, vs)| non_empty(vs))
             .collect()
     }
 }
