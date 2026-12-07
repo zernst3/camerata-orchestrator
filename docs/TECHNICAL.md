@@ -4736,6 +4736,14 @@ on-demand `real_first_run_provision` test (`--ignored`, needs the network).
 
 ### The engine finder (`ai_audit::audit_repo`, `audit_run.rs`)
 
+The Engine finder is being removed (#283). What happens to each of its files, tests and callers
+(keep, move or delete, and why) is in
+[`docs/design/engine-finder-removal-ledger.md`](design/engine-finder-removal-ledger.md);
+`crates/server/tests/engine_finder_removal_ledger.rs` fails when a file under `ai_audit/` has no
+row there, when a file the caller sweep finds (the search terms are in the ledger and in the
+test's `SWEEP_TERMS`) has no caller row, when a row gives no reason or when a file marked move or
+delete defines a `pub` item other code uses and its row does not say where that item goes.
+
 | Step | What it does | Model |
 |---|---|---|
 | Alternatives | For each rule with several options, one call decides which option the repo follows, that no convention exists or that the rule does not apply. Rules marked `violates` in the chosen option become defect rows. Skipped for a rule the operator forced. | the scan model |
@@ -6189,7 +6197,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
-| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean] [--force]` | Write a demo review project into a data directory through the server's own stores. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
+| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|pack] [--force]` | Write a demo review project into a data directory through the server's own stores. `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
 | `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A cut-off last line or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
@@ -7667,6 +7675,18 @@ Partial means the run store's state is incomplete or the check refuses the repor
 **Who installs it.** The command line never installs the entry (ruling D1 and #499: `camerata schedule print-launchd` only prints it). The only installer is the owner's click on **Install** in the app's Schedule health view, which a later part of #794 adds.
 
 **Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the closed key set, no environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. None touches the file system or launchd.
+
+## 6z. AI pattern rules and the browser rule (#371)
+
+**What it is.** The `ai-app` rules the code settles on its own, today, without the AI surface map: a named switch in an SDK's options, a call shape, a keyword argument. They live in `crates/checks/src/ai_app/patterns/`, beside the map, and each is an ordinary `ArchChecker`. `patterns::checkers()` lists them, one line per rule, and `all_checkers()` takes that list whole, so a new pattern rule (#372, #373, #379, #383 next) adds its file and one line there and never edits `arch_checker.rs`. Like every checker, a pattern checker's findings count only where the repo selected its rule, and `ai-app` rules are listed for every repo and recommended where stack detection found an AI library (#370).
+
+**The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. A file the highlighter cannot read within its limits (time, line length and nesting depth) gives no view. `patterns::runtime` decides where a JavaScript or TypeScript file runs and answers with the map's own `Fact<Runtime>`: the `"use client"` and `"use server"` directives first; then server paths (Supabase and Netlify function folders are edge functions; `pages/api/`, `app/api/`, `route.*` under `app/`, any `server/` folder, a top-level `api/` folder and `*.server.*` files are server code); then browser paths (`pages/` outside `pages/api/`, and `src/components/` in a repo with no app router; in a repo with an app router, any `app/**/page.*` or `app/**/layout.*`, a `src/components/` file without `"use client"` is a server component unless a client component imports it, so its path decides nothing there); then imports, followed until nothing changes: a file left open that is imported only by browser files is browser code, and one imported only by server code is server code (imports from test files do not count). Anything else is not determined, with the reason. App router detection is repo-wide today: in a monorepo, one package's app router makes a sibling package's `src/components/` not determined (the safe direction, a `NotAssessed` row instead of a finding); scoping it per package is on #786. The call-site extractor (#458) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
+
+**`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` option, so a provider URL in the body of a call to the app's own endpoint is not a host. An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, OWASP LLM02:2025 and LLM10:2025, CWE-522) were confirmed against their published pages on 2026-12-06.
+
+**On the map later.** The map slot `ai_app/checks/browser_provider.rs` (#371 in `CHECK_SLOTS`) stays empty: the map has no call sites until #458, and its `runtime` fact has no extractor yet, so a check over the map would report nothing today. When the wire-up story feeds the map, the browser rule can move onto it with the same runtime decision; until then the pattern checker answers the rule.
+
+**Planted cases.** The sample app's `web/` folder is a made-up Next.js client: a client component with the switch (`ChatBox.tsx`), the switch with a `NEXT_PUBLIC_` key (`DemoChat.tsx`, one finding that points to the other rule), a client fetch to a model host with an `x-api-key` header (`QuickAsk.tsx`) and the twins: the switch only in a comment and a string, the same constructor in an app router route handler and in a `pages/api` route, a model host fetch with no auth header and a client call to the app's own `/api/chat`. `patterns/planted_tests.rs` runs every pattern checker over the sample app and holds each rule case in the key to it. It fails when a pattern rule has no planted finding or no twin and on any finding the key does not plant.
 
 ## 7. Persistence
 
@@ -10248,7 +10268,17 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   rehearsal's recorded judgments (the shared kit above) and makes no model call. Its provider
   clients find the harness's own refusing proxy and no provider key, so a call that went around the
   seams fails `assert_no_model_calls` instead of being refused unseen. A story adds its
-  own seed and screen from its own test file; `docs/UI_TESTING.md` (Tier 4) says how. A watchdog
+  own seed and screen from its own test file; `docs/UI_TESTING.md` (Tier 4) says how. The Agent Pack's
+  lane (#773) has its own test binary (`crates/ui/tests/clickthrough_pack.rs`) on the same harness
+  and the same whole-app mount (no second mount: the pack's route is its nav tab). Its seed,
+  `Seed::Pack`, is `camerata seed-review --variant pack` (`crates/server/src/seed/pack.rs`): the
+  made-up client project Acme on a client engagement, its one repository `acme/agent-pack-sample`
+  as a real git clone holding the files a coding tool reads beside the inspected code and one
+  sealed, released inspection of it, the same bytes every time apart from the moments the server
+  stamps its own writes. Its hook (`stack.pack_sample()`) commits a client's edit to the clone and
+  re-runs the token-free check at the new commit: a deterministic-only re-inspection through the
+  server's own start route, which is where the pack's check runs (#554). A client inspection
+  refuses to start on a build with uncommitted changes, so the hook needs a committed build. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
@@ -10373,9 +10403,22 @@ without a model call (and at no cost to this attempt), anything else goes to the
 the same retries, outage stop and spend limit. Merging, ranking, ordering and the report are
 therefore always recomputed from stored plus new results, and a run resumed after a failure
 gives the export an uninterrupted run gives (a test compares them, for a failed scan pass, a
-failed sub pass, a malformed answer and two repos). Prompt delimiter tokens are drawn from the
-run's own random seed and the framed text (`prompt_frame::with_seed`), so a prompt is the same
-text on a resume and a stored answer matches it; the seed never leaves the run folder.
+failed sub pass, a malformed answer and two repos). Coverage notes and failed passes are never
+carried over from an earlier attempt: the attempt that writes the report makes every one again,
+the scan tools' notes (`merge_scan_preview`) included. So a pass that did not run is disclosed
+again, once, whatever stage the earlier attempt stopped in: before the scan tools (the fix stage)
+or after them (the group review), and however many times the run was resumed (#637,
+`inspect_resume_e2e/coverage_notes.rs`). A tool that did not run on an earlier attempt and runs
+on the resume replaces the gap with its results, because the report states what the attempt that
+wrote it ran. The tests that compare a resumed export with an uninterrupted one therefore hold
+the tool set fixed: `inspect_resume_e2e` turns semgrep off in every run
+(`scan_tools::DISABLE_SEMGREP_ENV_VAR`), because the shared per-user tooling folder can be
+provisioned by another process while a test runs. That is how the two exports came to differ in
+CI: a spawned binary of a build before #587 installed semgrep there mid-suite.
+
+Prompt delimiter tokens are drawn from the run's own random seed and the framed text
+(`prompt_frame::with_seed`), so a prompt is the same text on a resume and a stored answer matches
+it; the seed never leaves the run folder.
 
 **Interrupted runs.** The lock on a run is the operating system's lock on `lock.json`
 (`File::try_lock`), held for as long as the process keeps the file open: the kernel releases it

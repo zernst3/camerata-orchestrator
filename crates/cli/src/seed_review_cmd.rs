@@ -1,6 +1,6 @@
-//! `camerata seed-review <fixture dir> --data-dir <dir> [--variant moved] [--force]`: write a demo
-//! review project into a data directory, so the liveview build and the desktop smoke checklist
-//! (review UI spec sections 13 and 14) open a realistic project without a paid scan.
+//! `camerata seed-review <fixture dir> --data-dir <dir> [--variant moved|clean|pack] [--force]`:
+//! write a demo review project into a data directory, so the liveview build and the desktop smoke
+//! checklist (review UI spec sections 13 and 14) open a realistic project without a paid scan.
 //!
 //! The work is [`camerata_server::seed`]: every record goes through the server's own stores and
 //! routes, with no model call and no network. This module is the command's arguments and its
@@ -21,6 +21,9 @@ pub enum VariantArg {
     Moved,
     /// The base project with every held row released: the release gate refuses nothing.
     Clean,
+    /// The Agent Pack's project: a made-up client's sample repository, its clone holding the
+    /// files a coding tool reads and one released inspection of it, on a client engagement.
+    Pack,
 }
 
 impl From<VariantArg> for Variant {
@@ -29,6 +32,7 @@ impl From<VariantArg> for Variant {
             VariantArg::Base => Variant::Base,
             VariantArg::Moved => Variant::Moved,
             VariantArg::Clean => Variant::Clean,
+            VariantArg::Pack => Variant::Pack,
         }
     }
 }

@@ -22,6 +22,7 @@ tests would not catch a real bug.
 | integrity gate | not yet run | | open item in the repo hardening work order |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
 | schedule history (#493) | 2026-12-06, round 2 2026-12-07 | Round 1: app-core `schedule_history.rs`: 84 mutants, 65 caught, 0 missed, 19 unviable. Server `schedule_history.rs` (the run mapping and the store): 38 mutants, 31 caught, 0 missed, 7 unviable. Round 2 (the #271 transitions, the folder sync): app-core `schedule_history.rs` again: 82 mutants, 63 caught, 0 missed, 19 unviable. Server, the changed store functions (`append_text`, `open_to_append`, `missing_folders`, `folders_to_sync`): 25 mutants, 19 caught, 4 missed, 2 unviable; the 4 were in the untested branch for a file created by another writer between two opens, so `open_to_append` now tries `create_new` first and opens the existing file only on AlreadyExists. Its rerun: 5 mutants, 2 caught, 1 missed, 2 unviable. The one left is ledgered as equivalent below | cargo-mutants 27.1.0, `--in-place`, nextest; the app-core runs used the crate's own tests, the server runs the server library tests named `schedule_history` (round 1 about 68 minutes; round 2 55 and 9 minutes). The run mapping did not change in round 2 (docs only), so its round 1 result stands. The first app-core run missed 6 (Display forms and two accessors); `the_plain_forms_are_the_values_themselves` kills them |
+| AI pattern rules (#371: `crates/checks/src/ai_app/patterns/`) | 2026-12-06 | 230 mutants: 141 caught, 53 missed, 36 unviable, 0 timeouts. Rerun of the 53 after the kill tests: 49 caught, 4 missed, all four ledgered as equivalent below (190 caught over 194 caught and missed, 97.9%) 2026-12-06 rerun after the round 2 and 3 changes (server data bodies, the call destination, the `apiKey` value, the runtime fact): 386 mutants in `browser_provider.rs`, `code.rs` and `runtime.rs`, each tested. 11 missed, all ledgered as equivalent below; 5 timeouts, each a mutant that makes a scan loop forever; the rest caught or unviable | cargo-mutants 27.1.0, about 22 minutes, `--in-place` on `runtime.rs`, `browser_provider.rs`, `code.rs` and `mod.rs`, the `ai_app::patterns` tests only. Every `runtime.rs` mutant was caught in the first run. The rerun took about three hours on a loaded machine in three passes (a first run stopped before its deadline, then two `--iterate` runs that test only what is missed or untested). Every `runtime.rs` mutant was caught again |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -145,3 +146,46 @@ One survivor is equivalent and is ledgered here:
   any other error from that create (a missing folder, no permission to create) means the file is
   not there, so the mutant's open of an existing file fails too and the append still returns an
   error. Only the error's wording can differ, and no caller reads it beyond showing it.
+
+## AI pattern rules (#371)
+
+The first run missed 53 mutants. The checker's rule ids and interest globs were never asked for:
+`planted_tests.rs` now gathers findings the way an inspection does (a checker runs only when a
+selected rule is one of its ids and one of its globs matches a file), and the registry test asserts
+the list is not empty. `browser_provider/tests.rs` adds three cases: the `= true` assignment form, a
+constructor or fetch cut off before its closing parenthesis and a binding passed as a call's last
+argument. `code.rs` adds exact tests for `enclosing_paren`, `identifiers_in`, `initializer_of`,
+`statement_end` and `unquote`, which the checker tests had only reached through `contains`.
+
+Four survivors are equivalent and are ledgered here:
+
+- `worth_reading` returning `true`. It is a speed filter only: a file without the switch's name
+  and without a provider host cannot hold either case, so reading every file gave the same
+  findings. No longer a survivor since round 2: an unreadable file worth reading is now a
+  `NotAssessed` row, so the filter decides which unreadable files get one, and the
+  unreadable-file test catches it.
+- The `*next != b'='` guard in `set_to_true` replaced with `true`. Without it `== true` leaves
+  `= true` after the first `=`, which does not start with `true`, so the answer is the same.
+- `close + 1` becoming `close * 1` in `enclosing_call` and in `call_arguments`. The range then
+  ends before the closing parenthesis instead of after it, and a parenthesis holds no identifier
+  and starts no string.
+
+The rerun added kill tests for the rest: a `getServerSideProps` with a space or type parameters
+before its parameters and a declaration cut off at the end of the file, a server data function
+name outside `pages/`, an `apiKey` value with brackets and commas in it and one that ends before a
+later public variable, a constructor left open that names its key binding, an inline axios config
+object with a provider URL in its body, and `initializer_of` on `==`, a `;` after an annotation, a
+default type parameter and an annotation cut off at the end of the file. Guards in
+`binding_equals` that no input could change were removed instead of ledgered. Eight more
+survivors are equivalent:
+
+- `at + 1` becoming `at - 1` or `at * 1` in `option_values`, twice on the line (the value's start
+  and where its end is looked for). The value then starts on the `:` or the character before it,
+  which holds no identifier and starts no string, and the end found is the same.
+- The `is_bare` guard in `option_values` replaced with `true`. A quoted name followed by `,` or `}`
+  is not an option (`{ "apiKey" }` is not valid code), and the string's own range holds no
+  identifier and no public name, so the answer is the same.
+- `r.start > at` becoming `>=` in `server_data_bodies`. An initializer starts after its `=`, so it
+  never starts at the name.
+- `close + 1` becoming `close - 1` or `close * 1` in `function_body_after`. The body range then
+  ends before its closing brace, and no call starts there.
