@@ -19,8 +19,27 @@
 //! Like the Fixes, the places are worked out ONCE from the rows and the tree alone, never from a
 //! decision, so a place id is the same before, during and after the review. Only places with two
 //! or more rows are stored.
+//!
+//! # One grouping, one class (#285)
+//!
+//! [`group_by_place`] is the one producer-side function that groups rows into places: the
+//! counts, the PDF's grid, All problems, the stored places, the ledger block and the "three
+//! things" box all go through it. The release gate keeps its own copy on purpose
+//! (`release_gate/counts_check.rs`): a check that calls the code it checks proves nothing.
+//!
+//! [`FixClass`] is the one class of a place and of a Fix. A place takes it from its rows
+//! ([`class_of_place`], a held row first), a Fix from its places ([`class_of_fix`], a place for
+//! action first).
+//!
+//! # Open and to do
+//!
+//! * A row is **open** while no closing ruling (False positive or Ignored) stands on it; open
+//!   decides which row heads a place ([`PlaceNode::head`]), never whether there is work left.
+//! * A row is **to do** while its change is still to make: it is a problem and no reviewer's
+//!   acceptance, baseline record or waiver covers it (`xlsx_export::sheets::row_is_to_do`); to do
+//!   decides what the Fix plan, the tickets and the counts of Fixes list.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -67,9 +86,11 @@ impl PlaceNode {
         self.members.iter().skip(1).map(String::as_str)
     }
 
-    /// The row that heads the place (#333), the ONE meaning every surface reads: the stored
-    /// carrier while it is open, else the first member, in the place's own order (best first),
-    /// with no closing ruling (the promoted row). When every member is closed the stored carrier
+    /// The row that heads the place (#333): a row is open while no closing ruling (False positive
+    /// or Ignored) stands on it, whatever is still to do there, and the head is the first open one.
+    ///
+    /// The ONE meaning every surface reads: the stored carrier while it is open, else the first
+    /// member, in the place's own order (best first), with no closing ruling (the promoted row). When every member is closed the stored carrier
     /// heads it. `is_closed` says whether a member stands under a closing ruling (False positive
     /// or Ignored).
     ///
@@ -143,14 +164,11 @@ impl PlaceMergeBlock {
     /// The block for the problem rows of `findings` and the multi-row `places` among them.
     pub fn of(findings: &[Finding], places: &[PlaceNode]) -> Self {
         let rows: Vec<&Finding> = findings.iter().filter(|f| is_place_row(f)).collect();
-        let distinct: BTreeSet<(&str, &str, usize, std::borrow::Cow<'_, str>)> = rows
-            .iter()
-            .map(|f| place_key(&f.repo, &f.path, f.line, &f.rule_id, place_subject(f)))
-            .collect();
+        let places_out = group_by_place(rows.iter().copied(), |&f| finding_place_key(f)).len();
         Self {
             stage: PLACE_MERGE_STAGE.to_string(),
             rows_in: rows.len(),
-            places_out: distinct.len(),
+            places_out,
             carried: places.iter().map(|p| p.members.len() - 1).sum(),
         }
     }
@@ -170,6 +188,11 @@ pub fn place_subject_of<'a>(rule_id: &str, line: usize, snippet: &'a str) -> &'a
     } else {
         ""
     }
+}
+
+/// The place key ([`place_key`]) of an engine row.
+fn finding_place_key(f: &Finding) -> PlaceKey<'_> {
+    place_key(&f.repo, &f.path, f.line, &f.rule_id, place_subject(f))
 }
 
 /// The id of the place (`repo`, `path`, `line`).
@@ -216,25 +239,22 @@ pub fn merge_places_where(
     excluded: &dyn Fn(&Finding) -> bool,
 ) -> Vec<PlaceNode> {
     let n = findings.len();
-    // The same key `places_of` uses: a whole-file problem (line 0) is a place of its own rule.
-    let mut at: BTreeMap<(&str, &str, usize, std::borrow::Cow<'_, str>), Vec<usize>> =
-        BTreeMap::new();
-    for (i, f) in findings.iter().enumerate() {
-        if is_place_row(f) && !excluded(f) {
-            at.entry(place_key(
-                &f.repo,
-                &f.path,
-                f.line,
-                &f.rule_id,
-                place_subject(f),
-            ))
-            .or_default()
-            .push(i);
-        }
-    }
-    at.into_iter()
-        .filter(|(_, rows)| rows.len() > 1)
-        .map(|((repo, path, line, rule), mut rows)| {
+    // THE grouping ([`group_by_place`]), the key `places_of` uses: a whole-file problem (line 0)
+    // is a place of its own rule. The stored places are the groups of two or more rows, in key
+    // order.
+    let mut groups = group_by_place(
+        findings
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| is_place_row(f) && !excluded(f)),
+        |&(_, f)| finding_place_key(f),
+    );
+    groups.retain(|(_, rows)| rows.len() > 1);
+    groups.sort_by(|a, b| a.0.cmp(&b.0));
+    groups
+        .into_iter()
+        .map(|((repo, path, line, rule), rows)| {
+            let mut rows: Vec<usize> = rows.into_iter().map(|(i, _)| i).collect();
             // Best first; the earliest row on a tie (`primary_rank` ends on that).
             rows.sort_by_key(|&i| std::cmp::Reverse(primary_rank(&findings[i], n, i)));
             let rules: BTreeSet<String> =
@@ -344,15 +364,35 @@ pub enum FixOrder {
     Later,
 }
 
-/// The one class of a place. The order of the variants is the FAIL CLOSED precedence: a place with
-/// any held row needs a decision whatever else is there, then a place with any row to act on is
-/// for action, then information only, and a place whose every row is accepted is accepted risk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlaceClass {
+/// THE one class of a place and of a Fix (#285: once two near-twin types). The derived order is
+/// the print and plan order of Fixes: First, Next, Later, then the classes with nothing to act
+/// on. A place does not sort by it: a place's class comes from its rows by the fail closed
+/// precedence of [`class_of_place`], where a held row wins over a row to act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FixClass {
+    /// For action, in this order: a place with a row to act on and no held row; a Fix with at
+    /// least one such place, at the earliest order among them.
+    Order(FixOrder),
+    /// A place with any held row; a Fix with no place for action and at least one such place.
     NeedsDecision,
-    ForAction(FixOrder),
+    /// Nothing to act on and nothing held, and at least one row (or place) information only.
     InformationOnly,
+    /// Every row (or place) accepted as a risk.
     AcceptedRisk,
+}
+
+impl FixClass {
+    /// Whether the class is an order: the place or Fix is for action.
+    pub fn is_for_action(self) -> bool {
+        matches!(self, Self::Order(_))
+    }
+}
+
+impl Default for FixClass {
+    /// Fail closed: a class nobody worked out is never settled, so it needs a decision.
+    fn default() -> Self {
+        Self::NeedsDecision
+    }
 }
 
 /// One place: the row that heads it, every row at it (the head first) and its class.
@@ -360,7 +400,7 @@ pub enum PlaceClass {
 pub struct Place<'a, T> {
     pub head: &'a T,
     pub members: Vec<&'a T>,
-    pub class: PlaceClass,
+    pub class: FixClass,
 }
 
 fn severity_order(sev: &str) -> u8 {
@@ -369,76 +409,57 @@ fn severity_order(sev: &str) -> u8 {
 
 /// The class of one row's bucket. An unknown bucket needs a decision: a row the rule does not
 /// know is never counted as settled.
-fn class_of_bucket(bucket: &str) -> PlaceClass {
+fn class_of_bucket(bucket: &str) -> FixClass {
     match bucket {
-        "do_now" => PlaceClass::ForAction(FixOrder::First),
-        "do_next" => PlaceClass::ForAction(FixOrder::Next),
-        "plan" => PlaceClass::ForAction(FixOrder::Later),
-        "informational" => PlaceClass::InformationOnly,
-        "accepted" => PlaceClass::AcceptedRisk,
-        _ => PlaceClass::NeedsDecision,
+        "do_now" => FixClass::Order(FixOrder::First),
+        "do_next" => FixClass::Order(FixOrder::Next),
+        "plan" => FixClass::Order(FixOrder::Later),
+        "informational" => FixClass::InformationOnly,
+        "accepted" => FixClass::AcceptedRisk,
+        _ => FixClass::NeedsDecision,
     }
 }
 
-fn precedence(c: PlaceClass) -> (u8, u8) {
+/// The FAIL CLOSED precedence of a place's rows, lowest first: a place with any held row needs a
+/// decision whatever else is there, then a place with any row to act on is for action (the
+/// earliest order first), then information only, and a place whose every row is accepted is
+/// accepted risk.
+fn place_precedence(c: FixClass) -> (u8, u8) {
     match c {
-        PlaceClass::NeedsDecision => (0, 0),
-        PlaceClass::ForAction(FixOrder::First) => (1, 0),
-        PlaceClass::ForAction(FixOrder::Next) => (1, 1),
-        PlaceClass::ForAction(FixOrder::Later) => (1, 2),
-        PlaceClass::InformationOnly => (2, 0),
-        PlaceClass::AcceptedRisk => (3, 0),
+        FixClass::NeedsDecision => (0, 0),
+        FixClass::Order(FixOrder::First) => (1, 0),
+        FixClass::Order(FixOrder::Next) => (1, 1),
+        FixClass::Order(FixOrder::Later) => (1, 2),
+        FixClass::InformationOnly => (2, 0),
+        FixClass::AcceptedRisk => (3, 0),
     }
 }
 
-/// The class of a place from the buckets of all its rows (fail closed, see [`PlaceClass`]).
-pub fn class_of_place<'b>(buckets: impl IntoIterator<Item = &'b str>) -> PlaceClass {
+/// The class of a place from the buckets of all its rows (fail closed, see [`place_precedence`]).
+pub fn class_of_place<'b>(buckets: impl IntoIterator<Item = &'b str>) -> FixClass {
     buckets
         .into_iter()
         .map(class_of_bucket)
-        .min_by_key(|c| precedence(*c))
-        .unwrap_or(PlaceClass::NeedsDecision)
-}
-
-/// The one class of a Fix, and so the one order it is done in. The variants are in print and
-/// plan order: First, Next, Later, then the classes with nothing to act on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum FixClass {
-    /// The earliest order among the Fix's places that are for action.
-    Order(FixOrder),
-    /// No place for action, and at least one place needs a decision.
-    NeedsDecision,
-    /// No place for action and none needs a decision, at least one is information only.
-    InformationOnly,
-    /// Every place is accepted risk.
-    AcceptedRisk,
+        .min_by_key(|c| place_precedence(*c))
+        .unwrap_or(FixClass::NeedsDecision)
 }
 
 /// THE Fix order rule, and the only place an order is derived from places: a Fix's order is the
 /// earliest order among its places that are for action ([`class_of_place`] gives each place's
 /// class). A Fix with no place for action has the class of its places instead (needs a decision,
 /// then information only, then accepted risk) and never an order. Every surface (the PDF, the
-/// workbook, the tickets, the counts) takes a Fix's order from here.
-pub fn class_of_fix(place_classes: impl IntoIterator<Item = PlaceClass>) -> FixClass {
+/// workbook, the tickets, the counts) takes a Fix's order from here. A place's class is the class
+/// a Fix of that one place has.
+pub fn class_of_fix(place_classes: impl IntoIterator<Item = FixClass>) -> FixClass {
     place_classes
         .into_iter()
-        .map(FixClass::from)
         .min()
         // A Fix with no place at all is one nobody has settled: it needs a decision.
         .unwrap_or(FixClass::NeedsDecision)
 }
 
-impl From<PlaceClass> for FixClass {
-    /// A place's class as the Fix class it would give a Fix of that one place.
-    fn from(c: PlaceClass) -> Self {
-        match c {
-            PlaceClass::ForAction(order) => Self::Order(order),
-            PlaceClass::NeedsDecision => Self::NeedsDecision,
-            PlaceClass::InformationOnly => Self::InformationOnly,
-            PlaceClass::AcceptedRisk => Self::AcceptedRisk,
-        }
-    }
-}
+/// The key of a place, as [`place_key`] gives it.
+pub type PlaceKey<'a> = (&'a str, &'a str, usize, std::borrow::Cow<'a, str>);
 
 /// The key of a place: (repo, path, line), and for a whole-file problem (line 0) the rule id as
 /// well, so the whole-file problems of different rules in one file are separate places. A
@@ -452,7 +473,7 @@ pub fn place_key<'a>(
     line: usize,
     rule_id: &'a str,
     subject: &str,
-) -> (&'a str, &'a str, usize, std::borrow::Cow<'a, str>) {
+) -> PlaceKey<'a> {
     use std::borrow::Cow;
     let rule = match (line, subject.is_empty()) {
         (0, true) => Cow::Borrowed(rule_id),
@@ -462,52 +483,63 @@ pub fn place_key<'a>(
     (repo, path, line, rule)
 }
 
-/// THE place rule: one place for each [`place_key`] of the problem rows given, in the order the
-/// places first appear. The head is picked by a total order that never depends on the order the
-/// rows arrive in: the worst severity, then the earliest fix order (a held row ranks first), then
-/// the stable key (repo, path, line, rule id). The caller passes problem rows only (it knows what
-/// a problem is: a defect or a departure that is not ruled out); this function never drops a row.
-pub fn places_of<'a, T: PlaceRow>(rows: impl IntoIterator<Item = &'a T>) -> Vec<Place<'a, T>> {
-    type Key<'k> = (&'k str, &'k str, usize, std::borrow::Cow<'k, str>);
-    let mut order: Vec<Key<'a>> = Vec::new();
-    let mut at: std::collections::HashMap<Key<'a>, Vec<&'a T>> = std::collections::HashMap::new();
-    for r in rows {
-        let key = place_key(
-            r.place_repo(),
-            r.place_path(),
-            r.place_line(),
-            r.place_rule_id(),
-            r.place_subject(),
-        );
-        at.entry(key.clone())
-            .or_insert_with(|| {
-                order.push(key);
-                Vec::new()
-            })
-            .push(r);
+/// THE producer-side grouping of rows into places (#285): one group for each key `key_of` gives
+/// (the [`place_key`] of the row), in the order the places first appear, each with its rows in
+/// the order they arrive. No row is dropped and no group is empty. Every producer that needs the
+/// places of some rows goes through here; the release gate keeps its own copy on purpose.
+pub fn group_by_place<'a, T>(
+    rows: impl IntoIterator<Item = T>,
+    key_of: impl Fn(&T) -> PlaceKey<'a>,
+) -> Vec<(PlaceKey<'a>, Vec<T>)> {
+    let mut groups: Vec<(PlaceKey<'a>, Vec<T>)> = Vec::new();
+    let mut at: HashMap<PlaceKey<'a>, usize> = HashMap::new();
+    for row in rows {
+        let key = key_of(&row);
+        let slot = *at.entry(key.clone()).or_insert_with(|| {
+            groups.push((key, Vec::new()));
+            groups.len() - 1
+        });
+        groups[slot].1.push(row);
     }
+    groups
+}
+
+/// THE place rule: one place for each [`place_key`] of the problem rows given ([`group_by_place`]),
+/// in the order the places first appear. The head is picked by a total order that never depends
+/// on the order the rows arrive in: the worst severity, then the earliest fix order (a held row
+/// ranks first), then the stable key (repo, path, line, rule id). The caller passes problem rows
+/// only (it knows what a problem is: a defect or a departure that is not ruled out); this function
+/// never drops a row.
+pub fn places_of<'a, T: PlaceRow>(rows: impl IntoIterator<Item = &'a T>) -> Vec<Place<'a, T>> {
     let rank = |m: &&'a T| {
         (
             severity_order(m.place_severity()),
-            precedence(class_of_bucket(m.place_bucket())),
+            place_precedence(class_of_bucket(m.place_bucket())),
             m.place_repo(),
             m.place_path(),
             m.place_line(),
             m.place_rule_id(),
         )
     };
-    order
-        .into_iter()
-        .filter_map(|k| at.remove(&k))
-        .map(|mut members| {
-            members.sort_by(|a, b| rank(a).cmp(&rank(b)));
-            let head = members[0];
-            let class = class_of_place(members.iter().map(|m| m.place_bucket()));
-            Place {
-                head,
-                members,
-                class,
-            }
-        })
-        .collect()
+    group_by_place(rows, |&r: &&'a T| {
+        place_key(
+            r.place_repo(),
+            r.place_path(),
+            r.place_line(),
+            r.place_rule_id(),
+            r.place_subject(),
+        )
+    })
+    .into_iter()
+    .map(|(_, mut members)| {
+        members.sort_by(|a, b| rank(a).cmp(&rank(b)));
+        let head = members[0];
+        let class = class_of_place(members.iter().map(|m| m.place_bucket()));
+        Place {
+            head,
+            members,
+            class,
+        }
+    })
+    .collect()
 }

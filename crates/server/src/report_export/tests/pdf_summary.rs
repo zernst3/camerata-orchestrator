@@ -304,7 +304,7 @@ fn the_tasks_section_lists_the_critical_and_high_tasks_and_rolls_up_the_rest() {
         .as_array()
         .expect("patterns")
         .iter()
-        .filter(|p| p["open_sites"].as_u64().unwrap_or(0) > 0)
+        .filter(|p| p["to_do_places"].as_u64().unwrap_or(0) > 0)
         .count();
     assert_eq!(open_fixes, 200);
     let by = &b.json["counts"]["tasks"]["by_severity"];

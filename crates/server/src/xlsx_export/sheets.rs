@@ -101,7 +101,7 @@ pub(super) fn place_rows(rows: &[FindingRow]) -> Vec<PlaceRows<'_>> {
 /// problems and every Fix take for the place. Keyed by [`crate::review_tree::place_key`].
 pub(super) fn place_classes(
     rows: &[FindingRow],
-) -> HashMap<(String, String, usize, String), crate::review_tree::PlaceClass> {
+) -> HashMap<(String, String, usize, String), FixClass> {
     place_rows(rows)
         .into_iter()
         .map(|p| {
@@ -120,8 +120,9 @@ pub(super) fn place_classes(
         .collect()
 }
 
-/// THE predicate for "this row is a change still to make": no reviewer, baseline record or waiver
-/// accepted it. A place that waits for a decision is still a change to make (it is marked as
+/// THE predicate for "to do": a row is to do while its change is still to make, that is while no
+/// reviewer, baseline record or waiver has accepted it (not the same as open, which only says no
+/// closing ruling stands on the row; see `review_tree/places.rs`, "Open and to do"). A place that waits for a decision is still a change to make (it is marked as
 /// needing a decision on the plan), so a Fix is to do when any of its rows is (or it has a
 /// dependency advisory). The release gate mirrors it once, from the rows.
 pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
@@ -335,14 +336,14 @@ impl<'a> Layout<'a> {
 /// then the worst severity first. A place in no fix of the plan sorts by its own class.
 fn fix_order_key(
     row: &FindingRow,
-    place: crate::review_tree::PlaceClass,
+    place: FixClass,
     fixes: &[String],
     fix_at: &HashMap<String, (u32, usize)>,
     plan: &[&FixFacts],
 ) -> (FixClass, usize, u8, u8, String, String, usize) {
     let (class, position) = match fixes.first().and_then(|id| fix_at.get(id)) {
         Some((_, i)) => (plan[*i].class, *i),
-        None => (FixClass::from(place), usize::MAX),
+        None => (place, usize::MAX),
     };
     (
         class,
@@ -970,7 +971,7 @@ pub(super) fn needs_a_decision_table(lay: &Layout) -> Table {
             // that is only information only is its own class and is not listed here.
             lay.place_members.get(&r.facts.site_id).is_some_and(|m| {
                 crate::review_tree::class_of_place(m.iter().map(|x| x.bucket))
-                    == crate::review_tree::PlaceClass::NeedsDecision
+                    == FixClass::NeedsDecision
             })
         })
         .collect();
@@ -1034,18 +1035,14 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             Some(row) => Cell::link(
                 v::ALL_PROBLEMS,
                 *row,
-                format!(
-                    "{} {}",
-                    g.open_site_total,
-                    v::places_word(g.open_site_total)
-                ),
+                format!("{} {}", g.to_do_places, v::places_word(g.to_do_places)),
             ),
             None => match lay.first_dep_of_fix.get(&g.id) {
                 Some(row) => Cell::link(
                     v::DEPENDENCIES,
                     *row,
                     // The advisories still to fix, as listed on the Dependencies sheet: not the
-                    // places (`open_site_total`), which count one package in a lockfile once.
+                    // places (`to_do_places`), which count one package in a lockfile once.
                     dependency_go_text(lay.open_advisories_of_fix.get(&g.id).copied().unwrap_or(0)),
                 ),
                 None => Cell::Empty,
@@ -1069,14 +1066,14 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             )
             .put(v::H_COVERS, Cell::wrap(&g.covers))
             .put(v::H_EFFORT, Cell::text(&g.effort))
-            .put(v::H_PLACES, Cell::Num(g.open_site_total as f64))
+            .put(v::H_PLACES, Cell::Num(g.to_do_places as f64))
             .put(v::H_AREAS, Cell::text(&g.category))
             .put(
                 v::H_RULES,
                 Cell::wrap(
                     g.rules
                         .iter()
-                        .map(|r| r.line(g.open_site_total))
+                        .map(|r| r.line(g.to_do_places))
                         .collect::<Vec<_>>()
                         .join("\n"),
                 ),
@@ -1165,7 +1162,7 @@ pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
                             } else {
                                 String::new()
                             };
-                            v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.open_site_total)
+                            v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.to_do_places)
                         })
                         .collect::<Vec<_>>(),
                 )),

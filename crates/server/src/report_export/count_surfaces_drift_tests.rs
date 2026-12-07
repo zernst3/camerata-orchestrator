@@ -155,8 +155,11 @@ fn digest(entries: &[(String, Value)]) -> String {
         .collect()
 }
 
+/// Every count of one surface: `(where, value)` in document order.
+type Entries = Vec<(String, Value)>;
+
 /// The snapshot of one input, and every entry of each surface (for the temp files on a mismatch).
-fn snapshot(surfaces: &Value) -> (Value, Vec<(&'static str, Vec<(String, Value)>)>) {
+fn snapshot(surfaces: &Value) -> (Value, Vec<(&'static str, Entries)>) {
     let mut snap = serde_json::Map::new();
     let mut all = Vec::new();
     for surface in ["pdf", "inspection", "workbook"] {
