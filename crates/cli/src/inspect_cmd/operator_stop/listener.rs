@@ -35,7 +35,7 @@ pub const FORCED_EXIT_SHARE: Duration = Duration::from_secs(2);
 pub const NOTE_SHARE: Duration = Duration::from_millis(500);
 
 /// The window a listener works in: how long the process lives after the first signal, the last
-/// part of it the forced exit keeps for its cancels, and the end of that kept for the note.
+/// part of it the forced exit keeps for its cancels and the end of that kept for the note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ExitWindow {
     pub total: Duration,
@@ -175,7 +175,9 @@ impl IntoFuture for StopListener {
 }
 
 /// What [`super::run_stoppable`] takes as its stop: any future of the stopping signal (a test's
-/// own), or the real [`StopListener`], whose forced exit then reaches the run's control.
+/// own), or the real [`StopListener`], whose forced exit then reaches the run's control. A
+/// listener wrapped in another future is only a future of the signal here: its forced exit
+/// reaches no run (see [`spawn_stop_listener`]).
 pub trait StopSource {
     type Signal: Future<Output = StopSignal>;
 
@@ -213,6 +215,11 @@ pub(crate) trait SignalSource {
 /// [`STOP_EXIT_WINDOW`] with the first one's code when the stop has not finished. Before either
 /// exit it cancels the live batches it can reach and writes a stop note (see the module docs).
 /// Both work even while the pipeline's own thread is blocked or the stop is slow to finish.
+///
+/// Hand the listener itself to [`super::run_stoppable`]. A caller that wraps it in another
+/// future first (`async { listener.await }`, a `select!` on it) passes only the first signal:
+/// that future is a [`StopSource`] too (any future of the signal is), but it carries no reach to
+/// the run, so the forced exit then cancels nothing and writes no note, as before #697.
 ///
 /// If the listener cannot be set up (no thread, no signal handler), the returned future never
 /// resolves: a run must not stop because a handler could not be installed.
@@ -266,9 +273,11 @@ where
                 Err(_panic) => {
                     let code = heard.load(std::sync::atomic::Ordering::SeqCst);
                     if code != 0 {
-                        eprintln!(
+                        say_blocking(
                             "camerata inspect: the stop failed; exiting. Check the provider \
                              console for batches"
+                                .to_string(),
+                            window.note_share,
                         );
                         exit(code);
                     }
@@ -320,11 +329,15 @@ async fn listen<S: SignalSource>(
     heard.store(first.exit_code(), std::sync::atomic::Ordering::SeqCst);
     let first_at = Instant::now();
     let deadline = first_at + window.total;
-    eprintln!(
-        "camerata inspect: stopping. No further part is sent and the live batches are being \
-         canceled. Press Ctrl+C again to exit sooner; the live batches are canceled first."
-    );
     let _ = first_tx.send(first);
+    // Printed without waiting for it: a pipeline thread blocked while it holds the stderr lock
+    // must not keep the listener from hearing the next signal or the window's end.
+    drop(tokio::task::spawn_blocking(|| {
+        eprintln!(
+            "camerata inspect: stopping. No further part is sent and the live batches are being \
+             canceled. Press Ctrl+C again to exit sooner; the live batches are canceled first."
+        );
+    }));
     let forced = tokio::select! {
         second = signals.next() => Forced::Again(second),
         () = tokio::time::sleep_until(deadline - window.forced_share.min(window.total)) => {
@@ -356,16 +369,28 @@ async fn forced_exit<S: SignalSource>(
 ) {
     let Some(control) = reach.claim() else {
         match forced {
-            Forced::Again(_) => eprintln!(
-                "camerata inspect: exiting at once; check the provider console for batches"
-            ),
+            Forced::Again(_) => {
+                say(
+                    "camerata inspect: exiting at once; check the provider console for batches"
+                        .to_string(),
+                    (Instant::now() + window.note_share).min(deadline),
+                )
+                .await;
+            }
             Forced::Window => {
+                // Printed in the window's last moments and never waited on past its end.
+                let print_at = deadline.checked_sub(window.note_share).unwrap_or(deadline);
+                tokio::time::sleep_until(print_at).await;
+                say(
+                    format!(
+                        "camerata inspect: the stop did not finish within {} seconds; exiting. \
+                         What finished is saved; check the provider console for batches",
+                        window.total.as_secs()
+                    ),
+                    deadline,
+                )
+                .await;
                 tokio::time::sleep_until(deadline).await;
-                eprintln!(
-                    "camerata inspect: the stop did not finish within {} seconds; exiting. What \
-                     finished is saved; check the provider console for batches",
-                    window.total.as_secs()
-                );
             }
         }
         return;
@@ -418,7 +443,33 @@ async fn forced_exit<S: SignalSource>(
         run_id: control.last_run_id(),
         failure_report,
     };
-    eprintln!("camerata inspect: the stop did not finish ({reason}); exiting.\n{stopped}");
+    say(
+        format!("camerata inspect: the stop did not finish ({reason}); exiting.\n{stopped}"),
+        deadline,
+    )
+    .await;
+}
+
+/// Print `line` on stderr from a blocking thread, waiting for it no later than `by`. A pipeline
+/// thread blocked while it holds the stderr lock must not hold the process past its window: the
+/// line is then lost, the exit is not.
+async fn say(line: String, by: Instant) {
+    let print = tokio::task::spawn_blocking(move || eprintln!("{line}"));
+    let _ = tokio::time::timeout_at(by, print).await;
+}
+
+/// [`say`] off the runtime: print `line` from a thread of its own and wait for it at most `wait`.
+fn say_blocking(line: String, wait: Duration) {
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let printed = std::thread::Builder::new()
+        .name("camerata-stop-print".to_string())
+        .spawn(move || {
+            eprintln!("{line}");
+            let _ = done_tx.send(());
+        });
+    if printed.is_ok() {
+        let _ = done_rx.recv_timeout(wait);
+    }
 }
 
 /// Write the stop note into the failure report beside `ledger`, giving up at `deadline` (a disk
@@ -431,23 +482,17 @@ async fn write_note(
     let write = tokio::task::spawn_blocking(move || {
         camerata_server::failure_report::write_operator_stop(&ledger, &report)
     });
-    match tokio::time::timeout_at(deadline, write).await {
-        Ok(Ok(Ok(paths))) => paths.map(|(json, _md)| json),
-        Ok(Ok(Err(e))) => {
-            eprintln!("camerata inspect: could not record the stop: {e}");
-            None
-        }
-        Ok(Err(e)) => {
-            eprintln!("camerata inspect: could not record the stop: {e}");
-            None
-        }
+    let problem = match tokio::time::timeout_at(deadline, write).await {
+        Ok(Ok(Ok(paths))) => return paths.map(|(json, _md)| json),
+        Ok(Ok(Err(e))) => format!("camerata inspect: could not record the stop: {e}"),
+        Ok(Err(e)) => format!("camerata inspect: could not record the stop: {e}"),
         Err(_elapsed) => {
-            eprintln!(
-                "camerata inspect: the stop note was not written before the exit window ended"
-            );
-            None
+            "camerata inspect: the stop note was not written before the exit window ended"
+                .to_string()
         }
-    }
+    };
+    say(problem, deadline).await;
+    None
 }
 
 /// The signals the stop listens for: SIGINT and SIGTERM, every delivery.

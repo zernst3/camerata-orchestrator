@@ -3602,7 +3602,8 @@ run is stuck), it first asks the service to cancel every batch still running, in
 those 10 seconds, and writes a stop note to the failure report: the signal, why it exited early and
 each batch by id, canceled or "could NOT be canceled". So no batch is left running unrecorded, even
 when the run itself is stuck. Pressing Ctrl+C once more while it cancels exits at once; the batches
-whose cancel had not answered are still listed. After a stop nothing is
+whose cancel had not answered are still listed. A batch the exit had no time left to wait for is
+listed as "no time was left before the exit to wait for the cancel". After a stop nothing is
 exported, internal or for a client, even when the last stage finished during those seconds. A
 stopped `--recheck-saved` names its run for `--resume` and writes its failure report like any run. The
 app's Stop does the same for a scan the app started: nothing is sent after it and a call that is

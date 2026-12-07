@@ -443,10 +443,7 @@ impl RunControl {
                     &crate::ai_audit::disclosable_error(&format!("{e:#}")),
                     crate::failure::MAX_RECORD_MESSAGE_CHARS,
                 )),
-                Err(_elapsed) => Err(format!(
-                    "the provider did not answer the cancel within {}",
-                    seconds(within)
-                )),
+                Err(_elapsed) => Err(unanswered_within(within)),
             };
             self.answered_lock().push((id.clone(), outcome.clone()));
             self.canceling_lock().retain(|(c, _)| c != &id);
@@ -466,7 +463,7 @@ impl RunControl {
     /// The report is the whole stop, not just this round: every cancel that ever answered on this
     /// control (the stop's own and the late submits' included; a batch any cancel canceled counts
     /// as canceled), every batch whose cancel did not answer before the exit, every batch still
-    /// live, and any submit still on its way, each listed by id. It does not touch the run folder:
+    /// live and any submit still on its way, each listed by id. It does not touch the run folder:
     /// the blocked pipeline may hold it.
     pub async fn cancel_reachable(
         &self,
@@ -537,6 +534,20 @@ impl RunControl {
             .not_canceled
             .sort_by(|a, b| a.batch_id.cmp(&b.batch_id));
         report
+    }
+}
+
+/// Why a cancel given `within` is listed as not canceled when it did not answer. A forced exit
+/// that came in the window's last instant has no time left to give (#697): saying "within 0
+/// seconds" would read as a fault of the provider.
+fn unanswered_within(within: Duration) -> String {
+    if within.as_secs_f64() < 0.05 {
+        "no time was left before the exit to wait for the cancel".to_string()
+    } else {
+        format!(
+            "the provider did not answer the cancel within {}",
+            seconds(within)
+        )
     }
 }
 

@@ -29,6 +29,8 @@ enum Cancel {
     FirstNeverAnswers,
     /// The cancel panics (a broken provider implementation).
     Panics,
+    /// The cancel answers, but only after this long (a slow provider, or a loaded machine).
+    Slow(Duration),
 }
 
 /// A stand-in provider that holds live batches and records every cancel asked of it.
@@ -114,6 +116,10 @@ impl BatchApi for Provider {
             Cancel::FirstNeverAnswers if call == 0 => std::future::pending().await,
             Cancel::FirstNeverAnswers => Ok(()),
             Cancel::Panics => panic!("the stand-in cancel panicked"),
+            Cancel::Slow(after) => {
+                tokio::time::sleep(after).await;
+                Ok(())
+            }
         }
     }
 }
@@ -151,8 +157,8 @@ fn listener(
 }
 
 /// A run under [`run_stoppable`] on a thread of its own: its pipeline gives the provider's
-/// batches to the run's control as live, says so, and then blocks its thread until released, as
-/// a stuck pipeline would. With `after_stop`, it keeps yielding until the run's own stop began
+/// batches to the run's control as live, says so and then blocks its thread until released, as a
+/// stuck pipeline would. With `after_stop`, it keeps yielding until the run's own stop began
 /// and blocks only then (the stop's cancels are on their way and never get polled again).
 struct BlockedRun {
     ledger: std::path::PathBuf,
@@ -567,12 +573,61 @@ fn one_more_ctrl_c_cuts_the_forced_cancels_short_and_still_lists_the_batch() {
     run.release_as_forced_stop();
 }
 
-/// The normal stop is unchanged: a pipeline that yields is stopped by [`run_stoppable`] itself,
-/// which records the stop; the window's exit later neither cancels again nor rewrites the note.
+/// Review of #697: a forced exit with no time left for its cancels (here the note's share is the
+/// whole forced share) lists each unanswered batch as having had no time, not as a provider that
+/// "did not answer within 0 seconds".
 #[test]
-fn a_stop_that_finished_on_its_own_is_left_to_its_own_record() {
-    let (stop, signals, exited) = listener(SHORT);
-    let provider = Provider::new(&[("msgbatch_refused_0", Cancel::Refused)]);
+fn a_cancel_given_no_time_is_listed_as_no_time_left() {
+    let window = ExitWindow {
+        total: Duration::from_millis(1_500),
+        forced_share: Duration::from_secs(1),
+        note_share: Duration::from_secs(1),
+    };
+    let (stop, signals, exited) = listener(window);
+    let provider = Provider::new(&[("msgbatch_silent_0", Cancel::NeverAnswers)]);
+    let run = blocked_run(
+        stop,
+        provider.clone(),
+        &["msgbatch_silent_0"],
+        Pipeline::Blocked,
+    );
+
+    signals.send(StopSignal::Interrupt).unwrap();
+    let code = exited
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the window ended the process");
+
+    assert_eq!(code, EXIT_INTERRUPTED);
+    let note = run.stop_note();
+    assert_eq!(
+        ids(&note["not_canceled"]),
+        vec!["msgbatch_silent_0".to_string()],
+        "{note}"
+    );
+    assert_eq!(
+        note["not_canceled"][0]["error"], "no time was left before the exit to wait for the cancel",
+        "{note}"
+    );
+    run.release_as_forced_stop();
+}
+
+/// A run whose pipeline yields, stopped by [`run_stoppable`] itself after the first signal (the
+/// cancel of `msgbatch_ok_0` answers only after `ok_after`); returns once `run_stoppable` returned,
+/// so the run's path has settled. The ledger, the provider and the failure report's bytes then.
+fn a_run_stopped_on_its_own(
+    stop: StopListener,
+    signals: &tokio::sync::mpsc::UnboundedSender<StopSignal>,
+    ok_after: Duration,
+) -> (
+    tempfile::TempDir,
+    Arc<Provider>,
+    std::path::PathBuf,
+    Vec<u8>,
+) {
+    let provider = Provider::new(&[
+        ("msgbatch_refused_0", Cancel::Refused),
+        ("msgbatch_ok_0", Cancel::Slow(ok_after)),
+    ]);
     let dir = tempfile::tempdir().unwrap();
     let ledger = dir.path().join("run.ledger.json");
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -592,13 +647,15 @@ fn a_stop_that_finished_on_its_own_is_left_to_its_own_record() {
         panic!("the run's own stop ended it: {result:?}");
     };
     assert_eq!(stopped.report.canceled, vec!["msgbatch_ok_0".to_string()]);
+    assert!(stopped.report.forced_exit.is_none(), "{:?}", stopped.report);
     let (json, _md) = camerata_server::failure_report::paths_next_to(&ledger);
     let before = std::fs::read(&json).unwrap();
+    (dir, provider, json, before)
+}
 
-    let code = exited
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the window still ends the process");
-    assert_eq!(code, EXIT_INTERRUPTED);
+/// The run's own record of the stop stands: each batch was asked once (by the run's own stop) and
+/// the file is unchanged, with no forced exit in it.
+fn assert_left_to_its_own_record(provider: &Provider, json: &std::path::Path, before: &[u8]) {
     assert_eq!(
         provider.asked(),
         vec![
@@ -608,16 +665,67 @@ fn a_stop_that_finished_on_its_own_is_left_to_its_own_record() {
         "each batch was asked once, by the run's own stop"
     );
     assert_eq!(
-        std::fs::read(&json).unwrap(),
+        std::fs::read(json).unwrap(),
         before,
         "the run's own record of the stop stands"
     );
-    let note: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    let note: serde_json::Value = serde_json::from_slice(before).unwrap();
     assert!(note["operator_stop"]["forced_exit"].is_null(), "{note}");
     assert_eq!(
         ids(&note["operator_stop"]["not_canceled"]),
         vec!["msgbatch_refused_0".to_string()]
     );
+}
+
+/// The normal stop is unchanged: a pipeline that yields is stopped by [`run_stoppable`] itself,
+/// which records the stop; a second Ctrl+C after that exits at once, neither cancels again nor
+/// rewrites the note. Deterministic (review of #697, must-fix 2): the second signal is sent only
+/// after the run's path settled, so no timer decides the outcome, even when a cancel is slow.
+#[test]
+fn a_stop_that_finished_on_its_own_is_left_to_its_own_record() {
+    let (stop, signals, exited) = listener(LONG);
+    let (_dir, provider, json, before) =
+        a_run_stopped_on_its_own(stop, &signals, Duration::from_millis(1_200));
+
+    let sent = Instant::now();
+    signals.send(StopSignal::Interrupt).unwrap();
+    let code = exited
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the second Ctrl+C ends the process");
+    assert_eq!(code, EXIT_INTERRUPTED);
+    assert!(
+        sent.elapsed() < LONG.forced_share,
+        "the second Ctrl+C exited at once, not after the window: {:?}",
+        sent.elapsed()
+    );
+    assert_left_to_its_own_record(&provider, &json, &before);
+}
+
+/// The window's own path, when the run's stop already settled: it waits out the whole window as
+/// before #697 and exits with the first signal's code, without canceling again or rewriting the
+/// note. The forced share starts 4 seconds after the signal, far past the run's own stop.
+#[test]
+fn a_stop_that_finished_on_its_own_waits_out_the_window_and_keeps_its_record() {
+    let window = ExitWindow {
+        total: Duration::from_secs(6),
+        forced_share: Duration::from_secs(2),
+        note_share: Duration::from_millis(500),
+    };
+    let (stop, signals, exited) = listener(window);
+    let sent = Instant::now();
+    let (_dir, provider, json, before) =
+        a_run_stopped_on_its_own(stop, &signals, Duration::from_millis(0));
+
+    let code = exited
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the window still ends the process");
+    assert_eq!(code, EXIT_INTERRUPTED);
+    assert!(
+        sent.elapsed() >= window.total,
+        "a settled stop waits out the whole window: {:?}",
+        sent.elapsed()
+    );
+    assert_left_to_its_own_record(&provider, &json, &before);
 }
 
 /// Review of #697: a listener that panics after it took the stop over still exits the process
@@ -639,7 +747,12 @@ fn a_forced_exit_that_panics_still_exits_with_the_stop_code() {
         .recv_timeout(Duration::from_secs(30))
         .expect("the listener still ended the process");
     assert_eq!(code, EXIT_TERMINATED, "the second signal's code");
-    // The run's thread waits on a record that never comes; in production the exit ended it.
-    let _ = run.release;
-    drop(run.thread);
+    // Let the pipeline go: the forced exit claimed the stop, so the run's path then waits for a
+    // record that never comes (the panic wrote none; in production the exit ended the process).
+    // Its thread is leaked on purpose; nextest runs each test in a process of its own.
+    let BlockedRun {
+        release, thread, ..
+    } = run;
+    drop(release);
+    drop(thread);
 }

@@ -150,7 +150,7 @@ where
     };
     let ended = tokio::select! {
         biased;
-        ended = run_until_stopped(&control, pipeline(control.clone()), heard) => Some(ended),
+        ended = run_until_stopped(&control, pipeline(control.clone()), heard) => ended,
         done = forced => return Err(forced_stop(&control, done)),
     };
     // From here this path records the stop itself, unless the forced exit claimed it first: then
@@ -161,9 +161,6 @@ where
             return Err(forced_stop(&control, done));
         }
     }
-    let Some(ended) = ended else {
-        unreachable!("the run's path ended")
-    };
     match ended {
         Ended::Finished(result) => result,
         Ended::Stopped(report) => {
