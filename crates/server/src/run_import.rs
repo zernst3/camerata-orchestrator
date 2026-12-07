@@ -48,7 +48,7 @@
 //! ids, each under its default directive in the rule library loaded now (whose digest has just
 //! been proved to be the run's), exactly as `camerata inspect` chose them
 //! ([`crate::onboard::curated_rule_selection`]). A report with a rule more or less, a run started
-//! with a directive that is not the library's default, or a report naming a rule the library
+//! with a directive that is not the library's default or a report naming a rule the library
 //! does not hold is refused. A record saved before this check is read the same way, so a run
 //! already saved imports without a rerun.
 
