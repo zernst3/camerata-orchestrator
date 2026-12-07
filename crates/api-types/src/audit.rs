@@ -529,6 +529,19 @@ pub const NOT_INSPECTED_VERSIONS_LABEL: &str = "this file type is not inspected 
 pub const NOT_INSPECTED_VERSIONS_IN_A_LIST: &str =
     "of a file type not inspected yet, only its declared runtime and package versions checked";
 
+/// The reason a smart contract file (Solidity, Vyper, Move, Cairo) is not read (#855, #856), as
+/// Coverage, `camerata count` and the pre-start check state it: never read, billed or searched for
+/// secrets, because smart contract auditing is outside this inspection.
+pub const SMART_CONTRACT_LABEL: &str = "Smart contract code (outside this inspection)";
+/// [`SMART_CONTRACT_LABEL`] after a count in a list ("1 of smart contract code ...").
+pub const SMART_CONTRACT_IN_A_LIST: &str = "of smart contract code (outside this inspection)";
+/// The reason a file of a type nothing reads or lists is not read (#855). Coverage and the
+/// pre-start check also name each type with its count ("File type not recognized (.zzz, 2
+/// files)").
+pub const UNRECOGNIZED_TYPE_LABEL: &str = "File type not recognized";
+/// [`UNRECOGNIZED_TYPE_LABEL`] after a count in a list ("3 of a file type not recognized").
+pub const UNRECOGNIZED_TYPE_IN_A_LIST: &str = "of a file type not recognized";
+
 #[cfg(test)]
 mod tests {
     use super::*;

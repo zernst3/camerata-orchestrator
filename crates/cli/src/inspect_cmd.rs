@@ -670,32 +670,12 @@ pub fn require_client_lock(args: &InspectArgs) -> Result<(), String> {
 /// comment); this function only decides which rules enter the scan at all, using each rule's
 /// pre-declared `default_option` as the starting directive — exactly the directive a human who
 /// changed nothing in the table would have sent.
+///
+/// The selection and its directives are made by the server's
+/// [`camerata_server::onboard::curated_rule_selection`], the function the run import (#858) reads
+/// a saved run's rule selection back through, so the two cannot drift apart.
 pub fn curated_rule_selection(proposed: &[ProposedRule]) -> Vec<SelectedRule> {
-    proposed
-        .iter()
-        .filter(|r| r.is_auto_recommended)
-        .map(|r| SelectedRule {
-            id: r.id.clone(),
-            directive: resolve_default_directive(r),
-            repos: r.repos.clone(),
-        })
-        .collect()
-}
-
-/// A single proposed rule's default directive: its default option's text when it has options,
-/// else its title (mechanical/content rules with no alternatives carry no directive text of
-/// their own). Falls back to the title if the declared `default_option` id doesn't resolve to
-/// a real option or resolves to blank text — never an empty directive.
-fn resolve_default_directive(r: &ProposedRule) -> String {
-    if r.options.is_empty() {
-        return r.title.clone();
-    }
-    r.default_option
-        .as_ref()
-        .and_then(|oid| r.options.iter().find(|o| &o.id == oid))
-        .map(|o| o.directive.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| r.title.clone())
+    camerata_server::onboard::curated_rule_selection(proposed)
 }
 
 /// Remove a pre-2026-10-18 bookkeeping file from the scanned repository, if one is there.

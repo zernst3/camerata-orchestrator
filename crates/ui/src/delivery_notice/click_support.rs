@@ -1,0 +1,237 @@
+//! The Tier 3 harness the delivery-control click tests share (docs/UI_TESTING.md): the real
+//! component is mounted in a `VirtualDom` over a wiremock stub of the server, the control is
+//! found by its `data-control` mark and clicked with the real event, and the assertions read what
+//! went to the stub and what the screen then shows.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation, Mutations, ScopeId};
+use dioxus::prelude::*;
+use wiremock::MockServer;
+
+use super::{DOCS_LINK_LABEL, DOCS_SECTION, DOCS_SECTION_HEADING, NOTICE};
+
+/// The refusal a server on a client engagement answers a delivery route with.
+pub(crate) fn refusal_body() -> serde_json::Value {
+    serde_json::json!({
+        "ok": false,
+        "refused": "client_delivery",
+        "message": NOTICE,
+        "error": NOTICE,
+    })
+}
+
+/// `text` as the page's HTML carries it (the server-side renderer escapes an apostrophe).
+pub(crate) fn escaped(text: &str) -> String {
+    text.replace('&', "&#38;")
+        .replace('\'', "&#39;")
+        .replace('<', "&#60;")
+        .replace('>', "&#62;")
+}
+
+pub(crate) struct Mounted {
+    vdom: VirtualDom,
+    listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
+    marks: Rc<RefCell<HashMap<ElementId, String>>>,
+}
+
+impl Mounted {
+    pub(crate) fn mount(app: fn() -> Element) -> Self {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let mut vdom = VirtualDom::new(app);
+        let this = Self {
+            vdom: VirtualDom::new(|| rsx! {}),
+            listeners: Rc::default(),
+            marks: Rc::default(),
+        };
+        this.take(&vdom.rebuild_to_vec());
+        Self { vdom, ..this }
+    }
+
+    fn take(&self, m: &Mutations) {
+        for edit in &m.edits {
+            match edit {
+                Mutation::SetAttribute {
+                    name,
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } if *name == "data-control" => {
+                    self.marks
+                        .borrow_mut()
+                        .insert(*id, format!("{name}={text}"));
+                }
+                Mutation::NewEventListener { name, id } => {
+                    self.listeners.borrow_mut().push((name.clone(), *id));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(crate) async fn pump(&mut self, ms: u64) {
+        let until = tokio::time::Instant::now() + Duration::from_millis(ms);
+        while tokio::time::Instant::now() < until {
+            let _ =
+                tokio::time::timeout(Duration::from_millis(10), self.vdom.wait_for_work()).await;
+            let edits = self.vdom.render_immediate_to_vec();
+            self.take(&edits);
+        }
+    }
+
+    /// Pump until the page satisfies `ready`, or fail with the page.
+    pub(crate) async fn until(&mut self, what: &str, ready: impl Fn(&str) -> bool) -> String {
+        let mut html = String::new();
+        for _ in 0..80 {
+            self.pump(50).await;
+            html = self.html();
+            if ready(&html) {
+                return html;
+            }
+        }
+        panic!("never reached: {what}\n{html}");
+    }
+
+    pub(crate) fn html(&self) -> String {
+        dioxus_ssr::render(&self.vdom)
+    }
+
+    /// Click the control marked `data-control=<control>` with the real click event.
+    pub(crate) fn click(&self, control: &str) {
+        let mark = format!("data-control={control}");
+        let id = {
+            let marks = self.marks.borrow();
+            self.listeners
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(name, id)| name == "click" && marks.get(id).is_some_and(|m| *m == mark))
+                .map(|(_, id)| *id)
+                .unwrap_or_else(|| panic!("no clickable {mark}: {:?}", marks))
+        };
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+            dioxus::html::SerializedMouseData::default(),
+        )));
+        self.vdom
+            .runtime()
+            .handle_event("click", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
+    /// Type `value` into the text box marked `data-control=<control>` with the real input event.
+    pub(crate) fn input(&self, control: &str, value: &str) {
+        let mark = format!("data-control={control}");
+        let id = {
+            let marks = self.marks.borrow();
+            self.listeners
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(name, id)| name == "input" && marks.get(id).is_some_and(|m| *m == mark))
+                .map(|(_, id)| *id)
+                .unwrap_or_else(|| panic!("no text box {mark}: {:?}", marks))
+        };
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+            dioxus::html::SerializedFormData::new(value.to_string(), Vec::new()),
+        )));
+        self.vdom
+            .runtime()
+            .handle_event("input", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
+    /// The Docs section the link button asked for.
+    pub(crate) fn docs_section(&self) -> Option<&'static str> {
+        self.vdom.in_scope(ScopeId::APP, || *DOCS_SECTION.peek())
+    }
+}
+
+/// The toasts the page raised, one line each, so a test reads what the operator is told. The page
+/// provides the toast list as context and draws this beside the screen under test.
+#[component]
+pub(crate) fn ToastList() -> Element {
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    rsx! {
+        div { class: "test-toasts",
+            for t in toasts() {
+                p { key: "{t.id}", class: "test-toast", "{t.message}" }
+            }
+        }
+    }
+}
+
+/// The POST requests the stub server saw, as `(path, body)`.
+pub(crate) async fn posts(server: &MockServer) -> Vec<(String, serde_json::Value)> {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .map(|r| {
+            (
+                r.url.path().to_string(),
+                serde_json::from_slice(&r.body).unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// Whether a request path is one of the server's delivery routes (the ones a client engagement
+/// refuses). A page's own reads that happen to be POSTs (the branch list is one) are not.
+pub(crate) fn is_delivery_path(path: &str) -> bool {
+    ["/ship", "/git/push", "/pr/open", "/emit", "/emit-local"]
+        .iter()
+        .any(|end| path.ends_with(end))
+        || path.contains("/onboard/")
+}
+
+/// The delivery requests the stub server saw, as paths.
+pub(crate) async fn delivery_posts(server: &MockServer) -> Vec<String> {
+    posts(server)
+        .await
+        .into_iter()
+        .map(|(p, _)| p)
+        .filter(|p| is_delivery_path(p))
+        .collect()
+}
+
+/// What every refused control must show and do, asserted once: the owner's sentence and the link
+/// button under the control, a click on the link asking for the Docs delivery section, and no
+/// delivery request other than the one the click made.
+pub(crate) async fn assert_refused_and_nothing_else_sent(
+    page: &mut Mounted,
+    server: &MockServer,
+    control: &str,
+    route: &str,
+) {
+    let html = page
+        .until("the notice", |h| h.contains(&escaped(NOTICE)))
+        .await;
+    assert!(html.contains(&escaped(NOTICE)), "{html}");
+    assert!(html.contains(DOCS_LINK_LABEL), "{html}");
+    assert!(
+        html.contains(&format!("delivery-notice:{control}")),
+        "the notice sits under {control}: {html}"
+    );
+    assert_eq!(
+        delivery_posts(server).await,
+        vec![route.to_string()],
+        "the click sent the one delivery request and no other"
+    );
+    let all_before = posts(server).await.len();
+
+    page.click(&format!("delivery-docs-link:{control}"));
+    page.pump(100).await;
+    assert_eq!(
+        page.docs_section(),
+        Some(DOCS_SECTION_HEADING),
+        "the link button asks for the Docs delivery section"
+    );
+    assert_eq!(
+        posts(server).await.len(),
+        all_before,
+        "the link sent nothing"
+    );
+}

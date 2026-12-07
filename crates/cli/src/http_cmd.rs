@@ -217,6 +217,33 @@ mod tests {
         assert_eq!(parsed["assignees"][0], "octocat");
     }
 
+    /// On a client engagement the server refuses the assignment (#785); the command prints the
+    /// server's sentence (the error carries the response body) and `main` exits non-zero.
+    #[tokio::test]
+    async fn handle_assign_surfaces_the_servers_refusal_sentence() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/workitems/assign"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "ok": false,
+                "refused": "client_delivery",
+                "message": camerata_server::client_delivery::NOTICE,
+                "error": camerata_server::client_delivery::NOTICE,
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = Client::with_base(server.uri());
+        let err = handle_assign(&client, "github:acme/api#1".to_string(), "x".to_string())
+            .await
+            .expect_err("a refusal is an error");
+        assert!(
+            err.to_string()
+                .contains(camerata_server::client_delivery::NOTICE),
+            "{err}"
+        );
+    }
+
     #[tokio::test]
     async fn handle_start_run_posts_to_the_id_scoped_route_with_flags() {
         let server = MockServer::start().await;

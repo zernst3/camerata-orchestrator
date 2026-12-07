@@ -227,20 +227,29 @@ pub(in crate::cockpit) async fn ignore_findings(
     findings: &[FindingView],
     reason: &str,
     ticket: Option<String>,
-) -> Option<String> {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/onboard/ignore", crate::bff_base()))
-        .json(&serde_json::json!({ "repo": repo, "findings": findings, "reason": reason, "ticket": ticket }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
-        return None;
+) -> crate::delivery_notice::Delivery<String> {
+    use crate::delivery_notice::Delivery;
+    let answer: Option<serde_json::Value> = async {
+        reqwest::Client::new()
+            .post(format!("{}/api/onboard/ignore", crate::bff_base()))
+            .json(&serde_json::json!({ "repo": repo, "findings": findings, "reason": reason, "ticket": ticket }))
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()
     }
-    v.get("url").and_then(|u| u.as_str()).map(String::from)
+    .await;
+    let Some(v) = answer else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+            return None;
+        }
+        v.get("url").and_then(|u| u.as_str()).map(String::from)
+    })
 }
 
 /// Real audit usage from the server (the actual half of actual-vs-estimated).

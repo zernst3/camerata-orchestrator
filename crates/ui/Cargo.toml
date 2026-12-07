@@ -38,6 +38,13 @@ name = "clickthrough"
 path = "tests/clickthrough.rs"
 required-features = ["liveview-review"]
 
+# The Agent Pack's click-through lane (#773): the same harness, its own binary, so the pack's
+# stories add their files there and never edit tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_pack"
+path = "tests/clickthrough_pack.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"
