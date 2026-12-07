@@ -2586,15 +2586,6 @@ pub fn build_workbook_with_counts(
             .or_insert((v::DEPENDENCIES.to_string(), i as u32 + 1));
     }
 
-    // Rules checked also carries one Rules applied row per repo (#855); Start here counts its rules.
-    let (rules_checked, rules_checked_count) = sheets::rules_checked_table(
-        &coverage_rows,
-        &rules_applied_rows,
-        &gaps.rules_applied,
-        &lay,
-        corpus,
-    );
-
     // Every table, in reading order.
     let mut tables: Vec<tables::Table> = vec![
         sheets::glossary_table(opts.internal, report_counts),
@@ -2611,7 +2602,13 @@ pub fn build_workbook_with_counts(
                 report.repos.len() > 1,
             ),
         ),
-        rules_checked,
+        sheets::rules_checked_table(
+            &coverage_rows,
+            &rules_applied_rows,
+            &gaps.rules_applied,
+            &lay,
+            corpus,
+        ),
     ];
     if let Some(patterns) = &patterns_json {
         tables.push(sheets::patterns_table(patterns));
@@ -2708,7 +2705,6 @@ pub fn build_workbook_with_counts(
             n if n == v::TASKS => report_counts.tasks.total,
             n if n == v::DEPENDENCIES => report_counts.rows.dependency,
             n if n == v::YOUR_CONVENTIONS => report_counts.rows.convention,
-            n if n == v::RULES_CHECKED => rules_checked_count,
             _ => t.rows.len(),
         };
         counts.push((t.name.clone(), said));

@@ -1986,10 +1986,9 @@ repository."; an export without the rule library says the line is not stated rat
 It is a statement, not a gap: `CoverageGapsJson::is_empty` ignores it, the PDF prints it as
 plain lines under "Checked against:" above the "Coverage, not reviewed this scan" card (which it
 never opens), and the workbook writes it as a row of Rules checked (Area "Rules applied", the repo,
-the areas), never on Not checked, so a clean run keeps "Everything in scope was checked.". Start
-here counts the sheet's rules only (`rules_checked_table` returns the rule row count), and a run
+the areas), never on Not checked, so a clean run keeps "Everything in scope was checked.". A run
 with no rule rows says "No rules were recorded as checked for this inspection." above its Rules
-applied rows. The three new
+applied rows, and Start here's Rows count for the sheet includes both. The three new
 `CoverageGapsJson` fields are skipped when empty, so an export with nothing to state keeps its
 shape. `SkippedFileList::finish` moves every `UnrecognizedType` row after every other repo's rows,
 so one repo's images never push another repo's skipped files out of the PDF's capped list. A

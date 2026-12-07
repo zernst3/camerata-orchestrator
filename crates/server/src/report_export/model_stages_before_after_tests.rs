@@ -199,7 +199,7 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         let removed: Vec<Value> = rows.drain(at..at + want.len()).collect();
         assert_eq!(removed, want, "{name}: the section's rows");
         // #855: Rules checked gains one Rules applied row per repo, after the rules, naming the
-        // repo and its areas. Start here counts the rules only, so its row is unchanged.
+        // repo and its areas, and Start here's Rows count for the sheet rises by as many.
         let sheet = sheets
             .iter_mut()
             .find(|s| s["name"] == crate::xlsx_export::vocabulary::RULES_CHECKED)
@@ -226,6 +226,22 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             })
             .collect();
         assert_eq!(applied, want, "{name}: one Rules applied row per repo");
+        let count = sheets
+            .iter_mut()
+            .find(|s| s["name"] == START_HERE)
+            .and_then(|s| s["rows"].as_array_mut())
+            .and_then(|rows| {
+                rows.iter_mut().find(|r| {
+                    r[0] == serde_json::json!(["A", crate::xlsx_export::vocabulary::RULES_CHECKED])
+                })
+            })
+            .expect("the Rules checked row on Start here");
+        let n: usize = count[2][1]
+            .as_str()
+            .expect("a count")
+            .parse()
+            .expect("a number");
+        count[2][1] = Value::String((n - applied.len()).to_string());
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

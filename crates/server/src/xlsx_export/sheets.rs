@@ -1380,7 +1380,7 @@ pub(super) fn rules_checked_table(
     areas_applied: &[crate::report_export::coverage_gaps::RepoNoteJson],
     lay: &Layout,
     corpus: Option<&camerata_rules::RuleSet>,
-) -> (Table, usize) {
+) -> Table {
     let mut table = Table::new(
         v::RULES_CHECKED,
         vec![
@@ -1535,11 +1535,10 @@ pub(super) fn rules_checked_table(
         table.rows.push(c.assemble(&table.cols));
     }
     // #855: the areas whose rules ran on each repo, one row per repo after the rules. A positive
-    // statement, so it sits here and never on Not checked. It is not a rule: Start here counts
-    // the rule rows only, and a run with no rule rows still says so first.
-    let rule_rows = table.rows.len();
+    // statement, so it sits here and never on Not checked. A run with no rule rows still says
+    // so first, above these rows.
     let no_rules = "No rules were recorded as checked for this inspection.";
-    if rule_rows == 0 && !areas_applied.is_empty() {
+    if table.rows.is_empty() && !areas_applied.is_empty() {
         let mut c = RowCells::default();
         c.put(v::H_RULE, Cell::wrap(no_rules));
         table.rows.push(c.assemble(&table.cols));
@@ -1557,7 +1556,7 @@ pub(super) fn rules_checked_table(
         table.rows.push(c.assemble(&table.cols));
     }
     table.empty_note = Some(no_rules.into());
-    (table, rule_rows)
+    table
 }
 
 /// The Patterns across services sheet: one row for each rule the services answer differently,
