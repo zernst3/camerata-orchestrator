@@ -108,8 +108,7 @@ fn not_yet(next: NaiveDateTime) -> Decision {
 /// Record a due decision the way the run-due command will: the Missed lines, then the claim.
 fn record(lines: &mut Vec<HistoryLine>, decision: &Decision) {
     if let Decision::Due(d) = decision {
-        lines.extend(d.missed_lines(written()));
-        lines.push(d.claim_line(written()));
+        lines.extend(d.lines(written()));
     }
 }
 
@@ -240,9 +239,30 @@ fn the_claim_line_and_the_missed_lines_are_the_first_lines_of_their_slots() {
         assert_eq!(l.event, Event::Outcome(Outcome::Missed));
         assert_eq!(
             l.reason,
-            "Missed: no check ran while this slot was due. The catch-up for 2026-11 covers its changes."
+            "Missed: this slot passed without a run. The catch-up for 2026-11 covers its changes."
         );
     }
+
+    let in_order: Vec<(Slot, Event)> = d
+        .lines(written())
+        .into_iter()
+        .map(|l| (l.slot, l.event))
+        .collect();
+    assert_eq!(
+        in_order,
+        vec![
+            (
+                Slot::Month(month("2026-09")),
+                Event::Outcome(Outcome::Missed)
+            ),
+            (
+                Slot::Month(month("2026-10")),
+                Event::Outcome(Outcome::Missed)
+            ),
+            (Slot::Month(month("2026-11")), Event::Claimed),
+        ],
+        "the Missed lines first, the claim last"
+    );
 
     let monthly_claim = Due {
         trigger: Trigger::Monthly,
@@ -941,6 +961,22 @@ fn for_any_list_of_check_times_each_slot_is_claimed_at_most_once() {
                 }
             }
         }
+        // A last check well after every other: every month whose slot time came after the
+        // schedule began counting now has a line. No month was lost, even when the clock was set
+        // back or the machine was off.
+        let last = now.max(start) + chrono::Duration::days(400);
+        let decision = decide(last, &schedule, &lines, &facts);
+        record(&mut lines, &decision);
+        let mut m = MonthSlot::of_date(start.date()).unwrap();
+        while slot_time(&schedule, m) <= last {
+            if slot_time(&schedule, m) > start {
+                assert!(
+                    lines.iter().any(|l| l.slot == Slot::Month(m)),
+                    "seed {seed}: {m} was lost"
+                );
+            }
+            m = next_month(m).unwrap();
+        }
         let mut slots: Vec<&Slot> = lines.iter().map(|l| &l.slot).collect();
         slots.sort();
         slots.dedup();
@@ -965,4 +1001,19 @@ fn for_any_list_of_check_times_each_slot_is_claimed_at_most_once() {
     // The sweep is not vacuous: it claimed many slots and caught up after gaps.
     assert!(total_claims > 1000, "{total_claims} claims");
     assert!(total_catch_ups > 50, "{total_catch_ups} catch-ups");
+}
+
+#[test]
+fn the_facts_print_what_they_hold_but_the_liveness_function() {
+    let shown = format!(
+        "{:?}",
+        DueFacts {
+            reinspection_unreleased: true,
+            ..facts(dt(2026, 12, 7, 10, 5))
+        }
+    );
+    assert_eq!(
+        shown,
+        "DueFacts { counting_from: 2026-12-07T10:05:00, reinspection_unreleased: true, .. }"
+    );
 }

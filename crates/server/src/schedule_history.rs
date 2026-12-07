@@ -135,6 +135,10 @@ pub enum ClaimOutcome {
     Claimed,
     /// The slot already has a line, so nothing was written. Holds the slot's latest line.
     AlreadyClaimed(HistoryLine),
+    /// The line is for a month older than the newest month in the history, so nothing was
+    /// written. A month before the newest is never due again (#492): the claim this one was
+    /// decided for came from a stale decision, or Missed lines came after their catch-up.
+    Superseded(MonthSlot),
 }
 
 /// Why a claim wrote nothing and decided nothing.
@@ -223,10 +227,12 @@ impl ScheduleHistoryStore {
     /// has no line; otherwise nothing is written and the slot's latest line is returned. Two
     /// checks that both found a slot due, in this process or another, cannot both claim it.
     ///
-    /// `line` is the claim ([`Due::claim_line`](camerata_app_core::schedule_due::Due::claim_line))
-    /// or a Missed record ([`Due::missed_lines`](camerata_app_core::schedule_due::Due::missed_lines)),
-    /// the only two events that may open a slot; any other event is refused before the file is
-    /// touched. A history with an unreadable line before its last one is refused and nothing is
+    /// `line` is the claim or a Missed record, the only two events that may open a slot; any
+    /// other event is refused before the file is touched. Write
+    /// [`Due::lines`](camerata_app_core::schedule_due::Due::lines) one by one, in their order:
+    /// the Missed lines, then the claim. A month older than the newest month in the history is
+    /// [`ClaimOutcome::Superseded`] and not written, so a stale decision cannot claim a second
+    /// month. A history with an unreadable line before its last one is refused and nothing is
     /// written: that line may have been a claim. A torn last line is no claim. The written line is
     /// synced before this returns, so a run starts only after its claim is on disk.
     pub async fn claim(
@@ -270,7 +276,8 @@ fn append_text(dir: &Path, path: &Path, text: String) -> Result<(), HistoryError
 }
 
 /// The blocking part of [`ScheduleHistoryStore::claim`]: under the lock, read the history again
-/// and write `text` (the line `line`, encoded) only when `line`'s slot has no line.
+/// and write `text` (the line `line`, encoded) only when `line`'s slot has no line and, for a
+/// month, no newer month has one.
 fn claim_text(
     dir: &Path,
     path: &Path,
@@ -286,10 +293,23 @@ fn claim_text(
             });
             return (None, Err(ClaimError::Refused(refused)));
         }
-        match latest_line(&read.lines, &line.slot) {
-            Some(latest) => (None, Ok(ClaimOutcome::AlreadyClaimed(latest.clone()))),
-            None => (Some(text), Ok(ClaimOutcome::Claimed)),
+        if let Some(latest) = latest_line(&read.lines, &line.slot) {
+            return (None, Ok(ClaimOutcome::AlreadyClaimed(latest.clone())));
         }
+        if let Slot::Month(month) = line.slot {
+            let newer = read
+                .lines
+                .iter()
+                .filter_map(|l| match l.slot {
+                    Slot::Month(m) if m > month => Some(m),
+                    _ => None,
+                })
+                .max();
+            if let Some(newest) = newer {
+                return (None, Ok(ClaimOutcome::Superseded(newest)));
+            }
+        }
+        (Some(text), Ok(ClaimOutcome::Claimed))
     })?
 }
 

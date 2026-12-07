@@ -111,8 +111,13 @@ pub enum Decision {
     NotDue(NotDue),
 }
 
-/// A slot that is due. Claim it (`ScheduleHistoryStore::claim` with [`Due::claim_line`]) before
-/// any money is spent, and record [`Due::missed_lines`].
+/// A slot that is due. Write [`Due::lines`] in their order through `ScheduleHistoryStore::claim`
+/// before any money is spent: the Missed lines first, the claim last. The order matters. Once the
+/// claim is written its month is the newest in the history, and no older month is ever due
+/// again; a crash after the claim and before the Missed lines would leave those months with no
+/// line at all. Written first, the Missed lines survive such a crash, and the next check finds
+/// the claimed slot due again (as Monthly). The claim refuses a month older than the newest
+/// month in the history, so the wrong order cannot write them late either.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Due {
     /// The slot to claim.
@@ -124,6 +129,14 @@ pub struct Due {
 }
 
 impl Due {
+    /// Every line to write, in the order to write them: [`Due::missed_lines`], then
+    /// [`Due::claim_line`].
+    pub fn lines(&self, at: HistoryTime) -> Vec<HistoryLine> {
+        let mut lines = self.missed_lines(at);
+        lines.push(self.claim_line(at));
+        lines
+    }
+
     /// The claim line for [`Due::slot`], at `at`.
     pub fn claim_line(&self, at: HistoryTime) -> HistoryLine {
         let reason = match self.trigger {
@@ -152,7 +165,7 @@ impl Due {
                 run_id: None,
                 event: Event::Outcome(Outcome::Missed),
                 reason: format!(
-                    "Missed: no check ran while this slot was due. The catch-up for {} covers its changes.",
+                    "Missed: this slot passed without a run. The catch-up for {} covers its changes.",
                     self.slot
                 ),
             })

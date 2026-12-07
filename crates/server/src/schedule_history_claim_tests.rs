@@ -176,13 +176,9 @@ async fn missed_months_and_the_catch_up_are_each_recorded_once() {
     };
     assert_eq!(d.trigger, Trigger::CatchUp);
     for _ in 0..2 {
-        for missed in d.missed_lines(written()) {
-            store.claim("acme-shop", &missed).await.unwrap();
+        for l in d.lines(written()) {
+            store.claim("acme-shop", &l).await.unwrap();
         }
-        store
-            .claim("acme-shop", &d.claim_line(written()))
-            .await
-            .unwrap();
     }
     let slots: Vec<(String, Event)> = store
         .read("acme-shop")
@@ -201,6 +197,56 @@ async fn missed_months_and_the_catch_up_are_each_recorded_once() {
             ("2026-11".to_string(), Event::Claimed),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_month_older_than_the_newest_in_the_history_is_superseded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = store_in(&tmp);
+    assert_eq!(
+        store
+            .claim("acme-shop", &claim_of("2026-12"))
+            .await
+            .unwrap(),
+        ClaimOutcome::Claimed
+    );
+    let december = MonthSlot::parse("2026-12").unwrap();
+    // A stale decision for November, and Missed lines written after their catch-up.
+    for late in [
+        claim_of("2026-11"),
+        line("2026-10", Event::Outcome(Outcome::Missed)),
+    ] {
+        assert_eq!(
+            store.claim("acme-shop", &late).await.unwrap(),
+            ClaimOutcome::Superseded(december)
+        );
+    }
+    // A later month and a release slot are claimed as usual.
+    assert_eq!(
+        store
+            .claim("acme-shop", &claim_of("2027-01"))
+            .await
+            .unwrap(),
+        ClaimOutcome::Claimed
+    );
+    let release = HistoryLine {
+        slot: Slot::Release(ReleaseTag::new("v1.4.0").unwrap()),
+        trigger: Trigger::Release,
+        ..claim_of("2026-12")
+    };
+    assert_eq!(
+        store.claim("acme-shop", &release).await.unwrap(),
+        ClaimOutcome::Claimed
+    );
+    let slots: Vec<String> = store
+        .read("acme-shop")
+        .await
+        .unwrap()
+        .lines
+        .iter()
+        .map(|l| l.slot.to_string())
+        .collect();
+    assert_eq!(slots, vec!["2026-12", "2027-01", "v1.4.0"]);
 }
 
 #[tokio::test]
@@ -306,7 +352,7 @@ async fn a_torn_last_line_is_no_claim() {
 
 // ── Races ────────────────────────────────────────────────────────────────────────────────────
 
-/// A history with many lines for other slots, so a claim's read takes long enough that two
+/// A history with many lines for another slot, so a claim's read takes long enough that two
 /// claims without the lock would both read before either wrote.
 fn busy_history(path: &Path) {
     let mut bytes = String::new();
@@ -334,35 +380,39 @@ fn race(dir: &Path, path: &Path, contenders: usize) -> Vec<ClaimOutcome> {
     handles.into_iter().map(|h| h.join().unwrap()).collect()
 }
 
+/// Exactly one `Claimed` among `outcomes`, the rest already claimed, and one line for the slot.
+fn assert_one_claim(path: &Path, outcomes: &[ClaimOutcome], what: &str) {
+    let claimed = outcomes
+        .iter()
+        .filter(|o| **o == ClaimOutcome::Claimed)
+        .count();
+    assert_eq!(claimed, 1, "{what}: {outcomes:?}");
+    assert!(
+        outcomes
+            .iter()
+            .filter(|o| **o != ClaimOutcome::Claimed)
+            .all(|o| *o == ClaimOutcome::AlreadyClaimed(claim_of("2026-12"))),
+        "{what}: {outcomes:?}"
+    );
+    let read = parse_history(&std::fs::read(path).unwrap());
+    assert!(read.is_clean(), "{what}");
+    let lines = read
+        .lines
+        .iter()
+        .filter(|l| l.slot == month("2026-12"))
+        .count();
+    assert_eq!(lines, 1, "{what}: one line for the slot");
+}
+
 #[test]
 fn two_handles_racing_the_claim_give_exactly_one_claim() {
     for round in 0..40 {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(DIR_NAME);
         let path = dir.join("acme-shop.jsonl");
-        if round % 2 == 0 {
-            busy_history(&path);
-        }
+        busy_history(&path);
         let outcomes = race(&dir, &path, 2);
-        let claimed = outcomes
-            .iter()
-            .filter(|o| **o == ClaimOutcome::Claimed)
-            .count();
-        assert_eq!(claimed, 1, "round {round}: {outcomes:?}");
-        assert!(
-            outcomes
-                .iter()
-                .any(|o| *o == ClaimOutcome::AlreadyClaimed(claim_of("2026-12"))),
-            "round {round}: {outcomes:?}"
-        );
-        let read = parse_history(&std::fs::read(&path).unwrap());
-        assert!(read.is_clean(), "round {round}");
-        let claims = read
-            .lines
-            .iter()
-            .filter(|l| l.slot == month("2026-12"))
-            .count();
-        assert_eq!(claims, 1, "round {round}: one line for the slot");
+        assert_one_claim(&path, &outcomes, &format!("round {round}"));
     }
 }
 
@@ -371,19 +421,32 @@ fn many_handles_racing_the_claim_give_exactly_one_claim() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join(DIR_NAME);
     let path = dir.join("acme-shop.jsonl");
+    busy_history(&path);
     let outcomes = race(&dir, &path, 8);
-    assert_eq!(
-        outcomes
-            .iter()
-            .filter(|o| **o == ClaimOutcome::Claimed)
-            .count(),
-        1,
-        "{outcomes:?}"
-    );
+    assert_one_claim(&path, &outcomes, "eight handles");
 }
 
-/// Another handle holds the lock and writes the claim; the contender, started while the lock is
-/// held, finds that claim once it gets the lock.
+/// Spin, yielding, while `worker` runs, and say whether it finished. With the lock held by the
+/// test the worker cannot finish, so this always says no; without the lock it finishes long
+/// before the spin ends. No sleep: the answer in the passing case does not depend on timing.
+fn finishes_while_held(worker: &std::thread::JoinHandle<impl Sized>) -> bool {
+    for _ in 0..200_000 {
+        if worker.is_finished() {
+            return true;
+        }
+        std::thread::yield_now();
+    }
+    false
+}
+
+fn held_lock(path: &Path) -> std::fs::File {
+    let holder = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    holder.lock().unwrap();
+    holder
+}
+
+/// Another handle holds the lock. The claim waits for it, then reads again and finds the
+/// holder's claim.
 #[test]
 fn a_claim_waits_for_a_held_lock_and_reads_again() {
     use std::io::Write;
@@ -391,66 +454,146 @@ fn a_claim_waits_for_a_held_lock_and_reads_again() {
     let dir = tmp.path().join(DIR_NAME);
     let path: PathBuf = dir.join("acme-shop.jsonl");
     busy_history(&path);
-    let mut holder = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .unwrap();
-    holder.lock().unwrap();
-    let barrier = Arc::new(Barrier::new(2));
+    let mut holder = held_lock(&path);
     let contender = {
-        let (dir, path, barrier) = (dir.clone(), path.clone(), barrier.clone());
+        let (dir, path) = (dir.clone(), path.clone());
         std::thread::spawn(move || {
             let claim = claim_of("2026-12");
-            barrier.wait();
             claim_text(&dir, &path, &claim, text_of(&claim)).unwrap()
         })
     };
-    barrier.wait();
+    assert!(
+        !finishes_while_held(&contender),
+        "the claim finished while another handle held the lock"
+    );
     holder
         .write_all(text_of(&claim_of("2026-12")).as_bytes())
         .unwrap();
     holder.sync_data().unwrap();
     drop(holder);
-    assert_eq!(
-        contender.join().unwrap(),
-        ClaimOutcome::AlreadyClaimed(claim_of("2026-12"))
-    );
+    let outcome = contender.join().unwrap();
+    assert_eq!(outcome, ClaimOutcome::AlreadyClaimed(claim_of("2026-12")));
+    assert_one_claim(&path, &[ClaimOutcome::Claimed, outcome], "held lock");
 }
 
-/// A plain append takes the same lock: a line another handle is writing in two parts under the
-/// lock is never split by it.
+/// A plain append takes the same lock: it waits while another handle holds it, so a line that
+/// handle writes in two parts is never split.
 #[test]
 fn an_append_waits_for_a_held_lock() {
     use std::io::Write;
-    for round in 0..20 {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join(DIR_NAME);
+    let path = dir.join("acme-shop.jsonl");
+    write_bytes(&path, b"");
+    let mut holder = held_lock(&path);
+    let held = text_of(&claim_of("2026-12"));
+    let (first, rest) = held.split_at(held.len() / 2);
+    holder.write_all(first.as_bytes()).unwrap();
+    let appender = {
+        let (dir, path) = (dir.clone(), path.clone());
+        std::thread::spawn(move || {
+            let l = line("2026-11", Event::Outcome(Outcome::Released));
+            append_text(&dir, &path, text_of(&l)).unwrap();
+        })
+    };
+    assert!(
+        !finishes_while_held(&appender),
+        "the append finished while another handle held the lock"
+    );
+    holder.write_all(rest.as_bytes()).unwrap();
+    drop(holder);
+    appender.join().unwrap();
+    let read = parse_history(&std::fs::read(&path).unwrap());
+    assert!(read.is_clean(), "{read:?}");
+    assert_eq!(read.lines.len(), 2);
+}
+
+// ── Two processes ────────────────────────────────────────────────────────────────────────────
+
+/// Set in a child process: the folder whose history the child claims in.
+const CHILD_DIR: &str = "CAMERATA_TEST_CLAIM_CHILD_DIR";
+
+/// The child side of the two-process test. In a normal run the variable is unset and it does
+/// nothing. In a child it waits on a shared lock of the gate file (the parent holds it
+/// exclusively until both children are started), then claims and prints the outcome.
+#[test]
+fn claim_child_process() {
+    let Some(dir) = std::env::var_os(CHILD_DIR).map(PathBuf::from) else {
+        return;
+    };
+    let gate = std::fs::File::open(dir.join("gate")).unwrap();
+    gate.lock_shared().unwrap();
+    let path = dir.join("acme-shop.jsonl");
+    let claim = claim_of("2026-12");
+    let outcome = claim_text(&dir, &path, &claim, text_of(&claim)).unwrap();
+    println!("CLAIM-OUTCOME {outcome:?}");
+}
+
+/// Two processes, each with its own handle on the same history file, race the claim. Exactly
+/// one claims; the other finds the claim.
+#[test]
+fn two_processes_racing_the_claim_give_exactly_one_claim() {
+    let exe = std::env::current_exe().unwrap();
+    for round in 0..5 {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join(DIR_NAME);
+        let dir = tmp.path().to_path_buf();
         let path = dir.join("acme-shop.jsonl");
-        write_bytes(&path, b"");
-        let mut holder = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .unwrap();
-        holder.lock().unwrap();
-        let barrier = Arc::new(Barrier::new(2));
-        let appender = {
-            let (dir, path, barrier) = (dir.clone(), path.clone(), barrier.clone());
-            std::thread::spawn(move || {
-                barrier.wait();
-                let l = line("2026-11", Event::Outcome(Outcome::Released));
-                append_text(&dir, &path, text_of(&l)).unwrap();
+        busy_history(&path);
+        let gate_path = dir.join("gate");
+        write_bytes(&gate_path, b"");
+        let gate = std::fs::File::open(&gate_path).unwrap();
+        gate.lock().unwrap();
+        let children: Vec<_> = (0..2)
+            .map(|_| {
+                std::process::Command::new(&exe)
+                    .args([
+                        "--exact",
+                        "schedule_history::claim_tests::claim_child_process",
+                        "--nocapture",
+                        "--test-threads=1",
+                    ])
+                    .env(CHILD_DIR, &dir)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap()
             })
-        };
-        barrier.wait();
-        let held = text_of(&claim_of("2026-12"));
-        let (first, rest) = held.split_at(held.len() / 2);
-        holder.write_all(first.as_bytes()).unwrap();
-        std::thread::yield_now();
-        holder.write_all(rest.as_bytes()).unwrap();
-        drop(holder);
-        appender.join().unwrap();
-        let read = parse_history(&std::fs::read(&path).unwrap());
-        assert!(read.is_clean(), "round {round}: {read:?}");
-        assert_eq!(read.lines.len(), 2, "round {round}");
+            .collect();
+        drop(gate);
+        let outcomes: Vec<String> = children
+            .into_iter()
+            .map(|child| {
+                let out = child.wait_with_output().unwrap();
+                assert!(out.status.success(), "round {round}: {out:?}");
+                let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+                stdout
+                    .lines()
+                    .find_map(|l| l.split_once("CLAIM-OUTCOME ").map(|(_, o)| o))
+                    .unwrap_or_else(|| panic!("round {round}: no outcome in {stdout}"))
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            outcomes.iter().filter(|o| *o == "Claimed").count(),
+            1,
+            "round {round}: {outcomes:?}"
+        );
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|o| o.starts_with("AlreadyClaimed("))
+                .count(),
+            1,
+            "round {round}: {outcomes:?}"
+        );
+        assert_one_claim(
+            &path,
+            &[
+                ClaimOutcome::Claimed,
+                ClaimOutcome::AlreadyClaimed(claim_of("2026-12")),
+            ],
+            &format!("round {round}"),
+        );
     }
 }
