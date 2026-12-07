@@ -124,6 +124,43 @@ fn a_fresh_app_inspection_runs_under_the_preflight_checkpoint_plan() {
     });
 }
 
+/// What the plan changes in a run: a fresh app inspection whose limit is under the pre-flight
+/// projection (three pieces at about $3.87 and the joints, about $13.10, against $5) pauses before
+/// its first piece, as the same run on the command line does. Started the way a rescan starts it,
+/// with no start spend checks, so the run's own checkpoint is what stops it. Before #635 the app's
+/// run projected nothing before its first piece, so the first piece ran and was paid for.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_fresh_app_inspection_under_its_projection_pauses_before_the_first_piece() {
+    on_big_stacks(async {
+        if !camerata_test_env::python3_on_path_for(
+            "a_fresh_app_inspection_under_its_projection_pauses_before_the_first_piece",
+        ) {
+            return;
+        }
+        let rig = rig();
+        let job_id = crate::ai_audit::agent_finder::run::with_agent_override(
+            Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>,
+            start_audit_job(&rig.state, request(Some(5.0)), AuditJobOptions::default()),
+        )
+        .await;
+        let job = finished(&rig.state, &job_id).await;
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        assert!(
+            rig.agent.seen().is_empty(),
+            "no piece is sent under the projection: {:?}",
+            rig.agent.seen()
+        );
+        let pause = job
+            .cost_checkpoint
+            .clone()
+            .expect("the job shows the checkpoint");
+        assert!(pause.stopped, "{pause:?}");
+        assert_eq!((pause.pieces_done, pause.pieces_left), (0, 3), "{pause:?}");
+        assert!(pause.projected_usd > 5.0, "{pause:?}");
+    });
+}
+
 /// Two made-up repositories of a few hundred lines each, in a folder of their own.
 fn two_repos() -> (tempfile::TempDir, Vec<(String, std::path::PathBuf)>) {
     let root = tempfile::tempdir().unwrap();

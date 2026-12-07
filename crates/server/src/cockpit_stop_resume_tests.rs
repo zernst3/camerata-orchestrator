@@ -21,8 +21,10 @@ use axum::extract::Query;
 const CREDIT: &str =
     "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing.";
 
-/// What one piece costs, and the joints call.
-const PIECE_USD: f64 = 2.0;
+/// What one piece costs, and the joints call. A piece costs more than the pre-flight estimate of
+/// one (about $3.87 for this repository), so an inspection that passes its pre-flight projection
+/// can still be paused by what its first piece cost (#635).
+const PIECE_USD: f64 = 6.0;
 const JOINTS_USD: f64 = 0.5;
 
 /// A stand-in piece agent that does a complete review of whatever room it is given: it reads
@@ -376,8 +378,10 @@ fn pieces_of(seen: &[String], key: &str) -> usize {
     seen.iter().filter(|s| s.as_str() == key).count()
 }
 
-/// A spend-limit stop of an app inspection: the cost checkpoint pauses it before the second
-/// piece (spent $2, two pieces left at $2 each, over the $5 approved). The pause keeps the export
+/// A spend-limit stop of an app inspection: the pre-flight projection (three pieces at about $3.87
+/// and the joints, about $13.10) is under the $14 approved, so the first piece runs; it costs $6,
+/// and the cost checkpoint pauses the run before the second piece (spent $6, two pieces left,
+/// projected over the $14 approved). The pause keeps the export
 /// locked and the plan says what remains. A resume at a raised limit that is still under the
 /// projection pauses again before any new piece, as the command line does. A resume at a limit
 /// that covers it runs only the two unfinished pieces and the joints, and the lock lifts.
@@ -391,8 +395,8 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
         }
         let rig = rig();
 
-        // ── The inspection, at a $5 limit: paused before the second piece ───────────────────
-        let job = rig.start(Some(5.0)).await;
+        // ── The inspection, at a $14 limit: paused before the second piece ──────────────────
+        let job = rig.start(Some(14.0)).await;
         assert_eq!(job.status, "done", "{:?}", job.message);
         assert_eq!(
             rig.agent.seen(),
@@ -422,7 +426,7 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
         // ── The plan: what remains and its projected cost, with no refusal ──────────────────
         let plan = rig.plan(&run_id).await;
         assert!(plan["refusal"].is_null(), "{plan}");
-        assert_eq!(plan["saved_limit_usd"], 5.0, "{plan}");
+        assert_eq!(plan["saved_limit_usd"], 14.0, "{plan}");
         let remaining = plan["estimate"]["remaining"]
             .as_array()
             .cloned()
@@ -436,9 +440,9 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
             "{plan}"
         );
 
-        // ── A raised limit under the projection ($6): paused again, no new piece ─────────────
+        // ── A raised limit under the projection ($18): paused again, no new piece ────────────
         let job = rig
-            .resume(&run_id, Some(5.5))
+            .resume(&run_id, Some(16.5))
             .await
             .unwrap_or_else(|(s, why)| {
                 panic!("a raised limit on a paused run is accepted: {s} {why}")
@@ -457,19 +461,19 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
             .clone()
             .expect("the job shows the checkpoint");
         assert!(pause.stopped, "{pause:?}");
-        // The stored $2 counts: $2 spent and two pieces at $2 make $6, and the advised limit adds
+        // The stored $6 counts: $6 spent and two pieces at $6 make $18, and the advised limit adds
         // the hard limit's reserve for the piece in flight.
         let message = pause.pause_message();
-        assert!(message.contains("spent $2.00, 2 pieces left"), "{message}");
-        assert!(message.contains("New estimate $6.00"), "{message}");
+        assert!(message.contains("spent $6.00, 2 pieces left"), "{message}");
+        assert!(message.contains("New estimate $18.00"), "{message}");
         assert!(
-            message.contains("resume with a spend limit of at least $8.00"),
+            message.contains("resume with a spend limit of at least $24.00"),
             "{message}"
         );
 
         // ── A limit that covers it: only beta, gamma and the joints run; the lock lifts ─────
         let job = rig
-            .resume(&run_id, Some(10.0))
+            .resume(&run_id, Some(30.0))
             .await
             .unwrap_or_else(|(s, why)| panic!("{s} {why}"));
         assert_eq!(job.status, "done", "{:?}", job.message);
