@@ -72,10 +72,18 @@ files and to its own tests by name; `--iterate` then retests only the mutants th
 ```
 CARGO_INCREMENTAL=1 cargo mutants -p camerata-checks --in-place \
   -f crates/checks/src/model_calls/ecma.rs -f crates/checks/src/model_calls/ecma_values.rs \
-  -f crates/checks/src/model_calls/python.rs -f crates/checks/src/model_calls/python_values.rs \
+  -f crates/checks/src/model_calls/ecma_writes.rs -f crates/checks/src/model_calls/python.rs \
+  -f crates/checks/src/model_calls/python_values.rs \
+  -f crates/checks/src/model_calls/python_writes.rs -f crates/checks/src/model_calls/receiver.rs \
   -f crates/checks/src/model_calls/resolve.rs -f crates/checks/src/model_calls/scoped.rs \
+  -f crates/checks/src/model_calls/mod.rs -f crates/checks/src/model_calls/table.rs \
   -- --lib -- model_calls
 ```
+
+Since round 2 of its review the run covers every file of the module: `mod.rs` (which files are read,
+and what a stopped reader reports) and the functions in `table.rs` (`hints`, a prefilter, and
+`methods_named`) can drop a call too. cargo-mutants mutates function bodies only, so the table's
+rows, which are data, are not mutated.
 
 The new branch in the server that sets the `AI app` label (`detect_frameworks` and
 `detect_stack_with_ai_manifests` in `onboard/propose.rs`) is not mutated, since each mutant would
