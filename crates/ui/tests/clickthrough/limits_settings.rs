@@ -14,7 +14,7 @@ const LIMITS_ON_SETTINGS: Screen = Screen {
     boot_reads: &["/api/credentials", "/limits"],
 };
 
-const AGENTS_AT_ONCE: &str = "[data-control='limit-input-agents_at_once']";
+const AGENTS_FIELD: &str = "[data-control='limit-input-agents_at_once']";
 
 /// The Agents at once row of what the server holds.
 fn agents_at_once(stack: &Stack) -> Value {
@@ -29,7 +29,7 @@ fn agents_at_once(stack: &Stack) -> Value {
 fn field_value(stack: &Stack) -> String {
     stack.js_string(&format!(
         "document.querySelector({}).value",
-        js_str(AGENTS_AT_ONCE)
+        js_str(AGENTS_FIELD)
     ))
 }
 
@@ -43,7 +43,7 @@ fn a_limit_changed_in_settings_is_saved_and_kept_after_a_reload() {
 
     // Change Agents at once to 2 and save.
     stack.click(".limits-view-btn", "Run limits");
-    stack.type_into(AGENTS_AT_ONCE, "", "2");
+    stack.type_into(AGENTS_FIELD, "", "2");
     stack.click("[data-control='limits-save']", "Save limits");
     stack.wait_text(
         ".toast-msg",
