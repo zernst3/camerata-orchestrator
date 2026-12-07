@@ -769,7 +769,7 @@ mod tests {
             schedule: template.schedule.clone(),
             intent: String::new(),
             prompt: template.prompt.clone(),
-            scope: template.scope.clone(),
+            scope: template.scope,
             enabled: false,
             last_run: None,
             provisioned: false,
