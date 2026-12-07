@@ -3767,7 +3767,9 @@ fn a_changed_clone_judge_pick_is_put_back_to_the_saved_one_with_a_note() {
 }
 
 #[test]
+#[serial_test::serial(process_env)]
 fn a_client_inspection_does_not_start_on_a_dirty_or_commitless_build() {
+    let _clock = camerata_test_env::EnvGuard::remove(crate::run_clock::TEST_CLOCK_ENV);
     let clean = build_with(Some(&"a".repeat(40)), false);
     assert_eq!(engine_pin::client_start_refusal(true, &clean), None);
     let dirty = engine_pin::client_start_refusal(true, &build_with(Some(&"a".repeat(40)), true))
@@ -3785,6 +3787,25 @@ fn a_client_inspection_does_not_start_on_a_dirty_or_commitless_build() {
         engine_pin::client_start_refusal(false, &build_with(None, false)),
         None
     );
+}
+
+/// #780 round 2 ruling: the test clock stays in the shipped binary, but a client inspection
+/// refuses while it is set (set at all, readable or not, honoured or not), on a clean build too,
+/// so no client package is ever dated by it. Internal runs are not refused.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_client_inspection_does_not_start_while_the_test_clock_is_set() {
+    let clean = build_with(Some(&"a".repeat(40)), false);
+    for value in ["2026-12-04T23:59:30Z", "yesterday"] {
+        let _clock = camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, value);
+        let why = engine_pin::client_start_refusal(true, &clean).expect("refused");
+        assert!(why.contains("CAMERATA_TEST_CLOCK is set"), "{why}");
+        assert!(why.contains("internal inspection"), "{why}");
+        assert!(!why.contains('\u{2014}'), "no em dash: {why}");
+        assert_eq!(engine_pin::client_start_refusal(false, &clean), None);
+    }
+    let _clock = camerata_test_env::EnvGuard::remove(crate::run_clock::TEST_CLOCK_ENV);
+    assert_eq!(engine_pin::client_start_refusal(true, &clean), None);
 }
 
 // ---- a rerun of the deterministic stages on another build (#588) ----------------------------

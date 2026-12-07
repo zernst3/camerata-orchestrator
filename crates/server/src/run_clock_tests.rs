@@ -51,3 +51,33 @@ fn with_no_test_clock_the_run_reads_the_system_clock() {
     let after = Utc::now().timestamp();
     assert!(before <= read && read <= after);
 }
+
+/// Round 2 ruling on #780: a client inspection refuses while a test clock is set, internal runs
+/// do not, and with no clock set nothing is refused.
+#[test]
+fn a_client_run_is_refused_while_a_test_clock_is_set_and_an_internal_run_is_not() {
+    let why = client_refusal_given(true, true).expect("refused");
+    assert!(why.starts_with("CAMERATA_TEST_CLOCK is set"), "{why}");
+    assert!(
+        why.contains("A client inspection is never dated by a test clock."),
+        "{why}"
+    );
+    assert_eq!(client_refusal_given(false, true), None);
+    assert_eq!(client_refusal_given(true, false), None);
+}
+
+/// "Set" means any non-blank value, readable or not: a value the clock would refuse or ignore
+/// still refuses a client run.
+#[test]
+#[serial_test::serial(process_env)]
+fn any_non_blank_test_clock_refuses_a_client_run() {
+    for value in ["2026-12-04T23:59:30Z", "yesterday"] {
+        let _clock = EnvGuard::set(TEST_CLOCK_ENV, value);
+        assert!(client_refusal(true).is_some(), "{value}");
+        assert_eq!(client_refusal(false), None);
+    }
+    let _blank = EnvGuard::set(TEST_CLOCK_ENV, "  ");
+    assert_eq!(client_refusal(true), None);
+    let _unset = EnvGuard::remove(TEST_CLOCK_ENV);
+    assert_eq!(client_refusal(true), None);
+}

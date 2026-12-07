@@ -215,7 +215,12 @@ async fn a_run_started_before_midnight_and_resumed_after_it_prints_the_start_dat
     assert!(flat.contains("4 December 2026"), "{flat}");
     assert!(flat.contains(START_COVER), "{flat}");
     assert!(!flat.contains("5 December 2026"), "{flat}");
-    assert!(!flat.contains("2026-12-05"), "{flat}");
+    // The finish day appears only as the version's seal date (below), never as the inspection's.
+    assert!(
+        flat.match_indices("2026-12-05")
+            .all(|(at, _)| flat[..at].ends_with("sealed ")),
+        "{flat}"
+    );
 
     // The workbook: every sheet footer.
     let footers = crate::release_gate::xlsx_header_footers(&package.xlsx).expect("footers");
@@ -224,13 +229,40 @@ async fn a_run_started_before_midnight_and_resumed_after_it_prints_the_start_dat
     for footer in sheet_footers {
         assert_eq!(footer.left, START_MARKING, "sheet {:?}", footer.sheet);
     }
+    // The Index row that states the inspection date says it is the start, as the cover does.
+    let shared = {
+        use std::io::Read;
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&package.xlsx)).unwrap();
+        let mut text = String::new();
+        archive
+            .by_name("xl/sharedStrings.xml")
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        text
+    };
+    assert!(shared.contains("Inspection started"), "{shared}");
+    assert!(!shared.contains(">Generated<"), "{shared}");
 
     // The manifest: the inspection date and the generated-at it is held equal to.
     let manifest = package.provenance.inspection_json();
     assert_eq!(manifest["inspection_date"], START_COVER, "{manifest}");
     assert_eq!(package.provenance.generated_at, START_COVER);
-    // Version 1 was sealed when the inspection ended, so its version date is the inspection date.
-    assert_eq!(package.provenance.version.dated, START_COVER);
+    // Version 1 is dated by its finish, when it was sealed (#780 round 2 ruling); the inspection
+    // date stays the start. The cover says which date each row shows.
+    assert_eq!(package.provenance.version.dated, "2026-12-05 00:05 UTC");
+    assert_eq!(
+        package.report_json.cover.version_dated,
+        "2026-12-05 00:05 UTC"
+    );
+    assert!(
+        flat.contains("Report version 1, sealed 2026-12-05 00:05 UTC"),
+        "{flat}"
+    );
+    assert!(
+        flat.contains(&format!("Inspection started {START_COVER}")),
+        "{flat}"
+    );
 }
 
 /// The package of `report` under the client's options, or the refusal's message.
@@ -359,4 +391,136 @@ fn record_template() -> RunRecord {
         "plan": []
     }))
     .expect("a run.json saved before #780 still reads")
+}
+
+// ── A run saved before #780, opened again for a resume or a rerun (round 2 ruling) ────────────
+
+/// The day an old run's saved report states: its scan finished before midnight.
+const OLD_REPORT_FINISHED: &str = "2026-12-04T23:59:50Z";
+
+/// A run created before midnight whose `run.json` is then rewritten the way a build before #780
+/// saved it: no `inspection_started_at`, and `created_at` as given. Returns the state folder, its
+/// guard and the run's id; the caller writes a saved report into the run's folder or not.
+fn old_run(created_at: &str) -> (tempfile::TempDir, EnvGuard, tempfile::TempDir, String) {
+    let state = tempfile::tempdir().unwrap();
+    let guard = EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+    let repo = git_repo();
+    let id = {
+        let _clock = clock_at(STARTED);
+        new_run(&repo).unwrap().run_id()
+    };
+    let path = crate::run_store::runs_dir().join(&id).join("run.json");
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v.as_object_mut().unwrap().remove("inspection_started_at");
+    v["created_at"] = serde_json::json!(created_at);
+    std::fs::write(&path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    (state, guard, repo, id)
+}
+
+/// Writes the run's saved report, which a build before #780 sealed: no saved start, its own scan
+/// started and finished before midnight.
+fn save_old_report(id: &str) {
+    let mut report = crate::release_gate::tests::scan_report();
+    report.provenance.started_at = "2026-12-04T23:50:00Z".to_string();
+    report.provenance.finished_at = OLD_REPORT_FINISHED.to_string();
+    report.provenance.inspection_started_at = None;
+    std::fs::write(
+        crate::run_store::runs_dir()
+            .join(id)
+            .join(crate::run_store::REPORT_FILE),
+        serde_json::to_vec(&report).unwrap(),
+    )
+    .unwrap();
+}
+
+fn saved_start_on_disk(id: &str) -> Option<String> {
+    crate::run_store::read_record(id)
+        .unwrap()
+        .inspection_started_at
+}
+
+/// An old run opened after midnight takes the date its saved report states (what every package
+/// sealed before #780 printed) and saves it, so a resume or a rerun never dates it by the day it
+/// was opened.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_old_run_opened_after_midnight_takes_its_date_from_its_saved_report_and_saves_it() {
+    let (_state, _guard, _repo, id) = old_run("2026-12-04T23:40:00Z");
+    save_old_report(&id);
+    let _clock = clock_at(RESUMED);
+    let record = RunStore::open(&id).unwrap().record();
+    assert_eq!(
+        record.inspection_started_at.as_deref(),
+        Some(OLD_REPORT_FINISHED)
+    );
+    assert_eq!(
+        saved_start_on_disk(&id).as_deref(),
+        Some(OLD_REPORT_FINISHED),
+        "saved in run.json, not only in memory"
+    );
+}
+
+/// With no saved report (the run stopped before its export), the record's own `created_at`.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_old_run_with_no_saved_report_takes_its_date_from_when_the_record_was_created() {
+    let (_state, _guard, _repo, id) = old_run("2026-12-04T23:40:00Z");
+    let _clock = clock_at(RESUMED);
+    let record = RunStore::open(&id).unwrap().record();
+    assert_eq!(
+        record.inspection_started_at.as_deref(),
+        Some("2026-12-04T23:40:00Z")
+    );
+    assert_eq!(
+        saved_start_on_disk(&id).as_deref(),
+        Some("2026-12-04T23:40:00Z")
+    );
+}
+
+/// Neither a saved report nor a `created_at` that reads: the run is refused in plain words and
+/// `run.json` is left as it was, never dated by today.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_old_run_with_no_date_to_read_is_refused_in_plain_words_and_left_unchanged() {
+    let (_state, _guard, _repo, id) = old_run("not a time");
+    let path = crate::run_store::runs_dir().join(&id).join("run.json");
+    let before = std::fs::read(&path).unwrap();
+    let _clock = clock_at(RESUMED);
+    let refused = RunStore::open(&id)
+        .err()
+        .expect("the run is refused")
+        .to_string();
+    assert!(
+        refused.contains("was saved before Camerata recorded when an inspection started"),
+        "{refused}"
+    );
+    assert!(refused.contains("cannot be dated"), "{refused}");
+    assert_eq!(std::fs::read(&path).unwrap(), before, "run.json unchanged");
+}
+
+/// A saved report whose own times do not read falls to the record's `created_at`.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_old_run_whose_saved_report_has_no_readable_time_takes_the_record_date() {
+    let (_state, _guard, _repo, id) = old_run("2026-12-04T23:40:00Z");
+    let mut report = crate::release_gate::tests::scan_report();
+    report.provenance.started_at = String::new();
+    report.provenance.finished_at = "late".to_string();
+    report.provenance.inspection_started_at = None;
+    std::fs::write(
+        crate::run_store::runs_dir()
+            .join(&id)
+            .join(crate::run_store::REPORT_FILE),
+        serde_json::to_vec(&report).unwrap(),
+    )
+    .unwrap();
+    let _clock = clock_at(RESUMED);
+    assert_eq!(
+        RunStore::open(&id)
+            .unwrap()
+            .record()
+            .inspection_started_at
+            .as_deref(),
+        Some("2026-12-04T23:40:00Z")
+    );
 }

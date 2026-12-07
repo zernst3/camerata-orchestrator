@@ -171,8 +171,9 @@ pub struct CoverJson {
     /// version a recheck of the complete run sealed ([`version_dates`]).
     pub report_version: u32,
     /// The date this version was sealed, in [`GENERATED_AT_FORMAT`] (#720). The cover prints
-    /// "Report version N, dated <this>"; [`Self::generated_at`] is the inspection date, printed on
-    /// its own line. The same for version 1.
+    /// "Report version N, sealed <this>"; [`Self::generated_at`] is the inspection date, printed
+    /// on its own line as "Inspection started". Version 1 is sealed when the inspection finishes
+    /// (round 2 ruling on #780), so it may be a later day than the inspection date.
     pub version_dated: String,
 }
 
@@ -189,8 +190,9 @@ pub fn replaces_cover_note(version: &crate::run_store::engine_pin::ReportVersion
 pub struct VersionDates {
     /// 1 for the report an inspection sealed; the number a recheck of the complete run gave it.
     pub number: u32,
-    /// The date this version was sealed. Version 1 was sealed when the inspection ended, so it is
-    /// the inspection date.
+    /// The date this version was sealed. Version 1 was sealed when the inspection finished, so it
+    /// is the report's `finished_at`, which for a run resumed after midnight is a later day than
+    /// the inspection date (round 2 ruling on #780).
     pub dated: String,
     /// When the inspection ran ([`generated_at_label`]): the same for every version.
     pub inspection_date: String,
@@ -212,10 +214,22 @@ pub fn version_dates(report: &crate::onboard::ScanReport) -> VersionDates {
         },
         None => VersionDates {
             number: 1,
-            dated: inspection_date.clone(),
+            dated: version_one_dated(&report.provenance, &inspection_date),
             inspection_date,
         },
     }
+}
+
+/// When version 1 was sealed (#780): the inspection's finish, in [`GENERATED_AT_FORMAT`]. A
+/// finish that does not read is dated by the inspection date, never by the clock at export time.
+fn version_one_dated(provenance: &crate::onboard::ScanProvenance, inspection_date: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(provenance.finished_at.trim())
+        .map(|t| {
+            t.with_timezone(&chrono::Utc)
+                .format(GENERATED_AT_FORMAT)
+                .to_string()
+        })
+        .unwrap_or_else(|_| inspection_date.to_string())
 }
 
 /// The date a version sealed now carries ([`VersionDates::dated`]), in [`GENERATED_AT_FORMAT`].

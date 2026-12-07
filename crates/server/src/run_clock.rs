@@ -75,6 +75,34 @@ pub fn check() -> Result<(), UnreadableTestClock> {
     fixed().map(|_| ())
 }
 
+/// Whether a test clock is set in this process at all: any non-blank value, readable or not,
+/// whether or not this process honours it.
+fn test_clock_set() -> bool {
+    std::env::var_os(TEST_CLOCK_ENV).is_some_and(|v| !v.to_string_lossy().trim().is_empty())
+}
+
+/// The refusal to start or continue a client inspection while a test clock is set (round 2
+/// ruling on #780): the test clock stays in the shipped binary for the tests that cross midnight
+/// by construction, but no client package is ever dated by it. Set at all is enough (readable or
+/// not, honoured or not), so the check cannot be passed by a value this build happens to ignore.
+/// Internal runs are not refused. Checked inside
+/// [`crate::run_store::engine_pin::client_start_refusal`], so every place that refuses a client
+/// run on a build it cannot name refuses this too, and at both resumes.
+pub fn client_refusal(client_engagement: bool) -> Option<String> {
+    client_refusal_given(client_engagement, test_clock_set())
+}
+
+/// [`client_refusal`] over its inputs, so the rule is tested without the process it runs in.
+fn client_refusal_given(client_engagement: bool, clock_set: bool) -> Option<String> {
+    (client_engagement && clock_set).then(|| {
+        format!(
+            "{TEST_CLOCK_ENV} is set, so this run would be dated by a test clock and not by this \
+             computer's clock. A client inspection is never dated by a test clock. Unset \
+             {TEST_CLOCK_ENV}, or run it as an internal inspection."
+        )
+    })
+}
+
 /// Now, as the run reads it: the fixed test clock when a test set one, else the system clock.
 /// A set but unreadable test clock is refused by [`check`] where the run starts; past that point
 /// this reads the system clock for it.

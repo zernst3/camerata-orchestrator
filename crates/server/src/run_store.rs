@@ -1571,6 +1571,9 @@ impl RunStore {
         bytes: Vec<u8>,
         rerun_misses: Option<store_only::StoreOnlyMisses>,
     ) -> Result<Arc<Self>, RunStoreError> {
+        // A run saved before #780 gets its inspection date now, in the same write that marks it
+        // running, from what it already states; refused in plain words when nothing reads.
+        inspection_date::fill_for_old_run(&mut record, &dir)?;
         // Remember what the run was, in the same write that marks it running.
         // A complete run's report is the one its released package was made from (#646): its seal
         // is recorded in this same write, so it outlives a recheck that ends held.

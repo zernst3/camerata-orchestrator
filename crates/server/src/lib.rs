@@ -3537,16 +3537,21 @@ pub(crate) async fn start_audit_job(
             // The scanning build as the package will state it, from this pin (a resume keeps the
             // saved run's own, see below).
             let pin_scanned_with = rs::engine_pin::ScanBuild::from_pin(&engine_pin);
+            let client_engagement = engagement_project
+                .as_ref()
+                .is_none_or(|p| p.client_engagement);
             if resume_run.is_none() {
-                let client_engagement = engagement_project
-                    .as_ref()
-                    .is_none_or(|p| p.client_engagement);
                 if let Some(why) =
                     rs::engine_pin::client_start_refusal(client_engagement, &engine_pin.build)
                 {
                     body_jobs.fail(&body_jid, why);
                     return;
                 }
+            } else if let Some(why) = crate::run_clock::client_refusal(client_engagement) {
+                // A resume keeps its build, but its finish (the date version 1 is sealed by)
+                // would read the test clock (#780).
+                body_jobs.fail(&body_jid, why);
+                return;
             }
             let run_store = match &resume_run {
                 Some(id) => match rs::open_for_resume(
@@ -5195,6 +5200,10 @@ pub fn product_export_readme(
 
 /// The current wall-clock time as a `zip::DateTime`, for stamping every entry's
 /// last-modified field with the actual build time.
+///
+/// By design these are the time of the export, not the inspection date (#780): they say when each
+/// file was written. Every date the package states about the inspection is read from the report
+/// (`report_export::scan_instant`), never from these.
 ///
 /// The `zip` crate's `SimpleFileOptions::default()` leaves `last_modified_time` at its own
 /// `Default` — the DOS epoch, 1980-01-01 — unless a caller sets one explicitly. `zip`'s own
