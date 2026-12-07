@@ -102,6 +102,26 @@ pub struct CoverageGapsJson {
     /// The one sentence every renderer prints for them; `None` when the list is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_limited_note: Option<String>,
+    /// #855: each type of file nothing reads or lists, per repo, with how many files: "File type
+    /// not recognized (.zzz, 2 files)". The files themselves are in `skipped_files`.
+    #[serde(default)]
+    pub unrecognized_types: Vec<RepoNoteJson>,
+    /// #855: the rule groups applied to each repo, one entry per repo: "Rules applied: API Layer,
+    /// Javascript, ...". Filled by [`rules_applied`], which needs the rule library; empty when
+    /// the caller did not ask.
+    #[serde(default)]
+    pub rules_applied: Vec<RepoNoteJson>,
+    /// #855: one entry per detected language or framework with no rule group of its own, per
+    /// repo: "Kotlin: read under the general rules only; no rules written for Kotlin yet."
+    #[serde(default)]
+    pub general_rules_only: Vec<RepoNoteJson>,
+}
+
+/// One Coverage statement about one repo (#855).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepoNoteJson {
+    pub repo: String,
+    pub text: String,
 }
 
 /// One rule that was checked against only part of the files, because of its scope.
@@ -265,8 +285,10 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
         SkipReason::GeneratedUnsearched,
         SkipReason::NotInspectedType,
         SkipReason::NotInspectedVersionsOnly,
+        SkipReason::SmartContract,
         SkipReason::Symlink,
         SkipReason::NameNotText,
+        SkipReason::UnrecognizedType,
     ]
     .into_iter()
     .filter(|r| totals.of(*r) > 0)
@@ -284,6 +306,8 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
                 "{} (not billed)",
                 crate::onboard::files::not_inspected_versions_in_a_list()
             ),
+            SkipReason::SmartContract => crate::onboard::files::smart_contract_in_a_list(),
+            SkipReason::UnrecognizedType => crate::onboard::files::unrecognized_type_in_a_list(),
             // Said as the other reasons are, in the middle of a list: "29 symbolic links (not read
             // through)".
             SkipReason::Symlink if totals.of(r) == 1 => {
@@ -384,13 +408,30 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
             crate::onboard::files::not_inspected_versions_in_a_list()
         ));
     }
+    // Smart contract files and files of a type not recognized are never opened either (#855).
+    if totals.smart_contract > 0 {
+        parts.push(format!(
+            "{} {}",
+            totals.smart_contract,
+            crate::onboard::files::smart_contract_in_a_list()
+        ));
+    }
+    if totals.unrecognized_type > 0 {
+        parts.push(format!(
+            "{} {}",
+            totals.unrecognized_type,
+            crate::onboard::files::unrecognized_type_in_a_list()
+        ));
+    }
     let unsearched = totals.secret_over_ceiling
         + totals.secret_over_budget
         + totals.beyond_file_cap
         + not_text
         + totals.excluded_by_agreement
         + totals.not_inspected_type
-        + totals.not_inspected_versions_only;
+        + totals.not_inspected_versions_only
+        + totals.smart_contract
+        + totals.unrecognized_type;
     let mut out: Vec<String> = Vec::new();
     if totals.secret_searched > 0 {
         out.push(format!(
@@ -455,6 +496,9 @@ impl CoverageGapsJson {
             && self.file_limit_notes.is_empty()
             && self.evidence_note.is_none()
             && self.scope_limited_rules.is_empty()
+            && self.unrecognized_types.is_empty()
+            && self.rules_applied.is_empty()
+            && self.general_rules_only.is_empty()
     }
 }
 
@@ -529,7 +573,76 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
         evidence_note: evidence_note_sentence(report.ledger.evidence_check().site_exempt),
         scope_limited_note: scope_limited_sentence(&scope_limited_rules),
         scope_limited_rules,
+        unrecognized_types: input
+            .unrecognized_types
+            .iter()
+            .map(|t| RepoNoteJson {
+                repo: t.repo.clone(),
+                text: crate::onboard::files::unrecognized_type_line(&t.extension, t.files),
+            })
+            .collect(),
+        rules_applied: Vec::new(),
+        general_rules_only: general_rules_only(report),
     }
+}
+
+/// #855: one entry per detected language or framework of each repo with no rule group of its own
+/// (`onboard::propose::general_rules_only_lines`), in report order.
+pub fn general_rules_only(report: &crate::onboard::ScanReport) -> Vec<RepoNoteJson> {
+    report
+        .stacks
+        .iter()
+        .flat_map(|stack| {
+            crate::onboard::propose::general_rules_only_lines(stack)
+                .into_iter()
+                .map(|text| RepoNoteJson {
+                    repo: stack.repo.clone(),
+                    text,
+                })
+        })
+        .collect()
+}
+
+/// #855: the rule groups applied to each repo of `report`, one entry per repo in report order:
+/// the groups (the library's own areas, as the scorecard names them) of every rule that ran on
+/// the repo. Without the library the groups cannot be named, and the entry says so instead of
+/// leaving the repo out. A repo on which no rule ran says that.
+pub fn rules_applied(
+    report: &crate::onboard::ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> Vec<RepoNoteJson> {
+    report
+        .repos
+        .iter()
+        .map(|repo| {
+            let text = match corpus {
+                None => "Rules applied: not stated, because the rule library was not loaded \
+                         for this export."
+                    .to_string(),
+                Some(corpus) => {
+                    let groups: std::collections::BTreeSet<String> = report
+                        .ledger
+                        .rules()
+                        .filter(|e| e.ran && (e.repo == *repo || e.repo.is_empty()))
+                        .filter_map(|e| corpus.get_by_id(&e.rule_id))
+                        .map(|rule| super::classification::category_display_label(&rule.domain))
+                        .collect();
+                    if groups.is_empty() {
+                        "Rules applied: none ran on this repository.".to_string()
+                    } else {
+                        format!(
+                            "Rules applied: {}.",
+                            groups.into_iter().collect::<Vec<_>>().join(", ")
+                        )
+                    }
+                }
+            };
+            RepoNoteJson {
+                repo: repo.clone(),
+                text,
+            }
+        })
+        .collect()
 }
 
 /// The dependency-audit gaps of `report`: every osv-scanner coverage note that does not prove a

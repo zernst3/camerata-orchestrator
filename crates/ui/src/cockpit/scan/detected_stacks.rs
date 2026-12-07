@@ -20,7 +20,13 @@ pub(crate) fn DetectedStacks(stacks: Vec<StackView>) -> Element {
                 {
                     let ai_app = s.frameworks.iter().any(|f| f == AI_APP);
                     let mut tech = s.languages.clone();
-                    tech.extend(frameworks_without_ai_app(&s.frameworks));
+                    // A blockchain client is named with its libraries (#856 story 1).
+                    tech.extend(frameworks_without_ai_app(&s.frameworks).into_iter().map(|f| {
+                        camerata_ui_core::scan::chain_stack::framework_display(
+                            &f,
+                            &s.chain_libraries,
+                        )
+                    }));
                     let tech = if tech.is_empty() && !ai_app {
                         "stack not detected".to_string()
                     } else {

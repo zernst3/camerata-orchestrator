@@ -1708,6 +1708,21 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         push(v::GAP_DEPENDENCY, note, "", "", "", "", "");
     }
     let g = n.gaps;
+    // #855: what each repo was checked against, and each stack read under the general rules only.
+    for note in &g.rules_applied {
+        push(v::GAP_RULES_APPLIED, &note.text, "", &note.repo, "", "", "");
+    }
+    for note in &g.general_rules_only {
+        push(
+            v::GAP_GENERAL_RULES_ONLY,
+            &note.text,
+            "",
+            &note.repo,
+            "",
+            "",
+            "",
+        );
+    }
     for line in g
         .failed_ai_passes
         .iter()
@@ -1754,6 +1769,10 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
     }
     if let Some(note) = &g.skipped_beyond_cap_note {
         push(v::GAP_FILE_NOT_READ, note, "", "", "", "", "");
+    }
+    // #855: each type nothing reads or lists, with how many files; the files are listed above.
+    for note in &g.unrecognized_types {
+        push(v::GAP_FILE_NOT_READ, &note.text, "", &note.repo, "", "", "");
     }
     table.empty_note = Some("Everything in scope was checked.".into());
     table
