@@ -2001,7 +2001,7 @@ async fn a_server_scan_on_an_agent_project_runs_the_agent_finder() {
 
 /// Outside review Part 1 item 4, route level: an agent finder scan, started from the app, stops
 /// before any call or run spend when a rule file did not load, on both audit routes (the job and
-/// the synchronous one). This rig is an internal project; the command line test
+/// the synchronous one), with the #816 start refusal naming the file. This rig is an internal project; the command line test
 /// (`a_corrupt_rule_file_stops_every_agent_run_before_any_spend`) covers both kinds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
@@ -2018,11 +2018,20 @@ async fn an_agent_scan_stops_on_both_audit_routes_when_a_rule_file_did_not_load(
     )
     .unwrap();
     let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus.path());
-    let rig = interrupted_scan_with_finder().await;
-    let message = rig.job.message.clone().unwrap_or_default();
-    assert_eq!(rig.job.status, "failed", "{message}");
+    let rig = app_rig("down", true);
+    let job_id = start_audit_job(&rig.state, audit_request(), AuditJobOptions::default()).await;
+    let job = finished(&rig.state, &job_id).await;
+    let message = job.message.clone().unwrap_or_default();
+    assert_eq!(job.status, "failed", "{message}");
+    // #816: the start is refused, so no run folder exists.
+    assert_eq!(
+        std::fs::read_dir(crate::run_store::runs_dir()).map_or(0, |d| d.count()),
+        0,
+        "no run record may be created"
+    );
     assert!(
-        message.contains("SEC-CORRUPT-1") && message.contains("sec-corrupt-1.toml"),
+        message.starts_with(crate::RULE_LIBRARY_REFUSAL_PREFIX)
+            && message.contains("sec-corrupt-1.toml"),
         "{message}"
     );
     assert!(
@@ -2032,8 +2041,12 @@ async fn an_agent_scan_stops_on_both_audit_routes_when_a_rule_file_did_not_load(
     );
     let axum::Json(report) =
         onboard_audit(State(rig.state.clone()), axum::Json(audit_request())).await;
-    let err = report.ai_error.clone().unwrap_or_default();
-    assert!(err.contains("SEC-CORRUPT-1"), "{err}");
+    let err = report.ai_blocked_reason.clone().unwrap_or_default();
+    assert!(report.blocked, "{err}");
+    assert!(
+        err.starts_with(crate::RULE_LIBRARY_REFUSAL_PREFIX) && err.contains("sec-corrupt-1.toml"),
+        "{err}"
+    );
     assert!(
         stage_calls(&rig.log).is_empty(),
         "no model call: {:?}",
