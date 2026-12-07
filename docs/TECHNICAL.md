@@ -471,7 +471,11 @@ appear in both; ci-only install+check pairs appear only in `all_ci_commands`.
 **Layer 2 checks the version before running the command.**
 `check_tool_version(tool, pinned)` in `crates/checks/src/manifest_runner.rs` runs
 `<tool> --version` and compares the output using the pure function
-`version_matches(output, pinned)`.
+`version_matches(output, pinned)`. The probe goes through the shared
+`camerata_checks::version_probe::run_version_probe` and is bounded by
+`VERSION_PROBE_DEADLINE` (60 s). A tool that does not answer in time is killed and the outcome
+is `VersionCheckOutcome::NoAnswer`: the check is a violation whose message names the tool and
+the deadline ("VERSION CHECK STOPPED"), and its command is not run (#801).
 
 `version_matches` enforces word-boundary semantics: the character immediately
 before/after the match must NOT be a digit or dot (the boundary chars of a version
@@ -2475,7 +2479,8 @@ the sources and the tool set). The eslint workspace in detail:
 
 - **semgrep**: a venv made from the pinned CPython (`<tooling>/semgrep-venv/`), pip
   `--require-hashes` from `assets/semgrep/requirements.txt`. Health probe: `semgrep
-  --version` exit 0. Idempotent (probe short-circuits on subsequent calls).
+  --version` exit 0 within the first-start limit (120 s). Idempotent (probe short-circuits on
+  subsequent calls).
 - **eslint**: runs on the pinned Node.js; creates `<tooling>/eslint/` with an exact-version
   `package.json` and the committed `assets/eslint/package-lock.json`, and runs
   `npm ci --prefer-offline`, so the whole tree (not just the majors) is the same on every
@@ -2484,7 +2489,9 @@ the sources and the tool set). The eslint workspace in detail:
   `eslint-plugin-react-hooks`, `eslint-plugin-jest` - no formatter package, since
   the scan uses eslint's built-in `json` formatter); copies the bundled config.
   **The health probe covers the whole provisioned state, not just the binary:**
-  `eslint_is_provisioned` requires that the binary answers, that EVERY required
+  `eslint_is_provisioned` requires that the binary answers (within the 60 s version probe
+  deadline; a binary that does not answer stops provisioning, see "Version probe deadline"
+  under "Tool provisioning"), that EVERY required
   package is present at its EXACT pinned version (probed by its own `package.json`, so
   a half-removed package reads as absent and a right-major wrong-minor one re-provisions),
   and that the workspace's flat config is byte-identical to the
@@ -4361,7 +4368,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 9 | reviewer decision on restored findings | a finding the engine threw out and the reviewer put back is decided before it ships (A12 item 2) |
 | 10 | reviewer decision on split-out problems | a problem split out of one the reviewer ruled out has a decision of its own |
 | 11 | reviewer correction on flagged findings | a site the Engine Check said No to carries a correction, a decision or a later edit. An Engine Check file that cannot be read refuses too. (The README's label does not say Engine Check: it never appears in a client output.) |
-| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin or hold no rule are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
+| 12 | reviewer decision on critical and unsure findings | every finding shown at critical severity, and every finding the finder was unsure of (marked needs a decision), carries a reviewer's decision of its own, whatever the review budget. A severity edit the reviewer made on that row (in Review or as an Engine Check correction, in either direction) is a decision of its own: the reviewer ruled on the row (2026-11-20). `json/decisions.json` records it as a `severity_set` row. An edit of the wording or the location is not. A high is not forced. The export panel lists the same rows (`release_gate::holds`; the rows a rule raises to critical at export are among them, read with the rules the inspection ran with). A decision on a Fix or a rule group (`fix:` and `sub:` nodes) counts for the critical and unsure rows it covers: the reviewer is shown every one, the node record lists the rows covered (`applies_to`) and the rows left out (`except`), and each covered row keeps its own per-site record, so the trail stays per row. A rule, an area and a place decision never count. A critical or unsure outlier is left out by the server whatever the request lists. A group or Fix decision never changes a row the reviewer decided alone, whatever its severity: the row keeps its own decision and the node record names it in `kept_own`; the app says "N rows kept their own decision", and the explicit action `POST /api/projects/:id/decisions/:decision_id/apply-to-kept` applies the decision to them, writing one record per row whose `replaces` names the record it replaced (the row's own record stays in the file). Which rules each route reads: the rules the inspection ran with, its rule snapshot (`export_rules`, section 14), never the live library, so every route and the release gate read the same rules. The decision route, apply-to-kept and the remediation work set read them strictly (`load_review_corpus_strict`: rules that are not kept, do not verify against the run's pin, hold no rule or come from a corpus that did not load in full when the inspection started (#628, the refusal names the file) are an error, a 503 `corpus_unavailable` with nothing recorded and the snapshot's own reason, which names the backfill command for a run saved before snapshots); the export-gate route reports the problem on the gate (`ExportGateView.corpus_problem`), which the Queue's group actions read and wait on; the shell, tree and reviewed-report reads show no rule data and report nothing, because they show counts and marks and feed no write; the export refuses without verified rules (section 14). Apply-to-kept runs the decision route's hold check and changes only a row in `kept_own_applicable` (still decided alone, the own record older than the group decision, not a merge or a restore) (outside review item 2; #611) |
 | 13 | confidentiality marking | every workbook sheet's footer carries the confidentiality line naming the client, and it is the PDF's line |
 | 14 | manifest | every manifest hash equals the archive member's hash and every member is listed. A client package whose manifest records an incomplete run is refused. |
 | 15 | provenance | an internal package's README provenance lines equal the manifest's. A client package's README carries none of them. |
@@ -4383,6 +4390,19 @@ tool claim part of finding content, decision records behind merged rows (8), con
 the rest of the manifest check, provenance (with the rule that an internal README carries the
 provenance lines), unsynced reviewer changes (16), one fix per row, internal notes kept out and
 operator paths kept out.
+
+**A rule corpus that did not load in full (#628).** Before anything is built,
+`build_product_package` refuses an inspection whose rule corpus did not load in full when it started:
+a rule file that did not parse, or a corpus folder that is missing, empty or cannot be walked
+(`rule_snapshot::refuse_unloaded_rules`,
+read from the failures the scan recorded on its report). The rules such an inspection ran with are
+short of the rules that did not load, so a row one of them would raise to critical at export would
+ship as an ordinary row and could be covered by a group decision. The refusal is a
+`SnapshotRefusal` with the reason `rules_not_loaded`; the app returns it as the 422 `{ ok: false,
+gate: "rule_snapshot", reason, message }` every rule snapshot refusal uses and `camerata inspect`
+fails with the same message. The message names each file (or the corpus folder) by its path,
+never client data. The fix is the corpus and a new inspection: the rules that did not load never
+ran. An internal export is refused the same way. Section 14 has the read side.
 
 **The headless export.** `camerata inspect` has no reviewer, so its package carries no decisions
 (`json/decisions.json` holds none). A client export with any critical, unsure, unverified, restored,
@@ -4685,11 +4705,27 @@ never run. A run that finds another run holding a tool's lock prints "Waiting fo
 run to finish installing <tool>." once. The first-run harness's source
 (`OfficialReleaseSource::for_the_first_run_harness`) exists only in test builds. Every downloaded
 program and package is listed in `docs/THIRD_PARTY_NOTICES.md`, which
-`pinned_tools/notices_tests.rs` holds to the pins, the eslint lockfile and the semgrep requirements. `CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and
-a cargo test process can neither reach the official fetcher nor provision into the real tooling
-folder (`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve
-fake archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned
+`pinned_tools/notices_tests.rs` holds to the pins, the eslint lockfile and the semgrep requirements.
+`CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and a cargo test process can
+neither reach the official fetcher nor provision into the real tooling folder
+(`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve fake
+archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned
 `camerata` binary reads offline (with a copy of the test machine's Typst, so its PDFs are real).
+
+**Version probe deadline (#801).** Every tool `--version` probe the engine runs, except the Claude
+Code version check named at the end of this paragraph, goes through one helper,
+`camerata_checks::version_probe::run_version_probe`, which appends `--version`, closes stdin, sets
+`kill_on_drop` and waits at most a deadline. The steady-state deadline is `VERSION_PROBE_DEADLINE`
+(60 s) for eslint's own probe, the pinned npm's probe and the manifest checks' pinned-tool probe.
+The first start of a freshly installed program uses `FIRST_START_LIMIT` (120 s), because a first
+start can wait on the system's one-time check of a new binary: the downloaded artifacts start
+through `first_start`, semgrep through `semgrep_answers_version` after its pip install. A probe that
+does not answer in time is killed, and provisioning stops with `ProvisionError::NoAnswer`: "<tool>
+did not answer --version within <deadline>, so the probe was stopped and <tool> was not used". It
+never reads as an installed tool. An already provisioned eslint that does not answer is that stop
+too, not a reinstall. The Claude Code version check (`crates/llm/src/claude_version.rs`) has its own
+bound of 20 s with the same kill and the same refusal; it lives in a crate that cannot reach the
+shared helper.
 
 **Proofs.** `crates/cli/tests/inspect_clean_container_e2e.rs` runs the real binary with only basic
 utilities, a stand-in `claude` and recorders of "the user's own" tools on `PATH`; the CI job "Clean
@@ -4777,10 +4813,21 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   the retries is a failure with a class (`camerata_llm::failure::FailureClass`): `transport`,
   `auth_or_billing`, `content`, `spend_limit`, `outage_stop`, `io` or `rate_limited`.
 * A status code in error text (401, 403, 429, 500 and the rest) counts only as a whole number
-  outside a URL: no digit right before or after it, and nothing inside `http://` or `https://`
-  text. A random port or a request id that contains "403" is not an auth error. Where the error
-  carries the real HTTP status (a typed failure), the status decides, and the fallback chain
-  reads the text only without one (`is_retryable_for_chain_error`, `failure::mentions_code`).
+  outside a URL, in the status position: no digit right before or after it, nothing inside
+  `http://` or `https://` text and either right after "HTTP", "status" or "error" (or a JSON
+  `"status"` or `"code"` key), right before its reason phrase ("403 Forbidden") or as a whole
+  colon-separated part of the message ("403: ..." or "...: 503"). A random port (40379), a
+  request id ("request id 403") or a byte count ("read 429 bytes") is therefore never a status,
+  so it changes no retry decision. Where the error carries the real HTTP status (a typed
+  failure), the status decides, and the fallback chain reads the text only without one
+  (`is_retryable_for_chain_error`). The same rule (`failure::mentions_status`) serves every text
+  classifier: the fallback chain's retry check, `classify_text`, the overload check
+  (`is_overloaded`), the CLI retry reason and the usage ledger's rate-limit signal.
+* The fallback chain's retry classes, read in this order: auth (401, 403, "unauthorized",
+  "forbidden") is never retried; rate limit and quota (429, 402, "rate limit", "quota") and
+  provider errors (500, 502, 503, 504 and their reason phrases) move to the next model, as do
+  network failures (timeouts, refused or reset connections) and capability limits (context
+  length, tool use not supported). Any other error, a plain 400 included, ends the chain.
 * `transport` and `rate_limited` parts get one more try at the end of their stage. A `content`
   failure (the model answered and the answer was unusable) is never sent again unchanged. Each
   stage changes the request in its own rounds instead.
@@ -4797,7 +4844,14 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   every other call's wait. The wait sits on the run's model seam
   (`crates/server/src/network_wait.rs`, `run_model_seam`), so the finder, the fix stage, the clone
   check and the batch seam all wait the same way; the agent finder's own wire follows the same steps
-  (`agent_finder/api_agent.rs`).
+  (`agent_finder/api_agent.rs`). Three surfaces build that seam, each with its own
+  `operator_stop::RunControl` in scope (`with_run_control`) for the audit and for the stages after
+  it (rule fit, group reviewer, possible-duplicate check): `camerata inspect`, the app's scan job
+  (`start_audit_job`) and the synchronous `POST /api/onboard/audit` (`onboard_audit`, #699). The
+  synchronous route saves no run, so its seam has no journal, and it never runs a batch
+  (`synchronous_scan_mode`), so there is no batch to cancel. It has no job, so no cockpit Stop: the
+  caller ending the request is its stop, and the request's work, a call waiting out the network
+  included, ends with it and sends nothing more (`audit_endpoint_seam_tests.rs`).
 * An outage stops the run (`run_health.rs`): a call whose whole network wait ran out while no real
   call of the run got through (a reply replayed from the run's journal never counts as one), three
   transport failures in a row that together span at least 120 seconds, or one `auth_or_billing`
@@ -6085,6 +6139,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
 | `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean] [--force]` | Write a demo review project into a data directory through the server's own stores. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
+| `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A cut-off last line or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
@@ -7436,6 +7491,28 @@ The owner is asked to confirm this order on the pull request.
 
 **Tests.** `fix_state_tests.rs` holds one row per rule (every acceptance criterion of #404 is at least one row), the per-finding breakdown, the voided approval and the output shape. `fix_state_sweep_tests.rs` walks every combination of the evidence enums for a Fix of two findings (over 7,000,000 inputs): nothing counts as fixed without a passing re-check of every finding and the rest of the evidence for the current commit, an owner decision without verification never counts as fixed and full evidence with a current approval is always Verified fixed. It also checks `family_state` over every pair of states, and that a Family counts as fixed only when every requested Fix does.
 
+## 6t. Fix families: the planner (#668)
+
+**What it is.** A Family is one unit of fix work: one branch from the client's base and one pull request that merges on its own, whichever Family merges first (the no-cascade requirement on #409). Each Fix stays its own row; the Family is what runs, gets approved and is delivered. `crates/app-core/src/fix_family.rs` holds the pure planner, `plan_families`: it groups the included Fixes into Families with no I/O, no clock and no model call. The lead coordinator owns the plan (owner direction on #668, 2026-11-30); the planner is its mechanical check and its first prediction. It is not wired in yet: the Confirm scope story (#672) calls it.
+
+**Input.** One `FixInput` per included Fix: its id, its package order, its repository, the files its findings live in (the mechanical prediction) and, for a dependency upgrade, its package manager. Plus `SharedFiles`: per repository, the files many Fixes may each add an entry to (a changelog, an index, a registry). The caller names them; there is no default list yet. **Refused input.** The same Fix id given twice is refused (`PlanError::DuplicateFix`), and so are an upgrade with a blank package manager (`PlanError::BlankPackageManager`) and a Fix with a predicted file that leaves the repository (`PlanError::PathOutsideRepository`: a path that still starts with `..` after clean-up, such as `../other/src/a.ts`). Each error names the smallest such Fix id, so it does not depend on the input order. A shared file that leaves its repository is refused too (`PlanError::SharedFileOutsideRepository`, the first by repository then path). A path outside the repository could name a file of another repository of the same engagement, so it never enters a write scope.
+
+**The rules.**
+
+- Fixes that touch the same file of the same repository are one Family, transitively: A and B share one file, B and C another, so A, B and C are one Family.
+- A Fix that shares no file with another is a Family of its own.
+- Families never cross repositories. The same path in two repositories is two files.
+- Dependency upgrades of one package manager in one repository share its lockfile, so they are one Family even when their predicted files do not overlap. Different package managers, or different repositories, do not join on that ground. The lockfile is in the write scope only when it is in the predicted files, so the caller lists an upgrade's manifest and lockfile among them.
+- A shared file is not a join reason. It gets exactly one owning Family, which carries every entry for it; the other Families that touch it do not write it.
+
+**The shared-file owner.** Of the Families that touch a shared file, the owner is the one whose first Fix comes latest in the package order (ties broken by repository, then Fix id). Because the owner and the merge order use the same key (a Family's first Fix), the owner merges after every Family that touches its file, other owners included, so it can carry every entry; the pair check and the coordinator may rely on this. An owner is always a Family of real Fixes: the planner never makes a Family that holds only shared files. A Fix whose predicted files are all shared, in a Family that owns none of them, has an empty write scope and the plan shows it as is. Both choices are open product points on the pull request.
+
+**Output.** A `FamilyPlan`: the Families in merge order and, for every shared file a Fix touches, its owner and the Fixes whose entries it carries. Each `Family` has an id in merge order (`F-1`, `F-2`), its repository, its Fix ids in package order, its write scope (`writes`: its own files plus the shared files it `owns`), its reasons (`why_joined`: one per file two or more of its Fixes edit, then one per package manager two or more of them upgrade; `JoinReason::text` reads "both edit src/cart.ts" or "both upgrade npm dependencies (one lockfile)") and its `merge_order`. The merge order is every Family that owns no shared file, then every owning Family; within each part, by the package order of the Family's first Fix.
+
+**Determinism.** The input is sorted (package order, repository, Fix id) before anything is grouped, and every list in the output is sorted, so the same Fixes in any order give the same plan. Paths are compared after a light clean-up (`normalize_path`: a backslash becomes a slash, empty and `.` segments are dropped, `..` removes the segment before it and a path that still starts with `..` is refused), because a missed overlap is the failure that leads to a merge cascade. Case is kept, as on a case-sensitive checkout. Shared files and package manager names read from JSON go through the same clean-up. `fix_family_tests.rs` shuffles the input and sweeps 500 generated inputs for the invariants: every Fix in exactly one Family, no Family across repositories, Fixes in package order, the merge order, each write scope exactly its own files plus what it owns, no two write scopes overlapping, every reason true and the only thing joining a Family and one owner per touched shared file, the latest touching Family.
+
+**What comes later.** The coordinator (#670) improves the prediction, joins Families whose real diffs overlap and splits a Family into a "lands after" pair. The pair check (#669) proves every pair of pull requests merges in either order. The write jail (acceptance criterion 3 of #668, on the governed run engine #658 and the admission check #664) refuses a write outside the Family's write scope and sends the Fix back to the coordinator to re-plan. Branch names, storage and the Family rows in the Fixes view (#399) are later stories too.
+
 ## 6u. Fix work counts (#412)
 
 **What it is.** `crates/server/src/fix_work_counts.rs`: `fix_work_counts(&FixWorkInput)` computes every number about the Fix work in one pure call, so the engagement strip, the Findings view, the pull request text and the fix record (#399, #410, #413) read the same numbers and cannot disagree. It reads no file, stores nothing and makes no model call. `FixWorkCounts` is the one counts object of the Fix work; the name `FixCounts` stays with the package's own Fix counts in `report_export/counts.rs`.
@@ -7481,6 +7558,110 @@ The owner is asked to confirm this order on the pull request.
 **The caller's rule.** Each Fix is passed with the findings it holds now. A finding the owner accepted or ruled out at Fix time (#403) leaves its Fix's list, and one the owner chose to fix joins one. Passing the package's own Fix membership together with a Fix-time decision on one of its findings is refused as counted twice, never resolved silently.
 
 **Tests.** `fix_work_counts_tests.rs`: the made-up `acme-shop` engagement gives the strip "To do 4, Building 2, Awaiting approval 1, Verified 6, Delivered 3, Merged 2, Not requested 1" from one call and every other count; every Fix state maps to its count; the identity over every mix of three Fixes in every state (6,750 runs); each refusal and its text; the before counts equal `report_counts` of a made-up sealed report exactly, through the existing counts path.
+
+## 6v. Scheduled inspections: the schedule record (#491)
+
+**What it is.** One schedule per inspection project: when the project is re-inspected and whether that is paused. The record and its validation are pure (`crates/app-core/src/inspection_schedule.rs`); the store is `ScheduleStore` (`crates/server/src/schedules.rs`). Nothing is wired into the app yet: the Schedule panel (#500) and `camerata schedule set | show | pause | resume` sit on it later, once the spend limit setting (#673) and the key check (#505) exist to supply the live facts.
+
+**Fields.** Exactly five: `kind` (`monthly`, `after_each_release` or `both`), `day` (1 to 28), `time` (local time, `"HH:MM"`), `release_tag_pattern` (only for the release kinds, `null` for monthly) and `paused`. The file wraps the record with a `version` (1). Both levels use `#[serde(deny_unknown_fields)]`, so the keys are a closed set: a file with any other key does not load.
+
+**What it never holds.** No model, no rule, no spend figure and no secret. Models and rules come from the project settings at run time. The spend limit is the "Scheduled inspection spend limit" row of Settings, Limits (#673), which has no default. The API key stays in the keychain; the schedule only ever sees the key check's result (pass or one of three reasons), never the key.
+
+**Refusals and their facts.** `validate_save` judges the operator's input against a `SaveFacts` value the caller gathers: whether the project has a released inspection (the #420 definition), whether the spend limit is set and the key check result. The checks run in this order and the first failure is returned; a refused save writes nothing:
+
+| Check | Fact or field | Sentence |
+|---|---|---|
+| Released inspection | `has_released_inspection` | "A schedule needs a released inspection first. Release this project's inspection, then set the schedule." |
+| Run kind | `kind` is a release kind | "Not saved: the release trigger is not available yet." (until #498) |
+| Day | `day` outside 1 to 28 | "Not saved: pick a day from 1 to 28." |
+| Spend limit | `spend_limit_set` | "Not saved: set the scheduled inspection spend limit first." |
+| Key check | prompt needed | "Not saved: Camerata cannot read its API key without a keychain prompt." |
+| Key check | no key stored | "Not saved: no API key is stored." |
+| Key check | reader not installed | "Not saved: the key reader is not installed at its stable path." (provisional wording, open on the #491 PR) |
+
+Resuming a paused schedule runs the same key check (`validate_resume`, through `check_key`) and nothing else. Pausing needs no check: it stops spend, it never starts it. Saving over a paused schedule keeps it paused, so an edit never restarts spend by itself.
+
+**Next due time.** `next_due(record, now)` builds the routine scheduler's string `monthly day D HH:MM` and reuses `camerata_app_core::schedule::next_fire`: the next slot strictly after `now`, in local time. A paused schedule, a release-only schedule and a record that is not well formed have none. Deciding what is due, slot claims and catch-up are #492.
+
+**Store and the malformed-file rule.** `<data_dir>/camerata/schedules/<project_id>.json`, the file name from `inspections::file_stem`. Writes go to a temp file in the same folder (its name carries the process id and a counter, since the app and the command line may both write) and are then renamed over the file. Within one process a lock serializes read-modify-write changes. Nothing is cached: every read goes to the file. A missing file is no schedule. A file that cannot be read, does not parse, carries an unknown key, has another version or holds a record that breaks a schedule rule (a day outside 1 to 28, a pattern on a monthly record, no pattern on a release record) is unreadable: it is logged as a warning (path and reason, never its text), the operator sees "The saved schedule could not be read. It is treated as no schedule. Set it again." and it is treated as no schedule, never as due. It is left in place until the schedule is set again, which replaces it. Pause and resume of an unreadable schedule change nothing.
+
+## 6w. Schedule history (#493)
+
+**What it is.** Every scheduled slot ends with exactly one recorded outcome, kept for the operator only, so a silent month looks different from a quiet one. The model is pure, in `crates/app-core/src/schedule_history.rs`; the file and the mapping from a run's result are in `crates/server/src/schedule_history.rs`; `camerata schedule history <project>` prints it (section 6i). The Schedule history view of the inspections table comes later (#419, #500).
+
+**Slot and trigger.** A slot is one occurrence of a schedule: a calendar month written `YYYY-MM` for a monthly schedule, or a release tag for a release schedule (#498). On disk the kind is named (`{"month":"2026-11"}` or `{"release":"v1.4.0"}`), so a tag that looks like a month is never read as one. A slot is named by its date, never its instant. The trigger is Monthly, Release or Catch-up. There is no "run now": the attended Re-inspect button is the owner's "now". #492 reuses both types.
+
+**The file.** `<data_dir>/camerata/schedule-history/<project_id>.jsonl`, one line per event:
+
+```json
+{"slot":{"month":"2026-11"},"trigger":"catch_up","at":"2026-11-03T09:05:00Z","event":"claimed","reason":"Claimed by the hourly check as the one catch-up."}
+{"slot":{"month":"2026-11"},"trigger":"catch_up","at":"2026-11-03T10:40:00Z","run_id":"run-acme-shop-1103","event":"failed","reason":"Stopped by a provider outage. Not complete: 1 part did not run."}
+```
+
+`event` is `claimed` or an outcome. `run_id` is left out until a run exists. Times are UTC to the second and always passed in. Lines are only ever added: the file is opened to append, a line is written in one write and synced before the append returns. When the append created the file, the folder that holds it is synced too, and when it created the folder, so is the folder above it, so the first claim of a project survives a crash as well. When the file ends part way through a line (a write cut off by a crash), the next line starts on a line of its own, so it is not glued to the cut one. Reading keeps every line that reads; a cut-off last line is reported as torn and any other unreadable line as unreadable; blank lines are skipped. A caller that decides from the history (the due decision, #492) must refuse on an unreadable line, because it may have been a claim. A project with no file has an empty history; any other read failure is an error, never an empty history.
+
+**Outcomes.** Running, Waiting for review, Signed off, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Signed off, Released and Nothing changed.
+
+**Transitions.** A slot's outcome is its latest line. `transition` holds the table, and a test writes it out in full:
+
+| From | May be followed by |
+|---|---|
+| no line | Claimed, Missed |
+| Claimed | Running, Nothing changed, Not run, Failed, Interrupted |
+| Running | Waiting for review, Nothing changed, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted |
+| Waiting for review | Signed off, Dismissed |
+| Signed off | Signed off (again, after a row changed, #501), Released |
+| Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted | Running (the resume or a new run), Skipped |
+| Missed | Dismissed |
+| Released, Nothing changed, Skipped, Dismissed | nothing |
+
+A slot is claimed once. A walk over every path from a claim or a Missed record proves each reaches exactly one closing outcome. A line that breaks the table (a hand edit or a bug) is shown to the operator (`first_refusal`); the slot's outcome is still its latest line.
+
+**The interrupted rule.** `check_claim`: a slot whose latest line is the claim or Running, and whose run is not live, was cut off. The check appends one Interrupted line at the time passed in and offers the run for resume. A claim with no run id has no run, so it is never live, and its line says no run was started. Nothing is started: the decision has no variant that starts a run, and once the Interrupted line is written the next check finds the slot settled. Liveness is the run store's: only a live process (`Liveness::Live`) counts; no lock and a stale lock are not live. The caller holds the check lock (#499), so no other check sits between a claim and its run's start.
+
+**The run mapping.** `outcome_of_run(record, liveness, report)` gives the outcome and its reason sentence. It decides nothing about completeness itself: it reads `RunRecord::state` and the client export's complete-run check (`report_export::require_complete_run`), whose refusal carries the ledger's spend limit and outage flags.
+
+| The run | Outcome |
+|---|---|
+| running, a live process | Running |
+| running, no live process (not a recheck left running) | Interrupted |
+| partial, the spend limit stopped it | Stopped at the spend limit |
+| partial, a provider outage stopped it | Failed ("Stopped by a provider outage.") |
+| partial, anything else | Failed ("Did not run to completion.") |
+| every part done, held for the owner's decisions | Waiting for review |
+| complete | Waiting for review |
+
+Partial means the run store's state is incomplete or the check refuses the report; either one wins over the other's "complete". A spend limit stop during an outage is the spend limit stop, because no automatic resume may follow it (#504). An incomplete run with no report at hand is Failed with the run's own reasons, even when the spend limit stopped it: the run store does not record which stop it was. So the outcome alone never decides the #504 automatic resume: the resume decision reads the run's ledger, and a spend limit stop is never resumed automatically. A partial run can never map to a complete outcome: a test crosses every run status, liveness, held and reopened state with every kind of report and checks it; the mapping is mutation tested (docs/MUTATION_TESTING.md).
+
+**Operator only.** The history is never part of a client file. The package is built from the inspection report alone, and `crates/server/src/release_gate/schedule_history_zip_tests.rs` pins it two ways. First, with `CAMERATA_DATA_DIR` pointed at a temp folder and a made-up history written through `ScheduleHistoryStore::in_data_dir` (where production would look), a released client zip holds no history file and no history line; a control plays the regression (a package that reads the history from the data folder) and the scan must find it. Second, no file of `release_gate` or `report_export` names `schedule_history`, `ScheduleHistoryStore` or `schedule-history`, the pin file excepted, with a planted file that proves the scan finds a name (`DATA_HANDLING.md`).
+
+**Smoke test.** Set `CAMERATA_DATA_DIR` to an empty temporary folder, copy the made-up fixture `crates/cli/tests/schedule_history/acme-shop.jsonl` (three slots) into `<dir>/camerata/schedule-history/`, run `camerata schedule history acme-shop`, expect three rows newest first: 2026-11 Catch-up Failed, 2026-10 Monthly Missed, 2026-09 Monthly Released on 2026-09-05, each with its reason. "Claimed at" is UTC and says so; "Released on" is the local date (the fixture's release, 15:10 UTC, is 5 September in every zone from UTC-12 to UTC+8).
+
+**Later.** The claim under a file lock and the due decision (#492, which extends this store), the run-due command that writes the lines (#499), the Schedule history view (#419, #500) and the failure report (#504).
+
+## 6y. The scheduler entry text (#794)
+
+**What it is.** Ruling D1 runs scheduled inspections on the owner's Mac only, through one launchd entry plus catch-up on wake. `crates/app-core/src/launchd_entry.rs` holds the one pure function that builds that entry, `build_launchd_entry`. The install dialog, `camerata schedule print-launchd` (#499) and the drift check all show and compare the text it returns, so what the owner reads before clicking **Install** is byte for byte what gets written. The function reads no file, writes no file, spawns no process and never calls `launchctl`. Writing, registering, reading back, removing and drift detection are later parts of #794.
+
+**Inputs and output.** It takes the absolute path of the `camerata` program, the check interval in minutes (`DEFAULT_CHECK_INTERVAL_MINUTES` is 60; the setting is #499's), Camerata's log folder and the owner's home folder. It returns the text and the file's full path, `<home>/Library/LaunchAgents/<LABEL>.plist`. The label is the public constant `LABEL`, `dev.camerata.schedule-run-due`, in the form the repository's own `scripts/launchd/` entry uses. The label is waiting on the owner's confirmation before the install part ships, because changing it later strands every installed entry under the old name.
+
+**The keys, and why each.** The entry holds exactly the six keys in `ALLOWED_KEYS`:
+
+- `Label`: names the entry, so launchd, the drift check and **Remove** find it.
+- `ProgramArguments`: the absolute program path, then `schedule run-due`. No shell runs it, so nothing in it is expanded.
+- `StartInterval`: the check interval in seconds (minutes times 60). launchd runs the check this often while the owner is logged in; a check that finds nothing due starts nothing.
+- `RunAtLoad`: true, so a check runs whenever launchd loads the entry: at each login, and also right after **Install** registers it. A slot missed while the Mac was off is caught up then. The install dialog (a later part of #794) should say that installing starts one check at once.
+- `StandardOutPath` and `StandardErrorPath`: one file, `schedule-run-due.log`, in Camerata's log folder, so a failed check leaves a reason the owner can read. Both point at the same file, as the repository's existing entry does.
+
+**What it never holds.** No `EnvironmentVariables` and no `$` expansion: models and rules come from the project settings when the command runs, never from the entry. No `UserName`, `GroupName` or root key: a LaunchAgents entry runs as the logged-in owner, not as an administrator. No API key, no keychain service name and no client data. The template constant `TEMPLATE` holds no path of any machine; every path comes from the inputs. The home folder only places the file and is never written into the text.
+
+**Input checks.** Each refusal is one plain sentence (`EntryError`): a program, log folder or home folder path that is not absolute, holds a `.` or `..` part or is only `/` (a home folder of `/` or `/Users/auditor/../..` would place the entry in the machine-wide `/Library/LaunchAgents`, and a program path with `..` reads like the app but runs elsewhere; the text is checked as well as the parsed parts, since parsing drops an interior `.`); an interval of 0; an interval longer than `MAX_CHECK_INTERVAL_MINUTES` (`u32::MAX / 60`, since launchd counts `StartInterval` in seconds as an unsigned 32-bit number); a path that is not UTF-8; a path holding a control character, an invisible formatting character (a direction override, a zero-width or soft character, the byte order mark), a line or paragraph separator or a Unicode noncharacter. XML 1.0 cannot hold most control characters or U+FFFE and U+FFFF even escaped and discourages the other noncharacters, and the others would make the path the owner reads in the dialog differ from the path launchd runs. A path that names a folder rather than a program is not caught here; the install part reads the disk and can.
+
+**Escaping.** Every path is escaped for XML (`&`, `<`, `>`, `"` and `'`), so a folder named `R&D` is written as text, never as markup. The template is filled in one pass: a value is written once and never scanned again, so a path that happens to contain a placeholder name such as `__LOG_PATH__` is written as it is.
+
+**Who installs it.** The command line never installs the entry (ruling D1 and #499: `camerata schedule print-launchd` only prints it). The only installer is the owner's click on **Install** in the app's Schedule health view, which a later part of #794 adds.
+
+**Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the closed key set, no environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. None touches the file system or launchd.
 
 ## 7. Persistence
 
@@ -7612,6 +7793,8 @@ JSON files in `dirs::data_dir()/camerata/`:
 | `escalations.json` | `EscalationStore` (`crates/server/src/escalation.rs`) | Routine escalations: a blocked run's reason/options/suggestions, the human↔lead-engineer conversation, status (open/resolved), and the translated resume directive. |
 | `inspections/<project_id>.json` | `InspectionStore` (`crates/server/src/inspections.rs`) | One file per project: every completed inspection as an `InspectionEntry` (id, `InspectionKind` Full or DeltaRetest, the audited refs with commit, branch, origin and default branch, the sealed report with its finding excerpts, the Claude Code sessions its model calls created, the `PackageRecord` of the client package generated from it, and `rule_digest`, the rules it ran with). The durable twin of the in-memory last scan: `AppState::get_last_scan` falls back to the latest entry after a restart, so exports and the review screen never need the source. Written atomically (temp file and rename). |
 | `inspections/rule-snapshots/sha256-<hex>.json` | `InspectionStore::keep_rule_snapshot` (`crates/server/src/inspections/rule_snapshots.rs`) | The rule snapshot of each inspection's run, copied when the inspection is recorded, one file per distinct rule library. Every export and review screen reads its rules from here (section 14). |
+| `schedules/<project_id>.json` | `ScheduleStore` (`crates/server/src/schedules.rs`) | One file per project: the project's inspection schedule (`version` and the record: run kind, day, local time, release tag pattern, paused flag). No model, rule, spend figure or secret, and the keys are a closed set. A malformed file is treated as no schedule. Written atomically (temp file and rename). Not wired into the app state yet. See 6v. |
+| `schedule-history/<project_id>.jsonl` | `ScheduleHistoryStore` (`crates/server/src/schedule_history.rs`) | One append-only JSON lines file per project (the name through `inspections::file_stem`): one line per event of a scheduled slot (the slot, the trigger, the time, the run id once a run exists, the claim or the outcome and one reason sentence). Lines are only added, each in one write and synced (with the folder when the file is new). No in-memory mirror. Operator only, never in a client file (section 6w). Not opened by `AppState` yet: #492 and #499 wire it in. |
 | `source-records.json` | `SourceRecordStore` (`crates/server/src/client_source/records.rs`) | Machine-local proof of source deletion (`DeletionRecord`: what was removed from where and when, byte and file counts, outcome per location, the method sentence, residuals) and re-fetch records. Per-project strictly increasing `seq` decides whether a repo is deleted or fetched back; timestamps are never compared. Never exported with a project. |
 | `scan-cache.json` | `ScanCacheStore` (`crates/server/src/scan_cache.rs`) | Per-project incremental-scan manifest (file fingerprints and the last AI findings). Holds finding excerpts, so source deletion purges the repo's slice (`remove_repo`). |
 
@@ -10130,7 +10313,31 @@ default, is fine) and recompute to the run's pinned digest. The export fails clo
 snapshot, a digest mismatch or a parse error refuses it with `{ ok: false, gate: "rule_snapshot",
 reason, message }`, and a missing one names the backfill command (`camerata run snapshot-rules
 --run <id> --from <rule library folder>`). There is no fallback to "AI-advisory, model-inferred"
-citations any more. A review screen without a verified snapshot shows no rule data. An internal
+citations any more.
+
+*A corpus that did not load in full (#628).* An inspection loads its corpus leniently
+(`load_corpus_for_scan`): a rule file that does not parse is left out and recorded on the report
+(`record_corpus_load_failures`: the ledger, the integrity gate, one coverage note per file), and a
+missing corpus folder is recorded the same way, as one failure naming the folder under the
+`RULE-CORPUS` sentinel. So is a folder that exists but holds no `.toml` file (a corpus path set to
+the wrong folder) and a folder whose walk fails (the path names a file, even one whose name ends
+in `.toml`). The snapshot is the corpus that loaded, so it verifies, yet it lacks the
+rules that did not load. `rules_for_run` therefore asks the inspection's report first
+(`InspectionStore::refuse_unloaded_rules_for_run`, which reads `unloaded_rule_files`) and refuses
+with the reason `rules_not_loaded`, naming each file by its path: the export routes refuse with
+the 422 above (the PDF, the package and the triage log alike), the export-gate panel shows it as
+`corpus_problem` and the decision routes refuse with the 503 `corpus_unavailable`, recording
+nothing. The panel and the decision routes carry the refusal's own words (the decision routes add
+"Nothing was recorded."), never the "could not be read" wrapper or the "Restore the rules ... or
+decide the rows one at a time" tail the other snapshot problems get: the rules are intact but
+short, so there is nothing to restore, and deciding rows one at a time cannot make the inspection
+exportable (`CorpusProblem` in `routes/review_routes.rs`). The release gate's assembly makes the same
+check (section 6c), so `camerata inspect` and a recheck refuse too; `camerata inspect` asks the
+report before it reads the snapshot, so a run with no corpus folder names the folder rather than
+saying it loaded no rule library. The inspection itself still runs on the rules that loaded: an
+engine run is not stopped at its start (the agent finder is, `refuse_unloadable_rules`), so its
+ledger and integrity gate say what did not run, and its export waits for a new inspection on a
+fixed corpus. Whether an engine run should stop at its start too is #816. A review screen without a verified snapshot shows no rule data. An internal
 `camerata inspect` whose run folder could not be created goes on and keeps its sealed report beside
 its ledger (#561); it keeps its snapshot there too (`<state>/rules/sha256-<hex>.json`, written from
 the rules it loaded, `snapshot_beside_ledger`) and its export reads that back with the same verified
@@ -10173,7 +10380,25 @@ longer held is Interrupted, at once, not after a timeout. A resume takes such a 
 lock refuses a second worker, in another process or in the same one, and two takers cannot both
 win because the lock is one system call. The file's content (process id, heartbeat every 5
 seconds) is for the operator, and the fallback when the lock cannot be probed: then a process
-that is gone (`kill -0`) or a heartbeat older than 45 seconds means Interrupted. Batches: an
+that is gone (`kill -0`) or a heartbeat older than 45 seconds means Interrupted.
+
+*Lock order (#644).* Every place that changes a saved run (`RunStore::open`, `open_for_resume`,
+`open_for_rerun`, the recheck, `record_release_from_app` and the cleanup) takes the lock first
+and only then reads `run.json`, and its checks are made on that record: a record read before the
+lock could be one another worker was about to replace, and the first save would put it back over
+that worker's write. The recheck, whose checks run before it opens the run, is refused when the
+record it opens is not the one it checked. Letting a lock go empties `lock.json` while the lock
+is still held and then releases it; letting go never removes the file. An empty file that nobody
+holds reads as nothing working on the run, and a file with content that nobody holds is a holder
+that died (stale, taken over as before). Removing the file in either order would let a second taker lock a new file at
+the same path while the first still held the old one. The file goes only with the deletes of a
+whole run: the cleanup, under the lock; a project delete or a checkout purge, which delete the run
+folders they cover without taking the lock (#815). The cleanup deletes a run under its lock,
+`run.json` first, so nothing can open the run between the decision and the delete. It rules a run
+out on the listed record without its lock and locks only a run the listing allows, deciding again on
+the record read under the lock; a resume of that run in the instant the lock is held is refused as
+busy and goes ahead when asked again. A run whose folder is deleted between the look for its record
+and the lock is no saved run, the same answer as a run that was never there. Batches: an
 already submitted batch is polled and fetched, never submitted again. A batch whose results
 expired, or that the provider no longer has, before they were fetched is recorded as gone on its
 batch file (`BatchFile::gone`; also a batch whose last poll ended with nothing succeeded or errored

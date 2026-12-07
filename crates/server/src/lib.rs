@@ -142,6 +142,8 @@ mod scan_cli_version;
 pub mod scan_mirror;
 pub mod scan_routing;
 pub mod scan_tools;
+pub mod schedule_history;
+pub mod schedules;
 pub mod scope_registration;
 pub mod seed;
 pub mod severity_bounds;
@@ -2787,41 +2789,72 @@ async fn onboard_audit(
         r.message = Some(why);
         return Json(r);
     }
+    // TEST SUPPORT: a test's scripted model client, read in the request's task as the job reads
+    // it (`with_app_run_model`). Production builds have no such seam.
+    #[cfg(any(test, feature = "test-support"))]
+    let test_run_model = crate::network_wait::app_run_model_in_scope();
     let outcome = std::panic::AssertUnwindSafe(async move {
         let chosen_options = active_project
             .as_ref()
             .map(project_chosen_options)
             .unwrap_or_default();
+        // The run's model seam, built exactly as the app's scan job builds its own (#699): the
+        // real client (or a test's stand-in) with the long network wait around every send and
+        // the run's control, so a short drop costs minutes, never the run, and a long one trips
+        // the outage stop and no later stage sends. This route saves no run, so the seam has no
+        // journal, and it never runs a batch (`synchronous_scan_mode`).
+        let sessions = crate::llm::SessionSink::new();
+        let real = crate::onboard::build_llm(
+            state.credential_store.as_ref(),
+            review_backend,
+            Some(state.usage_ledger.clone()),
+        )
+        .with_session_sink(sessions.clone());
+        #[cfg(any(test, feature = "test-support"))]
+        let base: &dyn crate::llm::LlmPort = match &test_run_model {
+            Some(model) => model.as_ref(),
+            None => &real,
+        };
+        #[cfg(not(any(test, feature = "test-support")))]
+        let base: &dyn crate::llm::LlmPort = &real;
+        let run_control = std::sync::Arc::new(crate::operator_stop::RunControl::new());
+        let run_seam = crate::network_wait::run_model_seam(base, None, run_control.clone());
+        let model_seam: &dyn crate::llm::LlmPort = run_seam.as_ref();
         // The build this scan runs on, as the package will state it (issue #341). This route
         // saves no run, so the pin is the running binary's and the rules it loaded.
         let scanned_with = crate::run_store::engine_pin::ScanBuild::from_pin(
             &crate::run_store::engine_pin::EnginePin::for_run(corpus.as_ref(), &run_controls),
         );
-        let audit = Box::pin(crate::onboard::audit_repos_controlled(
-            state.credential_store.as_ref(),
-            &sources,
-            &selected,
-            notes,
-            model.as_deref(),
-            calibration_model.as_deref(),
-            mode,
-            req.thorough,
-            Some((&state.transcripts, SCAN_AUDIT_KEY)),
-            None,
-            prior.as_ref(),
-            req.deep,
-            state.feature_flags.soc2,
-            run_ai_review,
-            run_deterministic,
-            Some(state.usage_ledger.clone()),
-            backend_resolution,
-            corpus.as_ref(),
-            &chosen_options,
-            run_controls,
+        // The run's control is in scope, so the meters the audit makes link the run's outage
+        // stop to it: a call that is waiting out the network never sends after the stop.
+        let audit = Box::pin(crate::operator_stop::with_run_control(
+            run_control.clone(),
+            Box::pin(crate::onboard::audit_repos_with_llm_controlled(
+                model_seam,
+                &sources,
+                &selected,
+                notes,
+                model.as_deref(),
+                calibration_model.as_deref(),
+                mode,
+                req.thorough,
+                Some((&state.transcripts, SCAN_AUDIT_KEY)),
+                None,
+                prior.as_ref(),
+                req.deep,
+                state.feature_flags.soc2,
+                run_ai_review,
+                run_deterministic,
+                backend_resolution,
+                corpus.as_ref(),
+                &chosen_options,
+                run_controls,
+            )),
         ));
         let (mut report, mut manifest) =
             crate::ai_audit::agent_finder::run::with_optional_finder_setup(finder_setup, audit)
                 .await;
+        report.provenance.model_sessions = sessions.snapshot();
         // A repo that could not be read is on the report as not inspected, never just absent,
         // and the manifest is corrected for it before it is stored.
         record_unresolved_repos_before_storing(
@@ -2960,49 +2993,52 @@ async fn onboard_audit(
                 .iter()
                 .map(|r| (r.id.clone(), r.directive.clone()))
                 .collect();
-            let llm = crate::onboard::build_llm(
-                state.credential_store.as_ref(),
-                review_backend,
-                Some(state.usage_ledger.clone()),
-            );
-            // Rule fit (#616), before the group reviewer so a fitted finding is read with its
-            // library rule's group. A failed judge call is a failed part, and an id left not
-            // judged holds the run until a recheck has had it judged.
-            crate::rule_fit::judge::fit_invented_rules_in_scan(
-                &mut report,
-                &llm,
-                &review_controls,
-                corpus.as_ref(),
-                &selected,
-                review_backend == crate::llm::Backend::Cli,
-                false,
-                None,
-                Some((&state.transcripts, SCAN_AUDIT_KEY)),
-            )
-            .await;
-            crate::rule_fit::mark_app_run(&mut report);
-            crate::ai_audit::group_review::review_scan_report(
-                &mut report,
-                &llm,
-                &review_controls,
-                &rules,
-                review_backend == crate::llm::Backend::Cli,
-                // The synchronous endpoint has no job to record a batch id on: real time.
-                false,
-                None,
-                Some((&state.transcripts, SCAN_AUDIT_KEY)),
-                corpus.as_ref(),
-            )
-            .await;
-            // The possible-duplicate check reads the Fix ids the group reviewer just made.
-            crate::possible_duplicate::check::check_possible_duplicates(
-                &mut report,
-                &llm,
-                &review_controls,
-                review_backend == crate::llm::Backend::Cli,
-                false,
-                None,
-                Some((&state.transcripts, SCAN_AUDIT_KEY)),
+            // Through the run's seam and under its control, as on the job path: after a stop
+            // the rule fit judge, the group reviewer and the duplicate check send nothing.
+            crate::operator_stop::with_run_control(
+                run_control.clone(),
+                Box::pin(async {
+                    // Rule fit (#616), before the group reviewer so a fitted finding is read with
+                    // its library rule's group. A failed judge call is a failed part, and an id
+                    // left not judged holds the run until a recheck has had it judged.
+                    Box::pin(crate::rule_fit::judge::fit_invented_rules_in_scan(
+                        &mut report,
+                        model_seam,
+                        &review_controls,
+                        corpus.as_ref(),
+                        &selected,
+                        review_backend == crate::llm::Backend::Cli,
+                        false,
+                        None,
+                        Some((&state.transcripts, SCAN_AUDIT_KEY)),
+                    ))
+                    .await;
+                    crate::rule_fit::mark_app_run(&mut report);
+                    Box::pin(crate::ai_audit::group_review::review_scan_report(
+                        &mut report,
+                        model_seam,
+                        &review_controls,
+                        &rules,
+                        review_backend == crate::llm::Backend::Cli,
+                        // The synchronous endpoint has no job to record a batch id on: real time.
+                        false,
+                        None,
+                        Some((&state.transcripts, SCAN_AUDIT_KEY)),
+                        corpus.as_ref(),
+                    ))
+                    .await;
+                    // The possible-duplicate check reads the Fix ids the group reviewer just made.
+                    Box::pin(crate::possible_duplicate::check::check_possible_duplicates(
+                        &mut report,
+                        model_seam,
+                        &review_controls,
+                        review_backend == crate::llm::Backend::Cli,
+                        false,
+                        None,
+                        Some((&state.transcripts, SCAN_AUDIT_KEY)),
+                    ))
+                    .await;
+                }),
             )
             .await;
         }
@@ -4539,6 +4575,11 @@ async fn gated_release(
             if let Some(incomplete) = e.downcast_ref::<crate::report_export::RunIncomplete>() {
                 return Err(run_incomplete_response(incomplete));
             }
+            if let Some(refusal) =
+                e.downcast_ref::<crate::run_store::rule_snapshot::SnapshotRefusal>()
+            {
+                return Err(crate::export_rules::refusal_response(refusal));
+            }
             return Err((
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "ok": false, "message": e.to_string() })),
@@ -5860,6 +5901,8 @@ mod model_input_chat_tests;
 
 #[cfg(test)]
 mod ai_only_tool_set_tests;
+#[cfg(test)]
+mod audit_endpoint_seam_tests;
 #[cfg(test)]
 mod git_read_notes_tests;
 #[cfg(test)]

@@ -13,10 +13,16 @@ tests would not catch a real bug.
 | camerata-secrets | 2026-10-28 | survivors in `detect.rs` and `firebase.rs` (count not recorded) | `crates/secrets/src/tests/` detector_edges.rs, firebase_spans.rs, twin_boundaries.rs and json_walk.rs |
 | governed-run push guard (#415) | 2026-12-04 | `governed_push.rs` plus the two run push steps (`publish_implementation`, `publish_resolution`): 4 caught, 2 unviable, 0 missed | cargo-mutants 27.1.0 generates only whole-function mutants here; the two engagement checks inside `governed_run_push` were removed by hand for the failing-first run, and nine tests failed. The run's name filter also matched two `DriverControls` field mutants in `execute_dev_implement_run` that this change does not touch; the filtered tests do not cover them |
 | Fix states (#404) | 2026-12-06 | `crates/app-core/src/fix_state.rs`: 56 mutants, 50 caught, 0 missed, 0 timeouts, 6 unviable; catch rate 100%. The first run, before review round 1, was 47 mutants, 42 caught, 0 missed, 5 unviable | cargo-mutants 27.1.0, nextest as the test tool, about 6 minutes. No survivor: the rule table and the exhaustive sweep over the evidence enums in `fix_state_tests.rs` and `fix_state_sweep_tests.rs` caught every mutant. The unviable ones replace a return value with a default the type does not have |
+| inspection schedule record and store (#491) | 2026-12-06 | `crates/app-core/src/inspection_schedule.rs`: 44 mutants, 38 caught, 6 unviable, 0 missed. `crates/server/src/schedules.rs`: 30 mutants, 18 caught, 12 unviable, 0 missed | cargo-mutants 27.1.0, `--in-place`. The app-core run used the crate's own tests (85 seconds); the server run filtered to `--lib schedules::` (51 minutes), since the whole server suite per mutant would take hours. Every unviable mutant replaces a return value with `Default::default()` on a type that has no `Default` |
+| rule corpus fail closed (#628) | 2026-12-06 | scoped to the changed functions (`unloaded_rule_files`, `load_corpus_for_scan`, `refuse_unloaded_rules`, `join_plain`, `InspectionStore::refuse_unloaded_rules_for_run`, `export_rules::rules_for_run`, `build_product_package_with_stem`, `SnapshotRefusal::code` and its `Display`): 25 mutants, 19 caught, 3 missed, 3 unviable on the first run. The 3 misses were the two halves of the ledger test in `unloaded_rule_files` (`\|\|` to `&&` and each `==` to `!=`); `either_ledger_mark_refuses_and_another_skip_does_not` kills them, and the rerun of that function caught 9 of 9. Final: 22 caught, 0 missed, 3 unviable (each a `Default::default()` for a type with no default) | cargo-mutants 27.1.0, `--in-place` with incremental builds, the build and the tests limited to `crates/server/tests/corpus_fail_closed_e2e.rs` (`--cargo-arg=--test=corpus_fail_closed_e2e`), about 21 minutes for both runs. Not mutated: the `SnapshotRefusal` arm added to `gated_release` in `lib.rs` (a whole-function mutant of that route would rebuild far more than this change), which no app route reaches today because each reads its rules through `rules_for_run` first; the command line's own check in `inspect_cmd.rs` is held by `crates/cli/tests/inspect_corpus_fail_closed_e2e.rs` |
+| rule corpus fail closed, round 2 (#628) | 2026-12-07 | scoped to the functions round 2 changed (`load_corpus_for_scan`, `corpus_folder_failure`, `review_corpus_with_problem`, `CorpusProblem::into_message`, `load_review_corpus_checked`, `load_review_corpus_strict`): 24 mutants, 19 caught, 0 missed, 5 unviable (each a `Default::default()` for a type with no default). The empty folder check (`&&` to `||`), the walk failure named as the folder (`==` to `!=`) and the deleted `NotLoaded` arm that keeps the refusal unwrapped are each caught | cargo-mutants 27.1.0, `--in-place --cap-lints false` (the default lint cap rebuilds the whole workspace under new flags), tests limited to `corpus_fail_closed_e2e`, `fix_decision_export_critical_e2e` and `corpus_load_failure_e2e`, in two runs (the first stopped at a time limit after 13 mutants, the second tested the rest). The filter also took four field deletions in `set_escalation_budget` and `set_sample_size` (the same file, settings code this change does not touch and these tests do not drive); they were missed and are outside this scope |
+| run store lock order (#644) | 2026-12-06 | `run_store.rs`, the changed functions only (`--re` on `liveness_of`, `lock_file_is_empty`, `RunLock`, `lock_saved_run`, `load_record`, `load_record_bytes`, `no_saved_run`, `dir_of`, `RunStore::open_with`, `open_locked`, `restore_run_json_as_opened_on_drop`, `record_as_opened`, `record_release_from_app`, `check_resume_as`, `open_for_resume`, `open_for_rerun`, `prune_runs_in`): 52 mutants, 32 caught, 2 missed, 0 timeouts, 18 unviable. After the fix for the two misses, a rerun of `liveness_of` and the new `liveness_from_content`: 8 mutants, 4 caught, 0 missed, 4 unviable. Nothing left missed | cargo-mutants 27.1.0, `--in-place --test-tool nextest --cargo-arg=--lib`, the run store, run import and cockpit resume tests of `camerata-server`, about 90 minutes. Both misses were in the fallback for a lock that cannot be probed (heartbeat age and process check), which no test reached; it is now `liveness_from_content` and `run_store/tests/lock_order.rs` kills both. Unviable: a `Default::default()` for a type with none and `+` or `/` between two times |
+| run store lock order, review round 2 (#644) | 2026-12-07 | `run_store.rs` and `run_store/recheck.rs`, the functions round 2 changed (`--re` on `RunLock::acquire`, `RunLock::take`, `lock_saved_run`, `restore_run_json_as_opened_on_drop`, `open_for_resume`, `open_for_rerun`, `prune_runs_in`, `opened_as_checked`): 28 mutants, 19 caught, 2 missed, 7 unviable. After two new tests, a rerun of `lock_saved_run` and `prune_runs_in`: 17 mutants, 16 caught, 0 missed, 1 unviable. Nothing left missed | cargo-mutants 27.1.0, `--in-place --test-tool nextest --cargo-arg=--lib`, the run store, run import and resume tests of `camerata-server` less the two 30k-site calibration tests (about 25 minutes each in a debug build, and no run store code of theirs changed) and the two root-only recheck tests, about 85 minutes in all. The recheck's comparison is now `opened_as_checked`, and all four of its mutants are caught (review nit 7). The name filter also matched two mutants outside these functions, neither in code this PR changes: a field of `ReportVersion` in `recheck_saved_run` (caught) and the `cost_complete` field of `ActualUsage` in `add_spend` (missed). Unviable: `Default::default()` for types with none |
 | Fix work counts (#412) | 2026-12-07 | `crates/server/src/fix_work_counts.rs`: 98 mutants, 93 caught, 0 missed, 0 timeouts, 5 unviable; catch rate 100% | cargo-mutants 27.1.0, nextest as the test tool with the `fix_work_counts` tests only, in place, about 3 hours over two runs (the second with `--iterate` after the first hit a session time limit at 64 of 98). No survivor: the acme-shop state mixes, the identity sweep over every state, the error cases and the `adds_up` tamper cases in `fix_work_counts_tests.rs` caught every mutant. The unviable ones replace a return value with a default the type does not have |
 | report export | not yet run | | open item in the repo hardening work order |
 | integrity gate | not yet run | | open item in the repo hardening work order |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
+| schedule history (#493) | 2026-12-06, round 2 2026-12-07 | Round 1: app-core `schedule_history.rs`: 84 mutants, 65 caught, 0 missed, 19 unviable. Server `schedule_history.rs` (the run mapping and the store): 38 mutants, 31 caught, 0 missed, 7 unviable. Round 2 (the #271 transitions, the folder sync): app-core `schedule_history.rs` again: 82 mutants, 63 caught, 0 missed, 19 unviable. Server, the changed store functions (`append_text`, `open_to_append`, `missing_folders`, `folders_to_sync`): 25 mutants, 19 caught, 4 missed, 2 unviable; the 4 were in the untested branch for a file created by another writer between two opens, so `open_to_append` now tries `create_new` first and opens the existing file only on AlreadyExists. Its rerun: 5 mutants, 2 caught, 1 missed, 2 unviable. The one left is ledgered as equivalent below | cargo-mutants 27.1.0, `--in-place`, nextest; the app-core runs used the crate's own tests, the server runs the server library tests named `schedule_history` (round 1 about 68 minutes; round 2 55 and 9 minutes). The run mapping did not change in round 2 (docs only), so its round 1 result stands. The first app-core run missed 6 (Display forms and two accessors); `the_plain_forms_are_the_values_themselves` kills them |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -49,6 +55,34 @@ tests for the bracket matcher's comment, string, division and nesting handling.
 `twin_boundaries.rs` kills the `twins.rs` survivors (word and identifier boundaries of the
 public-twin rules, each negative case paired with a positive control) and `json_walk.rs` kills the
 `json.rs` survivors (redacted key counts and the JSON path format).
+
+## Run store lock order (#644)
+
+The first run missed two mutants, both in `liveness_of`'s fallback for a lock the operating system
+cannot probe: `<=` becoming `>` on the heartbeat age, and `&&` becoming `||` between "the
+heartbeat is fresh" and "the process exists". Every test machine can probe the lock, so no test
+reached the fallback. It is now `liveness_from_content`, which takes the time to judge at, and
+`the_unprobed_fallback_judges_the_heartbeat_age_and_the_process` checks a heartbeat exactly at the
+limit (live), one second past it (stale), an unreadable one (stale) and a fresh heartbeat from a
+process that is gone (stale). The rerun misses nothing.
+
+Review round 2 moved the recheck's comparison of the record it checked with the record it opened
+into `opened_as_checked`, a match with no unexercised arm (round 1's `is_none() ||` could not be
+reached by any test), and mutated it with the other functions round 2 changed. That run missed two
+mutants. The `NotFound` guard in `lock_saved_run` replaced with `true` (every failure to open the
+lock file read as no saved run) survived because no test opened a lock file that fails for another
+reason; `a_lock_file_that_cannot_be_opened_is_a_disk_error_not_a_missing_run` puts a folder at
+`lock.json` and expects a disk error. And `&&` becoming `||` before the cleanup's delete survived
+because, once the listed record rules a run out without its lock, a run reaches the locked check
+only when its listing allows it, and no test changed the record in between;
+`the_cleanup_keeps_a_run_whose_record_changed_before_its_lock` has another worker leave the run
+incomplete just before the cleanup's lock. The rerun of both functions misses nothing.
+
+Two existing recheck tests (`a_held_run_whose_final_write_failed_stays_held` and
+`an_export_refusal_is_written_with_the_run_record_in_one_write_and_a_failed_write_is_reported`)
+were left out of the run's test filter: they make the run folder read-only to force a failed
+write, which a root user (the container the run was made in) is not refused, so they fail there
+on the base branch too and cargo-mutants refuses a failing baseline.
 
 ## How to run
 
@@ -102,3 +136,13 @@ cargo-mutants does not change the `+ 3` where the search for an escaped literal'
 starts, so a review found that bug by hand: starting at `+ 2` let `'\''` close on the quote it
 escapes, and a `'"'` after it then hid the next host. `edge.rs` has a Rust and a C case for it,
 each failing before the fix.
+
+## Schedule history (#493)
+
+One survivor is equivalent and is ledgered here:
+
+- In `open_to_append` (`crates/server/src/schedule_history.rs`), the guard `e.kind() ==
+  ErrorKind::AlreadyExists` replaced with `true`. The file is created with `create_new` first;
+  any other error from that create (a missing folder, no permission to create) means the file is
+  not there, so the mutant's open of an existing file fails too and the append still returns an
+  error. Only the error's wording can differ, and no caller reads it beyond showing it.

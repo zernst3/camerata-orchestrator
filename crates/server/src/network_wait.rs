@@ -411,8 +411,9 @@ tokio::task_local! {
 }
 
 /// TEST SUPPORT: run `fut` with `model` standing in for the model client an inspection the app
-/// starts in it builds (`start_audit_job`): the job's run seam is built over `model` instead of
-/// the real client, journal and network wait included, as the command line's `Seams::llm` is.
+/// starts in it builds (`start_audit_job`, and the synchronous `onboard_audit`): the run seam is
+/// built over `model` instead of the real client, journal and network wait included, as the
+/// command line's `Seams::llm` is.
 /// The job reads it when it is started, in the request's task, and carries it into its own task
 /// (task-locals do not cross `tokio::spawn`). Never compiled into production.
 #[cfg(any(test, feature = "test-support"))]
