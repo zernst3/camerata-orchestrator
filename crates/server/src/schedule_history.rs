@@ -10,6 +10,11 @@
 //! its folder), the folder that names it is synced too, so a claim survives a crash, the first
 //! claim of a project included.
 //!
+//! Every write takes an exclusive lock on the file first (std `File::lock`). The claim (#492,
+//! [`ScheduleHistoryStore::claim`]) reads the history again under that lock and writes a slot's
+//! first line only when the slot has none, so a slot is claimed at most once, whichever process
+//! checks.
+//!
 //! Reading tolerates a torn last line (a write cut off by a crash or a full disk): the line is
 //! skipped and reported in [`ReadHistory::torn_last_line`], every earlier line is kept. Any other
 //! line that does not read is skipped and reported in [`ReadHistory::unreadable`]. A caller that
@@ -35,6 +40,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub use camerata_app_core::schedule_due::{DueHistory, DueRefused, UnreadableHistory};
 pub use camerata_app_core::schedule_history::{
     check_claim, first_refusal, latest_line, rows, transition, ClaimCheck, Event, HistoryLine,
     HistoryTime, MonthSlot, Outcome, ReleaseTag, RunId, RunLiveness, Slot, SlotRow, SlotState,
@@ -107,6 +113,60 @@ impl ReadHistory {
     pub fn rows(&self) -> Vec<SlotRow> {
         rows(&self.lines)
     }
+
+    /// The history as the due decision reads it (#492): every line that read, and the first
+    /// unreadable line before the last one, named in `file` (the project's history file). A torn
+    /// last line is left out: the crash came before any run started, so it is no claim.
+    pub fn for_due(&self, file: PathBuf) -> DueHistory<'_> {
+        DueHistory {
+            lines: &self.lines,
+            unreadable: self.unreadable.first().map(|u| UnreadableHistory {
+                file,
+                line_number: u.line_number,
+            }),
+        }
+    }
+}
+
+/// What [`ScheduleHistoryStore::claim`] found under the lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimOutcome {
+    /// The slot had no line. The line was written and synced.
+    Claimed,
+    /// The slot already has a line, so nothing was written. Holds the slot's latest line.
+    AlreadyClaimed(HistoryLine),
+}
+
+/// Why a claim wrote nothing and decided nothing.
+#[derive(Debug)]
+pub enum ClaimError {
+    History(HistoryError),
+    /// The history has an unreadable line before its last one, which may have been a claim.
+    Refused(DueRefused),
+    /// Only the claim or Missed may be a slot's first line.
+    NotAFirstLine(Event),
+}
+
+impl std::fmt::Display for ClaimError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::History(e) => e.fmt(f),
+            Self::Refused(refused) => refused.fmt(f),
+            Self::NotAFirstLine(event) => write!(
+                f,
+                "{} cannot be the first line of a slot; only the claim or Missed can.",
+                event.label()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ClaimError {}
+
+impl From<HistoryError> for ClaimError {
+    fn from(e: HistoryError) -> Self {
+        Self::History(e)
+    }
 }
 
 /// The schedule history files of every project, in one folder.
@@ -158,6 +218,40 @@ impl ScheduleHistoryStore {
             })?
     }
 
+    /// Write `line` as its slot's first line, at most once (#492). Under an exclusive lock on
+    /// `project_id`'s file, the history is read again and the line is written only when its slot
+    /// has no line; otherwise nothing is written and the slot's latest line is returned. Two
+    /// checks that both found a slot due, in this process or another, cannot both claim it.
+    ///
+    /// `line` is the claim ([`Due::claim_line`](camerata_app_core::schedule_due::Due::claim_line))
+    /// or a Missed record ([`Due::missed_lines`](camerata_app_core::schedule_due::Due::missed_lines)),
+    /// the only two events that may open a slot; any other event is refused before the file is
+    /// touched. A history with an unreadable line before its last one is refused and nothing is
+    /// written: that line may have been a claim. A torn last line is no claim. The written line is
+    /// synced before this returns, so a run starts only after its claim is on disk.
+    pub async fn claim(
+        &self,
+        project_id: &str,
+        line: &HistoryLine,
+    ) -> Result<ClaimOutcome, ClaimError> {
+        if transition(SlotState::Unclaimed, line.event).is_err() {
+            return Err(ClaimError::NotAFirstLine(line.event));
+        }
+        let mut text = serde_json::to_string(line).map_err(HistoryError::Encode)?;
+        text.push('\n');
+        let path = self.file_for(project_id);
+        let dir = self.dir.clone();
+        let line = line.clone();
+        tokio::task::spawn_blocking(move || claim_text(&dir, &path, &line, text))
+            .await
+            .map_err(|e| {
+                ClaimError::History(HistoryError::Io {
+                    path: self.file_for(project_id),
+                    error: std::io::Error::other(e),
+                })
+            })?
+    }
+
     /// Every line of `project_id`'s file. A project with no file has an empty history; any other
     /// read failure is an error, never an empty history.
     pub async fn read(&self, project_id: &str) -> Result<ReadHistory, HistoryError> {
@@ -171,7 +265,49 @@ impl ScheduleHistoryStore {
 }
 
 /// The blocking part of [`ScheduleHistoryStore::append`].
-fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryError> {
+fn append_text(dir: &Path, path: &Path, text: String) -> Result<(), HistoryError> {
+    locked_append(dir, path, |_| (Some(text), ()))
+}
+
+/// The blocking part of [`ScheduleHistoryStore::claim`]: under the lock, read the history again
+/// and write `text` (the line `line`, encoded) only when `line`'s slot has no line.
+fn claim_text(
+    dir: &Path,
+    path: &Path,
+    line: &HistoryLine,
+    text: String,
+) -> Result<ClaimOutcome, ClaimError> {
+    locked_append(dir, path, |bytes| {
+        let read = parse_history(bytes);
+        if let Some(unreadable) = read.unreadable.first() {
+            let refused = DueRefused::UnreadableHistory(UnreadableHistory {
+                file: path.to_path_buf(),
+                line_number: unreadable.line_number,
+            });
+            return (None, Err(ClaimError::Refused(refused)));
+        }
+        match latest_line(&read.lines, &line.slot) {
+            Some(latest) => (None, Ok(ClaimOutcome::AlreadyClaimed(latest.clone()))),
+            None => (Some(text), Ok(ClaimOutcome::Claimed)),
+        }
+    })?
+}
+
+/// Every write to a history file goes through here. Create the folder and the file when they do
+/// not exist, take an exclusive lock on the file, read what is there, and ask `decide` whether
+/// to write and what to return. The lock is std's `File::lock` (an advisory `flock` on macOS
+/// and Linux), held on this call's own handle until it is dropped at the end of the call, so
+/// every append and claim of the file, from any process, runs one at a time and a claim's read
+/// and its write are one step. Never rewrites what is there: the file is opened to append, the
+/// text is written in one write and synced before this returns. When the file ends part way
+/// through a line (a write cut off earlier), the new text starts on a line of its own, so it is
+/// not glued to the cut one and lost with it. When this call created the file (or its folders),
+/// the folders that name them are synced too.
+fn locked_append<T>(
+    dir: &Path,
+    path: &Path,
+    decide: impl FnOnce(&[u8]) -> (Option<String>, T),
+) -> Result<T, HistoryError> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let io = |error: std::io::Error| HistoryError::Io {
         path: path.to_path_buf(),
@@ -183,17 +319,18 @@ fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryE
         error,
     })?;
     let (mut file, file_is_new) = open_to_append(path).map_err(io)?;
-    let len = file.metadata().map_err(io)?.len();
-    if len > 0 {
-        let mut last = [0u8; 1];
-        file.seek(SeekFrom::Start(len - 1)).map_err(io)?;
-        file.read_exact(&mut last).map_err(io)?;
-        if last[0] != b'\n' {
+    file.lock().map_err(io)?;
+    let mut bytes = Vec::new();
+    file.seek(SeekFrom::Start(0)).map_err(io)?;
+    file.read_to_end(&mut bytes).map_err(io)?;
+    let (text, value) = decide(&bytes);
+    if let Some(mut text) = text {
+        if bytes.last().is_some_and(|last| *last != b'\n') {
             text.insert(0, '\n');
         }
+        file.write_all(text.as_bytes()).map_err(io)?;
+        file.sync_data().map_err(io)?;
     }
-    file.write_all(text.as_bytes()).map_err(io)?;
-    file.sync_data().map_err(io)?;
     for folder in folders_to_sync(dir, &created_folders, file_is_new) {
         std::fs::File::open(&folder)
             .and_then(|f| f.sync_all())
@@ -202,7 +339,7 @@ fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryE
                 error,
             })?;
     }
-    Ok(())
+    Ok(value)
 }
 
 /// Open `path` to append and read, creating it when it does not exist. The flag says whether
@@ -415,6 +552,10 @@ pub fn run_liveness(liveness: Liveness) -> RunLiveness {
 #[cfg(test)]
 #[path = "schedule_history_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "schedule_history_claim_tests.rs"]
+mod claim_tests;
 
 #[cfg(test)]
 #[path = "release_gate/schedule_history_zip_tests.rs"]
