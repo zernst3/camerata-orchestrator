@@ -68,7 +68,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
         .read()
         .clone()
         .flatten()
-        .map(|p| p.repos)
+        .map(|p| p.repos.clone())
         .unwrap_or_default();
 
     let mut selected_repos: Signal<Vec<String>> = use_signal(Vec::new);
@@ -195,6 +195,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
                                         r#type: "checkbox",
                                         checked: is_selected,
                                         onchange: {
+                                            let repo = repo.clone();
                                             let persist_repos = persist_repos.clone();
                                             move |_| {
                                                 let mut cur = selected_repos();
@@ -372,7 +373,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
                         button {
                             class: "btn-run",
                             onclick: {
-                                let sid = story_id;
+                                let sid = story_id.clone();
                                 move |_| {
                                     let sid = sid.clone();
                                     let ctx = context_draft();
@@ -418,7 +419,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
                         button {
                             class: "btn-edit-sm",
                             onclick: {
-                                let sid = story_id;
+                                let sid = story_id.clone();
                                 move |_| {
                                     let sid = sid.clone();
                                     intake_context.set(String::new());
@@ -466,6 +467,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
                                             key: "{login}",
                                             class: "uow-mention-option",
                                             onclick: {
+                                                let login = login.clone();
                                                 move |_| {
                                                     let next = apply_mention_selection(&comment_body(), &login);
                                                     comment_body.set(next);

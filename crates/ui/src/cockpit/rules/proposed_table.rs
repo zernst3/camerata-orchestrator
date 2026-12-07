@@ -300,9 +300,9 @@ pub(in crate::cockpit) fn ProposedRulesTable(
     // Export the FULL cross-repo rule set (every repo's proposed rules), not just the
     // currently-viewed repo's subset, so the CSV stays lossless for a multi-repo scan.
     let csv_rules = if all_rules.is_empty() {
-        rules
+        rules.clone()
     } else {
-        all_rules
+        all_rules.clone()
     };
 
     // Dedicated clones for the audit closure; the originals are consumed by the arm closure.
@@ -338,7 +338,7 @@ pub(in crate::cockpit) fn ProposedRulesTable(
     // "Needs option" filter above); it never disables a button.
     let unresolved_selected: Vec<String> = {
         let gate_selected: std::collections::HashSet<String> = if view_repo.is_empty() {
-            selected_rule_ids
+            selected_rule_ids.clone()
         } else {
             let mut map = repo_selection.peek().clone();
             map.insert(
@@ -347,6 +347,7 @@ pub(in crate::cockpit) fn ProposedRulesTable(
             );
             map.values().flatten().cloned().collect()
         };
+        let cur_repo = cur_repo.clone();
         let mut v: Vec<String> =
             rules_needing_option_chosen(id_map.values(), &gate_selected, move |rid: &str| {
                 chosen.read().get(&chosen_key(&cur_repo, rid)).cloned()
@@ -567,7 +568,7 @@ pub(in crate::cockpit) fn ProposedRulesTable(
             button {
                 class: "btn-run",
                 disabled: arming() || scan_block.is_some(),
-                title: unresolved_hint,
+                title: unresolved_hint.clone(),
                 onclick: move |_| {
                     // Arm across EVERY repo's selection: a rule selected in one or more repos'
                     // tables arms to exactly those repos (an explicit placement override still
