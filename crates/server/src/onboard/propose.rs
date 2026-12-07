@@ -663,8 +663,9 @@ pub(crate) fn mapped_framework_labels() -> Vec<&'static str> {
 }
 
 /// The corpus domains ONE repo's stack maps to. Used to bind each rule to only the
-/// repos whose domain it applies to (minimum domains per repo).
-pub(crate) fn domains_for_stack(s: &RepoStack) -> Vec<String> {
+/// repos whose domain it applies to (minimum domains per repo). Public so a test outside the
+/// crate selects rules for a stack the way the scan does (#858).
+pub fn domains_for_stack(s: &RepoStack) -> Vec<String> {
     let mut domains: std::collections::BTreeSet<&'static str> = std::collections::BTreeSet::new();
     for lang in &s.languages {
         match LANGUAGE_DOMAINS.iter().find(|(l, _)| *l == lang.as_str()) {
@@ -798,6 +799,15 @@ pub async fn propose_corpus_rules(repo_domains: &[(String, Vec<String>)]) -> Vec
     }
     let (set, errs) = camerata_rules::load_corpus_lenient(&path).await;
     crate::log_corpus_load_errors("rule proposal", &errs);
+    propose_rules_from_library(&set, repo_domains)
+}
+
+/// [`propose_corpus_rules`] over a rule library already loaded: every rule of `set`, each with
+/// its own title, options and default option, bound and recommended as described there.
+pub fn propose_rules_from_library(
+    set: &camerata_rules::RuleSet,
+    repo_domains: &[(String, Vec<String>)],
+) -> Vec<ProposedRule> {
     // The union of all repos' domains selects the candidate rules from the corpus.
     let mut all_domains = std::collections::BTreeSet::new();
     for (_, ds) in repo_domains {
@@ -1327,11 +1337,12 @@ mod tests {
     ];
 
     /// Domains that have a mapping row and a witness but no corpus folder yet, because the first
-    /// rule of the family has not landed (`ai-app`, epic #369). Exempt from the "no witness names
-    /// a domain the corpus does not have" gate below, and
+    /// rule of the family has not landed. Exempt from the "no witness names a domain the corpus
+    /// does not have" gate below, and
     /// `req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one`
     /// fails the build when the corpus gains the folder, so the exemption cannot outlive its reason.
-    const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &["ai-app"];
+    /// Empty: `ai-app` (epic #369) left it with its first rule, #371.
+    const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &[];
 
     /// req_a6: every corpus domain has a witness repo in [`DOMAIN_WITNESSES`], AND that witness
     /// really does produce the domain through the PRODUCTION pipeline (`detect_stack` →

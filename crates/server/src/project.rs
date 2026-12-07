@@ -48,6 +48,15 @@ const PREVIOUS_STAGE2_DEFAULT_MODEL: &str = "claude-fable-5-1";
 /// default became Opus 5.5: a saved project keeps its saved model family.
 const MOVED_STAGE2_MODEL: &str = "claude-fable-5-2";
 
+/// Which kinds of project list a repository (see [`ProjectStore::repo_listing`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RepoListing {
+    /// A client engagement lists it.
+    pub client: bool,
+    /// A project that is not a client engagement lists it.
+    pub internal: bool,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct State {
     projects: Vec<Project>,
@@ -192,6 +201,60 @@ impl ProjectStore {
             .lock()
             .map(|s| s.projects.clone())
             .unwrap_or_default()
+    }
+
+    /// Which kinds of project list `repo` (already normalized, see
+    /// `client_delivery::normalize_repo`)? `None` when the answer is unknown, and the caller
+    /// fails closed: the store cannot be read, or a client engagement lists an entry that is not
+    /// a plain `owner/repo` after normalizing (the entry might name `repo` in a form this check
+    /// cannot read).
+    pub fn repo_listing(&self, repo: &str) -> Option<RepoListing> {
+        let s = self.inner.lock().ok()?;
+        let mut listing = RepoListing::default();
+        for p in &s.projects {
+            for entry in &p.repos {
+                let entry = crate::client_delivery::normalize_repo(entry);
+                if camerata_api_types::uow::validate_repo_name(&entry).is_err() {
+                    if p.client_engagement {
+                        return None;
+                    }
+                    continue;
+                }
+                if entry == repo {
+                    if p.client_engagement {
+                        listing.client = true;
+                    } else {
+                        listing.internal = true;
+                    }
+                }
+            }
+        }
+        Some(listing)
+    }
+
+    /// A store holding one internal project that lists `repos` (and nothing else): the shape a
+    /// test needs for a write to an internal repository to pass the delivery guard (#785).
+    #[cfg(test)]
+    pub(crate) fn with_internal_repos_for_test(repos: &[&str]) -> Self {
+        let store = Self::new();
+        let p = store.create("Own project", Vec::new()).expect("create");
+        store.update(&p.id, |p| {
+            p.client_engagement = false;
+            p.repos = repos.iter().map(|r| r.to_string()).collect();
+        });
+        store
+    }
+
+    /// Make every later read of this store fail: poison its lock, the way a panic inside a
+    /// writer would. For the fail-closed tests (#785): the engagement lookup errors.
+    #[cfg(test)]
+    pub(crate) fn poison_for_test(&self) {
+        let inner = self.inner.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = inner.lock().unwrap();
+            panic!("poisoned on purpose by a test");
+        })
+        .join();
     }
 
     /// Look up a project by id.

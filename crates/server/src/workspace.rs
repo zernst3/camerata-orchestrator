@@ -945,7 +945,9 @@ pub async fn create_branch(root: &Path, repo: &str, branch: &str) -> anyhow::Res
 /// write each `(path, content)` file → `git add -A` → commit (tolerating "nothing to
 /// commit" on a re-apply) → push the branch with the authenticated URL (token stays out of
 /// config). Returns the local working-copy path.
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_local_and_push(
+    projects: &crate::project::ProjectStore,
     dir: &Path,
     repo: &str,
     clone_root: Option<&Path>,
@@ -956,7 +958,7 @@ pub async fn apply_local_and_push(
 ) -> anyhow::Result<String> {
     // Back-compat wrapper for callers (onboarding) that always want branch + commit + push.
     apply_local(
-        dir, repo, clone_root, branch, files, commit_msg, token, true, true,
+        projects, dir, repo, clone_root, branch, files, commit_msg, token, true, true,
     )
     .await
 }
@@ -975,6 +977,7 @@ pub async fn apply_local_and_push(
 /// working-copy path.
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_local(
+    projects: &crate::project::ProjectStore,
     dir: &Path,
     repo: &str,
     clone_root: Option<&Path>,
@@ -991,6 +994,10 @@ pub async fn apply_local(
     // opaque "nul byte found in provided data" panic-message. `normalize_repos` strips it upstream.
     if repo.contains('\0') {
         anyhow::bail!("invalid repo identifier (internal sentinel leaked) — reselect the rule");
+    }
+    // #785: the push below is delivery; decide by the repository, before any local work.
+    if do_push {
+        crate::client_delivery::refuse_client_repo(projects, repo)?;
     }
     // The repo must be local. With a workspace root (`clone_root`), clone it into that root if
     // it isn't on disk yet. With a per-repo path override (`clone_root = None`), the folder must
@@ -1055,6 +1062,10 @@ pub async fn apply_local(
         }
     }
     if do_push {
+        #[cfg(test)]
+        if let Some(e) = outbound::intercept("apply_local push", repo) {
+            return Err(e);
+        }
         // Push the branch to origin so it exists remotely too. FORCE the push: this is a
         // Camerata-MANAGED branch that Apply fully REGENERATES each run (the governance files are
         // rewritten from the current ruleset). Re-applying — especially after re-cloning/re-
@@ -2173,9 +2184,23 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
 /// onboarding governance branch force push in `apply_local` (`apply_local_and_push`,
 /// `routes/onboarding.rs`), which touches only `camerata/onboard-governance`.
 ///
-/// The guarded push to a client repository (only the exact commit the operator approved) is
-/// #408, not built yet; #408 also adds the client-engagement check to the operator pushes above.
-pub async fn push_branch(dir: &Path, repo: &str, branch: &str, token: &str) -> anyhow::Result<()> {
+/// This function refuses a repository itself, first thing (`client_delivery::refuse_client_repo`,
+/// #785): it pushes only to a repository an internal project lists and no client engagement lists.
+/// The routes that call it also sit behind `client_delivery::delivery_gate`, which shows the notice
+/// early. The guarded push to a client repository (only the exact commit the operator approved)
+/// is #408, not built yet.
+pub async fn push_branch(
+    projects: &crate::project::ProjectStore,
+    dir: &Path,
+    repo: &str,
+    branch: &str,
+    token: &str,
+) -> anyhow::Result<()> {
+    crate::client_delivery::refuse_client_repo(projects, repo)?;
+    #[cfg(test)]
+    if let Some(e) = outbound::intercept("push_branch", repo) {
+        return Err(e);
+    }
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
     let out = git(Some(dir), &["push", &authed_url(repo, token), branch]).await?;
@@ -2245,18 +2270,20 @@ pub async fn cherry_pick(dir: &Path, sha: &str) -> anyhow::Result<String> {
 /// Open a governance PR from an already-pushed branch (the explicit, separate step after
 /// `apply_local_and_push`). Returns the PR URL; tolerant of a pre-existing open PR.
 pub async fn open_branch_pr(
+    projects: &crate::project::ProjectStore,
     repo: &str,
     branch: &str,
     title: &str,
     body: &str,
     token: &str,
 ) -> anyhow::Result<String> {
-    open_pr(repo, branch, title, body, token).await
+    open_pr(projects, repo, branch, title, body, token).await
 }
 
 /// Push the local branch to GitHub (authenticated transient command), then open a PR
 /// into the default branch. Returns the PR URL. This is the explicit ship step.
 pub async fn ship(
+    projects: &crate::project::ProjectStore,
     repo: &str,
     branch: &str,
     title: &str,
@@ -2264,6 +2291,11 @@ pub async fn ship(
     root: &Path,
     token: &str,
 ) -> anyhow::Result<String> {
+    crate::client_delivery::refuse_client_repo(projects, repo)?;
+    #[cfg(test)]
+    if let Some(e) = outbound::intercept("ship", repo) {
+        return Err(e);
+    }
     require_github_repo(repo)?;
     let dir = repo_dir(root, repo);
     if !is_git_repo(&dir) {
@@ -2275,19 +2307,20 @@ pub async fn ship(
         anyhow::bail!("git push {branch}: {}", stderr_of(&push));
     }
     // 2. Open the PR via the GitHub API.
-    open_pr(repo, branch, title, body, token).await
+    open_pr(projects, repo, branch, title, body, token).await
 }
 
 /// Open a PR for `head` into the repo's default branch (tolerant of a pre-existing
 /// open PR, which it returns). Mirrors the transport pattern used by `arm`.
 async fn open_pr(
+    projects: &crate::project::ProjectStore,
     repo: &str,
     head: &str,
     title: &str,
     body: &str,
     token: &str,
 ) -> anyhow::Result<String> {
-    open_pr_with_base(repo, head, None, title, body, token)
+    open_pr_with_base(projects, repo, head, None, title, body, token)
         .await
         .map(|p| p.url)
 }
@@ -2308,6 +2341,7 @@ pub struct OpenedPr {
 /// is also discovered + returned). This is the number-carrying variant used by the PR
 /// lifecycle; the plain [`open_pr`] keeps returning just the url for `ship`/governance.
 pub async fn open_pr_with_base(
+    projects: &crate::project::ProjectStore,
     repo: &str,
     head: &str,
     base: Option<&str>,
@@ -2316,6 +2350,12 @@ pub async fn open_pr_with_base(
     token: &str,
 ) -> anyhow::Result<OpenedPr> {
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
+
+    crate::client_delivery::refuse_client_repo(projects, repo)?;
+    #[cfg(test)]
+    if let Some(e) = outbound::intercept("open_pr_with_base", repo) {
+        return Err(e);
+    }
 
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
     require_github_repo(repo)?;
@@ -2375,6 +2415,44 @@ pub async fn open_pr_with_base(
     anyhow::bail!("open PR: HTTP {} {}", pr.status, pr.body)
 }
 
+/// A recording stand-in for the code host, for the delivery-guard tests (#785). Every delivery
+/// primitive in this file (and `arm::arm_repo`) reports itself here before it touches git or the
+/// network. A repository whose owner starts with `recorded-` is a test repository: the primitive
+/// then stops at the report and returns an error, so a test can show that a route did NOT reach
+/// the code host (no call recorded) and that an internal project DID (one call recorded) without
+/// any network. Any other repository is recorded and left alone.
+#[cfg(test)]
+pub(crate) mod outbound {
+    use std::sync::Mutex;
+
+    static CALLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+    /// The owner prefix that marks a repository as a recorded test repository.
+    pub(crate) const OWNER_PREFIX: &str = "recorded-";
+
+    /// Record a call of delivery primitive `kind` for `repo`. `Some(error)` for a recorded test
+    /// repository: the caller returns it instead of going on.
+    pub(crate) fn intercept(kind: &str, repo: &str) -> Option<anyhow::Error> {
+        CALLS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((kind.to_string(), repo.to_string()));
+        repo.starts_with(OWNER_PREFIX)
+            .then(|| anyhow::anyhow!("recorded by the test code host: {kind} {repo}"))
+    }
+
+    /// The primitives called for `repo` so far, in order.
+    pub(crate) fn calls_for(repo: &str) -> Vec<String> {
+        CALLS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(_, r)| r == repo)
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2404,8 +2482,18 @@ mod tests {
     async fn push_and_pull_refuse_a_repository_that_is_not_owner_slash_repo() {
         let dir = std::env::temp_dir();
         for bad in ["../../other", "a/b/c", "acme/a pi"] {
-            let err = push_branch(&dir, bad, "main", "tok").await.unwrap_err();
-            assert!(err.to_string().contains("not a valid repository"), "{err}");
+            // The delivery guard reads a name that is not `owner/repo` as unknown and refuses it
+            // before anything else (#785); pull has no guard and says what is wrong.
+            let err = push_branch(
+                &crate::project::ProjectStore::with_internal_repos_for_test(&["acme/api"]),
+                &dir,
+                bad,
+                "main",
+                "tok",
+            )
+            .await
+            .unwrap_err();
+            assert!(crate::client_delivery::refusal_in(&err).is_some(), "{err}");
             let err = pull_branch(&dir, bad, "main", "tok").await.unwrap_err();
             assert!(err.to_string().contains("not a valid repository"), "{err}");
         }
@@ -4147,8 +4235,9 @@ mod tests {
         assert!(!is_non_github_repo("acme/api"));
         // An owner that merely looks similar is a real GitHub owner.
         assert!(!is_non_github_repo("non-github/acme-api"));
+        let own = crate::project::ProjectStore::with_internal_repos_for_test(&[repo]);
         let errs = [
-            push_branch(dir.path(), repo, "main", "tok")
+            push_branch(&own, dir.path(), repo, "main", "tok")
                 .await
                 .unwrap_err(),
             pull_branch(dir.path(), repo, "main", "tok")
@@ -4162,11 +4251,11 @@ mod tests {
                 .await
                 .map(|_| ())
                 .unwrap_err(),
-            open_pr_with_base(repo, "feat", None, "t", "b", "tok")
+            open_pr_with_base(&own, repo, "feat", None, "t", "b", "tok")
                 .await
                 .map(|_| ())
                 .unwrap_err(),
-            ship(repo, "feat", "t", "b", dir.path(), "tok")
+            ship(&own, repo, "feat", "t", "b", dir.path(), "tok")
                 .await
                 .map(|_| ())
                 .unwrap_err(),

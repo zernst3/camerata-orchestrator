@@ -135,9 +135,10 @@ pub(crate) async fn workitems_comment(
         )));
     }
     let (repo, number) = parse_github_work_item_id(&req.work_item_id)?;
-    let url = crate::github_issues::comment_on_issue(&repo, number, &req.body, &token)
-        .await
-        .map_err(AppError)?;
+    let url =
+        crate::github_issues::comment_on_issue(&state.projects, &repo, number, &req.body, &token)
+            .await
+            .map_err(AppError)?;
     Ok(Json(serde_json::json!({ "ok": true, "url": url })))
 }
 
@@ -227,10 +228,15 @@ pub(crate) async fn workitems_assign(
         return Err(AppError(anyhow::anyhow!("assignee must not be empty")));
     }
     let (repo, number) = parse_github_work_item_id(&req.work_item_id)?;
-    let outcome =
-        crate::github_issues::add_assignee_to_issue(&repo, number, req.assignee.trim(), &token)
-            .await
-            .map_err(AppError)?;
+    let outcome = crate::github_issues::add_assignee_to_issue(
+        &state.projects,
+        &repo,
+        number,
+        req.assignee.trim(),
+        &token,
+    )
+    .await
+    .map_err(AppError)?;
     Ok(Json(serde_json::json!({
         "ok": true,
         "assignees": outcome.assignees,
@@ -417,6 +423,7 @@ pub(crate) async fn workitems_set_parent(
         };
 
     match crate::github_issues::link_sub_issue(
+        &state.projects,
         &coord.owner,
         &coord.repo,
         parent_number,
@@ -926,6 +933,7 @@ pub(crate) async fn uow_publish(
     let issue_body = embed_attachments(&authoring.draft_body, &uow.attachments);
     let issue_body = embed_diagram(&issue_body, uow.diagram.as_deref());
     let (html_url, child_db_id) = crate::github_issues::create_issue_returning_id(
+        &state.projects,
         &coord.owner,
         &coord.repo,
         &token,
@@ -975,6 +983,7 @@ pub(crate) async fn uow_publish(
             )),
             Ok(parent_number) => {
                 match crate::github_issues::link_sub_issue(
+                    &state.projects,
                     &coord.owner,
                     &coord.repo,
                     parent_number,

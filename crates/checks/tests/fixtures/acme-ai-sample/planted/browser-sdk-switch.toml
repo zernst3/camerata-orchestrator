@@ -1,0 +1,7 @@
+# A client component that builds an OpenAI client with dangerouslyAllowBrowser: true and a key read from a plain variable.
+id = "browser-sdk-switch"
+issue = 371
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/components/ChatBox.tsx"
+marker = "planted: browser-sdk-switch"
+expect = "finding"
