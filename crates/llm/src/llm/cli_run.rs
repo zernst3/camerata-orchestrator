@@ -111,16 +111,12 @@ pub(super) fn build_cli_command(
 /// Start a call built by [`build_cli_command`] and feed it the prompt on stdin. The write runs
 /// on its own task (see [`camerata_api_types::claude_cli::PromptWriter`]); the caller reads how it
 /// ended, and dropping it aborts it.
-/// Why a retryable CLI failure is retried: an overload (the word, or a whole-number 529 or 503
-/// outside a URL) or a plain network failure.
+/// Why a retryable CLI failure is retried: an overload (the word, or a 529 or 503 in the status
+/// position, see [`crate::failure::mentions_status`]) or a plain network failure.
 pub(crate) fn retry_reason_of(message: &str) -> crate::retry::RetryReason {
     use crate::retry::RetryReason;
     let lower = message.to_ascii_lowercase();
-    if lower.contains("overloaded")
-        || ["529", "503"]
-            .iter()
-            .any(|c| crate::failure::mentions_code(&lower, c))
-    {
+    if lower.contains("overloaded") || crate::failure::mentions_status(&lower, &["529", "503"]) {
         RetryReason::Overloaded
     } else {
         RetryReason::Network

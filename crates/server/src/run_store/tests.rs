@@ -500,7 +500,7 @@ fn a_live_lock_refuses_a_second_worker_and_a_dead_one_is_taken_over() {
 /// The lock is the operating system's, not the heartbeat: a process that still holds it is live
 /// however old its heartbeat (the laptop slept, the runtime was starved), so a second taker is
 /// refused and the cockpit says Running, not Interrupted. Once the holder is gone the same file
-/// is stale and is taken over, and the taker's lock is removed when it is dropped.
+/// is stale and is taken over, and the taker's lock is let go when it is dropped.
 #[test]
 #[serial_test::serial(process_env)]
 fn a_held_lock_with_an_old_heartbeat_is_live_and_a_released_one_is_stale() {
@@ -544,7 +544,7 @@ fn a_held_lock_with_an_old_heartbeat_is_live_and_a_released_one_is_stale() {
     assert_eq!(
         liveness_of(&dir),
         Liveness::None,
-        "dropping the lock removes it"
+        "dropping the lock lets it go"
     );
 }
 
@@ -4309,3 +4309,8 @@ fn cleanup_never_treats_a_held_run_as_complete() {
 /// run saved in the old place still resumes from the new one.
 #[path = "tests/state_dir_migration.rs"]
 mod state_dir_migration;
+
+/// Issue 644: the run lock is taken before the record is read and let go without a moment in which
+/// a live holder reads as none.
+#[path = "tests/lock_order.rs"]
+mod lock_order;

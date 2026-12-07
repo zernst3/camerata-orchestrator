@@ -187,6 +187,12 @@ pub async fn build_product_package_with_stem(
     stem: &str,
 ) -> anyhow::Result<ProductPackage> {
     let report = reviewed.report();
+    // #628: no package from an inspection whose rule corpus did not load in full (a rule file
+    // that did not parse, or no corpus folder). Its rules are short of the rules that did not
+    // load, so a row one of them raises to critical at export would ship as an ordinary row.
+    // Checked here as well as where the rules are read, so every caller of the gate (the app's
+    // routes, `camerata inspect`, a recheck) refuses, naming the file.
+    crate::run_store::rule_snapshot::refuse_unloaded_rules(report)?;
     // Confidentiality (2026-10-24 decision): no package without a client name to mark it
     // with. Checked first, before anything is built or compiled. Callers surface the error's
     // message unchanged (it is a `report_export::ClientNameRequired`).
