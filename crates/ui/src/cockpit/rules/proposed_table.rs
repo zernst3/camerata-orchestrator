@@ -242,6 +242,28 @@ pub(in crate::cockpit) fn ProposedRulesTable(
     // Repos that the Apply step wrote a governance branch into (local + pushed). The "Open
     // governance PR" button targets exactly these, and is disabled until something is applied.
     let mut applied_repos = use_signal(Vec::<String>::new);
+    // On a client engagement Apply is refused, so nothing is ever applied and the button below
+    // would be a dead end with no reason. It stays enabled there, and a click sends the request
+    // for the repositories in view so the server's notice explains (#785).
+    let project_res = use_resource(crate::cockpit::bff::fetch_active_project);
+    let client_engagement = project_res
+        .read()
+        .clone()
+        .flatten()
+        .is_some_and(|p| p.client_engagement);
+    let pr_fallback_repos: Vec<String> = if !view_repo.is_empty() {
+        vec![view_repo.clone()]
+    } else {
+        let mut seen: Vec<String> = Vec::new();
+        for r in all_by_id.values() {
+            for repo in &r.repos {
+                if repo != SINGLE_REPO_SELECTION_KEY && !seen.contains(repo) {
+                    seen.push(repo.clone());
+                }
+            }
+        }
+        seen
+    };
     // Fire the actual Apply with a resolved payload and surface the per-repo results. Shared by
     // the Apply button's "no conflicts → go straight through" path and the overwrite-confirm
     // modal's "Overwrite & apply" button, so both run identical result handling.
@@ -696,15 +718,20 @@ pub(in crate::cockpit) fn ProposedRulesTable(
             }
             button {
                 class: "btn-run",
-                disabled: opening_pr() || applied_repos().is_empty() || scan_block.is_some(),
-                title: if applied_repos().is_empty() { "Apply the rules first; then open the PR from the pushed branch." } else { "" },
+                "data-control": crate::delivery_notice::CTRL_OPEN_GOV_PR,
+                disabled: opening_pr() || (applied_repos().is_empty() && !client_engagement) || scan_block.is_some(),
+                title: if applied_repos().is_empty() && !client_engagement { "Apply the rules first; then open the PR from the pushed branch." } else { "" },
                 onclick: move |_| {
-                    let repos = applied_repos();
+                    let mut repos = applied_repos();
+                    if repos.is_empty() && client_engagement { repos = pr_fallback_repos.clone(); }
                     if repos.is_empty() { return; }
                     opening_pr.set(true);
                     spawn(async move {
                         match open_governance_pr(&repos).await {
-                            Some(results) => {
+                            // The owner's notice, word for word: the server refuses delivery on a
+                            // client engagement and the button stays enabled to say so (#785).
+                            crate::delivery_notice::Delivery::Refused(notice) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, notice),
+                            crate::delivery_notice::Delivery::Done(results) => {
                                 for r in results {
                                     if r.ok {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("{}: governance PR → {}", r.repo, r.url.unwrap_or_default()));
@@ -713,7 +740,7 @@ pub(in crate::cockpit) fn ProposedRulesTable(
                                     }
                                 }
                             }
-                            None => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Open PR failed — needs PR write on the connected token."),
+                            crate::delivery_notice::Delivery::Failed => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Open PR failed — needs PR write on the connected token."),
                         }
                         opening_pr.set(false);
                     });

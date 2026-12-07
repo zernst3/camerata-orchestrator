@@ -1,6 +1,7 @@
 //! The Development phase view.
 
 use super::*;
+use crate::delivery_notice::Delivery;
 
 /// Development phase view.
 ///
@@ -838,7 +839,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                         // We post the comment on the PR itself (the work item comment
                                                         // path is analogous; both go through the tracker adapter).
                                                         match comment_on_uow_pr(&sid, &body).await {
-                                                            Some(_url) => {
+                                                            Delivery::Done(_url) => {
                                                                 crate::toast::push_toast(
                                                                     toasts,
                                                                     crate::toast::ToastKind::Info,
@@ -846,7 +847,12 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                                 );
                                                                 ship_commented.set(true);
                                                             }
-                                                            None => crate::toast::push_toast(
+                                                            Delivery::Refused(notice) => crate::toast::push_toast(
+                                                                toasts,
+                                                                crate::toast::ToastKind::Warning,
+                                                                notice,
+                                                            ),
+                                                            Delivery::Failed => crate::toast::push_toast(
                                                                 toasts,
                                                                 crate::toast::ToastKind::Warning,
                                                                 "Could not post the link comment.".to_string(),
@@ -906,7 +912,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                 // Post the link comment.
                                                 let body = format!("Development complete — PR #{n}: {url}");
                                                 match comment_on_uow_pr(&sid, &body).await {
-                                                    Some(_) => {
+                                                    Delivery::Done(_) => {
                                                         ship_commented.set(true);
                                                         crate::toast::push_toast(
                                                             toasts,
@@ -914,7 +920,12 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                             format!("Ship complete — pushed, PR #{n}, commented."),
                                                         );
                                                     }
-                                                    None => crate::toast::push_toast(
+                                                    Delivery::Refused(notice) => crate::toast::push_toast(
+                                                        toasts,
+                                                        crate::toast::ToastKind::Warning,
+                                                        notice,
+                                                    ),
+                                                    Delivery::Failed => crate::toast::push_toast(
                                                         toasts,
                                                         crate::toast::ToastKind::Warning,
                                                         "Push + PR opened, but comment failed.".to_string(),

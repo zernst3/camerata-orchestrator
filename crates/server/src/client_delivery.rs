@@ -68,6 +68,7 @@ pub const REFUSED: &str = "client_delivery";
 /// - `onboard/open-pr`, `onboard/apply` (force pushes the governance branch), `onboard/arm`,
 ///   `onboard/ignore` (writes the baseline file) and `emit`: write governance files to the
 ///   repository through the code host.
+/// - `onboard/ticket`, `onboard/ci-rules`: file an issue on the repository (round 3).
 ///
 /// `POST /api/projects/:id/emit-local` is also guarded, but only when the request asks for a push
 /// or a pull request (a local-only emit sends nothing), so it calls the guard itself.
@@ -81,6 +82,8 @@ pub const GUARDED_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/onboard/apply"),
     ("POST", "/api/onboard/open-pr"),
     ("POST", "/api/onboard/ignore"),
+    ("POST", "/api/onboard/ticket"),
+    ("POST", "/api/onboard/ci-rules"),
     // Pull request comments (round 2): the Ship panel's "Comment link on story".
     ("POST", "/api/uow/:story_id/pr/comment"),
     // Issue writes on the client's repository (round 2): comment, assign, sub-issue link, and
@@ -154,31 +157,58 @@ pub fn refusal_in(err: &anyhow::Error) -> Option<Refusal> {
 }
 
 /// The repository a name stands for, normalized so two spellings of one repository compare equal:
-/// trimmed, a leading `https://github.com/` and a trailing `.git` or `/` dropped, lower case (the
-/// hosting service treats names case-insensitively).
+/// trimmed and lower-cased (the hosting service treats names case-insensitively), then a URL
+/// scheme (`https://`, `http://`, `ssh://`, `git://`), user info (`git@`, `user:token@`), a host
+/// (`github.com`, `www.github.com`, with a `/` or `:` after it) and a trailing `/` or `.git`
+/// dropped. What is left is NOT checked here: [`refuse_client_repo`] requires it to be a plain
+/// `owner/repo`.
 pub fn normalize_repo(repo: &str) -> String {
-    let r = repo.trim();
-    let r = r
-        .strip_prefix("https://github.com/")
-        .or_else(|| r.strip_prefix("http://github.com/"))
-        .or_else(|| r.strip_prefix("git@github.com:"))
-        .unwrap_or(r);
+    let mut r = repo.trim().to_ascii_lowercase();
+    for scheme in ["git+ssh://", "https://", "http://", "ssh://", "git://"] {
+        if let Some(rest) = r.strip_prefix(scheme) {
+            r = rest.to_string();
+            break;
+        }
+    }
+    // User info ends at the `@` before the first `/` (`git@github.com:acme/api`).
+    if let Some(at) = r.find('@') {
+        if at < r.find('/').unwrap_or(r.len()) {
+            r = r[at + 1..].to_string();
+        }
+    }
+    for host in ["www.github.com", "github.com"] {
+        if let Some(rest) = r.strip_prefix(host) {
+            if rest.starts_with('/') || rest.starts_with(':') {
+                r = rest[1..].to_string();
+                break;
+            }
+        }
+    }
     let r = r.trim_end_matches('/');
     let r = r.strip_suffix(".git").unwrap_or(r);
-    r.to_ascii_lowercase()
+    r.trim_end_matches('/').to_string()
 }
 
-/// THE repository-keyed guard (#785, round 2): may the operator deliver to `repo`? It decides by
-/// the repository the bytes go to, NOT by the project a request names: a repository that any
-/// client engagement lists is refused whichever project id the URL carries, and a store that
-/// cannot be read refuses (fail closed). The delivery primitives (push, ship, pull request, file
-/// write, comment, issue write) call it first, so it is the real stop; the route gate is the early
-/// refusal that shows the notice. #408 replaces this body with the approval check.
+/// THE repository-keyed guard (#785, rounds 2 and 3): may the operator deliver to `repo`? It
+/// decides by the repository the bytes go to, NOT by the project a request names, and it FAILS
+/// CLOSED: a write passes only when the repository, after normalizing, is a plain `owner/repo`
+/// that an internal project (Client engagement off) lists and that no client engagement lists.
+/// Refused: a repository a client engagement lists, one that no project lists, one that is not a
+/// plain `owner/repo` (`acme/../acme/api`, a percent-encoded name), and any state that cannot be
+/// read (the store, or a client engagement entry that does not parse). The delivery primitives
+/// (push, ship, pull request, file write, comment, issue write) call it first, so it is the real
+/// stop; the route gate is the early refusal that shows the notice. #408 replaces this body with
+/// the approval check.
 pub fn refuse_client_repo(projects: &ProjectStore, repo: &str) -> Result<(), Refusal> {
-    match projects.is_client_repo(&normalize_repo(repo)) {
-        Some(false) => Ok(()),
-        Some(true) => Err(Refusal(HoldReason::ClientEngagement)),
+    let normalized = normalize_repo(repo);
+    if camerata_api_types::uow::validate_repo_name(&normalized).is_err() {
+        return Err(Refusal(HoldReason::EngagementUnknown));
+    }
+    match projects.repo_listing(&normalized) {
         None => Err(Refusal(HoldReason::EngagementUnknown)),
+        Some(listing) if listing.client => Err(Refusal(HoldReason::ClientEngagement)),
+        Some(listing) if listing.internal => Ok(()),
+        Some(_) => Err(Refusal(HoldReason::EngagementUnknown)),
     }
 }
 

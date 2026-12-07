@@ -159,6 +159,18 @@ fn requests(pid: &str, repo: &str) -> Vec<(&'static str, String, serde_json::Val
             serde_json::json!({ "work_item_id": format!("github:{repo}#2"), "parent_number": 1 }),
         ),
         (
+            "ticket",
+            "/api/onboard/ticket".to_string(),
+            serde_json::json!({ "repo": repo, "findings": [finding(repo)] }),
+        ),
+        (
+            "ci story",
+            "/api/onboard/ci-rules".to_string(),
+            serde_json::json!({
+                "repo": repo, "tier": "mechanical", "rules": [{ "id": "R-1", "title": "t" }]
+            }),
+        ),
+        (
             "unit publish",
             "/api/uow/S-1/publish".to_string(),
             serde_json::json!({}),
@@ -203,6 +215,7 @@ async fn the_client_ship_route_refuses_where_an_internal_project_reaches_the_cod
     let rig = rig();
     let repo = "recorded-client/ship-twin";
     let body = serde_json::json!({ "repo": repo, "branch": "work", "title": "t" });
+    list_on_internal(&rig, repo);
 
     let (status, json) = call(
         &rig.state,
@@ -234,6 +247,7 @@ async fn the_client_onboarding_pull_request_refuses_where_an_internal_project_re
     let rig = rig();
     let repo = "recorded-client/onboard-pr-twin";
     let body = serde_json::json!({ "repos": [repo] });
+    list_on_internal(&rig, repo);
 
     rig.state.projects.set_active(&rig.client);
     let (status, json) = call(&rig.state, "/api/onboard/open-pr", body.clone()).await;
@@ -254,6 +268,7 @@ async fn an_internal_project_passes_every_guarded_route() {
     let rig = rig();
     rig.state.projects.set_active(&rig.internal);
     let repo = "recorded-own/passes-all";
+    list_on_internal(&rig, repo);
     for (name, uri, body) in requests(&rig.internal, repo) {
         let (status, json) = call(&rig.state, &uri, body).await;
         assert!(
@@ -302,6 +317,15 @@ fn rig_with_client_repo(repo: &str) -> Rig {
         .update(&rig.client, |p| p.repos = vec![repo.to_string()])
         .unwrap();
     rig
+}
+
+/// List `repo` on the internal project: a write passes the guard only for a repository an internal
+/// project lists (round 3).
+fn list_on_internal(rig: &Rig, repo: &str) {
+    rig.state
+        .projects
+        .update(&rig.internal, |p| p.repos.push(repo.to_string()))
+        .unwrap();
 }
 
 /// Make `repo` a local git clone under the workspace folder, so a handler that gets past the
@@ -451,6 +475,12 @@ fn the_repository_guard_decides_by_repository() {
             "{spelling}"
         );
     }
+    // Fail closed (round 3): a repository no internal project lists is refused, not passed.
+    assert_eq!(
+        super::refuse_client_repo(&rig.state.projects, "acme/other"),
+        Err(super::Refusal(HoldReason::EngagementUnknown))
+    );
+    list_on_internal(&rig, "acme/other");
     assert_eq!(
         super::refuse_client_repo(&rig.state.projects, "acme/other"),
         Ok(())
@@ -482,12 +512,15 @@ async fn every_delivery_primitive_refuses_a_client_repo_itself_and_passes_an_int
     let client_repo = "recorded-client/primitive";
     let own_repo = "recorded-own/primitive";
     let rig = rig_with_client_repo(client_repo);
+    list_on_internal(&rig, own_repo);
     let p = &rig.state.projects;
     let tmp = TempDir::new().unwrap();
     let dir = tmp.path();
     let files = vec![("a.md".to_string(), "x".to_string())];
     let (c_owner, c_name) = client_repo.split_once('/').unwrap();
     let (o_owner, o_name) = own_repo.split_once('/').unwrap();
+    let unlisted_repo = "recorded-own/unlisted";
+    let (u_owner, u_name) = unlisted_repo.split_once('/').unwrap();
 
     macro_rules! both {
         ($name:expr, |$repo:ident, $owner:ident, $nm:ident| $call:expr) => {{
@@ -505,6 +538,15 @@ async fn every_delivery_primitive_refuses_a_client_repo_itself_and_passes_an_int
             assert!(
                 super::refusal_in(&err).is_none(),
                 "{}: an internal repository was refused: {err}",
+                $name
+            );
+            // Fail closed (round 3): a repository no project lists is refused as well.
+            let ($repo, $owner, $nm) = (unlisted_repo, u_owner, u_name);
+            let _ = (&$repo, &$owner, &$nm);
+            let err = ($call).await.expect_err($name);
+            assert!(
+                super::refusal_in(&err).is_some(),
+                "{}: an unlisted repository was not refused: {err}",
                 $name
             );
         }};
@@ -552,14 +594,43 @@ async fn every_delivery_primitive_refuses_a_client_repo_itself_and_passes_an_int
         crate::github_issues::add_labels_to_issue(p, owner, nm, 1, &["type:feature"], "tok").await
     });
 
-    // The client repository was never reported to the code host; the internal one was, once
-    // per primitive that records.
+    both!("create_issue", |repo, owner, nm| async {
+        crate::onboard::create_issue(p, owner, nm, "tok", "t", "b")
+            .await
+            .map(|_| ())
+    });
+    both!("create_tech_debt_ticket", |repo, owner, nm| async {
+        crate::onboard::create_tech_debt_ticket(p, owner, nm, "tok", "t", &[])
+            .await
+            .map(|_| ())
+    });
+
+    // The client repository was never reported to the code host; the internal one was, exactly
+    // once per primitive that records, in the order called (a wrapper reports the primitive it
+    // calls: `open_branch_pr` is `open_pr_with_base`, the pull request comment is a comment on the
+    // issue, the ticket is an issue).
     assert_eq!(outbound::calls_for(client_repo), Vec::<String>::new());
-    assert!(
-        outbound::calls_for(own_repo).len() >= 10,
-        "{:?}",
-        outbound::calls_for(own_repo)
-    );
+    assert_eq!(outbound::calls_for(unlisted_repo), Vec::<String>::new());
+    let expected: Vec<String> = [
+        "push_branch",
+        "ship",
+        "open_pr_with_base",
+        "open_pr_with_base",
+        "arm_repo",
+        "post_pr_comment",
+        "comment_on_issue",
+        "comment_on_issue",
+        "add_assignee_to_issue",
+        "create_issue_returning_id",
+        "link_sub_issue",
+        "add_labels_to_issue",
+        "create_issue",
+        "create_issue",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(outbound::calls_for(own_repo), expected);
 }
 
 // ── Pull request comments and issue writes (round 2) ─────────────────────────────────────────
@@ -570,6 +641,7 @@ async fn an_issue_write_on_a_client_repo_refuses_with_no_call_and_an_internal_on
     let repo = "recorded-client/issues";
     let own = "recorded-own/issues";
     let rig = rig_with_client_repo(repo);
+    list_on_internal(&rig, own);
     // Under an internal active project the route gate passes; the repository decides.
     rig.state.projects.set_active(&rig.internal);
     for (uri, body) in [
@@ -664,6 +736,7 @@ async fn a_sign_off_under_an_internal_project_skips_the_comment_on_a_client_repo
     let client_repo = "recorded-client/signoff-shared";
     let own_repo = "recorded-own/signoff";
     let rig = rig_with_client_repo(client_repo);
+    list_on_internal(&rig, own_repo);
     rig.state.projects.set_active(&rig.internal);
     let (status, json) = sign_off_with_evidence(&rig, "S-SO2", client_repo).await;
     assert!(status.is_success(), "{status} {json}");
@@ -796,14 +869,19 @@ const PRIMITIVE_CALLERS: &[(&str, &str)] = &[
     ("routes/uow_state.rs", "intake/ship"),
     (
         "routes/onboarding.rs",
-        "apply, open-pr, arm, ignore, emit, emit-local",
+        "apply, open-pr, arm, ignore, ticket, ci-rules, emit, emit-local",
     ),
     (
         "routes/uow_routes.rs",
         "workitems comment/assign/set-parent, unit publish",
     ),
     ("routes/design_routes.rs", "design publish"),
-    ("routes/runs.rs", "sign-off (guarded by name)"),
+    (
+        "routes/runs.rs",
+        "sign-off (guarded by name), clarify write-back",
+    ),
+    ("onboard/report.rs", "the primitives"),
+    ("provider.rs", "the tracker writes"),
     // The primitives themselves, the governed runs (held by `governed_push`, #415) and a new
     // app (a brand new repository the owner creates, not a client's).
     ("workspace.rs", "the primitives"),
@@ -825,6 +903,9 @@ const PRIMITIVES: &[(&str, &str)] = &[
     ("workspace.rs", "push_branch"),
     ("workspace.rs", "ship"),
     ("workspace.rs", "open_pr_with_base"),
+    // `apply_local`'s guard sits inside `if do_push`: a local-only apply sends nothing, so it is
+    // not refused (the scan below checks the guard comes before the push, not before the file
+    // writes).
     ("workspace.rs", "apply_local"),
     ("arm.rs", "arm_repo"),
     ("arm.rs", "post_pr_comment"),
@@ -833,6 +914,8 @@ const PRIMITIVES: &[(&str, &str)] = &[
     ("github_issues.rs", "create_issue_returning_id"),
     ("github_issues.rs", "link_sub_issue"),
     ("github_issues.rs", "add_labels_to_issue"),
+    ("onboard/report.rs", "create_issue"),
+    ("onboard/report.rs", "create_tech_debt_ticket"),
 ];
 
 fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -894,6 +977,10 @@ fn no_file_outside_the_guarded_routes_calls_a_delivery_primitive() {
         "create_issue_returning_id",
         "link_sub_issue",
         "add_labels_to_issue",
+        "create_issue",
+        "create_tech_debt_ticket",
+        ".provider.post_clarifying_questions",
+        ".provider.push_status",
     ];
     for file in files {
         let rel = file
@@ -989,4 +1076,504 @@ fn the_routes_that_call_the_guard_by_name_do_so_before_any_other_work() {
         guard < token,
         "emit-local must refuse before it reads the token"
     );
+}
+
+// ── Round 3: every spelling of a repository, fail closed, the remaining write paths ──────────
+
+/// Every way a client repository can be written that must still be read as that repository.
+const CLIENT_SPELLINGS: &[&str] = &[
+    "acme/client-api",
+    "Acme/Client-Api",
+    "acme/client-api.git",
+    "acme/client-api/",
+    "https://github.com/acme/client-api",
+    "https://github.com/acme/client-api.git",
+    "HTTPS://GITHUB.COM/Acme/Client-Api.git",
+    "http://github.com/acme/client-api",
+    "https://www.github.com/acme/client-api",
+    "www.github.com/acme/client-api",
+    "github.com/acme/client-api",
+    "github.com:acme/client-api.git",
+    "git@github.com:acme/client-api.git",
+    "ssh://git@github.com/acme/client-api.git",
+    "ssh://git@github.com:acme/client-api.git",
+    "git+ssh://git@github.com/acme/client-api",
+    "git://github.com/acme/client-api.git",
+    "https://user:token@github.com/acme/client-api.git",
+    "https://x-access-token:ghs_made_up@www.github.com/Acme/Client-Api/",
+];
+
+/// Names that are not a plain `owner/repo` after normalizing: refused as unknown, never passed.
+const NOT_OWNER_SLASH_REPO: &[&str] = &[
+    "acme/../acme/client-api",
+    "acme/client-api/../client-api",
+    "./acme/client-api",
+    "acme//client-api",
+    "acme%2Fclient-api",
+    "acme/client%2Dapi",
+    "acme/client-api/extra",
+    "acme",
+    "",
+    "   ",
+    "acme/client api",
+];
+
+#[test]
+fn every_spelling_of_a_client_repository_is_refused_by_the_guard() {
+    let rig = rig_with_client_repo("acme/client-api");
+    for spelling in CLIENT_SPELLINGS {
+        assert_eq!(
+            super::refuse_client_repo(&rig.state.projects, spelling),
+            Err(super::Refusal(HoldReason::ClientEngagement)),
+            "{spelling}"
+        );
+    }
+}
+
+#[test]
+fn a_name_that_is_not_owner_slash_repo_is_refused_as_unknown() {
+    let rig = rig_with_client_repo("acme/client-api");
+    list_on_internal(&rig, "acme/own");
+    for name in NOT_OWNER_SLASH_REPO {
+        assert_eq!(
+            super::refuse_client_repo(&rig.state.projects, name),
+            Err(super::Refusal(HoldReason::EngagementUnknown)),
+            "{name:?}"
+        );
+    }
+    // The repository an internal project lists still passes, in any of its spellings.
+    for ok in [
+        "acme/own",
+        "https://github.com/ACME/own.git",
+        "git@github.com:acme/own.git",
+    ] {
+        assert_eq!(
+            super::refuse_client_repo(&rig.state.projects, ok),
+            Ok(()),
+            "{ok}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ship_refuses_every_spelling_of_a_client_repository_with_no_call() {
+    let rig = rig_with_client_repo("acme/client-api");
+    list_on_internal(&rig, "acme/own");
+    let tmp = TempDir::new().unwrap();
+    for spelling in CLIENT_SPELLINGS.iter().chain(NOT_OWNER_SLASH_REPO) {
+        let err = crate::workspace::ship(
+            &rig.state.projects,
+            spelling,
+            "work",
+            "t",
+            "b",
+            tmp.path(),
+            "tok",
+        )
+        .await
+        .expect_err(spelling);
+        assert!(super::refusal_in(&err).is_some(), "{spelling:?}: {err}");
+        assert!(outbound::calls_for(spelling).is_empty(), "{spelling:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_sign_off_comment_skips_every_spelling_of_a_client_repository() {
+    let rig = rig_with_client_repo("acme/client-api");
+    rig.state.projects.set_active(&rig.internal);
+    for (i, spelling) in CLIENT_SPELLINGS
+        .iter()
+        .chain(NOT_OWNER_SLASH_REPO)
+        .filter(|s| !s.trim().is_empty())
+        .enumerate()
+    {
+        let story = format!("S-SP{i}");
+        let (status, json) = sign_off_with_evidence(&rig, &story, spelling).await;
+        assert!(status.is_success(), "{spelling:?}: {status} {json}");
+        assert!(
+            json["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|h| h["kind"] == "evidence_pr_comment_skipped" && h["text"] == NOTICE),
+            "{spelling:?}: {json}"
+        );
+        assert!(outbound::calls_for(spelling).is_empty(), "{spelling:?}");
+    }
+}
+
+/// A client engagement entry the check cannot read might name any repository, so the answer for
+/// every repository is unknown (refused), even one an internal project lists.
+#[test]
+fn a_client_engagement_entry_that_does_not_parse_makes_every_answer_unknown() {
+    let rig = rig();
+    list_on_internal(&rig, "acme/own");
+    assert_eq!(
+        super::refuse_client_repo(&rig.state.projects, "acme/own"),
+        Ok(())
+    );
+    for bad in [
+        "not a repository",
+        "acme/../client",
+        "C:\\work\\client",
+        "https://example.com/",
+    ] {
+        rig.state
+            .projects
+            .update(&rig.client, |p| p.repos = vec![bad.to_string()])
+            .unwrap();
+        assert_eq!(
+            super::refuse_client_repo(&rig.state.projects, "acme/own"),
+            Err(super::Refusal(HoldReason::EngagementUnknown)),
+            "{bad:?}"
+        );
+    }
+    // An unreadable entry on an internal project is only skipped: it names no client repository.
+    rig.state
+        .projects
+        .update(&rig.client, |p| {
+            p.repos = vec!["acme/client-api".to_string()]
+        })
+        .unwrap();
+    rig.state
+        .projects
+        .update(&rig.internal, |p| {
+            p.repos.push("a local folder".to_string())
+        })
+        .unwrap();
+    assert_eq!(
+        super::refuse_client_repo(&rig.state.projects, "acme/own"),
+        Ok(())
+    );
+}
+
+#[tokio::test]
+async fn an_unlisted_repository_is_refused_by_git_push_and_ship_under_an_internal_project() {
+    let repo = "recorded-nobody/unlisted";
+    let rig = rig();
+    // The client engagement lists nothing and the internal project lists nothing either.
+    clone_on_disk(&rig, repo);
+    rig.state.projects.set_active(&rig.internal);
+    for (what, uri, body) in [
+        (
+            "git push",
+            format!("/api/projects/{}/git/push", rig.internal),
+            serde_json::json!({ "repo": repo, "branch": "work" }),
+        ),
+        (
+            "ship",
+            format!("/api/projects/{}/ship", rig.internal),
+            serde_json::json!({ "repo": repo, "branch": "work", "title": "t" }),
+        ),
+    ] {
+        let (status, json) = call(&rig.state, &uri, body).await;
+        assert!(is_refusal(status, &json), "{what}: {status} {json}");
+        assert_eq!(json["message"], NOTICE, "{what}");
+    }
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
+}
+
+fn finding(repo: &str) -> serde_json::Value {
+    serde_json::json!({
+        "repo": repo, "path": "a.rs", "line": 1, "rule_id": "R-1", "severity": "high",
+        "snippet": "x", "detail": "d",
+    })
+}
+
+/// The two onboarding routes that file an issue: the Tech debt ticket and the CI story.
+fn issue_requests(repo: &str) -> Vec<(&'static str, &'static str, serde_json::Value)> {
+    vec![
+        (
+            "ticket",
+            "/api/onboard/ticket",
+            serde_json::json!({ "repo": repo, "findings": [finding(repo)] }),
+        ),
+        (
+            "ci-rules",
+            "/api/onboard/ci-rules",
+            serde_json::json!({
+                "repo": repo, "tier": "mechanical",
+                "rules": [{ "id": "R-1", "title": "t" }]
+            }),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn the_onboarding_issue_routes_refuse_a_client_repo_and_reach_the_host_for_an_internal_one() {
+    let client_repo = "recorded-client/onboard-issue";
+    let own = "recorded-own/onboard-issue";
+    let unlisted = "recorded-nobody/onboard-issue";
+    let rig = rig_with_client_repo(client_repo);
+    list_on_internal(&rig, own);
+    // Under an internal active project the route gate passes; the repository decides.
+    rig.state.projects.set_active(&rig.internal);
+    for repo in [client_repo, unlisted] {
+        for (name, uri, body) in issue_requests(repo) {
+            let (status, json) = call(&rig.state, uri, body).await;
+            assert!(is_refusal(status, &json), "{name} {repo}: {status} {json}");
+            assert_eq!(json["message"], NOTICE, "{name} {repo}");
+        }
+        assert!(
+            outbound::calls_for(repo).is_empty(),
+            "{repo}: the code host was asked"
+        );
+    }
+    for (name, uri, body) in issue_requests(own) {
+        let (status, json) = call(&rig.state, uri, body).await;
+        assert!(!is_refusal(status, &json), "{name}: {status} {json}");
+    }
+    assert_eq!(
+        outbound::calls_for(own),
+        vec!["create_issue".to_string(), "create_issue".to_string()]
+    );
+    // And under a client engagement the gate refuses before the handler runs.
+    rig.state.projects.set_active(&rig.client);
+    for (name, uri, body) in issue_requests(own) {
+        let (status, json) = call(&rig.state, uri, body).await;
+        assert!(is_refusal(status, &json), "{name}: {status} {json}");
+    }
+    assert_eq!(
+        outbound::calls_for(own).len(),
+        2,
+        "the code host was asked again"
+    );
+}
+
+// ── The tracker provider's writes ────────────────────────────────────────────────────────────
+
+/// A tracker that records what it was asked to write.
+#[derive(Default)]
+struct RecordingTracker {
+    writes: std::sync::Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl camerata_worktracker::WorkItemProvider for RecordingTracker {
+    fn kind(&self) -> camerata_worktracker::Provider {
+        camerata_worktracker::Provider::GitHub
+    }
+    async fn ingest_story(
+        &self,
+        _: &camerata_worktracker::ExternalRef,
+    ) -> anyhow::Result<camerata_worktracker::CanonicalStory> {
+        anyhow::bail!("not used")
+    }
+    async fn push_status(
+        &self,
+        r: &camerata_worktracker::ExternalRef,
+        _: &camerata_worktracker::FeatureStatusReport,
+    ) -> anyhow::Result<()> {
+        self.writes
+            .lock()
+            .unwrap()
+            .push(format!("push_status {}", r.external_id));
+        Ok(())
+    }
+    async fn post_clarifying_questions(
+        &self,
+        r: &camerata_worktracker::ExternalRef,
+        _: &[String],
+    ) -> anyhow::Result<String> {
+        self.writes
+            .lock()
+            .unwrap()
+            .push(format!("post {}", r.external_id));
+        Ok("c-1".to_string())
+    }
+    async fn poll(
+        &self,
+        _: Option<&str>,
+    ) -> anyhow::Result<(Vec<camerata_worktracker::InboundWorkItemEvent>, String)> {
+        anyhow::bail!("not used")
+    }
+}
+
+fn item_on(repo: Option<&str>, id: &str) -> camerata_worktracker::ExternalRef {
+    camerata_worktracker::ExternalRef {
+        provider: camerata_worktracker::Provider::GitHub,
+        external_id: id.to_string(),
+        container: repo.map(String::from),
+        url: String::new(),
+        revision: None,
+    }
+}
+
+#[tokio::test]
+async fn the_tracker_writes_refuse_a_client_repo_and_pass_an_internal_one() {
+    let rig = rig_with_client_repo("acme/client-api");
+    list_on_internal(&rig, "acme/own");
+    let tracker = std::sync::Arc::new(RecordingTracker::default());
+    let handle = crate::provider::ProviderHandle {
+        provider: tracker.clone(),
+        label: "recording".to_string(),
+        live: true,
+    };
+    let p = &rig.state.projects;
+    let report = camerata_worktracker::FeatureStatusReport {
+        status: camerata_worktracker::FeatureStatus::Intake,
+        pr_links: Vec::new(),
+        gate_results: Vec::new(),
+        sign_off: None,
+        provenance_url: String::new(),
+    };
+    let qs = ["q".to_string()];
+    // Refused: a client repo, an unlisted repo, a spelling of the client repo, no container.
+    for repo in [
+        Some("acme/client-api"),
+        Some("https://github.com/Acme/Client-Api.git"),
+        Some("acme/nobody"),
+        None,
+    ] {
+        let r = item_on(repo, "1");
+        let e = handle
+            .post_clarifying_questions(p, &r, &qs)
+            .await
+            .unwrap_err();
+        assert!(super::refusal_in(&e).is_some(), "{repo:?}: {e}");
+        let e = handle.push_status(p, &r, &report).await.unwrap_err();
+        assert!(super::refusal_in(&e).is_some(), "{repo:?}: {e}");
+    }
+    assert!(
+        tracker.writes.lock().unwrap().is_empty(),
+        "the tracker was asked"
+    );
+    // Passed: an internal repo reaches the tracker.
+    let r = item_on(Some("acme/own"), "2");
+    handle.post_clarifying_questions(p, &r, &qs).await.unwrap();
+    handle.push_status(p, &r, &report).await.unwrap();
+    assert_eq!(
+        *tracker.writes.lock().unwrap(),
+        vec!["post 2".to_string(), "push_status 2".to_string()]
+    );
+    // The in-process native tracker is never refused: it writes nowhere outside the machine.
+    let native = crate::provider::ProviderHandle::native();
+    let r = item_on(None, "3");
+    let _ = native.post_clarifying_questions(p, &r, &qs).await;
+}
+
+#[test]
+fn the_tracker_writes_are_called_only_through_the_guarded_handle() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    for file in files {
+        let rel = file
+            .strip_prefix(&src)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel.contains("test") || rel.starts_with("client_delivery") || rel == "provider.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        let live = live_code(&text);
+        for name in ["post_clarifying_questions", "push_status"] {
+            let needle = format!(".{name}{}", '(');
+            for (at, _) in live.match_indices(&needle) {
+                let args = &live[at + needle.len()..];
+                let args = &args[..args.len().min(60)];
+                assert!(
+                    args.trim_start().starts_with("&state.projects")
+                        || args.trim_start().starts_with("projects"),
+                    "{rel}: a call to `{name}` that does not pass the project store first, so it \
+                     is not the guarded handle's: {args:?}"
+                );
+            }
+        }
+    }
+    let provider = source("provider.rs");
+    for name in ["post_clarifying_questions", "push_status"] {
+        let sig = format!("pub async fn {name}(");
+        let at = provider.find(&sig).unwrap_or_else(|| panic!("{name}"));
+        let body = &provider[at..];
+        let guard = body.find("refuse_item_write(").expect("guarded");
+        let call = body.find("self.provider").expect("calls the provider");
+        assert!(guard < call, "{name} writes before it checks");
+    }
+}
+
+// ── Create App ───────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn create_app_registers_the_new_repo_with_the_active_project_and_pushes_it() {
+    use crate::create_app::{LiveRepoPusher, RepoPusher};
+    let repo = "recorded-own/new-app";
+    let rig = rig();
+    rig.state.projects.set_active(&rig.internal);
+    assert!(
+        super::refuse_client_repo(&rig.state.projects, repo).is_err(),
+        "unlisted first"
+    );
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("README.md"), "x").unwrap();
+    let pusher = LiveRepoPusher(rig.state.projects.clone());
+    let err = pusher
+        .init_commit_and_push(dir.path(), repo, "tok")
+        .await
+        .unwrap_err();
+    // The push reached the (recording) code host: not a refusal.
+    assert!(super::refusal_in(&err).is_none(), "{err}");
+    assert_eq!(outbound::calls_for(repo), vec!["push_branch".to_string()]);
+    assert!(rig
+        .state
+        .projects
+        .get(&rig.internal)
+        .unwrap()
+        .repos
+        .contains(&repo.to_string()));
+}
+
+#[tokio::test]
+async fn create_app_on_a_client_engagement_refuses_and_registers_and_sends_nothing() {
+    use crate::create_app::{LiveRepoPusher, RepoPusher};
+    let repo = "recorded-own/new-app-client";
+    let rig = rig();
+    rig.state.projects.set_active(&rig.client);
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("README.md"), "x").unwrap();
+    let pusher = LiveRepoPusher(rig.state.projects.clone());
+    let err = pusher
+        .init_commit_and_push(dir.path(), repo, "tok")
+        .await
+        .unwrap_err();
+    assert!(super::refusal_in(&err).is_some(), "{err}");
+    assert!(outbound::calls_for(repo).is_empty());
+    assert_eq!(rig.state.projects.list().len(), 2, "no project was created");
+    assert!(!rig
+        .state
+        .projects
+        .get(&rig.client)
+        .unwrap()
+        .repos
+        .contains(&repo.to_string()));
+}
+
+#[tokio::test]
+async fn create_app_with_no_project_creates_an_internal_one_lists_the_repo_and_pushes() {
+    use crate::create_app::{LiveRepoPusher, RepoPusher};
+    let repo = "recorded-own/first-run-app";
+    let store = crate::project::ProjectStore::new();
+    assert!(store.active().is_none());
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("README.md"), "x").unwrap();
+    let pusher = LiveRepoPusher(store.clone());
+    let err = pusher
+        .init_commit_and_push(dir.path(), repo, "tok")
+        .await
+        .unwrap_err();
+    assert!(
+        super::refusal_in(&err).is_none(),
+        "the push passed the guard: {err}"
+    );
+    assert_eq!(outbound::calls_for(repo), vec!["push_branch".to_string()]);
+    let projects = store.list();
+    assert_eq!(projects.len(), 1);
+    assert!(!projects[0].client_engagement);
+    assert_eq!(projects[0].repos, vec![repo.to_string()]);
+    assert_eq!(projects[0].name, "first-run-app");
+    assert_eq!(store.active().unwrap().id, projects[0].id);
 }

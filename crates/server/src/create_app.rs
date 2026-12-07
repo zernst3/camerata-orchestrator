@@ -87,9 +87,46 @@ impl RepoPusher for LiveRepoPusher {
         crate::workspace::init_repo_with_initial_commit(local_dir, "Initial scaffold (Camerata)")
             .await?;
         crate::workspace::set_origin(local_dir, repo_full_name).await?;
+        // #785: the new repository is the operator's own, so it joins the active project's list
+        // (an internal one) before the push; a client engagement refuses here and nothing is sent.
+        register_with_active_project(&self.0, repo_full_name)?;
         crate::workspace::push_branch(&self.0, local_dir, repo_full_name, "main", token).await?;
         Ok(())
     }
+}
+
+/// List `repo_full_name` on the active project so the delivery guard (which passes only a
+/// repository an internal project lists) lets the first push through. A client engagement is
+/// refused with the delivery notice. With no active project (a first run) an internal project
+/// named after the new app is created, lists the repository and becomes active: the repository
+/// was created by this same call, so it cannot be a client's.
+pub(crate) fn register_with_active_project(
+    projects: &crate::project::ProjectStore,
+    repo_full_name: &str,
+) -> anyhow::Result<()> {
+    let Some(active) = projects.active() else {
+        // No project is active. A store that cannot be read also answers `None`: creating fails
+        // there too, and the push then refuses.
+        let short = repo_full_name.rsplit('/').next().unwrap_or(repo_full_name);
+        let project = projects
+            .create(short, vec![repo_full_name.to_string()])
+            .ok_or(crate::client_delivery::Refusal(
+                crate::governed_push::HoldReason::EngagementUnknown,
+            ))?;
+        projects.update(&project.id, |p| p.client_engagement = false);
+        return Ok(());
+    };
+    crate::client_delivery::refuse_client_delivery(projects, Some(&active.id))?;
+    projects.update(&active.id, |p| {
+        if !p
+            .repos
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(repo_full_name))
+        {
+            p.repos.push(repo_full_name.to_string());
+        }
+    });
+    Ok(())
 }
 
 /// Resolve the authenticated login for the token backing `transport` via
@@ -214,6 +251,11 @@ async fn scaffold_and_register(
     transport: &dyn HttpTransport,
     pusher: &dyn RepoPusher,
 ) -> anyhow::Result<serde_json::Value> {
+    // #785: refuse before anything is scaffolded or created when the active project is a client
+    // engagement; the pusher checks again before the push.
+    if state.projects().active().is_some() {
+        crate::client_delivery::refuse_client_delivery(state.projects(), None)?;
+    }
     let root = state.settings().workspace_root().ok_or_else(|| {
         anyhow::anyhow!(
             "no workspace folder is set. Pick a workspace folder first (Settings → Workspace), then try again."
@@ -257,7 +299,11 @@ async fn scaffold_and_register(
         &token,
     )
     .await
-    .map_err(|e| anyhow::anyhow!("GitHub repo create/push failed: {e}"))?;
+    .map_err(|e| match crate::client_delivery::refusal_in(&e) {
+        // The delivery notice reaches the screen as it is, not wrapped in a failure line.
+        Some(_) => e,
+        None => anyhow::anyhow!("GitHub repo create/push failed: {e}"),
+    })?;
 
     // FIX B: the two invented rules are seeded as real CUSTOM rules (not corpus-style
     // rule IDs) — see `camerata_scaffold::default_custom_rules`'s doc comment.
@@ -271,12 +317,24 @@ async fn scaffold_and_register(
         })
         .collect();
 
-    let project = state
-        .projects()
-        .create(&name, vec![created.full_name.clone()])
-        .ok_or_else(|| {
-            anyhow::anyhow!("could not create a Camerata project for the scaffolded app")
-        })?;
+    // On a first run the pusher already created the app's own internal project (it had to list
+    // the repository before the push): reuse it instead of making a second one.
+    let short = created.full_name.rsplit('/').next().unwrap_or_default();
+    let existing = state.projects().list().into_iter().find(|p| {
+        p.name == short && !p.client_engagement && p.repos == vec![created.full_name.clone()]
+    });
+    let project = match existing {
+        Some(p) => state
+            .projects()
+            .update(&p.id, |p| p.name = name.clone())
+            .unwrap_or(p),
+        None => state
+            .projects()
+            .create(&name, vec![created.full_name.clone()])
+            .ok_or_else(|| {
+                anyhow::anyhow!("could not create a Camerata project for the scaffolded app")
+            })?,
+    };
     // A scaffolded app is already governed (it shipped with the vetted skeleton's own
     // AGENTS.md/CONVENTIONS.md/.camerata rules baked in) — mark it onboarded rather
     // than leaving it in the "not yet onboarded" state a normal brownfield repo starts

@@ -1,6 +1,7 @@
 //! The Update-branch and PR controls for a UoW.
 
 use super::*;
+use crate::delivery_notice::Delivery;
 
 /// "Update branch" control (the GitHub PR "Update branch" pattern, gated).
 ///
@@ -427,6 +428,7 @@ pub(in crate::cockpit) fn UowPrControl(
                 p { class: "clarify-h", "Add comment to PR" }
                 textarea {
                     class: "clarify-q",
+                    "data-control": crate::delivery_notice::CTRL_PR_COMMENT_TEXT,
                     value: "{pr_comment}",
                     rows: "3",
                     placeholder: "Write a comment to post on the pull request…",
@@ -434,6 +436,7 @@ pub(in crate::cockpit) fn UowPrControl(
                 }
                 button {
                     class: "btn-run",
+                    "data-control": crate::delivery_notice::CTRL_POST_PR_COMMENT,
                     disabled: commenting(),
                     onclick: move |_| {
                         let sid = sid_comment.clone();
@@ -444,7 +447,7 @@ pub(in crate::cockpit) fn UowPrControl(
                         commenting.set(true);
                         spawn(async move {
                             match comment_on_uow_pr(&sid, &body).await {
-                                Some(_url) => {
+                                Delivery::Done(_url) => {
                                     pr_comment.set(String::new());
                                     crate::toast::push_toast(
                                         toasts,
@@ -452,7 +455,12 @@ pub(in crate::cockpit) fn UowPrControl(
                                         "Comment posted to the PR.".to_string(),
                                     );
                                 }
-                                None => crate::toast::push_toast(
+                                Delivery::Refused(notice) => crate::toast::push_toast(
+                                    toasts,
+                                    crate::toast::ToastKind::Warning,
+                                    notice,
+                                ),
+                                Delivery::Failed => crate::toast::push_toast(
                                     toasts,
                                     crate::toast::ToastKind::Warning,
                                     "Could not post the PR comment.".to_string(),

@@ -64,6 +64,11 @@ mod tests;
 #[path = "rules/tests/bff.rs"]
 mod bff_tests;
 
+// The Open governance PR control on a client engagement, clicked for real (#785).
+#[cfg(test)]
+#[path = "rules/tests/delivery_click.rs"]
+mod delivery_click_tests;
+
 // ── Tier-1: component render tests (dioxus-ssr) ────────────────────────────────
 // Render a component headlessly (VirtualDom + dioxus_ssr) and assert its static STRUCTURE
 // via stable class names / labels. No interaction, no async-loaded data (use_resource is

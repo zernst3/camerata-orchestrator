@@ -1,6 +1,7 @@
 //! The scan results component.
 
 use super::*;
+use crate::delivery_notice::Delivery;
 use camerata_api_types::cost_checkpoint::CostCheckpoint;
 
 /// The html id of the Review tab's button (an expression, so a test can find it by it).
@@ -2177,17 +2178,22 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 spawn(async move {
                                     let mut ok = 0usize;
                                     let mut failed = 0usize;
+                                    // The first delivery refusal (#785): shown as the owner's
+                                    // notice, not as a missing token.
+                                    let mut refused: Option<String> = None;
                                     for ((repo, reason), group) in &ignore_groups {
                                         let r = if reason.trim().is_empty() { "Accepted during onboarding triage".to_string() } else { reason.clone() };
                                         match ignore_findings(repo, group, &r, None).await {
-                                            Some(_) => ok += group.len(),
-                                            None => failed += group.len(),
+                                            Delivery::Done(_) => ok += group.len(),
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     for (repo, group) in &debt_later {
                                         match create_ticket(repo, group, None).await {
-                                            Some(_) => ok += group.len(),
-                                            None => failed += group.len(),
+                                            Delivery::Done(_) => ok += group.len(),
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     // Resolve-now -> a GitHub issue titled so the dev layer (Pillar 2) can pick
@@ -2195,12 +2201,15 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                     for (repo, group) in &debt_now {
                                         let title = format!("Tech debt (resolve now): {} finding(s) for the dev engine", group.len());
                                         match create_ticket(repo, group, Some(&title)).await {
-                                            Some(_) => ok += group.len(),
-                                            None => failed += group.len(),
+                                            Delivery::Done(_) => ok += group.len(),
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     let msg = format!("Processed {ok} finding(s): ignores → baseline; tech-debt → GitHub issues (resolve-now issues are flagged for the dev engine when Pillar 2 lands).");
-                                    if failed == 0 {
+                                    if let Some(notice) = refused {
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, notice);
+                                    } else if failed == 0 {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
                                     } else {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, format!("Processed {ok}; {failed} failed (needs GitHub Issues write)."));

@@ -1899,11 +1899,12 @@ pub(crate) async fn post_clarification(
         if let Ok(Some(story)) = state.stories.get(&story_id).await {
             if let Some(reference) = story.external_ref.as_ref() {
                 let questions = [req.question.clone()];
+                // #785: a client engagement's repository is never written to; the question
+                // stays in the local record.
                 if let Err(e) = state
                     .provider
                     .current()
-                    .provider
-                    .post_clarifying_questions(reference, &questions)
+                    .post_clarifying_questions(&state.projects, reference, &questions)
                     .await
                 {
                     eprintln!("[camerata-server] clarify write-back to tracker failed: {e}");

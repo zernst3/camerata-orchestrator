@@ -27,6 +27,12 @@ pub(crate) const CTRL_OPEN_PR: &str = "open-pr";
 pub(crate) const CTRL_PUSH_BRANCH: &str = "push-branch";
 pub(crate) const CTRL_OPEN_PR_STEP: &str = "open-pr-step";
 pub(crate) const CTRL_SHIP_ALL: &str = "ship-all";
+pub(crate) const CTRL_OPEN_GOV_PR: &str = "open-governance-pr";
+pub(crate) const CTRL_PROCESS_TRIAGE: &str = "process-triage";
+pub(crate) const CTRL_PR_COMMENT_TEXT: &str = "pr-comment-text";
+pub(crate) const CTRL_POST_PR_COMMENT: &str = "post-pr-comment";
+pub(crate) const CTRL_INVEST_COMMENT_TEXT: &str = "invest-comment-text";
+pub(crate) const CTRL_INVEST_POST_COMMENT: &str = "invest-post-comment";
 
 /// The label of the link button.
 pub(crate) const DOCS_LINK_LABEL: &str = "What the approval step will do";
@@ -51,6 +57,41 @@ pub(crate) fn refusal_notice(body: &serde_json::Value) -> Option<String> {
             .unwrap_or(NOTICE)
             .to_string(),
     )
+}
+
+/// What a write to the client's side came to: done with a value, refused by the delivery guard
+/// (with the notice to show) or failed for any other reason. The three are told apart so a
+/// refusal shows the owner's sentence, never a hint about a token.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Delivery<T> {
+    Done(T),
+    Refused(String),
+    Failed,
+}
+
+impl<T> Delivery<T> {
+    /// The value when it was done, `None` for a refusal and for a failure.
+    #[cfg(test)]
+    pub(crate) fn done(self) -> Option<T> {
+        match self {
+            Delivery::Done(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// Read a server answer: a delivery refusal first, else `ok` reads the value.
+    pub(crate) fn from_answer(
+        body: &serde_json::Value,
+        ok: impl FnOnce(&serde_json::Value) -> Option<T>,
+    ) -> Self {
+        if let Some(notice) = refusal_notice(body) {
+            return Delivery::Refused(notice);
+        }
+        match ok(body) {
+            Some(v) => Delivery::Done(v),
+            None => Delivery::Failed,
+        }
+    }
 }
 
 /// Ask for the Docs section on delivery and go to the Docs view (when there is a cockpit to go

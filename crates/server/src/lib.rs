@@ -1804,7 +1804,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/finding-fix", get(onboard_finding_fix))
         .route("/api/git/detect-repo", post(detect_repo))
         .route("/api/gate-probe", post(gate_probe))
-        .route("/api/onboard/ticket", post(onboard_ticket))
+        .route(
+            "/api/onboard/ticket",
+            post(onboard_ticket).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/onboard/arm",
             post(onboard_arm)
@@ -1834,7 +1837,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/draft/clear", post(onboard_draft_clear))
         .route("/api/projects/:id/repo-health", get(project_repo_health))
         .route("/api/repo-path", post(set_repo_path))
-        .route("/api/onboard/ci-rules", post(onboard_ci_rules))
+        .route(
+            "/api/onboard/ci-rules",
+            post(onboard_ci_rules).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/projects/active/generate-ci-workflow",
             post(generate_ci_workflow),

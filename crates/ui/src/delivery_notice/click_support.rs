@@ -120,9 +120,44 @@ impl Mounted {
             .handle_event("click", dioxus::dioxus_core::Event::new(data, true), id);
     }
 
+    /// Type `value` into the text box marked `data-control=<control>` with the real input event.
+    pub(crate) fn input(&self, control: &str, value: &str) {
+        let mark = format!("data-control={control}");
+        let id = {
+            let marks = self.marks.borrow();
+            self.listeners
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(name, id)| name == "input" && marks.get(id).is_some_and(|m| *m == mark))
+                .map(|(_, id)| *id)
+                .unwrap_or_else(|| panic!("no text box {mark}: {:?}", marks))
+        };
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+            dioxus::html::SerializedFormData::new(value.to_string(), Vec::new()),
+        )));
+        self.vdom
+            .runtime()
+            .handle_event("input", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
     /// The Docs section the link button asked for.
     pub(crate) fn docs_section(&self) -> Option<&'static str> {
         self.vdom.in_scope(ScopeId::APP, || *DOCS_SECTION.peek())
+    }
+}
+
+/// The toasts the page raised, one line each, so a test reads what the operator is told. The page
+/// provides the toast list as context and draws this beside the screen under test.
+#[component]
+pub(crate) fn ToastList() -> Element {
+    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
+    rsx! {
+        div { class: "test-toasts",
+            for t in toasts() {
+                p { key: "{t.id}", class: "test-toast", "{t.message}" }
+            }
+        }
     }
 }
 

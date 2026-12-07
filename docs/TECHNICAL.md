@@ -9025,19 +9025,31 @@ client engagement (#785), see "Client delivery guard" below.
 
 Every route that can send code (or a comment, or an issue write) to a repository refuses on a client
 engagement, before any call to the code host, until #408's approval step replaces the refusal.
-There are two checks in `crates/server/src/client_delivery.rs`, both swapped by #408:
-`refuse_client_repo(projects, repo)` decides by the REPOSITORY (any client engagement lists it, or the
-store cannot be read) and sits inside the primitives, the real stop; `refuse_client_delivery(projects,
-project_id)` decides by the project and sits in the route gate, which shows the notice early. It reads the same engagement check the governed runs read,
-`governed_push::engagement_hold`: a client engagement is held, and so is a project that cannot be
-read (no active project, an unknown id, a store whose lock is poisoned), which fails closed.
+There are two checks in `crates/server/src/client_delivery.rs`, and #408 replaces the body of both
+with its approval check (`client_push_allowed`) while every caller stays as it is:
+
+- `refuse_client_repo(projects, repo)` decides by the REPOSITORY and sits inside the primitives, the
+  real stop. It fails closed: a write passes only when the repository, normalized, is a plain
+  `owner/repo`, an internal project lists it, and no client engagement lists it. A name that is not
+  `owner/repo` after normalizing, a repository no project lists, a client engagement entry that does
+  not parse (it might name any repository) and a store whose lock is poisoned all refuse.
+- `refuse_client_delivery(projects, project_id)` decides by the project and sits in the route gate,
+  which shows the notice early. It reads the same engagement check the governed runs read,
+  `governed_push::engagement_hold`: a client engagement is held, and so is a project that cannot be
+  read (no active project, an unknown id, a store whose lock is poisoned).
+
+A repository is compared normalized by `normalize_repo`: trimmed and lower-cased, then a URL scheme
+(`https://`, `http://`, `ssh://`, `git+ssh://`, `git://`), user info (`git@`, `user:token@`), the host
+(`github.com`, `www.github.com`, as a prefix or after `:`), a trailing `/` and `.git` are removed. What
+is left must pass `validate_repo_name`. A repository that is renamed or transferred on the code host
+is a different name here: #408 must re-read the repository's identity at approval time, not trust
+this list.
 
 The lowest point the routes share is the middleware `client_delivery::delivery_gate`, layered in
 the router on each route of `client_delivery::GUARDED_ROUTES` (inside the source gate, so a deleted
 source is still reported first). It reads the project from a `/api/projects/:id/...` path, else the
 active project, and answers `409` with `{ ok: false, refused: "client_delivery", message, error }`
-before the handler runs, so no handler can reach the network first. #408 swaps the body of
-`refuse_client_delivery` for `client_push_allowed` and nothing else changes.
+before the handler runs, so no handler can reach the network first.
 
 Guarded routes (all `POST`):
 
@@ -9051,8 +9063,10 @@ Guarded routes (all `POST`):
 | `/api/onboard/open-pr` | `onboard_open_pr` (`routes/onboarding.rs`) | open the governance PR |
 | `/api/onboard/arm` | `onboard_arm` (`routes/onboarding.rs`) | write governance files through the contents API |
 | `/api/onboard/ignore` | `onboard_ignore` (`routes/onboarding.rs`) | write the baseline file through the contents API |
+| `/api/onboard/ticket` | `onboard_ticket` (`routes/onboarding.rs`) | a Tech debt issue |
+| `/api/onboard/ci-rules` | `onboard_ci_rules` (`routes/onboarding.rs`) | a CI story issue |
 | `/api/projects/:id/emit` | `emit_project` (`routes/onboarding.rs`) | write governance files through the contents API |
-| `/api/projects/:id/emit-local` | `emit_project_local` (`routes/onboarding.rs`) | push or PR only when the request asks for it: the handler calls the guard by name, before the token is read; like its other errors it answers `200` with the refusal body (`ok: false`, `refused`, `message`) |
+| `/api/projects/:id/emit-local` | `emit_project_local` (`routes/onboarding.rs`) | push or PR only when the request asks for it: the handler calls the guard by name, before the token is read; like its other errors it answers `200` with the refusal body (`ok: false`, `refused`, `message`), where the gated routes answer `409` |
 | `/api/uow/:story_id/pr/comment` | `uow_pr_comment` (`routes/investigation_pr.rs`) | a comment on the unit's pull request |
 | `/api/runs/:id/sign-off` | `sign_off_run` (`routes/runs.rs`) | the evidence comment on a pull request; guarded in the handler: the sign-off is still recorded, the comment is skipped and the unit's history carries the notice |
 | `/api/workitems/comment` | `workitems_comment` (`routes/uow_routes.rs`) | an issue comment |
@@ -9061,31 +9075,51 @@ Guarded routes (all `POST`):
 | `/api/uow/:story_id/publish` | `uow_publish` (`routes/uow_routes.rs`) | creates issues, links a parent |
 | `/api/designs/:id/publish` | `design_publish` (`routes/design_routes.rs`) | creates issues, labels, links |
 
-The primitives that refuse a client repository themselves: `workspace::push_branch`, `ship`,
-`open_pr_with_base` (and `open_branch_pr` through it), `apply_local` (its push), `arm::arm_repo`,
-`arm::post_pr_comment`, `pr::post_pr_comment`, and in `github_issues`: `comment_on_issue`,
-`add_assignee_to_issue`, `create_issue_returning_id`, `link_sub_issue`, `add_labels_to_issue`. Each
-takes the `ProjectStore`, calls `refuse_client_repo` first, and raises the typed `Refusal`, which
-`AppError` and the handlers answer as the same `409` body. A repository is compared normalized
-(case, `.git`, the `https://github.com/` prefix). A route missed by the gate is therefore still
-stopped at the primitive.
+The primitives that refuse a repository themselves: `workspace::push_branch`, `ship`,
+`open_pr_with_base` (and `open_branch_pr` through it), `apply_local` (its guard sits inside
+`if do_push`, before any local work, because a local-only apply sends nothing), `arm::arm_repo`,
+`arm::post_pr_comment`, `pr::post_pr_comment`, `onboard::create_issue` and
+`create_tech_debt_ticket`, and in `github_issues`: `comment_on_issue`, `add_assignee_to_issue`,
+`create_issue_returning_id`, `link_sub_issue`, `add_labels_to_issue`. Each takes the `ProjectStore`,
+calls `refuse_client_repo` first, and raises the typed `Refusal`, which `AppError` and the handlers
+answer as the same `409` body. A route missed by the gate is therefore still stopped at the
+primitive.
 
-Not guarded, on purpose: the governed runs (held by `governed_push`, #415) and `create_app` (it makes
-a brand new repository, not a client's; its push still goes through the repository check). The command
-line has no push, ship or pull request command (`camerata_client` and the `http_cmd` verbs have no
-such call), so there is no command line path to refuse.
+The work tracker's writes go through `ProviderHandle::post_clarifying_questions` and `push_status`
+(`provider.rs`), which refuse before they call the provider when the handle is live and the item's
+container repository is refused (an item with no container is refused too). The clarification
+write-back in `routes/runs.rs` uses the first; a refusal there is logged with the notice and the
+question stays in the local record. `camerata worktracker-live` loads the project store and stops
+with the notice before it builds a provider when the repository is refused.
+
+`create_app` makes a brand new repository the operator owns. It refuses early on a client engagement,
+and its pusher lists the new repository on the active project (`register_with_active_project`)
+before the first push, so the push passes the repository check; it then creates the new project
+listing the repository as before. With no active project (a first run) it creates an internal project named after the app, lists the repository on it and makes it active before the push: the repository was created by that same call, so it cannot be a client's. A client engagement still refuses, with nothing created or pushed.
+
+Not guarded, on purpose: the governed runs (held by `governed_push`, #415). The command line has no
+push, ship or pull request command (`camerata_client` and the `http_cmd` verbs have no such call), so
+the only command line path that writes to a repository is `worktracker-live`, guarded as above;
+`crates/cli/tests/no_delivery_command.rs` keeps the list of delivery paths in step.
 
 Tests (`crates/server/src/client_delivery/tests.rs`): a recording code host
 (`workspace::outbound`: every delivery primitive reports itself, and a repository whose owner
 starts with `recorded-` stops there with no network) shows zero calls for every guarded route on a
 client engagement and a recorded call for an internal project; a poisoned project store (the
 lookup errors) refuses every route; a client repository named under an internal project id is
-refused with zero calls for `git/push`, `ship`, the onboarding routes, a unit with no repository list,
-the issue writes and the sign-off comment; every primitive is called directly and refuses a client
-repository. Source scans keep `GUARDED_ROUTES`, the router, the primitives' first line and the list
-of files that call a delivery primitive in step (a scan is a tripwire, not a proof; the primitives'
-own check is the stop). The UI
-shows the notice under the control (`crates/ui/src/delivery_notice.rs`) and sends nothing further.
+refused with zero calls for `git/push`, `ship`, the onboarding routes (including `ticket` and
+`ci-rules`), a unit with no repository list, the issue writes and the sign-off comment; every
+primitive is called directly and refuses a client repository and an unlisted one and reaches the host
+for an internal one, with the exact list of calls asserted; every spelling of a client repository
+(URL forms, credentials, case, `.git`) and every name that is not `owner/repo` is refused through
+`ship` and the sign-off comment; the tracker writes and `create_app` have their own tests. Source
+scans keep `GUARDED_ROUTES`, the router, the primitives' first line and the list of files that call
+a delivery primitive in step (a scan is a tripwire, not a proof; the primitives' own check is the
+stop). The Ship and Open PR controls show the notice under the control
+(`crates/ui/src/delivery_notice.rs`) and send nothing further; Apply, Emit, Open governance PR,
+triage Ignore and Tech debt, and the two comment controls show the notice sentence in a message
+(`delivery_notice::Delivery` tells a refusal from a failure so a refusal never reads as a missing
+token permission).
 
 ### Structured clarifications (auto-saved + resumable)
 

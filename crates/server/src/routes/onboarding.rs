@@ -244,20 +244,24 @@ pub(crate) struct TicketReq {
 pub(crate) async fn onboard_ticket(
     State(state): State<AppState>,
     Json(req): Json<TicketReq>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let Some((owner, repo)) = req.repo.split_once('/') else {
         return Json(
             serde_json::json!({ "ok": false, "message": "Target repo must be `owner/repo`." }),
-        );
+        )
+        .into_response();
     };
     if req.findings.is_empty() {
-        return Json(serde_json::json!({ "ok": false, "message": "No findings selected." }));
+        return Json(serde_json::json!({ "ok": false, "message": "No findings selected." }))
+            .into_response();
     }
     let token = state.github_token();
     let Some(token) = token else {
         return Json(
             serde_json::json!({ "ok": false, "message": "Connect GitHub to file a ticket." }),
-        );
+        )
+        .into_response();
     };
     let title = req.title.unwrap_or_else(|| {
         format!(
@@ -265,10 +269,24 @@ pub(crate) async fn onboard_ticket(
             req.findings.len()
         )
     });
-    match crate::onboard::create_tech_debt_ticket(owner, repo, &token, &title, &req.findings).await
+    match crate::onboard::create_tech_debt_ticket(
+        &state.projects,
+        owner,
+        repo,
+        &token,
+        &title,
+        &req.findings,
+    )
+    .await
     {
-        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })),
-        Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
+        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
+        // #785: a repository that is not an internal project's is refused whichever project is open.
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => {
+                Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
+            }
+        },
     }
 }
 
@@ -1830,27 +1848,32 @@ pub(crate) fn ci_story_body_vcs_metadata(repo: &str, rules: &[CiStoryRule]) -> S
 pub(crate) async fn onboard_ci_rules(
     State(state): State<AppState>,
     Json(req): Json<CiRulesReq>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let Some((owner, repo)) = req.repo.split_once('/') else {
-        return Json(serde_json::json!({ "ok": false, "message": "repo must be owner/repo" }));
+        return Json(serde_json::json!({ "ok": false, "message": "repo must be owner/repo" }))
+            .into_response();
     };
     if req.tier != "mechanical" && req.tier != "architectural" && req.tier != "vcs-metadata" {
         return Json(serde_json::json!({
             "ok": false,
             "message": format!("unknown tier '{}': must be 'mechanical', 'architectural', or 'vcs-metadata'", req.tier)
-        }));
+        }))
+        .into_response();
     }
     if req.rules.is_empty() {
         return Json(serde_json::json!({
             "ok": false,
             "message": format!("no {} rules to wire", req.tier)
-        }));
+        }))
+        .into_response();
     }
     let token = state.github_token();
     let Some(token) = token else {
         return Json(
             serde_json::json!({ "ok": false, "message": "Connect GitHub to create the story issue." }),
-        );
+        )
+        .into_response();
     };
 
     let (title, body) = match req.tier.as_str() {
@@ -1881,9 +1904,14 @@ pub(crate) async fn onboard_ci_rules(
         }
     };
 
-    match crate::onboard::create_issue(owner, repo, &token, &title, &body).await {
-        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })),
-        Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
+    match crate::onboard::create_issue(&state.projects, owner, repo, &token, &title, &body).await {
+        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => {
+                Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
+            }
+        },
     }
 }
 

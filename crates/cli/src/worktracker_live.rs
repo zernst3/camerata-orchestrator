@@ -21,6 +21,16 @@ fn env_required(key: &str) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow::anyhow!("{key} is not set (see docs/GITHUB_SETUP.md)"))
 }
 
+/// Stop the live round-trip unless an internal project lists `repo` and no client engagement
+/// does. The error carries the one notice sentence.
+pub fn refuse_unless_internal(
+    projects: &camerata_server::project::ProjectStore,
+    repo: &str,
+) -> anyhow::Result<()> {
+    camerata_server::client_delivery::refuse_client_repo(projects, repo)?;
+    Ok(())
+}
+
 /// Run the live GitHub round-trip. Reads:
 ///   CAMERATA_GITHUB_TOKEN, CAMERATA_GITHUB_REPO (owner/repo), CAMERATA_GITHUB_ISSUE.
 pub async fn run_worktracker_live() -> anyhow::Result<()> {
@@ -42,6 +52,13 @@ pub async fn run_worktracker_live() -> anyhow::Result<()> {
         .split_once('/')
         .map(|(o, r)| (o.to_string(), r.to_string()))
         .ok_or_else(|| anyhow::anyhow!("CAMERATA_GITHUB_REPO must be `owner/repo`"))?;
+
+    // #785: this command comments on the issue, so it stops on a client engagement's repository
+    // (or one no internal project lists) before it builds a provider. Nothing is sent.
+    let projects = camerata_server::app_dirs::camerata_dir()
+        .map(|dir| camerata_server::project::ProjectStore::load_or_new(dir.join("projects.json")))
+        .unwrap_or_default();
+    refuse_unless_internal(&projects, &format!("{owner}/{repo}"))?;
 
     println!("repo:  {owner}/{repo}");
     println!("issue: #{issue}\n");

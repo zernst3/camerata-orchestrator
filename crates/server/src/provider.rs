@@ -76,6 +76,51 @@ impl ProviderHandle {
     }
 }
 
+/// Refuse a tracker write whose item lives on a client engagement's repository (#785, round 3).
+/// The item's container (`owner/repo`) is the repository; a reference with no container cannot
+/// be placed, so it is refused too.
+fn refuse_item_write(
+    projects: &crate::project::ProjectStore,
+    reference: &camerata_worktracker::ExternalRef,
+) -> anyhow::Result<()> {
+    let repo = reference.container.as_deref().unwrap_or("");
+    crate::client_delivery::refuse_client_repo(projects, repo)?;
+    Ok(())
+}
+
+impl ProviderHandle {
+    /// Post clarifying questions as a comment on the work item, unless the item is on a client
+    /// engagement's repository (a [`crate::client_delivery::Refusal`], nothing sent). The
+    /// native provider writes only in process and is never refused.
+    pub async fn post_clarifying_questions(
+        &self,
+        projects: &crate::project::ProjectStore,
+        reference: &camerata_worktracker::ExternalRef,
+        questions: &[String],
+    ) -> anyhow::Result<String> {
+        if self.live {
+            refuse_item_write(projects, reference)?;
+        }
+        self.provider
+            .post_clarifying_questions(reference, questions)
+            .await
+    }
+
+    /// Post the status comment on the work item, with the same refusal as
+    /// [`Self::post_clarifying_questions`].
+    pub async fn push_status(
+        &self,
+        projects: &crate::project::ProjectStore,
+        reference: &camerata_worktracker::ExternalRef,
+        report: &camerata_worktracker::FeatureStatusReport,
+    ) -> anyhow::Result<()> {
+        if self.live {
+            refuse_item_write(projects, reference)?;
+        }
+        self.provider.push_status(reference, report).await
+    }
+}
+
 /// Build a GitHub provider handle from the resolved token (and the optional default-repo env
 /// vars), or `None` if there is no token.
 ///

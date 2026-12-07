@@ -3081,7 +3081,7 @@ async fn sign_off_non_critical_evidence_not_blocked() {
 async fn post_pr_comment_gracefully_degrades_without_token() {
     // An empty token must not panic or return Err — it returns Ok(None).
     let result = crate::arm::post_pr_comment(
-        &crate::project::ProjectStore::new(),
+        &crate::project::ProjectStore::with_internal_repos_for_test(&["owner/repo"]),
         "owner",
         "repo",
         42,

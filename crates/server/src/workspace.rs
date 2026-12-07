@@ -2184,9 +2184,11 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
 /// onboarding governance branch force push in `apply_local` (`apply_local_and_push`,
 /// `routes/onboarding.rs`), which touches only `camerata/onboard-governance`.
 ///
-/// The operator pushes above are refused on a client engagement before they reach this function:
-/// every route that calls it sits behind `client_delivery::delivery_gate` (#785). The guarded push
-/// to a client repository (only the exact commit the operator approved) is #408, not built yet.
+/// This function refuses a repository itself, first thing (`client_delivery::refuse_client_repo`,
+/// #785): it pushes only to a repository an internal project lists and no client engagement lists.
+/// The routes that call it also sit behind `client_delivery::delivery_gate`, which shows the notice
+/// early. The guarded push to a client repository (only the exact commit the operator approved)
+/// is #408, not built yet.
 pub async fn push_branch(
     projects: &crate::project::ProjectStore,
     dir: &Path,
@@ -2480,8 +2482,10 @@ mod tests {
     async fn push_and_pull_refuse_a_repository_that_is_not_owner_slash_repo() {
         let dir = std::env::temp_dir();
         for bad in ["../../other", "a/b/c", "acme/a pi"] {
+            // The delivery guard reads a name that is not `owner/repo` as unknown and refuses it
+            // before anything else (#785); pull has no guard and says what is wrong.
             let err = push_branch(
-                &crate::project::ProjectStore::new(),
+                &crate::project::ProjectStore::with_internal_repos_for_test(&["acme/api"]),
                 &dir,
                 bad,
                 "main",
@@ -2489,7 +2493,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-            assert!(err.to_string().contains("not a valid repository"), "{err}");
+            assert!(crate::client_delivery::refusal_in(&err).is_some(), "{err}");
             let err = pull_branch(&dir, bad, "main", "tok").await.unwrap_err();
             assert!(err.to_string().contains("not a valid repository"), "{err}");
         }
@@ -4231,16 +4235,11 @@ mod tests {
         assert!(!is_non_github_repo("acme/api"));
         // An owner that merely looks similar is a real GitHub owner.
         assert!(!is_non_github_repo("non-github/acme-api"));
+        let own = crate::project::ProjectStore::with_internal_repos_for_test(&[repo]);
         let errs = [
-            push_branch(
-                &crate::project::ProjectStore::new(),
-                dir.path(),
-                repo,
-                "main",
-                "tok",
-            )
-            .await
-            .unwrap_err(),
+            push_branch(&own, dir.path(), repo, "main", "tok")
+                .await
+                .unwrap_err(),
             pull_branch(dir.path(), repo, "main", "tok")
                 .await
                 .map(|_| ())
@@ -4252,30 +4251,14 @@ mod tests {
                 .await
                 .map(|_| ())
                 .unwrap_err(),
-            open_pr_with_base(
-                &crate::project::ProjectStore::new(),
-                repo,
-                "feat",
-                None,
-                "t",
-                "b",
-                "tok",
-            )
-            .await
-            .map(|_| ())
-            .unwrap_err(),
-            ship(
-                &crate::project::ProjectStore::new(),
-                repo,
-                "feat",
-                "t",
-                "b",
-                dir.path(),
-                "tok",
-            )
-            .await
-            .map(|_| ())
-            .unwrap_err(),
+            open_pr_with_base(&own, repo, "feat", None, "t", "b", "tok")
+                .await
+                .map(|_| ())
+                .unwrap_err(),
+            ship(&own, repo, "feat", "t", "b", dir.path(), "tok")
+                .await
+                .map(|_| ())
+                .unwrap_err(),
         ];
         for e in errs {
             let msg = e.to_string();
