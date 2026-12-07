@@ -8,7 +8,8 @@
 //! call to obtain zip bytes. [`release`] zips the package, then runs every check over the
 //! archive it just built, so what is checked is the exact bytes that would ship, and refuses it
 //! if any check finds a problem. A source-grep test pins that no other production code calls
-//! `build_product_zip(` or `compile_pdf_from_data(`.
+//! `build_product_zip(`. The compiler holds the PDF: `compile_pdf_from_data` asks for a
+//! [`ReleaseAssembly`], which only this module can build (#281).
 //!
 //! The checks, in order: secrets, dataset set, dataset parity, row parity, severity and kind
 //! counts, finding content, reviewer decision on unverified evidence, reviewer decision on every
@@ -147,6 +148,16 @@ pub struct ReleaseAssembly {
     _sealed: (),
 }
 
+impl ReleaseAssembly {
+    /// A proof for a unit test that compiles a PDF on its own (a planted or hand-built
+    /// `data.json`). `cfg(test)`: it exists only in this crate's own test build, so no production
+    /// build, and no other crate, can call it.
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        Self { _sealed: () }
+    }
+}
+
 /// THE assembly: `build_report_json`, `render_data_json`, `compile_pdf_from_data`,
 /// `build_workbook`, `build_findings_export`, the CSV and JSON datasets, `export_provenance`
 /// and `product_export_readme`, in that order, over one [`ReviewedReport`]: the sealed report
@@ -205,7 +216,9 @@ pub async fn build_product_package_with_stem(
     if let Some(failure) = held_refusal(&package)? {
         return Err(ReleaseError::Blocked(failure).into());
     }
-    package.pdf = crate::report_export::compile_pdf_from_data(&package.data_json).await?;
+    // Only this module can build the proof the compile asks for ([`ReleaseAssembly`]).
+    let release = ReleaseAssembly { _sealed: () };
+    package.pdf = crate::report_export::compile_pdf_from_data(&release, &package.data_json).await?;
     Ok(package)
 }
 
@@ -1076,6 +1089,10 @@ mod held_tests;
 
 #[cfg(test)]
 mod internal_held_tests;
+
+// The PDF smoke tests that compile a hand-built `data.json` (#281: only this module can).
+#[cfg(test)]
+mod pdf_text_bypass_tests;
 
 #[cfg(test)]
 mod discarded_tests;

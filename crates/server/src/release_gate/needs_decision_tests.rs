@@ -308,9 +308,12 @@ async fn the_compiled_pdf_prints_the_review_line() {
     let mut report = report_with(row.clone());
     report.attach_tree();
     let package = package_with(report, &decided(&row, "Confirmed"));
-    let pdf = crate::report_export::compile_pdf_from_data(&package.data_json)
-        .await
-        .expect("the PDF compiles");
+    let pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &package.data_json,
+    )
+    .await
+    .expect("the PDF compiles");
     let text = pdf_extract::extract_text_from_mem(&pdf).unwrap_or_default();
     let squeeze = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
     let line = squeeze(&package.report_json.escalations.review_line);

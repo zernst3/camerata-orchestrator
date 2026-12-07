@@ -229,9 +229,12 @@ async fn a_compiled_pdf_with_a_banned_character_in_its_text_is_found() {
         return;
     }
     let clean = package();
-    let clean_pdf = crate::report_export::compile_pdf_from_data(&clean.data_json)
-        .await
-        .expect("a clean package compiles");
+    let clean_pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &clean.data_json,
+    )
+    .await
+    .expect("a clean package compiles");
     assert!(
         text_style::pdf_problems("report.pdf", &clean_pdf).is_empty(),
         "the shipped template must carry none of the characters in what it renders"
@@ -244,9 +247,12 @@ async fn a_compiled_pdf_with_a_banned_character_in_its_text_is_found() {
         .unwrap_or("")
         .to_string();
     data["confidentiality"]["line"] = json!(format!("{line} {}", planted_text(EM)));
-    let dirty_pdf = crate::report_export::compile_pdf_from_data(&data.to_string())
-        .await
-        .expect("compiles");
+    let dirty_pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &data.to_string(),
+    )
+    .await
+    .expect("compiles");
     let problems = text_style::pdf_problems("report.pdf", &dirty_pdf);
     assert!(
         problems.iter().any(|p| p.location.starts_with("page ")),

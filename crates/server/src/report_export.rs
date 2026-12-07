@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::{Finding, ScanReport};
+use crate::release_gate::ReleaseAssembly;
 
 // ── Client-supplied inputs ──────────────────────────────────────────────────────
 
@@ -2786,7 +2787,7 @@ const UNREAD_BY_THE_TEMPLATE: [&str; 3] =
 /// exports go through `release_gate::build_product_package`, which keeps the `data.json` bytes
 /// so the release gate can inspect them (a source-grep test pins that).
 pub async fn compile_pdf(json: &AuditReportJson) -> anyhow::Result<Vec<u8>> {
-    compile_pdf_from_data(&render_data_json(json)?).await
+    compile_data(&render_data_json(json)?).await
 }
 
 // Test-only seam: a test that needs a different `typst` (a recording fake) scopes it onto ITS
@@ -2879,7 +2880,19 @@ enum FontSources {
 /// with `SOURCE_DATE_EPOCH` pinned to the report's own
 /// generation time (see [`creation_epoch`]). The template reads `data.json` via Typst's own
 /// `json()` builtin — no `--input` plumbing needed.
-pub async fn compile_pdf_from_data(data_json: &str) -> anyhow::Result<Vec<u8>> {
+///
+/// Only the release module can call this: it asks for a [`ReleaseAssembly`], which nothing
+/// outside `release_gate` can build (#281). A test builds one with `ReleaseAssembly::for_tests`.
+pub(crate) async fn compile_pdf_from_data(
+    _release: &ReleaseAssembly,
+    data_json: &str,
+) -> anyhow::Result<Vec<u8>> {
+    compile_data(data_json).await
+}
+
+/// The compile itself, private to this module: [`compile_pdf_from_data`] for the release
+/// assembly and [`compile_pdf`] for tests and diagnostics.
+async fn compile_data(data_json: &str) -> anyhow::Result<Vec<u8>> {
     let (pdf, warnings) = run_typst(data_json, FontSources::BundledFirst).await?;
     if !warnings.trim().is_empty() {
         tracing::warn!(%warnings, "typst reported warnings while compiling the report");

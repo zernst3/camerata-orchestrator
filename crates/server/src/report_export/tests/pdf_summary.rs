@@ -123,7 +123,10 @@ fn build_in_thread(problems: usize, rules: usize) -> Built {
             .enable_all()
             .build()
             .expect("a runtime")
-            .block_on(crate::report_export::compile_pdf_from_data(&data))
+            .block_on(crate::report_export::compile_pdf_from_data(
+                &crate::release_gate::ReleaseAssembly::for_tests(),
+                &data,
+            ))
             .expect("the PDF compiles");
         let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
         let doc = pdf_extract::Document::load_mem(&pdf).expect("the PDF loads");
@@ -469,7 +472,10 @@ fn a_long_unbroken_area_name_wraps_and_the_pdf_stays_in_budget() {
             .enable_all()
             .build()
             .unwrap()
-            .block_on(crate::report_export::compile_pdf_from_data(&data))
+            .block_on(crate::report_export::compile_pdf_from_data(
+                &crate::release_gate::ReleaseAssembly::for_tests(),
+                &data,
+            ))
             .expect("the PDF compiles");
         let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
         let pages = pdf_extract::Document::load_mem(&pdf)

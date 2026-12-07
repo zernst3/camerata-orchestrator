@@ -1030,20 +1030,80 @@ fn the_unreleased_zip_wrapper_is_never_called_by_production_code() {
     );
 }
 
+/// The production part of every source file of the release module but `release_gate.rs`
+/// itself (its submodules), as (file, source).
+fn release_submodule_sources() -> Vec<(String, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/release_gate");
+    let mut files = Vec::new();
+    rust_sources(&dir, &mut files);
+    files
+        .into_iter()
+        .map(|file| {
+            let name = file.to_string_lossy().to_string();
+            let source = std::fs::read_to_string(&file).unwrap_or_default();
+            (name, production_part(&source).to_string())
+        })
+        .collect()
+}
+
 #[test]
-fn compile_pdf_from_data_is_called_from_the_release_assembly_only() {
-    // The PDF-only route once compiled its own PDF after a partial gate. It now takes its PDF from
-    // the package assembly and passes the full release gate (`gated_release`), so no route calls
-    // the compile: only the assembly (release_gate.rs) and the wrapper's home (report_export.rs).
-    let sites = production_call_sites("compile_pdf_from_data");
-    let allowed = |s: &String| {
-        s.starts_with("server/src/release_gate.rs") || s.starts_with("server/src/report_export.rs")
-    };
-    let outside: Vec<&String> = sites.iter().filter(|s| !allowed(s)).collect();
+fn inside_the_release_module_only_the_assembly_compiles_the_pdf() {
+    // The compiler holds the rule outside the release module (#281): `compile_pdf_from_data`
+    // asks for a `ReleaseAssembly`, whose field is private to `release_gate`, so no route,
+    // exporter or other module can compile the PDF (the `compile_fail` examples on
+    // `ReleaseAssembly` show it). Privacy cannot tell the assembly from the module's own
+    // submodules, so this holds the remainder: none of them builds the proof or compiles.
+    let submodules = release_submodule_sources();
+    assert!(
+        submodules.len() > 20,
+        "the scan must see the release module's files"
+    );
+    let mut outside = Vec::new();
+    for (name, source) in &submodules {
+        // Test-only files are not production code (they build the proof with `for_tests`).
+        if name.ends_with("tests.rs") || name.contains("/tests/") || name.contains("_tests") {
+            continue;
+        }
+        for (i, line) in source.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            if line.contains("compile_pdf_from_data(") || line.contains("_sealed") {
+                let short = name.rsplit("/crates/").next().unwrap_or(name);
+                outside.push(format!("{short}:{}", i + 1));
+            }
+        }
+    }
     assert!(
         outside.is_empty(),
-        "compile_pdf_from_data( called elsewhere: {outside:?}"
+        "a release submodule compiles the PDF or builds the proof: {outside:?}"
     );
+    // In `release_gate.rs`: the private field's definition, the `cfg(test)` constructor and the
+    // assembly's one proof, and the assembly's one compile (the order inside the assembly is
+    // pinned by `the_assembly_checks_and_holds_before_it_compiles`). A second way to build the
+    // proof names the field again.
+    let gate = production_part(include_str!("../release_gate.rs"));
+    let code: Vec<&str> = gate
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect();
+    let count = |needle: &str| code.iter().filter(|l| l.contains(needle)).count();
+    assert_eq!(
+        count("compile_pdf_from_data("),
+        1,
+        "the assembly is the one compile"
+    );
+    assert_eq!(
+        count("_sealed"),
+        3,
+        "the field, the test constructor and the assembly's proof build it, nothing else"
+    );
+}
+
+#[test]
+fn the_pdf_route_passes_the_full_release_gate() {
+    // The PDF-only route once compiled its own PDF after a partial gate. It now takes its PDF from
+    // the package assembly and passes the full release gate (`gated_release`).
     let lib = production_part(include_str!("../lib.rs"));
     let route_start = lib
         .find("async fn export_audit_report(")
