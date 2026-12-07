@@ -798,7 +798,7 @@ mod tests {
 
     /// A finding carrying an arbitrary flattened `kind` payload, the same construction the
     /// triage module's own kind tests use.
-    fn kinded(repo: &str, rule_id: &str, kind: serde_json::Value) -> FindingView {
+    fn kinded(repo: &str, rule_id: &str, kind: &serde_json::Value) -> FindingView {
         let mut row = serde_json::json!({
             "repo": repo,
             "path": "src/lib.rs",
@@ -819,7 +819,7 @@ mod tests {
         kinded(
             repo,
             rule_id,
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "convention_observed",
                 "convention_option_id": option,
                 "convention_label": label,
@@ -838,7 +838,7 @@ mod tests {
         kinded(
             repo,
             rule_id,
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "deviation",
                 "deviating_sites": deviating,
                 "assessed_sites": assessed,
@@ -848,11 +848,11 @@ mod tests {
         )
     }
 
-    fn split(repo: &str, rule_id: &str, options: serde_json::Value) -> FindingView {
+    fn split(repo: &str, rule_id: &str, options: &serde_json::Value) -> FindingView {
         kinded(
             repo,
             rule_id,
-            serde_json::json!({ "kind": "no_convention", "observed_options": options }),
+            &serde_json::json!({ "kind": "no_convention", "observed_options": options }),
         )
     }
 
@@ -1312,7 +1312,7 @@ mod tests {
         let rows = vec![split(
             "me/api",
             "ERROR-HANDLING-1",
-            serde_json::json!([
+            &serde_json::json!([
                 { "option_id": "result", "label": "Result types", "sites": 9 },
                 { "option_id": "panic", "label": "Panics", "sites": null },
             ]),
@@ -1366,7 +1366,7 @@ mod tests {
         let rows = vec![split(
             "me/api",
             "R-1",
-            serde_json::json!([
+            &serde_json::json!([
                 { "option_id": "a", "label": "Counted", "sites": 4 },
                 { "option_id": "b", "label": "Uncounted", "sites": null },
             ]),
@@ -1641,7 +1641,7 @@ mod tests {
         let observed_differs = kinded(
             "me/api",
             "RULE-A-1",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "convention_observed", "convention_option_id": "seq",
                 "convention_label": "Sequential", "differs_from_default": "Parallel"
             }),
@@ -1650,7 +1650,7 @@ mod tests {
         let by_reviewer = kinded(
             "me/api",
             "RULE-C-1",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "convention_observed", "convention_option_id": "y",
                 "convention_label": "Y", "standard_source": "reviewer",
                 "differs_from_default": "Z"

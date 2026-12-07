@@ -1147,7 +1147,7 @@ mod tests {
 
     // ── popover ──
 
-    fn finding(json: serde_json::Value) -> FindingView {
+    fn finding(json: &serde_json::Value) -> FindingView {
         let mut base = serde_json::json!({
             "repo": "o/r", "path": "src/a.rs", "line": 10, "rule_id": "SQL-INJECTION-1",
             "severity": "high", "snippet": "db.query(x)", "detail": "", "kind": "defect"
@@ -1171,7 +1171,7 @@ mod tests {
 
     #[test]
     fn the_headline_is_the_first_sentence_of_a_defects_detail() {
-        let f = finding(serde_json::json!({
+        let f = finding(&serde_json::json!({
             "detail": "User input reaches the query string. It is built by concatenation. [needs review: dynamic table name]",
             "confidence": "needs-review"
         }));
@@ -1194,7 +1194,7 @@ mod tests {
 
     #[test]
     fn a_deviation_reads_its_structured_claim_not_prose() {
-        let f = finding(serde_json::json!({
+        let f = finding(&serde_json::json!({
             "rule_id": "API-VERSIONING-1", "kind": "deviation",
             "deviating_sites": 2, "assessed_sites": 47,
             "convention_option_id": "versioned", "convention_label": "URI-versioned endpoints",
@@ -1234,7 +1234,7 @@ mod tests {
         assert!(cut.ends_with("..."));
         let exact = "x".repeat(DIRECTIVE_CHARS);
         assert_eq!(cut_chars(&exact, DIRECTIVE_CHARS), exact);
-        let f = finding(serde_json::json!({}));
+        let f = finding(&serde_json::json!({}));
         let p = popover_view(
             &f,
             TriageState::Unresolved,
@@ -1257,7 +1257,7 @@ mod tests {
 
     #[test]
     fn related_findings_exclude_this_one_and_are_capped() {
-        let f = finding(serde_json::json!({}));
+        let f = finding(&serde_json::json!({}));
         let me = FileFinding {
             key: finding_key(&f),
             line: 10,
@@ -1295,8 +1295,8 @@ mod tests {
 
     #[test]
     fn the_authority_tiers_use_the_columns_words() {
-        let normal = finding(serde_json::json!({}));
-        let preview = finding(serde_json::json!({"preview": true}));
+        let normal = finding(&serde_json::json!({}));
+        let preview = finding(&serde_json::json!({"preview": true}));
         assert_eq!(Authority::of(&normal, true), Authority::Enforced);
         assert_eq!(Authority::of(&normal, false), Authority::Advisory);
         assert_eq!(Authority::of(&preview, true), Authority::Preview);
@@ -1307,7 +1307,7 @@ mod tests {
 
     #[test]
     fn the_popover_is_never_more_than_eight_lines_and_previously_adds_no_line() {
-        let full = finding(serde_json::json!({
+        let full = finding(&serde_json::json!({
             "detail": "It is bad. [needs review: maybe fine]",
             "effort": "low", "also_matches": ["A-1", "B-2"],
             "status": "suppressed-baseline"
@@ -1341,7 +1341,7 @@ mod tests {
         );
         assert_eq!(with.line_count(), 8);
         // The sparsest popover still has its three fixed lines.
-        let bare = finding(serde_json::json!({"status": "active"}));
+        let bare = finding(&serde_json::json!({"status": "active"}));
         let b = popover_view(
             &bare,
             TriageState::Unresolved,

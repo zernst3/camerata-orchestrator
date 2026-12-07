@@ -10,7 +10,7 @@ fn deviation_labelled(rule_id: &str, num: usize, den: Option<usize>, label: &str
     kinded(
         rule_id,
         "medium",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation", "deviating_sites": num, "assessed_sites": den,
             "convention_option_id": "opt", "convention_label": label
         }),
@@ -112,7 +112,7 @@ fn req_pass2_9_single_deviating_site_reads_as_one() {
 fn req_pass2_9_non_deviation_rows_have_no_sentence() {
     for f in [
         defect("SQL-INJECTION-1", "critical"),
-        kinded("LEGACY-1", "high", serde_json::json!({})),
+        kinded("LEGACY-1", "high", &serde_json::json!({})),
         convention("ALREADY-GOOD-1"),
     ] {
         assert!(

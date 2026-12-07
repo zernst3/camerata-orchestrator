@@ -719,7 +719,7 @@ fn req_pass2_2_informational_rows_are_not_in_the_triage_queue() {
 // ── Pass 2 step 1: kind routing, the sort, and the one-surface invariant ──
 
 /// Build a finding with an explicit kind payload merged into the row (the wire shape).
-pub(super) fn kinded(rule_id: &str, severity: &str, kind: serde_json::Value) -> FindingView {
+pub(super) fn kinded(rule_id: &str, severity: &str, kind: &serde_json::Value) -> FindingView {
     let mut row = serde_json::json!({
         "repo": "r", "path": "src/x.rs", "line": 1, "rule_id": rule_id,
         "severity": severity, "snippet": "s", "detail": "", "status": "active"
@@ -731,14 +731,14 @@ pub(super) fn kinded(rule_id: &str, severity: &str, kind: serde_json::Value) -> 
 }
 
 pub(super) fn defect(rule_id: &str, severity: &str) -> FindingView {
-    kinded(rule_id, severity, serde_json::json!({"kind": "defect"}))
+    kinded(rule_id, severity, &serde_json::json!({"kind": "defect"}))
 }
 
 fn deviation(rule_id: &str, severity: &str, num: usize, den: Option<usize>) -> FindingView {
     kinded(
         rule_id,
         severity,
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation", "deviating_sites": num, "assessed_sites": den,
             "convention_option_id": "opt", "convention_label": "A convention"
         }),
@@ -749,7 +749,7 @@ pub(super) fn convention(rule_id: &str) -> FindingView {
     kinded(
         rule_id,
         "info",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "convention_observed", "convention_option_id": "opt",
             "convention_label": "A convention"
         }),
@@ -760,7 +760,7 @@ pub(super) fn no_convention(rule_id: &str) -> FindingView {
     kinded(
         rule_id,
         "info",
-        serde_json::json!({"kind": "no_convention", "observed_options": []}),
+        &serde_json::json!({"kind": "no_convention", "observed_options": []}),
     )
 }
 
@@ -768,14 +768,14 @@ pub(super) fn not_assessed(rule_id: &str) -> FindingView {
     kinded(
         rule_id,
         "info",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "not_assessed", "reason": "tool_failed", "reason_detail": "eslint exited 2"
         }),
     )
 }
 
 fn unspecified(rule_id: &str, severity: &str) -> FindingView {
-    kinded(rule_id, severity, serde_json::json!({}))
+    kinded(rule_id, severity, &serde_json::json!({}))
 }
 
 /// req_pass2_1: a legacy row with no `kind` key still deserializes (back-compat) and lands
