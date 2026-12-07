@@ -528,7 +528,7 @@ pub fn import_cli_run(
     let snapshot = crate::run_store::rule_snapshot::read_run_dir(request.run_dir).map_err(|r| {
         ImportRefusal::RulesNotKept {
             run_id: run_id.clone(),
-            why: r.to_string(),
+            why: kept_rules_refusal(&run_id, r),
         }
     })?;
     let mut report = read_report(&run_id, request.run_dir)?;
@@ -979,6 +979,42 @@ fn read_record_at(run_dir: &Path) -> Result<RunRecord, ImportRefusal> {
 }
 
 /// The run's pin, when it names its build.
+/// Why the rules a run kept cannot be used, said for an import: the snapshot's own refusal text
+/// is written for an export.
+fn kept_rules_refusal(
+    run_id: &str,
+    refusal: crate::run_store::rule_snapshot::SnapshotRefusal,
+) -> String {
+    use crate::run_store::rule_snapshot::{backfill_command, RefusalKind};
+    match refusal.kind {
+        RefusalKind::NoRun => "The run has no record.".to_string(),
+        RefusalKind::RunUnreadable(why) => format!("Its record could not be read ({why})."),
+        RefusalKind::NoPin => "It was saved before Camerata recorded which rules a run ran with. \
+                               Run the inspection again."
+            .to_string(),
+        RefusalKind::NoRules => {
+            "It loaded no rule library. Run the inspection again with the rule \
+                                 library in place."
+                .to_string()
+        }
+        RefusalKind::Missing => format!(
+            "They were not saved with it. Save them with `{}`, naming the rule library the \
+             inspection ran with, then import again.",
+            backfill_command(run_id)
+        ),
+        RefusalKind::Unreadable(why) => format!("The saved rules cannot be read ({why})."),
+        RefusalKind::Dropped { rule, field } => format!(
+            "The saved rules hold {field} on rule {rule}, which this build of Camerata cannot \
+             read. Import it with a build that reads it."
+        ),
+        RefusalKind::DigestMismatch { pinned, found } => format!(
+            "The saved rules are not the rules it ran with (they read as {found} and the run \
+             recorded {pinned}). They may be damaged."
+        ),
+        RefusalKind::NotLoaded { .. } => refusal.to_string(),
+    }
+}
+
 fn check_pin(
     record: &RunRecord,
 ) -> Result<&crate::run_store::engine_pin::EnginePin, ImportRefusal> {

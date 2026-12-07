@@ -73,7 +73,8 @@ pub fn curated_rule_selection(proposed: &[ProposedRule]) -> Vec<SelectedRule> {
 }
 
 /// The most rules a scan never assesses that [`started_selection_matches`] tries in every
-/// combination when the report's stacks do not reproduce them (2 in the bundled library).
+/// combination when the report's stacks do not reproduce them. They are counted in the run's own
+/// rules (the bundled library holds 2 today); over the limit the import refuses with that reason.
 const MAX_STACK_DEPENDENT_TRIED: usize = 8;
 
 /// Whether `recorded`, a run record's rule selection fingerprint, is the fingerprint of the
@@ -90,7 +91,8 @@ const MAX_STACK_DEPENDENT_TRIED: usize = 8;
 /// part is the report's own, so a rule more or less that the scan assessed, or another directive,
 /// is never accepted.
 ///
-/// `Err` (a refusal) names a scanned id the rules do not hold, or one they mark as never scanned.
+/// `Err` (a refusal) names a scanned id the rules do not hold, one they mark as never scanned, or
+/// more stack-dependent never-scanned rules than the limit when a combination is needed.
 pub fn started_selection_matches(
     audited_rule_ids: &[String],
     stacks: &[super::RepoStack],
@@ -152,7 +154,13 @@ pub fn started_selection_matches(
         .map(|r| (r.id.0.clone(), library_default_directive(r)))
         .collect();
     if optional.len() > MAX_STACK_DEPENDENT_TRIED {
-        return Ok(false);
+        return Err(format!(
+            "the report's stacks do not reproduce the rules the run started with that a scan \
+             never assesses, and the rules the run ran with hold {} rules a scan never assesses \
+             that depend on the stack, more than the {MAX_STACK_DEPENDENT_TRIED} this check tries \
+             in every combination",
+            optional.len()
+        ));
     }
     for mask in 0u32..(1u32 << optional.len()) {
         let mut extra = always.clone();
@@ -324,6 +332,26 @@ mod tests {
             started_selection_matches(&more, &stacks, &set_plus, &recorded),
             Ok(false)
         );
+    }
+
+    #[test]
+    fn more_stack_dependent_never_scanned_rules_than_the_limit_refuse_with_the_reason() {
+        let mut set = library();
+        for i in 0..8 {
+            set.push(never_scanned(&format!("ACME-SEL-RUST-EXTRA-{i}"), "rust"));
+        }
+        let stacks = [stack("acme/app")];
+        let ids = audited(&set, &stacks);
+        let recorded = started(&set, &stacks);
+        // The report's stacks reproduce the selection: no combination is needed.
+        assert_eq!(
+            started_selection_matches(&ids, &stacks, &set, &recorded),
+            Ok(true)
+        );
+        // They do not, and 9 stack-dependent never-scanned rules are more than the limit.
+        let err = started_selection_matches(&ids, &[], &set, &recorded).unwrap_err();
+        assert!(err.contains("9 rules a scan never assesses"), "{err}");
+        assert!(err.contains("more than the 8"), "{err}");
     }
 
     #[test]

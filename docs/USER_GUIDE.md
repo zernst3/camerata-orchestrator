@@ -2044,9 +2044,10 @@ camerata run import --run <RUN-ID>
   regression test with each fix, which the report does not list), each with its default
   directive. The rules come from the copy the run kept in its own folder, the ones it ran with,
   so a rule library that has gained or changed rules since does not stop the import (the review
-  screens and every export read that same copy). A run whose kept rules are missing or damaged is refused; for a run saved before
-  runs kept their rules, the refusal names the `camerata run snapshot-rules` command that saves
-  them. The report must be there and readable. Each refusal says which of these failed, writes
+  screens and every export read that same copy). A run whose kept rules are missing or damaged
+  is refused; for a run saved before runs kept their rules, the refusal names the
+  `camerata run snapshot-rules` command that saves them, then you import again. The report must
+  be there and readable. Each refusal says which of these failed, writes
   nothing and exits 1. A run saved by an earlier build imports the same way; it needs no rerun.
   A run started from the app with an option other than a rule's default is refused here; the app
   already holds that inspection.

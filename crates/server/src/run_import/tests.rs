@@ -629,6 +629,8 @@ fn a_run_whose_rules_were_not_kept_is_refused_with_the_command_that_saves_them()
         text.contains(&crate::run_store::rule_snapshot::backfill_command(RUN)),
         "{text}"
     );
+    assert!(text.contains("then import again"), "{text}");
+    assert!(!text.contains("export again"), "{text}");
 }
 
 #[test]
