@@ -346,7 +346,7 @@ fn no_accepted_home_places_the_entry_in_the_machine_wide_folder() {
         "//",
         "/.",
         "/..",
-        "/Users/..",
+        "/a/..",
         "/Users/auditor/../..",
         "/./",
     ] {
@@ -419,7 +419,7 @@ fn a_path_that_is_not_utf8_is_refused_with_its_sentence() {
 fn a_home_folder_that_is_not_utf8_is_refused_with_its_sentence() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
-    let home = Path::new(OsStr::from_bytes(b"/Users/audit\xffor"));
+    let home = Path::new(OsStr::from_bytes(b"/Users/auditor/\xff"));
     let err = build_launchd_entry(&EntryInputs {
         program: Path::new(PROGRAM),
         check_interval_minutes: 60,
@@ -579,7 +579,7 @@ fn a_path_with_an_invisible_or_non_xml_character_is_refused() {
             "U+{:04X}",
             u32::from(c)
         );
-        let home = format!("/Users/audi{c}tor");
+        let home = format!("/Users/auditor/fol{c}der");
         let err = build_launchd_entry(&inputs(PROGRAM, 60, LOG_FOLDER, &home)).unwrap_err();
         assert_eq!(
             err,
