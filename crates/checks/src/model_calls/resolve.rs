@@ -182,6 +182,15 @@ pub(crate) fn template() -> ModelId {
     not_determined("the model id is a template string built at runtime")
 }
 
+/// A constant object or dict ends with a spread (`...overrides`, `**overrides`) after the key
+/// that holds the model id, and the spread can replace it.
+pub(crate) fn overridden_by_spread(name: &str, key: &str) -> ModelId {
+    not_determined(format!(
+        "`{name}` spreads another object after its `{key}` key, which can replace the model id, \
+         so it is not determined"
+    ))
+}
+
 pub(crate) fn request_built_elsewhere() -> ModelId {
     not_determined(
         "the request is built outside this call, so the model id it carries is not determined",
@@ -227,6 +236,15 @@ pub(crate) fn client_elsewhere() -> Fact<String> {
     provider_not_determined(
         "the client is made in another file, which is not followed, so its provider is not \
          determined; the call is recognized by its shape",
+    )
+}
+
+/// One variable holds an SDK client in one branch and an object that is not one (an imported
+/// class that is not an SDK client) in another.
+pub(crate) fn client_or_other_object() -> Fact<String> {
+    provider_not_determined(
+        "the variable may hold an SDK client or another object, and the code chooses which at \
+         runtime, so the provider is not determined",
     )
 }
 

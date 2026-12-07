@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::python_values::{self as values, Names};
+use super::python_writes::declared_global;
 use super::receiver::{self, ClientBinding};
 use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
@@ -230,15 +231,18 @@ impl<'s, 't> File<'s, 't> {
             _ if self.calls_import(call) => None,
             _ => return,
         };
-        let visible = visible_range(call, &key);
+        let visible = visible_range(call, &key, self.source);
         self.clients.insert(key, visible, binding);
     }
 
-    /// Whether the callee of `call` is an imported name.
+    /// Whether the callee of `call` is an imported name that is known not to be an SDK client.
+    /// A name imported from one of the table's modules is not known: the next cloud class the
+    /// SDK adds stays open to the shape rule instead of being dropped.
     fn calls_import(&self, call: Node<'_>) -> bool {
         call.child_by_field_name("function").is_some_and(|callee| {
             let (base, segments) = chain(callee, self.source);
-            self.qualify(&base, &segments).is_some()
+            self.qualify(&base, &segments)
+                .is_some_and(|path| !is_sdk_path(&path))
         })
     }
 
@@ -361,8 +365,9 @@ fn is_sdk_path(path: &str) -> bool {
 }
 
 /// Where a stored construction is visible: a `self.` attribute in its class, a name assigned in
-/// a function in that function, a module-level name in the whole file.
-fn visible_range(node: Node<'_>, key: &str) -> std::ops::Range<usize> {
+/// a function in that function, a module-level name in the whole file. A name the function
+/// declares `global` is the module's variable, so it is visible in the whole file.
+fn visible_range(node: Node<'_>, key: &str, source: &str) -> std::ops::Range<usize> {
     let mut current = node.parent();
     while let Some(n) = current {
         let scope = if key.starts_with("self.") {
@@ -371,7 +376,10 @@ fn visible_range(node: Node<'_>, key: &str) -> std::ops::Range<usize> {
             n.kind() == "function_definition"
         };
         if scope {
-            return n.byte_range();
+            let global = n
+                .child_by_field_name("body")
+                .is_some_and(|body| declared_global(body, source).iter().any(|g| g == key));
+            return if global { EVERYWHERE } else { n.byte_range() };
         }
         current = n.parent();
     }

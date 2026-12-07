@@ -273,7 +273,8 @@ const ANTHROPIC_JS_METHODS: &[Shape] = &[
     generation("completions.create", MODEL_KEY),
 ];
 
-/// The Bedrock and Vertex clients of the JavaScript SDK carry the main SDK's `messages` and `beta`
+/// The cloud clients of the JavaScript SDK (Bedrock and its Mantle client, Vertex, AWS, Foundry and
+/// Google Cloud) carry the main SDK's `messages` and `beta`
 /// resources (their `client.ts`), with no `completions`.
 const ANTHROPIC_HOSTED_JS_METHODS: &[Shape] = &[
     generation("messages.create", MODEL_KEY),
@@ -393,14 +394,24 @@ const SDKS: &[Sdk] = &[
             fetched("https://github.com/anthropics/anthropic-sdk-typescript/blob/main/api.md"),
         )
     },
-    // Anthropic on Amazon Bedrock and on Google Vertex AI, JavaScript: one package each.
+    // Anthropic on Amazon Bedrock (with its Mantle client), Google Vertex AI, the Anthropic AWS API,
+    // Microsoft Foundry and Claude on Google Cloud, JavaScript: one package each.
     Sdk {
         provider: Some("anthropic"),
-        clients: &[hosted_default("AnthropicBedrock"), hosted("AnthropicBedrock")],
+        clients: &[
+            hosted_default("AnthropicBedrock"),
+            hosted("AnthropicBedrock"),
+            hosted("AnthropicBedrockMantle"),
+        ],
         methods: ANTHROPIC_HOSTED_JS_METHODS,
-        also: &[refetched(
-            "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/bedrock-sdk/README.md",
-        )],
+        also: &[
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/bedrock-sdk/README.md",
+            ),
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/bedrock-sdk/src/mantle-client.ts",
+            ),
+        ],
         ..sdk(
             SdkLang::Ecma,
             &["@anthropic-ai/bedrock-sdk"],
@@ -421,6 +432,51 @@ const SDKS: &[Sdk] = &[
             &["@anthropic-ai/vertex-sdk"],
             refetched(
                 "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/vertex-sdk/src/client.ts",
+            ),
+        )
+    },
+    Sdk {
+        provider: Some("anthropic"),
+        clients: &[hosted_default("AnthropicAws"), hosted("AnthropicAws")],
+        methods: ANTHROPIC_HOSTED_JS_METHODS,
+        also: &[refetched(
+            "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/aws-sdk/src/index.ts",
+        )],
+        ..sdk(
+            SdkLang::Ecma,
+            &["@anthropic-ai/aws-sdk"],
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/aws-sdk/src/client.ts",
+            ),
+        )
+    },
+    Sdk {
+        provider: Some("anthropic"),
+        clients: &[hosted_default("AnthropicFoundry"), hosted("AnthropicFoundry")],
+        methods: ANTHROPIC_HOSTED_JS_METHODS,
+        also: &[refetched(
+            "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/foundry-sdk/src/index.ts",
+        )],
+        ..sdk(
+            SdkLang::Ecma,
+            &["@anthropic-ai/foundry-sdk"],
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/foundry-sdk/src/client.ts",
+            ),
+        )
+    },
+    Sdk {
+        provider: Some("anthropic"),
+        clients: &[hosted_default("AnthropicGoogleCloud"), hosted("AnthropicGoogleCloud")],
+        methods: ANTHROPIC_HOSTED_JS_METHODS,
+        also: &[refetched(
+            "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/google-cloud-sdk/src/index.ts",
+        )],
+        ..sdk(
+            SdkLang::Ecma,
+            &["@anthropic-ai/google-cloud-sdk"],
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/google-cloud-sdk/src/client.ts",
             ),
         )
     },

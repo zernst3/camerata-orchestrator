@@ -7,6 +7,13 @@
 //! provider, the operation and the model id. Every other section stays "not extracted" for the
 //! stories that fill it (#459 to #461, #724).
 //!
+//! The registry-shaped `ModelCallExtractor` is not public API: the entry point is
+//! [`model_call_inventory`].
+//!
+//! ```compile_fail
+//! use camerata_checks::model_calls::ModelCallExtractor;
+//! ```
+//!
 //! # What it reads
 //!
 //! The syntax tree of each file (the tree-sitter grammars the highlighter and the extractor
@@ -129,8 +136,12 @@ pub fn model_call_inventory(
 /// so a file too deeply nested to read would disappear here with no trace (fail open). Until
 /// `Found` carries unread files (#725), the wire-up (#835) goes through [`model_call_inventory`],
 /// which names them.
+///
+/// Crate-private: the public surface is [`model_call_inventory`] and its result types, so no
+/// registry-shaped API ships before the wire-up.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct ModelCallExtractor;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct ModelCallExtractor;
 
 impl AiExtractor for ModelCallExtractor {
     fn locate(&self, repo: &RepoView<'_>, found: &mut Found) {

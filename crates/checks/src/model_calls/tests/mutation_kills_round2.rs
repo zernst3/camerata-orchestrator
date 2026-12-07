@@ -103,8 +103,12 @@ fn the_rows_with_a_second_page_are_the_ones_read_from_two_pages() {
         rows,
         vec![
             (SdkLang::Ecma, "openai", 1),
-            (SdkLang::Ecma, "@anthropic-ai/bedrock-sdk", 1),
+            // The Bedrock row's second page is its Mantle client's source.
+            (SdkLang::Ecma, "@anthropic-ai/bedrock-sdk", 2),
             (SdkLang::Ecma, "@anthropic-ai/vertex-sdk", 1),
+            (SdkLang::Ecma, "@anthropic-ai/aws-sdk", 1),
+            (SdkLang::Ecma, "@anthropic-ai/foundry-sdk", 1),
+            (SdkLang::Ecma, "@anthropic-ai/google-cloud-sdk", 1),
             (SdkLang::Python, "anthropic", 1),
         ]
     );
@@ -120,7 +124,7 @@ fn a_client_made_elsewhere_names_every_anthropic_package_whose_client_has_the_me
     );
     assert_eq!(
         site.library,
-        "@anthropic-ai/bedrock-sdk or @anthropic-ai/sdk or @anthropic-ai/vertex-sdk"
+        "@anthropic-ai/aws-sdk or @anthropic-ai/bedrock-sdk or @anthropic-ai/foundry-sdk or @anthropic-ai/google-cloud-sdk or @anthropic-ai/sdk or @anthropic-ai/vertex-sdk"
     );
     assert!(site.provider.reason().is_some(), "{site:#?}");
 }

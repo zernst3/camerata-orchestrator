@@ -515,14 +515,25 @@ impl Ctx<'_, '_> {
             if value.kind() != "object" {
                 return resolve::computed();
             }
-            match named_children(value).into_iter().find_map(|m| {
+            // The last pair with the key wins, as in an object literal, and a spread after it
+            // can replace it.
+            let members = named_children(value);
+            let found = members.iter().enumerate().rev().find_map(|(at, m)| {
                 (m.kind() == "pair"
                     && m.child_by_field_name("key")
                         .is_some_and(|k| unquote(text(k, self.source)) == key))
-                .then(|| m.child_by_field_name("value"))
+                .then(|| m.child_by_field_name("value").map(|v| (at, v)))
                 .flatten()
-            }) {
-                Some(next) => value = unwrap(next),
+            });
+            match found {
+                Some((at, _))
+                    if members[at + 1..]
+                        .iter()
+                        .any(|m| m.kind() == "spread_element") =>
+                {
+                    return resolve::overridden_by_spread(base, key)
+                }
+                Some((_, next)) => value = unwrap(next),
                 None => return resolve::computed(),
             }
         }

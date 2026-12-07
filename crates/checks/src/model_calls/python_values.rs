@@ -7,9 +7,7 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::python::Imports;
-use super::python_writes::{
-    declared_global, record_assignment, record_member_writes, record_writes, MemberWrite,
-};
+use super::python_writes::{declared_global, record_member_writes, record_writes, MemberWrite};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
 use super::table::{ModelArg, LANGCHAIN_PROVIDER_KEYS};
 use super::Recognized;
@@ -57,6 +55,12 @@ impl<'t> Names<'t> {
                 if let Some(found) = writes.remove(&name) {
                     names.assigned.entry(name).or_default().extend(found);
                 }
+            }
+        }
+        // `from x import *` can rebind any module name, so no name is written only once.
+        if nodes.iter().any(|n| n.kind() == "wildcard_import") {
+            for writes in names.assigned.values_mut() {
+                writes.push(root);
             }
         }
         // A name the file imports and also assigns is written twice.
@@ -398,7 +402,11 @@ impl Ctx<'_, '_> {
         let mut path = base.to_string();
         for (key, subscript) in &steps {
             let next = match (value.kind(), subscript) {
-                ("dictionary", true) => dict_value(value, key, self.source),
+                ("dictionary", true) => match dict_value(value, key, self.source) {
+                    DictEntry::Found(node) => Some(node),
+                    DictEntry::Replaced => return resolve::overridden_by_spread(base, key),
+                    DictEntry::Missing => None,
+                },
                 ("class_definition", false) => class_attribute(value, key, self.source),
                 _ => None,
             };
@@ -420,27 +428,67 @@ impl Ctx<'_, '_> {
     }
 }
 
-fn dict_value<'t>(dict: Node<'t>, key: &str, source: &str) -> Option<Node<'t>> {
-    named_children(dict).into_iter().find_map(|pair| {
+/// What a dict literal holds under a key.
+enum DictEntry<'t> {
+    Found(Node<'t>),
+    /// A `**` after the key can replace its value.
+    Replaced,
+    Missing,
+}
+
+/// The value under `key`: the last pair with it wins, as in a dict, and a `**` after it can
+/// replace it.
+fn dict_value<'t>(dict: Node<'t>, key: &str, source: &str) -> DictEntry<'t> {
+    let members = named_children(dict);
+    let found = members.iter().enumerate().rev().find_map(|(at, pair)| {
         (pair.kind() == "pair"
             && pair
                 .child_by_field_name("key")
                 .and_then(|k| plain_string(k, source))
                 .is_some_and(|k| k == key))
-        .then(|| pair.child_by_field_name("value"))
+        .then(|| pair.child_by_field_name("value").map(|v| (at, v)))
         .flatten()
-    })
+    });
+    match found {
+        Some((at, _))
+            if members[at + 1..]
+                .iter()
+                .any(|m| m.kind() == "dictionary_splat") =>
+        {
+            DictEntry::Replaced
+        }
+        Some((_, value)) => DictEntry::Found(value),
+        None => DictEntry::Missing,
+    }
 }
 
-/// A class attribute assigned once in the class body.
+/// A class attribute written once: in the class body at any depth (an `if` or `try` block in it
+/// counts) and through `cls.KEY = ...` in a method, which counts as another write.
 fn class_attribute<'t>(class: Node<'t>, key: &str, source: &str) -> Option<Node<'t>> {
     let body = class.child_by_field_name("body")?;
     let mut found: HashMap<String, Vec<Node<'t>>> = HashMap::new();
-    for statement in named_children(body) {
-        if statement.kind() == "expression_statement" {
-            for expr in named_children(statement) {
-                record_assignment(expr, source, &mut found);
-            }
+    record_writes(body, source, &mut found);
+    for write in descendants(body) {
+        if !matches!(write.kind(), "assignment" | "augmented_assignment") {
+            continue;
+        }
+        let Some(target) = write
+            .child_by_field_name("left")
+            .filter(|l| l.kind() == "attribute")
+        else {
+            continue;
+        };
+        let (Some(object), Some(attribute)) = (
+            target.child_by_field_name("object"),
+            target.child_by_field_name("attribute"),
+        ) else {
+            continue;
+        };
+        if text(object, source) == "cls" {
+            found
+                .entry(text(attribute, source).to_string())
+                .or_default()
+                .push(write);
         }
     }
     match found.get(key).map(Vec::as_slice) {

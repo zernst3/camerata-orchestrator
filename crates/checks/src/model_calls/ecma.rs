@@ -312,17 +312,22 @@ impl<'s, 't> File<'s, 't> {
             None if self.constructs_import(node) => None,
             None => return,
         };
-        let visible = visible_range(node, &key);
+        let visible = visible_range(node, &key, self.source);
         self.clients.insert(key, visible, binding);
     }
 
-    /// Whether a `new` expression constructs an imported class.
+    /// Whether a `new` expression constructs an imported class that is known not to be an SDK
+    /// client. A class imported from a module a table row lists, or from a listed vendor's npm
+    /// scope (`@anthropic-ai/`), is not known: the next cloud client the SDK adds stays open to
+    /// the shape rule instead of being dropped.
     fn constructs_import(&self, construction: Node<'_>) -> bool {
         construction
             .child_by_field_name("constructor")
             .is_some_and(|callee| {
                 let (base, segments) = chain(callee, self.source);
-                self.qualify(&base, &segments).is_some()
+                // The module object itself (`new genai()` on a `require`) is no class at all.
+                self.qualify(&base, &segments)
+                    .is_some_and(|(module, path)| path.is_empty() || !from_listed_sdk(&module))
             })
     }
 
@@ -555,8 +560,10 @@ fn assigned_key(node: Node<'_>, source: &str) -> Option<String> {
 }
 
 /// Where a stored construction is visible: a `this.` field in its class, a variable declared in
-/// a function in that function, anything else in the whole file.
-fn visible_range(node: Node<'_>, key: &str) -> std::ops::Range<usize> {
+/// a function in that function, anything else in the whole file. A plain assignment
+/// (`client = new Anthropic()`) takes the range of the nearest enclosing function that declares
+/// the name, since it writes that variable, and the whole file when no function does.
+fn visible_range(node: Node<'_>, key: &str, source: &str) -> std::ops::Range<usize> {
     let class_kinds = ["class_declaration", "class", "abstract_class_declaration"];
     let mut declared = false;
     let mut current = node.parent();
@@ -567,10 +574,59 @@ fn visible_range(node: Node<'_>, key: &str) -> std::ops::Range<usize> {
         if n.kind() == "variable_declarator" {
             declared = true;
         }
-        if declared && crate::extract::ecma_walk::is_function_like(n) {
+        let function = crate::extract::ecma_walk::is_function_like(n);
+        if function && (declared || function_declares(n, key, source)) {
             return n.byte_range();
         }
         current = n.parent();
     }
     EVERYWHERE
+}
+
+/// Whether `module` is one a table row lists, or is inside the npm scope of one (`@anthropic-ai/`).
+fn from_listed_sdk(module: &str) -> bool {
+    let scope = |m: &str| {
+        m.starts_with('@')
+            .then(|| m.split('/').next().unwrap_or(m).to_string())
+    };
+    let wanted = scope(module);
+    table::sdks_for(SdkLang::Ecma).any(|sdk| {
+        sdk.modules
+            .iter()
+            .any(|m| *m == module || (wanted.is_some() && scope(m) == wanted))
+    })
+}
+
+/// Whether `function` declares the variable `name` itself: a parameter, or a `let`, `const` or
+/// `var` in its body, outside the functions nested in it.
+fn function_declares(function: Node<'_>, name: &str, source: &str) -> bool {
+    if name.contains('.') {
+        return false;
+    }
+    fn walk(node: Node<'_>, name: &str, source: &str) -> bool {
+        named_children(node).into_iter().any(|child| {
+            if crate::extract::ecma_walk::is_function_like(child) {
+                return false;
+            }
+            (child.kind() == "variable_declarator"
+                && child
+                    .child_by_field_name("name")
+                    .is_some_and(|n| n.kind() == "identifier" && text(n, source) == name))
+                || walk(child, name, source)
+        })
+    }
+    let params = function
+        .child_by_field_name("parameters")
+        .or_else(|| function.child_by_field_name("parameter"));
+    let in_params = params.is_some_and(|p| {
+        descendants(p).into_iter().any(|n| {
+            n.kind() == "identifier"
+                && text(n, source) == name
+                && (n.id() == p.id() || crate::extract::ecma_walk::is_binding_position(n))
+        })
+    });
+    in_params
+        || function
+            .child_by_field_name("body")
+            .is_some_and(|body| walk(body, name, source))
 }

@@ -214,26 +214,3 @@ fn member_path<'t>(node: Node<'t>, source: &str) -> Option<(Node<'t>, Vec<Option
     keys.reverse();
     Some((current, keys))
 }
-
-/// `NAME = value` (also annotated, and `NAME += value`, which makes it assigned twice).
-pub(super) fn record_assignment<'t>(
-    expr: Node<'t>,
-    source: &str,
-    into: &mut HashMap<String, Vec<Node<'t>>>,
-) {
-    if !matches!(expr.kind(), "assignment" | "augmented_assignment") {
-        return;
-    }
-    let Some(left) = expr
-        .child_by_field_name("left")
-        .filter(|l| l.kind() == "identifier")
-    else {
-        return;
-    };
-    let values = into.entry(text(left, source).to_string()).or_default();
-    match expr.child_by_field_name("right") {
-        Some(right) if expr.kind() == "assignment" => values.push(right),
-        // An augmented assignment, or an annotation with no value: counts as another write.
-        _ => values.push(expr),
-    }
-}

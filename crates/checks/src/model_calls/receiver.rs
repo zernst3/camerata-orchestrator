@@ -48,11 +48,14 @@ pub(crate) fn method_on(bindings: &[Option<ClientBinding>], path: &str) -> Optio
         })
         .collect();
     let (first, shape) = *matching.first()?;
-    let one_sdk = bindings
+    let several = bindings
         .iter()
-        .all(|b| b.is_some_and(|b| b.sdk.modules[0] == first.sdk.modules[0]));
-    let provider = if !one_sdk {
+        .flatten()
+        .any(|b| b.sdk.modules[0] != first.sdk.modules[0]);
+    let provider = if several {
         Some(resolve::several_sdks())
+    } else if bindings.iter().any(Option::is_none) {
+        Some(resolve::client_or_other_object())
     } else if let Some(hosted) = bindings.iter().flatten().find(|b| b.client.hosted) {
         Some(resolve::hosted_client(hosted.client.class))
     } else if bindings.iter().flatten().any(|b| b.base_url) {
