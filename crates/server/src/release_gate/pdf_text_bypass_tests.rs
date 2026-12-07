@@ -23,23 +23,26 @@ fn report_with_one_finding_per_shape() -> SealedReport {
     report.findings = planted_all()
         .into_iter()
         .enumerate()
-        .map(|(i, p)| Finding {
-            repo: "acme/portal".to_string(),
-            path: format!("src/config{i}.env"),
-            line: i + 1,
-            rule_id: format!("SEC-NO-VENDOR-TOKEN-{i}-1"),
-            severity: "critical".to_string(),
-            review: camerata_api_types::review::SiteReview {
-                escalation_state: camerata_api_types::review::EscalationState::Escalated,
-                ..Default::default()
-            },
-            snippet: p.text.clone(),
-            detail: format!("A credential is committed here: {}", p.text),
-            fix_specific: Some(format!(
-                "Move the value in {} to your secrets manager.",
-                p.text
-            )),
-            ..Finding::default()
+        .map(|(i, p)| {
+            // The same fix text as the integration fixture, which the fix-text corpus test
+            // (`report_export::fix_text_tests`) already counts; a local keeps it from being
+            // counted twice.
+            let fix = format!("Move the value in {} to your secrets manager.", p.text);
+            Finding {
+                repo: "acme/portal".to_string(),
+                path: format!("src/config{i}.env"),
+                line: i + 1,
+                rule_id: format!("SEC-NO-VENDOR-TOKEN-{i}-1"),
+                severity: "critical".to_string(),
+                review: camerata_api_types::review::SiteReview {
+                    escalation_state: camerata_api_types::review::EscalationState::Escalated,
+                    ..Default::default()
+                },
+                snippet: p.text.clone(),
+                detail: format!("A credential is committed here: {}", p.text),
+                fix_specific: Some(fix),
+                ..Finding::default()
+            }
         })
         .collect();
     report.provenance.audited_rule_ids = vec!["SEC-NO-VENDOR-TOKEN-1".to_string()];
