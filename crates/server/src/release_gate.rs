@@ -191,25 +191,41 @@ pub async fn build_product_package_with_stem(
     Ok(package)
 }
 
+/// Why a package could not be dated (#780). Its `Display` is the plain sentence the operator
+/// sees (the 422 body's `message`, the command line's error).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectionDateUnreadable(pub String);
+
+impl std::fmt::Display for InspectionDateUnreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InspectionDateUnreadable {}
+
 /// The export-time check of the inspection date (#780): every surface of the package dates the
 /// inspection by [`crate::report_export::scan_instant`], the start saved with the run (or, for a
 /// report saved before that, the time the report always stated). A report it cannot date is
 /// refused with a plain sentence that names the problem, so no package is ever dated by the clock
 /// at export time.
-pub fn require_inspection_date(report: &crate::onboard::ScanReport) -> anyhow::Result<()> {
+pub fn require_inspection_date(
+    report: &crate::onboard::ScanReport,
+) -> Result<(), InspectionDateUnreadable> {
     if crate::report_export::scan_instant(&report.provenance).is_some() {
         return Ok(());
     }
-    match &report.provenance.inspection_started_at {
-        Some(saved) => anyhow::bail!(
-            "The inspection date saved with this run ({saved:?}) is not a date and time this \
-             build can read, so the package cannot be dated. No package was written."
-        ),
-        None => anyhow::bail!(
-            "This inspection recorded no start or finish time, so the package cannot be dated. \
-             Run the inspection again. No package was written."
-        ),
-    }
+    Err(InspectionDateUnreadable(
+        match &report.provenance.inspection_started_at {
+            Some(saved) => format!(
+                "The inspection date saved with this run ({saved:?}) is not a date and time this \
+                 build can read, so the package cannot be dated. No package was written."
+            ),
+            None => "This inspection recorded no start or finish time, so the package cannot be \
+                     dated. Run the inspection again. No package was written."
+                .to_string(),
+        },
+    ))
 }
 
 /// A stand-in for the PDF while the real one is not compiled yet: it starts the way a PDF does,

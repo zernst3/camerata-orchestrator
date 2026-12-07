@@ -10264,8 +10264,9 @@ differ. A run or report saved before this field reads as before: its report's fi
 start time, so a package sealed then is exported again with the same date (such a run cannot be
 resumed by a later build, since its engine pin names the build it started on). The package assembly
 fails closed (`release_gate::require_inspection_date`): a saved start that does not read, or a report
-with no time at all, refuses the export with a sentence naming the problem, and never falls back to
-the other stamps or to today. Tests fix the clock with `CAMERATA_TEST_CLOCK` (an RFC 3339 instant),
+with no time at all, refuses the export with a sentence naming the problem (`InspectionDateUnreadable`;
+the app's export routes answer 422 with `gate: "inspection_date"`), and never falls back to the
+other stamps or to today. Tests fix the clock with `CAMERATA_TEST_CLOCK` (an RFC 3339 instant),
 which the server crate's own unit tests honour and the `camerata` binary honours only with
 `CAMERATA_OFFLINE=1`, as every test that starts it sets; a value that does not read refuses the run
 before anything is saved. The two `inspect_kill_resume_e2e` tests start every run at 23:59:30 UTC and

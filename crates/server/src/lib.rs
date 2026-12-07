@@ -4582,6 +4582,10 @@ async fn gated_release(
             if let Some(incomplete) = e.downcast_ref::<crate::report_export::RunIncomplete>() {
                 return Err(run_incomplete_response(incomplete));
             }
+            if let Some(undated) = e.downcast_ref::<crate::release_gate::InspectionDateUnreadable>()
+            {
+                return Err(inspection_date_unreadable_response(undated));
+            }
             if let Some(refusal) =
                 e.downcast_ref::<crate::run_store::rule_snapshot::SnapshotRefusal>()
             {
@@ -4894,6 +4898,24 @@ fn run_incomplete_response(incomplete: &crate::report_export::RunIncomplete) -> 
             "gate": "incomplete_run",
             "message": incomplete.to_string(),
             "reasons": incomplete.reasons,
+        })),
+    )
+        .into_response()
+}
+
+/// The 422 the export routes return when the package cannot be dated (#780):
+/// `{ ok: false, gate: "inspection_date", message }`.
+fn inspection_date_unreadable_response(
+    undated: &crate::release_gate::InspectionDateUnreadable,
+) -> Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({
+            "ok": false,
+            "gate": "inspection_date",
+            "message": undated.to_string(),
         })),
     )
         .into_response()

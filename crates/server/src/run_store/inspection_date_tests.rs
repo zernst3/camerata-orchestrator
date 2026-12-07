@@ -282,6 +282,48 @@ async fn a_report_with_no_time_at_all_refuses_the_package_rather_than_using_toda
     );
 }
 
+/// The app's export route answers a package it cannot date with a 422 naming the gate, not a 500.
+#[tokio::test]
+async fn the_export_route_refuses_an_undated_report_with_a_422() {
+    let state = crate::AppState::new(Arc::new(crate::InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("Acme", vec!["acme/portal".to_string()])
+        .expect("project created");
+    let project = state
+        .projects
+        .update(&project.id, |p| {
+            p.client_name = "Example Client Ltd".to_string()
+        })
+        .expect("project exists");
+    let mut report = resumed_scan_report();
+    report.provenance.inspection_started_at = Some("not a time".to_string());
+    state.set_last_scan(project.id.clone(), report);
+    crate::export_rules::test_support::attach_bundled_rules(&state, &project.id);
+    let resp = crate::export_product(
+        axum::extract::State(state),
+        axum::extract::Path(project.id.clone()),
+        axum::Json(crate::AuditReportReq {
+            dispositions: HashMap::new(),
+            options: ReportOptions::default(),
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["gate"], "inspection_date", "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("cannot be dated"),
+        "{body}"
+    );
+}
+
 /// A report saved before #780 (no saved start) still exports, with the date it always stated, so
 /// a package sealed then is exported again unchanged.
 #[test]
