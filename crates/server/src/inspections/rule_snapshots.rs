@@ -76,6 +76,23 @@ impl InspectionStore {
         })
     }
 
+    /// #628: why the newest entry of `project_id` made from the run `run_id` must not be used
+    /// on its rules: the corpus it loaded at its start did not load in full
+    /// ([`rule_snapshot::refuse_unloaded_rules`]). `Ok` when it loaded in full, or when there
+    /// is no such entry (its rules then refuse on their own).
+    pub fn refuse_unloaded_rules_for_run(
+        &self,
+        project_id: &str,
+        run_id: Option<&str>,
+    ) -> Result<(), rule_snapshot::SnapshotRefusal> {
+        self.lock().get(project_id).map_or(Ok(()), |list| {
+            list.iter()
+                .rev()
+                .find(|e| e.report.run_id.as_deref() == run_id)
+                .map_or(Ok(()), |e| rule_snapshot::refuse_unloaded_rules(&e.report))
+        })
+    }
+
     /// Name the kept snapshot `digest` on every entry of `project_id` made from the run `run_id`.
     /// `Ok(false)` when there is no such entry.
     pub fn set_rule_digest_for_run(

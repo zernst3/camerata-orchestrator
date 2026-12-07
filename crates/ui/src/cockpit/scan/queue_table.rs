@@ -924,6 +924,7 @@ pub(in crate::cockpit) fn ProcessGate(
             }
             button {
                 class: "btn-run",
+                "data-control": crate::delivery_notice::CTRL_PROCESS_TRIAGE,
                 disabled: processing || !counts.can_process(),
                 onclick: move |_| on_process.call(()),
                 if processing { "Processing\u{2026}" } else { "Process ignored + tech-debt buckets" }

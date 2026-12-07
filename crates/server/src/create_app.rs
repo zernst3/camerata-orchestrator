@@ -74,7 +74,7 @@ pub trait RepoPusher: Send + Sync {
 /// helpers, mirroring that module's authed-URL-never-persisted-to-disk pattern (the
 /// token is used only for the transient `git push` argument; `origin` is set to the
 /// tokenless URL).
-pub struct LiveRepoPusher;
+pub struct LiveRepoPusher(pub crate::project::ProjectStore);
 
 #[async_trait]
 impl RepoPusher for LiveRepoPusher {
@@ -87,9 +87,30 @@ impl RepoPusher for LiveRepoPusher {
         crate::workspace::init_repo_with_initial_commit(local_dir, "Initial scaffold (Camerata)")
             .await?;
         crate::workspace::set_origin(local_dir, repo_full_name).await?;
-        crate::workspace::push_branch(local_dir, repo_full_name, "main", token).await?;
+        // #785: the push itself is guarded by repository; `scaffold_and_register` listed the new
+        // repository on the app's own internal project before it got here.
+        crate::workspace::push_branch(&self.0, local_dir, repo_full_name, "main", token).await?;
         Ok(())
     }
+}
+
+/// Create the new app's own project, internal, listing `repo_full_name`, so the delivery guard
+/// (which passes only a repository an internal project lists) lets the first push through. The
+/// repository is the operator's own, created by this same call; it is never added to another
+/// project, whichever one is active (#785).
+fn create_own_project(
+    projects: &crate::project::ProjectStore,
+    name: &str,
+    repo_full_name: &str,
+) -> anyhow::Result<crate::project::Project> {
+    let project = projects
+        .create(name, vec![repo_full_name.to_string()])
+        .ok_or(crate::client_delivery::Refusal(
+            crate::governed_push::HoldReason::EngagementUnknown,
+        ))?;
+    Ok(projects
+        .update(&project.id, |p| p.client_engagement = false)
+        .unwrap_or(project))
 }
 
 /// Resolve the authenticated login for the token backing `transport` via
@@ -214,6 +235,18 @@ async fn scaffold_and_register(
     transport: &dyn HttpTransport,
     pusher: &dyn RepoPusher,
 ) -> anyhow::Result<serde_json::Value> {
+    // #785: refuse before anything is scaffolded or created when the active project is a client
+    // engagement; the pusher checks again before the push.
+    // An unreadable project store refuses too: the new project could not be recorded, and the
+    // guard could not tell whose repository this is.
+    if state.projects().active().is_some() {
+        crate::client_delivery::refuse_client_delivery(state.projects(), None)?;
+    } else if state.projects().repo_listing("owner/repo").is_none() {
+        return Err(crate::client_delivery::Refusal(
+            crate::governed_push::HoldReason::EngagementUnknown,
+        )
+        .into());
+    }
     let root = state.settings().workspace_root().ok_or_else(|| {
         anyhow::anyhow!(
             "no workspace folder is set. Pick a workspace folder first (Settings → Workspace), then try again."
@@ -248,7 +281,12 @@ async fn scaffold_and_register(
         reqs.description.clone()
     };
 
-    let created = create_and_push_repo(
+    // The app's own internal project lists the repository before anything is created or pushed.
+    // `create` makes the new project active; remember the one the operator was in so a failure
+    // puts them back there instead of in whichever project is first in the list.
+    let previous = state.projects().active().map(|p| p.id);
+    let own = create_own_project(state.projects(), &name, &repo_slug)?;
+    let created = match create_and_push_repo(
         transport,
         pusher,
         &package_name,
@@ -257,7 +295,22 @@ async fn scaffold_and_register(
         &token,
     )
     .await
-    .map_err(|e| anyhow::anyhow!("GitHub repo create/push failed: {e}"))?;
+    {
+        Ok(created) => created,
+        Err(e) => {
+            // The push did not complete: do not leave a project listing a repository that may not
+            // be there, and put the operator back in the project they were in.
+            state.projects().delete(&own.id);
+            if let Some(id) = previous {
+                state.projects().set_active(&id);
+            }
+            return Err(match crate::client_delivery::refusal_in(&e) {
+                // The delivery notice reaches the screen as it is, not wrapped in a failure line.
+                Some(_) => e,
+                None => anyhow::anyhow!("GitHub repo create/push failed: {e}"),
+            });
+        }
+    };
 
     // FIX B: the two invented rules are seeded as real CUSTOM rules (not corpus-style
     // rule IDs) — see `camerata_scaffold::default_custom_rules`'s doc comment.
@@ -271,12 +324,12 @@ async fn scaffold_and_register(
         })
         .collect();
 
+    // The project made before the push is the app's own; GitHub's spelling of the repository name
+    // is the one it keeps.
     let project = state
         .projects()
-        .create(&name, vec![created.full_name.clone()])
-        .ok_or_else(|| {
-            anyhow::anyhow!("could not create a Camerata project for the scaffolded app")
-        })?;
+        .update(&own.id, |p| p.repos = vec![created.full_name.clone()])
+        .unwrap_or(own);
     // A scaffolded app is already governed (it shipped with the vetted skeleton's own
     // AGENTS.md/CONVENTIONS.md/.camerata rules baked in) — mark it onboarded rather
     // than leaving it in the "not yet onboarded" state a normal brownfield repo starts

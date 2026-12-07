@@ -1212,6 +1212,21 @@ pub struct ScanInputFacts {
     /// `serde(default)` for older ledgers.
     #[serde(default)]
     pub file_cap_hits: Vec<FileCapHit>,
+    /// Each type of file nothing reads or lists, per repo, with how many files of it the walk met
+    /// (#855): Coverage names each as "File type not recognized (.zzz, 2 files)", counted over
+    /// every file, named in `skipped_files` or not. `serde(default)` for older ledgers.
+    #[serde(default)]
+    pub unrecognized_types: Vec<UnrecognizedTypeCount>,
+}
+
+/// One type of file nothing reads or lists in one repo (#855), with how many files of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnrecognizedTypeCount {
+    /// The repo (`owner/repo`).
+    pub repo: String,
+    /// The extension with a dot (".zzz"), or the whole name of a file with none.
+    pub extension: String,
+    pub files: usize,
 }
 
 /// Files skipped, counted per [`SkipReason`] over every file, named or not.
@@ -1245,6 +1260,14 @@ pub struct SkippedTotals {
     /// versions ([`SkipReason::NotInspectedVersionsOnly`]): not billed or searched for secrets.
     #[serde(default)]
     pub not_inspected_versions_only: usize,
+    /// Smart contract files ([`SkipReason::SmartContract`]): not read, billed or searched for
+    /// secrets.
+    #[serde(default)]
+    pub smart_contract: usize,
+    /// Files of a type nothing reads or lists ([`SkipReason::UnrecognizedType`]): not read,
+    /// billed or searched for secrets.
+    #[serde(default)]
+    pub unrecognized_type: usize,
     /// Symbolic links: never followed, so what one points to is not read through it.
     #[serde(default)]
     pub symlink: usize,
@@ -1383,6 +1406,8 @@ impl SkippedTotals {
             SkipReason::GeneratedUnsearched => self.generated_unsearched,
             SkipReason::NotInspectedType => self.not_inspected_type,
             SkipReason::NotInspectedVersionsOnly => self.not_inspected_versions_only,
+            SkipReason::SmartContract => self.smart_contract,
+            SkipReason::UnrecognizedType => self.unrecognized_type,
             SkipReason::ExcludedNeverRead => self.excluded_never_read,
             SkipReason::Symlink => self.symlink,
             SkipReason::NameNotText => self.name_not_text,
@@ -1401,6 +1426,8 @@ impl SkippedTotals {
             + self.generated_unsearched
             + self.not_inspected_type
             + self.not_inspected_versions_only
+            + self.smart_contract
+            + self.unrecognized_type
             + self.symlink
             + self.name_not_text
     }
@@ -1416,6 +1443,8 @@ impl SkippedTotals {
             SkipReason::GeneratedUnsearched => self.generated_unsearched += 1,
             SkipReason::NotInspectedType => self.not_inspected_type += 1,
             SkipReason::NotInspectedVersionsOnly => self.not_inspected_versions_only += 1,
+            SkipReason::SmartContract => self.smart_contract += 1,
+            SkipReason::UnrecognizedType => self.unrecognized_type += 1,
             SkipReason::ExcludedNeverRead => self.excluded_never_read += 1,
             SkipReason::Symlink => self.symlink += 1,
             SkipReason::NameNotText => self.name_not_text += 1,
@@ -1559,6 +1588,7 @@ pub struct SkippedFileList {
     beyond_cap_total: usize,
     totals: SkippedTotals,
     file_cap_hits: Vec<FileCapHit>,
+    unrecognized_types: Vec<UnrecognizedTypeCount>,
     /// Never-read patterns already recorded, so a project-wide wildcard pattern is one row.
     never_read_seen: std::collections::HashSet<String>,
 }
@@ -1582,8 +1612,13 @@ pub struct RepoSkips<'a> {
     /// the secret search ceiling, or not text).
     pub generated_unsearched: Vec<String>,
     /// Hand-written files of a type the inspection does not read yet
-    /// (`onboard::files::NOT_INSPECTED_TYPES`).
+    /// (`onboard::files::NOT_INSPECTED_TYPES`), smart contract files among them.
     pub not_inspected_type: Vec<String>,
+    /// Files of a type nothing reads or lists (`onboard::files::ExtractedRepo::unrecognized`).
+    pub unrecognized: Vec<String>,
+    /// The same files counted by type, as the walk tallied them
+    /// (`ExtractedRepo::unclassified_types`).
+    pub unrecognized_types: Vec<(String, usize)>,
     /// Excluded by agreement patterns that match only files never read anyway: listed by the
     /// pattern, so the client sees the exclusion removed nothing that would have been read.
     pub excluded_never_read: Vec<String>,
@@ -1629,8 +1664,19 @@ impl SkippedFileList {
         let not_scanned = skips.beyond_cap.len();
         // The files of a type not inspected yet that the engine still opens for declared
         // versions carry their own reason: never plainly "not read".
-        let (not_inspected_plain, not_inspected_versions) =
+        let (not_inspected_plain, not_inspected_versions, smart_contract) =
             crate::onboard::files::split_not_inspected(&skips.not_inspected_type);
+        self.unrecognized_types
+            .extend(
+                skips
+                    .unrecognized_types
+                    .into_iter()
+                    .map(|(extension, files)| UnrecognizedTypeCount {
+                        repo: repo.to_string(),
+                        extension,
+                        files,
+                    }),
+            );
         for (paths, reason) in [
             (skips.oversize, SkipReason::Oversize),
             (skips.beyond_cap, SkipReason::BeyondFileCap),
@@ -1641,9 +1687,12 @@ impl SkippedFileList {
             (skips.generated_unsearched, SkipReason::GeneratedUnsearched),
             (not_inspected_plain, SkipReason::NotInspectedType),
             (not_inspected_versions, SkipReason::NotInspectedVersionsOnly),
+            (smart_contract, SkipReason::SmartContract),
             (skips.excluded_never_read, SkipReason::ExcludedNeverRead),
             (skips.symlink, SkipReason::Symlink),
             (skips.name_not_text, SkipReason::NameNotText),
+            // Last in the repo; `finish` also moves these rows after every other repo's rows.
+            (skips.unrecognized, SkipReason::UnrecognizedType),
         ] {
             for path in paths {
                 if reason == SkipReason::ExcludedNeverRead
@@ -1698,9 +1747,23 @@ impl SkippedFileList {
         self.file_cap_hits.clone()
     }
 
+    /// Each type of file nothing reads or lists, per repo, in record order (#855). Read before
+    /// [`Self::finish`].
+    pub fn unrecognized_types(&self) -> Vec<UnrecognizedTypeCount> {
+        self.unrecognized_types.clone()
+    }
+
     /// The named files and the count of those not named.
     pub fn finish(self) -> (Vec<SkippedFile>, usize) {
-        (self.listed, self.beyond_cap_total)
+        // Files of a type nothing recognizes come after every other row of every repo (#855
+        // review round 2), so one repo full of images never pushes another repo's skipped files
+        // out of the PDF's capped list. Every other row keeps its order.
+        let (mut listed, unrecognized): (Vec<SkippedFile>, Vec<SkippedFile>) = self
+            .listed
+            .into_iter()
+            .partition(|f| f.reason != SkipReason::UnrecognizedType);
+        listed.extend(unrecognized);
+        (listed, self.beyond_cap_total)
     }
 }
 
@@ -1748,6 +1811,13 @@ pub enum SkipReason {
     /// or package versions (a project file, a `Gemfile`): not billed or searched for secrets, and
     /// never called plainly not read.
     NotInspectedVersionsOnly,
+    /// Smart contract source (Solidity, Vyper, Move, Cairo; `onboard::files::SMART_CONTRACT_TYPES`,
+    /// #855): never opened, so not read, billed or searched for secrets. Smart contract auditing
+    /// is outside this inspection.
+    SmartContract,
+    /// A file of a type nothing reads or lists (#855): never opened, so not read, billed or
+    /// searched for secrets. Listed so no type is only the operator's tally.
+    UnrecognizedType,
     /// An Excluded by agreement pattern that matches only files Camerata never reads anyway: the
     /// exclusion removed nothing that would have been read or billed.
     ExcludedNeverRead,
@@ -1777,6 +1847,8 @@ impl SkipReason {
             SkipReason::NotInspectedVersionsOnly => {
                 crate::onboard::files::not_inspected_versions_label()
             }
+            SkipReason::SmartContract => crate::onboard::files::smart_contract_label(),
+            SkipReason::UnrecognizedType => crate::onboard::files::unrecognized_type_label(),
             SkipReason::ExcludedNeverRead => {
                 "excluded by agreement; nothing here is read by default".to_string()
             }
@@ -4993,6 +5065,54 @@ mod tests {
 
     // ── Item 31: "excluded by agreement" is a skip reason like the others ───────────────────
 
+    /// #855 review round 2: one repo's files of a type nothing recognizes come after every other
+    /// repo's skipped files, so the PDF's capped list never loses another repo's over-limit file
+    /// to a repo full of images.
+    #[test]
+    fn unrecognized_files_come_after_every_repos_other_skipped_files() {
+        let sizes: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        let skips = |oversize: Vec<String>, unrecognized: Vec<String>| RepoSkips {
+            oversize,
+            beyond_cap: Vec::new(),
+            not_text: Vec::new(),
+            excluded_by_agreement: Vec::new(),
+            long_line: Vec::new(),
+            generated: Vec::new(),
+            generated_unsearched: Vec::new(),
+            not_inspected_type: Vec::new(),
+            excluded_never_read: Vec::new(),
+            symlink: Vec::new(),
+            name_not_text: Vec::new(),
+            sizes: &sizes,
+            file_cap: 20_000,
+            unrecognized,
+            unrecognized_types: Vec::new(),
+        };
+        let mut list = SkippedFileList::default();
+        list.record_repo(
+            "acme/a",
+            skips(
+                vec!["data/a.json".to_string()],
+                vec!["img/1.png".to_string(), "img/2.png".to_string()],
+            ),
+        );
+        list.record_repo("acme/b", skips(vec!["data/b.json".to_string()], Vec::new()));
+        let (listed, _) = list.finish();
+        let order: Vec<(&str, &str)> = listed
+            .iter()
+            .map(|f| (f.repo.as_str(), f.path.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("acme/a", "data/a.json"),
+                ("acme/b", "data/b.json"),
+                ("acme/a", "img/1.png"),
+                ("acme/a", "img/2.png"),
+            ]
+        );
+    }
+
     #[test]
     fn a_file_excluded_by_agreement_is_recorded_named_counted_and_worded() {
         let mut list = SkippedFileList::default();
@@ -5014,6 +5134,8 @@ mod tests {
                 name_not_text: Vec::new(),
                 sizes: &sizes,
                 file_cap: 20_000,
+                unrecognized: Vec::new(),
+                unrecognized_types: Vec::new(),
             },
         );
         let totals = list.totals();

@@ -283,6 +283,11 @@ pub use integration::{run_gate, GateRepo, GateVerdict, GateWaiver, ReviewItem};
 pub mod parse;
 pub mod subprocess;
 
+/// The one way the engine asks a tool for its version: `<tool> --version` under a deadline
+/// ([`version_probe::VERSION_PROBE_DEADLINE`]), the child killed when it passes. A probe that
+/// does not answer is a stop, never a success (#801).
+pub mod version_probe;
+
 /// The build-artifact janitor: the artifact registry, the five hard deletion-safety
 /// invariants, and the Zone-A/Zone-B reclaim primitives. See
 /// `docs/design/2026-07-27_build-artifact-janitor.md`. [`check_build_disk_headroom`]

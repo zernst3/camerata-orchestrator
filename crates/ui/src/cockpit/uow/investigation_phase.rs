@@ -1,6 +1,7 @@
 //! The Investigation & Refinement phase view.
 
 use super::*;
+use crate::delivery_notice::Delivery;
 
 /// Investigation & Refinement phase view.
 ///
@@ -356,6 +357,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                 div { class: "uow-comment-box",
                     textarea {
                         class: "clarify-q",
+                        "data-control": crate::delivery_notice::CTRL_INVEST_COMMENT_TEXT,
                         value: "{invest_comment_body}",
                         rows: "3",
                         placeholder: "Write a comment to post on the issue… (type @ to mention)",
@@ -397,6 +399,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                 }
                 button {
                     class: "btn-run",
+                    "data-control": crate::delivery_notice::CTRL_INVEST_POST_COMMENT,
                     disabled: invest_commenting(),
                     onclick: {
                         let wid = story_work_item_id.clone();
@@ -409,7 +412,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                             invest_commenting.set(true);
                             spawn(async move {
                                 match comment_on_work_item(&wid, &body).await {
-                                    Some(_url) => {
+                                    Delivery::Done(_url) => {
                                         invest_comment_body.set(String::new());
                                         crate::toast::push_toast(
                                             toasts,
@@ -420,7 +423,14 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                                         // instead of only appearing after an unrelated refresh.
                                         invest_comments_refresh += 1;
                                     }
-                                    None => {
+                                    Delivery::Refused(notice) => {
+                                        crate::toast::push_toast(
+                                            toasts,
+                                            crate::toast::ToastKind::Warning,
+                                            notice,
+                                        );
+                                    }
+                                    Delivery::Failed => {
                                         crate::toast::push_toast(
                                             toasts,
                                             crate::toast::ToastKind::Warning,

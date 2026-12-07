@@ -10,12 +10,16 @@ workspace = true
 
 [dependencies]
 camerata-core = { path = "../core" }
+# The reviewed model provider host table, shared with stack detection, so an AI pattern rule (#371)
+# reads the same hosts detection arms on. A leaf crate with no camerata dependency.
+camerata-ai-detect = { path = "../ai-detect" }
 camerata-liveness = { path = "../liveness" }
 camerata-rules = { path = "../rules" }
 # The clone judge's input is redacted here, so it is safe whichever host assembled the files.
 camerata-secrets = { path = "../secrets" }
-# `io-util` for AsyncBufReadExt / BufReader in the streaming subprocess path.
-tokio = { workspace = true, features = ["io-util"] }
+# `io-util` for AsyncBufReadExt / BufReader in the streaming subprocess path; `time` for the
+# deadline on every tool `--version` probe (`version_probe`).
+tokio = { workspace = true, features = ["io-util", "time"] }
 anyhow.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
@@ -60,9 +64,5 @@ tree-sitter-highlight = "0.25"
 tree-sitter-rust = "0.24"
 
 [dev-dependencies]
-# The model call-site tests (#458) decide whether a sample repo arms the `ai-app` domain with the
-# same detection stack detection runs (`ai_signals`), so the "no AI library, no inventory" case
-# tests the real gate. A leaf crate with no camerata dependency.
-camerata-ai-detect = { path = "../ai-detect" }
 # subprocess streaming tests (spawn sh to emit lines and verify heartbeat fires).
 tempfile = "3"

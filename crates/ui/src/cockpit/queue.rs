@@ -215,11 +215,7 @@ pub(crate) fn QueueScreen(
     rsx! {
         if let Some(banner) = undo {
             div { class: "tree-undo-dock",
-                div { class: "pane-undo",
-                    span { class: "pane-undo-msg", "{banner.message}" }
-                    button { class: "btn-edit-sm pane-undo-btn", onclick: move |_| on_undo.call(()), "Undo" }
-                    span { class: "pane-undo-left", "{banner.seconds_left}s" }
-                }
+                super::tree::TreeUndoBar { banner, on_undo }
             }
         }
         div { class: "review-queue-lane",
@@ -970,12 +966,18 @@ pub(crate) fn QueueHost(
         }
     });
 
-    // The undo clock: four ticks a second, only while an undo is armed.
+    // The undo clock: four ticks a second, only while an undo's window is open (the last tick
+    // lands after it closes and draws the bar spent).
     use_future(move || async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            if undo.peek().is_some() {
-                now_ms.set(epoch.elapsed().as_millis() as u64);
+            let shown = *now_ms.peek();
+            if undo
+                .peek()
+                .as_ref()
+                .is_some_and(|u| u.seconds_left(shown).is_some())
+            {
+                now_ms.set(crate::cockpit::undo_clock::now_ms(epoch));
             }
         }
     });
@@ -1046,7 +1048,7 @@ pub(crate) fn QueueHost(
                         undo.set(Some(TreeUndo::for_site(
                             &decision.id,
                             st,
-                            epoch.elapsed().as_millis() as u64,
+                            crate::cockpit::undo_clock::now_ms(epoch),
                         )));
                         prompt.set(None);
                         super::viewer::focus_element(QUEUE_REGION_ID);
@@ -1189,7 +1191,7 @@ pub(crate) fn QueueHost(
                                 &decision_id,
                                 plan.keys.len(),
                                 p.state,
-                                epoch.elapsed().as_millis() as u64,
+                                crate::cockpit::undo_clock::now_ms(epoch),
                             )));
                             prompt.set(None);
                             super::viewer::focus_element(QUEUE_REGION_ID);
@@ -1355,11 +1357,32 @@ pub(crate) fn QueueHost(
             let Some(entry) = undo.peek().clone() else {
                 return;
             };
-            undo.set(None);
+            // A spent dock's button is disabled; a press that raced the close does nothing.
+            if entry
+                .seconds_left(crate::cockpit::undo_clock::now_ms(epoch))
+                .is_none()
+            {
+                return;
+            }
+            // The dock stays, spent, rather than going at once (it would move the columns). Its
+            // words say "Undone." only once the revoke has succeeded.
+            let mut spent = entry.clone();
+            spent.spend();
+            undo.set(Some(spent));
+            let armed = entry.armed_at_ms;
             let api = api.clone();
             spawn(async move {
                 match api.writes.revoke_decision(&entry.decision_id).await {
-                    Ok(_) => after_write.call(()),
+                    Ok(_) => {
+                        // Only if the dock is still this one (another decision may have replaced it).
+                        let current = undo.peek().clone();
+                        if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed)
+                        {
+                            cur.mark_undone();
+                            undo.set(Some(cur));
+                        }
+                        after_write.call(());
+                    }
                     Err(e) => toast.call((crate::toast::ToastKind::Error, e.message)),
                 }
             });
@@ -1373,12 +1396,7 @@ pub(crate) fn QueueHost(
     } else {
         QueueStatus::Ready
     };
-    let banner = undo.read().as_ref().and_then(|u| {
-        u.seconds_left(now_ms()).map(|seconds_left| UndoBanner {
-            message: u.message.clone(),
-            seconds_left,
-        })
-    });
+    let banner = super::tree::dock_banner(undo.read().as_ref(), now_ms());
     let applied_text = applied
         .and_then(|a| a.0.read().clone())
         .map(|outcome| rate_changed_text(&outcome));

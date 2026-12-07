@@ -73,6 +73,19 @@ pub fn run_project(projects: &ProjectStore, project_id: Option<&str>) -> Option<
     projects.get(project_id?)
 }
 
+/// THE engagement check, shared by the governed runs ([`governed_run_push`]) and the operator's
+/// own delivery routes ([`crate::client_delivery`], #785): why delivery to the repository of
+/// `project` is held, or `None` when it is not. A client engagement is held; a project that could
+/// not be read is held too (the engagement kind is unknown, so it fails closed). There is one
+/// check, so the runs and the routes cannot drift apart.
+pub fn engagement_hold(project: Option<&Project>) -> Option<HoldReason> {
+    match project {
+        None => Some(HoldReason::EngagementUnknown),
+        Some(p) if p.client_engagement => Some(HoldReason::ClientEngagement),
+        Some(_) => None,
+    }
+}
+
 /// THE decision: may a governed run on `project` push its branch on its own with `token`?
 ///
 /// `project` is the run's project as read when the run reaches the push, `None` when it could
@@ -82,11 +95,8 @@ pub fn governed_run_push<'a>(
     project: Option<&Project>,
     token: Option<&'a str>,
 ) -> GovernedPush<'a> {
-    let Some(project) = project else {
-        return GovernedPush::WaitForOperator(HoldReason::EngagementUnknown);
-    };
-    if project.client_engagement {
-        return GovernedPush::WaitForOperator(HoldReason::ClientEngagement);
+    if let Some(reason) = engagement_hold(project) {
+        return GovernedPush::WaitForOperator(reason);
     }
     match token {
         Some(t) => GovernedPush::Push(t),

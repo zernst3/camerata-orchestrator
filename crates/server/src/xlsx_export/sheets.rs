@@ -1377,6 +1377,7 @@ pub(super) fn dependencies_table(sorted: &[DepRow], audited_note: Option<String>
 pub(super) fn rules_checked_table(
     coverage: &[CoverageRow],
     applied: &[RulesAppliedRow],
+    areas_applied: &[crate::report_export::coverage_gaps::RepoNoteJson],
     lay: &Layout,
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Table {
@@ -1533,7 +1534,28 @@ pub(super) fn rules_checked_table(
         .put(v::H_RULE_ID, Cell::text(*rule_id));
         table.rows.push(c.assemble(&table.cols));
     }
-    table.empty_note = Some("No rules were recorded as checked for this inspection.".into());
+    // #855: the areas whose rules ran on each repo, one row per repo after the rules. A positive
+    // statement, so it sits here and never on Not checked. A run with no rule rows still says
+    // so first, above these rows.
+    let no_rules = "No rules were recorded as checked for this inspection.";
+    if table.rows.is_empty() && !areas_applied.is_empty() {
+        let mut c = RowCells::default();
+        c.put(v::H_RULE, Cell::wrap(no_rules));
+        table.rows.push(c.assemble(&table.cols));
+    }
+    for note in areas_applied {
+        let areas = note
+            .text
+            .strip_prefix(v::RULES_APPLIED_AREA)
+            .and_then(|t| t.strip_prefix(": "))
+            .unwrap_or(&note.text);
+        let mut c = RowCells::default();
+        c.put(v::H_AREA, Cell::text(v::RULES_APPLIED_AREA))
+            .put(v::H_RULE, Cell::wrap(&note.repo))
+            .put(v::H_RESULT, Cell::wrap(areas));
+        table.rows.push(c.assemble(&table.cols));
+    }
+    table.empty_note = Some(no_rules.into());
     table
 }
 
@@ -1708,6 +1730,19 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         push(v::GAP_DEPENDENCY, note, "", "", "", "", "");
     }
     let g = n.gaps;
+    // #855: each stack read under the general rules only. What each repo was checked against
+    // ("Rules applied") is on Rules checked: it is not a gap.
+    for note in &g.general_rules_only {
+        push(
+            v::GAP_GENERAL_RULES_ONLY,
+            &note.text,
+            "",
+            &note.repo,
+            "",
+            "",
+            "",
+        );
+    }
     for line in g
         .failed_ai_passes
         .iter()
@@ -1754,6 +1789,10 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
     }
     if let Some(note) = &g.skipped_beyond_cap_note {
         push(v::GAP_FILE_NOT_READ, note, "", "", "", "", "");
+    }
+    // #855: each type nothing reads or lists, with how many files; the files are listed above.
+    for note in &g.unrecognized_types {
+        push(v::GAP_FILE_NOT_READ, &note.text, "", &note.repo, "", "", "");
     }
     table.empty_note = Some("Everything in scope was checked.".into());
     table

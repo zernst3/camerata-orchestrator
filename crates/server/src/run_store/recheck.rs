@@ -378,7 +378,6 @@ fn render_asks(asks: &[(&RulePlan, &PlannedBatch)], model: &str) -> String {
 struct Prepared {
     record: super::RunRecord,
     saved_pin: EnginePin,
-    run_dir: PathBuf,
     report: ScanReport,
     parts: Vec<PartPlan>,
     judge_model: String,
@@ -805,7 +804,6 @@ async fn prepare(
     Ok(Prepared {
         record,
         saved_pin,
-        run_dir,
         report,
         parts,
         judge_model,
@@ -967,6 +965,19 @@ fn secret_lines(step: &SecretStep, done: bool) -> Vec<String> {
     }
 }
 
+/// Whether `opened`, the record read under the run's lock, is the record `checked` that the
+/// recheck's checks were made on. A record that cannot be compared (nothing was opened, or either
+/// side cannot be written out) is not the same: the recheck is refused, never assumed to match.
+fn opened_as_checked(checked: &super::RunRecord, opened: Option<&super::RunRecord>) -> bool {
+    match (
+        serde_json::to_value(checked),
+        opened.map(serde_json::to_value),
+    ) {
+        (Ok(checked), Some(Ok(opened))) => checked == opened,
+        _ => false,
+    }
+}
+
 /// Finish an incomplete saved run on this build; see the module doc. `llm` is used only for the
 /// parts [`ReaskFlag::Allow`] lets be asked again, once each, after `announce` has listed them.
 pub async fn recheck_saved_run(
@@ -978,7 +989,6 @@ pub async fn recheck_saved_run(
     let Prepared {
         record,
         saved_pin,
-        run_dir,
         mut report,
         parts,
         judge_model,
@@ -996,11 +1006,17 @@ pub async fn recheck_saved_run(
         .map(|v| v.replaces_seal.clone());
 
     // From here the run is opened (its lock held) and every way out finishes it.
-    let run_json_before = std::fs::read(run_dir.join("run.json"))
-        .map_err(|e| RecheckError::Refused(format!("the run's record could not be read: {e}")))?;
     let store = RunStore::open(run_id).map_err(|e| RecheckError::Refused(e.to_string()))?;
-    // A refusal from here on leaves the run's record as it was found.
-    store.restore_run_json_on_drop(run_json_before);
+    // A refusal from here on leaves the run's record as it was found under the lock (#644).
+    store.restore_run_json_as_opened_on_drop();
+    // Every check above was made on the record read before the lock: refuse if the run is not
+    // that record any more (another process worked on it in between).
+    if !opened_as_checked(&record, store.record_as_opened().as_ref()) {
+        return Err(RecheckError::Refused(format!(
+            "run {run_id} changed while the recheck was being prepared (another process worked \
+             on it); nothing was changed, run the recheck again"
+        )));
+    }
     let abandon = |_store: &RunStore, _report: &ScanReport, why: String| RecheckError::Refused(why);
 
     let mut answers: Vec<Vec<crate::onboard::clone_advisory::prompt::ParsedBatch>> = Vec::new();
@@ -1369,7 +1385,6 @@ pub async fn plan_saved_run(inputs: &RecheckInputs<'_>) -> Result<String, Rechec
     let Prepared {
         report,
         parts,
-        run_dir: _,
         secret,
         replaces,
         ..

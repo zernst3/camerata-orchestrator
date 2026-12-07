@@ -148,18 +148,20 @@ fastest way to predict what changing it does.
 - **A parse error is no longer always thrown away (W13), but only on the SCAN path.** This is
   the single most important correction to the first edition of this document, which said flatly
   that production discards the error list. Precisely:
-  - **The scan path routes it.** `load_corpus_for_scan` (`server/src/lib.rs:5232`) replaces the
-    old `load_corpus_lenient(..).await.0` idiom; `split_scannable_rules` /
-    `split_scannable_rules_from` (`server/src/lib.rs:5123, 5142`) now return a 5-tuple whose
-    fifth element is `Vec<CorpusLoadFailure>` (struct at `server/src/lib.rs:5184`), and
-    `record_corpus_load_failures` (`server/src/lib.rs:5283-5308`) sends each failure to four
+  - **The scan path routes it.** `load_corpus_for_scan` (`server/src/routes/scan.rs`) replaces
+    the old `load_corpus_lenient(..).await.0` idiom; `split_scannable_rules` /
+    `split_scannable_rules_from` (`server/src/routes/scan.rs`) now return a 5-tuple whose
+    fifth element is `Vec<CorpusLoadFailure>` (struct in the same file). Since #628 a corpus
+    folder that does not exist, that holds no rule files or that cannot be walked (the path
+    names a file) is one failure naming the folder, under the `RULE-CORPUS` sentinel rule id.
+    `record_corpus_load_failures` (`server/src/routes/scan.rs`) sends each failure to four
     places: a ledger entry via `ScanLedger::record_corpus_load_failure`
     (`scan_ledger.rs:494-520`) under the new `RuleTier::Unloaded` (`scan_ledger.rs:73`, label
     `"Rule files that failed to load"` at `scan_ledger.rs:106`); the integrity gate; ONE
     client-facing coverage note; and a `tracing::error!` carrying the path and the parser
-    message. Wired at all three scan entry points: `server/src/lib.rs:5413/5497` (sync
-    `onboard_audit`), `server/src/lib.rs:6433/6590` (`onboard_audit_start`), and
-    `crates/cli/src/inspect_cmd.rs:374/432` (headless `camerata inspect`).
+    message. Wired at all three scan entry points: the sync `onboard_audit` and
+    `onboard_audit_start` in `server/src/lib.rs` and the headless `camerata inspect`
+    (`crates/cli/src/inspect_cmd.rs`).
   - **The integrity gate fails on it.** `SkipClass::CorpusLoadFailed`
     (`integrity_gate.rs:95`) is deliberately NOT in `is_justified()`
     (`integrity_gate.rs:102-104`) - it can never be excused under any profile. Two trigger
@@ -167,17 +169,30 @@ fastest way to predict what changing it does.
     `CORPUS_LOAD_FAILED_NOTE` in its coverage note (`integrity_gate.rs:403-421`), and a rule
     that did not run and classifies as `CorpusLoadFailed` (`integrity_gate.rs:438-452`, routed
     away from `unjustified_skip` on purpose).
-  - **The client sees one line, with no internals.** `tool_coverage_disclosures`
-    (`report_export.rs:1349`, third arm at `report_export.rs:1367-1374`) renders exactly:
-    "N rules in the rule library could not be loaded this scan and did not run; anything they
-    would have reported is not reflected in this report." One line per scan, not per failure,
-    and deliberately carrying neither the file path nor the parser's message.
-  - **The proposal and alternatives paths still discard it.** `propose_corpus_rules` still
-    binds `let (set, _errs) = ...` (`propose.rs:661`), as does the alternatives rescan handler
-    (`server/src/lib.rs:4275`, in `rescan_alternatives_handler` at `server/src/lib.rs:4244`),
-    and roughly eight further server call sites. So a rule whose file will not parse still
-    vanishes silently from a PROPOSAL; it no longer vanishes silently from a SCAN. The
-    remaining backstop for the proposal path is the test suite's `errors.is_empty()`
+  - **The inspection cannot be exported or decided in groups (#628).** The rules an
+    inspection ran with (its rule snapshot) are the corpus it loaded, so they verify but lack
+    every rule that failed. `unloaded_rule_files` (`server/src/routes/scan.rs`) reads the
+    failures back off the report and `rule_snapshot::refuse_unloaded_rules` refuses with
+    reason `rules_not_loaded`, naming each file (or the folder) by its path: every export
+    route (PDF, package, triage log; internal exports included), the export panel, the group
+    decision routes, the release gate's assembly and `camerata inspect --export`. The
+    operator's remedy is to fix the corpus and run the inspection again.
+  - **The client line no longer reaches a client.** `tool_coverage_disclosures`
+    (`server/src/report_export/marking.rs`) still renders "N rules in the rule library could
+    not be loaded this scan and did not run; anything they would have reported is not
+    reflected in this report." (one line per scan, carrying neither the file path nor the
+    parser's message), but since #628 a package of such an inspection is refused before it is
+    built, so that line can no longer reach a released package. Whether to remove it, and
+    whether an engine inspection should stop at its start on a short corpus, is #816.
+  - **The proposal and alternatives paths only log it.** `propose_corpus_rules`
+    (`server/src/onboard/propose.rs`), the rerun with overrides
+    (`rescan_alternatives_handler`, `server/src/routes/projects.rs`) and the other non-scan
+    callers (rule drift and baseline, rule citations, remediation rule info, dev run
+    escalations, test tamper, the startup freshness log) pass the error list to
+    `log_corpus_load_errors`, which logs each file at error. The bad rule is not offered and
+    nothing reaches the client from there, but nothing on screen says so: a rule whose file
+    will not parse still leaves a PROPOSAL with only a log line; it no longer leaves a SCAN
+    unrecorded. The backstop for the proposal path is the test suite's `errors.is_empty()`
     assertions. See gotcha 10.
 
 - **Unknown FIELD names no longer pass unnoticed (W14).** Serde's behaviour is unchanged:
@@ -1596,12 +1611,13 @@ closed** by gates or by W13's failure routing.
 10. **A wrong VALUE in a strict-enum field still drops the entire rule - but a SCAN now says
     so.** `enforcement`, `kind`, and `escalation.severity` parse as strict enums; an unknown
     value fails the FILE's parse. Since W13 the scan path records that file
-    (`record_corpus_load_failures`, `server/src/lib.rs:5283-5308`), fails
-    `camerata integrity-gate` under `corpus_load_failure`, and discloses one line to the
-    client (section 2). The PROPOSAL path still discards the error list
-    (`propose.rs:661`, `server/src/lib.rs:4275`), so the rule still disappears silently from
-    a proposal. The backstop there is the test suite's `errors.is_empty()` assertions
-    (`onboard.rs:2257` and siblings) - run the tests after editing TOMLs.
+    (`record_corpus_load_failures`, `server/src/routes/scan.rs`) and fails
+    `camerata integrity-gate` under `corpus_load_failure`; since #628 the inspection cannot be
+    exported or decided in groups until the file is fixed and the inspection run again
+    (section 2). The PROPOSAL path only logs the error list (`log_corpus_load_errors`), so
+    the rule disappears from a proposal with only a log line. The backstop there is the test
+    suite's `errors.is_empty()` assertions (`onboard.rs` and siblings) - run the tests after
+    editing TOMLs.
 
 11. **A dangling `[decision].default` id is ungated.** If the default id names no real
     option, the rule loads, resolves no option anywhere (no Fix, no effort band, no floor

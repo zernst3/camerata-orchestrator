@@ -49,6 +49,10 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use camerata_checks::version_probe::{
+    run_version_probe, show_deadline, VersionProbeError, VERSION_PROBE_DEADLINE,
+};
+
 /// Errors that can arise during tool provisioning. Before a run they refuse the inspection; during
 /// a run they stop it.
 #[derive(Debug, thiserror::Error)]
@@ -94,6 +98,15 @@ pub enum ProvisionError {
         folder: String,
         env: &'static str,
     },
+
+    /// The tool did not answer `--version` within its deadline
+    /// ([`camerata_checks::version_probe::VERSION_PROBE_DEADLINE`]): the probe was killed and the
+    /// tool is not used. Never read as an installed tool (#801).
+    #[error(
+        "{tool} did not answer --version within {within}, so the probe was stopped and \
+         {tool} was not used"
+    )]
+    NoAnswer { tool: &'static str, within: String },
 
     /// An I/O error while creating directories, copying files, or probing.
     #[error("I/O error during provisioning: {0}")]
@@ -493,18 +506,50 @@ pub async fn eslint_is_provisioned(workspace: &Path) -> bool {
 /// [`eslint_is_provisioned`] with the `PATH` the version probe runs with. The product passes the
 /// child `PATH` ([`crate::pinned_tools::ToolEnv::child_path`]), whose first folder is the pinned
 /// Node.js: the `.bin/eslint` launcher finds `node` through it, never through the user's `PATH`.
+///
+/// A binary that does not answer within [`VERSION_PROBE_DEADLINE`] reads as `false` here (fail
+/// closed); provisioning itself ([`ensure_eslint_with`]) turns it into a stop.
 pub async fn eslint_is_provisioned_with(workspace: &Path, path_env: Option<&OsStr>) -> bool {
+    matches!(
+        eslint_probe(workspace, path_env, VERSION_PROBE_DEADLINE).await,
+        Ok(true)
+    )
+}
+
+/// The probe behind [`eslint_is_provisioned_with`]. `Ok(true)`: provisioned and the binary
+/// answers. `Ok(false)`: the disk state is not current, or the binary cannot start or exits
+/// non-zero (re-provision). `Err`: the binary did not answer `--version` within `deadline`, a
+/// stop ([`ProvisionError::NoAnswer`]).
+async fn eslint_probe(
+    workspace: &Path,
+    path_env: Option<&OsStr>,
+    deadline: Duration,
+) -> Result<bool, ProvisionError> {
     if !eslint_workspace_is_current(workspace) {
-        return false;
+        return Ok(false);
     }
     let mut probe = tokio::process::Command::new(eslint_bin(workspace));
-    probe.arg("--version").kill_on_drop(true);
     if let Some(path) = path_env {
         probe.env("PATH", path);
     }
-    match probe.output().await {
-        Ok(out) => out.status.success(),
-        Err(_) => false,
+    match run_version_probe(probe, "eslint", deadline).await {
+        Ok(out) => Ok(out.status.success()),
+        Err(VersionProbeError::CouldNotStart { .. }) => Ok(false),
+        Err(e @ VersionProbeError::NoAnswer { .. }) => Err(probe_stop("eslint", e)),
+    }
+}
+
+/// A version probe that produced nothing to read, as the provisioning stop that names `tool`.
+pub(crate) fn probe_stop(tool: &'static str, e: VersionProbeError) -> ProvisionError {
+    match e {
+        VersionProbeError::NoAnswer { deadline, .. } => ProvisionError::NoAnswer {
+            tool,
+            within: show_deadline(deadline),
+        },
+        VersionProbeError::CouldNotStart { error, .. } => ProvisionError::InstallFailed {
+            tool,
+            detail: format!("{tool} could not be started to answer --version: {error}"),
+        },
     }
 }
 
@@ -734,15 +779,49 @@ fn new_eslint_generation_id() -> String {
 /// aside and linking the new tree in; that migration, once per machine, is the only publish with
 /// a window (two renames) and it runs under the lock. Elsewhere (no symlinks) the publish is that
 /// same two-rename swap.
+///
+/// # Probe deadline
+///
+/// Every `--version` probe here (eslint's and npm's) is bounded by [`VERSION_PROBE_DEADLINE`]. A
+/// probe that does not answer in time is killed and ends provisioning with
+/// [`ProvisionError::NoAnswer`]; it never reads as a provisioned eslint (#801).
 pub(crate) async fn ensure_eslint_with(
     tooling: &Path,
     npm: &NpmCommand,
+) -> Result<PathBuf, ProvisionError> {
+    ensure_eslint_within(
+        tooling,
+        npm,
+        ProbeDeadlines {
+            eslint: VERSION_PROBE_DEADLINE,
+            npm: VERSION_PROBE_DEADLINE,
+        },
+    )
+    .await
+}
+
+/// The `--version` deadline of each tool eslint provisioning probes. One per tool, so a test can
+/// give the hung tool a short deadline and every healthy one a generous deadline that a slow
+/// spawn on a loaded machine never races.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProbeDeadlines {
+    /// eslint's own probe, before and after an install.
+    pub eslint: Duration,
+    /// The pinned npm's probe, before an install.
+    pub npm: Duration,
+}
+
+/// [`ensure_eslint_with`] with the probes' deadlines given, so a test need not wait the full one.
+pub(crate) async fn ensure_eslint_within(
+    tooling: &Path,
+    npm: &NpmCommand,
+    deadlines: ProbeDeadlines,
 ) -> Result<PathBuf, ProvisionError> {
     let workspace = eslint_workspace_dir(tooling);
     let bin = eslint_bin(&workspace);
     let path_env = npm.path_env.as_deref();
 
-    if eslint_is_provisioned_with(&workspace, path_env).await {
+    if eslint_probe(&workspace, path_env, deadlines.eslint).await? {
         return Ok(bin);
     }
 
@@ -752,7 +831,7 @@ pub(crate) async fn ensure_eslint_with(
     refuse_real_tooling_in_test_process(tooling, "eslint")?;
 
     npm.prepare_home().await?;
-    if !npm.answers_version().await {
+    if !npm.answers_version(deadlines.npm).await? {
         return Err(ProvisionError::InstallFailed {
             tool: "eslint",
             detail: "the pinned Node.js npm did not answer --version".to_string(),
@@ -760,11 +839,11 @@ pub(crate) async fn ensure_eslint_with(
     }
 
     let _lock = acquire_provision_lock(tooling, "eslint", PROVISION_LOCK_TIMEOUT).await?;
-    if eslint_is_provisioned_with(&workspace, path_env).await {
+    if eslint_probe(&workspace, path_env, deadlines.eslint).await? {
         return Ok(bin);
     }
 
-    install_eslint_generation(tooling, npm).await?;
+    install_eslint_generation(tooling, npm, deadlines.eslint).await?;
     Ok(bin)
 }
 
@@ -842,19 +921,25 @@ impl NpmCommand {
         Ok(())
     }
 
-    async fn answers_version(&self) -> bool {
-        self.command()
-            .arg("--version")
-            .output()
-            .await
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+    /// `Ok(true)` when npm answers `--version` with a zero exit, `Ok(false)` when it cannot start
+    /// or exits non-zero, and a stop ([`ProvisionError::NoAnswer`]) when it does not answer
+    /// within `deadline`.
+    async fn answers_version(&self, deadline: Duration) -> Result<bool, ProvisionError> {
+        match run_version_probe(self.command(), "npm", deadline).await {
+            Ok(out) => Ok(out.status.success()),
+            Err(VersionProbeError::CouldNotStart { .. }) => Ok(false),
+            Err(e @ VersionProbeError::NoAnswer { .. }) => Err(probe_stop("npm", e)),
+        }
     }
 }
 
 /// Build a complete, healthy eslint tree in staging, then publish it. The caller holds the
 /// provisioning lock.
-async fn install_eslint_generation(tooling: &Path, npm: &NpmCommand) -> Result<(), ProvisionError> {
+async fn install_eslint_generation(
+    tooling: &Path,
+    npm: &NpmCommand,
+    probe_deadline: Duration,
+) -> Result<(), ProvisionError> {
     let generations = eslint_generations_dir(tooling);
     tokio::fs::create_dir_all(&generations).await?;
     // We hold the lock, so any staging tree still here belongs to a dead provisioner.
@@ -874,12 +959,19 @@ async fn install_eslint_generation(tooling: &Path, npm: &NpmCommand) -> Result<(
         discard_dir(&staging).await;
         return Err(ProvisionError::Io(e));
     }
-    if !eslint_is_provisioned_with(&finished, npm.path_env.as_deref()).await {
-        discard_dir(&finished).await;
-        return Err(ProvisionError::InstallFailed {
-            tool: "eslint",
-            detail: "eslint binary did not respond to --version after install".to_string(),
-        });
+    match eslint_probe(&finished, npm.path_env.as_deref(), probe_deadline).await {
+        Ok(true) => {}
+        Ok(false) => {
+            discard_dir(&finished).await;
+            return Err(ProvisionError::InstallFailed {
+                tool: "eslint",
+                detail: "eslint binary did not respond to --version after install".to_string(),
+            });
+        }
+        Err(stop) => {
+            discard_dir(&finished).await;
+            return Err(stop);
+        }
     }
 
     let previous = match publish_eslint_generation(tooling, &id).await {
@@ -1046,3 +1138,7 @@ async fn publish_eslint_generation(tooling: &Path, id: &str) -> std::io::Result<
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[cfg(unix)]
+mod probe_deadline_tests;
