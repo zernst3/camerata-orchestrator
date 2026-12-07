@@ -202,9 +202,9 @@ pub fn adoptable_conventions(findings: &[FindingView]) -> Vec<AdoptableConventio
                     differs_from_default: c.differs_from_default.clone(),
                 });
             e.option_id = Some(c.convention_option_id.clone());
-            e.label = c.convention_label.clone();
+            e.label.clone_from(&c.convention_label);
             e.standard_source = c.standard_source;
-            e.differs_from_default = c.differs_from_default.clone();
+            e.differs_from_default.clone_from(&c.differs_from_default);
         }
     }
     out.into_values().collect()

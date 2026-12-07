@@ -164,7 +164,7 @@ fn the_file_group_names_the_repo_only_when_there_are_several() {
     assert_eq!(file_group_label(&a, false), "src/index.ts");
     assert_eq!(file_group_label(&a, true), "acme/a: src/index.ts");
     assert_ne!(file_group_label(&a, true), file_group_label(&b, true));
-    let mut orphan = a.clone();
+    let mut orphan = a;
     orphan.repo.clear();
     assert_eq!(file_group_label(&orphan, true), "src/index.ts");
 }
@@ -516,9 +516,9 @@ fn visible_filters_to_view_and_sorts() {
     m.ignore(std::slice::from_ref(&ignored), "noise");
 
     let all = vec![
-        unresolved_low.clone(),
-        unresolved_high_suppressed.clone(),
-        unresolved_crit.clone(),
+        unresolved_low,
+        unresolved_high_suppressed,
+        unresolved_crit,
         ignored.clone(),
     ];
 
@@ -616,7 +616,7 @@ fn visible_filters_false_positive_into_its_own_view() {
         std::slice::from_ref(&fp),
         "generated fixture, not real code",
     );
-    let all = vec![unresolved.clone(), fp.clone()];
+    let all = vec![unresolved, fp.clone()];
 
     // Unresolved view excludes the false positive.
     let vis = m.visible(&all);
@@ -871,12 +871,7 @@ fn req_pass2_3_default_sort_is_status_then_severity_then_kind_then_ratio() {
     suppressed.status = "carried-baseline".to_string();
 
     let m = TriageModel::new();
-    let out = m.visible(&[
-        suppressed.clone(),
-        high_deviation.clone(),
-        high_defect.clone(),
-        crit_defect.clone(),
-    ]);
+    let out = m.visible(&[suppressed, high_deviation, high_defect, crit_defect]);
     assert_eq!(
         out.iter().map(|f| f.rule_id.clone()).collect::<Vec<_>>(),
         vec!["Z-DEFECT", "A-DEFECT", "A-DEVIATION", "SUPPRESSED"],
@@ -894,7 +889,7 @@ fn req_pass2_3_deviations_order_by_ascending_ratio_unknown_denominator_last() {
     let costly = deviation("A-COSTLY", "medium", 19, Some(47)); // ~40%
     let unknown = deviation("A-UNKNOWN", "medium", 3, None);
     let m = TriageModel::new();
-    let out = m.visible(&[unknown.clone(), costly.clone(), cheap.clone()]);
+    let out = m.visible(&[unknown, costly, cheap]);
     assert_eq!(
         out.iter().map(|f| f.rule_id.clone()).collect::<Vec<_>>(),
         vec!["B-CHEAP", "A-COSTLY", "A-UNKNOWN"],

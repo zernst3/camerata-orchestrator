@@ -985,7 +985,7 @@ mod tests {
             status: "commit_unavailable".into(),
             source: "working_tree".into(),
             reason: "Inspected commit not available in this clone; showing the working tree".into(),
-            ..ok.clone()
+            ..ok
         };
         assert_eq!(wt.outcome(), RefsOutcome::List);
         assert!(wt

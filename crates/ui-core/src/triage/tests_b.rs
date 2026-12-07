@@ -141,7 +141,7 @@ fn req_pass2_9_deviation_groups_match_the_group_header_partition() {
     a2.line = 40;
     a2 = a2.keyed_by_line();
     let b = deviation_labelled("NAMING-1", 5, None, "snake_case");
-    let groups = deviation_groups(&[a1.clone(), defect("D", "high"), a2.clone(), b.clone()]);
+    let groups = deviation_groups(&[a1.clone(), defect("D", "high"), a2, b.clone()]);
 
     assert_eq!(
         groups.len(),
@@ -388,7 +388,7 @@ fn req_pass2_10_visible_filters_confirmed_into_its_own_view() {
     let unresolved = defect("A-OPEN-1", "high");
     let confirmed = defect("Z-REAL-1", "critical");
     m.confirm(std::slice::from_ref(&confirmed));
-    let all = vec![unresolved.clone(), confirmed.clone()];
+    let all = vec![unresolved, confirmed.clone()];
 
     let vis = m.visible(&all);
     assert_eq!(
