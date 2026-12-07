@@ -5222,6 +5222,26 @@ on or off") and changes nothing. `camerata inspect --finder-rule-index` turns it
 line run, and the flag is saved with the run so a resume reviews the rest the same way. The run reads
 it from `RunControls::review` into `FinderOptions::rule_index`. Never the environment.
 
+**Internal runs only until it is graded.** A client engagement refuses it, before anything is read
+or any model is called. On the command line `--finder-rule-index` is refused without `--internal`
+("--finder-rule-index is for internal runs only ...", `FinderArgs::checked_rule_index`, called from
+`InspectArgs::run_controls`), the way `--finder-force-pieces` is, and without `--finder agent`
+("--finder-rule-index needs --finder agent."). In the app the client lock refuses it:
+`client_lock::rule_index_refusal` (agent finder and setting on and client engagement) runs in
+`client_lock_refusal_for_scan` on both audit routes and in `refusal_for_run_models` on every resume,
+and the step-models route refuses turning it on for a client engagement (turning it off is always
+allowed). The text is `client_lock::RULE_INDEX_REFUSAL`; it starts with the prefix the desktop
+matches and names the fix on both surfaces.
+
+**The run holds the setting it started with.** `ModelsRecord::finder_rule_index` (`run_store.rs`,
+serde default `false`) records it for an agent finder run, and a cockpit resume holds the controls to
+it with `hold_finder_rule_index`, beside `hold_finder`, and notes "The rule index stays off (on), the
+setting this run started with." when the project now says otherwise. A run saved before the field
+existed reads as off, which every such run ran with. The command line holds it through the saved
+arguments. So a stored piece is always replayed under the check it was answered under: a piece
+answered from the whole checklist read no rule file, and checking it with the index on would leave
+every rule of it not completed on every resume, since a replayed piece is never asked again.
+
 **Off.** Nothing differs: `checklist.md` is byte for byte what it was (a golden test pins the text for
 a made-up piece: `checklist_index_tests.rs`), the room has no `_camerata/rules/` folder and the
 checks are unchanged.
@@ -5231,8 +5251,11 @@ checks are unchanged.
 * `checklist.md` keeps the same three instructions and the same answer contract, adds one paragraph
   on opening a rule's file and ends with a `# Rule index` of one line per routed rule:
   `- ID | Title | When it applies: ... | Stacks: ... | Text: _camerata/rules/ID.md`. "When it applies"
-  is the corpus rule's summary (its `qualifies` text, else its decision rationale) on one line, left
-  out when it only repeats the title or the corpus does not hold the rule; "Stacks" are the rule's
+  is the corpus rule's `qualifies` text on one line (`camerata_rules::Rule::qualifies`). It is left
+  out when the rule has no `qualifies` line (its summary is then the decision's rationale or the
+  title, which say why the rule exists, not when it applies), when it only repeats the title, and
+  when the corpus does not hold the rule. That line is all the agent sees before a `not_applicable`
+  answer from the index, so a rationale never stands in for it. "Stacks" are the rule's
   corpus domain and extra domains. Routing is unchanged: only rules with a file of the piece in
   scope are listed.
 * Each rule's directive (with severity turned into guidance), severity bounds and options move to
@@ -5248,22 +5271,41 @@ checks are unchanged.
   sit beside the checklist at the room's root.
 
 **The read check** (`Checklist::check_with_shown`). With the index on, a `clean`, `problems` or
-`not_a_problem_here` answer for a rule whose file no Read in the trace returned a line of is
-`NotCompleted` ("the answer was given without reading the rule's file"), and the rule is listed in
-`CheckOutcome::unread_rule_files`. It fails closed: an empty trace, a trace with no such read, a read
-that returned no lines and the reads of a step that did not end `Finished` (they are left out of
+`not_a_problem_here` answer for a rule whose file the Reads in the trace did not cover whole (every
+line of it, from one read or several that meet) is `NotCompleted` ("the answer was given without
+reading the rule's file"), and the rule is listed in `CheckOutcome::unread_rule_files`. A read of
+the heading alone did not show the directive, so it does not count: partial input is never good, as
+for the piece's own files. The file's name is matched ignoring letter case (names are unique
+ignoring case, and on a disk that ignores case a read of `rust-money-1.md` read `RUST-MONEY-1.md`).
+Both transports reach the same answer: the API transport records the room path it read, and the
+command line parser maps the absolute path on disk to the room's name (`cli_agent.rs::room_path`);
+`with_the_rule_index_on_both_transports_agree_on_which_rule_files_were_read` pins it for a whole
+read, a heading-only read and no read. It fails closed: an empty trace, a trace with no such read, a
+read that returned no lines and the reads of a step that did not end `Finished` (they are left out of
 the trace, as for coverage) all leave the answer unusable, never accepted. A `not_applicable` answer
 may come from the index line alone and is accepted with its one sentence, as before. The existing
 rules follow-up asks once for every rule left this way, naming each file to open
 (`run/piece.rs::rules_message`); a rule still unread after it stays partial for the unit like any
-other not completed rule. Citations are not checked against the reads.
+other not completed rule. Citations are not checked against the reads: severity bounds come from
+the engine's own copy of the rule, so a citation without a read cannot move a finding past them.
+
+**If the room refuses the rule files.** The paths come from the checklist, so this should not
+happen. If `Room::with_rule_files` ever refuses them, that one piece is reviewed the old way: the
+room and the check are both built from `list.with_rule_index(false)`, so the piece is neither left
+partial nor checked against files it was never given. The run records a note naming the part (or
+logs it when the run has no meter).
+
+**What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
+as `not_applicable` while their file was not read whole: answered from the index line alone. The
+piece report carries the same list, `FinderExtras::rule_index_answers` adds them up for the
+repository (rules asked, `not_applicable` answers, and those from the index alone), and
+`FinderExtras::note_after_rules` writes one operator line to the ledger's runner notes:
+"<repo>: rule index: N of M rule answers were not applicable from the index line alone, without
+reading the rule's file (K not applicable in all)." Nothing is recorded with the index off.
 
 **Not changed by it.** The plan only figures (`run/plan.rs`) still size the room with the whole
-checklist, so the estimate stays on the safe side. The run record does not hold the setting (the
-command line flag is saved with the run's arguments instead), so a project run resumed after the
-setting changed runs under the setting now in force. A stored piece's answers are then checked
-against it: turned on, a stored answer for a rule whose file was never read is not completed and that
-part is asked again, never accepted.
+checklist, so the estimate stays on the safe side while the setting is experimental; it is re-priced
+when the default flips.
 
 **How it is judged.** Graded fixtures, at least twice per arm: recall and precision against the answer
 keys, tokens per piece and the share of `not_applicable` answers given from the index alone. It

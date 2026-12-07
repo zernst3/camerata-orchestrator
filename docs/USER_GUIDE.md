@@ -1684,16 +1684,27 @@ turns it on for that run (and for a resume of it).
 
 - **Off** is the agent finder exactly as described above: every rule's full text is in the checklist.
 - **On**, the checklist is a short index instead, one line per rule with its id, title, when it
-  applies and its stacks. Each rule's full text (its directive, suggested severity and options) is a
+  applies (shown only when the rule has its own line saying so) and its stacks. Each rule's full text (its directive, suggested severity and options) is a
   file of its own in the review room, `_camerata/rules/<rule id>.md`, which the agent opens when the
   rule matters for the code it read. The answers are the same four. A **problems**, **clean** or
-  **not a problem here** answer counts only when the tool trace shows the agent opened that rule's
-  file; otherwise the rule is asked about once more, naming the file, and a rule still unopened after
+  **not a problem here** answer counts only when the tool trace shows the agent read that rule's
+  whole file (a read of its first line only does not count); otherwise the rule is asked about once more, naming the file, and a rule still unopened after
   that is recorded as not completed for that unit, never as clean. A **not applicable** answer may come
   from the index line alone, with its one sentence saying what is absent.
 
 It is experimental: it aims to use fewer tokens per piece, and it stays off by default until graded
-runs show it finds as much as the whole checklist does.
+runs show it finds as much as the whole checklist does. Until then it is for your own development
+only. On a client engagement the row refuses **On**, and an inspection or a resume with it on is
+refused before anything is read, with the reason: "This is a client engagement, so the agent
+finder's rule index is refused ...". On the command line `--finder-rule-index` needs `--internal`
+and `--finder agent`.
+
+An inspection keeps the setting it started with: if you change the row while an inspection is
+unfinished, **Run what remains** still reviews the rest the way it started and notes "The rule index
+stays off, the setting this run started with." (or on).
+
+With it on, the run's ledger holds one line for each repository counting the rules answered not
+applicable from the index line alone, the figure graded runs judge the index on.
 
 ### The estimate with the agent finder
 

@@ -41,6 +41,10 @@ mod full_app;
 #[path = "clickthrough/story_extension.rs"]
 mod story_extension;
 
+/// #787: the agent finder's Rule index row in Inspection settings.
+#[path = "clickthrough/rule_index.rs"]
+mod rule_index;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;
