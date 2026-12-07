@@ -1568,7 +1568,7 @@ fn check_catches_a_change_to_any_state_row_mark_or_tier() {
     // acme-shop: per_fix[0] is fx01 (To do, cart-a critical and cart-b high), per_finding[0] is
     // cart-a under fx01 and per_finding[9] is csrf under fx08 (Verified, fixed).
     type Tamper = fn(&mut FixWorkCounts);
-    let cases: [(Tamper, &str); 12] = [
+    let cases: [(Tamper, &str); 14] = [
         (
             |c| {
                 c.findings.to_do += 1;
@@ -1653,6 +1653,39 @@ fn check_catches_a_change_to_any_state_row_mark_or_tier() {
                 c.fixes.delivered_not_verified -= 1;
             },
             "Delivered not verified undercounted",
+        ),
+        (
+            |c| {
+                // fx08 (Verified) unmarked, and its finding with it, so only the Verified
+                // guard is left to see it.
+                let row = c
+                    .per_fix
+                    .iter_mut()
+                    .find(|r| r.fix.as_str() == "fx08")
+                    .unwrap();
+                row.counts_as_fixed = false;
+                for w in &mut c.per_finding {
+                    if let FindingOutcome::InFix { fix, fixed, .. } = &mut w.outcome {
+                        if fix.as_str() == "fx08" && *fixed {
+                            *fixed = false;
+                            c.findings_fixed -= 1;
+                        }
+                    }
+                }
+            },
+            "a Verified Fix row that does not count as fixed",
+        ),
+        (
+            |c| {
+                // A second row for fx01 that counts nothing, listed before the real one, with
+                // the To do Fixes raised to match: every total still adds up.
+                let mut copy = c.per_fix[0].clone();
+                copy.findings = 0;
+                copy.by_severity = SeverityCounts::default();
+                c.per_fix.insert(0, copy);
+                c.fixes.to_do += 1;
+            },
+            "a Fix row listed twice",
         ),
     ];
     let mut passed: Vec<&str> = Vec::new();

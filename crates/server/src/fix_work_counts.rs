@@ -573,8 +573,18 @@ impl FixWorkCounts {
     ///
     /// # Errors
     ///
-    /// [`CountsError::DoesNotAddUp`] with the counted and the expected number when a total or a
-    /// list disagrees, [`CountsError::MoreThanItsWhole`] when a part is larger than its whole.
+    /// - [`CountsError::DoesNotAddUp`] with the counted and the expected number when a total, a
+    ///   list, a severity tier or a Delivered or Merged not-verified part disagrees.
+    /// - [`CountsError::MoreThanItsWhole`] when a part is larger than its whole.
+    /// - [`CountsError::StateDoesNotAddUp`] when one of the nine states, over findings or over
+    ///   Fixes, disagrees with the per-finding or per-Fix list.
+    /// - [`CountsError::FixRowWrong`] naming the Fix when a per-Fix row is listed twice, counts
+    ///   as fixed in a state that never does, is Verified but does not count as fixed or
+    ///   disagrees with the findings counted under it (their number, their severities or more
+    ///   than it holds).
+    /// - [`CountsError::FindingWrong`] naming the finding when a finding counted under a Fix has
+    ///   no row for that Fix, a state other than its Fix's or is marked fixed under a Fix that
+    ///   does not count as fixed.
     pub fn check(&self) -> Result<(), CountsError> {
         let listed = ListedTally::of(&self.per_finding);
         let sealed = self.before.problems.total;
