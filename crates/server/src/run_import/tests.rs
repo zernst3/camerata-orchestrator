@@ -92,6 +92,7 @@ pub(super) fn fixture_stack() -> crate::onboard::RepoStack {
         languages: vec!["Rust".to_string()],
         frameworks: Vec::new(),
         ai_signals: Vec::new(),
+        chain_libraries: Vec::new(),
     }
 }
 
