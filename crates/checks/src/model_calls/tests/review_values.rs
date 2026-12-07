@@ -355,3 +355,21 @@ fn f7_an_unknown_provider_key_is_not_copied_into_the_reason() {
         "{reason}"
     );
 }
+
+#[test]
+fn f4_twin_a_write_into_another_objects_key_leaves_the_constant_settled() {
+    let found = sites(&[
+        (
+            "src/a.ts",
+            "import OpenAI from 'openai';\nconst A = { model: 'acme-1' };\nconst B = { model: 'acme-2' };\nB.model = load();\nnew OpenAI().chat.completions.create({ model: A.model, messages: [] });\n",
+        ),
+        (
+            "app/a.py",
+            "from openai import OpenAI\nA = {'model': 'acme-1'}\nB = {'model': 'acme-2'}\nB['model'] = load()\nOpenAI().chat.completions.create(model=A['model'], messages=[])\n",
+        ),
+    ]);
+    assert_eq!(found.len(), 2);
+    for site in &found {
+        assert_eq!(site.model.value(), Some("acme-1"), "{site:#?}");
+    }
+}
