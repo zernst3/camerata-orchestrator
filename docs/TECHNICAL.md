@@ -6445,8 +6445,9 @@ spend limit has no checkpoint.
   `preflight::new_run_checkpoint_plan` before `RunStore::create`, whenever the AI review will run on
   the agent finder. A plan that cannot be built (a repository folder that cannot be read) fails the
   job with a plain sentence that names the repository: nothing is saved and no model is called. The
-  engine finder has no plan on either path. The synchronous `POST /api/onboard/audit` handler does
-  not set it yet.
+  engine finder has no plan on either path. The plan's builder in `preflight::wording` is
+  crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
+  handler does not set it; that route has no caller and is filed for deletion (#829).
 * **The cost panel** (`crates/ui/src/cockpit/scan/cost_panel.rs`): a "Cost" heading with "Spent $X of
   $Y approved", a bar, "Projected $Z for the finder stage" (or "with the group review" or "with the
   <name> stage"), and "N pieces done, M left". It shows while a run goes and after it ends, and says

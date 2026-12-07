@@ -262,3 +262,72 @@ async fn a_plan_that_cannot_be_built_refuses_the_start() {
         crate::preflight::gather_scan_facts(&sources, &selected, None, &controls.scope).await;
     assert!(crate::preflight::checkpoint_plan_for_run(&controls, &facts).is_err());
 }
+
+/// [`crate::cockpit_stop_resume_tests::on_big_stacks`] on a current-thread runtime: a task the
+/// future spawns is not polled until the future itself waits, so a test can change the disk
+/// between a job's spawn and the job's first step.
+fn on_one_thread_with_a_big_stack<F: std::future::Future<Output = ()> + 'static>(
+    fut: impl FnOnce() -> F + Send + 'static,
+) {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(fut());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Fail closed at job level (#635): a fresh app run whose plan cannot be built fails the job
+/// with the plain sentence, before the run is saved or any model is called. The repository folder
+/// passes the start checks and is removed after the job is spawned but before its first step runs
+/// (the job runs on a current-thread runtime, so it is not polled until the test waits), which is
+/// the only way left for the job's plan to fail once the start checks have read the folders.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_job_whose_plan_cannot_be_built_fails_before_anything_is_saved_or_called() {
+    on_one_thread_with_a_big_stack(|| async {
+        if !camerata_test_env::python3_on_path_for(
+            "a_job_whose_plan_cannot_be_built_fails_before_anything_is_saved_or_called",
+        ) {
+            return;
+        }
+        let rig = rig();
+        let repo = std::path::PathBuf::from(
+            rig.state
+                .settings
+                .repo_path("acme/three")
+                .expect("the rig sets the folder"),
+        );
+        let job_id = crate::ai_audit::agent_finder::run::with_agent_override(
+            Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>,
+            start_audit_job(&rig.state, request(Some(100.0)), AuditJobOptions::default()),
+        )
+        .await;
+        // Nothing has awaited since the job was spawned, so its body has not run yet.
+        std::fs::remove_dir_all(&repo).expect("the rig's repository folder is removed");
+        let job = finished(&rig.state, &job_id).await;
+        assert_eq!(job.status, "failed", "{:?}", job.message);
+        let message = job.message.clone().unwrap_or_default();
+        assert!(
+            message.starts_with("This inspection did not start: "),
+            "{message}"
+        );
+        assert!(message.contains("acme/three"), "{message}");
+        assert!(
+            rig.agent.seen().is_empty(),
+            "no piece is sent: {:?}",
+            rig.agent.seen()
+        );
+        let runs = crate::run_store::runs_dir();
+        let saved: Vec<_> = std::fs::read_dir(&runs)
+            .map(|entries| entries.filter_map(Result::ok).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert!(saved.is_empty(), "nothing was saved: {saved:?}");
+    });
+}
