@@ -108,6 +108,38 @@ async fn run_step(mut cmd: tokio::process::Command, what: &str) -> Result<(), Pr
     })
 }
 
+/// The freshly installed semgrep's first start: `--version` with the child environment, bounded
+/// by `deadline` ([`super::FIRST_START_LIMIT`] in the product). A semgrep that does not answer in
+/// time is killed and is a stop ([`ProvisionError::NoAnswer`]), so the install marker is never
+/// written for it (#801).
+pub(super) async fn semgrep_answers_version(
+    env: &ToolEnv,
+    bin: &Path,
+    deadline: std::time::Duration,
+) -> Result<(), ProvisionError> {
+    let out = camerata_checks::version_probe::run_version_probe(
+        python_child(env, bin),
+        "semgrep",
+        deadline,
+    )
+    .await
+    .map_err(|e| tool_provisioning::probe_stop("semgrep", e))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(ProvisionError::InstallFailed {
+        tool: "semgrep",
+        detail: format!(
+            "the installed semgrep answering --version failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+                .trim()
+                .chars()
+                .take(600)
+                .collect::<String>()
+        ),
+    })
+}
+
 /// semgrep, provisioned if it is not there yet: the pinned Python first, then a venv made from
 /// it, then the hash-locked install. Returns the semgrep program.
 pub async fn ensure_semgrep(env: &ToolEnv) -> Result<PathBuf, ProvisionError> {
@@ -171,9 +203,7 @@ pub async fn ensure_semgrep(env: &ToolEnv) -> Result<PathBuf, ProvisionError> {
     .arg(&requirements);
     run_step(pip, "installing semgrep from its hash-locked requirements").await?;
 
-    let mut probe = python_child(env, &bin);
-    probe.arg("--version");
-    run_step(probe, "the installed semgrep answering --version").await?;
+    semgrep_answers_version(env, &bin, super::FIRST_START_LIMIT).await?;
 
     tokio::fs::write(dir.join(INSTALL_MARKER), marker_text()).await?;
     Ok(bin)
