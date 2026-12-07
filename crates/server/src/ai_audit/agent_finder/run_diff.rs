@@ -1,18 +1,15 @@
 //! The comparison of two runs for the operator: what one run found that the other did not.
 //!
-//! Problems are matched by repository, rule and place. The place is the same file with the line
-//! within [`LINE_SLACK`] lines, or the same quoted code in the same file. A problem in only one
-//! run is never silent: it is listed in the note. The note is for the operator-only folder and is
-//! never written into a client file.
+//! Which problems are the same is not decided here. The pairs come from the shared pairing,
+//! [`crate::review_tree::match_runs`], the one `camerata repeatability` and the review tree use:
+//! the same repository, file and fingerprint of rule and quoted code at any distance, else the
+//! same repository, file and rule within [`crate::repeatability::RUN_MATCH_WINDOW`] lines. This
+//! module only words the result. A problem in only one run is never silent: it is listed in the
+//! note. The note is for the operator-only folder and is never written into a client file.
+
+use std::collections::{HashMap, HashSet};
 
 use crate::onboard::Finding;
-
-/// How far apart (in lines) two problems may sit in the same file and still be one problem.
-pub const LINE_SLACK: usize = 3;
-
-/// The shortest quoted code that counts as the same place on its own. A bare brace or a short
-/// keyword would match anywhere.
-const MIN_QUOTE_CHARS: usize = 8;
 
 /// One problem that appears in only one of two runs.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -77,59 +74,54 @@ fn title_of(f: &Finding) -> String {
     }
 }
 
-fn quote_of(f: &Finding) -> &str {
-    f.snippet.trim()
-}
-
-/// How well `b` fits `a` as the same problem: `None` when it is not the same, else the distance
-/// (0 is the best) used to pick the nearest candidate.
-fn fit(a: &Finding, b: &Finding) -> Option<usize> {
-    if a.repo != b.repo || a.rule_id != b.rule_id || a.path != b.path {
-        return None;
-    }
-    let apart = a.line.abs_diff(b.line);
-    if apart <= LINE_SLACK {
-        return Some(apart);
-    }
-    let (qa, qb) = (quote_of(a), quote_of(b));
-    if qa.chars().count() >= MIN_QUOTE_CHARS && qa == qb {
-        return Some(apart);
-    }
-    None
-}
-
-/// Compare the problems of two runs. Each problem is matched with at most one problem of the
-/// other run, the nearest one first.
+/// Compare the problems of two runs. The pairs are the shared pairing's
+/// ([`crate::review_tree::match_runs`]); each pair counts once in [`RunDiff::in_both`] and is
+/// listed under [`RunDiff::severity_changed`] when its two severities differ. Every row of
+/// either run that is in no pair is listed, in the order the run gives it.
 pub fn diff_runs(a: &[Finding], b: &[Finding]) -> RunDiff {
-    let mut taken = vec![false; b.len()];
+    let matched = crate::review_tree::match_runs(a, b);
+    // The same keys `match_runs` gives each row: they depend only on the rows, not their order.
+    let keys_a = crate::inspections::site_keys_of(a);
+    let keys_b = crate::inspections::site_keys_of(b);
+    let row_of_b: HashMap<&str, usize> = keys_b
+        .iter()
+        .enumerate()
+        .map(|(i, k)| (k.as_str(), i))
+        .collect();
+    let partner_of_a: HashMap<&str, usize> = matched
+        .exact
+        .iter()
+        .chain(&matched.moved)
+        .filter_map(|l| {
+            row_of_b
+                .get(l.new_key.as_str())
+                .map(|&j| (l.old_key.as_str(), j))
+        })
+        .collect();
+    let mut taken_b: HashSet<usize> = HashSet::new();
     let mut diff = RunDiff::default();
-    for fa in a {
-        let best = b
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !taken[*i])
-            .filter_map(|(i, fb)| fit(fa, fb).map(|d| (d, i)))
-            .min();
-        match best {
-            Some((_, i)) => {
-                taken[i] = true;
+    // A row of A without a partner is listed, never dropped, even if a key went astray.
+    for (fa, key) in a.iter().zip(&keys_a) {
+        match partner_of_a.get(key.as_str()) {
+            Some(&j) if taken_b.insert(j) => {
                 diff.in_both += 1;
-                if b[i].severity != fa.severity {
+                let fb = &b[j];
+                if fb.severity != fa.severity {
                     diff.severity_changed.push(SeverityChange {
                         rule_id: fa.rule_id.clone(),
                         path: fa.path.clone(),
                         line: fa.line,
                         title: title_of(fa),
                         in_a: fa.severity.clone(),
-                        in_b: b[i].severity.clone(),
+                        in_b: fb.severity.clone(),
                     });
                 }
             }
-            None => diff.only_in_a.push(entry(fa)),
+            _ => diff.only_in_a.push(entry(fa)),
         }
     }
-    for (i, fb) in b.iter().enumerate() {
-        if !taken[i] {
+    for (j, fb) in b.iter().enumerate() {
+        if !taken_b.contains(&j) {
             diff.only_in_b.push(entry(fb));
         }
     }
