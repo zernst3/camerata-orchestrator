@@ -626,6 +626,12 @@ struct Env {
     _state: tempfile::TempDir,
     _g1: camerata_test_env::EnvGuard,
     _g2: camerata_test_env::EnvGuard,
+    /// Semgrep is not run, on every machine and in every run of a test (#637). Without this the
+    /// tests read semgrep from the shared per-user tooling folder, which another process can
+    /// provision while a test runs: the uninterrupted run then disclosed semgrep as not run and
+    /// the resume, a few seconds later, ran it, so the two exports differed. The switch keeps the
+    /// real "did not run" disclosure path, the same in every run of a test.
+    _semgrep: camerata_test_env::EnvGuard,
     /// The scripted provider fails instantly, so the outage stop's 120 s span could never pass:
     /// these tests are about resuming after a stop, not about how long it takes to trip (the
     /// span has its own tests in `run_health`).
@@ -640,6 +646,10 @@ fn env() -> Env {
         _state: state,
         _g1: g1,
         _g2: g2,
+        _semgrep: camerata_test_env::EnvGuard::set(
+            camerata_server::scan_tools::DISABLE_SEMGREP_ENV_VAR,
+            "1",
+        ),
         _span: camerata_server::run_health::OutageSpanGuard::set(std::time::Duration::ZERO),
     }
 }
@@ -1010,6 +1020,8 @@ async fn a_resume_after_a_failed_sub_pass_equals_the_uninterrupted_run() {
         "the first is kept as it was"
     );
     assert_same_exports(&export, &baseline_export);
+    // Equal, and the gap is there to be equal (#637): semgrep did not run, and the resume says so.
+    coverage_notes::assert_discloses_each_tool_gap_once(&export);
     // The resume rewrote the note for the completed run, and the released zip carries none of it.
     let resumed_note = advisory_beside(&ledger);
     assert_eq!(resumed_note.run_id, run_id);
@@ -2143,3 +2155,7 @@ async fn a_resumed_client_export_naming_the_repos_clone_folder_is_refused() {
 /// The sealed report the command line saves in the run folder (#561).
 #[path = "inspect_resume_e2e/saved_report.rs"]
 mod saved_report;
+
+/// A resumed run carries every pass that did not run into its report, once (#637).
+#[path = "inspect_resume_e2e/coverage_notes.rs"]
+mod coverage_notes;

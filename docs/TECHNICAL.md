@@ -10074,7 +10074,18 @@ without a model call (and at no cost to this attempt), anything else goes to the
 the same retries, outage stop and spend limit. Merging, ranking, ordering and the report are
 therefore always recomputed from stored plus new results, and a run resumed after a failure
 gives the export an uninterrupted run gives (a test compares them, for a failed scan pass, a
-failed sub pass, a malformed answer and two repos). Prompt delimiter tokens are drawn from the
+failed sub pass, a malformed answer and two repos). Coverage notes and failed passes are never
+carried over from an earlier attempt: the attempt that writes the report makes every one again,
+the scan tools' notes (`merge_scan_preview`) included. So a pass that did not run is disclosed
+again, once, whatever stage the earlier attempt stopped in: before the scan tools (the fix stage)
+or after them (the group review), and however many times the run was resumed (#637,
+`inspect_resume_e2e/coverage_notes.rs`). A tool that was provisioned between the attempts runs on
+the resume and its results replace the gap, because the report states what the attempt that
+wrote it ran. The tests that compare a resumed export with an uninterrupted one therefore hold
+the tool set fixed: `inspect_resume_e2e` turns semgrep off in every run
+(`scan_tools::DISABLE_SEMGREP_ENV_VAR`), because the shared per-user tooling folder can be
+provisioned by another process while a test runs, and that is how the two exports came to differ
+in CI. Prompt delimiter tokens are drawn from the
 run's own random seed and the framed text (`prompt_frame::with_seed`), so a prompt is the same
 text on a resume and a stored answer matches it; the seed never leaves the run folder.
 
