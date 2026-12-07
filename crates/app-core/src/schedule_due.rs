@@ -489,7 +489,7 @@ fn stopped_run(
     let slot = Slot::Month(month);
     let standing = standing(lines, &slot, run_liveness)?;
     let bare_claim = latest_line(lines, &slot).is_some_and(|l| l.event == Event::Claimed);
-    (standing.unfinished && !bare_claim).then(|| NotDue::Unfinished {
+    (standing.unfinished && !bare_claim).then_some(NotDue::Unfinished {
         slot,
         run_id: standing.run_id,
     })

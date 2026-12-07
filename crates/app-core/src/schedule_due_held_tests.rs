@@ -213,7 +213,8 @@ fn a_stopped_run_of_the_claimed_month_shows_as_unfinished_not_already_claimed() 
         run_id: Some(run("run-12")),
     });
     let claimed = already("2026-12", dt(2027, 1, 1, 9, 0));
-    let table: Vec<(Outcome, fn(&RunId) -> RunLiveness, &Decision)> = vec![
+    type Liveness = fn(&RunId) -> RunLiveness;
+    let table: Vec<(Outcome, Liveness, &Decision)> = vec![
         (Running, live, &claimed),
         (Running, not_live, &unfinished),
         (Failed, not_live, &unfinished),
