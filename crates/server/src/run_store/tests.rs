@@ -119,6 +119,7 @@ fn models() -> ModelsRecord {
         finder: String::new(),
         finder_model: String::new(),
         scan_exclusions: Vec::new(),
+        finder_rule_index: false,
     }
 }
 
@@ -3242,6 +3243,81 @@ fn the_finder_hold_keeps_the_recorded_finder_and_defaults_to_the_engine() {
     let mut c = controls_with_finder(FinderChoice::Agent);
     assert_eq!(record("agent").hold_finder(&mut c), None);
     assert_eq!(c.finder, FinderChoice::Agent);
+}
+
+// ---- a resumed agent run keeps its rule index setting (#787 round 2, must-fix 1) ----
+
+fn controls_with_rule_index(
+    finder: crate::ai_audit::agent_finder::FinderChoice,
+    on: bool,
+) -> crate::cost_cap::RunControls {
+    let mut c = controls_with_finder(finder);
+    c.review.finder_rule_index = on;
+    c
+}
+
+/// The record holds the rule index only for an agent finder run that has it on: the engine
+/// never reads a checklist, so its runs record it off whatever the project says.
+#[test]
+fn a_run_records_the_rule_index_its_controls_chose() {
+    use crate::ai_audit::agent_finder::FinderChoice;
+    for (finder, on, recorded) in [
+        (FinderChoice::Agent, true, true),
+        (FinderChoice::Agent, false, false),
+        (FinderChoice::Engine, true, false),
+    ] {
+        let rec = ModelsRecord::from_picks(
+            None,
+            None,
+            &controls_with_rule_index(finder, on),
+            "cli",
+            "parallel",
+        );
+        assert_eq!(rec.finder_rule_index, recorded, "{finder:?} with {on}");
+    }
+}
+
+/// A run saved before the setting was recorded has no key: it reads back as off, which is what
+/// every such run ran with.
+#[test]
+fn a_record_saved_before_the_rule_index_reads_back_as_off() {
+    let mut value = serde_json::to_value(models()).unwrap();
+    value.as_object_mut().unwrap().remove("finder_rule_index");
+    let back: ModelsRecord = serde_json::from_value(value).unwrap();
+    assert!(!back.finder_rule_index);
+}
+
+/// A resume reviews the rest the way the run started, whatever the project says now, and says so
+/// once when they differ. A piece stored by a run with the index off is then checked off too, so
+/// its answers stand instead of every rule reading not completed on every resume.
+#[test]
+fn the_rule_index_hold_keeps_the_setting_the_run_started_with() {
+    use crate::ai_audit::agent_finder::FinderChoice;
+    let record = |on: bool| ModelsRecord {
+        finder: "agent".to_string(),
+        finder_rule_index: on,
+        ..models()
+    };
+    // Started off (or before the setting existed), the project now says on.
+    let mut c = controls_with_rule_index(FinderChoice::Agent, true);
+    let note = record(false).hold_finder_rule_index(&mut c);
+    assert!(!c.review.finder_rule_index);
+    assert_eq!(
+        note.as_deref(),
+        Some("The rule index stays off, the setting this run started with.")
+    );
+    // Started on, the project now says off.
+    let mut c = controls_with_rule_index(FinderChoice::Agent, false);
+    let note = record(true).hold_finder_rule_index(&mut c);
+    assert!(c.review.finder_rule_index);
+    assert_eq!(
+        note.as_deref(),
+        Some("The rule index stays on, the setting this run started with.")
+    );
+    // Nothing differs: no note.
+    let mut c = controls_with_rule_index(FinderChoice::Agent, true);
+    assert_eq!(record(true).hold_finder_rule_index(&mut c), None);
+    assert!(c.review.finder_rule_index);
 }
 
 // ---- a resumed agent run keeps its finder model ----
