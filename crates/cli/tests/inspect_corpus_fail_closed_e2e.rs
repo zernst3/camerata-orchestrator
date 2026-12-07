@@ -328,7 +328,7 @@ async fn repeatability_refuses_to_start_on_a_rule_file_that_does_not_parse() {
     let llm = Recording::default();
     let fakes = FakeTools::quiet();
     let estimated = AtomicUsize::new(0);
-    let err = run_repeatability_with(
+    let started = run_repeatability_with(
         RepeatabilityArgs {
             repo: repo.path().to_path_buf(),
             backend: ProjectBackend::Api,
@@ -350,9 +350,10 @@ async fn repeatability_refuses_to_start_on_a_rule_file_that_does_not_parse() {
             tools: Some(&fakes.env),
         },
     )
-    .await
-    .err()
-    .expect("the start is refused");
+    .await;
+    let Err(err) = started else {
+        panic!("the start is refused");
+    };
     let named = format!("{PREFIX} {}: it is not valid TOML", broken.display());
     assert!(err.starts_with(&named), "{err}");
     assert!(err.ends_with(SUFFIX), "{err}");
