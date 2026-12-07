@@ -239,6 +239,29 @@ fn a_rule_id_never_names_a_file_outside_the_rules_folder_and_no_two_rules_share_
     }
 }
 
+#[test]
+fn an_id_of_only_dots_gets_a_named_file_never_a_dot_file() {
+    let rules = vec![AuditRule::new(".", "x"), AuditRule::new("..", "x")];
+    let list = build(
+        &rules,
+        &camerata_rules::RuleSet::default(),
+        &made_up_piece(),
+        true,
+    )
+    .with_rule_index(true);
+    let mut paths: Vec<String> = list.rule_files().into_iter().map(|(p, _)| p).collect();
+    paths.sort();
+    assert_eq!(
+        paths,
+        ["_camerata/rules/rule_.md", "_camerata/rules/rule__.md"]
+    );
+    for p in &paths {
+        let name = p.trim_start_matches("_camerata/rules/");
+        assert!(!name.starts_with('.'), "{p}");
+        assert!(super::room::is_engine_text_path(p), "{p}");
+    }
+}
+
 // ── The read check ───────────────────────────────────────────────────────────────────────────
 
 const CODE: &str = "src/billing/invoice.rs";
