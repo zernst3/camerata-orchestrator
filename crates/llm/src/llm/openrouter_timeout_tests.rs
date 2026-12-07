@@ -19,7 +19,8 @@ async fn a_stalled_openrouter_post_reads_as_a_retryable_transport_failure() {
         .timeout(std::time::Duration::from_millis(400))
         .build()
         .unwrap();
-    let err = send_openrouter(client.post(format!("http://{addr}/chat")))
+    let url = format!("http://{addr}/chat");
+    let err = send_openrouter(client.post(&url))
         .await
         .expect_err("the provider never answers");
     assert_eq!(
@@ -27,14 +28,21 @@ async fn a_stalled_openrouter_post_reads_as_a_retryable_transport_failure() {
         crate::failure::FailureClass::Transport,
         "{err:#}"
     );
-    assert!(is_retryable_for_chain(&format!("{err:#}")), "{err:#}");
+    // The port is random, so the text check reads the same error on a fixed port: the result
+    // cannot depend on which port the listener got (#684).
+    let text = format!("{err:#}");
+    assert!(text.contains(&url), "the error must name the url: {text}");
+    let fixed = text.replace(&url, "http://127.0.0.1:40379/chat");
+    assert!(is_retryable_for_chain(&fixed), "{fixed}");
 }
 
 /// The classification must not depend on the random port: the same stalled post to every port
 /// whose digits read as a status code (#732).
 #[test]
 fn the_stalled_post_classifier_does_not_depend_on_the_port() {
-    for code in ["401", "402", "403", "429", "500", "502", "503", "504"] {
+    for code in [
+        "401", "402", "403", "429", "500", "502", "503", "504", "40379", "14290",
+    ] {
         let text = format!(
             "OpenRouter API request failed: error sending request for url (http://127.0.0.1:{code}/chat): operation timed out"
         );
