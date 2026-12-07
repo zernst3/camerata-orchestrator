@@ -637,3 +637,71 @@ fn redact_deep_report_covers_every_model_written_string_and_is_idempotent() {
     assert!(!leaked(&json, &p), "{json}");
     assert_eq!(redact_deep_report(&mut deep), 0, "idempotent");
 }
+
+// ── snippet_around_masked (#856 story 3) ─────────────────────────────────────────────────────
+
+/// A value masked only by the whole-file pass is not found again in its masked line, so the
+/// window centres on where the masked line first differs from the raw one, and still shows only
+/// masked text.
+#[test]
+fn a_masked_value_past_the_head_of_a_long_line_is_centred_in_the_window() {
+    let value = camerata_secrets::fixtures::hex64(71);
+    let form = "\u{2026} (64 hex chars, private signing material)";
+    let raw = format!("{}{value}{}", "x".repeat(5_000), "y".repeat(5_000));
+    let masked = format!("{}{form}{}", "x".repeat(5_000), "y".repeat(5_000));
+    let snippet = snippet_around_masked(&raw, &masked, 160);
+    assert!(snippet.contains(form), "snippet: {snippet}");
+    assert!(!snippet.contains(&value));
+    assert_eq!(snippet.chars().count(), 160);
+    // The form sits in the middle: as many characters of padding before it as after it, give or
+    // take one.
+    let before = snippet.find(form).expect("form");
+    let after = snippet.len() - before - form.len();
+    assert!(
+        before.abs_diff(after) <= 1,
+        "{before} before, {after} after"
+    );
+}
+
+/// A value at the very head or the very tail of the long line keeps the whole form in the window.
+#[test]
+fn a_masked_value_at_either_end_of_a_long_line_keeps_its_whole_form() {
+    let value = camerata_secrets::fixtures::hex64(72);
+    let form = "\u{2026} (64 hex chars, private signing material)";
+    let pad = "z".repeat(5_000);
+    for (raw, masked) in [
+        (format!("{value}{pad}"), format!("{form}{pad}")),
+        (format!("{pad}{value}"), format!("{pad}{form}")),
+    ] {
+        let snippet = snippet_around_masked(&raw, &masked, 160);
+        assert!(snippet.contains(form), "snippet: {snippet}");
+        assert!(snippet.chars().count() <= 160);
+    }
+}
+
+/// When the whole-file pass masked nothing on the line, the line-alone path decides: a vendor
+/// token past character 5,000 is still found, masked and centred.
+#[test]
+fn a_long_line_the_whole_file_pass_left_alone_falls_back_to_the_line_alone_window() {
+    let token = planted(SecretShape::GitHubToken).value;
+    let line = format!("{}t=\"{token}\";{}", "x".repeat(5_000), "y".repeat(5_000));
+    let snippet = snippet_around_masked(&line, &line, 160);
+    assert!(!snippet.contains(&token));
+    assert!(
+        snippet.contains('y'),
+        "the window is around the token: {snippet}"
+    );
+    assert!(snippet.chars().count() <= 160);
+}
+
+/// A short masked line is the masked line, trimmed and redacted once more.
+#[test]
+fn a_short_masked_line_is_returned_whole() {
+    let value = camerata_secrets::fixtures::hex64(73);
+    let raw = format!("  k: \"{value}\",  ");
+    let masked = "  k: \"\u{2026} (64 hex chars, private signing material)\",  ";
+    assert_eq!(
+        snippet_around_masked(&raw, masked, 160),
+        "k: \"\u{2026} (64 hex chars, private signing material)\","
+    );
+}

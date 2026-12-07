@@ -397,10 +397,14 @@ pub(crate) fn audit_content_with(
             } else {
                 &lines
             };
-            let snippet: String = source_lines
-                .get(line_no.saturating_sub(1))
-                .map(|l| super::redact::snippet_around_secret(l, 160))
-                .unwrap_or_default();
+            let raw_line = lines.get(line_no.saturating_sub(1)).copied();
+            let snippet: String = match (source_lines.get(line_no.saturating_sub(1)), raw_line) {
+                (Some(masked), Some(raw)) if secret_shaped => {
+                    super::redact::snippet_around_masked(raw, masked, 160)
+                }
+                (Some(line), _) => super::redact::snippet_around_secret(line, 160),
+                (None, _) => String::new(),
+            };
             // Wallet key material names its kind on the row (#856 story 3).
             let key_kind = key_kinds.get(&line_no).copied();
             let kind_note = key_kind.map_or_else(String::new, |kind| {
@@ -1387,6 +1391,31 @@ mod hold_scope_tests {
             "{}",
             short[0].snippet
         );
+    }
+
+    /// A wallet key known only from the line above it (#856 story 3), on a line longer than the
+    /// snippet: its row is the key's line, its snippet the masked form and never the value.
+    #[test]
+    fn a_wallet_key_on_a_long_line_named_by_the_line_above_is_masked_in_its_snippet() {
+        let key = camerata_secrets::fixtures::wallet_hex_key(74);
+        let content = format!(
+            "const signerWallet = {{\n  k: \"{key}\", pad: \"{}\"\n}};\n",
+            "y".repeat(5_000)
+        );
+        let found = audit_content("o/r", "src/payout.ts", &content);
+        let hit = found
+            .iter()
+            .find(|f| f.rule_id == "SEC-NO-HARDCODED-SECRETS-1")
+            .expect("a hardcoded secret finding");
+        assert_eq!(hit.line, 2, "the line locates it");
+        assert!(
+            hit.snippet
+                .contains("(64 hex chars, private signing material)"),
+            "snippet: {}",
+            hit.snippet
+        );
+        assert!(!hit.snippet.contains(&key[2..]), "snippet: {}", hit.snippet);
+        assert!(hit.snippet.chars().count() <= 160);
     }
 }
 

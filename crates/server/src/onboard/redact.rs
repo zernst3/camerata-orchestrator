@@ -131,6 +131,43 @@ pub(crate) fn snippet_around_secret(line: &str, max: usize) -> String {
     redacted.text.chars().skip(at - lead).take(max).collect()
 }
 
+/// [`snippet_around_secret`] for a line whose file was redacted as a whole (#856 story 3):
+/// `masked` is that line cut from the redacted file, `raw` the same line as read. A value whose
+/// shape needs context (a wallet key whose wallet word is on the line above) is already masked in
+/// `masked` and cannot be found again in it, so the window centres on the first character where
+/// the two lines differ, which is where the first masked form starts. The text shown still comes
+/// only from `masked`, redacted once more on its own, so nothing raw is ever cut into the window.
+/// When the lines do not differ, this is [`snippet_around_secret`] of `masked`.
+pub(crate) fn snippet_around_masked(raw: &str, masked: &str, max: usize) -> String {
+    let clean = strip_zero_width(masked.trim());
+    if clean.chars().count() <= max {
+        return snippet_from_line(masked, max);
+    }
+    let shown: Vec<char> = redact_visible_for_client(&clean).chars().collect();
+    let read: Vec<char> = strip_zero_width(raw.trim()).chars().collect();
+    let at = shown
+        .iter()
+        .zip(&read)
+        .take_while(|(shown, read)| shown == read)
+        .count();
+    if at == shown.len() && shown.len() == read.len() {
+        return snippet_around_secret(masked, max);
+    }
+    let tail = shown[at..]
+        .iter()
+        .rev()
+        .zip(read[at..].iter().rev())
+        .take_while(|(shown, read)| shown == read)
+        .count();
+    let form = shown.len() - at - tail;
+    let lead = if form >= max {
+        0
+    } else {
+        ((max - form) / 2).min(at)
+    };
+    shown.iter().skip(at - lead).take(max).collect()
+}
+
 /// Redact every model-written string of a deep-tier report: the lens prose and error, the SOC-2
 /// gap rows, the threat rows and the deep-security findings. Used on the way into a stored
 /// [`ScanReport`] and again by the deep-report export, which reads the report back from the job
