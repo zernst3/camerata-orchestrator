@@ -27,6 +27,16 @@ pub const FINDER_CHOICES: [(&str, &str); 2] = [
     ("engine", "Engine (rule by rule)"),
 ];
 
+/// The rule index choices (#787): the word the route takes and what a person reads. Off first:
+/// it is the default.
+pub const RULE_INDEX_CHOICES: [(&str, &str); 2] = [
+    ("off", "Off (the whole checklist)"),
+    (
+        "on",
+        "On (experimental: an index, each rule opened when relevant)",
+    ),
+];
+
 /// One row of the "Finder and models" block, in the order the screen shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -34,6 +44,9 @@ pub enum Stage {
     Finder,
     /// The agent finder's model.
     FinderModel,
+    /// Not a model: the agent finder's rule index switch (`on` or `off`, #787). Experimental and
+    /// off by default. It rides the same route.
+    RuleIndex,
     /// The engine finder's scan model.
     Scan,
     /// The engine finder's stage 1 (calibration) model.
@@ -54,9 +67,10 @@ pub enum Stage {
 
 impl Stage {
     /// Every row in the order the screen shows them.
-    pub const ALL: [Stage; 10] = [
+    pub const ALL: [Stage; 11] = [
         Stage::Finder,
         Stage::FinderModel,
+        Stage::RuleIndex,
         Stage::Scan,
         Stage::Calibration,
         Stage::GroupReview,
@@ -72,6 +86,7 @@ impl Stage {
         match self {
             Stage::Finder => "finder",
             Stage::FinderModel => "finder_model",
+            Stage::RuleIndex => "finder_rule_index",
             Stage::Scan => "audit",
             Stage::Calibration => "calibration",
             Stage::GroupReview => "group_review",
@@ -88,6 +103,7 @@ impl Stage {
         match self {
             Stage::Finder => "Finder",
             Stage::FinderModel => "Finder model",
+            Stage::RuleIndex => "Rule index",
             Stage::Scan => "Scan model",
             Stage::Calibration => "Calibration model",
             Stage::GroupReview => "Group review model",
@@ -113,7 +129,7 @@ impl Stage {
             // Unset, the chat uses the app's chat model ([`Stage::unset_option`] says so), and
             // only then this floor.
             Stage::Chat => Some(DEFAULT_MODEL),
-            Stage::Finder | Stage::Scan | Stage::Calibration => None,
+            Stage::Finder | Stage::RuleIndex | Stage::Scan | Stage::Calibration => None,
         }
     }
 
@@ -131,6 +147,10 @@ impl Stage {
         match self {
             Stage::Finder => "Decides which model rows below are used.".to_string(),
             Stage::FinderModel => "Reviews each part of the code and writes what it found.".into(),
+            Stage::RuleIndex => "Experimental, off by default. On, the finder gets a short index \
+                 of its rules and opens a rule's full text only when the rule is relevant; an \
+                 answer that needs the text counts only once the rule was opened."
+                .to_string(),
             Stage::Scan => format!(
                 "Engine finder: checks the code rule by rule. Built-in default: {}.",
                 model_display_name(DEFAULT_MODEL)
@@ -163,10 +183,25 @@ impl Stage {
     /// Which finder uses this row, or `None` when both do.
     pub fn only_for(self) -> Option<ProjectFinder> {
         match self {
-            Stage::FinderModel => Some(ProjectFinder::Agent),
+            Stage::FinderModel | Stage::RuleIndex => Some(ProjectFinder::Agent),
             Stage::Scan | Stage::Calibration => Some(ProjectFinder::Engine),
             _ => None,
         }
+    }
+
+    /// The fixed choices of a row that is not a model (the finder, the rule index): the word the
+    /// route takes and what a person reads. `None` for every model row.
+    pub fn choices(self) -> Option<&'static [(&'static str, &'static str)]> {
+        match self {
+            Stage::Finder => Some(&FINDER_CHOICES),
+            Stage::RuleIndex => Some(&RULE_INDEX_CHOICES),
+            _ => None,
+        }
+    }
+
+    /// Whether the row holds a model id (every row without fixed choices).
+    pub fn is_model(self) -> bool {
+        self.choices().is_none()
     }
 
     /// Whether the finder in effect uses this row.
@@ -188,6 +223,8 @@ pub fn finder_word(finder: ProjectFinder) -> &'static str {
 pub struct InspectionValues {
     pub finder: ProjectFinder,
     pub finder_model: String,
+    /// The agent finder's rule index switch (#787).
+    pub rule_index: bool,
     pub scan: String,
     pub calibration: String,
     pub group_review: String,
@@ -211,6 +248,7 @@ impl InspectionValues {
         Self {
             finder: review.finder,
             finder_model: review.finder_model.clone(),
+            rule_index: review.finder_rule_index,
             scan: step_models.audit.clone(),
             calibration: step_models.calibration.clone(),
             group_review: review.group_review_model.clone(),
@@ -224,11 +262,19 @@ impl InspectionValues {
         }
     }
 
-    /// What the project holds for `stage` (a model id, the finder word, or empty for not set).
+    /// What the project holds for `stage` (a model id, the finder word, `on` or `off` for the rule
+    /// index, or empty for not set).
     pub fn current(&self, stage: Stage) -> &str {
         match stage {
             Stage::Finder => self.finder.as_str(),
             Stage::FinderModel => &self.finder_model,
+            Stage::RuleIndex => {
+                if self.rule_index {
+                    "on"
+                } else {
+                    "off"
+                }
+            }
             Stage::Scan => &self.scan,
             Stage::Calibration => &self.calibration,
             Stage::GroupReview => &self.group_review,
@@ -309,6 +355,7 @@ fn refusal_reason(server: &str) -> &'static str {
         "unknown step" => "this is not a setting the server knows",
         "no such project" => "the project was not found",
         "the finder must be agent or engine" => "the finder must be Agent or Engine",
+        "the rule index must be on or off" => "the rule index must be On or Off",
         _ => "the server refused the change",
     }
 }
@@ -349,7 +396,7 @@ pub fn unused_rows(finder: ProjectFinder) -> Vec<Stage> {
 }
 
 /// The text of the reveal button, or `None` when it is open ("Show the 2 rows the Engine finder
-/// uses" for an Agent project, "Show the 1 row the Agent finder uses" for an Engine one).
+/// uses" for an Agent project, "Show the 2 rows the Agent finder uses" for an Engine one).
 pub fn unused_rows_button(finder: ProjectFinder, open: bool) -> Option<String> {
     if open {
         return None;
@@ -401,7 +448,7 @@ pub fn engagement_model_conflicts(values: &InspectionValues) -> Vec<String> {
     }
     Stage::ALL
         .into_iter()
-        .filter(|s| *s != Stage::Finder && s.used_by(values.finder))
+        .filter(|s| s.is_model() && s.used_by(values.finder))
         .filter_map(|stage| {
             let model = values.current(stage).trim();
             (!model.is_empty() && !is_anthropic_model_id(model)).then(|| {

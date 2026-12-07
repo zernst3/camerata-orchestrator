@@ -124,6 +124,24 @@ fn a_run_saved_before_the_flags_existed_loads_with_the_engine() {
     assert_eq!(round.finder.force_pieces, Some(3));
 }
 
+/// #787: `--finder-rule-index` reaches the run's review settings, is off unless given, and is
+/// saved with the run so a resume keeps it; a run saved before the flag existed loads with it off.
+#[test]
+fn the_rule_index_flag_reaches_the_run_and_is_saved_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = args(dir.path());
+    agent(&mut a);
+    assert!(!a.run_controls().unwrap().review.finder_rule_index);
+    a.finder.rule_index = true;
+    assert!(a.run_controls().unwrap().review.finder_rule_index);
+    let round: InspectArgs = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+    assert!(round.finder.rule_index);
+    let mut old = serde_json::to_value(&a).unwrap();
+    old["finder"].as_object_mut().unwrap().remove("rule_index");
+    let loaded: InspectArgs = serde_json::from_value(old).unwrap();
+    assert!(!loaded.finder.rule_index);
+}
+
 fn finding(rule: &str, path: &str, line: usize) -> camerata_server::onboard::Finding {
     camerata_server::onboard::Finding {
         repo: "acme/app".into(),

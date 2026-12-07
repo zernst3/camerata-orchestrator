@@ -58,6 +58,10 @@ pub struct FinderOptions {
     pub chosen_options: HashMap<String, String>,
     /// `api` or `cli`: the label the turns are metered under.
     pub backend: String,
+    /// The rule index (#787, experimental, off by default): `checklist.md` is an index and each
+    /// rule's text is its own file in the room, opened on demand. From the project's review
+    /// settings (or `--finder-rule-index`).
+    pub rule_index: bool,
 }
 
 impl FinderOptions {
@@ -70,6 +74,7 @@ impl FinderOptions {
             pieces_in_flight: 1,
             chosen_options: HashMap::new(),
             backend: "api".to_string(),
+            rule_index: false,
         }
     }
 }
@@ -404,10 +409,25 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
         shared.corpus,
         &pairs,
         shared.options.applies_to_routing,
-    );
+    )
+    .with_rule_index(shared.options.rule_index);
     let built = Room::build(&piece, shared.files, &list.render());
-    let room = built.room;
     let not_served = built.not_served;
+    // With the rule index on, each rule's text is its own file. The paths come from the
+    // checklist (one file per rule, under the rules folder, never the same file twice), so the
+    // room accepts them; if it ever refused one, every rule's file is left out and every answer
+    // that needs one is refused in the check, never accepted.
+    let room = match built.room.with_rule_files(&list.rule_files()) {
+        Ok(room) => room,
+        Err(e) => {
+            if let Some(m) = shared.meter {
+                m.record_note(format!(
+                    "The agent finder could not add the rule files to a part's review room ({e})."
+                ));
+            }
+            Room::build(&piece, shared.files, &list.render()).room
+        }
+    };
     match work {
         Work::Stored(_, stored) => {
             if let Some(m) = shared.meter {
@@ -1622,6 +1642,7 @@ pub(crate) async fn find_repo_for_run_with(
             crate::llm::Backend::Api => "api".to_string(),
             crate::llm::Backend::Cli => "cli".to_string(),
         },
+        rule_index: controls.review.finder_rule_index,
     };
     let empty = camerata_rules::RuleSet::default();
     let corpus = corpus.unwrap_or(&empty);

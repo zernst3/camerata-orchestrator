@@ -31,6 +31,11 @@ pub struct FinderArgs {
     /// operator note beside the run's ledger (never into the export).
     #[serde(default)]
     pub compare_with: Option<PathBuf>,
+    /// `--finder-rule-index` (#787, experimental, off by default): the agent finder's checklist
+    /// is an index and each rule's text is opened on demand. Saved with the run, so a resume
+    /// reviews the rest of the code the same way.
+    #[serde(default)]
+    pub rule_index: bool,
 }
 
 /// Parse `--finder`.

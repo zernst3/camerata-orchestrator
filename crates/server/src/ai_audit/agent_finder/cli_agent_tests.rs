@@ -658,7 +658,10 @@ pub(crate) fn parity_checklist() -> Checklist {
             min_severity: None,
             max_severity: None,
             options: Vec::new(),
+            applies_when: None,
+            stacks: Vec::new(),
         }],
+        rule_index: false,
     }
 }
 

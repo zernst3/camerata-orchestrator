@@ -423,6 +423,8 @@ pub(super) struct View {
     pub citations: Vec<Citation>,
     /// Problem numbers an earlier step used that a later step used again at another place.
     pub clashes: Vec<Clash>,
+    /// With the rule index on: each rule id to its file in the room (#787). Empty off.
+    pub rule_files: BTreeMap<String, String>,
 }
 
 impl View {
@@ -510,6 +512,16 @@ pub(super) fn interpret(
         unread_sendable,
         citations,
         clashes: number_clashes(runs),
+        rule_files: if checklist.rule_index {
+            checklist
+                .rule_ids()
+                .into_iter()
+                .map(str::to_string)
+                .zip(checklist.rule_file_paths())
+                .collect()
+        } else {
+            BTreeMap::new()
+        },
     }
 }
 
@@ -555,13 +567,40 @@ fn rules_message(view: &View) -> String {
             view.outcome.missing.join(", ")
         ));
     }
-    if !view.outcome.not_completed.is_empty() {
+    // With the rule index on (#787): the rules answered without opening their file, each named
+    // with the file to read. Always empty with the index off, so that message is unchanged.
+    let unread = &view.outcome.unread_rule_files;
+    if !unread.is_empty() {
+        text.push_str(&format!(
+            "These rules were answered without reading their file, so the answer could not be \
+             used: {}. Read each rule's file, then answer the rule again.\n",
+            unread
+                .iter()
+                .map(|id| {
+                    let path = view.rule_files.get(id).map_or("", String::as_str);
+                    format!("{id} ({path})")
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    let other: Vec<&String> = view
+        .outcome
+        .not_completed
+        .iter()
+        .filter(|id| !unread.contains(id))
+        .collect();
+    if !other.is_empty() {
         text.push_str(&format!(
             "These rules have an answer that could not be accepted: {}. A `clean` answer needs up \
              to three places you read, each a file of this part and a line; a `not_a_problem_here` \
              answer needs its one place the same way; a `problems` answer needs the numbers of \
              problems you wrote.\n",
-            view.outcome.not_completed.join(", ")
+            other
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     text.push_str("Answer each rule `problems`, `clean`, `not_a_problem_here` (with its one place and one sentence of reason) or `not_applicable`, as before.");

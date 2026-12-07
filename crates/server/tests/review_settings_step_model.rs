@@ -289,3 +289,82 @@ async fn the_model_profile_preview_lists_only_the_steps_applying_changes() {
     }
     assert!(steps.contains_key("research_chat"), "{text}");
 }
+
+/// #787: the agent finder's rule index rides the step-models route as `finder_rule_index`. A new
+/// project has it off; `on` and `off` (any case) set it and leave the other settings; any other
+/// word is refused by name and changes nothing.
+#[tokio::test]
+async fn the_rule_index_switch_sets_on_and_off_and_refuses_any_other_word() {
+    let f = review_fixture(6);
+    let url = format!("/api/projects/{}/step-models", f.project_id);
+    let before = f.state.projects().get(&f.project_id).unwrap();
+    assert!(
+        !before.review.finder_rule_index,
+        "a new project has the rule index off"
+    );
+    let (status, text) = call(
+        &f.app,
+        "POST",
+        &url,
+        Some(json!({ "step": "finder_rule_index", "model": " ON " })),
+    )
+    .await;
+    assert_eq!(status, 200, "{text}");
+    let reply: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(reply["ok"], json!(true), "{text}");
+    let after = f.state.projects().get(&f.project_id).unwrap();
+    assert!(after.review.finder_rule_index);
+    assert_eq!(
+        after.review.finder, before.review.finder,
+        "the finder is untouched"
+    );
+    assert_eq!(
+        after.review.group_review_model,
+        before.review.group_review_model
+    );
+
+    let (_, text) = call(
+        &f.app,
+        "POST",
+        &url,
+        Some(json!({ "step": "finder_rule_index", "model": "maybe" })),
+    )
+    .await;
+    let reply: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(reply["ok"], json!(false), "{text}");
+    assert_eq!(
+        reply["message"],
+        json!("the rule index must be on or off"),
+        "{text}"
+    );
+    assert!(
+        f.state
+            .projects()
+            .get(&f.project_id)
+            .unwrap()
+            .review
+            .finder_rule_index,
+        "a refused word keeps the switch as it was"
+    );
+
+    let (_, text) = call(
+        &f.app,
+        "POST",
+        &url,
+        Some(json!({ "step": "finder_rule_index", "model": "off" })),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["ok"],
+        json!(true),
+        "{text}"
+    );
+    assert!(
+        !f.state
+            .projects()
+            .get(&f.project_id)
+            .unwrap()
+            .review
+            .finder_rule_index
+    );
+}

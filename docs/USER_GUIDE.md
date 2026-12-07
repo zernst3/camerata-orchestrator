@@ -1671,6 +1671,28 @@ Everything after the finder is the same for both: the possible-duplicate check, 
 The agent finder reviews with the rules as a checklist, so it needs the rules the operator selected,
 as the engine finder does.
 
+### The rule index (experimental, off by default)
+
+The **Rule index** row sits under **Finder model** in the project's Inspection settings ("Finder and
+models", on the inspection start screen, in Settings > This project and in Review > Settings). It is
+shown for the Agent finder only and offers two choices: **Off (the whole checklist)**, which is
+the default, or **On (experimental: an index, each rule opened when relevant)**. The choice is saved on the project the
+moment it is picked, like the other rows. On the command line, `camerata inspect --finder-rule-index`
+turns it on for that run (and for a resume of it).
+
+- **Off** is the agent finder exactly as described above: every rule's full text is in the checklist.
+- **On**, the checklist is a short index instead, one line per rule with its id, title, when it
+  applies and its stacks. Each rule's full text (its directive, suggested severity and options) is a
+  file of its own in the review room, `_camerata/rules/<rule id>.md`, which the agent opens when the
+  rule matters for the code it read. The answers are the same four. A **problems**, **clean** or
+  **not a problem here** answer counts only when the tool trace shows the agent opened that rule's
+  file; otherwise the rule is asked about once more, naming the file, and a rule still unopened after
+  that is recorded as not completed for that unit, never as clean. A **not applicable** answer may come
+  from the index line alone, with its one sentence saying what is absent.
+
+It is experimental: it aims to use fewer tokens per piece, and it stays off by default until graded
+runs show it finds as much as the whole checklist does.
+
 ### The estimate with the agent finder
 
 With the agent finder on, the pre-scan estimate shows, for each repository, a line such as
