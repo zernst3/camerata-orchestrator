@@ -1130,7 +1130,7 @@ async fn start_and_pause_at_the_limit(
         a.incomplete_reasons()
     );
     let counted = a.actual_usage.as_ref().map_or(0.0, |u| u.cost_usd);
-    (a.run_id.clone().expect("the run was saved"), limit, counted)
+    (a.run_id.expect("the run was saved"), limit, counted)
 }
 
 /// The limit "Run what remains" offers for the run, as the confirmation shows it.
