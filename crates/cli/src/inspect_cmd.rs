@@ -323,7 +323,7 @@ impl InspectArgs {
                 sample_size_per_run: defaults.sample_size_per_run,
                 finder: defaults.finder,
                 finder_moved_to_agent: false,
-                finder_rule_index: self.finder.rule_index,
+                finder_rule_index: self.finder.checked_rule_index(self.client_engagement)?,
             },
             efficiency,
             max_cost_usd,

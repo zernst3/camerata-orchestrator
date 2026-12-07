@@ -117,6 +117,9 @@ pub(super) struct PieceReport {
     pub partial_rules: Vec<PartialRule>,
     /// Rules this piece answered "not applicable".
     pub not_applicable: Vec<String>,
+    /// With the rule index on (#787): the rules among [`Self::not_applicable`] answered from the
+    /// index line alone (their file never read whole). Empty with the index off.
+    pub not_applicable_from_index: Vec<String>,
     /// Rules whose answer in this piece stood as "not a problem here".
     pub not_a_problem_here: Vec<String>,
     /// One line for each "not a problem here" answer (rule, place, reason), for the operator's
@@ -572,8 +575,8 @@ fn rules_message(view: &View) -> String {
     let unread = &view.outcome.unread_rule_files;
     if !unread.is_empty() {
         text.push_str(&format!(
-            "These rules were answered without reading their file, so the answer could not be \
-             used: {}. Read each rule's file, then answer the rule again.\n",
+            "These rules were answered without reading their whole file, so the answer could \
+             not be used: {}. Read each rule's file in full, then answer the rule again.\n",
             unread
                 .iter()
                 .map(|id| {
@@ -847,6 +850,7 @@ pub(super) fn report_of(
         .filter(|e| matches!(e.state, Effective::NotApplicable))
         .map(|e| e.rule.clone())
         .collect();
+    report.not_applicable_from_index = view.outcome.not_applicable_from_index.clone();
     report.not_a_problem_here = view
         .outcome
         .effective

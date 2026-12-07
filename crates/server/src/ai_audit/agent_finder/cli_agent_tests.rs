@@ -742,6 +742,186 @@ async fn the_command_line_transport_and_the_scripted_agent_give_the_same_parsed_
     assert_eq!(got, want);
 }
 
+// ── Parity with the rule index on (#787 round 2, must-fix 2) ───────────────────────────────────
+
+/// The rule file of [`parity_checklist`]'s one rule, and how many lines it has.
+const PARITY_RULE_FILE: &str = "_camerata/rules/R-1.md";
+
+/// The parity piece's room with the rule index on: the index as `checklist.md` and the rule's
+/// file beside it, as the runner builds it.
+fn index_room() -> Room {
+    let list = parity_checklist().with_rule_index(true);
+    Room::build(&piece(&["src/a.rs", "src/b.rs"]), &repo(), &list.render())
+        .room
+        .with_rule_files(&list.rule_files())
+        .expect("the room takes the rule file")
+}
+
+fn parity_rule_file_lines() -> usize {
+    let list = parity_checklist().with_rule_index(true);
+    let files = list.rule_files();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].0, PARITY_RULE_FILE);
+    files[0].1.lines().count()
+}
+
+/// How the agent treats the rule's file in one variant of the parity piece.
+#[derive(Clone, Copy, Debug)]
+enum RuleRead {
+    /// Read whole, by its absolute path on disk (the command line) or its room name.
+    Whole,
+    /// Only its first line (the heading), not the directive.
+    FirstLine,
+    /// Not read at all.
+    Not,
+}
+
+fn parity_script_with(read: RuleRead) -> Vec<ScriptStep> {
+    let mut steps = parity_script();
+    let count = match read {
+        RuleRead::Whole => Some(2000),
+        RuleRead::FirstLine => Some(1),
+        RuleRead::Not => None,
+    };
+    if let Some(count) = count {
+        steps.insert(
+            1,
+            ScriptStep::Read {
+                path: PARITY_RULE_FILE.into(),
+                first_line: 1,
+                count,
+            },
+        );
+    }
+    steps
+}
+
+fn parity_replay_with(read: RuleRead) -> String {
+    let lines = parity_rule_file_lines();
+    let mut records = vec![
+        call("p1", "Glob", json!({"pattern": "**/*.rs"})),
+        answer("p1", "src/a.rs\nsrc/b.rs", None, false),
+    ];
+    match read {
+        RuleRead::Whole => {
+            records.push(call(
+                "r1",
+                "Read",
+                json!({"file_path": format!("@ROOM@/{PARITY_RULE_FILE}")}),
+            ));
+            records.push(answer(
+                "r1",
+                "1\t## R-1: No unchecked handlers",
+                Some(lines),
+                false,
+            ));
+        }
+        RuleRead::FirstLine => {
+            records.push(call(
+                "r1",
+                "Read",
+                json!({"file_path": format!("@ROOM@/{PARITY_RULE_FILE}"), "limit": 1}),
+            ));
+            records.push(answer(
+                "r1",
+                "1\t## R-1: No unchecked handlers",
+                Some(1),
+                false,
+            ));
+        }
+        RuleRead::Not => {}
+    }
+    records.extend([
+        call("p2", "Read", json!({"file_path": "@ROOM@/src/a.rs"})),
+        answer("p2", "1\t// a line 1", Some(30), false),
+        call(
+            "p3",
+            "Read",
+            json!({"file_path": "@ROOM@/src/b.rs", "limit": 2}),
+        ),
+        answer("p3", "1\t// b line 1", Some(2), false),
+        call(
+            "p4",
+            "Write",
+            json!({"file_path": "@ROOM@/_camerata/out/problems-1.json", "content": "x"}),
+        ),
+        answer("p4", "ok", None, false),
+        call(
+            "p5",
+            "Write",
+            json!({"file_path": "@ROOM@/_camerata/out/checklist.json", "content": "x"}),
+        ),
+        answer("p5", "ok", None, false),
+    ]);
+    replay(&records)
+}
+
+/// With the rule index on, the command line transport (an absolute path on disk, `numLines` from
+/// the tool result) and the room's own reads (the API transport's path, played by
+/// `ScriptedAgent`) give the same checklist result: a whole read of the rule's file lets the
+/// `problems` answer stand, and a read of only its heading or no read leaves the rule not
+/// completed on both, named in `unread_rule_files`.
+#[tokio::test]
+async fn with_the_rule_index_on_both_transports_agree_on_which_rule_files_were_read() {
+    for (read, unread) in [
+        (RuleRead::Whole, Vec::<String>::new()),
+        (RuleRead::FirstLine, vec!["R-1".to_string()]),
+        (RuleRead::Not, vec!["R-1".to_string()]),
+    ] {
+        let rig = Rig::new().call(
+            1,
+            Some(parity_replay_with(read)),
+            &[
+                ("problems-1.json", problems_json(1, "src/a.rs")),
+                ("checklist.json", checklist_json()),
+            ],
+            OK_RESULT,
+        );
+        let list = parity_checklist().with_rule_index(true);
+        let scripted_room = index_room();
+        let scripted = ScriptedAgent::new(parity_script_with(read))
+            .run(&scripted_room, "b", &limits())
+            .await
+            .unwrap();
+        let cli_room = index_room();
+        let cli = rig.agent().run(&cli_room, "b", &limits()).await.unwrap();
+        let want = parity_summary(&scripted_room, &list, &scripted);
+        let got = parity_summary(&cli_room, &list, &cli);
+        assert_eq!(got, want, "{read:?}");
+        assert_eq!(want.checklist.unread_rule_files, unread, "{read:?}");
+        assert_eq!(
+            want.checklist.not_completed.is_empty(),
+            unread.is_empty(),
+            "{read:?}: {:?}",
+            want.checklist
+        );
+    }
+}
+
+/// The command line parser maps an absolute Read of a rule file on disk to the room's name for
+/// it, with the lines the tool result says it returned.
+#[test]
+fn an_absolute_read_of_a_rule_file_is_traced_under_its_room_name() {
+    let stream = replay(&[
+        call(
+            "r1",
+            "Read",
+            json!({"file_path": format!("/room/{PARITY_RULE_FILE}")}),
+        ),
+        answer("r1", "1\t## R-1: No unchecked handlers", Some(2), false),
+    ]);
+    let parsed = parse_session(&stream, &[PathBuf::from("/room")], &BTreeMap::new());
+    assert!(
+        matches!(
+            parsed.trace.as_slice(),
+            [ToolEvent::Read { path, first_line: 1, lines_returned: 2, .. }]
+                if path == PARITY_RULE_FILE
+        ),
+        "{:?}",
+        parsed.trace
+    );
+}
+
 // ── Round 1 fixes ───────────────────────────────────────────────────────────────────────────────
 
 fn args_after(args: &str, flag: &str) -> Option<String> {

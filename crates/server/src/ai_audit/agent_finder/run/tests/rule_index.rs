@@ -107,6 +107,55 @@ async fn a_not_applicable_answer_from_the_index_alone_needs_no_follow_up() {
     assert!(extras
         .not_applicable_rules
         .contains(&"SEC-TWO-1".to_string()));
+    // Round 2, question 6: the rate the index is judged on, counted for the repository and
+    // written to the ledger beside the run's other runner notes.
+    let answers = extras.rule_index_answers.expect("the index was on");
+    assert_eq!(answers.not_applicable_from_index, 2, "{answers:?}");
+    assert_eq!(answers.not_applicable, 2, "{answers:?}");
+    assert!(answers.rules_asked >= 2, "{answers:?}");
+    let mut ledger = crate::scan_ledger::ScanLedger::new();
+    extras.note_after_rules(&mut ledger, "acme/app");
+    assert!(
+        ledger.runner_notes().iter().any(|n| n
+            == &format!(
+                "acme/app: rule index: 2 of {} rule answers were not applicable from the index \
+                 line alone, without reading the rule's file (2 not applicable in all).",
+                answers.rules_asked
+            )),
+        "{:?}",
+        ledger.runner_notes()
+    );
+}
+
+/// With the index off nothing is counted and the ledger gets no rule index line.
+#[tokio::test]
+async fn with_the_index_off_no_rule_index_figures_are_recorded() {
+    let mut steps = vec![read_all("_camerata/checklist.md", 400)];
+    steps.extend(full_script(
+        &[("src/a.rs", 6), ("src/b.rs", 4)],
+        vec![],
+        vec![],
+        vec![
+            json!({"rule": "ARCH-ONE-1", "answer": "not_applicable",
+                   "reason": "This part has no data access."}),
+            json!({"rule": "SEC-TWO-1", "answer": "not_applicable",
+                   "reason": "This part has no entry point."}),
+        ],
+    ));
+    let agent = ScriptedAgent::new(steps);
+    let (_, _, _, _, _, extras) =
+        run_with(&agent, &repo_files(), &rules(), &corpus(), &options()).await;
+    assert_eq!(extras.rule_index_answers, None);
+    let mut ledger = crate::scan_ledger::ScanLedger::new();
+    extras.note_after_rules(&mut ledger, "acme/app");
+    assert!(
+        !ledger
+            .runner_notes()
+            .iter()
+            .any(|n| n.contains("rule index")),
+        "{:?}",
+        ledger.runner_notes()
+    );
 }
 
 /// Records what the room held when the run started, then plays the script.
@@ -189,4 +238,96 @@ async fn the_room_holds_the_index_and_one_file_per_rule_only_with_the_setting_on
             assert!(!checklist.contains("_camerata/rules/"), "{checklist}");
         }
     }
+}
+
+/// #787 round 2, question 2, cockpit: a client engagement on the agent finder with the rule
+/// index on is refused by the client lock on both audit routes, before any repository is read.
+/// The same project with the index off passes the lock.
+#[tokio::test]
+async fn a_client_engagement_refuses_the_rule_index_on_both_audit_routes() {
+    use crate::AuditJobOptions;
+    use crate::AuditReq;
+    use axum::extract::State;
+    use axum::Json;
+    let req = || AuditReq {
+        repos: vec!["acme/never-read".to_string()],
+        ..serde_json::from_value(serde_json::json!({ "repos": [] })).unwrap()
+    };
+    let state = crate::AppState::new(std::sync::Arc::new(crate::InMemoryStoryStore::new()));
+    let p = state
+        .projects
+        .create("Client agent", vec!["acme/never-read".to_string()])
+        .unwrap();
+    assert!(p.client_engagement, "a new project is a client engagement");
+    assert_eq!(
+        p.review.finder,
+        camerata_api_types::project::ProjectFinder::Agent
+    );
+    state
+        .projects
+        .set_backend(&p.id, crate::project::ProjectBackend::Api)
+        .unwrap();
+    // Set as a project saved by an earlier build, or before it became a client engagement.
+    state
+        .projects
+        .set_review_settings(
+            &p.id,
+            camerata_api_types::project::ReviewSettings {
+                finder_rule_index: true,
+                ..p.review.clone()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let project = state.projects.get(&p.id).unwrap();
+    let controls = req().run_controls_for_project(Some(&project));
+    assert_eq!(
+        crate::client_lock_refusal_for_scan(
+            Some(&project),
+            Some("claude-sonnet-5"),
+            Some("claude-sonnet-5"),
+            false,
+            &controls,
+        )
+        .as_deref(),
+        Some(crate::client_lock::RULE_INDEX_REFUSAL)
+    );
+    let Json(report) = crate::onboard_audit(State(state.clone()), Json(req())).await;
+    assert!(report.blocked, "{:?}", report.message);
+    assert_eq!(
+        report.message.as_deref(),
+        Some(crate::client_lock::RULE_INDEX_REFUSAL)
+    );
+    assert_eq!(report.files_scanned, 0);
+    let job_id = crate::start_audit_job(&state, req(), AuditJobOptions::default()).await;
+    let job = state.jobs.get(&job_id).expect("the job exists");
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    assert_eq!(
+        job.message.as_deref(),
+        Some(crate::client_lock::RULE_INDEX_REFUSAL)
+    );
+    // With the index off the lock lets the same project through.
+    state
+        .projects
+        .set_review_settings(
+            &p.id,
+            camerata_api_types::project::ReviewSettings {
+                finder_rule_index: false,
+                ..project.review.clone()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let project = state.projects.get(&p.id).unwrap();
+    let controls = req().run_controls_for_project(Some(&project));
+    assert_eq!(
+        crate::client_lock_refusal_for_scan(
+            Some(&project),
+            Some("claude-sonnet-5"),
+            Some("claude-sonnet-5"),
+            false,
+            &controls,
+        ),
+        None
+    );
 }

@@ -283,6 +283,28 @@ fn rule_file(id: &str) -> String {
     format!("_camerata/rules/{id}.md")
 }
 
+/// How many lines the rule file of `id` has: a read of that many from line 1 reads it whole.
+fn whole(id: &str) -> usize {
+    let path = rule_file(id);
+    indexed()
+        .rule_files()
+        .into_iter()
+        .find(|(p, _)| *p == path)
+        .unwrap_or_else(|| panic!("{id} has a rule file"))
+        .1
+        .lines()
+        .count()
+}
+
+fn read_from(path: &str, first_line: usize, lines_returned: usize) -> ToolEvent {
+    ToolEvent::Read {
+        path: path.into(),
+        first_line,
+        line_count: 2_000,
+        lines_returned,
+    }
+}
+
 fn answer(rule: &str, kind: AnswerKind) -> RuleAnswer {
     let at = Place {
         path: CODE.into(),
@@ -358,7 +380,10 @@ fn an_answer_for_a_rule_whose_file_was_never_read_is_not_usable() {
     let trace = [
         read(CODE, 3),
         read("_camerata/checklist.md", 60),
-        read(&format!("./{}", rule_file("RUST-ERR-2")), 2),
+        read(
+            &format!("./{}", rule_file("RUST-ERR-2")),
+            whole("RUST-ERR-2"),
+        ),
     ];
     let outcome = indexed().check(&answers(), &[problem()], &trace, &piece_lines());
     for id in ["ARCH-LAYER-1", "RUST-MONEY-1", "SEC-NOT-IN-CORPUS-1"] {
@@ -399,7 +424,7 @@ fn reading_every_rule_file_makes_the_same_answers_usable() {
         "RUST-MONEY-1",
         "SEC-NOT-IN-CORPUS-1",
     ] {
-        trace.push(read(&rule_file(id), 2));
+        trace.push(read(&rule_file(id), whole(id)));
     }
     let outcome = indexed().check(&answers(), &[problem()], &trace, &piece_lines());
     assert!(outcome.unread_rule_files.is_empty());
@@ -522,7 +547,10 @@ fn a_worse_answer_beside_an_unread_one_still_stands() {
         .unread_rule_files
         .contains(&"RUST-MONEY-1".to_string()));
     // Read it, and the problems answer stands.
-    let trace = [read(CODE, 3), read(&rule_file("RUST-MONEY-1"), 2)];
+    let trace = [
+        read(CODE, 3),
+        read(&rule_file("RUST-MONEY-1"), whole("RUST-MONEY-1")),
+    ];
     let outcome = indexed().check(&file, &[problem()], &trace, &piece_lines());
     assert_eq!(
         state_of(&outcome, "RUST-MONEY-1"),
@@ -531,4 +559,138 @@ fn a_worse_answer_beside_an_unread_one_still_stands() {
     assert!(!outcome
         .unread_rule_files
         .contains(&"RUST-MONEY-1".to_string()));
+}
+
+// ── Round 2 ─────────────────────────────────────────────────────────────────────────────────────
+
+/// Round 2 nit: a rule file counts as read only when the Reads cover every line of it. A read of
+/// its heading alone did not show the directive; two reads that together cover it do.
+#[test]
+fn a_rule_file_counts_as_read_only_when_every_line_of_it_was_read() {
+    let id = "RUST-MONEY-1";
+    let lines = whole(id);
+    assert!(
+        lines >= 3,
+        "the made-up rule file has a heading, a directive and a severity"
+    );
+    let file = ChecklistFile {
+        citations: Vec::new(),
+        answers: vec![answer(id, AnswerKind::Clean)],
+    };
+    let check = |trace: &[ToolEvent]| {
+        let mut list = indexed();
+        list.rules.retain(|r| r.id == id);
+        list.check(&file, &[problem()], trace, &piece_lines())
+    };
+    // The heading only.
+    let outcome = check(&[read(CODE, 3), read(&rule_file(id), 1)]);
+    assert_eq!(outcome.unread_rule_files, [id]);
+    // Everything but the last line.
+    let outcome = check(&[read(CODE, 3), read(&rule_file(id), lines - 1)]);
+    assert_eq!(outcome.unread_rule_files, [id]);
+    // Two reads that meet: the whole file.
+    let outcome = check(&[
+        read(CODE, 3),
+        read_from(&rule_file(id), 2, lines - 1),
+        read(&rule_file(id), 1),
+    ]);
+    assert!(outcome.unread_rule_files.is_empty(), "{outcome:?}");
+    assert!(matches!(state_of(&outcome, id), Effective::Clean(_)));
+    // Two reads with a gap between them.
+    let outcome = check(&[
+        read(CODE, 3),
+        read(&rule_file(id), 1),
+        read_from(&rule_file(id), 3, lines - 2),
+    ]);
+    assert_eq!(outcome.unread_rule_files, [id]);
+}
+
+/// Round 2 nit: the rule file's name is matched ignoring letter case. On a disk that ignores case
+/// (macOS) a read of `rust-money-1.md` read `RUST-MONEY-1.md`; names are unique ignoring case.
+#[test]
+fn a_read_of_the_rule_file_in_another_letter_case_counts() {
+    let id = "RUST-MONEY-1";
+    let mut list = indexed();
+    list.rules.retain(|r| r.id == id);
+    let file = ChecklistFile {
+        citations: Vec::new(),
+        answers: vec![answer(id, AnswerKind::Clean)],
+    };
+    let trace = [
+        read(CODE, 3),
+        read("_camerata/rules/rust-money-1.md", whole(id)),
+    ];
+    let outcome = list.check(&file, &[problem()], &trace, &piece_lines());
+    assert!(outcome.unread_rule_files.is_empty(), "{outcome:?}");
+    assert!(matches!(state_of(&outcome, id), Effective::Clean(_)));
+}
+
+/// Round 2, question 6: the rules answered `not_applicable` without a whole read of their file
+/// are counted, in checklist order; one whose file was read is not, and with the index off
+/// nothing is.
+#[test]
+fn not_applicable_answers_from_the_index_alone_are_counted() {
+    let file = ChecklistFile {
+        citations: Vec::new(),
+        answers: vec![
+            not_applicable("ARCH-LAYER-1"),
+            not_applicable("RUST-ERR-2"),
+            not_applicable("RUST-MONEY-1"),
+            answer("SEC-NOT-IN-CORPUS-1", AnswerKind::Clean),
+        ],
+    };
+    let trace = [
+        read(CODE, 3),
+        read(&rule_file("RUST-ERR-2"), whole("RUST-ERR-2")),
+        read(&rule_file("RUST-MONEY-1"), 1),
+    ];
+    let outcome = indexed().check(&file, &[problem()], &trace, &piece_lines());
+    assert_eq!(
+        outcome.not_applicable_from_index,
+        ["ARCH-LAYER-1", "RUST-MONEY-1"]
+    );
+    let off = indexed()
+        .with_rule_index(false)
+        .check(&file, &[problem()], &trace, &piece_lines());
+    assert!(off.not_applicable_from_index.is_empty());
+}
+
+fn not_applicable(rule: &str) -> RuleAnswer {
+    RuleAnswer {
+        reason: Some("No such code here.".into()),
+        ..answer(rule, AnswerKind::NotApplicable)
+    }
+}
+
+/// Round 2, question 3: "When it applies" shows only a real `qualifies` line. A rule whose
+/// summary is only its decision's rationale (or its title) gets no such part.
+#[test]
+fn when_it_applies_is_shown_only_for_a_real_qualifies_line() {
+    let mut corpus = made_up_corpus();
+    let mut why_only = camerata_rules::bare_rule("RUST-WHY-1", "rust");
+    why_only.title = "A rule with only a rationale".into();
+    why_only.decision_why = Some("Because it once went wrong.".into());
+    why_only.summary = "Because it once went wrong.".into();
+    corpus.push(why_only);
+    let mut rules = made_up_rules();
+    rules.push(AuditRule::new("RUST-WHY-1", "Keep it right."));
+    let list = build(&rules, &corpus, &made_up_piece(), true).with_rule_index(true);
+    let text = list.render();
+    let line = |id: &str| -> String {
+        text.lines()
+            .find(|l| l.starts_with(&format!("- {id} |")))
+            .unwrap_or_else(|| panic!("no index line for {id}:\n{text}"))
+            .to_string()
+    };
+    assert!(
+        !line("RUST-WHY-1").contains("When it applies"),
+        "{}",
+        line("RUST-WHY-1")
+    );
+    assert!(
+        line("RUST-MONEY-1")
+            .contains("When it applies: Code that adds, stores or compares amounts of money."),
+        "{}",
+        line("RUST-MONEY-1")
+    );
 }

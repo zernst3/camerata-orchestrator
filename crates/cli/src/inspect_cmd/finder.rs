@@ -38,6 +38,31 @@ pub struct FinderArgs {
     pub rule_index: bool,
 }
 
+impl FinderArgs {
+    /// `--finder-rule-index`, refused where it cannot apply, before anything is read or spent:
+    /// on a client engagement (the index is experimental and stays on internal runs until graded
+    /// runs show it finds as much as the whole checklist, refused the way `--finder-force-pieces`
+    /// is) and without the agent finder (the engine reads no checklist, so the flag would be
+    /// ignored without a word).
+    pub fn checked_rule_index(&self, client_engagement: bool) -> Result<bool, String> {
+        if !self.rule_index {
+            return Ok(false);
+        }
+        if client_engagement {
+            return Err(
+                "--finder-rule-index is for internal runs only until graded runs show it finds as \
+                 much as the whole checklist. Pass --internal if this is your own development and \
+                 not client work."
+                    .to_string(),
+            );
+        }
+        if self.finder != FinderChoice::Agent {
+            return Err("--finder-rule-index needs --finder agent.".to_string());
+        }
+        Ok(true)
+    }
+}
+
 /// Parse `--finder`.
 pub fn parse_finder(s: &str) -> Result<FinderChoice, String> {
     match s.trim().to_ascii_lowercase().as_str() {

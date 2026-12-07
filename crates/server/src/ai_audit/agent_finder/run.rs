@@ -113,6 +113,31 @@ pub struct FinderExtras {
     pub rules_with_problems: Vec<String>,
     /// One convention record for each rule with options the finder judged for this repo.
     pub conventions: Vec<RuleConvention>,
+    /// With the rule index on (#787): the figures the index is judged on. `None` with it off.
+    pub rule_index_answers: Option<RuleIndexAnswers>,
+}
+
+/// How a repository's pieces answered their rules with the rule index on (#787): the rate of
+/// `not_applicable` answers given from the index line alone is what the graded runs judge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RuleIndexAnswers {
+    /// Rules on the pieces' checklists, one for each piece that owed the rule an answer.
+    pub rules_asked: usize,
+    /// Of those, the answers that stood as `not_applicable`.
+    pub not_applicable: usize,
+    /// Of those, the ones given without a whole read of the rule's file.
+    pub not_applicable_from_index: usize,
+}
+
+impl RuleIndexAnswers {
+    /// The ledger line for `repo`: operator only, beside the run's other runner notes.
+    pub fn ledger_note(&self, repo: &str) -> String {
+        format!(
+            "{repo}: rule index: {} of {} rule answers were not applicable from the index line \
+             alone, without reading the rule's file ({} not applicable in all).",
+            self.not_applicable_from_index, self.rules_asked, self.not_applicable
+        )
+    }
 }
 
 impl FinderExtras {
@@ -144,6 +169,9 @@ impl FinderExtras {
     /// repository are recorded (a partial mark needs the rule's entry).
     pub fn note_after_rules(&self, ledger: &mut ScanLedger, repo: &str) {
         ledger.record_finder_coverage(repo, self.coverage.iter().map(finder_coverage_record));
+        if let Some(answers) = &self.rule_index_answers {
+            ledger.record_runner_notes(vec![answers.ledger_note(repo)]);
+        }
         for p in &self.partial_rules {
             ledger.note_partial_rule(&p.rule_id, repo, p.reason.clone());
         }
@@ -415,17 +443,24 @@ async fn run_work(shared: &Shared<'_>, index: usize, work: Work) -> PieceReport 
     let not_served = built.not_served;
     // With the rule index on, each rule's text is its own file. The paths come from the
     // checklist (one file per rule, under the rules folder, never the same file twice), so the
-    // room accepts them; if it ever refused one, every rule's file is left out and every answer
-    // that needs one is refused in the check, never accepted.
-    let room = match built.room.with_rule_files(&list.rule_files()) {
-        Ok(room) => room,
+    // room accepts them. If it ever refused one, this piece is reviewed the old way instead: the
+    // whole checklist in the room and the check without the read rule, both from the same list,
+    // so the piece is neither left partial nor checked against files it was never given.
+    let (list, room) = match built.room.with_rule_files(&list.rule_files()) {
+        Ok(room) => (list, room),
         Err(e) => {
-            if let Some(m) = shared.meter {
-                m.record_note(format!(
-                    "The agent finder could not add the rule files to a part's review room ({e})."
-                ));
+            let note = format!(
+                "The agent finder could not add the rule files to the review room of {} ({e}), \
+                 so that part was reviewed with the whole checklist instead of the rule index.",
+                piece.key
+            );
+            match shared.meter {
+                Some(m) => m.record_note(note),
+                None => tracing::warn!("{note}"),
             }
-            Room::build(&piece, shared.files, &list.render()).room
+            let list = list.with_rule_index(false);
+            let room = Room::build(&piece, shared.files, &list.render()).room;
+            (list, room)
         }
     };
     match work {
@@ -1273,6 +1308,15 @@ pub async fn find_repo(
                 entry.2 += 1;
             }
         }
+    }
+    if options.rule_index {
+        let mut answers = RuleIndexAnswers::default();
+        for r in &reports {
+            answers.rules_asked += r.checklist_rules.len();
+            answers.not_applicable += r.not_applicable.len();
+            answers.not_applicable_from_index += r.not_applicable_from_index.len();
+        }
+        extras.rule_index_answers = Some(answers);
     }
     for r in &mut reports {
         if let Some(c) = r.coverage.take() {

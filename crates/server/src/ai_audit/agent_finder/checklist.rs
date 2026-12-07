@@ -33,9 +33,10 @@ pub struct ChecklistRule {
     pub max_severity: Option<String>,
     /// Empty for a rule with no options.
     pub options: Vec<ChecklistOption>,
-    /// When the rule applies: the corpus rule's summary (its `qualifies` text, else its decision
-    /// rationale), on one line. `None` when the corpus does not hold the rule or the summary only
-    /// repeats the title. Shown only on the rule index line.
+    /// When the rule applies: the corpus rule's `qualifies` text, on one line. `None` when the
+    /// corpus does not hold the rule or the rule has no `qualifies` line (its summary is then the
+    /// decision's rationale or the title, which say why the rule exists, not when it applies).
+    /// Shown only on the rule index line.
     pub applies_when: Option<String>,
     /// The rule's stack tags: its corpus domain and any extra domains. Shown only on the rule
     /// index line.
@@ -184,6 +185,10 @@ pub struct CheckOutcome {
     /// `problems` or `not_a_problem_here`) was given while the trace shows no read of the rule's
     /// file. In checklist order; always among [`Self::not_completed`]. Empty with the index off.
     pub unread_rule_files: Vec<String>,
+    /// With the rule index on: rules whose answer stood as `not_applicable` while the trace shows
+    /// no whole read of the rule's file, so the answer came from the index line alone. In
+    /// checklist order. The issue judges the index on this rate (#787); empty with the index off.
+    pub not_applicable_from_index: Vec<String>,
     /// Citations to a rule that is not on the checklist (the problem stays uncited).
     pub foreign_citations: Vec<Citation>,
     /// Citations to a rule on the checklist about a problem that exists.
@@ -240,7 +245,8 @@ pub fn build(
             .unwrap_or_default();
         let title = corpus_rule.map_or_else(|| rule.id.clone(), |r| r.title.clone());
         let applies_when = corpus_rule
-            .map(|r| one_line(&r.summary))
+            .and_then(camerata_rules::Rule::qualifies)
+            .map(one_line)
             .filter(|s| !s.is_empty() && *s != one_line(&title));
         out.push(ChecklistRule {
             id: rule.id.clone(),
@@ -504,10 +510,10 @@ impl Checklist {
             checklist_steps!(),
             "This list is an index: one line for each rule, with its id, its title, when it \
              applies, its stacks and the file that holds its full text (its directive, suggested \
-             severity and options). Open a rule's file and read it whenever the rule is relevant \
-             to code you read, and always before you cite the rule or answer it `problems`, \
-             `clean` or `not_a_problem_here`: such an answer for a rule whose file you did not \
-             read is not accepted. You may answer `not_applicable` from the index line alone \
+             severity and options). Open a rule's file and read all of it whenever the rule is \
+             relevant to code you read, and always before you cite the rule or answer it \
+             `problems`, `clean` or `not_a_problem_here`: such an answer for a rule whose whole \
+             file you did not read is not accepted. You may answer `not_applicable` from the index line alone \
              when this part has no code of the kind the rule governs, with the one sentence \
              saying what is absent.\n\n",
             super::brief_text::safety_rules!(),
@@ -600,28 +606,47 @@ impl Checklist {
             .iter()
             .map(|r| r.id.to_ascii_uppercase())
             .collect();
-        // With the rule index on: the rule files a Read returned lines of. Fail closed: a trace
-        // that is empty, or holds no such read, proves no rule was read.
-        let rule_files_read: std::collections::BTreeSet<String> = if self.rule_index {
-            trace
-                .iter()
-                .filter_map(|e| match e {
-                    ToolEvent::Read {
-                        path,
-                        lines_returned,
-                        ..
-                    } if *lines_returned > 0 => super::room::normalize(path),
-                    _ => None,
-                })
-                .collect()
-        } else {
-            std::collections::BTreeSet::new()
+        // With the rule index on: the lines of each rule file the Reads returned, by the file's
+        // name in lower case (names are unique ignoring case, and a disk that ignores case serves
+        // `rust-money-1.md` for `RUST-MONEY-1.md`). Fail closed: a trace that is empty, or holds
+        // no such read, proves no rule was read.
+        let mut rule_reads: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+        if self.rule_index {
+            for e in trace {
+                if let ToolEvent::Read {
+                    path,
+                    first_line,
+                    lines_returned,
+                    ..
+                } = e
+                {
+                    if let (true, Some(name)) = (*lines_returned > 0, super::room::normalize(path))
+                    {
+                        let first = (*first_line).max(1);
+                        rule_reads
+                            .entry(name.to_ascii_lowercase())
+                            .or_default()
+                            .push((first, first + lines_returned - 1));
+                    }
+                }
+            }
+        }
+        // A rule file counts as read only when the Reads cover every one of its lines: a read of
+        // its heading alone did not show the directive (partial input is never good).
+        let rule_files = self.rule_files();
+        let read_whole = |index: usize| -> bool {
+            let Some((path, text)) = rule_files.get(index) else {
+                return false;
+            };
+            let lines = text.split_inclusive('\n').count().max(1);
+            rule_reads
+                .get(&path.to_ascii_lowercase())
+                .is_some_and(|ranges| covers(ranges, lines))
         };
-        let rule_paths = self.rule_file_paths();
         let mut out = CheckOutcome::default();
-        for (rule, rule_path) in self.rules.iter().zip(&rule_paths) {
-            // An answer that needs the rule's text, for a rule whose file was never read.
-            let unread = self.rule_index && !rule_files_read.contains(rule_path);
+        for (index, rule) in self.rules.iter().enumerate() {
+            // An answer that needs the rule's text, for a rule whose file was not read whole.
+            let unread = self.rule_index && !read_whole(index);
             let given: Vec<&RuleAnswer> = answers
                 .answers
                 .iter()
@@ -756,6 +781,9 @@ impl Checklist {
                     out.unread_rule_files.push(rule.id.clone());
                 }
             }
+            if unread && matches!(state, Effective::NotApplicable) {
+                out.not_applicable_from_index.push(rule.id.clone());
+            }
             out.downgraded_clean.dedup();
             out.effective.push(EffectiveAnswer {
                 rule: rule.id.clone(),
@@ -772,6 +800,20 @@ impl Checklist {
         }
         out
     }
+}
+
+/// Whether the inclusive line ranges cover every line from 1 to `lines`.
+fn covers(ranges: &[(usize, usize)], lines: usize) -> bool {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_unstable();
+    let mut next = 1usize;
+    for (a, b) in sorted {
+        if a > next {
+            break;
+        }
+        next = next.max(b + 1);
+    }
+    next > lines
 }
 
 /// Add the option counts of a unit's pieces and apply the two thirds rule: an option with at

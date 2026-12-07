@@ -718,8 +718,8 @@ mod review_settings_tests {
             .contains("finder_moved_to_agent"));
     }
 
-    /// #787: the rule index is off for a new project and for one saved before it existed, a
-    /// project with it off writes no key (its file is unchanged), and on survives a save.
+    /// #787: the rule index is off for a new project and for one saved before it existed. A
+    /// project with it off writes no key (its file is unchanged); on survives a save.
     #[test]
     fn the_rule_index_is_off_by_default_and_written_only_when_on() {
         assert!(!ReviewSettings::default().finder_rule_index);

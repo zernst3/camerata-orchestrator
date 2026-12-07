@@ -994,6 +994,14 @@ fn set_finder_rule_index(state: &AppState, id: &str, word: &str) -> Json<serde_j
     let Some(project) = state.projects.get(id) else {
         return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
     };
+    // A client engagement refuses the experimental index until it is graded (the client lock).
+    // Turning it off is always allowed.
+    if on && project.client_engagement {
+        return Json(serde_json::json!({
+            "ok": false,
+            "message": crate::client_lock::RULE_INDEX_REFUSAL,
+        }));
+    }
     let settings = camerata_api_types::project::ReviewSettings {
         finder_rule_index: on,
         ..project.review
