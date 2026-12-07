@@ -1,10 +1,10 @@
 //! `BrowserProviderChecker`: deterministic detection of `AI-APP-NO-BROWSER-PROVIDER-CALLS-1`
 //! (#371), a model provider key that ships to the browser because client code calls the provider
 //! itself. Grounded in the OpenAI and Anthropic TypeScript SDK docs (the `dangerouslyAllowBrowser`
-//! option), OWASP LLM02:2025, OWASP LLM10:2025 and CWE-522; see
-//! `crates/rules/principles/ai-app/ai-app-no-browser-provider-calls-1.toml`.
+//! option), the Gemini JavaScript SDKs (#810), OWASP LLM02:2025, OWASP LLM10:2025 and CWE-522;
+//! see `crates/rules/principles/ai-app/ai-app-no-browser-provider-calls-1.toml`.
 //!
-//! # The two cases
+//! # The three cases
 //!
 //! 1. **The SDK switch.** `dangerouslyAllowBrowser: true` (or `= true`, or the option name
 //!    quoted) in code. The SDKs refuse to run in a browser unless told to, so the switch is the
@@ -26,8 +26,12 @@
 //!    never a Defect, since a plain call says nothing about where it runs, but it is not
 //!    silent either: it is one `NotAssessed` row at the host line, with the reason the runtime
 //!    is not determined.
+//! 3. **A Gemini SDK client built with a key** (#810, [`gemini`]). The Gemini SDKs run in a
+//!    browser with no switch, so the client itself is read: a Defect in browser code, nothing in
+//!    server code, `NotAssessed` where the runtime is not determined, and nothing for a client
+//!    with no key. See that module for the import forms and the key.
 //!
-//! A file worth reading (it names the switch or a provider host) that the highlighter cannot
+//! A file worth reading (it names the switch, a provider host or a Gemini SDK) that the highlighter cannot
 //! read within its limits (time, line length and nesting depth) is one `NotAssessed` row at
 //! line 1, unless it is server code.
 //!
@@ -131,24 +135,28 @@ impl ArchChecker for BrowserProviderChecker {
             if !server_code {
                 out.extend(switch_findings(&view));
             }
+            let reason = fact.reason().map_or(NOT_SHOWN, |r| r.as_str());
             match runtime {
                 Some(Runtime::Browser) => out.extend(call_findings(&view)),
                 Some(_) => {}
                 None => {
-                    let reason = fact.reason().map_or(NOT_SHOWN, |r| r.as_str());
                     out.extend(call_hits(&view).into_iter().map(|(line, host)| {
                         not_assessed(path, line, undetermined_message(&host, reason))
                     }));
                 }
             }
+            out.extend(gemini::rows(&view, runtime.copied(), reason));
         }
         out
     }
 }
 
-/// The cheap pre-check before any parse: the switch's name, or a provider host, anywhere.
+/// The cheap pre-check before any parse: the switch's name, a provider host or a Gemini SDK
+/// package or client class, anywhere.
 fn worth_reading(content: &str) -> bool {
-    content.contains(BROWSER_SWITCH) || provider_host_in(content).is_some()
+    content.contains(BROWSER_SWITCH)
+        || provider_host_in(content).is_some()
+        || gemini::names_a_gemini_sdk(content)
 }
 
 // ── Case 1: the SDK switch ──────────────────────────────────────────────────────────────────
@@ -207,23 +215,27 @@ fn enclosing_call(view: &CodeView<'_>, at: usize) -> Option<Range<usize>> {
 /// binding the call names, directly or through a same-file binding one step away. Any other
 /// option (a proxy URL, a model name) is not the key, so it never decides the pointer.
 fn reads_public_env(view: &CodeView<'_>, range: Range<usize>) -> bool {
+    with_bindings(view, range)
+        .into_iter()
+        .flat_map(|scope| option_values(view, scope, &["apiKey"]))
+        .any(|value| key_reads_public_env(view, value))
+}
+
+/// Whether a key's value reads a public-prefixed environment variable, directly or through a
+/// same-file binding one step away.
+fn key_reads_public_env(view: &CodeView<'_>, value: Range<usize>) -> bool {
     let direct = |r: Range<usize>| {
         view.identifiers_in(r.clone())
             .iter()
             .any(|w| public_name(w))
             || view.strings_in(r).any(|s| public_name(&s.text))
     };
-    with_bindings(view, range)
-        .into_iter()
-        .flat_map(|scope| option_values(view, scope, &["apiKey"]))
-        .any(|value| {
-            direct(value.clone())
-                || view
-                    .identifiers_in(value)
-                    .iter()
-                    .filter_map(|w| view.initializer_of(w))
-                    .any(direct)
-        })
+    direct(value.clone())
+        || view
+            .identifiers_in(value)
+            .iter()
+            .filter_map(|w| view.initializer_of(w))
+            .any(direct)
 }
 
 /// `range` and the initializer of every same-file binding an identifier in it names, one step.
@@ -537,8 +549,9 @@ fn undetermined_message(host: &str, reason: &str) -> String {
 
 fn unreadable_message() -> String {
     "Not assessed: this file could not be read within the highlighter's limits on time, line \
-     length and nesting depth, so whether it switches an AI SDK client on for the browser or \
-     calls a model API with an auth header is not known. \
+     length and nesting depth, so whether it switches an AI SDK client on for the browser, \
+     builds a Gemini SDK client with a key or calls a model API with an auth header is not \
+     known. \
      Check it by hand, move any such call behind the app's own server endpoint, rotate any key \
      that shipped and re-run the inspection."
         .to_string()
@@ -569,6 +582,8 @@ fn violation(path: &str, line: usize, message: String) -> ArchViolation {
         severity: SEVERITY_HIGH,
     }
 }
+
+mod gemini;
 
 #[cfg(test)]
 mod tests;
