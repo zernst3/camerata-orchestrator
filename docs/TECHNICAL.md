@@ -4704,7 +4704,9 @@ The Engine finder is being removed (#283). What happens to each of its files, te
 (keep, move or delete, and why) is in
 [`docs/design/engine-finder-removal-ledger.md`](design/engine-finder-removal-ledger.md);
 `crates/server/tests/engine_finder_removal_ledger.rs` fails when a file under `ai_audit/` has no
-row there.
+row there, when a file the caller sweep finds (the search terms are in the ledger and in the
+test's `SWEEP_TERMS`) has no caller row, when a row gives no reason or when a file marked move or
+delete defines a `pub` item other code uses and its row does not say where that item goes.
 
 | Step | What it does | Model |
 |---|---|---|
