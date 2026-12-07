@@ -268,16 +268,15 @@ fn the_line_follows_the_tables() {
         })
         .map(|(fw, _)| *fw)
         .collect();
-    // The frameworks whose rows name only the shared groups (api-layer, ui, fullstack), and AI
-    // app, whose own domain has no rules yet (DOMAINS_AWAITING_FIRST_RULE).
-    assert_eq!(general_only, ["Leptos", "Actix", "Svelte", "AI app"]);
+    // The frameworks whose rows name only the shared groups (api-layer, ui, fullstack).
+    assert_eq!(general_only, ["Leptos", "Actix", "Svelte"]);
 }
 
-/// Review round 2: a stack whose own domain is still waiting for its first rule (AI app, the
-/// `ai-app` domain) was read under the general rules only, so Coverage says so. The line drops by
-/// itself when the domain leaves DOMAINS_AWAITING_FIRST_RULE.
+/// Review round 3: AI app has its first rule (#371), so its own `ai-app` group has rules and a
+/// stack with AI libraries is not "read under the general rules only". The domain left
+/// DOMAINS_AWAITING_FIRST_RULE with that rule, so no AI app line remains.
 #[test]
-fn an_ai_app_is_read_under_the_general_rules_only_until_its_first_rule() {
+fn an_ai_app_gets_no_general_rules_line_once_it_has_a_rule() {
     let s = stack(&[
         ("src/ai.ts", "export const a = 1;\n"),
         (
@@ -286,9 +285,10 @@ fn an_ai_app_is_read_under_the_general_rules_only_until_its_first_rule() {
         ),
     ]);
     assert!(s.frameworks.iter().any(|f| f == "AI app"), "{s:?}");
-    assert_eq!(
-        general_rules_only_lines(&s),
-        ["AI app: read under the general rules only; no AI app rules yet."]
+    assert!(
+        general_rules_only_lines(&s).is_empty(),
+        "{:?}",
+        general_rules_only_lines(&s)
     );
-    assert!(super::DOMAINS_AWAITING_FIRST_RULE.contains(&"ai-app"));
+    assert!(!super::DOMAINS_AWAITING_FIRST_RULE.contains(&"ai-app"));
 }

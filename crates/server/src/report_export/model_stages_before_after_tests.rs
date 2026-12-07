@@ -198,39 +198,34 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         let want = section_rows(&stages);
         let removed: Vec<Value> = rows.drain(at..at + want.len()).collect();
         assert_eq!(removed, want, "{name}: the section's rows");
-        // #855: Rules checked gains one Rules applied row per repo, after the rules, and Start
-        // here counts it.
-        let applied_rows = {
-            let sheet = sheets
-                .iter_mut()
-                .find(|s| s["name"] == crate::xlsx_export::vocabulary::RULES_CHECKED)
-                .expect("a Rules checked sheet");
-            let rows = sheet["rows"].as_array_mut().expect("rows");
-            let before_len = rows.len();
-            rows.retain(|r| {
-                r[0] != serde_json::json!(["A", crate::xlsx_export::vocabulary::GAP_RULES_APPLIED])
-            });
-            before_len - rows.len()
-        };
-        assert_eq!(
-            applied_rows,
-            not_stated.as_array().map_or(0, Vec::len),
-            "{name}: one Rules applied row per repo"
-        );
-        if let Some(count) = sheets
+        // #855: Rules checked gains one Rules applied row per repo, after the rules, naming the
+        // repo and its areas. Start here counts the rules only, so its row is unchanged.
+        let sheet = sheets
             .iter_mut()
-            .find(|s| s["name"] == START_HERE)
-            .and_then(|s| s["rows"].as_array_mut())
-            .and_then(|rows| {
-                rows.iter_mut().find(|r| {
-                    r[0] == serde_json::json!(["A", crate::xlsx_export::vocabulary::RULES_CHECKED])
-                })
+            .find(|s| s["name"] == crate::xlsx_export::vocabulary::RULES_CHECKED)
+            .expect("a Rules checked sheet");
+        let rows = sheet["rows"].as_array_mut().expect("rows");
+        let applied_area =
+            serde_json::json!(["A", crate::xlsx_export::vocabulary::RULES_APPLIED_AREA]);
+        let applied: Vec<Value> = rows
+            .iter()
+            .filter(|r| r[0] == applied_area)
+            .cloned()
+            .collect();
+        rows.retain(|r| r[0] != applied_area);
+        let want: Vec<Value> = not_stated
+            .as_array()
+            .expect("rules_applied is a list")
+            .iter()
+            .map(|n| {
+                let areas = n["text"]
+                    .as_str()
+                    .and_then(|t| t.strip_prefix("Rules applied: "))
+                    .expect("a Rules applied line");
+                serde_json::json!([applied_area, ["B", n["repo"]], ["C", areas]])
             })
-        {
-            if let Some(n) = count[2][1].as_str().and_then(|n| n.parse::<usize>().ok()) {
-                count[2][1] = Value::String((n - applied_rows).to_string());
-            }
-        }
+            .collect();
+        assert_eq!(applied, want, "{name}: one Rules applied row per repo");
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

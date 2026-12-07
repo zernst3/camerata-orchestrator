@@ -96,7 +96,7 @@ fn the_coverage_sheet_carries_both_groups_and_the_general_rules_lines() {
             [cell(gap), cell(what), cell(why), cell(repo)]
         })
         .filter(|[g, w, why, _]| {
-            *g == v::GAP_RULES_APPLIED
+            *g == v::RULES_APPLIED_AREA
                 || *g == v::GAP_GENERAL_RULES_ONLY
                 || w.contains(".zzz")
                 || w.contains(".sol")
@@ -182,11 +182,11 @@ fn workbook(report: crate::onboard::ScanReport) -> Vec<u8> {
 #[test]
 fn rules_applied_is_a_row_of_rules_checked_not_a_gap() {
     let bytes = workbook(report());
-    let applied = rows_starting(&bytes, v::RULES_CHECKED, v::GAP_RULES_APPLIED);
+    let applied = rows_starting(&bytes, v::RULES_CHECKED, v::RULES_APPLIED_AREA);
     assert_eq!(applied.len(), 1, "{applied:?}");
     assert_eq!(applied[0][1], REPO, "{applied:?}");
     assert_eq!(applied[0][2], "Javascript, Universal.", "{applied:?}");
-    assert!(rows_starting(&bytes, v::NOT_CHECKED, v::GAP_RULES_APPLIED).is_empty());
+    assert!(rows_starting(&bytes, v::NOT_CHECKED, v::RULES_APPLIED_AREA).is_empty());
 }
 
 /// Review round 2: a run with nothing left out still reads as clean. The workbook's Not checked
@@ -222,4 +222,44 @@ fn a_clean_run_still_reads_everything_in_scope_was_checked() {
     assert!(pdf.coverage_gaps.rules_applied[0]
         .text
         .starts_with("Rules applied: "));
+}
+
+/// The Rules checked row on Start here's sheet list, and its count.
+fn start_here_rules_checked(bytes: &[u8]) -> Vec<String> {
+    crate::release_gate::xlsx_sheet_grid(bytes, v::START_HERE)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.first().is_some_and(|c| c == v::RULES_CHECKED))
+        .expect("Rules checked on Start here")
+}
+
+/// Review round 3: Start here counts the rules on Rules checked, not the Rules applied rows, and
+/// a run with no rule rows still says so first, above the Rules applied row.
+#[test]
+fn start_here_counts_rules_and_no_rules_is_still_said() {
+    let with_rules = workbook(report());
+    let rules = crate::release_gate::xlsx_sheet_grid(&with_rules, v::RULES_CHECKED)
+        .unwrap()
+        .into_iter()
+        .skip(1)
+        .filter(|r| r.first().is_none_or(|c| c != v::RULES_APPLIED_AREA))
+        .count();
+    assert!(rules > 0);
+    let row = start_here_rules_checked(&with_rules);
+    assert!(row.contains(&rules.to_string()), "{rules} rules: {row:?}");
+
+    let none = workbook(super::tests::report_with(Vec::new(), Vec::new()));
+    let grid = crate::release_gate::xlsx_sheet_grid(&none, v::RULES_CHECKED).unwrap();
+    let body: Vec<&Vec<String>> = grid.iter().skip(1).collect();
+    assert_eq!(body.len(), 2, "{grid:?}");
+    assert!(
+        body[0]
+            .iter()
+            .any(|c| c == "No rules were recorded as checked for this inspection."),
+        "{grid:?}"
+    );
+    assert_eq!(body[1][0], v::RULES_APPLIED_AREA, "{grid:?}");
+    assert_eq!(body[1][2], "none ran on this repository.", "{grid:?}");
+    let row = start_here_rules_checked(&none);
+    assert!(row.contains(&"0".to_string()), "{row:?}");
 }

@@ -548,8 +548,9 @@ pub const GAP_TOOL_NOTE: &str = "Tool did not run";
 pub const GAP_DEPENDENCY: &str = "Dependency check";
 pub const GAP_REVIEW_PASS: &str = "Review pass or scope";
 pub const GAP_LEFT_TO_CI: &str = "Rule left to your CI";
-/// #855: the rule groups applied to a repo.
-pub const GAP_RULES_APPLIED: &str = "Rules applied";
+/// #855: the Area of the Rules checked row that names the areas whose rules ran on a repo. Not a
+/// gap: it never appears on Not checked.
+pub const RULES_APPLIED_AREA: &str = "Rules applied";
 /// #855: a detected language or framework with no rule group of its own.
 pub const GAP_GENERAL_RULES_ONLY: &str = "Read under the general rules only";
 

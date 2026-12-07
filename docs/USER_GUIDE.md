@@ -360,11 +360,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Kotlin yet." The files are read and billed like any other; the line says which rules they were
    held to. A Blockchain client reads "Blockchain client (ethers): read under the general rules
    only; no blockchain rules yet." and an Anchor program reads "Anchor program: read under the
-   general Rust rules only; smart contract checks are outside this inspection." A stack whose own
-   rules have not been written yet counts the same way: an **AI app** reads "AI app: read under the
-   general rules only; no AI app rules yet." until the first AI rule lands. Coverage also names,
-   per repo, the areas whose rules ran on it ("Rules applied: Javascript, Universal."): a plain
-   Coverage line in the PDF and a row of the workbook's Rules checked sheet. It is not a gap, so a
+   general Rust rules only; smart contract checks are outside this inspection." Coverage also
+   names, per repo, the areas whose rules ran on it ("Rules applied: Javascript, Universal."): a
+   line under "Checked against:" in the PDF's Coverage and a row of the workbook's Rules checked
+   sheet. It is not a gap, so a
    run with nothing left out still says "Everything in scope was checked."
 
    **The scan is current-branch-only.** It reads whatever is checked out on disk right now; it does
@@ -2144,9 +2143,9 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**455 rules across 22 domains** as of 2026-11-15: Rust,
+- **All rules**: the full corpus (**456 rules across 23 domains** as of 2026-12-06: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
-  always-on security floor and the agentic governance rules), viewable even when unassigned. Each row
+  always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
   on, directly here) and a jump to the project-rules table for editing.
 
@@ -2177,7 +2176,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-455 corpus rules are emit-only.** For the operator, that means:
+456 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.

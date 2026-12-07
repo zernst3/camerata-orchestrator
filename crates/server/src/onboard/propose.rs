@@ -758,13 +758,14 @@ pub(crate) fn mapped_framework_labels() -> Vec<&'static str> {
 const CROSS_FRAMEWORK_DOMAINS: &[&str] = &["ui", "fullstack"];
 
 /// Domains that have a mapping row and a witness but no corpus folder yet, because the first
-/// rule of the family has not landed (`ai-app`, epic #369). Exempt from the "no witness names a
-/// domain the corpus does not have" gate in the tests, and
+/// rule of the family has not landed. Exempt from the "no witness names a domain the corpus
+/// does not have" gate in the tests, and
 /// `req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one` fails
 /// the build when the corpus gains the folder, so the exemption cannot outlive its reason. A
 /// stack whose only own domain is listed here has no rules of its own yet, so Coverage says it
 /// was read under the general rules only (#855) until the first rule lands.
-pub(crate) const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &["ai-app"];
+/// Empty: `ai-app` (epic #369) left it with its first rule, #371.
+pub(crate) const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &[];
 
 /// Labels that say how a repo is built, not what code is read: the language beside them carries
 /// the rules (Go for `Go modules`, C# for `.NET`), so they never get a "general rules only" line.
@@ -782,10 +783,6 @@ const GENERAL_RULES_ONLY_WORDING: &[(&str, &str)] = &[
         camerata_ui_core::scan::chain_stack::ANCHOR_PROGRAM,
         "read under the general Rust rules only; smart contract checks are outside this \
          inspection.",
-    ),
-    (
-        camerata_ui_core::scan::ai_app::AI_APP,
-        "read under the general rules only; no AI app rules yet.",
     ),
 ];
 

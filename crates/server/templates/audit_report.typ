@@ -930,6 +930,7 @@ Not performed in this engagement:
 // Coverage line above the card and never opens the card on its own.
 #if gaps.at("rules_applied", default: ()).len() > 0 [
   #v(0.2cm)
+  Checked against: \
   #for note in gaps.at("rules_applied", default: ()) [
     #note.repo, #note.text \
   ]

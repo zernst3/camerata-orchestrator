@@ -1,0 +1,7 @@
+# Twin: the same switch in a pages/api route, which is server code.
+id = "browser-sdk-switch-pages-api-twin"
+issue = 371
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/pages/api/summary.ts"
+marker = "planted: browser-sdk-switch-pages-api-twin"
+expect = "no finding"
