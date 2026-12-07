@@ -4,6 +4,7 @@
 use camerata_api_types::project::ProjectBackend;
 
 pub mod ai_app;
+pub mod chain_stack;
 pub mod inspection_run;
 
 /// Human-readable token count by magnitude (900 -> "900", 2_000 -> "2k", 2_000_000 -> "2.0M").

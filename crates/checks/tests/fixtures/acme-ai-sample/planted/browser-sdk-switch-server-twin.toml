@@ -1,0 +1,7 @@
+# Twin: the identical constructor in an app router route handler, which is server code.
+id = "browser-sdk-switch-server-twin"
+issue = 371
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/app/api/chat/route.ts"
+marker = "planted: browser-sdk-switch-server-twin"
+expect = "no finding"

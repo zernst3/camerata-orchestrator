@@ -66,8 +66,12 @@ fn every_test_that_spawns_the_camerata_binary_sets_the_no_keychain_seam() {
             continue;
         }
         spawning += 1;
-        // By its literal name or by the constant that holds it.
-        if !(text.contains(SEAM) || text.contains("NO_KEYCHAIN_ENV")) {
+        // By its literal name, by the constant that holds it or through the shared helper that
+        // sets it (`camerata_test_env::offline_command`, checked below).
+        if !(text.contains(SEAM)
+            || text.contains("NO_KEYCHAIN_ENV")
+            || text.contains("offline_command("))
+        {
             offenders.push(path.display().to_string());
         }
     }
@@ -82,6 +86,16 @@ fn every_test_that_spawns_the_camerata_binary_sets_the_no_keychain_seam() {
          block on a macOS Keychain prompt:\n{}",
         offenders.join("\n")
     );
+}
+
+/// The shared helper the scan accepts does set the seam.
+#[test]
+fn the_shared_offline_command_sets_the_seam() {
+    let cmd = camerata_test_env::offline_command("camerata");
+    let set = cmd
+        .get_envs()
+        .any(|(name, value)| name == SEAM && value == Some(std::ffi::OsStr::new("1")));
+    assert!(set, "offline_command does not set {SEAM}=1");
 }
 
 #[test]

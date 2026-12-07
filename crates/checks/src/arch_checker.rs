@@ -297,7 +297,7 @@ fn segment_match(glob_seg: &str, path_seg: &str) -> bool {
 /// intersecting each checker's [`ArchChecker::rule_ids`] against their own armed/selected
 /// rule set — the registry itself does no filtering.
 pub fn all_checkers() -> Vec<Box<dyn ArchChecker>> {
-    vec![
+    let mut checkers: Vec<Box<dyn ArchChecker>> = vec![
         Box::new(crate::supabase::rls_checker::SupabaseRlsChecker),
         Box::new(crate::supabase::search_path_checker::SupabaseFnSearchPathChecker),
         Box::new(crate::supabase::service_role_client_checker::SupabaseServiceRoleClientChecker),
@@ -325,7 +325,10 @@ pub fn all_checkers() -> Vec<Box<dyn ArchChecker>> {
         Box::new(crate::firebase::FirebaseFunctionsChecker),
         Box::new(crate::firebase::FirebaseAdminSdkClientChecker),
         Box::new(crate::firebase::FirebaseRulesTestsChecker),
-    ]
+    ];
+    // The `ai-app` pattern rules register in their own list, one line each (#371).
+    checkers.extend(crate::ai_app::patterns::checkers());
+    checkers
 }
 
 /// Every rule id a FULLY-DETERMINISTIC registered checker answers — the set the
@@ -543,9 +546,10 @@ mod tests {
         }
     }
 
-    /// Every `grade:` a checker constructs, outside the Firebase module (the only checkers
-    /// allowed to emit another grade), is `Defect`. Counts the sites so a refactor that makes the
-    /// scan see nothing fails instead of passing vacuously.
+    /// Every `grade:` a checker constructs is `Defect`, outside the Firebase module and one
+    /// allowance: the AI browser rule may also construct `NotAssessed` (a call it cannot place,
+    /// #371), and nothing else. Counts the sites so a refactor that makes the scan see nothing
+    /// fails instead of passing vacuously.
     #[test]
     fn no_pre_existing_checker_constructs_a_non_defect_grade() {
         fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -564,17 +568,20 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         rs_files(&root, &mut files);
-        let (mut defect_sites, mut other) = (0usize, Vec::new());
+        let (mut defect_sites, mut not_assessed_sites, mut other) = (0usize, 0usize, Vec::new());
         for file in files {
             // This file names the other grades in its own tests and docs.
             if file.ends_with("arch_checker.rs") || file.ends_with("arch_check_runner.rs") {
                 continue;
             }
+            let not_assessed_allowed = file.ends_with("ai_app/patterns/browser_provider.rs");
             let text = std::fs::read_to_string(&file).unwrap_or_default();
             for (i, line) in text.lines().enumerate() {
                 if let Some(rest) = line.trim().strip_prefix("grade: ViolationGrade::") {
                     if rest.starts_with("Defect") {
                         defect_sites += 1;
+                    } else if not_assessed_allowed && rest.starts_with("NotAssessed") {
+                        not_assessed_sites += 1;
                     } else {
                         other.push(format!("{}:{}", file.display(), i + 1));
                     }
@@ -582,6 +589,10 @@ mod tests {
             }
         }
         assert!(defect_sites >= 25, "scan saw only {defect_sites} sites");
+        assert_eq!(
+            not_assessed_sites, 1,
+            "the browser rule's one NotAssessed site, seen by the scan"
+        );
         assert!(
             other.is_empty(),
             "non-Defect grades outside firebase: {other:?}"

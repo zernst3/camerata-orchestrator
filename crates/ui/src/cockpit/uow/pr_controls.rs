@@ -1,6 +1,7 @@
 //! The Update-branch and PR controls for a UoW.
 
 use super::*;
+use crate::delivery_notice::Delivery;
 
 /// "Update branch" control (the GitHub PR "Update branch" pattern, gated).
 ///
@@ -204,6 +205,8 @@ pub(in crate::cockpit) fn UowPrControl(
     let mut pr_info = use_signal(|| Option::<PrInfoResult>::None);
     // Busy flags + the resolve run's own active-run signal.
     let mut opening = use_signal(|| false);
+    // The notice under Push & open PR when the server refuses it on a client engagement (#785).
+    let mut open_notice = use_signal(|| Option::<String>::None);
     let mut pulling = use_signal(|| false);
     let mut resolving = use_signal(|| false);
     let active_run = use_signal(|| Option::<RunView>::None);
@@ -271,13 +274,16 @@ pub(in crate::cockpit) fn UowPrControl(
                         }
                     }
                 }
+                div { class: "delivery-control",
                 button {
                     class: "btn-run",
+                    "data-control": crate::delivery_notice::CTRL_OPEN_PR,
                     disabled: opening(),
                     onclick: move |_| {
                         let sid = sid_open.clone();
                         let base = base_branch();
                         opening.set(true);
+                        open_notice.set(None);
                         spawn(async move {
                             match open_uow_pr(&sid, &base).await {
                                 OpenPrOutcome::Opened(n, url) => {
@@ -295,6 +301,7 @@ pub(in crate::cockpit) fn UowPrControl(
                                 OpenPrOutcome::Blocked(reason) => crate::toast::push_toast(
                                     toasts, crate::toast::ToastKind::Warning, reason,
                                 ),
+                                OpenPrOutcome::Refused(notice) => open_notice.set(Some(notice)),
                                 OpenPrOutcome::Failed => crate::toast::push_toast(
                                     toasts,
                                     crate::toast::ToastKind::Warning,
@@ -305,6 +312,10 @@ pub(in crate::cockpit) fn UowPrControl(
                         });
                     },
                     if opening() { "Opening…" } else { "Push & open PR" }
+                }
+                if let Some(notice) = open_notice() {
+                    crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_OPEN_PR.to_string() }
+                }
                 }
                 button {
                     class: "btn-secondary",
@@ -417,6 +428,7 @@ pub(in crate::cockpit) fn UowPrControl(
                 p { class: "clarify-h", "Add comment to PR" }
                 textarea {
                     class: "clarify-q",
+                    "data-control": crate::delivery_notice::CTRL_PR_COMMENT_TEXT,
                     value: "{pr_comment}",
                     rows: "3",
                     placeholder: "Write a comment to post on the pull request…",
@@ -424,6 +436,7 @@ pub(in crate::cockpit) fn UowPrControl(
                 }
                 button {
                     class: "btn-run",
+                    "data-control": crate::delivery_notice::CTRL_POST_PR_COMMENT,
                     disabled: commenting(),
                     onclick: move |_| {
                         let sid = sid_comment.clone();
@@ -434,7 +447,7 @@ pub(in crate::cockpit) fn UowPrControl(
                         commenting.set(true);
                         spawn(async move {
                             match comment_on_uow_pr(&sid, &body).await {
-                                Some(_url) => {
+                                Delivery::Done(_url) => {
                                     pr_comment.set(String::new());
                                     crate::toast::push_toast(
                                         toasts,
@@ -442,7 +455,12 @@ pub(in crate::cockpit) fn UowPrControl(
                                         "Comment posted to the PR.".to_string(),
                                     );
                                 }
-                                None => crate::toast::push_toast(
+                                Delivery::Refused(notice) => crate::toast::push_toast(
+                                    toasts,
+                                    crate::toast::ToastKind::Warning,
+                                    notice,
+                                ),
+                                Delivery::Failed => crate::toast::push_toast(
                                     toasts,
                                     crate::toast::ToastKind::Warning,
                                     "Could not post the PR comment.".to_string(),

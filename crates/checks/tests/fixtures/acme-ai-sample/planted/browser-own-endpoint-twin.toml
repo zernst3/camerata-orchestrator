@@ -1,0 +1,7 @@
+# Twin: a client component that calls the app's own /api/chat endpoint with the visitor's session.
+id = "browser-own-endpoint-twin"
+issue = 371
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/components/ChatPanel.tsx"
+marker = "planted: browser-own-endpoint-twin"
+expect = "no finding"

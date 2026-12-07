@@ -192,6 +192,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("not_inspected_versions_only", Number),
             ("symlink", Number),
             ("name_not_text", Number),
+            ("smart_contract", Number),
+            ("unrecognized_type", Number),
             ("secret_over_budget", Number),
             ("secret_search_ran", Bool),
             ("secret_searched", Number),
@@ -213,6 +215,10 @@ pub(super) fn build_standard() -> DecisionTable {
     t.leaves(
         "ledger.input.file_cap_hits[]",
         &[("repo", Repo), ("not_scanned", Number), ("limit", Number)],
+    );
+    t.leaves(
+        "ledger.input.unrecognized_types[]",
+        &[("repo", Repo), ("extension", Text), ("files", Number)],
     );
     t.leaves(
         "ledger.path_hygiene",
