@@ -94,6 +94,7 @@ mod project_editors;
 mod project_views;
 mod projects_home;
 mod runs;
+mod settings;
 mod settings_view;
 
 use app::*;

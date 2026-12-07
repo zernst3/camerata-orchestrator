@@ -7538,4 +7538,22 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-candidate-rule { color: var(--ink-soft); }
 .site-detail-candidate-none { color: var(--ink-faint); cursor: default; }
 .site-detail-candidate-more { margin: 0 0 6px; color: var(--ink-faint); }
+/* Settings, This project, Limits (#673): four view buttons, then one panel of rows. */
+.limits-views { display: flex; gap: 18px; margin: 4px 0 14px; border-bottom: 1px solid var(--line, rgba(0,0,0,.12)); }
+.limits-view-btn { background: none; border: none; padding: 6px 0; font: inherit; color: var(--ink-soft, inherit); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.limits-view-btn.selected { color: var(--ink, inherit); border-bottom-color: var(--accent); }
+.limits-rows { display: flex; flex-direction: column; gap: 10px; }
+.limit-row { display: flex; flex-direction: column; gap: 2px; }
+.limit-line { display: flex; align-items: center; gap: 10px; }
+.limit-name { min-width: 170px; font-size: 13px; }
+.limit-input { width: 120px; }
+.limit-input.invalid { border-color: #c0392b; }
+.limit-unit, .limit-default { font-size: 12px; color: var(--ink-soft, inherit); }
+.limit-help { margin: 0 0 0 180px; font-size: 12px; color: var(--ink-soft, inherit); }
+.limit-error { margin: 0 0 0 180px; font-size: 12px; color: #c0392b; }
+.limits-subhead { margin-top: 14px; font-weight: 600; }
+.limits-refused { color: #c0392b; font-size: 13px; }
+.limits-actions { display: flex; gap: 10px; margin-top: 14px; }
+.limits-confirm { margin-top: 10px; display: flex; align-items: center; gap: 10px; }
+.limits-confirm p { margin: 0; }
 "#;

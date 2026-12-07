@@ -57,3 +57,6 @@ pub mod walkthrough;
 
 #[cfg(test)]
 mod person_words_tests;
+
+#[cfg(test)]
+mod limits_effort_tests;

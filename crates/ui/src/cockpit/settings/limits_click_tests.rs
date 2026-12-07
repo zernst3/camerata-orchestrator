@@ -1,0 +1,427 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! Real-click tests of Settings, This project, Limits (#673, the PO flow on #252). The real
+//! `SettingsView` is mounted over a stub server, the controls are clicked and typed into the way
+//! the owner does, and the assertions read what went to the server and what the screen shows.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use camerata_api_types::limits::{
+    LimitKey, Limits, LimitsView, SaveLimitsReq, RESET_QUESTION, SAVED_MESSAGE,
+    WHOLE_NUMBER_MESSAGE,
+};
+use dioxus::dioxus_core::{AttributeValue, ElementId, Mutation, Mutations, ScopeId};
+use dioxus::prelude::*;
+use serde_json::{json, Value};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+use crate::toast::Toast;
+
+const PROJECT: &str = "proj-1";
+
+// ── The mounted screen ───────────────────────────────────────────────────────────────────────
+
+struct Mounted {
+    vdom: VirtualDom,
+    listeners: Rc<RefCell<Vec<(String, ElementId)>>>,
+    marks: Rc<RefCell<HashMap<ElementId, String>>>,
+}
+
+impl Mounted {
+    fn mount(app: fn() -> Element) -> Self {
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        let mut vdom = VirtualDom::new(app);
+        let this = Self {
+            vdom: VirtualDom::new(|| rsx! {}),
+            listeners: Rc::default(),
+            marks: Rc::default(),
+        };
+        this.take(&vdom.rebuild_to_vec());
+        Self { vdom, ..this }
+    }
+
+    fn take(&self, m: &Mutations) {
+        for edit in &m.edits {
+            match edit {
+                Mutation::SetAttribute {
+                    name,
+                    value: AttributeValue::Text(text),
+                    id,
+                    ..
+                } if *name == "data-control" => {
+                    self.marks.borrow_mut().insert(*id, text.clone());
+                }
+                Mutation::NewEventListener { name, id } => {
+                    self.listeners.borrow_mut().push((name.clone(), *id));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    async fn pump(&mut self, ms: u64) {
+        let until = tokio::time::Instant::now() + Duration::from_millis(ms);
+        while tokio::time::Instant::now() < until {
+            let _ =
+                tokio::time::timeout(Duration::from_millis(10), self.vdom.wait_for_work()).await;
+            let edits = self.vdom.render_immediate_to_vec();
+            self.take(&edits);
+        }
+    }
+
+    async fn until(&mut self, what: &str, ready: impl Fn(&str) -> bool) -> String {
+        let mut html = String::new();
+        for _ in 0..80 {
+            self.pump(50).await;
+            html = self.html();
+            if ready(&html) {
+                return html;
+            }
+        }
+        panic!("never reached: {what}\n{html}");
+    }
+
+    fn html(&self) -> String {
+        dioxus_ssr::render(&self.vdom)
+    }
+
+    /// The newest element with a listener for `event` that carries this `data-control` mark.
+    fn element(&self, event: &str, mark: &str) -> ElementId {
+        let marks = self.marks.borrow();
+        self.listeners
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(name, id)| name == event && marks.get(id).is_some_and(|m| m == mark))
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("no {event} on {mark}: {:?}", marks.values()))
+    }
+
+    fn fire(&self, event: &str, id: ElementId, data: Box<dyn std::any::Any>) {
+        let data: Rc<dyn std::any::Any> =
+            Rc::new(dioxus::html::PlatformEventData::new(data));
+        self.vdom
+            .runtime()
+            .handle_event(event, dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
+    async fn click(&mut self, mark: &str) {
+        let id = self.element("click", mark);
+        self.fire(
+            "click",
+            id,
+            Box::new(dioxus::html::SerializedMouseData::default()),
+        );
+        self.pump(60).await;
+    }
+
+    fn form(value: &str) -> Box<dyn std::any::Any> {
+        Box::new(dioxus::html::SerializedFormData::new(
+            value.to_string(),
+            Vec::new(),
+        ))
+    }
+
+    async fn type_into(&mut self, mark: &str, value: &str) {
+        let id = self.element("input", mark);
+        self.fire("input", id, Self::form(value));
+        self.pump(60).await;
+    }
+
+    async fn change(&mut self, mark: &str, value: &str) {
+        let id = self.element("change", mark);
+        self.fire("change", id, Self::form(value));
+        self.pump(60).await;
+    }
+
+    /// The toasts the screen pushed, newest last.
+    fn toasts(&self) -> Vec<String> {
+        let list: Signal<Vec<Toast>> = (ScopeId::APP.0..ScopeId::APP.0 + 80)
+            .find_map(|id| {
+                self.vdom.in_scope(ScopeId(id), || {
+                    dioxus::prelude::try_consume_context::<Signal<Vec<Toast>>>()
+                })
+            })
+            .expect("the root provides the toast list");
+        let messages = list.peek().iter().map(|t| t.message.clone()).collect();
+        messages
+    }
+}
+
+/// The real Settings page under a root that provides what the app shell provides: the toast
+/// list and the contexts the Cross-project section reads.
+fn settings_root() -> Element {
+    use_context_provider(|| Signal::new(Vec::<Toast>::new()));
+    use_context_provider(|| crate::loading::BombeEnabled(Signal::new(false)));
+    use_context_provider(|| crate::loading::BombePreview(Signal::new(false)));
+    use_context_provider(|| {
+        crate::provider_safety::ProviderPolicySignal(Signal::new(
+            crate::provider_safety::ProviderPolicyView::default(),
+        ))
+    });
+    rsx! { crate::cockpit::SettingsView { global_only: false } }
+}
+
+// ── The stub server ──────────────────────────────────────────────────────────────────────────
+
+/// What the stub server holds: the project's limits, and every save request it received.
+#[derive(Default)]
+struct Held {
+    saved: Option<SaveLimitsReq>,
+    posts: Vec<Value>,
+    fail_loads: bool,
+    fail_saves: bool,
+}
+
+impl Held {
+    fn view(&self) -> LimitsView {
+        self.saved
+            .as_ref()
+            .map(|r| r.resolve().expect("a valid saved set").view())
+            .unwrap_or_else(|| Limits::defaults().view())
+    }
+}
+
+async fn stub(active: Value) -> (MockServer, Arc<Mutex<Held>>) {
+    let server = MockServer::start().await;
+    let held = Arc::new(Mutex::new(Held::default()));
+    Mock::given(method("GET"))
+        .and(path("/api/projects/active"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(active))
+        .mount(&server)
+        .await;
+    let h = held.clone();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/projects/{PROJECT}/limits")))
+        .respond_with(move |_: &Request| {
+            let held = h.lock().unwrap();
+            if held.fail_loads {
+                return ResponseTemplate::new(500);
+            }
+            ResponseTemplate::new(200).set_body_json(held.view())
+        })
+        .mount(&server)
+        .await;
+    let h = held.clone();
+    Mock::given(method("POST"))
+        .and(path(format!("/api/projects/{PROJECT}/limits")))
+        .respond_with(move |req: &Request| {
+            let mut held = h.lock().unwrap();
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            held.posts.push(body.clone());
+            if held.fail_saves {
+                return ResponseTemplate::new(500);
+            }
+            let req: SaveLimitsReq = serde_json::from_value(body).unwrap();
+            match req.resolve() {
+                Ok(limits) => {
+                    held.saved = Some(req);
+                    ResponseTemplate::new(200).set_body_json(limits.view())
+                }
+                Err(why) => ResponseTemplate::new(400)
+                    .set_body_json(json!({ "error": why.sentence, "setting": why.setting })),
+            }
+        })
+        .mount(&server)
+        .await;
+    (server, held)
+}
+
+async fn open_limits(server: &MockServer) -> (Mounted, camerata_test_env::EnvGuard) {
+    let env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut m = Mounted::mount(settings_root);
+    m.until("the Limits rows", |h| h.contains("Agents at once"))
+        .await;
+    (m, env)
+}
+
+fn project() -> Value {
+    json!({ "id": PROJECT, "name": "Acme Portal" })
+}
+
+fn posts(held: &Arc<Mutex<Held>>) -> Vec<Value> {
+    held.lock().unwrap().posts.clone()
+}
+
+// ── The flow ─────────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_run_limits_panel_lists_every_limit_with_its_default_and_help() {
+    let (server, _held) = stub(project()).await;
+    let (m, _env) = open_limits(&server).await;
+    let html = m.html();
+    assert!(html.contains("Stall thresholds"), "Settings mounted");
+    let stall = html.find("Stall thresholds").unwrap();
+    let limits = html.find(">Limits<").expect("a Limits heading");
+    assert!(limits > stall, "Limits sits after Stall thresholds");
+    for button in ["Run limits", "Effort", "Context per role", "Review table"] {
+        assert!(html.contains(button), "view button {button}");
+    }
+    for key in LimitKey::ALL {
+        let spec = key.spec();
+        assert!(html.contains(spec.label), "row {}", spec.label);
+        assert!(html.contains(&spec.default_text()), "{}", spec.default_text());
+    }
+    assert!(html.contains("Default: 3"));
+    assert!(html.contains(LimitKey::AgentsAtOnce.spec().help));
+    // One panel at a time: the Effort panel is not drawn.
+    assert!(!html.contains("Inspection stage effort"));
+    assert!(html.contains("limits-view-btn selected"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn changing_agents_at_once_to_two_and_saving_sends_it_and_says_when_it_applies() {
+    let (server, held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    m.click("limits-view-run").await;
+    m.type_into("limit-input-agents_at_once", "2").await;
+    m.click("limits-save").await;
+    m.until("the save answered", |_| !posts(&held).is_empty())
+        .await;
+    m.pump(150).await;
+
+    let sent = posts(&held);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["run"]["agents_at_once"], 2);
+    assert_eq!(sent[0]["run"]["review_rounds"], 3, "the other limits are sent as they are");
+    assert_eq!(m.toasts().last().map(String::as_str), Some(SAVED_MESSAGE));
+    assert!(m.html().contains("value=\"2\""), "the field keeps 2");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn zero_shows_its_message_under_the_row_and_save_sends_nothing() {
+    let (server, held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    m.type_into("limit-input-agents_at_once", "0").await;
+    let html = m.html();
+    assert!(html.contains(WHOLE_NUMBER_MESSAGE), "{html}");
+    assert!(m
+        .marks
+        .borrow()
+        .values()
+        .any(|v| v == "limit-error-agents_at_once"));
+    let save = html
+        .split("<button")
+        .find(|b| b.contains("data-control=\"limits-save\""))
+        .expect("the Save limits button");
+    assert!(save.contains("disabled"), "Save is off: {save}");
+    m.click("limits-save").await;
+    m.pump(200).await;
+    assert!(posts(&held).is_empty(), "nothing was sent");
+
+    // A word is refused the same way; fixing it turns Save back on.
+    m.type_into("limit-input-agents_at_once", "two").await;
+    assert!(m.html().contains(WHOLE_NUMBER_MESSAGE));
+    m.type_into("limit-input-agents_at_once", "4").await;
+    assert!(!m.html().contains(WHOLE_NUMBER_MESSAGE));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn reset_asks_first_then_requests_every_default() {
+    let (server, held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    m.type_into("limit-input-review_rounds", "5").await;
+    m.click("limits-reset").await;
+    assert!(m.html().contains(RESET_QUESTION));
+    m.click("limits-reset-cancel").await;
+    assert!(!m.html().contains(RESET_QUESTION));
+    assert!(posts(&held).is_empty(), "Cancel sends nothing");
+
+    m.click("limits-reset").await;
+    m.click("limits-reset-confirm").await;
+    m.until("the reset answered", |_| !posts(&held).is_empty())
+        .await;
+    m.pump(150).await;
+    let sent = posts(&held);
+    assert_eq!(
+        sent[0],
+        serde_json::to_value(SaveLimitsReq::defaults()).unwrap()
+    );
+    assert!(m.html().contains("value=\"3\""), "the fields show the defaults again");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn turning_automatic_effort_off_shows_a_picker_per_tier() {
+    let (server, held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    m.click("limits-view-effort").await;
+    let html = m.html();
+    assert!(html.contains("Automatic effort"));
+    assert!(html.contains("Inspection stage effort"));
+    assert!(!html.contains("limits-tier-opus"), "no per-tier picker while automatic");
+    assert!(!html.contains("Agents at once"), "one panel at a time");
+
+    m.change("limits-automatic-effort", "false").await;
+    let html = m.html();
+    for tier in ["haiku", "sonnet", "opus", "fable"] {
+        assert!(html.contains(&format!("limits-tier-{tier}")), "{tier} picker");
+    }
+    m.change("limits-tier-opus", "max").await;
+    m.change("limits-stage-scan_pass", "medium").await;
+    m.click("limits-save").await;
+    m.until("the save answered", |_| !posts(&held).is_empty())
+        .await;
+    let sent = &posts(&held)[0];
+    assert_eq!(sent["automatic_effort"], false);
+    assert_eq!(sent["tier_effort"]["opus"], "max");
+    assert_eq!(sent["stage_effort"]["scan_pass"], "medium");
+    assert_eq!(sent["stage_effort"]["fix_generation"], "low", "today's stage effort");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn context_per_role_and_review_table_each_show_their_own_panel() {
+    let (server, _held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    m.click("limits-view-context").await;
+    let html = m.html();
+    assert!(html.contains("Context limits per agent role are not set here yet."));
+    assert!(!html.contains("Agents at once"));
+    m.click("limits-view-review").await;
+    assert!(m.html().contains("The review table is not set here yet."));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_load_error_offers_try_again() {
+    let (server, held) = stub(project()).await;
+    held.lock().unwrap().fail_loads = true;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut m = Mounted::mount(settings_root);
+    m.until("the load error", |h| h.contains("Could not load limits."))
+        .await;
+    held.lock().unwrap().fail_loads = false;
+    m.click("limits-retry").await;
+    m.until("the rows after Try again", |h| h.contains("Agents at once"))
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_save_error_keeps_the_typed_values() {
+    let (server, held) = stub(project()).await;
+    held.lock().unwrap().fail_saves = true;
+    let (mut m, _env) = open_limits(&server).await;
+    m.type_into("limit-input-messages_per_agent", "12").await;
+    m.click("limits-save").await;
+    m.until("the save answered", |_| !posts(&held).is_empty())
+        .await;
+    m.pump(150).await;
+    assert_eq!(
+        m.toasts().last().map(String::as_str),
+        Some("Could not save limits.")
+    );
+    assert!(m.html().contains("value=\"12\""), "the typed value stays");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn no_project_says_to_create_or_select_one() {
+    let (server, _held) = stub(Value::Null).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut m = Mounted::mount(settings_root);
+    m.until("the no-project line", |h| {
+        h.contains("Create or select a project to set limits.")
+    })
+    .await;
+}
