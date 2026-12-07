@@ -81,6 +81,68 @@ pub fn pem_block(qualifier: &str, body_lines: usize) -> String {
     format!("{header}\n{}\n{footer}", lines.join("\n"))
 }
 
+/// A made-up 64-hex wallet private key with the `0x` prefix (#856 story 3). Never a real key:
+/// a deterministic pseudo-random run, different for each `seed`.
+pub fn wallet_hex_key(seed: u64) -> String {
+    format!("0x{}", body(64, HEX, seed))
+}
+
+/// A bare 64-hex run with no prefix (the shape of a SHA-256 digest or a transaction hash body).
+pub fn hex64(seed: u64) -> String {
+    body(64, HEX, seed)
+}
+
+/// `count` words of the official BIP-39 English list, chosen pseudo-randomly by `seed` and joined
+/// by single spaces. The checksum is not computed: the detector does not require it.
+pub fn recovery_phrase(count: usize, seed: u64) -> String {
+    let words = crate::key_material::bip39_english();
+    let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    (0..count)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            words[usize::try_from(state >> 33).unwrap_or(0) % words.len()]
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The 64 numbers of a made-up Solana keypair, each a byte, written the way `solana-keygen`
+/// writes `id.json`.
+pub fn solana_keypair_numbers(seed: u64) -> Vec<u32> {
+    let mut state = seed.wrapping_add(0x51);
+    (0..64)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            u32::try_from((state >> 33) % 256).unwrap_or(0)
+        })
+        .collect()
+}
+
+/// `numbers` as a compact JSON array (`[12,34,...]`).
+pub fn json_number_array(numbers: &[u32]) -> String {
+    let joined: Vec<String> = numbers.iter().map(u32::to_string).collect();
+    format!("[{}]", joined.join(","))
+}
+
+/// A made-up Web3 Secret Storage v3 keystore as one line of JSON, with its object key for the
+/// crypto section (`crypto` or `Crypto`), its `kdf` and its ciphertext. Returns the text and the
+/// ciphertext.
+pub fn keystore_json(crypto_key: &str, kdf: &str, seed: u64) -> (String, String) {
+    let ciphertext = body(64, HEX, seed);
+    let text = format!(
+        "{{\"address\":\"{}\",\"{crypto_key}\":{{\"cipher\":\"aes-128-ctr\",\"ciphertext\":\"{ciphertext}\",\"cipherparams\":{{\"iv\":\"{}\"}},\"kdf\":\"{kdf}\",\"kdfparams\":{{\"dklen\":32,\"n\":262144,\"p\":1,\"r\":8,\"salt\":\"{}\"}},\"mac\":\"{}\"}},\"id\":\"3198bc9c-6672-5ab3-d995-4942343ae5b6\",\"version\":3}}",
+        body(40, HEX, seed + 1),
+        body(32, HEX, seed + 2),
+        body(64, HEX, seed + 3),
+        body(64, HEX, seed + 4),
+    );
+    (text, ciphertext)
+}
+
 /// One planted secret per shape, in [`SecretShape::ALL`] order.
 pub fn planted(shape: SecretShape) -> Planted {
     let (text, value) = match shape {
@@ -200,6 +262,20 @@ pub fn planted(shape: SecretShape) -> Planted {
             let v = body(24, ALNUM, 33);
             (format!("db.internal.test:5432:appdb:appuser:{v}"), v)
         }
+        SecretShape::WalletPrivateKeyHex => {
+            let v = wallet_hex_key(40);
+            (format!("DEPLOYER_PRIVATE_KEY={v}"), v)
+        }
+        SecretShape::Bip39RecoveryPhrase => {
+            let v = recovery_phrase(12, 41);
+            (format!("const mnemonic = \"{v}\";"), v)
+        }
+        SecretShape::SolanaKeypairBytes => {
+            let array = json_number_array(&solana_keypair_numbers(42));
+            let v = array[1..array.len() - 1].to_string();
+            (array, v)
+        }
+        SecretShape::EncryptedKeystore => keystore_json("crypto", "scrypt", 43),
         SecretShape::NamedSecretLiteral => {
             let v = body(40, ALNUM, 13);
             (format!("const vendorApiKey = \"{v}\";"), v)

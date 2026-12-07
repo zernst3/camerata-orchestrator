@@ -159,6 +159,7 @@ impl SecretMatch {
                 jwt_form(value, self.jwt_role.as_deref())
             }
             shape if self.twin == Some(Twin::PublishedExampleKey) => published_form(shape, value),
+            shape if shape.is_key_material() => crate::key_material::redacted_form(shape, value),
             shape => generic_form(shape, value),
         }
     }

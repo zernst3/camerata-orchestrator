@@ -99,8 +99,12 @@ Before any code reaches a model, every value that matches a known credential sha
 - passwords in connection strings and URLs
 - bearer and basic-auth credentials
 - string literals assigned to variables named like secrets
+- wallet key material: a 64-hex private key next to wallet words (privateKey, wallet, signer, mnemonic and the like), a BIP-39 recovery phrase, a Solana keypair written as 64 bytes and the ciphertext of an encrypted wallet keystore
 
-<!-- crates/secrets/src/shapes.rs: SecretShape labels; crates/secrets/src/redact.rs -->
+Wallet key material keeps no part of its value in the redacted form, not even the last four characters: a key becomes `0x… (64 hex chars, private signing material)`, a phrase `… (12-word recovery phrase)`, a keypair `… (64-byte Solana signing material)` and a keystore's ciphertext `… (64 hex chars, encrypted signing material)`. A wallet key is recognised by the words around it, so the snippet of a problem is cut from the file redacted as a whole, not from its one line: a key whose wallet word is on the line above is still masked.
+
+<!-- crates/secrets/src/shapes.rs: SecretShape labels; crates/secrets/src/redact.rs; crates/secrets/src/key_material.rs: the wallet key material shapes and redacted_form (#856 story 3); crates/server/src/onboard/audit.rs: audit_content_with cuts a secret-shaped row's snippet from the file redacted as a whole -->
+<!-- tests: crates/secrets/src/tests/key_material.rs the_redacted_text_keeps_no_part_of_the_value; crates/server/tests/key_material_e2e.rs (report, PDF data, exports, workbook, logs) -->
 <!-- crates/secrets/src/model_input.rs (re-exported as camerata_llm::model_input): the one redaction point; guard test crates/llm/tests/model_input_guard.rs; exception recorded in docs/design/2026-10-23_secret-redaction-and-release-gate.md section 5.5 -->
 <!-- crates/server/src/onboard/redact.rs: files_for_model (same paths, same line count, every secret value redacted) -->
 

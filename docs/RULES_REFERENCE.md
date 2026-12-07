@@ -1241,6 +1241,16 @@ then never engages.
 - **Never consulted for an AI-tier finding** in practice (invented rule ids never resolve in
   the corpus), but the code degrades to `None` rather than assuming that
   (`report_export.rs:2112-2118`).
+- **The secret kind (`<secret-kind>`).** The secret-shaped floor rules fill a `secret-kind`
+  capture (`onboard::audit::enrich_secret_context`, a bare noun phrase with no article; use
+  `<a:secret-kind>` for one). `SEC-NO-HARDCODED-SECRETS-1` (version 5) opens its
+  `finding_detail` with "The value found is <a:secret-kind>." Its kinds: `hardcoded credential`
+  for every shape before #856, and for wallet key material (#856 story 3, set by
+  `audit_content_with` from the shape on the row's line, with "Kind found: ..." on the raw
+  `detail`): `wallet private key` (64 hex next to wallet vocabulary), `BIP-39 recovery phrase`,
+  `Solana keypair` (a 64-byte array) and `encrypted wallet keystore` (Web3 Secret Storage). A
+  model-tier row of the rule carries no capture and reads `hardcoded credential`. The formats
+  and their sources are in `docs/TECHNICAL.md`, "Wallet key material".
 
 ### 5.7 `effort`
 

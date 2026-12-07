@@ -16,6 +16,7 @@ mod detect;
 mod firebase;
 pub mod fixtures;
 mod json;
+mod key_material;
 pub mod model_input;
 pub mod published;
 mod redact;

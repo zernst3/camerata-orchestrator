@@ -305,6 +305,12 @@ pub(crate) fn audit_content_with(
     let in_test_path = is_test_or_fixture_path(path);
     let api_description = is_api_description(content);
     let test_ranges = test_scope_line_ranges(path, content);
+    // The file redacted AS A WHOLE, built the first time a secret-shaped row needs a snippet. A
+    // secret whose shape needs context is not recognisable in its line alone (a 64-hex wallet key
+    // whose wallet word is on the line above, one line of a pretty-printed keypair), so a snippet
+    // cut from the raw line and redacted alone would carry it (#856 story 3).
+    let redacted_text: std::cell::OnceCell<String> = std::cell::OnceCell::new();
+    let redacted_lines: std::cell::OnceCell<Vec<&str>> = std::cell::OnceCell::new();
     // Whole-content matching (not line-by-line) so MULTI-LINE constructs are caught —
     // e.g. a `format!` SQL whose keyword and interpolation are on different lines. Each
     // match is attributed to the line where it starts.
@@ -367,14 +373,39 @@ pub(crate) fn audit_content_with(
             }
             continue;
         }
+        let secret_shaped = SECRET_SHAPED_RULES.contains(rule_id);
+        let key_kinds = if *rule_id == "SEC-NO-HARDCODED-SECRETS-1" {
+            key_material_kinds(path, content)
+        } else {
+            std::collections::BTreeMap::new()
+        };
         for line_no in content_lines {
             // Trim, REDACT, then cap: the floor reads the RAW line (it must find the secret),
             // but the snippet it records is the client-visible text, so a secret value never
-            // lands in it (and a cap can never cut a secret in half).
-            let snippet: String = lines
+            // lands in it (and a cap can never cut a secret in half). A secret-shaped row cuts
+            // its line from the file redacted as a whole (see `redacted_text`); the line is
+            // redacted again on its own, which changes nothing that is already masked.
+            let source_lines: &[&str] = if secret_shaped {
+                redacted_lines.get_or_init(|| {
+                    redacted_text
+                        .get_or_init(|| {
+                            super::redact::redact_visible_for_client(content).into_owned()
+                        })
+                        .lines()
+                        .collect()
+                })
+            } else {
+                &lines
+            };
+            let snippet: String = source_lines
                 .get(line_no.saturating_sub(1))
                 .map(|l| super::redact::snippet_around_secret(l, 160))
                 .unwrap_or_default();
+            // Wallet key material names its kind on the row (#856 story 3).
+            let key_kind = key_kinds.get(&line_no).copied();
+            let kind_note = key_kind.map_or_else(String::new, |kind| {
+                format!(" Kind found: {}.", kind.display_name())
+            });
             // Per-finding classification: in_test_path covers whole test-path files;
             // is_in_test_scope covers inline #[cfg(test)] blocks in production-path files.
             // This is per-finding-by-line: a production secret in a file that also has a
@@ -393,7 +424,7 @@ pub(crate) fn audit_content_with(
                 && lines
                     .get(line_no.saturating_sub(1))
                     .is_some_and(|l| is_credential_id_uuid(l));
-            let (severity, detail, in_test, needs_review) = if held_entity_id {
+            let (severity, mut detail, in_test, needs_review) = if held_entity_id {
                 (
                     TEST_PATH_SEVERITY.to_string(),
                     format!("{}{}", title_for(rule_id), ENTITY_ID_NOTE),
@@ -422,6 +453,11 @@ pub(crate) fn audit_content_with(
                     false,
                 )
             };
+            detail.push_str(&kind_note);
+            let mut captures: std::collections::BTreeMap<String, String> = Default::default();
+            if let Some(kind) = key_kind {
+                captures.insert("secret-kind".to_string(), kind.display_name().to_string());
+            }
             findings.push(Finding {
                 could_be_intentional: false,
                 site_key: String::new(),
@@ -449,7 +485,7 @@ pub(crate) fn audit_content_with(
                 effort: Some(default_effort_for(rule_id).to_string()),
                 category: None,
                 located: true,
-                captures: Default::default(),
+                captures,
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
                 fix_specific: None,
@@ -464,6 +500,24 @@ pub(crate) fn audit_content_with(
     // complete here, so this is the one place the floor's rows stop being able to carry a value.
     super::redact::redact_findings(&mut findings);
     findings
+}
+
+/// The wallet key material (#856 story 3) the `SEC-NO-HARDCODED-SECRETS-1` shapes find in
+/// `content`, by the 1-based line each match starts on (the line the floor reports). The first
+/// kind on a line wins. Empty for a file with none.
+fn key_material_kinds(
+    path: &str,
+    content: &str,
+) -> std::collections::BTreeMap<usize, camerata_secrets::SecretShape> {
+    let mut kinds = std::collections::BTreeMap::new();
+    for m in camerata_secrets::detect_for_rule_in_file(content, "SEC-NO-HARDCODED-SECRETS-1", path)
+    {
+        if m.shape.is_key_material() && m.counts_as_finding_in(content) {
+            let line = content[..m.start].bytes().filter(|&b| b == b'\n').count() + 1;
+            kinds.entry(line).or_insert(m.shape);
+        }
+    }
+    kinds
 }
 
 /// Audit one repo's already-fetched files into a flat finding list (each tagged

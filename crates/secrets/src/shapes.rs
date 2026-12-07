@@ -59,6 +59,17 @@ pub enum SecretShape {
     DockerAuthEntry,
     /// S29: the password field of a `.pgpass` line.
     PgPassPassword,
+    /// S31: a 64-hex wallet private key (optionally `0x`) next to wallet vocabulary. See
+    /// [`crate::key_material`] for the window and the specs.
+    WalletPrivateKeyHex,
+    /// S32: a BIP-39 recovery phrase: 12, 15, 18, 21 or 24 words of the official English list,
+    /// bounded by quotes, a config value or a line of its own.
+    Bip39RecoveryPhrase,
+    /// S33: a Solana CLI keypair: a JSON array of exactly 64 numbers, each a byte (0 to 255).
+    SolanaKeypairBytes,
+    /// S34: the `ciphertext` of an encrypted Web3 Secret Storage keystore (`crypto` or `Crypto`
+    /// holding a hex `ciphertext` and a `kdf` of `scrypt` or `pbkdf2`).
+    EncryptedKeystore,
     /// S13: a long literal (quoted, or an unquoted `.env`/YAML/ini value) assigned to a
     /// credential-named identifier.
     NamedSecretLiteral,
@@ -77,7 +88,7 @@ pub enum SecretShape {
 /// Labels, indexed by [`SecretShape::rank`] (the order of [`SecretShape::ALL`]). A table rather
 /// than a `match` so no line pairs a credential-named variant with a long snake_case literal,
 /// which the named-literal heuristic (rightly) cannot tell from a hardcoded secret.
-const LABELS: [&str; 31] = [
+const LABELS: [&str; 35] = [
     "supabase_secret_key",
     "supabase_service_role_jwt",
     "opaque_jwt",
@@ -103,6 +114,10 @@ const LABELS: [&str; 31] = [
     "npmrc_auth_token",
     "docker_auth_entry",
     "pgpass_password",
+    "wallet_private_key_hex",
+    "recovery_phrase",
+    "solana_keypair_bytes",
+    "encrypted_keystore",
     "named_secret_literal",
     "bearer_token",
     "basic_auth_credential",
@@ -139,6 +154,10 @@ impl SecretShape {
         SecretShape::NpmrcAuthToken,
         SecretShape::DockerAuthEntry,
         SecretShape::PgPassPassword,
+        SecretShape::WalletPrivateKeyHex,
+        SecretShape::Bip39RecoveryPhrase,
+        SecretShape::SolanaKeypairBytes,
+        SecretShape::EncryptedKeystore,
         SecretShape::NamedSecretLiteral,
         SecretShape::BearerToken,
         SecretShape::BasicAuthCredential,
@@ -180,6 +199,10 @@ impl SecretShape {
             SecretShape::NpmrcAuthToken => "npm registry credential",
             SecretShape::DockerAuthEntry => "Docker registry credential",
             SecretShape::PgPassPassword => "Postgres password-file entry",
+            SecretShape::WalletPrivateKeyHex => "wallet private key",
+            SecretShape::Bip39RecoveryPhrase => "BIP-39 recovery phrase",
+            SecretShape::SolanaKeypairBytes => "Solana keypair",
+            SecretShape::EncryptedKeystore => "encrypted wallet keystore",
             SecretShape::NamedSecretLiteral => "hardcoded credential",
             SecretShape::BearerToken => "bearer token",
             SecretShape::BasicAuthCredential => "basic-auth credential",
@@ -218,6 +241,10 @@ impl SecretShape {
             | SecretShape::NpmrcAuthToken
             | SecretShape::DockerAuthEntry
             | SecretShape::PgPassPassword
+            | SecretShape::WalletPrivateKeyHex
+            | SecretShape::Bip39RecoveryPhrase
+            | SecretShape::SolanaKeypairBytes
+            | SecretShape::EncryptedKeystore
             | SecretShape::NamedSecretLiteral
             | SecretShape::BearerToken
             | SecretShape::BasicAuthCredential
@@ -238,12 +265,30 @@ impl SecretShape {
                 | SecretShape::NpmrcAuthToken
                 | SecretShape::DockerAuthEntry
                 | SecretShape::PgPassPassword
+                | SecretShape::WalletPrivateKeyHex
+                | SecretShape::Bip39RecoveryPhrase
+                | SecretShape::SolanaKeypairBytes
+                | SecretShape::EncryptedKeystore
                 | SecretShape::NamedSecretLiteral
                 | SecretShape::BearerToken
                 | SecretShape::BasicAuthCredential
                 | SecretShape::ConnectionStringPassword
                 | SecretShape::AzureStorageConnectionString
                 | SecretShape::SecretInUrlQuery
+        )
+    }
+
+    /// True for the wallet key material shapes (#856 story 3): a 64-hex private key next to
+    /// wallet vocabulary, a BIP-39 recovery phrase, a Solana keypair byte array and an encrypted
+    /// keystore. Their redacted form keeps no part of the value (no tail), and the placeholder
+    /// and template twins do not apply to them (`example` and `sample` are BIP-39 words).
+    pub fn is_key_material(self) -> bool {
+        matches!(
+            self,
+            SecretShape::WalletPrivateKeyHex
+                | SecretShape::Bip39RecoveryPhrase
+                | SecretShape::SolanaKeypairBytes
+                | SecretShape::EncryptedKeystore
         )
     }
 
@@ -293,6 +338,10 @@ pub(crate) fn prefix_of(shape: SecretShape, value: &str) -> &str {
         | SecretShape::NpmrcAuthToken
         | SecretShape::DockerAuthEntry
         | SecretShape::PgPassPassword
+        | SecretShape::WalletPrivateKeyHex
+        | SecretShape::Bip39RecoveryPhrase
+        | SecretShape::SolanaKeypairBytes
+        | SecretShape::EncryptedKeystore
         | SecretShape::NamedSecretLiteral
         | SecretShape::BearerToken
         | SecretShape::BasicAuthCredential
@@ -451,6 +500,10 @@ const HARDCODED_SECRET_SHAPES: &[SecretShape] = &[
     SecretShape::OpenAiKey,
     SecretShape::PemPrivateKey,
     SecretShape::AwsSecretAccessKey,
+    SecretShape::WalletPrivateKeyHex,
+    SecretShape::Bip39RecoveryPhrase,
+    SecretShape::SolanaKeypairBytes,
+    SecretShape::EncryptedKeystore,
     SecretShape::NamedSecretLiteral,
 ];
 

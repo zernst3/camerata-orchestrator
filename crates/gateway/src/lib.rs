@@ -321,7 +321,7 @@ pub static RULE_REGISTRY: &[RuleEntry] = &[
         id: "SEC-NO-HARDCODED-SECRETS-1",
         description: "Deny file content that contains a hardcoded credential literal \
                       (GitHub tokens, Slack tokens, AWS keys, OpenAI/Stripe sk- keys, \
-                      Google API keys, PEM private keys).",
+                      Google API keys, PEM private keys, wallet key material).",
         arm: arm_sec_no_hardcoded_secrets_1,
     },
     RuleEntry {

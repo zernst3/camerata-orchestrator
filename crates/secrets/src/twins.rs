@@ -779,6 +779,11 @@ pub(crate) fn classify(
     if crate::published::is_published_example(&sha256_hex(value), before_value) {
         return Some(Twin::PublishedExampleKey);
     }
+    // Key material has no placeholder or template form: `example` and `sample` are BIP-39 words,
+    // and a byte array or a hex key carries no name to read.
+    if shape.is_key_material() {
+        return None;
+    }
     if let Some(role) = role {
         if role == "anon" || role == "authenticated" {
             return Some(Twin::PublicKeyRole(role.to_string()));
