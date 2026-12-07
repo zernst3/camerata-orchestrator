@@ -6058,13 +6058,15 @@ for the detail, and the undo clock ticks only while a window is open. Click-thro
 Undo edit and `pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move` for the
 dock's own Undo.
 
-The undo windows read their time through one seam, `crates/ui/src/cockpit/undo_clock.rs`
-(`now_ms`). In production it is the real time since the pane started: the window is the real five
-seconds. When `CAMERATA_UNDO_CLOCK_FILE` names a file, the clock reads its milliseconds from that
-file instead (missing or garbled reads 0). The click-through harness gives every stack such a file
-holding 0, so no window closes by itself; a test closes the open windows with an explicit step,
-`Stack::close_undo_windows` (the clock jumps 10 s), and waits on the state change a click causes,
-never on time. A test that races a five second clock is a test that depends on the machine.
+The undo windows read their time through one seam, `crates/ui/src/cockpit/undo_clock.rs` (`now_ms`).
+In production it is the real time since the pane started: the window is the real five seconds. When
+`CAMERATA_UNDO_CLOCK_FILE` names a file, the clock reads its milliseconds from that file instead.
+The variable is test-only: nothing in the product sets it, and a missing, unreadable or garbled file
+falls back to the real clock, so it cannot freeze a window by accident. The click-through harness
+gives every stack such a file holding 0, so no window closes by itself; a test closes the open
+windows with an explicit step, `Stack::close_undo_windows` (the clock jumps 10 s), and waits on the
+state change a click causes, never on time. A test that races a five second clock is a test that
+depends on the machine.
 
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
