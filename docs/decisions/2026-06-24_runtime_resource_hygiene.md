@@ -84,3 +84,91 @@ Converted every per-session and per-run scaffold temp dir to `tempfile::TempDir`
 ### Step 5 — verification (commit below)
 
 `cargo build --workspace` clean. Tests: `camerata-server` 789 passed, `camerata-checks` all passed, `camerata-agent` 56 passed. CAMERATA_DISABLE_DEP_AUDIT=1 honored throughout.
+
+## Residual closed (#82, 2026-12-07)
+
+### The recount, and why `kill_on_drop(true)` fell from 53 to 45
+
+The readiness count of 53 was taken at 28ae84fe (2026-11-30); the tree had 45 by 2cfe6da3
+(2026-12-05). No site lost its flag. Every one of the eight either moved into a helper or went
+away with the spawn it guarded:
+
+| Commit | Count | What happened to the sites |
+|---|---|---|
+| d5915c49 (#587, pinned tools) | 53 to 47 | The semgrep `--version` probe, the `python3 -m venv` step and the `pip install` step (three sites) became one helper, `python_child` in `server/pinned_tools/semgrep.rs`. The npm install became the `NpmCommand::command` helper in `server/tool_provisioning.rs`, which now also runs the npm version probe. Four spawns were deleted with the pinned, checksummed download that replaced them: the `osv-scanner --version` probe, the two `go install` fallbacks and `interpreter_available`. The eslint probe was rewritten in place. |
+| 338c139b (#587, gitoxide) | 47 to 44 | Three `git` spawns (`client_source/remote.rs`, two in `onboard.rs`) were replaced by in-process gitoxide reads. No child process is left to reap. |
+| 2cfe6da3 (#741) | 44 to 45 | `first_start` in `server/pinned_tools.rs`, a new flagged probe. |
+
+### Every production tokio spawn site
+
+A site is a function that constructs a `tokio::process::Command`. Callers of a helper are covered
+by the helper's row. The agent starts (rows 1 and 2) are left as they are for #663 and #664.
+
+| # | Function | Child | Verdict |
+|---|---|---|---|
+| 1 | `agent/src/generic.rs` `build_command` | the generic agent CLI | helper: `stream_subprocess` forwards to `stream_subprocess_with_stdin` (`agent/src/lib.rs`), which sets the flag |
+| 2 | `agent/src/lib.rs` `build_command` | `claude` agent | helper: `stream_subprocess_with_stdin` |
+| 3 | `checks/src/manifest_runner.rs` `manifest_check_command` | `sh -c <check>` | `kill_on_drop(true)` |
+| 4 | `checks/src/manifest_runner.rs` `version_probe_command` | `<tool> --version` | `kill_on_drop(true)` |
+| 5 to 8 | `checks/src/subprocess.rs` `run_command`, `run_fmt_check`, `run_clippy`, `run_test` | manifest command, cargo fmt, clippy, test | helper: `run_with_heartbeat` |
+| 9 | `fleet/src/lib.rs` `run_cargo` | `cargo <sub>` | `kill_on_drop(true)` |
+| 10 | `intake/src/engine.rs` `build_command` | `claude -p` planning call | `kill_on_drop(true)` |
+| 11 | `intake/src/review.rs` `build_command` | `claude -p` review call | `kill_on_drop(true)` |
+| 12 | `llm/src/claude_version.rs` `probe` | `claude --version` | `kill_on_drop(true)` (built from the std probe command) |
+| 13 | `llm/src/llm/cli_run.rs` `build_cli_command` | `claude -p` completion | `kill_on_drop(true)`, one flag for the two `match` arms that pick the program |
+| 14 | `preview/src/process.rs` `PreviewServer::spawn` | `dx serve` | owner `Drop`: `kill_on_drop(false)` on purpose; `PreviewServer`'s `Drop` sends SIGTERM first (so dx stops its own cargo and rustc children), then SIGKILL |
+| 15 | `preview/src/verify.rs` `cargo_check_command` | `cargo check` | was a GAP (added 2026-07-09, after the June sweep, never flagged); `kill_on_drop(true)` now, with a failing-first test |
+| 16 | `server/src/client_source/delete.rs` `machine_name` | `hostname` | `kill_on_drop(true)` |
+| 17 | `server/src/dep_audit.rs` `run_dep_audit_core` | `osv-scanner` | `kill_on_drop(true)`; `kill_on_drop_reaps_child_on_timeout` proves the reap |
+| 18 | `server/src/pinned_tools.rs` `first_start` | a fresh install's `--version` | `kill_on_drop(true)` |
+| 19 | `server/src/pinned_tools/semgrep.rs` `python_child` | venv, pip, semgrep probe | `kill_on_drop(true)` (helper for its three callers) |
+| 20 | `server/src/report_export.rs` `run_typst_within` | `typst compile` | `kill_on_drop(true)` |
+| 21 | `server/src/scan_tools/invoke.rs` `tool_process_env` | every scan tool | `kill_on_drop(true)` (helper) |
+| 22 | `server/src/tool_provisioning.rs` `eslint_is_provisioned_with` | `eslint --version` | `kill_on_drop(true)` |
+| 23 | `server/src/tool_provisioning.rs` `NpmCommand::command` | `npm` | `kill_on_drop(true)` (helper) |
+| 24 | `server/src/workspace.rs` `git_command` | `git` | `kill_on_drop(true)` (the crate's one way to start git) |
+
+No production site is "awaited with no drop path": every function above that is not covered by a
+helper or an owner sets the flag.
+
+### The app's server process (a `std::process` child)
+
+`ensure_server_running` held the spawned `camerata-server` as a bare `Child` across the health
+wait, so a start given up on (its future dropped) left the server running. The exit watchdog was
+detached with the app's stdout and stderr, so it could hold a test harness's output pipe after the
+test ended (nextest reported `spawns_real_server_waits_healthy_and_kills_on_drop` as leaky).
+`ServerGuard` now owns the child from the moment it spawns and owns the watchdog, which it reaps
+once the server is gone; the watchdog's standard streams are closed. On `process::exit` the guard
+never drops and the watchdog still stops the server, as before.
+
+### The guard
+
+`crates/test-env/tests/spawn_reap_guard/` reads every crate's source with comments and literals
+masked. A production function that constructs a tokio command passes when it calls
+`kill_on_drop(true)` at least once per construction; otherwise it must be on the reviewed list
+(`reviewed.rs`) as a helper handoff, an owner `Drop` or one flag for several `match` arms. The
+list's evidence (the helper still sets the flag, the owner still has its `Drop`) is checked on
+every run. It fails closed on a `Command` it cannot place as tokio's or std's (both imported, a
+glob, a re-export), on a construction outside a function and on a stale entry. It does not see a
+conversion through `.into()` (only named constructions), and it does not follow a `#[path]` child
+of a test module (that file stays production, the safe direction).
+
+`ARCH-RESOURCE-LIFECYCLE-1` still fires on a planted spawn without the flag in a scanned project:
+`camerata-check`'s `needs_review_only_findings_pass_default_gate_but_fail_strict` plants one.
+
+### Scratch folders
+
+Every per-run and per-session scratch folder of the app and the engine is a `tempfile::TempDir`:
+agent and orchestrator sessions, delegations, live fleet roots, the PDF export, the re-fetch
+scratch clone. Three kinds are kept on purpose and are not `TempDir`:
+
+- `engine_empty_cwd` (`api-types/src/claude_cli.rs`): one empty folder per process held in a
+  static, which is never dropped, so a `TempDir` would never clean it. Nothing removed it, so one
+  folder per launch piled up in the temp folder. The server now removes a gone process's at start
+  (`sweep_leftover_empty_cwds`, added here with a failing-first test), beside the system prompt
+  sweep.
+- The demo commands' output (`live-demo` sandbox, `build-demo` and `po-demo` crates): the operator
+  reads it after the run (`docs/LIVE_RUN_VERIFICATION.md` lists the sandbox afterwards).
+- Tool install staging folders next to their destination, so an install can be renamed into
+  place atomically: removed when the install fails, and the pinned tool installer also sweeps an
+  interrupted install's staging (`sweep_stale_staging`).

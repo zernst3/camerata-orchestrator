@@ -143,8 +143,9 @@ When you run `cargo run -p camerata-ui`:
    it resolves the binary (`CAMERATA_SERVER_BIN` env var, then a binary next to
    the running `camerata-ui` executable, then a `target/debug` dev fallback),
    health-polls `/api/health` for readiness, reuses an already-healthy server
-   already on the port instead of spawning a duplicate, and runs a detached
-   watchdog that kills the child process when the desktop app exits.
+   already on the port instead of spawning a duplicate and runs a watchdog that
+   kills the child process when the desktop app exits (the guard that owns the
+   child reaps the watchdog when it stops the server itself, #82).
    `camerata-ui` no longer has a crate dependency on `camerata-server` at all.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
@@ -697,6 +698,23 @@ One `statvfs` syscall; no shell-out to `df`.
   this decision). Pass 2 — `git worktree prune` across all repo clones (unchanged).
   Both passes are best-effort + non-fatal; the preflight guard (Decision 2) is the
   hard backstop.
+
+### Child processes are reaped (cross-cutting, #82)
+
+`tokio::process::Command` leaves its child running when the future waiting on it is dropped (a
+timeout, a cancelled request, a closed window) unless `kill_on_drop(true)` is set. Every production
+function that builds one sets the flag, hands the command to a helper that does
+(`stream_subprocess_with_stdin` in `crates/agent/src/lib.rs`, `run_with_heartbeat` in
+`crates/checks/src/subprocess.rs`) or owns the child through a type whose `Drop` stops it
+(`PreviewServer`). The spawn reap guard (`crates/test-env/tests/spawn_reap_guard/`) holds this
+mechanically: it reads every crate's source and fails on a production construction that is neither
+flagged nor on its reviewed list, on any `Command` it cannot place as tokio's or std's and on a
+reviewed entry whose helper or owner no longer reaps the child. Test code is out of its scope.
+
+The app's own server is a `std::process` child. `ServerGuard` (`crates/ui/src/server_process.rs`)
+owns it from the moment it spawns, so a start given up on during the health wait stops it too, and
+reaps the exit watchdog once the server is gone. The decision record is
+`docs/decisions/2026-06-24_runtime_resource_hygiene.md`.
 
 ---
 
