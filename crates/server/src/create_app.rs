@@ -282,7 +282,10 @@ async fn scaffold_and_register(
     };
 
     // The app's own internal project lists the repository before anything is created or pushed.
-    let own = create_own_project(state.projects(), &display_name(&reqs), &repo_slug)?;
+    // `create` makes the new project active; remember the one the operator was in so a failure
+    // puts them back there instead of in whichever project is first in the list.
+    let previous = state.projects().active().map(|p| p.id);
+    let own = create_own_project(state.projects(), &name, &repo_slug)?;
     let created = match create_and_push_repo(
         transport,
         pusher,
@@ -295,8 +298,12 @@ async fn scaffold_and_register(
     {
         Ok(created) => created,
         Err(e) => {
-            // Nothing was delivered: do not leave a project listing a repository that is not there.
+            // The push did not complete: do not leave a project listing a repository that may not
+            // be there, and put the operator back in the project they were in.
             state.projects().delete(&own.id);
+            if let Some(id) = previous {
+                state.projects().set_active(&id);
+            }
             return Err(match crate::client_delivery::refusal_in(&e) {
                 // The delivery notice reaches the screen as it is, not wrapped in a failure line.
                 Some(_) => e,

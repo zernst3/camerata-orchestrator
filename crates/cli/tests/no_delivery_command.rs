@@ -6,9 +6,9 @@
 //! of those routes (`camerata_client`) and has no command that calls one, so there is no command
 //! line path to refuse. The one command that writes to a repository without the server is
 //! `worktracker-live` (a comment on an issue through the tracker provider); it stops with the same
-//! sentence before it builds a provider, and the tests below pin that. This test keeps it that way: a command or client call that
-//! reaches a delivery route fails here until it prints the server's refusal sentence and exits non-zero, with
-//! its own test.
+//! sentence before it builds a provider, and the tests below pin that. This test keeps it that
+//! way: a command or client call that reaches a delivery route fails here until it prints the
+//! server's refusal sentence and exits non-zero, with its own test.
 
 use std::path::Path;
 

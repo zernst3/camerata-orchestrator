@@ -1448,6 +1448,15 @@ async fn the_tracker_writes_refuse_a_client_repo_and_pass_an_internal_one() {
         *tracker.writes.lock().unwrap(),
         vec!["post 2".to_string(), "push_status 2".to_string()]
     );
+    // A path-form id on an internal repository is refused by the handle before the tracker.
+    let r = item_on(Some("acme/own"), "5/../x");
+    assert!(handle.post_clarifying_questions(p, &r, &qs).await.is_err());
+    assert!(handle.push_status(p, &r, &report).await.is_err());
+    assert_eq!(
+        tracker.writes.lock().unwrap().len(),
+        2,
+        "no write was added"
+    );
     // The in-process native tracker is never refused: it writes nowhere outside the machine.
     let native = crate::provider::ProviderHandle::native();
     let r = item_on(None, "3");
@@ -1555,6 +1564,9 @@ async fn create_app_on_an_internal_project_makes_its_own_project_and_leaves_the_
     assert_eq!(outbound::calls_for(repo), vec!["push_branch".to_string()]);
     // The unrelated active project was not touched.
     assert_eq!(rig.state.projects.get(&rig.internal).unwrap().repos, before);
+    // The operator is back in the project they were in, and the failed app's project is gone.
+    assert_eq!(rig.state.projects.active().unwrap().id, rig.internal);
+    assert_eq!(rig.state.projects.list().len(), 2);
 }
 
 #[tokio::test]
