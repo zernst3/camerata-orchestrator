@@ -942,3 +942,134 @@ mod kept_own {
         ));
     }
 }
+
+// ── The undo dock keeps its place (#779) ──────────────────────────────────────────────────
+
+mod undo_dock {
+    use super::*;
+    use camerata_ui_core::tree::batch::TreeUndo;
+
+    #[component]
+    fn LiveBar() -> Element {
+        let banner = dock_banner(
+            Some(&TreeUndo::for_site("d", TriageState::Confirmed, 1_000)),
+            2_000,
+        )
+        .unwrap();
+        rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
+    }
+
+    #[component]
+    fn SpentBar() -> Element {
+        let banner = dock_banner(
+            Some(&TreeUndo::for_site("d", TriageState::Confirmed, 1_000)),
+            6_000,
+        )
+        .unwrap();
+        rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
+    }
+
+    #[component]
+    fn UsedBar() -> Element {
+        let mut undo = TreeUndo::for_site("d", TriageState::Confirmed, 1_000);
+        undo.spend();
+        undo.mark_undone();
+        let banner = dock_banner(Some(&undo), 2_000).unwrap();
+        rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
+    }
+
+    /// The undo was pressed but its write failed: no `mark_undone`.
+    #[component]
+    fn FailedBar() -> Element {
+        let mut undo = TreeUndo::for_site("d", TriageState::Confirmed, 1_000);
+        undo.spend();
+        let banner = dock_banner(Some(&undo), 2_000).unwrap();
+        rsx! { TreeUndoBar { banner, on_undo: move |_| {} } }
+    }
+
+    /// The text the status region announces, and whether the countdown is outside it.
+    fn announced(html: &str) -> String {
+        let at = html.find(r#"role="status""#).expect("a status region");
+        let region = &html[at..];
+        let end = region.find("pane-undo-btn").expect("the button");
+        let region = &region[..end];
+        assert!(
+            !region.contains("pane-undo-left"),
+            "countdown inside: {html}"
+        );
+        let left = &html[html.find("pane-undo-left").unwrap()..];
+        assert!(
+            left[..left.find('>').unwrap()].contains(r#"aria-hidden="true""#),
+            "the countdown is hidden from readers: {html}"
+        );
+        region.to_string()
+    }
+
+    fn render(app: fn() -> Element) -> String {
+        let mut vdom = VirtualDom::new(app);
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
+    }
+
+    #[test]
+    fn a_closed_dock_bar_keeps_its_place_spent_with_a_disabled_button_and_a_status_role() {
+        let live = render(LiveBar);
+        assert!(live.contains(r#"role="status""#), "{live}");
+        assert!(!live.contains("spent"), "{live}");
+        assert!(!live.contains("Undo no longer available"), "{live}");
+        announced(&live);
+
+        let spent = render(SpentBar);
+        assert!(spent.contains("pane-undo spent"), "{spent}");
+        assert!(spent.contains(r#"role="status""#), "{spent}");
+        assert!(spent.contains("Undo no longer available"), "{spent}");
+        assert!(spent.contains("1 row confirmed."), "{spent}");
+        assert!(announced(&spent).contains("Undo no longer available"));
+        let button = &spent[spent.find("pane-undo-btn").unwrap()..];
+        assert!(button[..button.find('>').unwrap()].contains("disabled"));
+    }
+
+    #[test]
+    fn a_used_undo_is_spent_inside_its_window() {
+        let mut undo = TreeUndo::for_site("d", TriageState::Confirmed, 1_000);
+        assert_eq!(
+            dock_banner(Some(&undo), 2_000).unwrap().seconds_left,
+            Some(4)
+        );
+        undo.spend();
+        // Pressed, write not yet answered: spent, and the words claim nothing.
+        let pressed = dock_banner(Some(&undo), 2_000).unwrap();
+        assert_eq!(pressed.seconds_left, None);
+        assert!(!pressed.undone);
+        assert_eq!(pressed.message, "1 row confirmed.");
+        // The write succeeded.
+        undo.mark_undone();
+        let banner = dock_banner(Some(&undo), 2_000).unwrap();
+        assert_eq!(banner.seconds_left, None);
+        assert!(banner.undone);
+        assert_eq!(banner.message, "Undone.");
+    }
+
+    /// A failed undo must not read "Undone.": the decision still stands.
+    #[test]
+    fn a_failed_undo_keeps_its_words_and_says_the_undo_is_no_longer_available() {
+        let failed = render(FailedBar);
+        assert!(!failed.contains("Undone"), "{failed}");
+        assert!(failed.contains("1 row confirmed."), "{failed}");
+        assert!(announced(&failed).contains("Undo no longer available"));
+    }
+
+    #[test]
+    fn a_pressed_undo_reads_undone_and_announces_undone() {
+        let used = render(UsedBar);
+        assert!(used.contains("Undone."), "{used}");
+        assert!(!used.contains("1 row confirmed."), "{used}");
+        let said = announced(&used);
+        assert!(said.contains("Undone."), "{said}");
+        assert!(!said.contains("Undo no longer available"), "{said}");
+        assert!(
+            !said.contains("visually-hidden"),
+            "no second, hidden Undone: {said}"
+        );
+    }
+}

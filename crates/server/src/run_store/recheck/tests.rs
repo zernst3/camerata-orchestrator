@@ -438,6 +438,7 @@ async fn saved_run(spec: Spec) -> Saved {
             languages: vec!["JavaScript".to_string()],
             frameworks: vec!["Next.js".to_string()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         });
     }
     report.conventions = records;
@@ -4421,3 +4422,4 @@ async fn the_first_judging_recheck_pins_the_rule_fit_model_on_an_older_run() {
 
 mod complete_run;
 mod dep_scope;
+mod lock_order;

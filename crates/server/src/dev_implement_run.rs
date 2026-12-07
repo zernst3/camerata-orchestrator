@@ -2425,7 +2425,8 @@ pub async fn execute_dev_implement_run(
         token.as_deref(),
         |t| {
             let (dir, repo, branch) = (dir.clone(), repo.clone(), target_branch.clone());
-            async move { crate::workspace::push_branch(&dir, &repo, &branch, &t).await }
+            let projects = projects.clone();
+            async move { crate::workspace::push_branch(&projects, &dir, &repo, &branch, &t).await }
         },
     )
     .await;

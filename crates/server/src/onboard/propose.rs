@@ -11,6 +11,8 @@ mod ai_detect_tests;
 mod ai_reader_tests;
 #[cfg(test)]
 mod ai_signal_tests;
+#[cfg(test)]
+mod general_rules_tests;
 
 /// Map a file extension to a language label.
 pub(crate) fn lang_for_ext(path: &str) -> Option<&'static str> {
@@ -235,6 +237,12 @@ fn detect_frameworks_and_ai(
             if lc.contains("diesel") {
                 add("Diesel");
             }
+            // An on-chain Solana program (#856 story 1): its `.rs` files are read under the
+            // general Rust rules only, and Coverage says smart contract checks are outside this
+            // inspection (`GENERAL_RULES_ONLY_WORDING`).
+            if lc.contains("anchor-lang") {
+                add(camerata_ui_core::scan::chain_stack::ANCHOR_PROGRAM);
+            }
         }
         "Gemfile" => {
             if lc.contains("rails") {
@@ -271,6 +279,11 @@ fn detect_frameworks_and_ai(
     if !signals.is_empty() {
         add("AI app");
         ai.extend(signals);
+    }
+    // A blockchain client library in a manifest (#856 story 1). The libraries themselves go to
+    // `RepoStack::chain_libraries` through `detect_stack_with_ai_manifests`.
+    if !chain_client_libraries(file, &lc).is_empty() {
+        add(camerata_ui_core::scan::chain_stack::BLOCKCHAIN_CLIENT);
     }
     // Path/extension signals that aren't keyed on a manifest basename. These are detected by
     // PATH/basename across ANY file (not just manifests), and every match maps to the `iac`
@@ -362,9 +375,10 @@ pub(crate) fn is_ai_dependency_file(path: &str) -> bool {
 
 /// [`detect_stack`] over the files an inspection reads, plus the dependency files it does not
 /// read that the walk named for AI detection only (`ExtractedRepo::ai_detection_only`, opened by
-/// `files::read_for_ai_detection`). Those files go to AI detection alone: they can add the
-/// `AI app` label and its signals, never a language or another framework, so a repo with no AI
-/// library gets exactly the stack [`detect_stack`] gives it (#370).
+/// `files::read_for_ai_detection`). Those files go to AI detection and blockchain client
+/// detection alone: they can add the `AI app` label and its signals and the `Blockchain client`
+/// label and its libraries (#856 story 1), never a language or another framework, so a repo with
+/// neither gets exactly the stack [`detect_stack`] gives it (#370).
 pub fn detect_stack_with_ai_manifests(
     repo: &str,
     files: &[(String, String)],
@@ -373,19 +387,30 @@ pub fn detect_stack_with_ai_manifests(
     let mut languages = std::collections::BTreeSet::new();
     let mut frameworks = std::collections::BTreeSet::new();
     let mut ai_signals = Vec::new();
+    let mut chain_libraries: std::collections::BTreeSet<&'static str> =
+        std::collections::BTreeSet::new();
     for (path, content) in files {
         if let Some(lang) = lang_for_ext(path) {
             languages.insert(lang.to_string());
         }
         detect_frameworks_and_ai(path, content, &mut frameworks, &mut ai_signals);
+        let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path);
+        chain_libraries.extend(chain_client_libraries(file, &content.to_ascii_lowercase()));
     }
     for (path, content) in ai_manifests {
         let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path);
-        let signals =
-            camerata_ai_detect::ai_signals(path, file, content, &content.to_ascii_lowercase());
+        let lc = content.to_ascii_lowercase();
+        let signals = camerata_ai_detect::ai_signals(path, file, content, &lc);
         if !signals.is_empty() {
             frameworks.insert("AI app".to_string());
             ai_signals.extend(signals);
+        }
+        // A `go.mod` or `Pipfile` is read for detection alone, so a blockchain client library
+        // named there is found too (#856 story 1).
+        let chain = chain_client_libraries(file, &lc);
+        if !chain.is_empty() {
+            frameworks.insert(camerata_ui_core::scan::chain_stack::BLOCKCHAIN_CLIENT.to_string());
+            chain_libraries.extend(chain);
         }
     }
     // The order the inspection setup lists them in: by kind (dependencies first), then file,
@@ -397,6 +422,7 @@ pub fn detect_stack_with_ai_manifests(
         languages: languages.into_iter().collect(),
         frameworks: frameworks.into_iter().collect(),
         ai_signals,
+        chain_libraries: chain_libraries.into_iter().map(String::from).collect(),
     }
 }
 
@@ -404,6 +430,69 @@ pub fn detect_stack_with_ai_manifests(
 /// from manifests. Pure and deterministic.
 pub fn detect_stack(repo: &str, files: &[(String, String)]) -> RepoStack {
     detect_stack_with_ai_manifests(repo, files, &[])
+}
+
+// ── Blockchain client detection (#856 story 1) ──────────────────────────────────────────────
+
+/// The blockchain client libraries, by the manifest that names them: the manifest's file name,
+/// the package as the manifest writes it (lowercase) and the library as the stack row shows it.
+/// One table for every manifest, so a library is added in one place. A `package.json` names the
+/// package as a dependency key (`"ethers": "^6"`); a Python manifest as a requirement (`web3>=6`,
+/// `"web3>=6"`, `web3 = "^6"`); a `go.mod` by its module path.
+const CHAIN_CLIENT_LIBRARIES: &[(&[&str], &str, &str)] = &[
+    (&["package.json"], "ethers", "ethers"),
+    (&["package.json"], "viem", "viem"),
+    (&["package.json"], "web3", "web3"),
+    (&["package.json"], "wagmi", "wagmi"),
+    (&["package.json"], "@solana/web3.js", "@solana/web3.js"),
+    (&["package.json"], "@solana/kit", "@solana/kit"),
+    (&["package.json"], "@coral-xyz/anchor", "@coral-xyz/anchor"),
+    (
+        &["requirements.txt", "pyproject.toml", "Pipfile"],
+        "web3",
+        "web3.py",
+    ),
+    (
+        &["go.mod"],
+        "github.com/ethereum/go-ethereum",
+        "go-ethereum",
+    ),
+];
+
+/// The blockchain client libraries the manifest `file` (lowercased content `lc`) names, as the
+/// stack row shows them, in [`CHAIN_CLIENT_LIBRARIES`] order. Empty for any other file.
+pub(crate) fn chain_client_libraries(file: &str, lc: &str) -> Vec<&'static str> {
+    let requirements = file.starts_with("requirements") && file.ends_with(".txt");
+    CHAIN_CLIENT_LIBRARIES
+        .iter()
+        .filter(|(files, _, _)| {
+            files.contains(&file) || (requirements && files.contains(&"requirements.txt"))
+        })
+        .filter(|(_, package, _)| match file {
+            "package.json" => names_json_key(lc, package),
+            "go.mod" => lc.contains(package),
+            _ => names_python_requirement(lc, package),
+        })
+        .map(|(_, _, shown)| *shown)
+        .collect()
+}
+
+/// Whether `lc` has `"<key>"` followed by a colon: a dependency key, never a keyword or a value.
+fn names_json_key(lc: &str, key: &str) -> bool {
+    let quoted = format!("\"{key}\"");
+    lc.match_indices(&quoted)
+        .any(|(at, _)| lc[at + quoted.len()..].trim_start().starts_with(':'))
+}
+
+/// Whether `lc` names the Python package `name` as a whole requirement: not inside a longer name
+/// (`web3-utils`, `myweb3`), whatever version, extra or marker follows.
+fn names_python_requirement(lc: &str, name: &str) -> bool {
+    let part_of_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    lc.match_indices(name).any(|(at, _)| {
+        let before = lc[..at].chars().next_back();
+        let after = lc[at + name.len()..].chars().next();
+        !before.is_some_and(part_of_name) && !after.is_some_and(part_of_name)
+    })
 }
 
 /// The `<lang>:testing` corpus domain for a detected language, if one exists. Idiomatic
@@ -662,9 +751,111 @@ pub(crate) fn mapped_framework_labels() -> Vec<&'static str> {
     FRAMEWORK_DOMAINS.iter().map(|(fw, _)| *fw).collect()
 }
 
+// ── Stacks with no rule group of their own (#855) ───────────────────────────────────────────
+
+/// The UI groups every UI framework shares (`ui`, `fullstack`): a framework that maps to these
+/// alone has no rule group of its own.
+const CROSS_FRAMEWORK_DOMAINS: &[&str] = &["ui", "fullstack"];
+
+/// Domains that have a mapping row and a witness but no corpus folder yet, because the first
+/// rule of the family has not landed. Exempt from the "no witness names a domain the corpus
+/// does not have" gate in the tests, and
+/// `req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one` fails
+/// the build when the corpus gains the folder, so the exemption cannot outlive its reason. A
+/// stack whose only own domain is listed here has no rules of its own yet, so Coverage says it
+/// was read under the general rules only (#855) until the first rule lands.
+/// Empty: `ai-app` (epic #369) left it with its first rule, #371.
+pub(crate) const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &[];
+
+/// Labels that say how a repo is built, not what code is read: the language beside them carries
+/// the rules (Go for `Go modules`, C# for `.NET`), so they never get a "general rules only" line.
+const BUILD_MARKER_LABELS: &[&str] = &["Go modules", ".NET"];
+
+/// The stacks whose "general rules only" sentence is worded for them (#856 story 1), kept next to
+/// their detection: the label and what follows the name. Every other stack with no rule group of
+/// its own gets [`general_rules_only_line`]'s plain sentence.
+const GENERAL_RULES_ONLY_WORDING: &[(&str, &str)] = &[
+    (
+        camerata_ui_core::scan::chain_stack::BLOCKCHAIN_CLIENT,
+        "read under the general rules only; no blockchain rules yet.",
+    ),
+    (
+        camerata_ui_core::scan::chain_stack::ANCHOR_PROGRAM,
+        "read under the general Rust rules only; smart contract checks are outside this \
+         inspection.",
+    ),
+];
+
+/// Whether `domain` is a rule group no single stack owns: one a language with no row of its own
+/// gets ([`DEFAULT_LANGUAGE_DOMAINS`]), one an API surface implies ([`API_SURFACE_DOMAINS`]), one
+/// every repo gets ([`ALWAYS_ON_DOMAINS`]) or a shared UI group ([`CROSS_FRAMEWORK_DOMAINS`]).
+fn is_general_domain(domain: &str) -> bool {
+    [
+        DEFAULT_LANGUAGE_DOMAINS,
+        API_SURFACE_DOMAINS,
+        ALWAYS_ON_DOMAINS,
+        CROSS_FRAMEWORK_DOMAINS,
+    ]
+    .iter()
+    .any(|list| list.contains(&domain))
+}
+
+/// Whether a detected language or framework has rules of its own: its row in
+/// [`LANGUAGE_DOMAINS`] or [`FRAMEWORK_DOMAINS`] names a domain that is not general
+/// ([`is_general_domain`]) and has rules ([`DOMAINS_AWAITING_FIRST_RULE`] lists the ones that do
+/// not yet). Shared groups such as `sql`, `iac` and `ci-cd` count. Read from the same tables
+/// [`domains_for_stack`] reads, so a stack whose domain gains its first rule loses its "general
+/// rules only" line with no other change.
+fn has_own_rule_group(label: &str, table: &[(&str, &[&str])]) -> bool {
+    table
+        .iter()
+        .find(|(l, _)| *l == label)
+        .is_some_and(|(_, domains)| {
+            domains
+                .iter()
+                .any(|d| !is_general_domain(d) && !DOMAINS_AWAITING_FIRST_RULE.contains(d))
+        })
+}
+
+/// The line Coverage, the pre-start check and `camerata count` print for a stack with no rule
+/// group of its own: "Kotlin: read under the general rules only; no rules written for Kotlin
+/// yet.", or the stack's own wording ([`GENERAL_RULES_ONLY_WORDING`]). `shown` is the name as the
+/// stack row shows it ("Blockchain client (ethers)").
+fn general_rules_only_line(label: &str, shown: &str) -> String {
+    match GENERAL_RULES_ONLY_WORDING.iter().find(|(l, _)| *l == label) {
+        Some((_, rest)) => format!("{shown}: {rest}"),
+        None => {
+            format!("{shown}: read under the general rules only; no rules written for {shown} yet.")
+        }
+    }
+}
+
+/// One line per detected language, then framework, of `stack` with no rule group of its own
+/// (#855), in the stack's order. Empty when every detected stack has one.
+pub fn general_rules_only_lines(stack: &RepoStack) -> Vec<String> {
+    let languages = stack
+        .languages
+        .iter()
+        .filter(|l| !has_own_rule_group(l, LANGUAGE_DOMAINS))
+        .map(|l| general_rules_only_line(l, l));
+    let frameworks = stack
+        .frameworks
+        .iter()
+        .filter(|f| !BUILD_MARKER_LABELS.contains(&f.as_str()))
+        .filter(|f| !has_own_rule_group(f, FRAMEWORK_DOMAINS))
+        .map(|f| {
+            general_rules_only_line(
+                f,
+                &camerata_ui_core::scan::chain_stack::framework_display(f, &stack.chain_libraries),
+            )
+        });
+    languages.chain(frameworks).collect()
+}
+
 /// The corpus domains ONE repo's stack maps to. Used to bind each rule to only the
-/// repos whose domain it applies to (minimum domains per repo).
-pub(crate) fn domains_for_stack(s: &RepoStack) -> Vec<String> {
+/// repos whose domain it applies to (minimum domains per repo). Public so a test outside the
+/// crate selects rules for a stack the way the scan does (#858).
+pub fn domains_for_stack(s: &RepoStack) -> Vec<String> {
     let mut domains: std::collections::BTreeSet<&'static str> = std::collections::BTreeSet::new();
     for lang in &s.languages {
         match LANGUAGE_DOMAINS.iter().find(|(l, _)| *l == lang.as_str()) {
@@ -798,6 +989,15 @@ pub async fn propose_corpus_rules(repo_domains: &[(String, Vec<String>)]) -> Vec
     }
     let (set, errs) = camerata_rules::load_corpus_lenient(&path).await;
     crate::log_corpus_load_errors("rule proposal", &errs);
+    propose_rules_from_library(&set, repo_domains)
+}
+
+/// [`propose_corpus_rules`] over a rule library already loaded: every rule of `set`, each with
+/// its own title, options and default option, bound and recommended as described there.
+pub fn propose_rules_from_library(
+    set: &camerata_rules::RuleSet,
+    repo_domains: &[(String, Vec<String>)],
+) -> Vec<ProposedRule> {
     // The union of all repos' domains selects the candidate rules from the corpus.
     let mut all_domains = std::collections::BTreeSet::new();
     for (_, ds) in repo_domains {
@@ -1325,13 +1525,6 @@ mod tests {
             &[("package.json", r#"{"dependencies":{"openai":"4.0.0"}}"#)],
         ),
     ];
-
-    /// Domains that have a mapping row and a witness but no corpus folder yet, because the first
-    /// rule of the family has not landed (`ai-app`, epic #369). Exempt from the "no witness names
-    /// a domain the corpus does not have" gate below, and
-    /// `req_a6_a_domain_awaiting_its_first_rule_is_removed_from_the_exemption_once_it_has_one`
-    /// fails the build when the corpus gains the folder, so the exemption cannot outlive its reason.
-    const DOMAINS_AWAITING_FIRST_RULE: &[&str] = &["ai-app"];
 
     /// req_a6: every corpus domain has a witness repo in [`DOMAIN_WITNESSES`], AND that witness
     /// really does produce the domain through the PRODUCTION pipeline (`detect_stack` →

@@ -45,6 +45,11 @@ pub struct RepoScanFacts {
     /// Hand-written files of a type the inspection does not read yet, in path order: not read,
     /// billed or searched for secrets, and named by the pre-start check.
     pub not_inspected_paths: Vec<String>,
+    /// Files of a type nothing reads or lists, in path order (#855): not read, billed or searched
+    /// for secrets, and named by the pre-start check by type.
+    pub unrecognized_paths: Vec<String>,
+    /// One line per detected language or framework with no rule group of its own (#855).
+    pub general_rules_only: Vec<String>,
 }
 
 /// Read each source the way the scan does and count what the AI tier will be given. A source
@@ -78,11 +83,16 @@ pub async fn gather_scan_facts(
             crate::onboard::files::read_local_repo_files(&dir, &repo_scope).map(|extracted| {
                 let generated_lines =
                     crate::onboard::count::non_blank_lines_in_files(&dir, &extracted.generated);
-                (extracted, generated_lines)
+                // Opened for stack detection only, as a run opens them (#370, #856).
+                let ai_manifests = crate::onboard::files::read_for_ai_detection(
+                    &dir,
+                    &extracted.ai_detection_only,
+                );
+                (extracted, generated_lines, ai_manifests)
             })
         })
         .await;
-        let (extracted, generated_lines) = match read {
+        let (extracted, generated_lines, ai_manifests) = match read {
             Ok(Ok(read)) => read,
             Ok(Err(e)) => {
                 out.push(unreadable(spec, &e.to_string()));
@@ -110,6 +120,14 @@ pub async fn gather_scan_facts(
         let generated_files = extracted.generated.len();
         let generated_paths = extracted.generated.clone();
         let not_inspected_paths = extracted.not_inspected.clone();
+        let unrecognized_paths = extracted.unrecognized.clone();
+        let general_rules_only = crate::onboard::propose::general_rules_only_lines(
+            &crate::onboard::propose::detect_stack_with_ai_manifests(
+                spec,
+                &extracted.files,
+                &ai_manifests,
+            ),
+        );
         out.push(RepoScanFacts {
             repo: spec.to_string(),
             files: extracted.files,
@@ -123,6 +141,8 @@ pub async fn gather_scan_facts(
             generated_lines,
             generated_paths,
             not_inspected_paths,
+            unrecognized_paths,
+            general_rules_only,
         });
     }
     out
@@ -143,6 +163,8 @@ fn unreadable(spec: &str, why: &str) -> RepoScanFacts {
         generated_lines: 0,
         generated_paths: Vec::new(),
         not_inspected_paths: Vec::new(),
+        unrecognized_paths: Vec::new(),
+        general_rules_only: Vec::new(),
     }
 }
 
@@ -185,6 +207,21 @@ pub struct RepoSizeWire {
     /// does.
     #[serde(default)]
     pub not_inspected_versions_only_paths: Vec<String>,
+    /// Smart contract files (#855), in the form the exclusion list uses: not read, billed or
+    /// searched for secrets, because smart contract auditing is outside this inspection. Named
+    /// apart from `not_inspected_paths`, with their own reason.
+    #[serde(default)]
+    pub smart_contract_paths: Vec<String>,
+    /// The files of a type nothing reads or lists (#855), one entry per type: the line the
+    /// pre-start check shows ("File type not recognized (.zzz, 2 files)") and the files, in the
+    /// form the exclusion list uses. Information only, never a hold.
+    #[serde(default)]
+    pub unrecognized_types: Vec<NotReadTypeWire>,
+    /// One line per detected language or framework with no rule group of its own (#855):
+    /// "Kotlin: read under the general rules only; no rules written for Kotlin yet."
+    /// Information only, never a hold.
+    #[serde(default)]
+    pub general_rules_only: Vec<String>,
     /// The read limit as a person reads it ("1 MB"), from the engine's own constant, so the
     /// desktop never states a number the engine does not apply.
     #[serde(default)]
@@ -213,6 +250,35 @@ pub struct RepoSizeWire {
     pub warned_patterns: Vec<String>,
     #[serde(default)]
     pub warned_reasons: Vec<String>,
+}
+
+/// One type of file nothing reads or lists, as the pre-start check lists it (#855).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NotReadTypeWire {
+    /// "File type not recognized (.zzz, 2 files)".
+    pub line: String,
+    /// The files of the type, in path order.
+    pub paths: Vec<String>,
+}
+
+/// The files of a type nothing reads or lists, by type (most files first, then by name), each
+/// with its line and paths in pattern form.
+fn unrecognized_types_wire(
+    requested: &[String],
+    spec: &str,
+    paths: &[String],
+) -> Vec<NotReadTypeWire> {
+    let shown: Vec<String> = paths
+        .iter()
+        .map(|p| crate::onboard::scope::pattern_form(requested, spec, p))
+        .collect();
+    crate::onboard::scope::not_read_rows(&[], &shown)
+        .into_iter()
+        .map(|row| NotReadTypeWire {
+            line: row.line,
+            paths: row.paths,
+        })
+        .collect()
 }
 
 /// The agent finder's pre-flight figures for one repo (the same function the command line
@@ -298,6 +364,15 @@ pub fn repo_sizes(
                 .iter()
                 .map(|p| crate::onboard::scope::pattern_form(requested, spec, p))
                 .collect(),
+                smart_contract_paths: crate::onboard::files::split_not_inspected(
+                    &f.not_inspected_paths,
+                )
+                .2
+                .iter()
+                .map(|p| crate::onboard::scope::pattern_form(requested, spec, p))
+                .collect(),
+                unrecognized_types: unrecognized_types_wire(requested, spec, &f.unrecognized_paths),
+                general_rules_only: f.general_rules_only.clone(),
                 read_limit: crate::onboard::files::max_file_label(),
                 secret_search_limit: crate::onboard::files::secret_scan_label(),
                 unmatched_patterns: Vec::new(),
@@ -326,6 +401,9 @@ pub fn repo_sizes(
                 generated_paths: Vec::new(),
                 not_inspected_paths: Vec::new(),
                 not_inspected_versions_only_paths: Vec::new(),
+                smart_contract_paths: Vec::new(),
+                unrecognized_types: Vec::new(),
+                general_rules_only: Vec::new(),
                 read_limit: crate::onboard::files::max_file_label(),
                 secret_search_limit: crate::onboard::files::secret_scan_label(),
                 unmatched_patterns: Vec::new(),

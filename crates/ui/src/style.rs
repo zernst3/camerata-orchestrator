@@ -1352,6 +1352,13 @@ html, body {
 .pane-undo-msg { flex: 1 1 auto; min-width: 0; }
 .pane-undo-btn { flex: none; }
 .pane-undo-left { flex: none; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+/* A closed or used undo bar (#779): it keeps its place and words, quietly, with no live button. */
+.pane-undo.spent { border-color: var(--line); background: transparent; color: var(--ink-faint); }
+.pane-undo.spent .pane-undo-btn, .pane-undo.spent .pane-undo-left { visibility: hidden; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
 .pane-reason-prompt {
   display: flex; flex-direction: column; gap: 4px;
   margin: 8px 0; padding: 8px; border-radius: 3px;
@@ -6693,6 +6700,10 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .uow-ship-step { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
 .uow-ship-step.done { background: rgba(22,163,74,0.18); color: #4ade80; }
 .uow-ship-all-row { margin-top: 10px; }
+/* A delivery control with its refusal notice directly under it (#785). */
+.delivery-control { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.delivery-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: 460px; border: 1px solid var(--line); border-left: 3px solid var(--accent); background: var(--surface); border-radius: 8px; padding: 8px 10px; }
+.delivery-notice-text { margin: 0; font-size: 12.5px; color: var(--ink); }
 
 .uow-pr-panel { display: flex; flex-direction: column; gap: 10px; }
 .uow-pr-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

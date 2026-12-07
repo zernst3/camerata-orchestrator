@@ -1794,12 +1794,29 @@ pub(crate) async fn sign_off_run(
         }
         let markdown = crate::evidence::render_pr_markdown(&evidence_for_pr);
 
-        if let Some((owner, repo_name)) = pr_repo.split_once('/') {
+        // #785: a client engagement's repository is never written to without the approval step.
+        // The sign-off itself is already recorded; only the comment is skipped, with the notice.
+        let refused = crate::client_delivery::refuse_client_delivery(&state.projects, None)
+            .and_then(|()| crate::client_delivery::refuse_client_repo(&state.projects, pr_repo));
+        if refused.is_err() {
+            state.uow.append_history(
+                &run.story_id,
+                "evidence_pr_comment_skipped",
+                crate::client_delivery::NOTICE,
+            );
+            uow = state.uow.get_or_create(&run.story_id);
+        } else if let Some((owner, repo_name)) = pr_repo.split_once('/') {
             let token = state.github_token().unwrap_or_default();
-            let comment_url =
-                crate::arm::post_pr_comment(owner, repo_name, pr_number, &markdown, &token)
-                    .await
-                    .unwrap_or_default(); // graceful degradation: None on any failure
+            let comment_url = crate::arm::post_pr_comment(
+                &state.projects,
+                owner,
+                repo_name,
+                pr_number,
+                &markdown,
+                &token,
+            )
+            .await
+            .unwrap_or_default(); // graceful degradation: None on any failure
 
             if let Some(url) = comment_url {
                 // Record the PR comment link in the UoW history (best-effort update).
@@ -1918,11 +1935,12 @@ pub(crate) async fn post_clarification(
         if let Ok(Some(story)) = state.stories.get(&story_id).await {
             if let Some(reference) = story.external_ref.as_ref() {
                 let questions = [req.question.clone()];
+                // #785: a client engagement's repository is never written to; the question
+                // stays in the local record.
                 if let Err(e) = state
                     .provider
                     .current()
-                    .provider
-                    .post_clarifying_questions(reference, &questions)
+                    .post_clarifying_questions(&state.projects, reference, &questions)
                     .await
                 {
                     eprintln!("[camerata-server] clarify write-back to tracker failed: {e}");

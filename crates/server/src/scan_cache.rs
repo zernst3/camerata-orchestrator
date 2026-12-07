@@ -88,18 +88,12 @@ impl AiScanKey {
         calibration_model: Option<&str>,
         rules: &[crate::onboard::SelectedRule],
     ) -> Self {
-        let mut parts: Vec<String> = rules
-            .iter()
-            .map(|r| format!("{}\u{1f}{}", r.id, r.directive))
-            .collect();
-        parts.sort_unstable();
         Self {
             audit_model: audit_model.to_string(),
             calibration_model: calibration_model.unwrap_or_default().to_string(),
             prompt_schema_version: crate::ai_audit::AUDIT_PROMPT_SCHEMA_VERSION,
-            directives_fingerprint: format!(
-                "{:016x}",
-                crate::suppression::fnv1a(&parts.join("\u{1e}"))
+            directives_fingerprint: directives_fingerprint(
+                rules.iter().map(|r| (r.id.as_str(), r.directive.as_str())),
             ),
             terse_output: false,
             applies_to_routing: false,
@@ -117,6 +111,19 @@ impl AiScanKey {
         self.applies_to_routing = on;
         self
     }
+}
+
+/// Order-independent digest of a rule selection's ids AND directive texts: the
+/// [`AiScanKey::directives_fingerprint`] a scan of that selection runs under, and the fingerprint a
+/// run's record keeps as its rule selection (`RunRecord::rules_fingerprint`). The one place it is
+/// computed, so the run import (#858) can recompute it from a saved report and compare like with
+/// like.
+pub fn directives_fingerprint<'a>(rules: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let mut parts: Vec<String> = rules
+        .map(|(id, directive)| format!("{id}\u{1f}{directive}"))
+        .collect();
+    parts.sort_unstable();
+    format!("{:016x}", crate::suppression::fnv1a(&parts.join("\u{1e}")))
 }
 
 /// Fingerprint a file's EXACT content with the stable FNV-1a hash the suppression baseline uses.

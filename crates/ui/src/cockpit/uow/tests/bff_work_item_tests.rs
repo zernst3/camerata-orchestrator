@@ -588,7 +588,7 @@ async fn comment_on_work_item_returns_url_when_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::comment_on_work_item("wi-1", "note").await;
+    let out = super::comment_on_work_item("wi-1", "note").await.done();
 
     assert_eq!(out.as_deref(), Some("http://gh/c"));
 }
@@ -607,7 +607,7 @@ async fn comment_on_work_item_none_when_not_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::comment_on_work_item("wi-1", "note").await;
+    let out = super::comment_on_work_item("wi-1", "note").await.done();
 
     assert!(out.is_none());
 }
