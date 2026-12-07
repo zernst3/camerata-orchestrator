@@ -9,6 +9,7 @@
 //! is the thin async wrapper that watches a live event stream and runs `cargo check` as the
 //! fallback (per the spike's Recommendation #4).
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
@@ -121,12 +122,22 @@ pub async fn verify_after_edit(
 /// to even spawn `cargo` is reported as a failed check with the spawn error as the "output",
 /// rather than propagating -- the caller (verify_after_edit) always wants SOME verdict.
 async fn run_cargo_check(app_dir: &Path) -> CargoCheckResult {
-    match tokio::process::Command::new("cargo")
-        .arg("check")
-        .current_dir(app_dir)
-        .output()
-        .await
-    {
+    run_check(cargo_check_command(OsStr::new("cargo"), app_dir), app_dir).await
+}
+
+/// The `cargo check` process for `app_dir`. `program` is `cargo`; a test passes a stand-in.
+///
+/// Killed when the future waiting on it is dropped (ARCH-RESOURCE-LIFECYCLE-1, #82): a caller
+/// that gives up on the verification (its own timeout, a closed preview) must not leave a
+/// `cargo check` compiling on.
+fn cargo_check_command(program: &OsStr, app_dir: &Path) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.arg("check").current_dir(app_dir).kill_on_drop(true);
+    cmd
+}
+
+async fn run_check(mut cmd: tokio::process::Command, app_dir: &Path) -> CargoCheckResult {
+    match cmd.output().await {
         Ok(output) => CargoCheckResult {
             success: output.status.success(),
             output: format!(
@@ -281,5 +292,66 @@ mod tests {
         )
         .await;
         assert!(matches!(verdict, EditVerdict::SilentlyIgnored { .. }));
+    }
+
+    // ── a dropped verification leaves no `cargo` behind (#82) ──────────────────────────────
+
+    /// Whether `pid` has stopped running: gone from the process table, or a zombie (exited,
+    /// waiting to be reaped; it holds no pipe and runs nothing).
+    #[cfg(unix)]
+    fn stopped(pid: &str) -> bool {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .expect("ps runs");
+        let stat = String::from_utf8_lossy(&out.stdout);
+        stat.trim().is_empty() || stat.trim_start().starts_with('Z')
+    }
+
+    /// The check runs only after dx stayed silent, so a caller that gives up on the whole
+    /// verification (its own timeout, a closed preview) drops the future while `cargo check`
+    /// may still be compiling. The child must die with the future, not run on.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dropped_cargo_check_future_kills_the_child() {
+        let app = tempfile::tempdir().expect("app folder");
+        // `/bin/sh check` runs the script named `check` in the app folder: a stand-in for a
+        // `cargo check` that never finishes. It records its pid, then becomes `sleep`.
+        std::fs::write(app.path().join("check"), "echo $$ > pid\nexec sleep 30\n").expect("script");
+        let cmd = cargo_check_command(OsStr::new("/bin/sh"), app.path());
+        // Boxed, so `drop(run)` below drops the future itself (a `pin!` would drop a reference).
+        let mut run = Box::pin(run_check(cmd, app.path()));
+
+        let pid_file = app.path().join("pid");
+        let started = tokio::time::Instant::now();
+        let pid = loop {
+            tokio::select! {
+                _ = &mut run => panic!("the stand-in check finished; it should still be running"),
+                () = tokio::time::sleep(Duration::from_millis(20)) => {}
+            }
+            if let Ok(text) = std::fs::read_to_string(&pid_file) {
+                if !text.trim().is_empty() {
+                    break text.trim().to_string();
+                }
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the stand-in never started"
+            );
+        };
+
+        drop(run);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !stopped(&pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if !stopped(&pid) {
+            // Never leave the stand-in behind, even when the assertion fails.
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &pid])
+                .status();
+            panic!("the cargo check child (pid {pid}) kept running after its future was dropped");
+        }
     }
 }
