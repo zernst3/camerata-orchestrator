@@ -463,8 +463,16 @@ pub(crate) async fn ship_repo(
     }
     let body = body_with_provenance(&state, &req.body, req.run_id.as_deref());
     let root = std::path::PathBuf::from(root);
-    let url =
-        crate::workspace::ship(&req.repo, &req.branch, &req.title, &body, &root, &token).await?;
+    let url = crate::workspace::ship(
+        &state.projects,
+        &req.repo,
+        &req.branch,
+        &req.title,
+        &body,
+        &root,
+        &token,
+    )
+    .await?;
     Ok(Json(serde_json::json!({ "pr_url": url })))
 }
 
@@ -669,20 +677,29 @@ pub(crate) async fn git_push(
     State(state): State<AppState>,
     Path(_id): Path<String>,
     Json(req): Json<GitPushReq>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let token = state.github_token().unwrap_or_default();
     if token.trim().is_empty() {
         return Json(
             serde_json::json!({ "ok": false, "message": "no GitHub token — set CAMERATA_GITHUB_TOKEN to push" }),
-        );
+        )
+        .into_response();
     }
     let dir = match resolve_git_dir(&state, &req.repo) {
         Ok(d) => d,
-        Err(e) => return e,
+        Err(e) => return e.into_response(),
     };
-    match crate::workspace::push_branch(&dir, &req.repo, &req.branch, &token).await {
-        Ok(()) => Json(serde_json::json!({ "ok": true })),
-        Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
+    match crate::workspace::push_branch(&state.projects, &dir, &req.repo, &req.branch, &token).await
+    {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        // A repository a client engagement lists is refused whichever project the URL names.
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => {
+                Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
+            }
+        },
     }
 }
 

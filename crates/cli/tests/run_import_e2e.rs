@@ -52,19 +52,65 @@ fn text(out: &Output) -> String {
     )
 }
 
-/// The digest of the bundled rule library, the one the binary loads.
-async fn bundled_digest() -> String {
+/// The bundled rule library, the one the binary loads.
+async fn bundled_rules() -> camerata_rules::RuleSet {
     let path = camerata_rules::corpus_path();
-    camerata_rules::corpus_version(&camerata_rules::load_corpus_lenient(&path).await.0)
+    camerata_rules::load_corpus_lenient(&path).await.0
 }
 
-/// A complete command line run of one repo, saved as `camerata inspect` saves it.
-fn save_run(state: &Path, digest: &str) -> PathBuf {
+/// A complete command line run of one Rust repo, saved as `camerata inspect` saves it: its rule
+/// selection is the one `camerata inspect` starts with from `rules` (proposed from the library for
+/// the repo's stack and curated), its record keeps that selection's scan key fingerprint, and its
+/// report the ids the scan audited (the selection less the rules a scan cannot assess) and the
+/// scan cache's fingerprint of them, each made by the function the engine uses (#858; never a
+/// hand-set placeholder). The run is pinned to `rules`, and keeps them in its folder when
+/// `keep_rules` (as `RunStore::create` does).
+fn save_run(state: &Path, rules: &camerata_rules::RuleSet, keep_rules: bool) -> PathBuf {
+    let stack = camerata_server::onboard::RepoStack {
+        repo: REPO.to_string(),
+        languages: vec!["Rust".to_string()],
+        frameworks: Vec::new(),
+        ai_signals: Vec::new(),
+    };
+    let proposed = camerata_server::onboard::propose_rules_from_library(
+        rules,
+        &[(
+            REPO.to_string(),
+            camerata_server::onboard::propose::domains_for_stack(&stack),
+        )],
+    );
+    let selected = camerata::inspect_cmd::curated_rule_selection(&proposed);
+    let scanned = camerata_server::onboard::inspectable_rules_for_scan(&selected, Some(rules));
+    assert!(
+        !scanned.is_empty(),
+        "the bundled library selects rules a scan assesses"
+    );
+    assert!(
+        scanned.len() < selected.len(),
+        "the bundled library's selection holds rules a scan cannot assess"
+    );
+    let digest = camerata_rules::corpus_version(rules);
+    let record_fp =
+        camerata_server::scan_cache::AiScanKey::new("claude-sonnet-5-5", None, &selected)
+            .directives_fingerprint;
+    let report_fp =
+        camerata_server::scan_cache::rules_fingerprint_with_content(scanned.iter().map(|r| {
+            (
+                r.id.as_str(),
+                r.repos.as_slice(),
+                rules
+                    .get_by_id(&r.id)
+                    .map(camerata_rules::Rule::content_hash),
+            )
+        }));
     // Where the binary looks, by the same resolution it uses.
     let dir = camerata_api_types::state_dir::dir_from(Some(state.as_os_str()), None, None)
         .join("runs")
         .join(RUN);
     std::fs::create_dir_all(&dir).unwrap();
+    if keep_rules {
+        camerata_server::run_store::rule_snapshot::write_in(&dir, rules).unwrap();
+    }
     let record = serde_json::json!({
         "schema": camerata_server::run_store::STORE_SCHEMA_VERSION,
         "run_id": RUN,
@@ -100,12 +146,12 @@ fn save_run(state: &Path, digest: &str) -> PathBuf {
             "backend": "api",
             "mode": "parallel"
         },
-        "rules_fingerprint": "rules-fp-acme-2",
+        "rules_fingerprint": record_fp,
         "ai_scan_key": {
             "audit_model": "claude-sonnet-5-5",
             "calibration_model": "",
             "prompt_schema_version": 1,
-            "directives_fingerprint": "rules-fp-acme-2"
+            "directives_fingerprint": record_fp
         },
         "nonce_seed": "00",
         "args": {},
@@ -117,7 +163,9 @@ fn save_run(state: &Path, digest: &str) -> PathBuf {
     report.message = None;
     report.run_id = Some(RUN.to_string());
     report.provenance.camerata_version = env!("CARGO_PKG_VERSION").to_string();
-    report.provenance.rules_fingerprint = "rules-fp-acme-2".to_string();
+    report.provenance.rules_fingerprint = report_fp;
+    report.provenance.audited_rule_ids = scanned.iter().map(|r| r.id.clone()).collect();
+    report.stacks = vec![stack];
     report.provenance.started_at = "2026-11-26T20:00:00Z".to_string();
     report.provenance.finished_at = "2026-11-26T20:40:00Z".to_string();
     report.provenance.audited_refs = vec![AuditedRef {
@@ -146,15 +194,17 @@ fn save_run(state: &Path, digest: &str) -> PathBuf {
     dir
 }
 
+/// Every file under `dir`, its kept rules included, with its bytes.
 fn files_of(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut out: Vec<(PathBuf, Vec<u8>)> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .map(|p| {
+    let mut out: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    for p in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        if p.is_dir() {
+            out.extend(files_of(&p));
+        } else {
             let bytes = std::fs::read(&p).unwrap();
-            (p, bytes)
-        })
-        .collect();
+            out.push((p, bytes));
+        }
+    }
     out.sort();
     out
 }
@@ -162,7 +212,8 @@ fn files_of(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 #[tokio::test]
 async fn run_import_brings_a_saved_run_into_the_app_once_and_leaves_the_run_folder_as_it_was() {
     let f = folders();
-    let run_dir = save_run(&f.state, &bundled_digest().await);
+    let rules = bundled_rules().await;
+    let run_dir = save_run(&f.state, &rules, true);
     let project = camerata_server::AppState::from_data_dir(&f.data.join("camerata"))
         .projects()
         .create("Acme", vec![REPO.to_string()])
@@ -200,8 +251,8 @@ async fn run_import_brings_a_saved_run_into_the_app_once_and_leaves_the_run_fold
 #[tokio::test]
 async fn run_import_refuses_with_the_named_reason_and_a_non_zero_exit() {
     let f = folders();
-    // Pinned to another rule library than the one this build loads.
-    save_run(&f.state, "corpus-digest-acme-other");
+    // The rules the run ran with were not kept in its folder.
+    save_run(&f.state, &bundled_rules().await, false);
     camerata_server::AppState::from_data_dir(&f.data.join("camerata"))
         .projects()
         .create("Acme", vec![REPO.to_string()])
@@ -210,8 +261,14 @@ async fn run_import_refuses_with_the_named_reason_and_a_non_zero_exit() {
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let said = text(&out);
     assert!(said.contains("camerata run import:"), "{said}");
-    assert!(said.contains("corpus-digest-acme-other"), "{said}");
-    assert!(said.contains("rule library"), "{said}");
+    assert!(
+        said.contains("cannot be read back from its folder"),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!("camerata run snapshot-rules --run {RUN}")),
+        "{said}"
+    );
     assert!(
         camerata_server::AppState::from_data_dir(&f.data.join("camerata"))
             .inspections()

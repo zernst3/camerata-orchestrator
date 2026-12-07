@@ -33,6 +33,7 @@ pub(crate) mod redact;
 pub mod report;
 pub mod scope;
 pub mod secret_only;
+pub mod selection;
 pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
@@ -47,12 +48,14 @@ pub use files::{read_local_repo_files, ExtractedRepo};
 pub use greenfield::{scaffold_greenfield_blocking, GreenfieldResult};
 pub use propose::{
     detect_stack, detect_stack_with_ai_manifests, propose_corpus_rules, propose_rules,
+    propose_rules_from_library,
 };
 #[allow(unused_imports)]
 pub(crate) use report::csv_escape;
 pub use report::{
     build_report, create_issue, create_tech_debt_ticket, tech_debt_csv, tech_debt_issue_body,
 };
+pub use selection::curated_rule_selection;
 pub use self_ref::{
     corpus_texts_from_ruleset, is_governance_or_corpus_artifact, is_self_referential_snippet,
     suppress_self_referential,

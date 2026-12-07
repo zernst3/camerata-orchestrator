@@ -670,32 +670,12 @@ pub fn require_client_lock(args: &InspectArgs) -> Result<(), String> {
 /// comment); this function only decides which rules enter the scan at all, using each rule's
 /// pre-declared `default_option` as the starting directive — exactly the directive a human who
 /// changed nothing in the table would have sent.
+///
+/// The selection and its directives are made by the server's
+/// [`camerata_server::onboard::curated_rule_selection`], the function the run import (#858) reads
+/// a saved run's rule selection back through, so the two cannot drift apart.
 pub fn curated_rule_selection(proposed: &[ProposedRule]) -> Vec<SelectedRule> {
-    proposed
-        .iter()
-        .filter(|r| r.is_auto_recommended)
-        .map(|r| SelectedRule {
-            id: r.id.clone(),
-            directive: resolve_default_directive(r),
-            repos: r.repos.clone(),
-        })
-        .collect()
-}
-
-/// A single proposed rule's default directive: its default option's text when it has options,
-/// else its title (mechanical/content rules with no alternatives carry no directive text of
-/// their own). Falls back to the title if the declared `default_option` id doesn't resolve to
-/// a real option or resolves to blank text — never an empty directive.
-fn resolve_default_directive(r: &ProposedRule) -> String {
-    if r.options.is_empty() {
-        return r.title.clone();
-    }
-    r.default_option
-        .as_ref()
-        .and_then(|oid| r.options.iter().find(|o| &o.id == oid))
-        .map(|o| o.directive.clone())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| r.title.clone())
+    camerata_server::onboard::curated_rule_selection(proposed)
 }
 
 /// Remove a pre-2026-10-18 bookkeeping file from the scanned repository, if one is there.
@@ -2140,22 +2120,31 @@ async fn run_inspect_pipeline_as(
     // and verified against its pin exactly as any later export reads them (#560), never the
     // library loaded above. An internal run that could not create its run folder (it goes on, and
     // keeps its report beside the ledger, #561) keeps its snapshot beside the ledger too and reads
-    // it back the same verified way; a client run never gets here without a run folder.
-    let rules = match store.as_ref().map_or_else(
-        || {
-            if args.client_engagement {
-                Err(
-                    camerata_server::run_store::rule_snapshot::SnapshotRefusal::new(
-                        None,
-                        camerata_server::run_store::rule_snapshot::RefusalKind::NoRun,
-                    ),
-                )
-            } else {
-                snapshot_beside_ledger(&ledger_file, corpus.as_ref(), &engine_pin.corpus_version)
-            }
-        },
-        |s| camerata_server::run_store::rule_snapshot::read_run_dir(s.dir()),
-    ) {
+    // it back the same verified way; a client run never gets here without a run folder. A run
+    // whose rule corpus did not load in full is refused first, naming the file (#628): its
+    // snapshot is that short corpus, and a run with no corpus folder kept none at all.
+    let rules = match camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&report)
+        .and_then(|()| {
+            store.as_ref().map_or_else(
+                || {
+                    if args.client_engagement {
+                        Err(
+                            camerata_server::run_store::rule_snapshot::SnapshotRefusal::new(
+                                None,
+                                camerata_server::run_store::rule_snapshot::RefusalKind::NoRun,
+                            ),
+                        )
+                    } else {
+                        snapshot_beside_ledger(
+                            &ledger_file,
+                            corpus.as_ref(),
+                            &engine_pin.corpus_version,
+                        )
+                    }
+                },
+                |s| camerata_server::run_store::rule_snapshot::read_run_dir(s.dir()),
+            )
+        }) {
         Ok(snapshot) => snapshot.rules,
         Err(refusal) => {
             // The run is incomplete for this reason, recorded with it (never read as held).

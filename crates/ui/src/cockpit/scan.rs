@@ -171,6 +171,8 @@ mod pane_render_tests;
 #[cfg(test)]
 mod convention_click_tests;
 #[cfg(test)]
+mod delivery_triage_click_tests;
+#[cfg(test)]
 mod rule_hub_tests;
 
 // ─────────────────────────────────────────────────────────────────────────────

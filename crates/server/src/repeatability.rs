@@ -12,6 +12,19 @@ use serde::Serialize;
 
 use crate::onboard::Finding;
 
+/// How many lines apart a problem may sit in two runs (same repo, path and rule id) and still be
+/// paired when its quoted code changed. An unchanged quote is paired by [`finding_match_key`] at
+/// any distance. This is the one line window for every comparison of two runs: [`diff_runs`],
+/// the review tree's moved sites (`review_tree::match_runs`) and the agent finder's operator note
+/// (`ai_audit::agent_finder::run_diff`), which all go through [`pair_runs`].
+///
+/// 5, the number this pairing has always used: it is the in-run semantic merge window
+/// ([`crate::ai_audit::SEMANTIC_MERGE_WINDOW`]), so drift the merge treats as one defect inside a
+/// run is one defect across two runs as well. The finder's note used 3 until #534 and now uses
+/// this. The re-inspection work (#428) proposes 3 once lines are mapped through the diff; lowering
+/// it here moves review tree sites from moved to gone and added, so it changes with that work.
+pub const RUN_MATCH_WINDOW: usize = 5;
+
 /// The identity two runs agree on: repo, path and the content fingerprint of the finding's
 /// rule id and snippet ([`crate::suppression::fingerprint`], the one baselines use). The line
 /// is left out on purpose: the fingerprint survives a line moving, and a model that quotes the
@@ -117,7 +130,7 @@ pub struct RunDiff {
     /// Findings present in both runs (matched by [`finding_match_key`], counting repeats).
     pub matched: usize,
     /// Findings the fingerprint pass left unmatched that the second pass paired by site: the
-    /// same repo, path and rule id within [`crate::ai_audit::SEMANTIC_MERGE_WINDOW`] lines.
+    /// same repo, path and rule id within [`RUN_MATCH_WINDOW`] lines.
     /// The model quoting the same defect on a neighbouring line changes the snippet and so
     /// the fingerprint; these pairs are one defect. Reported separately from [`Self::matched`]
     /// and removed from the two unmatched lists.
@@ -138,14 +151,15 @@ impl RunDiff {
 }
 
 /// How two runs' findings pair up, as indices into the two slices given to [`pair_runs`]. The
-/// one pairing both [`diff_runs`] (which counts it) and `review_tree::match_runs` (which names
-/// the pairs) are built on, so "the same finding" means one thing in both.
+/// one pairing [`diff_runs`] (which counts it), `review_tree::match_runs` (which names the pairs)
+/// and the agent finder's operator note (which reads `match_runs`) are built on, so "the same
+/// finding" means one thing in all three.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct RunPairing {
     /// Pairs the fingerprint pass matched: same repo, path and [`finding_match_key`].
     pub exact: Vec<(usize, usize)>,
     /// Pairs the second pass matched by site: same repo, path and rule id, within
-    /// [`crate::ai_audit::SEMANTIC_MERGE_WINDOW`] lines.
+    /// [`RUN_MATCH_WINDOW`] lines.
     pub by_site: Vec<(usize, usize)>,
     /// Indices into the first slice that nothing in the second matched, ordered by
     /// (repo, path, line).
@@ -194,7 +208,7 @@ pub(crate) fn pair_runs(first: &[&Finding], second: &[&Finding]) -> RunPairing {
                     && g.repo == f.repo
                     && g.path == f.path
                     && g.rule_id == f.rule_id
-                    && g.line.abs_diff(f.line) <= crate::ai_audit::SEMANTIC_MERGE_WINDOW
+                    && g.line.abs_diff(f.line) <= RUN_MATCH_WINDOW
             })
             .min_by_key(|(_, &si)| second[si].line.abs_diff(f.line))
             .map(|(k, _)| k);
