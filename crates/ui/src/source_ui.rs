@@ -1221,6 +1221,8 @@ mod tests {
     }
 
     fn render_modal(case: ModalCase) -> String {
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: ModalCase) -> Element {
             let warnings: Vec<&str> = case.warnings.iter().map(String::as_str).collect();
             rsx! {
@@ -1377,6 +1379,8 @@ mod tests {
             probe: ProbeState,
             inspected: Option<String>,
         }
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: Case) -> Element {
             rsx! {
                 RefetchDialogView {

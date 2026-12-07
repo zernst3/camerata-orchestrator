@@ -4,7 +4,7 @@ use super::*;
 use camerata_ui_core::adopt::CommitGate;
 
 /// A finding carrying an arbitrary flattened `kind` payload.
-fn row(repo: &str, rule_id: &str, kind: serde_json::Value) -> FindingView {
+fn row(repo: &str, rule_id: &str, kind: &serde_json::Value) -> FindingView {
     let mut v = serde_json::json!({
         "repo": repo, "path": "src/lib.rs", "line": 7, "rule_id": rule_id,
         "severity": "info", "snippet": "s", "detail": "d", "status": "active",
@@ -19,7 +19,7 @@ fn convention(repo: &str, rule_id: &str, option: &str, label: &str) -> FindingVi
     row(
         repo,
         rule_id,
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "convention_observed",
             "convention_option_id": option,
             "convention_label": label,
@@ -441,7 +441,7 @@ fn req_pass2_14_a_convention_with_live_deviations_is_adoptable_under_render() {
         let mut f = row(
             "me/api",
             "API-VERSIONING-1",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "deviation",
                 "deviating_sites": 2,
                 "assessed_sites": 47,
@@ -491,7 +491,7 @@ fn req_pass2_14_an_opened_deviating_convention_says_remediation_is_separate() {
     let f = row(
         "me/api",
         "API-VERSIONING-1",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation",
             "deviating_sites": 2,
             "assessed_sites": 47,
@@ -546,7 +546,7 @@ fn req_pass2_14_a_convention_with_no_authored_option_cannot_be_written_under_ren
     let f = row(
         "me/api",
         "LOOSE-1",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation",
             "deviating_sites": 2,
             "assessed_sites": 9,
@@ -660,7 +660,7 @@ fn split_row(repo: &str, rule_id: &str) -> FindingView {
     row(
         repo,
         rule_id,
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "no_convention",
             "observed_options": [
                 { "option_id": "result", "label": "Result types", "sites": 9 },

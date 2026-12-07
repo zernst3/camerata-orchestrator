@@ -294,8 +294,8 @@ fn req_pass2_13_the_findings_key_legend_is_gone_and_the_critical_highlight_stays
         rsx! {
             FindingsTable {
                 findings: vec![
-                    kinded_finding("SQL-INJECTION-1", "critical", serde_json::json!({ "kind": "defect" })),
-                    kinded_finding("AI-LAYERING", "medium", serde_json::json!({ "kind": "defect" })),
+                    kinded_finding("SQL-INJECTION-1", "critical", &serde_json::json!({ "kind": "defect" })),
+                    kinded_finding("AI-LAYERING", "medium", &serde_json::json!({ "kind": "defect" })),
                 ],
                 repos: vec!["me/api".to_string()],
                 descriptions: std::collections::HashMap::new(),
@@ -315,8 +315,8 @@ fn req_pass2_13_the_findings_key_legend_is_gone_and_the_critical_highlight_stays
         assert!(!html.contains(gone), "§9.5 removes {gone:?}; html=\n{html}");
     }
     // The highlight STAYS, and on exactly the severity the legend's swatch was red for.
-    let crit = kinded_finding("SQL-INJECTION-1", "critical", serde_json::json!({}));
-    let not_crit = kinded_finding("AI-LAYERING", "high", serde_json::json!({}));
+    let crit = kinded_finding("SQL-INJECTION-1", "critical", &serde_json::json!({}));
+    let not_crit = kinded_finding("AI-LAYERING", "high", &serde_json::json!({}));
     assert_eq!(
         finding_row_class(&crit),
         Some("finding-row-critical".to_string()),
@@ -391,7 +391,7 @@ fn req_pass2_13_the_hub_carries_the_evaluated_against_line_and_the_why_answer() 
     let mut row = kinded_finding(
         "API-VERSIONING-1",
         "medium",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation", "deviating_sites": 2, "assessed_sites": 47,
             "convention_option_id": "versioned", "convention_label": "URI-versioned endpoints"
         }),
@@ -472,7 +472,7 @@ fn req_pass2_13_the_hub_cannot_reach_a_clean_multi_option_rule_so_the_panel_stay
     let found = kinded_finding(
         "API-VERSIONING-1",
         "medium",
-        serde_json::json!({"kind": "defect"}),
+        &serde_json::json!({"kind": "defect"}),
     );
     let findings = vec![found];
 
@@ -512,7 +512,7 @@ fn req_pass2_13_the_hub_cannot_reach_a_clean_multi_option_rule_so_the_panel_stay
                 findings: vec![kinded_finding(
                     "API-VERSIONING-1",
                     "medium",
-                    serde_json::json!({"kind": "defect"}),
+                    &serde_json::json!({"kind": "defect"}),
                 )],
                 repos: vec!["me/api".to_string()],
                 recommendations: recs,
@@ -1163,7 +1163,7 @@ fn req_pass2_13_no_informational_surface_renders_a_severity() {
                 findings: vec![kinded_finding(
                     "API-VERSIONING-1",
                     "critical",
-                    serde_json::json!({
+                    &serde_json::json!({
                         "kind": "convention_observed",
                         "convention_option_id": "versioned",
                         "convention_label": "URI-versioned endpoints",
@@ -1174,7 +1174,7 @@ fn req_pass2_13_no_informational_surface_renders_a_severity() {
                 findings: vec![kinded_finding(
                     "ERROR-HANDLING-1",
                     "high",
-                    serde_json::json!({
+                    &serde_json::json!({
                         "kind": "no_convention",
                         "observed_options": [
                             { "option_id": "result", "label": "Result types", "sites": 9 },
@@ -1186,7 +1186,7 @@ fn req_pass2_13_no_informational_surface_renders_a_severity() {
                 findings: vec![kinded_finding(
                     "ESLINT-1",
                     "medium",
-                    serde_json::json!({
+                    &serde_json::json!({
                         "kind": "not_assessed",
                         "reason": "tool_unavailable",
                         "reason_detail": "eslint is not installed",
@@ -1233,7 +1233,7 @@ fn req_pass2_13_no_informational_surface_renders_a_severity() {
     let rows = vec![kinded_finding(
         "API-VERSIONING-1",
         "critical",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "convention_observed",
             "convention_option_id": "versioned",
             "convention_label": "URI-versioned endpoints",

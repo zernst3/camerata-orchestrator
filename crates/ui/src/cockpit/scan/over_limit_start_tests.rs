@@ -101,11 +101,11 @@ async fn stub_screen(server: &MockServer) {
         .await;
 }
 
-fn sizes(over_limit: serde_json::Value) -> serde_json::Value {
-    sizes_with(over_limit, serde_json::json!([]))
+fn sizes(over_limit: &serde_json::Value) -> serde_json::Value {
+    sizes_with(over_limit, &serde_json::json!([]))
 }
 
-fn sizes_with(over_limit: serde_json::Value, unmatched: serde_json::Value) -> serde_json::Value {
+fn sizes_with(over_limit: &serde_json::Value, unmatched: &serde_json::Value) -> serde_json::Value {
     serde_json::json!([{
         "repo": "me/api", "files": 3, "code_chars": 900, "error": null,
         "agent_finder": null, "over_limit": over_limit, "read_limit": "1 MB",
@@ -134,7 +134,7 @@ async fn a_planted_file_over_the_limit_warns_and_can_still_be_excluded_by_agreem
     Mock::given(method("POST"))
         .and(path("/api/onboard/preflight"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(sizes(serde_json::json!([
+            ResponseTemplate::new(200).set_body_json(sizes(&serde_json::json!([
                 { "path": "seeds/data.js", "bytes": 1_258_291, "display": "api/seeds/data.js" }
             ]))),
         )
@@ -143,7 +143,7 @@ async fn a_planted_file_over_the_limit_warns_and_can_still_be_excluded_by_agreem
         .await;
     Mock::given(method("POST"))
         .and(path("/api/onboard/preflight"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(sizes(serde_json::json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sizes(&serde_json::json!([]))))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -214,7 +214,7 @@ async fn a_failed_exclusion_keeps_the_file_listed() {
     Mock::given(method("POST"))
         .and(path("/api/onboard/preflight"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(sizes(serde_json::json!([
+            ResponseTemplate::new(200).set_body_json(sizes(&serde_json::json!([
                 { "path": "seeds/data.js", "bytes": 1_258_291, "display": "api/seeds/data.js" }
             ]))),
         )
@@ -262,15 +262,15 @@ async fn a_pattern_that_matches_nothing_blocks_start_until_it_is_removed() {
     Mock::given(method("POST"))
         .and(path("/api/onboard/preflight"))
         .respond_with(ResponseTemplate::new(200).set_body_json(sizes_with(
-            serde_json::json!([]),
-            serde_json::json!(["api/sedes/**"]),
+            &serde_json::json!([]),
+            &serde_json::json!(["api/sedes/**"]),
         )))
         .up_to_n_times(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
         .and(path("/api/onboard/preflight"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(sizes(serde_json::json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sizes(&serde_json::json!([]))))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -336,7 +336,7 @@ async fn the_owner_form_is_shown_and_sent_when_two_repos_share_a_name() {
         .await;
     Mock::given(method("POST"))
         .and(path("/api/onboard/preflight"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(sizes(serde_json::json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sizes(&serde_json::json!([]))))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -397,7 +397,7 @@ async fn a_file_over_the_limit_does_not_stop_the_run_from_starting() {
     Mock::given(method("POST"))
         .and(path("/api/onboard/preflight"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(sizes(serde_json::json!([
+            ResponseTemplate::new(200).set_body_json(sizes(&serde_json::json!([
                 { "path": "seeds/data.js", "bytes": 1_258_291, "display": "api/seeds/data.js" }
             ]))),
         )
@@ -456,7 +456,7 @@ async fn a_file_with_a_long_line_is_listed_with_its_reason_and_start_stays_on() 
     Mock::given(method("POST"))
         .and(path("/api/onboard/preflight"))
         .respond_with(
-            ResponseTemplate::new(200).set_body_json(sizes(serde_json::json!([
+            ResponseTemplate::new(200).set_body_json(sizes(&serde_json::json!([
                 { "path": "d/wide.js", "bytes": 150_000, "display": "api/d/wide.js",
                   "reason": "has a line longer than 97 KB" }
             ]))),
@@ -492,7 +492,7 @@ async fn a_file_with_a_long_line_is_listed_with_its_reason_and_start_stays_on() 
 async fn generated_files_are_counted_with_their_lines_before_the_start_and_start_stays_on() {
     let server = MockServer::start().await;
     stub_screen(&server).await;
-    let mut body = sizes(serde_json::json!([]));
+    let mut body = sizes(&serde_json::json!([]));
     body[0]["generated_files"] = serde_json::json!(3);
     body[0]["generated_lines"] = serde_json::json!(12_345);
     body[0]["generated_paths"] = serde_json::json!([
@@ -535,7 +535,7 @@ async fn generated_files_are_counted_with_their_lines_before_the_start_and_start
 async fn files_of_a_type_not_inspected_yet_are_listed_before_the_start_and_start_stays_on() {
     let server = MockServer::start().await;
     stub_screen(&server).await;
-    let mut body = sizes(serde_json::json!([]));
+    let mut body = sizes(&serde_json::json!([]));
     body[0]["not_inspected_paths"] =
         serde_json::json!(["app/Views/Home/Index.cshtml", "app/schema.graphql"]);
     Mock::given(method("POST"))
@@ -571,7 +571,7 @@ async fn files_of_a_type_not_inspected_yet_are_listed_before_the_start_and_start
 async fn a_noise_folder_pattern_is_a_warning_with_remove_and_start_stays_on() {
     let server = MockServer::start().await;
     stub_screen(&server).await;
-    let mut row = sizes(serde_json::json!([]));
+    let mut row = sizes(&serde_json::json!([]));
     row[0]["warned_patterns"] = serde_json::json!(["api/node_modules/**"]);
     row[0]["warned_reasons"] =
         serde_json::json!(["node_modules is never read, so this pattern is not needed"]);
@@ -605,7 +605,7 @@ async fn a_noise_folder_pattern_is_a_warning_with_remove_and_start_stays_on() {
 async fn a_pattern_for_an_unread_repo_has_no_remove_button_and_blocks_start() {
     let server = MockServer::start().await;
     stub_screen(&server).await;
-    let mut row = sizes(serde_json::json!([]));
+    let mut row = sizes(&serde_json::json!([]));
     row[0]["unchecked_patterns"] = serde_json::json!(["zzz/seeds/**"]);
     row[0]["unchecked_reasons"] = serde_json::json!(["cannot be checked: other/zzz was not read"]);
     Mock::given(method("POST"))

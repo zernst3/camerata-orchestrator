@@ -232,6 +232,8 @@ fn the_host_draws_loading_until_the_source_answers() {
     struct Case {
         api: ReviewApi,
     }
+    // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+    #[allow(clippy::needless_pass_by_value)]
     fn harness(case: Case) -> Element {
         rsx! {
             ReviewSettingsHost { api: case.api, on_applied: move |_| {} }

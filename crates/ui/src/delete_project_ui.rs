@@ -353,6 +353,8 @@ mod tests {
     }
 
     fn render(case: Case) -> String {
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: Case) -> Element {
             rsx! {
                 DeleteProjectModalView {
