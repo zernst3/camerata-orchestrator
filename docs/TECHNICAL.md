@@ -6082,7 +6082,10 @@ writes through a temporary file and a rename, so a process that ends mid-write n
 `failures.json`; the note is also given up at the window's end, so a hung disk cannot hold the
 process. The forced exit does not touch the run folder, which the blocked pipeline may hold. When
 the run's own path already settled, the forced exit leaves it alone and waits out the full window,
-as before. The window itself
+as before. A run that finishes after the forced exit took over is still reported as stopped, with
+the code the listener exits with (the second signal's, when one forced the exit). Should the
+listener's thread panic after a signal, it still exits the process with that code, so a run waiting
+on the forced exit is never left waiting. The window itself
 is never widened. A run that
 finishes inside the drain window exports nothing: the pipeline reads `RunControl::is_stopped`
 before the export phase and saves the run as incomplete ("the operator stopped the run, so nothing

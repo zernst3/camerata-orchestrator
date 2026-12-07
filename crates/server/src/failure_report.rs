@@ -524,8 +524,8 @@ pub fn write(
         return Ok(None);
     }
     let json = serde_json::to_string_pretty(&merged).map_err(std::io::Error::other)?;
-    std::fs::write(&json_path, json)?;
-    std::fs::write(&md_path, merged.render_md())?;
+    write_whole(&json_path, json.as_bytes())?;
+    write_whole(&md_path, merged.render_md().as_bytes())?;
     Ok(Some((json_path, md_path)))
 }
 

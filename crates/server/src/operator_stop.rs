@@ -491,10 +491,10 @@ impl RunControl {
         ids.sort();
         ids.dedup();
         for id in ids {
-            let outcomes = answered.iter().filter(|(a, _)| a == id).map(|(_, o)| o);
+            let mut outcomes = answered.iter().filter(|(a, _)| a == id).map(|(_, o)| o);
             if outcomes.clone().any(Result::is_ok) {
                 report.canceled.push(id.clone());
-            } else if let Some(Err(error)) = outcomes.last() {
+            } else if let Some(Err(error)) = outcomes.next_back() {
                 report.not_canceled.push(UncanceledBatch {
                     batch_id: id.clone(),
                     error: error.clone(),

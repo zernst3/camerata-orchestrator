@@ -245,15 +245,35 @@ where
                 let _ = ready_tx.send(false);
                 return;
             };
-            rt.block_on(async move {
-                let Some(signals) = install() else {
-                    let _ = ready_tx.send(false);
-                    return;
-                };
-                let _ = ready_tx.send(true);
-                let code = listen(signals, first_tx, &thread_reach, window).await;
-                exit(code);
-            });
+            // The code to exit with, once a signal was heard (0 before). Should the listener panic
+            // after that (a cancel implementation that panics, say), the process still exits
+            // with it: a run whose stop the forced exit took over waits for the forced exit, and
+            // must not be left waiting for good.
+            let heard = std::sync::atomic::AtomicI32::new(0);
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                rt.block_on(async {
+                    let Some(signals) = install() else {
+                        let _ = ready_tx.send(false);
+                        return None;
+                    };
+                    let _ = ready_tx.send(true);
+                    Some(listen(signals, first_tx, &thread_reach, window, &heard).await)
+                })
+            }));
+            match ran {
+                Ok(Some(code)) => exit(code),
+                Ok(None) => {}
+                Err(_panic) => {
+                    let code = heard.load(std::sync::atomic::Ordering::SeqCst);
+                    if code != 0 {
+                        eprintln!(
+                            "camerata inspect: the stop failed; exiting. Check the provider \
+                             console for batches"
+                        );
+                        exit(code);
+                    }
+                }
+            }
         });
     // Wait until the handlers are in place (milliseconds), so nothing after this line can be
     // killed by a Ctrl+C the listener does not see yet.
@@ -294,8 +314,10 @@ async fn listen<S: SignalSource>(
     first_tx: tokio::sync::oneshot::Sender<StopSignal>,
     reach: &RunReach,
     window: ExitWindow,
+    heard: &std::sync::atomic::AtomicI32,
 ) -> i32 {
     let first = signals.next().await;
+    heard.store(first.exit_code(), std::sync::atomic::Ordering::SeqCst);
     let first_at = Instant::now();
     let deadline = first_at + window.total;
     eprintln!(
@@ -313,6 +335,7 @@ async fn listen<S: SignalSource>(
         Forced::Again(second) => second.exit_code(),
         Forced::Window => first.exit_code(),
     };
+    heard.store(code, std::sync::atomic::Ordering::SeqCst);
     forced_exit(&mut signals, first, forced, reach, deadline, window).await;
     code
 }
@@ -378,13 +401,19 @@ async fn forced_exit<S: SignalSource>(
         Some(ledger) => write_note(ledger, report.clone(), deadline).await,
         None => None,
     };
+    // The run's path returns this record and exits with its signal's code, the same code the
+    // listener exits with (the second signal's, when one forced the exit).
+    let exit_signal = match forced {
+        Forced::Again(second) => second,
+        Forced::Window => first,
+    };
     reach.finish(ForcedDone {
-        signal: first,
+        signal: exit_signal,
         report: report.clone(),
         failure_report: failure_report.clone(),
     });
     let stopped = OperatorStopped {
-        signal: first,
+        signal: exit_signal,
         report,
         run_id: control.last_run_id(),
         failure_report,

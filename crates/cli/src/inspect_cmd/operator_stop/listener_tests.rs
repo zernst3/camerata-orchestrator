@@ -27,6 +27,8 @@ enum Cancel {
     NeverAnswers,
     /// The first cancel of the batch never answers, a later one does.
     FirstNeverAnswers,
+    /// The cancel panics (a broken provider implementation).
+    Panics,
 }
 
 /// A stand-in provider that holds live batches and records every cancel asked of it.
@@ -111,6 +113,7 @@ impl BatchApi for Provider {
             Cancel::NeverAnswers => std::future::pending().await,
             Cancel::FirstNeverAnswers if call == 0 => std::future::pending().await,
             Cancel::FirstNeverAnswers => Ok(()),
+            Cancel::Panics => panic!("the stand-in cancel panicked"),
         }
     }
 }
@@ -615,4 +618,28 @@ fn a_stop_that_finished_on_its_own_is_left_to_its_own_record() {
         ids(&note["operator_stop"]["not_canceled"]),
         vec!["msgbatch_refused_0".to_string()]
     );
+}
+
+/// Review of #697: a listener that panics after it took the stop over still exits the process
+/// with the stop's code; the run waiting on its record is never left running for good.
+#[test]
+fn a_forced_exit_that_panics_still_exits_with_the_stop_code() {
+    let (stop, signals, exited) = listener(LONG);
+    let provider = Provider::new(&[("msgbatch_broken_0", Cancel::Panics)]);
+    let run = blocked_run(
+        stop,
+        provider.clone(),
+        &["msgbatch_broken_0"],
+        Pipeline::Blocked,
+    );
+
+    signals.send(StopSignal::Interrupt).unwrap();
+    signals.send(StopSignal::Terminate).unwrap();
+    let code = exited
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the listener still ended the process");
+    assert_eq!(code, EXIT_TERMINATED, "the second signal's code");
+    // The run's thread waits on a record that never comes; in production the exit ended it.
+    let _ = run.release;
+    drop(run.thread);
 }
