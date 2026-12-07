@@ -122,9 +122,10 @@ pub(super) fn place_classes(
 
 /// THE predicate for "to do": a row is to do while its change is still to make, that is while no
 /// reviewer, baseline record or waiver has accepted it (not the same as open, which only says no
-/// closing ruling stands on the row; see `review_tree/places.rs`, "Open and to do"). A place that waits for a decision is still a change to make (it is marked as
-/// needing a decision on the plan), so a Fix is to do when any of its rows is (or it has a
-/// dependency advisory). The release gate mirrors it once, from the rows.
+/// closing ruling stands on the row; see `review_tree/places.rs`, "Open and to do"). A place that
+/// waits for a decision is still a change to make (it is marked as needing a decision on the
+/// plan), so a Fix is to do when any of its rows is (or it has a dependency advisory). The release
+/// gate mirrors it once, from the rows.
 pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
     !matches!(
         row.disposition_kind,

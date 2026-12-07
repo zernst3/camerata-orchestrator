@@ -90,9 +90,9 @@ impl PlaceNode {
     /// or Ignored) stands on it, whatever is still to do there, and the head is the first open one.
     ///
     /// The ONE meaning every surface reads: the stored carrier while it is open, else the first
-    /// member, in the place's own order (best first), with no closing ruling (the promoted row). When every member is closed the stored carrier
-    /// heads it. `is_closed` says whether a member stands under a closing ruling (False positive
-    /// or Ignored).
+    /// member, in the place's own order (best first), with no closing ruling (the promoted row).
+    /// When every member is closed the stored carrier heads it. `is_closed` says whether a member
+    /// stands under a closing ruling (False positive or Ignored).
     ///
     /// The review view asks it about the decisions as they stand, the decision route asks it when
     /// a ruling is made, and the package records the answer the route got as the ruling's
