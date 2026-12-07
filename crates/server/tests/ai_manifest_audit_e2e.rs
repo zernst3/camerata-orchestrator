@@ -264,9 +264,22 @@ async fn the_unread_manifest_changes_nothing_the_audit_sends_bills_or_states(
     }
 
     // What Coverage states: the same, field for field (the file's own size aside), as when the
-    // file names no AI library.
+    // file names no AI library, but for the one line the AI app label adds (#855): the repo was
+    // read under the general rules only, because the ai-app domain has no rules yet.
+    let mut ai_coverage = coverage(&ai, path);
+    let ai_line = ai_coverage
+        .as_object_mut()
+        .and_then(|c| c.remove("general_rules_only"));
     assert_eq!(
-        coverage(&ai, path),
+        ai_line,
+        Some(serde_json::json!([{
+            "repo": ai.report.stacks[0].repo,
+            "text": "AI app: read under the general rules only; no AI app rules yet."
+        }])),
+        "{path}: the AI app line"
+    );
+    assert_eq!(
+        ai_coverage,
         coverage(&plain, path),
         "{path} changed Coverage"
     );
