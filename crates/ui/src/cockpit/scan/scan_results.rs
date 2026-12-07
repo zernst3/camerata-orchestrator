@@ -91,6 +91,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // `failed` or vanishes mid-poll. Rendered by `ScanJobFailedBanner`, UNCONDITIONALLY —
     // not gated on a report existing, since a failed job never produces one.
     let mut job_failed_message = use_signal(|| Option::<String>::None);
+    // The rule file a refused start names (#816), for the failure banner's Show.
+    let mut job_failed_rule_file = use_signal(|| Option::<RuleFileProblemView>::None);
     // The in-flight async job id (app-scope, survives navigation). RESUME: if a job was
     // already running when this view (re)mounted, re-attach the poll instead of losing it.
     let mut active_audit_job = use_context::<Signal<Option<String>>>();
@@ -131,6 +133,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         };
         let step = *approve_step.peek();
         job_failed_message.set(None);
+        job_failed_rule_file.set(None);
         auditing.set(true);
         cost_checkpoint.set(None);
         approve_step.set(ApproveStep::Pause);
@@ -160,6 +163,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         active_audit_job,
                         scan_idle_ms,
                         job_failed_message,
+                        job_failed_rule_file,
                         loading_count,
                     )
                     .await;
@@ -177,6 +181,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let on_resume = EventHandler::new(move |(run_id, limit): (String, Option<f64>)| {
         resume_plan_shown.set(None);
         job_failed_message.set(None);
+        job_failed_rule_file.set(None);
         cost_checkpoint.set(None);
         approve_step.set(ApproveStep::default());
         auditing.set(true);
@@ -196,6 +201,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         active_audit_job,
                         scan_idle_ms,
                         job_failed_message,
+                        job_failed_rule_file,
                         loading_count,
                     )
                     .await;
@@ -221,6 +227,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 active_audit_job,
                 scan_idle_ms,
                 job_failed_message,
+                job_failed_rule_file,
                 loading_count,
             )
             .await;
@@ -1469,6 +1476,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 max_cost_usd: max_cost,
                             };
                             job_failed_message.set(None);
+                            job_failed_rule_file.set(None);
                             pending_start.set(Some(pending.clone()));
                             preflight.set(Some(PreflightState::Loading));
                             spawn(async move {
@@ -1553,6 +1561,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             // is not itself a failure, and a stale message here would look
                             // like this new run already failed before it even began.
                             job_failed_message.set(None);
+                            job_failed_rule_file.set(None);
                             auditing.set(true);
                             {
                                 // Async job: submit, record the id (app-scope, so a later
@@ -1589,6 +1598,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         active_audit_job,
                                         scan_idle_ms,
                                         job_failed_message,
+                                        job_failed_rule_file,
                                         loading_count,
                                     )
                                     .await;
@@ -1778,7 +1788,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     on_stop: Some(EventHandler::new(move |()| { let next = approve_step.peek().stop(); approve_step.set(next); })),
                     on_confirm: Some(on_approve_confirm),
                 }
-                ScanJobFailedBanner { message: job_failed_message() }
+                ScanJobFailedBanner { message: job_failed_message(), rule_file: job_failed_rule_file() }
                 // Live feedback: open this to watch the AI's actual prompt + output for
                 // the audit (so you can trust it's really working, not hung). Shown ONLY for
                 // a current-session audit (running or done THIS mount). The transcript lives

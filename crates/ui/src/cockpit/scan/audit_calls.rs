@@ -829,7 +829,30 @@ pub(in crate::cockpit) struct JobStateView {
     /// the pause when the run stopped before going over. `None` for a run with no limit.
     #[serde(default)]
     pub cost_checkpoint: Option<camerata_api_types::cost_checkpoint::CostCheckpoint>,
+    /// The rule file a start was refused on (#816): the rule library did not load in full and
+    /// this is the first rule file the refusal names. `None` for any other failure, and when the
+    /// refusal names only the library folder.
+    #[serde(default)]
+    pub rule_file: Option<RuleFileProblemView>,
 }
+
+/// One rule file that did not load, as a refused start names it (`camerata_server::RuleFileProblem`):
+/// what the Start inspection error band's **Show** opens the Rules screen at.
+#[derive(Clone, PartialEq, Eq, Debug, Default, serde::Deserialize, serde::Serialize)]
+pub(in crate::cockpit) struct RuleFileProblemView {
+    /// The file's full path.
+    #[serde(default)]
+    pub path: String,
+    /// What is wrong with it, in one line.
+    #[serde(default)]
+    pub problem: String,
+}
+
+/// The rule file the Rules screen opens at (#816): set by the Start inspection error band's
+/// **Show**, read by the Rules screen, which shows the file and its problem at its top. Provided
+/// by the cockpit; `None` when nothing was shown.
+#[derive(Clone, Copy)]
+pub(in crate::cockpit) struct RuleFileFocus(pub Signal<Option<RuleFileProblemView>>);
 
 /// Full envelope for `GET /api/onboard/audit/job/:id` — the server wraps
 /// `JobState` under a `job:` key alongside stall/cancel metadata.
@@ -1123,6 +1146,9 @@ pub(in crate::cockpit) async fn poll_job(
     // Set on `failed` (with the server's reason) or when the job vanishes mid-poll; cleared
     // by the caller when a fresh scan starts. `None` renders nothing (`ScanJobFailedBanner`).
     mut job_failed_message: Signal<Option<String>>,
+    // The rule file a refused start names (#816), set beside the message on `failed` (and
+    // cleared on every other end), for the banner's Show.
+    mut job_failed_rule_file: Signal<Option<RuleFileProblemView>>,
     // Captured by the CALLER in its component render scope (never resolved from context in
     // here) — see the BOMBE-SILENT-MISS note above.
     loading_count: crate::loading::LoadingCount,
@@ -1139,6 +1165,7 @@ pub(in crate::cockpit) async fn poll_job(
                 // The server answered, and it does not know the job: it restarted, so the job is
                 // certainly not running. Nothing to wait for and nothing to keep.
                 job_failed_message.set(Some(JOB_GONE_MESSAGE.to_string()));
+                job_failed_rule_file.set(None);
                 auditing.set(false);
                 job_progress.set(None);
                 det_progress.set(None);
@@ -1175,6 +1202,7 @@ pub(in crate::cockpit) async fn poll_job(
                         job_failed_message.set(Some(js.job.message.clone().unwrap_or_else(|| {
                             "The scan failed for an unspecified reason.".to_string()
                         })));
+                        job_failed_rule_file.set(js.job.rule_file.clone());
                         auditing.set(false);
                         job_progress.set(None);
                         det_progress.set(None);
@@ -1199,6 +1227,7 @@ pub(in crate::cockpit) async fn poll_job(
                     // KEPT (a later mount picks the job up from it) and the message never invites
                     // a second paid run.
                     job_failed_message.set(Some(LOST_CONTACT_MESSAGE.to_string()));
+                    job_failed_rule_file.set(None);
                     auditing.set(false);
                     job_progress.set(None);
                     det_progress.set(None);

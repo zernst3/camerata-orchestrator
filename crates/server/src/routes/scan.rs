@@ -337,14 +337,12 @@ pub(crate) const SCAN_AUDIT_KEY: &str = "scan-audit";
 /// Returns `(scannable, excluded_ci_tier_ids, preview_rules, corpus, corpus_load_failures)`.
 /// `excluded_ci_tier_ids` is now always `Vec::new()`.
 ///
-/// # W13: the fifth element is NOT optional to consume
+/// # The fifth element stops a run (#816)
 ///
-/// This used to be a 4-tuple that dropped `load_corpus_lenient`'s error list on the floor
-/// (`load_corpus_lenient(&corpus_path).await.0`). A rule file with a typo'd enum value failed to
-/// parse, left the corpus, and nothing reported it — not the ledger, not the coverage sheet, not
-/// `camerata integrity-gate`, not a log line. Every caller that goes on to run a SCAN must pass
-/// the fifth element to [`record_corpus_load_failures`] once its `ScanReport` exists; see that
-/// function's doc comment for where the information then goes.
+/// The fifth element is every rule file (or the library folder) that did not load. Every caller
+/// that goes on to start a run passes it to [`refuse_short_rule_library`] first and stops on a
+/// non-empty list, before any model call and before a run record exists. A plan passes it to the
+/// same check, so it says the run would not start.
 ///
 /// `pub`: also called directly by `camerata inspect` (the headless CLI, mirroring
 /// `onboard_audit`'s own pipeline so the two never drift — see
@@ -366,8 +364,8 @@ pub async fn split_scannable_rules(
 /// The seam exists for one reason: `camerata_rules::corpus_path()` reads the process-global
 /// `CAMERATA_CORPUS_PATH` env var, so a test that wanted to drive this function over a
 /// deliberately-malformed synthetic corpus could only do it by mutating process state and
-/// racing every other test in the binary. With the path as a parameter, the W13 tests point at
-/// a `tempfile` corpus directly and nothing global moves.
+/// racing every other test in the binary. With the path as a parameter, the corpus load tests
+/// point at a `tempfile` corpus directly and nothing global moves.
 pub async fn split_scannable_rules_from(
     corpus_dir: &std::path::Path,
     selected: Vec<crate::onboard::SelectedRule>,
@@ -417,16 +415,13 @@ pub fn log_corpus_load_errors(
     }
 }
 
-/// W13 — ONE rule file the corpus loader could not parse, kept rather than discarded.
+/// ONE rule file the corpus loader could not parse (or the library folder itself), kept rather
+/// than discarded.
 ///
-/// The three fields are deliberately split by AUDIENCE, because conflating them is how this
-/// defect's sibling (W6's `run_capture_stdout` dropping stderr) wasted an operator's time:
-///
-/// - [`Self::rule_id`] is the only CLIENT-SAFE field. It is a plain rule id, which a client
-///   already sees throughout the deliverable.
-/// - [`Self::path`] and [`Self::error`] are OPERATOR-ONLY. The path names the reviewer's own
-///   filesystem layout and the error names TOML internals; neither belongs in a client
-///   artifact, and [`record_corpus_load_failures`] keeps both out of one.
+/// A start refuses on any of them, naming the path and the problem to the operator
+/// ([`refuse_short_rule_library`], #816). [`Self::rule_id`] is the only field a client artifact
+/// may carry: [`Self::path`] names the reviewer's own filesystem and [`Self::error`] names TOML
+/// internals.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorpusLoadFailure {
     /// The rule id, derived from the file STEM by [`rule_id_from_corpus_path`] — the id
@@ -478,22 +473,19 @@ fn corpus_folder_failure(corpus_dir: &std::path::Path, error: String) -> CorpusL
     }
 }
 
-/// W13 — load the rule corpus for a scan: the rules that parsed, PLUS an honest record of
-/// every file that did not.
+/// Load the rule library for a scan: the rules that parsed, PLUS a record of every file that did
+/// not.
 ///
-/// This is the replacement for the `load_corpus_lenient(&p).await.0` idiom on the scan path.
 /// `None` for the corpus means the directory does not exist at all; that is recorded as one
-/// failure naming the folder (#628), under the `RULE-CORPUS` sentinel, so an inspection that ran
-/// without a corpus says so on its report and its export, release gate and group decisions
-/// refuse naming the folder. A folder that exists but holds no `.toml` file (a corpus path set to
-/// the wrong folder) is the same mistake and is recorded the same way, as is a folder that cannot
-/// be walked (the path names a file, or it cannot be read), whatever the path is called. An EMPTY
-/// failure list means the folder holds at least one `.toml` file and every one of them parsed.
+/// failure naming the folder (#628), under the `RULE-CORPUS` sentinel. A folder that exists but
+/// holds no `.toml` file (a corpus path set to the wrong folder) is the same mistake and is
+/// recorded the same way, as is a folder that cannot be walked (the path names a file, or it
+/// cannot be read), whatever the path is called. An EMPTY failure list means the folder holds at
+/// least one `.toml` file and every one of them parsed.
 ///
-/// Deliberately NOT `camerata_rules::load_corpus` (the strict, `Result`-returning loader). It
-/// exists, but switching production to it would mean one malformed rule file fails an entire
-/// client scan — trading an invisible failure for a brittle one. The corpus still loads
-/// leniently; what changes is that the errors now go somewhere.
+/// Every start path refuses on a non-empty list ([`refuse_short_rule_library`], #816), naming
+/// every file at once: the load stays lenient so the refusal can list each problem, rather than
+/// stopping at the first as `camerata_rules::load_corpus` would.
 pub async fn load_corpus_for_scan(
     corpus_dir: &std::path::Path,
 ) -> (Option<camerata_rules::RuleSet>, Vec<CorpusLoadFailure>) {
@@ -534,12 +526,145 @@ pub async fn load_corpus_for_scan(
     (Some(set), failures)
 }
 
-/// The [`crate::onboard::CoverageNote::tool`] value W13's corpus-load failures register under.
+/// How every refusal of a start on a short rule library begins (#816). The app matches it to show
+/// the refusal under its own heading.
+pub const RULE_LIBRARY_REFUSAL_PREFIX: &str =
+    "Not started: the rule library could not be fully loaded.";
+
+/// #816: an inspection run that was not started because its rule library did not load in full.
 ///
-/// Not a real tool name, exactly like the pre-existing `"unrouted"` sentinel — it is the key
-/// `report_export::tool_coverage_disclosures` matches to render the one concise client-facing
-/// line. Kept here next to its only producer, and read by `report_export` through this
-/// constant rather than a retyped literal so the two cannot drift.
+/// Every start path (the app's synchronous and job routes, the job route also serving the resume,
+/// restart and rescan; the command line's `inspect`, `--recheck-saved` and `repeatability`)
+/// asks [`refuse_short_rule_library`] right after it loads the library with
+/// [`load_corpus_for_scan`], before any model call and before a run record exists. A run on a
+/// short library could never be exported (#628), so it would only spend time and money.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RuleLibraryRefusal {
+    /// The one sentence every start path shows: "Not started: the rule library could not be
+    /// fully loaded. <file or folder>: <problem>. Fix it and start again."
+    pub message: String,
+    /// The first rule FILE the refusal names, for the app's Show button (the Rules screen at that
+    /// file). `None` when every problem is the library folder itself (missing, empty or not
+    /// readable): there is no file to open.
+    pub rule_file: Option<RuleFileProblem>,
+}
+
+impl std::fmt::Display for RuleLibraryRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RuleLibraryRefusal {}
+
+/// One rule file that did not load, as the app shows it on the Rules screen.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RuleFileProblem {
+    /// The file's full path.
+    pub path: String,
+    /// What is wrong with it, in one line.
+    pub problem: String,
+}
+
+/// #816: refuse to start an inspection run when the rule library behind `failures` (the second
+/// half of [`load_corpus_for_scan`]) did not load in full: a rule file that is not valid TOML,
+/// lacks a required field or cannot be read, or a library folder that is missing, empty or cannot
+/// be walked. `Ok` only when the list is empty, that is when the folder holds at least one rule
+/// file and every one of them loaded.
+///
+/// This reads the loader's own record and nothing else, so a check that itself failed (the folder
+/// could not be walked) is a failure in that record and refuses too: it fails closed.
+pub fn refuse_short_rule_library(failures: &[CorpusLoadFailure]) -> Result<(), RuleLibraryRefusal> {
+    if failures.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = failures
+        .iter()
+        .map(|f| format!("{}: {}.", f.path.display(), plain_problem(f)))
+        .collect();
+    let rule_file = failures
+        .iter()
+        .find(|f| f.rule_id != CORPUS_FOLDER_RULE_ID)
+        .map(|f| RuleFileProblem {
+            path: f.path.display().to_string(),
+            problem: plain_problem(f),
+        });
+    Err(RuleLibraryRefusal {
+        message: format!(
+            "{RULE_LIBRARY_REFUSAL_PREFIX} {} Fix it and start again.",
+            named.join(" ")
+        ),
+        rule_file,
+    })
+}
+
+/// The loader's reason for `failure`, in one line with no trailing period and without the path the
+/// refusal already names. A TOML parse error keeps its position and its last line (what the
+/// parser expected), not the source excerpt it draws between them.
+fn plain_problem(failure: &CorpusLoadFailure) -> String {
+    let path = failure.path.display().to_string();
+    let error = failure.error.trim();
+    let reason = [
+        ("TOML parse error in ", "it is not valid TOML"),
+        ("I/O error reading corpus at ", "it could not be read"),
+    ]
+    .iter()
+    .find_map(|(lead, plain)| {
+        error
+            .strip_prefix(lead)
+            .and_then(|rest| rest.strip_prefix(path.as_str()))
+            .and_then(|rest| rest.strip_prefix(": "))
+            .map(|detail| (plain.to_string(), detail.to_string()))
+    });
+    let one_line = |text: &str| -> String {
+        let lines: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        match lines.as_slice() {
+            [] => String::new(),
+            [only] => (*only).to_string(),
+            [first, .., last] => {
+                // A TOML parser draws the offending line between its position and its reason.
+                if first.starts_with("TOML parse error") {
+                    let position = first.trim_start_matches("TOML parse error").trim();
+                    format!("{last} ({position})")
+                } else {
+                    lines.join(" ")
+                }
+            }
+        }
+    };
+    let text = match reason {
+        Some((plain, detail)) => {
+            let detail = one_line(&detail);
+            if detail.is_empty() {
+                plain
+            } else {
+                format!("{plain}: {detail}")
+            }
+        }
+        None => {
+            let missing_field = format!("rule file {path} is missing a required field: ");
+            match error.strip_prefix(missing_field.as_str()) {
+                Some(field) => format!("it is missing the required field {}", field.trim()),
+                None => one_line(error),
+            }
+        }
+    };
+    // The refusal names the folder by its path already: "the folder", not the loader's own name.
+    text.trim_end_matches('.')
+        .replace("the rule corpus folder", "the folder")
+}
+
+/// The [`crate::onboard::CoverageNote::tool`] value a corpus load failure is recorded under on a
+/// report ([`record_corpus_load_failures`]).
+///
+/// Not a real tool name, like the `"unrouted"` sentinel. [`unloaded_rule_files`] reads these notes
+/// back, and `report_export::tool_coverage_disclosures` leaves them out of what a client reads:
+/// an inspection that carries one is refused by the export (#628) and no run starts on a short
+/// library (#816).
 pub const RULE_CORPUS_COVERAGE_TOOL: &str = "rule-corpus";
 
 /// The [`crate::onboard::CoverageNote::tool`] value for the Firebase scope statement. Like
@@ -553,14 +678,16 @@ pub const FIREBASE_SCOPE_COVERAGE_TOOL: &str = "firebase-scope";
 /// logic or of rules that live only in the console.
 pub const FIREBASE_SCOPE_SENTENCE: &str = "Firebase coverage in this inspection is the security rules files in the repo (Cloud Firestore, Cloud Storage and Realtime Database), the Firebase project configuration and Cloud Functions written in JavaScript or TypeScript. Dart and Flutter client code was read for committed secrets and by the advisory review, but it was not parsed structurally and no Flutter specific rule was applied. Rules and settings that exist only in the Firebase console are not visible to a repo inspection.";
 
-/// W13 — route a scan's corpus-load failures to the four places built for exactly this, so a
-/// rule that never parsed can no longer disappear.
+/// Record corpus load failures on a report: the shape a report saved before #816 carries when its
+/// run started on a short library.
 ///
-/// Called by every scan entry point (`onboard_audit`, `onboard_audit_start`, and `camerata
-/// inspect`) right after `onboard::audit_repos` returns, i.e. as soon as a `ScanReport` with a
-/// `ScanLedger` exists to record into.
+/// No start path calls this any more: every one refuses on a short library before a report exists
+/// ([`refuse_short_rule_library`]). It stays as the one writer of the record
+/// [`unloaded_rule_files`] reads, so an inspection saved before that change, which carries the
+/// record, is still refused by the export, the release gate and group decisions (#628), and the
+/// tests that build such a report build it the way those runs did.
 ///
-/// Each failure lands in all four, split strictly by audience:
+/// Each failure lands in four places, split by audience:
 ///
 /// 1. **The ledger** — `ran = false` with [`crate::scan_ledger::CORPUS_LOAD_FAILED_REASON`].
 ///    From there `excluded_rules()` carries it into the report JSON's `rules_not_run` and the
@@ -569,15 +696,10 @@ pub const FIREBASE_SCOPE_SENTENCE: &str = "Firebase coverage in this inspection 
 /// 2. **`camerata integrity-gate`** — the ledger entry classifies as
 ///    [`crate::integrity_gate::SkipClass::CorpusLoadFailed`], which is never justified under
 ///    any profile and fails the gate with its own `corpus_load_failure` code.
-/// 3. **The client, concisely (G3)** — ONE [`crate::onboard::CoverageNote`] per failure under
-///    [`RULE_CORPUS_COVERAGE_TOOL`], which `report_export::tool_coverage_disclosures` collapses
-///    into a single sentence for the PDF/JSON `failed_passes` and the workbook's Coverage
-///    sheet. The note's own `message` carries the operator detail and is NEVER exported: only
-///    `osv-scanner` notes have their raw message exported (see `build_report_json`'s
-///    `dep_coverage_notes`), and every other tool's note is replaced by that one written line.
-///    Since #628 that line cannot reach a released package: the note is what
-///    [`unloaded_rule_files`] reads, and the export, the release gate and group decisions refuse
-///    an inspection that carries one. The line stays until #816 is ruled.
+/// 3. **The coverage notes**: ONE [`crate::onboard::CoverageNote`] per failure under
+///    [`RULE_CORPUS_COVERAGE_TOOL`], naming the file: what [`unloaded_rule_files`] reads. The
+///    note's `message` is operator detail and is never exported, and no client line is written
+///    for it: the export refuses the inspection instead.
 /// 4. **The operator log** — `tracing::error!` with the full path and the parser's own message.
 ///    `error!`, not `warn!`: a rule silently leaving the corpus degrades the engine a client is
 ///    paying to have run.

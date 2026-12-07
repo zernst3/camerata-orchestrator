@@ -45,6 +45,14 @@ name = "clickthrough_pack"
 path = "tests/clickthrough_pack.rs"
 required-features = ["liveview-review"]
 
+# #816: an inspection start refused on a rule library that did not load in full. Its own binary,
+# because the library is read from the process environment (`CAMERATA_CORPUS_PATH`), which this
+# test points at a broken copy for its whole run: no other click-through may share the process.
+[[test]]
+name = "clickthrough_rule_library"
+path = "tests/clickthrough_rule_library.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"

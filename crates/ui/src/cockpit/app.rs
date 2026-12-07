@@ -480,6 +480,10 @@ pub fn CockpitApp() -> Element {
     use_context_provider(|| onboard_scan);
     let active_audit_job = use_signal(|| Option::<String>::None);
     use_context_provider(|| active_audit_job);
+    // The rule file the Rules screen opens at (#816): the Start inspection error band's Show sets
+    // it and switches to Rules, which shows the file and its problem.
+    let rule_file_focus = RuleFileFocus(use_signal(|| Option::<RuleFileProblemView>::None));
+    use_context_provider(|| rule_file_focus);
 
     // Governed-Development sub-view selection lifted to app scope so it SURVIVES leaving the
     // Stories tab and returning: navigating to Settings/Rules and back lands you on the same

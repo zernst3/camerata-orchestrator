@@ -537,6 +537,7 @@ fn poll_harness() -> Element {
     let active = use_signal(|| Some("job-9".to_string()));
     let idle = use_signal(|| Option::<u128>::None);
     let failed = use_signal(|| Option::<String>::None);
+    let failed_file = use_signal(|| Option::<RuleFileProblemView>::None);
     POLL_SIGNALS.with(|p| {
         *p.borrow_mut() = Some(PollSignals {
             active,
@@ -555,6 +556,7 @@ fn poll_harness() -> Element {
             active,
             idle,
             failed,
+            failed_file,
             count,
         )
         .await;

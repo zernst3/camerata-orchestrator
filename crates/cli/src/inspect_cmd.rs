@@ -1197,13 +1197,12 @@ async fn run_inspect_pipeline_as(
     // the FULL curated `selected` — it needs every id both to arm the deterministic
     // architectural engine (`repo_selected_ids`) and to build its own semantic/AI prompt,
     // which now includes every selected, code-auditable rule (CI-tier or not).
-    // W13: the fifth element is the corpus-load failure list this function used to discard.
-    // It MUST be consumed — see `record_corpus_load_failures` below. This matters most here
-    // of all three scan entry points, because `camerata inspect` is what WRITES the ledger
-    // `camerata integrity-gate` later evaluates: dropping it here would leave the gate
-    // evaluating a ledger from which the unloadable rules are absent.
     let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
         camerata_server::split_scannable_rules(selected.clone()).await;
+    // #816: a rule library that did not load in full starts nothing: no estimate, no model call
+    // and no run folder. The same sentence as the app's, naming each file or folder; exit 1.
+    camerata_server::refuse_short_rule_library(&corpus_load_failures)
+        .map_err(|refusal| InspectError::Failed(refusal.message))?;
 
     // ── Backend resolution + the process-local usage ledger ────────────────────────────
     // A rerun asks no model, so it needs no key: the backend resolves as the run's own did.
@@ -1359,16 +1358,6 @@ async fn run_inspect_pipeline_as(
         &controls,
         incremental_prior.is_some(),
         !args.client_engagement,
-    )
-    .map_err(InspectError::Failed)?;
-
-    // A rule file that did not load is a rule the agent finder would silently not check. An agent
-    // finder run stops here, before the estimate and before anything is spent (an engine run
-    // goes on and records the failure, see `record_corpus_load_failures` below).
-    camerata_server::ai_audit::agent_finder::run::refuse_unloadable_rules(
-        &controls,
-        !matches!(backend_resolution, BackendResolution::Blocked { .. }),
-        &corpus_load_failures,
     )
     .map_err(InspectError::Failed)?;
 
@@ -1737,12 +1726,6 @@ async fn run_inspect_pipeline_as(
         (report, manifest)
     };
     report.excluded_mechanical_rules = excluded_mechanical;
-    // W13: mirrors `onboard_audit`/`onboard_audit_start`'s own call site in
-    // `camerata_server::lib` exactly — every corpus file that would not parse is disclosed
-    // into `report.ledger` (and so into the ledger `save_ledger` persists below, which is
-    // what `camerata integrity-gate` reads), into one concise client-facing coverage line,
-    // and into the operator log with its full path and parser message.
-    camerata_server::record_corpus_load_failures(&mut report, &corpus_load_failures);
 
     // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes `onboard_audit` runs ──
     // A tool that could not be provisioned mid-run stops the run (#587, the run-integrity rule

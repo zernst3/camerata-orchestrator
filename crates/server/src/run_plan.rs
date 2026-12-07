@@ -204,15 +204,12 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
 
     // The refusals a real run makes before its estimate, in the same order, from the same
     // functions.
+    // A rule library that did not load in full starts no run (#816), whatever the finder.
+    crate::refuse_short_rule_library(&corpus_load_failures).map_err(|r| r.message)?;
     crate::ai_audit::agent_finder::run::refuse_unsupported_finder_settings(
         &controls,
         incremental,
         !client_engagement,
-    )?;
-    crate::ai_audit::agent_finder::run::refuse_unloadable_rules(
-        &controls,
-        !matches!(backend_resolution, BackendResolution::Blocked { .. }),
-        &corpus_load_failures,
     )?;
     if matches!(backend_resolution, BackendResolution::Blocked { .. }) {
         return Err(

@@ -187,11 +187,15 @@ pub(in crate::cockpit) fn PreflightPanel(
                 PreflightState::Loading => rsx! {
                     p { class: "preflight-loading", "Working out the pre-flight\u{2026}" }
                 },
-                PreflightState::Failed(why) => rsx! {
-                    p { class: "preflight-failed", role: "alert",
-                        "The pre-flight could not be made: {why}. Start makes its own checks and says why if it does not start."
+                PreflightState::Failed(why) => {
+                    // A reason that is a whole sentence (a refused start, #816) keeps one period.
+                    let why = why.trim_end_matches('.');
+                    rsx! {
+                        p { class: "preflight-failed", role: "alert",
+                            "The pre-flight could not be made: {why}. Start makes its own checks and says why if it does not start."
+                        }
                     }
-                },
+                }
                 PreflightState::Ready { plan, start_refusal } => rsx! {
                     ul { class: "preflight-figures",
                         li { "Lines: {count(plan.total_lines)}" }
