@@ -508,8 +508,8 @@ pub(crate) async fn onboard_preflight(
     let checks = unmatched_of(&scope, &facts);
     let notes = crate::onboard::scope::unmatched_notes(&checks.unmatched, scope.repos());
     for row in &mut sizes {
-        row.unmatched_reasons.clone_from(&notes);
-        row.unmatched_patterns.clone_from(&checks.unmatched);
+        row.unmatched_reasons = notes.clone();
+        row.unmatched_patterns = checks.unmatched.clone();
         row.unchecked_patterns = checks.unchecked.iter().map(|(p, _)| p.clone()).collect();
         row.unchecked_reasons = checks.unchecked.iter().map(|(_, r)| r.clone()).collect();
         row.warned_patterns = checks.warned.iter().map(|(p, _)| p.clone()).collect();
