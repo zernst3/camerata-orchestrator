@@ -2786,11 +2786,16 @@ pub fn render_data_json(json: &AuditReportJson) -> anyhow::Result<String> {
 const UNREAD_BY_THE_TEMPLATE: [&str; 3] =
     ["matrix", "curated_findings", "held_for_review_findings"];
 
-/// [`compile_pdf_from_data`] over a structured report. For tests and diagnostics: production
-/// exports go through `release_gate::build_product_package`, which keeps the `data.json` bytes
-/// so the release gate can inspect them (a source-grep test pins that).
+/// [`compile_pdf_from_data`] over a structured report, with no release gate. For tests only: it
+/// exists in this crate's unit tests and in builds with the `test-support` feature (the crate's
+/// integration tests and the command line's tests), never in a production build, so production
+/// code cannot call it (#281). Production exports go through `release_gate::build_product_package`,
+/// which keeps the `data.json` bytes so the release gate can inspect them. Because CI builds with
+/// `--all-targets`, where `test-support` is on, a source scan
+/// (`the_ungated_compile_is_not_called_by_production_code_outside_report_export`) backs this up.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn compile_pdf(json: &AuditReportJson) -> anyhow::Result<Vec<u8>> {
-    compile_data(&render_data_json(json)?).await
+    crate::release_gate::compile_without_the_gate(&render_data_json(json)?).await
 }
 
 // Test-only seam: a test that needs a different `typst` (a recording fake) scopes it onto ITS
@@ -2885,18 +2890,14 @@ enum FontSources {
 /// `json()` builtin — no `--input` plumbing needed.
 ///
 /// Only the release module can call this: it asks for a [`ReleaseAssembly`], which nothing
-/// outside `release_gate` can build (#281). A test builds one with `ReleaseAssembly::for_tests`.
+/// outside `release_gate` can build (#281), and so does every function below it that runs Typst
+/// ([`run_typst`], [`run_typst_within`]), so a submodule of this module cannot compile around it
+/// either. A unit test builds the proof with `ReleaseAssembly::for_tests`.
 pub(crate) async fn compile_pdf_from_data(
-    _release: &ReleaseAssembly,
+    release: &ReleaseAssembly,
     data_json: &str,
 ) -> anyhow::Result<Vec<u8>> {
-    compile_data(data_json).await
-}
-
-/// The compile itself, private to this module: [`compile_pdf_from_data`] for the release
-/// assembly and [`compile_pdf`] for tests and diagnostics.
-async fn compile_data(data_json: &str) -> anyhow::Result<Vec<u8>> {
-    let (pdf, warnings) = run_typst(data_json, FontSources::BundledFirst).await?;
+    let (pdf, warnings) = run_typst(release, data_json, FontSources::BundledFirst).await?;
     if !warnings.trim().is_empty() {
         tracing::warn!(%warnings, "typst reported warnings while compiling the report");
     }
@@ -2961,15 +2962,22 @@ fn typst_timeout_message(sites: usize, allowed: Duration) -> String {
 }
 
 /// The compile itself: the PDF bytes and Typst's stderr (its warnings, on success). Given the
-/// time [`typst_timeout`] allows for a report of this size.
-async fn run_typst(data_json: &str, fonts: FontSources) -> anyhow::Result<(Vec<u8>, String)> {
+/// time [`typst_timeout`] allows for a report of this size. Asks for the release proof, like
+/// [`compile_pdf_from_data`] (#281).
+async fn run_typst(
+    release: &ReleaseAssembly,
+    data_json: &str,
+    fonts: FontSources,
+) -> anyhow::Result<(Vec<u8>, String)> {
     let allowed = typst_timeout(pdf_site_count(data_json));
-    run_typst_within(data_json, fonts, allowed).await
+    run_typst_within(release, data_json, fonts, allowed).await
 }
 
 /// [`run_typst`] with an explicit time budget. A compile that exceeds it is killed and fails the
-/// export: whatever Typst had written is never read, so a partial PDF cannot ship.
+/// export: whatever Typst had written is never read, so a partial PDF cannot ship. The one place
+/// Typst is started, so it asks for the release proof too (#281).
 async fn run_typst_within(
+    _release: &ReleaseAssembly,
     data_json: &str,
     fonts: FontSources,
     allowed: Duration,

@@ -953,7 +953,7 @@ pub(super) fn production_part(source: &str) -> &str {
     source
 }
 
-fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+pub(super) fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -969,7 +969,7 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 
 /// Every production call site of `needle(` across `crates/*/src`, as `file:line`. Definitions
 /// (`fn needle(`) and comment lines are not call sites.
-fn production_call_sites(needle: &str) -> Vec<String> {
+pub(super) fn production_call_sites(needle: &str) -> Vec<String> {
     let crates = std::fs::canonicalize(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
         .expect("the crates directory");
     let mut files = Vec::new();
@@ -980,9 +980,14 @@ fn production_call_sites(needle: &str) -> Vec<String> {
     let call = format!("{needle}(");
     let mut sites = Vec::new();
     for file in files {
-        // Test-only source files and the gate's own tests are not production code.
-        let name = file.to_string_lossy().to_string();
-        if name.contains("/tests/") || name.ends_with("tests.rs") || name.contains("_tests") {
+        // Test-only source files and the gate's own tests are not production code. Filtered on
+        // the path inside `crates/` (`server/src/...`), never the absolute path.
+        let short = file
+            .strip_prefix(&crates)
+            .expect("a file under crates/")
+            .to_string_lossy()
+            .to_string();
+        if super::pdf_guard_tests::is_test_source(&short) {
             continue;
         }
         let source = std::fs::read_to_string(&file).unwrap_or_default();
@@ -992,7 +997,6 @@ fn production_call_sites(needle: &str) -> Vec<String> {
                 continue;
             }
             if line.contains(&call) && !line.contains(&format!("fn {call}")) {
-                let short = name.rsplit("/crates/").next().unwrap_or(&name);
                 sites.push(format!("{short}:{}", i + 1));
             }
         }
@@ -1027,82 +1031,6 @@ fn the_unreleased_zip_wrapper_is_never_called_by_production_code() {
     assert!(
         sites.is_empty(),
         "production code builds an ungated zip: {sites:?}"
-    );
-}
-
-/// The production part of every source file of the release module but `release_gate.rs`
-/// itself (its submodules), as (file, source).
-fn release_submodule_sources() -> Vec<(String, String)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/release_gate");
-    let mut files = Vec::new();
-    rust_sources(&dir, &mut files);
-    files
-        .into_iter()
-        .map(|file| {
-            let name = file.to_string_lossy().to_string();
-            let source = std::fs::read_to_string(&file).unwrap_or_default();
-            (name, production_part(&source).to_string())
-        })
-        .collect()
-}
-
-#[test]
-fn inside_the_release_module_only_the_assembly_compiles_the_pdf() {
-    // The compiler holds the rule outside the release module (#281): `compile_pdf_from_data`
-    // asks for a `ReleaseAssembly`, whose field is private to `release_gate`, so no route,
-    // exporter or other module can compile the PDF (the `compile_fail` examples on
-    // `ReleaseAssembly` show it). Privacy cannot tell the assembly from the module's own
-    // submodules, so this holds the remainder: none of them builds the proof or compiles.
-    let submodules = release_submodule_sources();
-    assert!(
-        submodules.len() > 20,
-        "the scan must see the release module's files"
-    );
-    let mut outside = Vec::new();
-    let mut production_files = 0;
-    for (name, source) in &submodules {
-        // Test-only files are not production code (they build the proof with `for_tests`).
-        if name.ends_with("tests.rs") || name.contains("/tests/") || name.contains("_tests") {
-            continue;
-        }
-        production_files += 1;
-        for (i, line) in source.lines().enumerate() {
-            if line.trim_start().starts_with("//") {
-                continue;
-            }
-            if line.contains("compile_pdf_from_data(") || line.contains("_sealed") {
-                let short = name.rsplit("/crates/").next().unwrap_or(name);
-                outside.push(format!("{short}:{}", i + 1));
-            }
-        }
-    }
-    assert!(
-        production_files > 10,
-        "anti-vacuity: the scan reads the module's production files, not only its tests"
-    );
-    assert!(
-        outside.is_empty(),
-        "a release submodule compiles the PDF or builds the proof: {outside:?}"
-    );
-    // In `release_gate.rs`: the private field's definition, the `cfg(test)` constructor and the
-    // assembly's one proof, and the assembly's one compile (the order inside the assembly is
-    // pinned by `the_assembly_checks_and_holds_before_it_compiles`). A second way to build the
-    // proof names the field again.
-    let gate = production_part(include_str!("../release_gate.rs"));
-    let code: Vec<&str> = gate
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("//"))
-        .collect();
-    let count = |needle: &str| code.iter().filter(|l| l.contains(needle)).count();
-    assert_eq!(
-        count("compile_pdf_from_data("),
-        1,
-        "the assembly is the one compile"
-    );
-    assert_eq!(
-        count("_sealed"),
-        3,
-        "the field, the test constructor and the assembly's proof build it, nothing else"
     );
 }
 
@@ -1180,19 +1108,6 @@ fn the_assembly_checks_and_holds_before_it_compiles() {
     ] {
         assert!(report.contains(needle), "gate_report must run {needle}");
     }
-}
-
-#[test]
-fn the_wrapper_compile_pdf_is_not_called_by_production_code_outside_report_export() {
-    let sites = production_call_sites("compile_pdf");
-    let outside: Vec<&String> = sites
-        .iter()
-        .filter(|s| !s.starts_with("server/src/report_export.rs"))
-        .collect();
-    assert!(
-        outside.is_empty(),
-        "compile_pdf( bypasses the gate: {outside:?}"
-    );
 }
 
 // ---- the HTTP routes ----------------------------------------------------------------------------

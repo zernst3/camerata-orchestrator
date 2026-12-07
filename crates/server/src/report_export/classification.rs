@@ -5,8 +5,8 @@ use super::*;
 
 /// The strftime format every client-facing "generated at" string uses (the PDF cover's
 /// `generated_at`, the workbook Index's "Generated" row). Minute precision, explicit UTC.
-/// Shared so [`generated_at_label`] and the parse back out of it in [`compile_pdf`] can never
-/// drift apart.
+/// Shared so [`generated_at_label`] and the parse back out of it in
+/// [`super::compile_pdf_from_data`] can never drift apart.
 pub(crate) const GENERATED_AT_FORMAT: &str = "%Y-%m-%d %H:%M UTC";
 
 /// The instant this audit RAN, recovered from the scan's own provenance: `finished_at` when it

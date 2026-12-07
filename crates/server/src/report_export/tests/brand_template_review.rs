@@ -707,7 +707,12 @@ async fn a_typst_that_outlives_its_budget_fails_naming_the_size_and_ships_no_pdf
     let result = TYPST_PROGRAM
         .scope(
             script,
-            run_typst_within(&data, FontSources::BundledFirst, Duration::from_millis(300)),
+            run_typst_within(
+                &crate::release_gate::ReleaseAssembly::for_tests(),
+                &data,
+                FontSources::BundledFirst,
+                Duration::from_millis(300),
+            ),
         )
         .await;
     let error = result.expect_err("a typst past its budget must fail the export");
