@@ -312,7 +312,7 @@ impl JsCheckRunner {
         #[cfg(test)]
         let program = self.install_program_override.as_deref().unwrap_or(program);
 
-        let out = run_command(worktree, program, &args.to_vec(), self.on_progress.as_ref())
+        let out = run_command(worktree, program, &args, self.on_progress.as_ref())
             .await
             .with_context(|| format!("running `{program} {}`", args.join(" ")))?;
 
@@ -2639,7 +2639,7 @@ mod tests {
         let detected = detect_languages(&dir);
         assert_eq!(detected.len(), 2, "{detected:?}");
         assert!(detected.contains(&(WorktreeLanguage::JavaScript, dir.clone())));
-        assert!(detected.contains(&(WorktreeLanguage::Go, dir.clone())));
+        assert!(detected.contains(&(WorktreeLanguage::Go, dir)));
     }
 
     #[test]

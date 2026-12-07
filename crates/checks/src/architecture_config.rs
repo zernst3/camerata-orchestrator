@@ -558,7 +558,7 @@ mod tests {
             "an authored map must never be marked inferred"
         );
 
-        let mut broken = layered.clone();
+        let mut broken = layered;
         broken.push((
             ARCHITECTURE_CONFIG_PATH.to_string(),
             "not ==== toml".to_string(),
