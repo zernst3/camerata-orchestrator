@@ -1059,11 +1059,13 @@ fn inside_the_release_module_only_the_assembly_compiles_the_pdf() {
         "the scan must see the release module's files"
     );
     let mut outside = Vec::new();
+    let mut production_files = 0;
     for (name, source) in &submodules {
         // Test-only files are not production code (they build the proof with `for_tests`).
         if name.ends_with("tests.rs") || name.contains("/tests/") || name.contains("_tests") {
             continue;
         }
+        production_files += 1;
         for (i, line) in source.lines().enumerate() {
             if line.trim_start().starts_with("//") {
                 continue;
@@ -1074,6 +1076,10 @@ fn inside_the_release_module_only_the_assembly_compiles_the_pdf() {
             }
         }
     }
+    assert!(
+        production_files > 10,
+        "anti-vacuity: the scan reads the module's production files, not only its tests"
+    );
     assert!(
         outside.is_empty(),
         "a release submodule compiles the PDF or builds the proof: {outside:?}"
