@@ -1,5 +1,5 @@
 //! Shared model-id rules for both languages: how a literal becomes a model id, which literals
-//! are never copied, and the plain-sentence reasons a model id is not determined.
+//! are never copied and the plain-sentence reasons a model id is not determined.
 
 use crate::ai_app::inventory::{Fact, ModelId, Operation, Reason};
 
@@ -228,6 +228,50 @@ pub(crate) fn client_elsewhere() -> Fact<String> {
         "the client is made in another file, which is not followed, so its provider is not \
          determined; the call is recognized by its shape",
     )
+}
+
+pub(crate) fn several_sdks() -> Fact<String> {
+    provider_not_determined(
+        "the variable holds clients of more than one SDK, and the code chooses which one at \
+         runtime, so the provider is not determined",
+    )
+}
+
+/// The model value of a Vercel AI SDK call is made by `name`, from `module`, which the table
+/// does not list: a provider package outside the table, or another file of the repo.
+pub(crate) fn outside_model_value(name: &str, module: &str) -> (ModelId, Fact<String>) {
+    let text = if is_relative(module) {
+        format!(
+            "the model value is made by `{name}` from `{module}`, another file, which is not \
+             followed"
+        )
+    } else {
+        format!(
+            "the model value is made by `{name}` from the provider package `{module}`, which is \
+             outside the table of SDKs this extractor reads"
+        )
+    };
+    (not_determined(text.clone()), provider_not_determined(text))
+}
+
+fn is_relative(module: &str) -> bool {
+    module.starts_with('.') || module.starts_with('/')
+}
+
+/// A LangChain provider key the table does not map to one of its provider names.
+pub(crate) fn unmapped_provider_key(key: &str) -> Fact<String> {
+    provider_not_determined(format!(
+        "LangChain's provider key `{key}` is not one of the providers this table maps, so the \
+         provider is not named"
+    ))
+}
+
+/// A `model_provider` keyword that is not in LangChain's provider list.
+pub(crate) fn unknown_provider_key(key: &str) -> Fact<String> {
+    provider_not_determined(format!(
+        "the provider key `{key}` is not in LangChain's provider list, so the provider is not \
+         determined"
+    ))
 }
 
 pub(crate) fn gateway_string() -> Fact<String> {

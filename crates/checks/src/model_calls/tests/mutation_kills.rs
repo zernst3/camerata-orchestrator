@@ -507,7 +507,7 @@ fn a_python_class_attribute_resolves_with_its_path() {
 }
 
 #[test]
-fn init_chat_model_reads_only_a_plain_provider_prefix() {
+fn init_chat_model_reads_only_langchain_provider_keys() {
     let found = sites(&[(
         "app/models.py",
         "from langchain.chat_models import init_chat_model\na = init_chat_model(\"google_genai:acme-flash-1\")\nb = init_chat_model(\"acme-host:acme-chat-1\")\nc = init_chat_model(\":acme-chat-1\")\nd = init_chat_model(\"acme/hub:acme-chat-1\")\ne = init_chat_model(\"acme-chat-1\", model_provider=\"Anthropic\")\n",
@@ -515,13 +515,7 @@ fn init_chat_model_reads_only_a_plain_provider_prefix() {
     let providers: Vec<Option<&str>> = found.iter().map(provider).collect();
     assert_eq!(
         providers,
-        vec![
-            Some("google_genai"),
-            Some("acme-host"),
-            None,
-            None,
-            Some("anthropic"),
-        ],
+        vec![Some("google"), None, None, None, Some("anthropic")],
         "{found:#?}"
     );
 }

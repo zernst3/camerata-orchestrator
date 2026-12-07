@@ -1,12 +1,13 @@
 //! JavaScript and TypeScript: the values around a recognized call. Where the model id sits in
-//! the arguments, what it resolves to (literal, same-file constant, environment default, or not
-//! determined with the reason), and the scope the call sits in.
+//! the arguments, what it resolves to (literal, same-file constant, environment default or not
+//! determined with the reason) and the scope the call sits in.
 
 use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
 use super::ecma::{unwrap, FactoryBinding, Imports};
+use super::ecma_writes::{record_member_writes, MemberWrite};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
 use super::table::{self, ModelArg, Sdk, SdkLang};
 use super::Recognized;
@@ -16,12 +17,16 @@ use crate::extract::ecma_walk::{
     unquote,
 };
 
-/// The names a file binds at its top level: constants with their values, variables that are not
-/// constants, and imports with their modules.
+/// The names a file binds at its top level (constants with their values, variables that are not
+/// constants and imports with their modules) and the writes into the keys of any name.
 pub(super) struct Names<'t> {
     consts: HashMap<String, Node<'t>>,
     mutables: HashSet<String>,
     imported: HashMap<String, String>,
+    /// Writes into a name's keys anywhere in the file (`CONFIG.model = ...`,
+    /// `CONFIG["models"] = ...`, `Object.assign(CONFIG, ...)`): a `const` object can still be
+    /// changed this way.
+    member_writes: Vec<MemberWrite<'t>>,
 }
 
 impl<'t> Names<'t> {
@@ -33,7 +38,11 @@ impl<'t> Names<'t> {
                 .modules()
                 .map(|(local, module)| (local.to_string(), module.to_string()))
                 .collect(),
+            member_writes: Vec::new(),
         };
+        for node in descendants(root) {
+            record_member_writes(node, source, &mut names.member_writes);
+        }
         for statement in named_children(root) {
             let declaration = if statement.kind() == "export_statement" {
                 match statement.child_by_field_name("declaration") {
@@ -72,6 +81,20 @@ impl<'t> Names<'t> {
             }
         }
         names
+    }
+
+    /// Whether the file writes into `base` (as it is visible at the write) at `keys`, a prefix of
+    /// them or a key inside them.
+    fn written_into(&self, base: &str, keys: &[&str], source: &str) -> bool {
+        self.member_writes.iter().any(|write| {
+            text(write.base, source) == base
+                && !is_shadowed(write.base, base, source)
+                && write
+                    .keys
+                    .iter()
+                    .zip(keys)
+                    .all(|(written, key)| written.as_deref().is_none_or(|w| w == *key))
+        })
     }
 }
 
@@ -113,6 +136,11 @@ pub(super) fn model_of_call(
             provider: None,
             visible: false,
         },
+        Lookup::Written(path) => Resolution {
+            model: Some(resolve::reassigned(&path)),
+            provider: None,
+            visible: true,
+        },
         Lookup::Found { value, via } => {
             let ctx = Ctx { names, source };
             let (model, provider) = if sdk.provider.is_none() {
@@ -144,6 +172,8 @@ enum Lookup<'t> {
         value: Node<'t>,
         via: Option<String>,
     },
+    /// The model key of a constant request the file writes into (`REQUEST.model = ...`).
+    Written(String),
 }
 
 /// The model value inside an options argument.
@@ -151,37 +181,45 @@ fn option<'t>(arg: Node<'t>, keys: &[&str], names: &Names<'t>, source: &str) -> 
     match arg.kind() {
         "object" => {
             let members = named_children(arg);
-            for key in keys {
-                for member in &members {
-                    match member.kind() {
-                        "pair" => {
-                            let Some(k) = member.child_by_field_name("key") else {
-                                continue;
-                            };
-                            if unquote(text(k, source)) == *key {
-                                if let Some(value) = member.child_by_field_name("value") {
-                                    return Lookup::Found { value, via: None };
-                                }
-                            }
-                        }
+            // The last member with the first key that is present: a later key wins in an object
+            // literal.
+            let found = keys.iter().find_map(|key| {
+                members
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(at, member)| match member.kind() {
+                        "pair" => member
+                            .child_by_field_name("key")
+                            .filter(|k| unquote(text(*k, source)) == *key)
+                            .and_then(|_| member.child_by_field_name("value"))
+                            .map(|value| (at, value)),
                         "shorthand_property_identifier" if text(*member, source) == *key => {
-                            return Lookup::Found {
-                                value: *member,
-                                via: None,
-                            };
+                            Some((at, *member))
                         }
-                        _ => {}
-                    }
-                }
-            }
-            if members.iter().any(|m| m.kind() == "spread_element") {
-                Lookup::Hidden
-            } else {
-                Lookup::Absent
+                        _ => None,
+                    })
+            });
+            // A spread after the model key can replace it, and a spread with no model key can
+            // carry one.
+            let spread_from = |from: usize| {
+                members
+                    .iter()
+                    .skip(from)
+                    .any(|m| m.kind() == "spread_element")
+            };
+            match found {
+                Some((at, value)) if !spread_from(at + 1) => Lookup::Found { value, via: None },
+                Some(_) => Lookup::Hidden,
+                None if spread_from(0) => Lookup::Hidden,
+                None => Lookup::Absent,
             }
         }
         "identifier" => {
             let name = text(arg, source);
+            if is_shadowed(arg, name, source) {
+                return Lookup::Hidden;
+            }
             match names.consts.get(name).map(|v| unwrap(*v)) {
                 Some(object) if object.kind() == "object" => {
                     match option(object, keys, names, source) {
@@ -191,9 +229,14 @@ fn option<'t>(arg: Node<'t>, keys: &[&str], names: &Names<'t>, source: &str) -> 
                                 .find(|k| has_key(object, k, source))
                                 .copied()
                                 .unwrap_or("model");
-                            Lookup::Found {
-                                value,
-                                via: Some(format!("{name}.{key}")),
+                            let path = format!("{name}.{key}");
+                            if names.written_into(name, &[key], source) {
+                                Lookup::Written(path)
+                            } else {
+                                Lookup::Found {
+                                    value,
+                                    via: Some(path),
+                                }
                             }
                         }
                         other => other,
@@ -275,7 +318,10 @@ fn ai_sdk_model_hops(
             match (provider, first_arg) {
                 (Some(provider), Some(arg)) => (ctx.value(arg, hops), provider),
                 (Some(provider), None) => (resolve::no_model_named(), provider),
-                (None, _) => (resolve::computed(), unknown()),
+                (None, _) => match outside_module(base, value, ctx) {
+                    Some(module) => resolve::outside_model_value(base, &module),
+                    None => (resolve::computed(), unknown()),
+                },
             }
         }
         _ => (ctx.value(value, hops), unknown()),
@@ -306,6 +352,31 @@ fn provider_function(
         .find(|sdk| !sdk.provider_functions.is_empty())
         .and_then(|sdk| sdk.provider)
         .map(resolve::provider)
+}
+
+/// The module a model value's maker comes from when the table does not list it: `azure` imported
+/// from `@ai-sdk/azure`, or `bedrock` made by `createAmazonBedrock` from
+/// `@ai-sdk/amazon-bedrock`, or a maker imported from another file of the repo.
+fn outside_module(name: &str, at: Node<'_>, ctx: &Ctx<'_, '_>) -> Option<String> {
+    let module = match ctx.names.imported.get(name) {
+        Some(module) => module.clone(),
+        None => {
+            let made = ctx
+                .names
+                .consts
+                .get(name)
+                .filter(|_| !is_shadowed(at, name, ctx.source))
+                .map(|v| unwrap(*v))
+                .filter(|v| v.kind() == "call_expression")?;
+            let callee: String = text(made.child_by_field_name("function")?, ctx.source)
+                .split_whitespace()
+                .collect();
+            let maker = callee.split('.').next().unwrap_or_default();
+            ctx.names.imported.get(maker)?.clone()
+        }
+    };
+    let listed = table::sdks_for(SdkLang::Ecma).any(|sdk| sdk.modules.contains(&module.as_str()));
+    (!listed).then_some(module)
 }
 
 struct Ctx<'n, 't> {
@@ -456,12 +527,16 @@ impl Ctx<'_, '_> {
             }
         }
         let path = format!("{base}.{}", keys.join("."));
+        let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+        if self.names.written_into(base, &key_refs, self.source) {
+            return resolve::reassigned(&path);
+        }
         resolve::through_constant(&path, self.value(value, hops + 1))
     }
 }
 
 /// The text inside a string or template literal's quotes, as written.
-fn string_content<'s>(node: Node<'_>, source: &'s str) -> &'s str {
+pub(super) fn string_content<'s>(node: Node<'_>, source: &'s str) -> &'s str {
     let raw = text(node, source);
     if raw.len() >= 2 {
         raw.get(1..raw.len() - 1).unwrap_or_default()
@@ -533,16 +608,28 @@ fn declared_locally(at: Node<'_>, name: &str, source: &str) -> bool {
     while let Some(current) = node {
         if is_function_like(current) {
             if let Some(body) = current.child_by_field_name("body") {
-                let declared = descendants(body).into_iter().any(|n| {
-                    n.kind() == "variable_declarator"
-                        && n.child_by_field_name("name").is_some_and(|pattern| {
-                            descendants(pattern).into_iter().any(|id| {
-                                matches!(
-                                    id.kind(),
-                                    "identifier" | "shorthand_property_identifier_pattern"
-                                ) && text(id, source) == name
-                            })
-                        })
+                let binds = |pattern: Node<'_>| {
+                    descendants(pattern).into_iter().any(|id| {
+                        matches!(
+                            id.kind(),
+                            "identifier" | "shorthand_property_identifier_pattern"
+                        ) && text(id, source) == name
+                    })
+                };
+                let declared = descendants(body).into_iter().any(|n| match n.kind() {
+                    "variable_declarator" => n.child_by_field_name("name").is_some_and(binds),
+                    // `for (const NAME of ...)`; without `const`, `let` or `var` the loop writes
+                    // an outer name and declares nothing.
+                    "for_in_statement" if n.child_by_field_name("kind").is_some() => {
+                        n.child_by_field_name("left").is_some_and(binds)
+                    }
+                    "catch_clause" => n.child_by_field_name("parameter").is_some_and(binds),
+                    "function_declaration"
+                    | "generator_function_declaration"
+                    | "class_declaration" => n
+                        .child_by_field_name("name")
+                        .is_some_and(|id| text(id, source) == name),
+                    _ => false,
                 });
                 if declared {
                     return true;

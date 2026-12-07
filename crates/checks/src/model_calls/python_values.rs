@@ -1,23 +1,33 @@
 //! Python: the values around a recognized call. Where the model id sits in the arguments, what
-//! it resolves to (literal, same-file constant, environment default, or not determined with the
-//! reason), and the scope the call sits in.
+//! it resolves to (literal, same-file constant, environment default or not determined with the
+//! reason) and the scope the call sits in.
 
 use std::collections::HashMap;
 
 use tree_sitter::Node;
 
 use super::python::Imports;
+use super::python_writes::{
+    declared_global, record_assignment, record_member_writes, record_writes, MemberWrite,
+};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
-use super::table::ModelArg;
+use super::table::{ModelArg, LANGCHAIN_PROVIDER_KEYS};
 use super::Recognized;
 use crate::ai_app::inventory::{Fact, ModelId, Operation, Scope, ANONYMOUS};
 use crate::extract::ecma_walk::{descendants, named_children, text};
 
-/// The names a file binds at module level: each assigned name with every value assigned to it,
-/// each module-level class, and the imports.
+/// The names a file binds at module level and the writes that can change them.
 pub(super) struct Names<'t> {
+    /// Every write of each module-level name, anywhere at module scope (inside `if`, `try`,
+    /// `with`, `for` and `while` blocks too) and through `global` in a function. Each write is
+    /// the value written when it is one plain value (`NAME = value`), a `class` or `def` node for
+    /// those statements, or the statement itself (a tuple target, a `for` or `with` target, an
+    /// augmented assignment), which no value resolves from. A name with two writes or more is
+    /// not a constant.
     assigned: HashMap<String, Vec<Node<'t>>>,
-    classes: HashMap<String, Node<'t>>,
+    /// Writes into the keys or attributes of a name, anywhere in the file
+    /// (`SETTINGS["chat_model"] = ...`, `Config.MODEL = ...`, `SETTINGS.update(...)`).
+    member_writes: Vec<MemberWrite<'t>>,
     imported: HashMap<String, String>,
 }
 
@@ -25,49 +35,55 @@ impl<'t> Names<'t> {
     pub(super) fn read(root: Node<'t>, source: &str, imports: &Imports) -> Self {
         let mut names = Names {
             assigned: HashMap::new(),
-            classes: HashMap::new(),
+            member_writes: Vec::new(),
             imported: imports
                 .all()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
         };
-        for statement in named_children(root) {
-            match statement.kind() {
-                "expression_statement" => {
-                    for expr in named_children(statement) {
-                        record_assignment(expr, source, &mut names.assigned);
-                    }
-                }
-                "class_definition" => {
-                    if let Some(name) = statement.child_by_field_name("name") {
-                        names
-                            .classes
-                            .insert(text(name, source).to_string(), statement);
-                    }
-                }
-                _ => {}
+        record_writes(root, source, &mut names.assigned);
+        let nodes = descendants(root);
+        for function in nodes.iter().filter(|n| n.kind() == "function_definition") {
+            let Some(body) = function.child_by_field_name("body") else {
+                continue;
+            };
+            let globals = declared_global(body, source);
+            if globals.is_empty() {
+                continue;
             }
+            let mut writes = HashMap::new();
+            record_writes(body, source, &mut writes);
+            for name in globals {
+                if let Some(found) = writes.remove(&name) {
+                    names.assigned.entry(name).or_default().extend(found);
+                }
+            }
+        }
+        // A name the file imports and also assigns is written twice.
+        for name in names.imported.keys() {
+            if let Some(writes) = names.assigned.get_mut(name) {
+                writes.push(root);
+            }
+        }
+        for node in &nodes {
+            record_member_writes(*node, source, &mut names.member_writes);
         }
         names
     }
-}
 
-/// `NAME = value` (also annotated, and `NAME += value`, which makes it assigned twice).
-fn record_assignment<'t>(expr: Node<'t>, source: &str, into: &mut HashMap<String, Vec<Node<'t>>>) {
-    if !matches!(expr.kind(), "assignment" | "augmented_assignment") {
-        return;
-    }
-    let Some(left) = expr
-        .child_by_field_name("left")
-        .filter(|l| l.kind() == "identifier")
-    else {
-        return;
-    };
-    let values = into.entry(text(left, source).to_string()).or_default();
-    match expr.child_by_field_name("right") {
-        Some(right) if expr.kind() == "assignment" => values.push(right),
-        // An augmented assignment, or an annotation with no value: counts as another write.
-        _ => values.push(expr),
+    /// Whether the file writes into `base` (as it is visible at the write) at `keys`, a prefix of
+    /// them or a key inside them.
+    fn written_into(&self, base: &str, keys: &[&str], source: &str) -> bool {
+        self.member_writes.iter().any(|write| {
+            text(write.base, source) == base
+                && parameter_owner(write.base, base, source).is_none()
+                && !assigned_locally(write.base, base, source)
+                && write
+                    .keys
+                    .iter()
+                    .zip(keys)
+                    .all(|(written, key)| written.as_deref().is_none_or(|w| w == *key))
+        })
     }
 }
 
@@ -83,7 +99,7 @@ pub(super) fn unwrap(mut node: Node<'_>) -> Node<'_> {
 }
 
 /// The expression a construction is stored in: `client` for `client = X()`, `self.client` for
-/// `self.client = X()`, and the target of `with X() as client`.
+/// `self.client = X()` and the target of `with X() as client`.
 pub(super) fn assigned_key(call: Node<'_>, source: &str) -> Option<String> {
     let mut value = call;
     let mut parent = value.parent()?;
@@ -184,36 +200,47 @@ pub(super) fn model_of_call(
 }
 
 /// The provider of a provider-neutral call (LangChain's `init_chat_model`): the
-/// `model_provider` keyword, or the `provider:` prefix of the model id.
+/// `model_provider` keyword, or else the `key:` prefix of the model id, each only when it is a
+/// key of LangChain's provider list ([`LANGCHAIN_PROVIDER_KEYS`]). LangChain reads the keyword
+/// with `-` as `_` and in lowercase, and the prefix exactly as written. A key the table maps
+/// gives its provider; any other key leaves the provider not determined and is named in the
+/// reason.
 pub(super) fn named_provider(
     call: Node<'_>,
     model: Option<&ModelId>,
     source: &str,
 ) -> Fact<String> {
+    let listed = |key: &str| LANGCHAIN_PROVIDER_KEYS.keys.iter().find(|(k, _)| *k == key);
     if let Some(value) = keyword(call, "model_provider", source) {
-        if let Some(provider) = plain_string(value, source) {
-            return resolve::provider(&provider.to_ascii_lowercase());
-        }
+        let Some(key) = plain_string(value, source) else {
+            return resolve::provider_not_determined(
+                "the `model_provider` keyword is not a literal, so the provider is chosen at \
+                 runtime",
+            );
+        };
+        let key = key.replace('-', "_").to_ascii_lowercase();
+        return match listed(&key) {
+            Some((_, Some(provider))) => resolve::provider(provider),
+            Some((listed_key, None)) => resolve::unmapped_provider_key(listed_key),
+            None => resolve::unknown_provider_key(&key),
+        };
     }
-    if let Some((prefix, _)) = model
+    let prefix = model
         .and_then(ModelId::value)
         .and_then(|v| v.split_once(':'))
-    {
-        if !prefix.is_empty()
-            && prefix
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            return resolve::provider(&prefix.to_ascii_lowercase());
-        }
+        .map(|(prefix, _)| prefix);
+    match prefix.and_then(listed) {
+        Some((_, Some(provider))) => resolve::provider(provider),
+        Some((listed_key, None)) => resolve::unmapped_provider_key(listed_key),
+        None => resolve::provider_not_determined(
+            "the call names no provider key LangChain lists, so the library infers the provider \
+             from the model name at runtime",
+        ),
     }
-    resolve::provider_not_determined(
-        "the call names no provider, so the library infers it from the model name at runtime",
-    )
 }
 
 /// The text of a string literal with no interpolation, or `None`.
-fn plain_string(node: Node<'_>, source: &str) -> Option<String> {
+pub(super) fn plain_string(node: Node<'_>, source: &str) -> Option<String> {
     let node = unwrap(node);
     if node.kind() != "string" {
         return None;
@@ -357,8 +384,6 @@ impl Ctx<'_, '_> {
             || assigned_locally(current, base, self.source);
         let start = if shadowed {
             None
-        } else if let Some(class) = self.names.classes.get(base) {
-            Some(*class)
         } else {
             match self.names.assigned.get(base).map(Vec::as_slice) {
                 Some([only]) => Some(unwrap(*only)),
@@ -368,6 +393,8 @@ impl Ctx<'_, '_> {
         let Some(mut value) = start else {
             return self.name(base, current, hops);
         };
+        let keys: Vec<&str> = steps.iter().map(|(key, _)| key.as_str()).collect();
+        let written_into = self.names.written_into(base, &keys, self.source);
         let mut path = base.to_string();
         for (key, subscript) in &steps {
             let next = match (value.kind(), subscript) {
@@ -385,6 +412,9 @@ impl Ctx<'_, '_> {
                 path.push('.');
                 path.push_str(key);
             }
+        }
+        if written_into {
+            return resolve::reassigned(&path);
         }
         resolve::through_constant(&path, self.value(value, hops + 1))
     }

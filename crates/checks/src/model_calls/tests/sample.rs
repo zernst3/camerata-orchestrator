@@ -229,3 +229,34 @@ fn an_app_with_no_ai_library_has_no_inventory() {
         forced.map.call_sites()
     );
 }
+
+/// Keys in the sample app that expect an entry this extractor does not give yet, each with the
+/// story that owns it. A key is never filtered out silently: the test below fails when a gap
+/// closes (so the entry leaves this list) or when the key changes.
+const KNOWN_GAPS: &[(&str, &str)] = &[(
+    "edge-function-provider-fetch",
+    "a plain HTTP call to a model API with no SDK; #723 owns mapping it",
+)];
+
+#[test]
+fn the_keys_this_extractor_does_not_map_yet_are_named_known_gaps() {
+    let inv = inventory_of("acme-ai-sample").unwrap();
+    let dir = fixtures().join("acme-ai-sample/planted");
+    for (id, why) in KNOWN_GAPS {
+        let case: Planted =
+            toml::from_str(&std::fs::read_to_string(dir.join(format!("{id}.toml"))).unwrap())
+                .unwrap();
+        assert_eq!(case.expect, "entry", "{id} still expects an entry ({why})");
+        let line = marker_line(&case);
+        let at = inv
+            .map
+            .call_sites()
+            .iter()
+            .filter(|s| s.location().file.as_str() == case.file && s.location().line == line)
+            .count();
+        assert_eq!(
+            at, 0,
+            "{id} now has an entry: the gap ({why}) is closed, so take it off KNOWN_GAPS"
+        );
+    }
+}

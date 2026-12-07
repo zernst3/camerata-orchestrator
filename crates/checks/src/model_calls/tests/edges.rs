@@ -39,7 +39,7 @@ fn a_shape_shared_by_two_sdks_names_both_libraries() {
         "src/embed.ts",
         "import { client } from './client';\nclient.embeddings.create({ model: 'acme-embed-1', input: 'x' });\n",
     );
-    assert_eq!(site.library, "openai or @mistralai/mistralai");
+    assert_eq!(site.library, "@mistralai/mistralai or openai");
     assert_eq!(operation(&site), Some(Operation::Embedding));
 }
 

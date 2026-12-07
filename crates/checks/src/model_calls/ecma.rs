@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::ecma_values::{self as values, Names};
+use super::receiver::{self, ClientBinding};
 use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
 use super::table::{self, Client, Sdk, SdkLang, Shape};
@@ -242,15 +243,6 @@ fn chain<'t>(node: Node<'t>, source: &str) -> (Base<'t>, Vec<String>) {
     }
 }
 
-/// A client the file constructs, by the expression it is stored in (`client`, `this.client`).
-/// `None` marks a construction of something that is not an SDK client.
-#[derive(Clone, Copy)]
-struct ClientBinding {
-    sdk: &'static Sdk,
-    client: &'static Client,
-    base_url: bool,
-}
-
 /// A Vercel AI SDK provider made by a factory (`const acme = createOpenAI({...})`).
 #[derive(Clone, Copy)]
 pub(super) struct FactoryBinding {
@@ -379,7 +371,7 @@ impl<'s, 't> File<'s, 't> {
                     client,
                     base_url: values::has_option(*inline, &["baseURL"], self.source),
                 };
-                return self.client_method(node, binding, &segments.join("."));
+                return self.client_method(node, &[Some(binding)], &segments.join("."));
             }
         };
         let receiver_key = receiver_key?;
@@ -389,11 +381,11 @@ impl<'s, 't> File<'s, 't> {
                 key.push('.');
                 key.push_str(segment);
             }
-            if let Some(binding) = self.clients.get(&key, node.start_byte()) {
-                // A client of an SDK, or a construction of something else: either way the
-                // receiver is known, and only the table decides.
-                return binding
-                    .and_then(|b| self.client_method(node, b, &segments[split..].join(".")));
+            let bindings = self.clients.get(&key, node.start_byte());
+            if !bindings.is_empty() {
+                // Clients of SDKs, or constructions of something else: either way the receiver
+                // is known, and only the table decides.
+                return self.client_method(node, &bindings, &segments[split..].join("."));
             }
         }
         if let Base::Name(name) = &base {
@@ -408,22 +400,18 @@ impl<'s, 't> File<'s, 't> {
         self.by_shape(node, &segments)
     }
 
-    /// A method `path` on a known SDK client.
+    /// A method `path` on a receiver that holds one of `bindings` ([`receiver::method_on`]).
     fn client_method(
         &self,
         node: Node<'t>,
-        binding: ClientBinding,
+        bindings: &[Option<ClientBinding>],
         path: &str,
     ) -> Option<Recognized> {
-        let shape = binding.sdk.methods.iter().find(|m| m.name == path)?;
-        let provider = if binding.client.hosted {
-            Some(resolve::hosted_client(binding.client.name))
-        } else if binding.base_url {
-            Some(resolve::own_base_url())
-        } else {
-            None
-        };
-        Some(self.bound(node, binding.sdk, shape, provider))
+        let call = receiver::method_on(bindings, path)?;
+        let mut found = self.bound(node, call.sdk, call.shape, call.provider);
+        found.library = call.library;
+        found.operation = call.operation;
+        Some(found)
     }
 
     /// A recognized call of `sdk`. The provider is the SDK's own (or, for the Vercel AI SDK, the
@@ -484,6 +472,7 @@ impl<'s, 't> File<'s, 't> {
             return None;
         }
         let mut libraries: Vec<&str> = matches.iter().map(|(sdk, _)| sdk.modules[0]).collect();
+        libraries.sort_unstable();
         libraries.dedup();
         let shapes: Vec<&Shape> = matches.iter().map(|(_, s)| *s).collect();
         Some(values::recognized(

@@ -35,7 +35,7 @@ fn openai_twin_a_client_of_another_library_is_not_a_call_site() {
 const client = new OpenAI();
 // client.chat.completions.create({ model: "acme-chat-1" }) from "openai"
 export async function reply(question: string) {
-  return client.chat.completions.list({ limit: 2, note: "openai chat.completions.create" });
+  return client.chat.completions.create({ model: "acme-chat-1", messages: [] });
 }
 "#,
     );

@@ -25,15 +25,26 @@ impl<T: Copy> Scoped<T> {
         self.by_key.entry(key).or_default().push((visible, value));
     }
 
-    /// The value of `key` visible at byte `at`: the one with the innermost range. Among equal
-    /// ranges, the last one stored (the later assignment).
-    pub(crate) fn get(&self, key: &str, at: usize) -> Option<T> {
-        self.by_key
-            .get(key)?
+    /// Every value of `key` visible at byte `at` with the innermost range, in the order they
+    /// were stored. Values tied at that range are all returned: `if a: client = OpenAI() else:
+    /// client = Anthropic()` stores two values with the same range, and the code may reach the
+    /// call with either. Empty when nothing is stored under `key` at `at`.
+    pub(crate) fn get(&self, key: &str, at: usize) -> Vec<T> {
+        let Some(stored) = self.by_key.get(key) else {
+            return Vec::new();
+        };
+        let visible: Vec<&(Range<usize>, T)> = stored
             .iter()
             .filter(|(range, _)| range.contains(&at))
-            .min_by_key(|(range, _)| range.len())
+            .collect();
+        let Some(innermost) = visible.iter().map(|(range, _)| range.len()).min() else {
+            return Vec::new();
+        };
+        visible
+            .into_iter()
+            .filter(|(range, _)| range.len() == innermost)
             .map(|(_, value)| *value)
+            .collect()
     }
 }
 

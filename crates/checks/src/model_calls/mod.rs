@@ -14,8 +14,11 @@
 //! recognized from the one table of SDK shapes in [`table`]:
 //!
 //! - a method on a client the same file constructs (`const client = new OpenAI()`, then
-//!   `client.chat.completions.create(...)`), on an inline construction, or on a module that is
-//!   itself a client (Python `openai.chat.completions.create`);
+//!   `client.chat.completions.create(...)`), on an inline construction or on a module that is
+//!   itself a client (Python `openai.chat.completions.create`). When one variable holds clients
+//!   of more than one SDK (`if a: client = OpenAI() else: client = Anthropic()`), the call is
+//!   listed when any of them has the method, with every such library named and the provider not
+//!   determined;
 //! - a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`,
 //!   `generateText({ model: openai("...") })`, `GenerativeModel("...")`);
 //! - a method whose path is a table method but whose client is made in another file
@@ -24,6 +27,11 @@
 //!   not followed.
 //!
 //! Test code ([`crate::extract::paths::is_test_path`]) and vendored or built code are not read.
+//!
+//! Not read at all, so a model call there has no entry: plain HTTP calls to a model API with no
+//! SDK (#723 owns them), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter
+//! notebook cells (`.ipynb`) and the image, audio and moderation endpoints the table does not
+//! list (#836).
 //!
 //! # The model id
 //!
@@ -51,11 +59,14 @@
 
 mod ecma;
 mod ecma_values;
+mod ecma_writes;
 mod python;
 mod python_values;
+mod python_writes;
+mod receiver;
 mod resolve;
 mod scoped;
-pub mod table;
+pub(crate) mod table;
 
 #[cfg(test)]
 mod tests;
@@ -112,8 +123,12 @@ pub fn model_call_inventory(
 }
 
 /// The extractor in the AI map's registry shape ([`AiExtractor`]). Its slot is
-/// `ai_app::extractors::call_sites`; the registry cannot carry unread files, so a caller that
-/// needs them uses [`model_call_inventory`].
+/// `ai_app::extractors::call_sites`.
+///
+/// Do not wire the inspection through this shape yet: [`Found`] has no channel for unread files,
+/// so a file too deeply nested to read would disappear here with no trace (fail open). Until
+/// `Found` carries unread files (#725), the wire-up (#835) goes through [`model_call_inventory`],
+/// which names them.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ModelCallExtractor;
 
@@ -213,11 +228,8 @@ fn read_file(path: &str, content: &str) -> Result<Vec<CallSite>, Reason> {
     if recognized.is_empty() {
         return Ok(Vec::new());
     }
-    let file = RepoPath::new(path).map_err(|e| {
-        resolve::because(format!(
-            "the path cannot be used as a repository path ({e})"
-        ))
-    })?;
+    let file = RepoPath::new(path)
+        .map_err(|e| resolve::because(format!("the path cannot be used as a repo path ({e})")))?;
     Ok(recognized
         .into_iter()
         .map(|r| {

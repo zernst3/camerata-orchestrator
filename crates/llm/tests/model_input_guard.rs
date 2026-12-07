@@ -280,6 +280,18 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/model_calls/tests/review_clients.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/review_values.rs",
+        "the model call-site extractor's tests: client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/server/src/onboard/propose/ai_detect_tests.rs",
         "onboarding tests: client-source fixtures that name model API hosts, fed to AI-app \
          detection",

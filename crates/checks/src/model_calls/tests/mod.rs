@@ -6,6 +6,8 @@ mod ecma_sdks;
 mod edges;
 mod mutation_kills;
 mod python_sdks;
+mod review_clients;
+mod review_values;
 mod sample;
 
 use super::*;

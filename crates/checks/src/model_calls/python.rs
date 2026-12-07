@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::python_values::{self as values, Names};
+use super::receiver::{self, ClientBinding};
 use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
 use super::table::{self, Client, Sdk, SdkLang, Shape};
@@ -134,7 +135,11 @@ enum Base<'t> {
     Inline(Node<'t>),
 }
 
-/// A callee as its base and the attribute names after it.
+/// The attributes the OpenAI and Anthropic Python SDKs put between a resource and its method to
+/// return the raw or the streamed HTTP response of the same call.
+const RESPONSE_WRAPPERS: &[&str] = &["with_raw_response", "with_streaming_response"];
+
+/// A callee as its base and the attribute names after it, without [`RESPONSE_WRAPPERS`].
 fn chain<'t>(node: Node<'t>, source: &str) -> (Base<'t>, Vec<String>) {
     let node = values::unwrap(node);
     match node.kind() {
@@ -147,18 +152,16 @@ fn chain<'t>(node: Node<'t>, source: &str) -> (Base<'t>, Vec<String>) {
                 return (Base::Inline(node), Vec::new());
             };
             let (base, mut segments) = chain(object, source);
-            segments.push(text(attribute, source).to_string());
+            let attribute = text(attribute, source);
+            // `client.chat.completions.with_raw_response.create(...)`: the wrapper returns the
+            // same call's raw or streamed response, so the method path is read without it.
+            if !RESPONSE_WRAPPERS.contains(&attribute) {
+                segments.push(attribute.to_string());
+            }
             (base, segments)
         }
         _ => (Base::Inline(node), Vec::new()),
     }
-}
-
-#[derive(Clone, Copy)]
-struct ClientBinding {
-    sdk: &'static Sdk,
-    client: &'static Client,
-    base_url: bool,
 }
 
 /// What a dotted path names in the table.
@@ -256,11 +259,11 @@ impl<'s, 't> File<'s, 't> {
                 return match self.named(*inline)? {
                     Named::Client(sdk, client) => self.client_method(
                         call,
-                        ClientBinding {
+                        &[Some(ClientBinding {
                             sdk,
                             client,
                             base_url: values::has_keyword(*inline, "base_url", self.source),
-                        },
+                        })],
                         &segments.join("."),
                     ),
                     Named::Call(..) => None,
@@ -273,9 +276,9 @@ impl<'s, 't> File<'s, 't> {
                 key.push('.');
                 key.push_str(segment);
             }
-            if let Some(binding) = self.clients.get(&key, call.start_byte()) {
-                return binding
-                    .and_then(|b| self.client_method(call, b, &segments[split..].join(".")));
+            let bindings = self.clients.get(&key, call.start_byte());
+            if !bindings.is_empty() {
+                return self.client_method(call, &bindings, &segments[split..].join("."));
             }
         }
         if self.imports.get(&receiver).is_some_and(is_sdk_path) {
@@ -284,21 +287,18 @@ impl<'s, 't> File<'s, 't> {
         self.by_shape(call, &segments)
     }
 
+    /// A method `path` on a receiver that holds one of `bindings` ([`receiver::method_on`]).
     fn client_method(
         &self,
         call: Node<'t>,
-        binding: ClientBinding,
+        bindings: &[Option<ClientBinding>],
         path: &str,
     ) -> Option<Recognized> {
-        let shape = binding.sdk.methods.iter().find(|m| m.name == path)?;
-        let provider = if binding.client.hosted {
-            Some(resolve::hosted_client(binding.client.name))
-        } else if binding.base_url {
-            Some(resolve::own_base_url())
-        } else {
-            None
-        };
-        Some(self.bound(call, binding.sdk, shape, provider))
+        let found = receiver::method_on(bindings, path)?;
+        let mut site = self.bound(call, found.sdk, found.shape, found.provider);
+        site.library = found.library;
+        site.operation = found.operation;
+        Some(site)
     }
 
     fn bound(
@@ -337,6 +337,7 @@ impl<'s, 't> File<'s, 't> {
         }
         let model = resolved.model?;
         let mut libraries: Vec<&str> = matches.iter().map(|(sdk, _)| sdk.modules[0]).collect();
+        libraries.sort_unstable();
         libraries.dedup();
         let shapes: Vec<&Shape> = matches.iter().map(|(_, s)| *s).collect();
         Some(values::recognized(

@@ -6,8 +6,18 @@
 //!
 //! The SDKs are the ones stack detection arms the `ai-app` domain on (#370): OpenAI, Anthropic,
 //! the Vercel AI SDK, Google (both the Gen AI SDK and the older Generative AI SDK), Mistral, the
-//! LangChain model wrappers and LlamaIndex. Image, audio and moderation endpoints are not in the
-//! table: the map's operations are generation, embedding and agent runs.
+//! LangChain model wrappers and LlamaIndex, plus Anthropic's clients for the customer's own cloud
+//! (Amazon Bedrock, Google Vertex AI and the other cloud classes the `anthropic` package exports).
+//!
+//! # Not in the table
+//!
+//! - Image, audio, embedding-only and moderation endpoints beyond the ones listed: the map's
+//!   operations are generation, embedding and agent runs (#836 adds operations for them).
+//! - Anthropic's `messages.batches.create`: the model sits in each request's `params`, which no
+//!   [`ModelArg`] position can express yet.
+//! - OpenAI's older `beta.chat.completions.runTools`: the current helpers page names only
+//!   `chat.completions.runTools`, which is in the table.
+//! - Plain HTTP calls to a model API with no SDK (#723 owns them).
 //!
 //! # Changing the table
 //!
@@ -95,23 +105,40 @@ const fn agent_run(name: &'static str, model: ModelArg) -> Shape {
 }
 
 /// A client class. `hosted` marks a class that reaches the model through the customer's own
-/// cloud deployment (Azure), where the provider is not settled by the class alone.
+/// cloud deployment (Azure, Amazon Bedrock, Google Vertex AI), where the provider is not settled
+/// by the class alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Client {
     /// The exported name; `default` for a default export.
     pub name: &'static str,
+    /// The class's own name, which a reason shows (`AnthropicBedrock` for its default export).
+    pub class: &'static str,
     pub hosted: bool,
 }
 
 const fn client(name: &'static str) -> Client {
     Client {
         name,
+        class: name,
         hosted: false,
     }
 }
 
 const fn hosted(name: &'static str) -> Client {
-    Client { name, hosted: true }
+    Client {
+        name,
+        class: name,
+        hosted: true,
+    }
+}
+
+/// A hosted class that is also the module's default export.
+const fn hosted_default(class: &'static str) -> Client {
+    Client {
+        name: "default",
+        class,
+        hosted: true,
+    }
 }
 
 /// How a row was checked.
@@ -153,7 +180,13 @@ pub struct Sdk {
     pub provider_factories: &'static [&'static str],
     /// Python: the module itself works as a client (`openai.chat.completions.create`).
     pub module_client: bool,
+    /// How the row was checked. The table tests read it today; the coverage statement (#725)
+    /// is meant to list the rows a human must still check against current docs.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub checked: Checked,
+    /// Further pages read for names the main page does not show (a client class or a method).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub also: &'static [Checked],
 }
 
 const NONE: &[Shape] = &[];
@@ -173,14 +206,25 @@ const fn sdk(lang: SdkLang, modules: &'static [&'static str], checked: Checked) 
         provider_factories: NO_NAMES,
         module_client: false,
         checked,
+        also: &[],
     }
 }
 
+/// The date the first rows were checked.
 const CHECKED_ON: &str = "2026-12-06";
+/// The date the rows the round 1 review named were checked again, each against its own page.
+const RECHECKED_ON: &str = "2026-12-07";
 
 const fn fetched(source: &'static str) -> Checked {
     Checked::Fetched {
         date: CHECKED_ON,
+        source,
+    }
+}
+
+const fn refetched(source: &'static str) -> Checked {
+    Checked::Fetched {
+        date: RECHECKED_ON,
         source,
     }
 }
@@ -198,6 +242,8 @@ const OPENAI_JS_METHODS: &[Shape] = &[
     generation("responses.stream", MODEL_KEY),
     generation("completions.create", MODEL_KEY),
     embedding("embeddings.create", MODEL_KEY),
+    // On the SDK's helpers page (the row's `also`): a loop of model calls that runs tools.
+    agent_run("chat.completions.runTools", MODEL_KEY),
 ];
 
 const OPENAI_PY_METHODS: &[Shape] = &[
@@ -225,6 +271,19 @@ const ANTHROPIC_JS_METHODS: &[Shape] = &[
     agent_run("messages.toolRunner", MODEL_KEY),
     agent_run("beta.messages.toolRunner", MODEL_KEY),
     generation("completions.create", MODEL_KEY),
+];
+
+/// The Bedrock and Vertex clients of the JavaScript SDK carry the main SDK's `messages` and `beta`
+/// resources (their `client.ts`), with no `completions`.
+const ANTHROPIC_HOSTED_JS_METHODS: &[Shape] = &[
+    generation("messages.create", MODEL_KEY),
+    generation("messages.stream", MODEL_KEY),
+    generation("messages.parse", MODEL_KEY),
+    generation("beta.messages.create", MODEL_KEY),
+    generation("beta.messages.stream", MODEL_KEY),
+    generation("beta.messages.parse", MODEL_KEY),
+    agent_run("messages.toolRunner", MODEL_KEY),
+    agent_run("beta.messages.toolRunner", MODEL_KEY),
 ];
 
 const ANTHROPIC_PY_METHODS: &[Shape] = &[
@@ -283,6 +342,9 @@ const MISTRAL_PY_METHODS: &[Shape] = &[
     generation("chat.stream", MODEL_KW),
     generation("chat.stream_async", MODEL_KW),
     generation("fim.complete", MODEL_KW),
+    generation("fim.complete_async", MODEL_KW),
+    generation("fim.stream", MODEL_KW),
+    generation("fim.stream_async", MODEL_KW),
     embedding("embeddings.create", MODEL_KW),
     embedding("embeddings.create_async", MODEL_KW),
 ];
@@ -294,6 +356,9 @@ const SDKS: &[Sdk] = &[
         provider: Some("openai"),
         clients: &[client("default"), client("OpenAI"), hosted("AzureOpenAI")],
         methods: OPENAI_JS_METHODS,
+        also: &[refetched(
+            "https://github.com/openai/openai-node/blob/master/docs/helpers.md",
+        )],
         ..sdk(
             SdkLang::Ecma,
             &["openai", "@openai/openai"],
@@ -328,11 +393,61 @@ const SDKS: &[Sdk] = &[
             fetched("https://github.com/anthropics/anthropic-sdk-typescript/blob/main/api.md"),
         )
     },
-    // Anthropic, Python.
+    // Anthropic on Amazon Bedrock and on Google Vertex AI, JavaScript: one package each.
     Sdk {
         provider: Some("anthropic"),
-        clients: &[client("Anthropic"), client("AsyncAnthropic")],
+        clients: &[hosted_default("AnthropicBedrock"), hosted("AnthropicBedrock")],
+        methods: ANTHROPIC_HOSTED_JS_METHODS,
+        also: &[refetched(
+            "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/bedrock-sdk/README.md",
+        )],
+        ..sdk(
+            SdkLang::Ecma,
+            &["@anthropic-ai/bedrock-sdk"],
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/bedrock-sdk/src/client.ts",
+            ),
+        )
+    },
+    Sdk {
+        provider: Some("anthropic"),
+        clients: &[hosted_default("AnthropicVertex"), hosted("AnthropicVertex")],
+        methods: ANTHROPIC_HOSTED_JS_METHODS,
+        also: &[refetched(
+            "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/vertex-sdk/README.md",
+        )],
+        ..sdk(
+            SdkLang::Ecma,
+            &["@anthropic-ai/vertex-sdk"],
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/vertex-sdk/src/client.ts",
+            ),
+        )
+    },
+    // Anthropic, Python. The cloud classes are exported by the package itself (its
+    // `__init__.py`, the row's `also`) and reach Claude through the customer's own cloud.
+    Sdk {
+        provider: Some("anthropic"),
+        clients: &[
+            client("Anthropic"),
+            client("AsyncAnthropic"),
+            hosted("AnthropicBedrock"),
+            hosted("AsyncAnthropicBedrock"),
+            hosted("AnthropicBedrockMantle"),
+            hosted("AsyncAnthropicBedrockMantle"),
+            hosted("AnthropicVertex"),
+            hosted("AsyncAnthropicVertex"),
+            hosted("AnthropicAWS"),
+            hosted("AsyncAnthropicAWS"),
+            hosted("AnthropicFoundry"),
+            hosted("AsyncAnthropicFoundry"),
+            hosted("AnthropicGoogleCloud"),
+            hosted("AsyncAnthropicGoogleCloud"),
+        ],
         methods: ANTHROPIC_PY_METHODS,
+        also: &[refetched(
+            "https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/__init__.py",
+        )],
         ..sdk(
             SdkLang::Python,
             &["anthropic"],
@@ -371,8 +486,8 @@ const SDKS: &[Sdk] = &[
             &["@google/generative-ai"],
             Checked::NotFetched {
                 date: CHECKED_ON,
-                reason: "the repository now holds only a deprecation notice; the shape follows \
-                         the SDK's last published examples",
+                reason: "the repo now holds only a deprecation notice; the shape follows the \
+                         SDK's last published examples",
             },
         )
     },
@@ -436,7 +551,9 @@ const SDKS: &[Sdk] = &[
             fetched("https://github.com/vercel/ai/blob/main/packages/ai/README.md"),
         )
     },
-    // Vercel AI SDK provider packages: `openai("model")` names the model and the provider.
+    // Vercel AI SDK provider packages: `openai("model")` names the model and the provider. Each
+    // row is read from its own package's `src/index.ts`, which exports the function and the
+    // factory.
     Sdk {
         provider: Some("openai"),
         provider_functions: &["openai"],
@@ -444,7 +561,7 @@ const SDKS: &[Sdk] = &[
         ..sdk(
             SdkLang::Ecma,
             &["@ai-sdk/openai"],
-            fetched("https://github.com/vercel/ai/blob/main/packages/ai/README.md"),
+            refetched("https://github.com/vercel/ai/blob/main/packages/openai/src/index.ts"),
         )
     },
     Sdk {
@@ -454,17 +571,18 @@ const SDKS: &[Sdk] = &[
         ..sdk(
             SdkLang::Ecma,
             &["@ai-sdk/anthropic"],
-            fetched("https://github.com/vercel/ai/blob/main/packages/ai/README.md"),
+            refetched("https://github.com/vercel/ai/blob/main/packages/anthropic/src/index.ts"),
         )
     },
     Sdk {
         provider: Some("google"),
         provider_functions: &["google"],
-        provider_factories: &["createGoogleGenerativeAI"],
+        // `createGoogleGenerativeAI` is kept by the package as a deprecated name.
+        provider_factories: &["createGoogle", "createGoogleGenerativeAI"],
         ..sdk(
             SdkLang::Ecma,
             &["@ai-sdk/google"],
-            fetched("https://github.com/vercel/ai/blob/main/packages/ai/README.md"),
+            refetched("https://github.com/vercel/ai/blob/main/packages/google/src/index.ts"),
         )
     },
     Sdk {
@@ -474,7 +592,7 @@ const SDKS: &[Sdk] = &[
         ..sdk(
             SdkLang::Ecma,
             &["@ai-sdk/mistral"],
-            fetched("https://github.com/vercel/ai/blob/main/packages/ai/README.md"),
+            refetched("https://github.com/vercel/ai/blob/main/packages/mistral/src/index.ts"),
         )
     },
     // LangChain model wrappers, JavaScript: the constructor names the model.
@@ -498,8 +616,8 @@ const SDKS: &[Sdk] = &[
         ..sdk(
             SdkLang::Ecma,
             &["@langchain/anthropic"],
-            fetched(
-                "https://github.com/langchain-ai/langchainjs/blob/main/libs/providers/langchain-openai/README.md",
+            refetched(
+                "https://github.com/langchain-ai/langchainjs/blob/main/libs/providers/langchain-anthropic/README.md",
             ),
         )
     },
@@ -512,8 +630,8 @@ const SDKS: &[Sdk] = &[
         ..sdk(
             SdkLang::Ecma,
             &["@langchain/google-genai"],
-            fetched(
-                "https://github.com/langchain-ai/langchainjs/blob/main/libs/providers/langchain-openai/README.md",
+            refetched(
+                "https://github.com/langchain-ai/langchainjs/blob/main/libs/providers/langchain-google-genai/README.md",
             ),
         )
     },
@@ -526,8 +644,8 @@ const SDKS: &[Sdk] = &[
         ..sdk(
             SdkLang::Ecma,
             &["@langchain/mistralai"],
-            fetched(
-                "https://github.com/langchain-ai/langchainjs/blob/main/libs/providers/langchain-openai/README.md",
+            refetched(
+                "https://github.com/langchain-ai/langchainjs/blob/main/libs/providers/langchain-mistralai/README.md",
             ),
         )
     },
@@ -568,8 +686,8 @@ const SDKS: &[Sdk] = &[
             &["langchain_google_genai"],
             Checked::NotFetched {
                 date: CHECKED_ON,
-                reason: "the package lives outside the main LangChain repository; the shape \
-                         follows the partner package convention read from langchain_openai",
+                reason: "the package lives outside the main LangChain repo; the shape follows \
+                         the partner package convention read from langchain_openai",
             },
         )
     },
@@ -601,9 +719,7 @@ const SDKS: &[Sdk] = &[
         ..sdk(
             SdkLang::Python,
             &["langchain.chat_models"],
-            fetched(
-                "https://github.com/langchain-ai/langchain/blob/master/libs/langchain/langchain/chat_models/base.py",
-            ),
+            refetched(LANGCHAIN_CHAT_MODELS_BASE),
         )
     },
     // LlamaIndex, Python: one integration package per provider.
@@ -682,11 +798,63 @@ const NOT_FETCHED_LLAMA_PY: Checked = Checked::NotFetched {
 
 const NOT_FETCHED_LLAMA_TS: Checked = Checked::NotFetched {
     date: CHECKED_ON,
-    reason: "the repository now holds only a deprecation notice and the npm pages carry no \
-             readme; the shape follows the package's last published examples",
+    reason: "the repo now holds only a deprecation notice and the npm pages carry no readme; \
+             the shape follows the package's last published examples",
+};
+
+/// The page that holds `init_chat_model` and LangChain's provider list.
+const LANGCHAIN_CHAT_MODELS_BASE: &str =
+    "https://github.com/langchain-ai/langchain/blob/master/libs/langchain_v1/langchain/chat_models/base.py";
+
+/// LangChain's provider keys for `init_chat_model` (`_BUILTIN_PROVIDERS`): a `model_provider`
+/// keyword or a `key:` model prefix names a provider only when it is one of these. Each maps to
+/// the table's provider name, or to `None` when the key is not one of the table's providers (a
+/// cloud host, a router or a provider the table does not list): such a key is named in the
+/// reason, never turned into a provider.
+pub(crate) struct ProviderKeys {
+    pub(crate) keys: &'static [(&'static str, Option<&'static str>)],
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) checked: Checked,
+}
+
+pub(crate) const LANGCHAIN_PROVIDER_KEYS: ProviderKeys = ProviderKeys {
+    keys: &[
+        ("anthropic", Some("anthropic")),
+        ("anthropic_bedrock", None),
+        ("azure_ai", None),
+        ("azure_openai", None),
+        ("baseten", None),
+        ("bedrock", None),
+        ("bedrock_converse", None),
+        ("bedrock_mantle_anthropic", None),
+        ("bedrock_mantle_openai", None),
+        ("cohere", None),
+        ("deepseek", None),
+        ("fireworks", None),
+        ("google_anthropic_vertex", None),
+        ("google_genai", Some("google")),
+        ("google_vertexai", None),
+        ("groq", None),
+        ("huggingface", None),
+        ("ibm", None),
+        ("langsmith", None),
+        ("litellm", None),
+        ("meta", None),
+        ("mistralai", Some("mistral")),
+        ("nvidia", None),
+        ("ollama", None),
+        ("openai", Some("openai")),
+        ("openrouter", None),
+        ("perplexity", None),
+        ("together", None),
+        ("upstage", None),
+        ("xai", None),
+    ],
+    checked: refetched(LANGCHAIN_CHAT_MODELS_BASE),
 };
 
 /// Every SDK row.
+#[cfg(test)]
 pub fn sdks() -> &'static [Sdk] {
     SDKS
 }
