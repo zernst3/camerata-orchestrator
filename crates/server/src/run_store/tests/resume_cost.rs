@@ -486,3 +486,40 @@ fn under_a_spend_limit_an_estimate_not_known_says_the_run_stops_at_the_limit() {
         "an estimate that is not known does not refuse the resume"
     );
 }
+
+/// A stored reply whose cost cannot be worked out is left out of the average the calls owed again
+/// are priced at, not counted in it as $0: the "up to" figure stays an upper bound of what the
+/// priced replies cost.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_unpriceable_stored_reply_is_left_out_of_the_average_not_counted_as_nothing() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    store.lock_state().record.estimate_usd = None;
+    store_call(
+        &store,
+        "scan one",
+        PartKind::Scan,
+        good_call("claude-a", Some(1.0)),
+    );
+    store_call(
+        &store,
+        "scan two",
+        PartKind::Scan,
+        good_call(UNPRICED, None),
+    );
+    store_call(&store, "scan three", PartKind::Scan, failed_call());
+    set_all(&store, PartStatus::Failed, PartStatus::Pending);
+
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.calls_stored, 2);
+    assert_eq!(estimate.calls_to_send_again, 1);
+    assert!(
+        estimate
+            .basis
+            .contains("at the $1.0000 average of the stored ones"),
+        "{}",
+        estimate.basis
+    );
+}

@@ -425,13 +425,20 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     let mut stored = 0usize;
     let mut again = 0usize;
     let mut stored_calls_usd = 0.0f64;
+    // The stored calls whose cost is known: the average is taken over these only. A reply that
+    // cannot be priced is not counted as $0 in it, which would pull the figure below what the
+    // priced replies cost (the stored figure names it, and a limit refuses it).
+    let mut priced_calls = 0usize;
     // The (kind, repo) of every call owed again: its part's work is priced by those calls.
     let mut owed: Vec<(PartKind, String)> = Vec::new();
     for file in call_files(dir) {
         for entry in file.entries.values() {
             if entry_replays(entry, file.kind) {
                 stored += 1;
-                stored_calls_usd += entry_paid(entry).unwrap_or(0.0);
+                if let Ok(paid) = entry_paid(entry) {
+                    stored_calls_usd += paid;
+                    priced_calls += 1;
+                }
             } else if !part_finished(record, file.kind, &file.repo) {
                 // A call that came back unusable or failed is owed again only while its part
                 // is open. A finished part read its item on a later try (under another
@@ -496,7 +503,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
             "no work that calls a model remains".to_string(),
         );
     }
-    let average = (stored > 0).then(|| stored_calls_usd / stored as f64);
+    let average = (priced_calls > 0).then(|| stored_calls_usd / priced_calls as f64);
     let again_usd = again as f64 * average.unwrap_or(0.0);
 
     // The run's own pre-flight estimate, less everything already spent. The engine finder's
@@ -536,7 +543,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                 ));
             }
             None => not_priced.push(format!(
-                "{again} call(s) to send again (no call is stored to price them from)"
+                "{again} call(s) to send again (no stored call has a known cost to price them from)"
             )),
         }
     }

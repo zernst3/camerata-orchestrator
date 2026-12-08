@@ -11251,7 +11251,9 @@ reached in this order:
    everything already spent (the finder's pieces included), "projected at API prices from the run's
    own pre-flight estimate". A part that failed counts as left to do, as one that never started does.
    This is the figure `--plan-only` prints for those stages.
-3. Otherwise part by part: calls owed again at the average of the stored ones, and the agent finder's
+3. Otherwise part by part: calls owed again at the average of the stored ones whose cost is known (a
+   stored reply that cannot be priced is left out of the average, not counted in it as $0, so "up
+   to" stays an upper bound of the priced replies), and the agent finder's
    pieces still to run at the cost of the stored pieces, or, with none stored, at the pre-flight's
    cost of one piece (plus its joints calls). The agent finder's pre-flight prices the finder stage
    only, so its figure is never used for the later stages.
