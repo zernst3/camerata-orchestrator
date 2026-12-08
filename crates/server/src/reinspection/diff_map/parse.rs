@@ -67,6 +67,8 @@ struct Extended {
     deleted_file: bool,
     rename_from: Option<Vec<u8>>,
     rename_to: Option<Vec<u8>>,
+    /// Whether the block had any extended header line at all.
+    any_line: bool,
 }
 
 /// One side of a `---` / `+++` line.
@@ -106,9 +108,15 @@ impl<'a> Reader<'a> {
             .line()
             .and_then(|l| l.strip_prefix(b"diff --git "))
             .ok_or_else(|| malformed(start, "expected a `diff --git` line"))?;
-        let from_header = header_paths(header);
         self.at += 1;
         let ext = self.extended()?;
+        // The `diff --git` line is ambiguous for an unquoted rename (`a/a b/c b/a b/c` splits into
+        // two equal halves), so it is read only when no rename lines name the paths.
+        let from_header = if ext.rename_from.is_some() || ext.rename_to.is_some() {
+            None
+        } else {
+            header_paths(header)
+        };
         let mut minus = None;
         let mut plus = None;
         let body = match self.line() {
@@ -140,7 +148,17 @@ impl<'a> Reader<'a> {
             Some(l) if l.starts_with(b"@@ ") => {
                 return Err(malformed(self.number(), "a hunk before the `---` line"));
             }
-            _ => Body::Text(Vec::new()),
+            _ => {
+                // git always prints a header line or a body after `diff --git`: a block with
+                // neither was cut short.
+                if !ext.any_line {
+                    return Err(malformed(
+                        start,
+                        "a file with nothing after its `diff --git` line",
+                    ));
+                }
+                Body::Text(Vec::new())
+            }
         };
         if ext.new_file && ext.deleted_file {
             return Err(malformed(start, "a file both added and removed"));
@@ -239,6 +257,7 @@ impl<'a> Reader<'a> {
             {
                 return Err(malformed(n, "an unknown header line"));
             }
+            ext.any_line = true;
             self.at += 1;
         }
         Ok(ext)
@@ -363,7 +382,12 @@ fn agreed(sources: Vec<Option<Vec<u8>>>, line: usize) -> Result<Vec<u8>, DiffMap
     Ok(first)
 }
 
-/// `@@ -A[,B] +C[,D] @@[ context]` as `(A, B, C, D)`; a missing length is 1.
+/// The largest line number or line count a hunk header may name. Real files stay far below it, and
+/// with every number bounded so, no sum or product the map computes can overflow.
+pub(super) const MAX_LINE: usize = u32::MAX as usize;
+
+/// `@@ -A[,B] +C[,D] @@[ context]` as `(A, B, C, D)`; a missing length is 1. A number above
+/// [`MAX_LINE`] is unreadable.
 fn hunk_header(line: &[u8]) -> Option<(usize, usize, usize, usize)> {
     let rest = line.strip_prefix(b"@@ -")?;
     let end = rest.windows(3).position(|w| w == b" @@")?;
@@ -378,7 +402,7 @@ fn hunk_header(line: &[u8]) -> Option<(usize, usize, usize, usize)> {
             if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
-            s.parse().ok()
+            s.parse().ok().filter(|n| *n <= MAX_LINE)
         };
         match r.split_once(',') {
             Some((start, len)) => Some((digits(start)?, digits(len)?)),
@@ -438,7 +462,7 @@ pub(super) fn header_paths(rest: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
             .find(|&i| unquote_all(&rest[i..]).is_ok())?;
         (rest[..at - 1].to_vec(), unquote_all(&rest[at..]).ok()?)
     } else {
-        if rest.len() % 2 == 0 {
+        if rest.len().is_multiple_of(2) {
             return None;
         }
         let half = rest.len() / 2;
@@ -556,6 +580,10 @@ mod tests {
             Some((0, 0, 1, 10))
         );
         assert_eq!(hunk_header(b"@@ -1,2 +3 @@ l1\r"), Some((1, 2, 3, 1)));
+        assert_eq!(
+            hunk_header(b"@@ -4294967295,0 +4294967295 @@"),
+            Some((MAX_LINE, 0, MAX_LINE, 1))
+        );
         for bad in [
             &b"@@ -1 +1"[..],
             b"@@ -1 +1 @@x",
@@ -564,6 +592,9 @@ mod tests {
             b"@@ -+1 +1 @@",
             b"@@ -1 1 @@",
             b"@@ -99999999999999999999999 +1 @@",
+            b"@@ -4294967296 +1 @@",
+            b"@@ -1 +1,4294967296 @@",
+            b"@@ -18446744073709551615,0 +1 @@",
         ] {
             assert_eq!(hunk_header(bad), None, "{}", String::from_utf8_lossy(bad));
         }

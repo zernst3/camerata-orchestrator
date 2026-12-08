@@ -3,14 +3,17 @@
 //! A problem's line number shifts whenever code is added above it, and its file can be renamed or
 //! removed. To say "this is the same problem" or "this place was fixed" across two commits
 //! (#428, #429), the engine first has to know where the original place went. [`DiffMap`] answers
-//! that from two texts git prints for the pair of commits:
+//! that from three texts git prints for the pair of commits:
 //!
 //! - `git diff -M --unified=0 <from> <to>`: each changed file's runs of changed lines (hunks),
 //!   with renames paired;
 //! - `git diff --name-status -z -M <from> <to>`: every path the diff touches, NUL-separated so no
 //!   name is quoted. It is read by [`parse_name_status_z`], the delta rescan's reader, and must
 //!   name exactly the paths the first text names: a diff cut short between two files would
-//!   otherwise look like a smaller change.
+//!   otherwise look like a smaller change;
+//! - `git diff --numstat -z -M <from> <to>`: how many lines each file gained and lost. The hunks
+//!   of each file must add up to them, so a diff cut inside the last file's header (which can
+//!   leave a block that reads as a pure rename or a mode change only) is caught too.
 //!
 //! [`DiffMap::from_git_text`] and every question asked of the map are pure. The one function that
 //! runs git is [`diff_map_between`]. Text that is malformed or cut short, or that names a case the
@@ -20,7 +23,9 @@
 //!
 //! Paths are read the way the rest of the engine reads them: a name that is not UTF-8 is decoded
 //! lossily (as `parse_name_status_z` and the inspection's file list do), so a finding's path finds
-//! its entry. Two different names that decode to the same text are an error.
+//! its entry. Two different names in the diff that decode to the same text are an error. A name
+//! the diff does not list cannot be checked that way: if it decodes like a listed one, it is read
+//! as that one, as the inspection's own file list already does.
 //!
 //! Line numbers are 1-based. A [`Hunk`] keeps git's numbering for `--unified=0`: a side with no
 //! lines names the line before the change (`@@ -39,0 +40,10 @@` inserts ten lines after old
@@ -31,8 +36,10 @@ use std::path::Path;
 
 use crate::client_source::rescan::parse_name_status_z;
 
+mod numstat;
 mod parse;
 
+use numstat::Counts;
 use parse::{Body, FileDiff};
 
 /// A run of changed lines, in the numbering of `git diff --unified=0` hunk headers: `old_len`
@@ -133,10 +140,16 @@ fn text(path: &[u8]) -> String {
 }
 
 impl DiffMap {
-    /// Build the map from `git diff -M --unified=0` text (`patch`) and `git diff --name-status -z
-    /// -M` text (`name_status`) for the same two commits. Both empty is "nothing changed".
-    pub fn from_git_text(patch: &[u8], name_status: &[u8]) -> Result<Self, DiffMapError> {
+    /// Build the map from `git diff -M --unified=0` text (`patch`), `git diff --name-status -z
+    /// -M` text (`name_status`) and `git diff --numstat -z -M` text (`numstat`) for the same two
+    /// commits. All three empty is "nothing changed".
+    pub fn from_git_text(
+        patch: &[u8],
+        name_status: &[u8],
+        numstat: &[u8],
+    ) -> Result<Self, DiffMapError> {
         let files = parse::parse_patch(patch)?;
+        let counted = numstat::parse_numstat_z(numstat)?;
         if !name_status.is_empty() && !name_status.ends_with(b"\0") {
             return Err(DiffMapError::NameList {
                 why: "it ends in the middle of a name".into(),
@@ -146,6 +159,23 @@ impl DiffMap {
         let mut map = DiffMap::default();
         let mut new_paths = BTreeSet::new();
         let mut named = std::collections::HashSet::new();
+        // Each name as text, and the bytes it came from: two names that read the same are refused.
+        let mut raw_of: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut as_text = |raw: &[u8]| -> Result<String, DiffMapError> {
+            let name = text(raw);
+            match raw_of.get(&name) {
+                Some(seen) if seen.as_slice() != raw => Err(DiffMapError::Unsupported {
+                    why: format!("two different file names both read as {name}"),
+                }),
+                Some(_) => Ok(name),
+                None => {
+                    raw_of.insert(name.clone(), raw.to_vec());
+                    Ok(name)
+                }
+            }
+        };
+        // What the hunks add up to for each path, keyed as the line counts are.
+        let mut summed: BTreeMap<String, Counts> = BTreeMap::new();
         for FileDiff {
             old_path,
             new_path,
@@ -159,8 +189,26 @@ impl DiffMap {
                 }
                 Body::Binary => None,
             };
+            let key = as_text(
+                new_path
+                    .as_deref()
+                    .or(old_path.as_deref())
+                    .unwrap_or_default(),
+            )?;
+            let counts = match hunks {
+                Some(h) => Counts::Lines {
+                    added: h.iter().map(|h| h.new_len).sum(),
+                    removed: h.iter().map(|h| h.old_len).sum(),
+                },
+                None => Counts::Binary,
+            };
+            let merged = match summed.get(&key) {
+                Some(before) => counts.plus(*before),
+                None => counts,
+            };
+            summed.insert(key, merged);
             if let Some(new) = &new_path {
-                let new = text(new);
+                let new = as_text(new)?;
                 named.insert(new.clone());
                 if !new_paths.insert(new.clone()) {
                     return Err(DiffMapError::Unsupported {
@@ -169,15 +217,15 @@ impl DiffMap {
                 }
             }
             let Some(old) = old_path else {
-                map.added.insert(text(&new_path.unwrap_or_default()));
+                map.added.insert(as_text(&new_path.unwrap_or_default())?);
                 continue;
             };
-            let old = text(&old);
+            let old = as_text(&old)?;
             named.insert(old.clone());
             let entry = match new_path {
                 None => OldEntry::Removed,
                 Some(new) => OldEntry::Kept {
-                    new_path: text(&new),
+                    new_path: as_text(&new)?,
                     lines: match hunks {
                         Some(h) => Lines::Hunks(h.clone()),
                         None => Lines::BinaryChanged,
@@ -199,6 +247,24 @@ impl DiffMap {
                     "{} path(s) are named by only one of them, among them {}",
                     missing.len(),
                     shown.join(", ")
+                ),
+            });
+        }
+        if summed != counted {
+            let differ: Vec<&str> = summed
+                .keys()
+                .chain(counted.keys())
+                .filter(|k| summed.get(*k) != counted.get(*k))
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .take(5)
+                .collect();
+            return Err(DiffMapError::Disagrees {
+                why: format!(
+                    "the changed lines of {} do not add up to git's line counts, so the diff \
+                     was cut short or changed",
+                    differ.join(", ")
                 ),
             });
         }
@@ -278,9 +344,11 @@ impl DiffMap {
             added += h.new_len;
             removed += h.old_len;
         }
+        // `removed` counts only lines before `old_line`, so it is smaller; a line number near
+        // the top of `usize` saturates rather than wraps.
         Ok(LineFate::Kept {
             path: path.clone(),
-            line: old_line + added - removed,
+            line: old_line.saturating_add(added) - removed,
         })
     }
 
@@ -310,7 +378,7 @@ impl DiffMap {
                 // when it is inside it or right at either edge.
                 h.old_start.saturating_add(1) >= lo && h.old_start <= hi
             } else {
-                h.old_start <= hi && h.old_start + h.old_len - 1 >= lo
+                h.old_start <= hi && h.old_start + h.old_len > lo
             }
         })
     }
@@ -360,7 +428,7 @@ fn check_hunks(hunks: &[Hunk], path: Option<&[u8]>) -> Result<(), DiffMapError> 
 /// Arguments that make `git diff` print what [`DiffMap::from_git_text`] reads, whatever the
 /// repository's own settings say: no colour, no external diff or text conversion, `a/` and `b/`
 /// prefixes, names quoted with octal escapes, paths from the top of the repository, renames
-/// found, submodules shown and no context fused between hunks.
+/// found, a submodule shown as its one pointer line and no context fused between hunks.
 const DIFF_ARGS: &[&str] = &[
     "-c",
     "core.quotePath=true",
@@ -378,6 +446,7 @@ const DIFF_ARGS: &[&str] = &[
     "--dst-prefix=b/",
     "--no-relative",
     "--ignore-submodules=none",
+    "--submodule=short",
     "--inter-hunk-context=0",
     "-M",
 ];
@@ -399,7 +468,8 @@ pub async fn diff_map_between(dir: &Path, from: &str, to: &str) -> Result<DiffMa
     }
     let patch = run_git_diff(dir, &["--unified=0", from, to]).await?;
     let names = run_git_diff(dir, &["--name-status", "-z", from, to]).await?;
-    DiffMap::from_git_text(&patch, &names)
+    let counts = run_git_diff(dir, &["--numstat", "-z", from, to]).await?;
+    DiffMap::from_git_text(&patch, &names, &counts)
 }
 
 async fn run_git_diff(dir: &Path, args: &[&str]) -> Result<Vec<u8>, DiffMapError> {
@@ -409,6 +479,9 @@ async fn run_git_diff(dir: &Path, args: &[&str]) -> Result<Vec<u8>, DiffMapError
         .arg("--")
         .env_remove("GIT_DIFF_OPTS")
         .env_remove("GIT_EXTERNAL_DIFF")
+        // git translates its warnings; the rename check reads the English one.
+        .env("LC_ALL", "C")
+        .env("LANGUAGE", "C")
         .stdin(std::process::Stdio::null());
     let out = cmd.output().await.map_err(|e| DiffMapError::Git {
         why: if e.kind() == std::io::ErrorKind::NotFound {

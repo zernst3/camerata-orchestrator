@@ -84,9 +84,9 @@ fn case(seed: u64) -> Case {
                 new.push(line);
             }
         }
-        if i == old_len {
+        let Some(line) = old.get(i) else {
             break;
-        }
+        };
         if rng.below(4) == 0 {
             let run = open.get_or_insert(Run {
                 old_at: i + 1,
@@ -94,11 +94,11 @@ fn case(seed: u64) -> Case {
                 new_at: new.len() + 1,
                 inserted: Vec::new(),
             });
-            run.deleted.push(old[i].clone());
+            run.deleted.push(line.clone());
             kept.push(false);
         } else {
             runs.extend(open.take());
-            new.push(old[i].clone());
+            new.push(line.clone());
             kept.push(true);
         }
     }
@@ -137,12 +137,17 @@ const PATH: &str = "src/acme file.rs";
 
 fn check(seed: u64) {
     let c = case(seed);
-    let names: &[u8] = if c.patch.is_empty() {
-        b""
+    let (names, counts): (&[u8], Vec<u8>) = if c.patch.is_empty() {
+        (b"", Vec::new())
     } else {
-        b"M\0src/acme file.rs\0"
+        let added = c.new.iter().filter(|l| l.starts_with("new ")).count();
+        let removed = c.kept.iter().filter(|k| !**k).count();
+        (
+            b"M\0src/acme file.rs\0",
+            format!("{added}\t{removed}\tsrc/acme file.rs\0").into_bytes(),
+        )
     };
-    let m = DiffMap::from_git_text(c.patch.as_bytes(), names)
+    let m = DiffMap::from_git_text(c.patch.as_bytes(), names, &counts)
         .unwrap_or_else(|e| panic!("seed {seed}: {e}\n{}", c.patch));
     let mut mapped: Vec<Option<usize>> = Vec::new();
     for (i, line) in c.old.iter().enumerate() {

@@ -218,10 +218,16 @@ async fn a_commit_that_is_not_there_is_an_error_in_a_plain_sentence() {
 #[tokio::test]
 async fn a_commit_name_that_is_not_a_full_sha_is_refused_before_git_starts() {
     let tmp = tempfile::TempDir::new().expect("a folder");
+    let built = crate::workspace::test_seams::commands_built();
     for bad in ["HEAD", "--output=/tmp/x", "abc123", ""] {
         let why = diff_map_between(tmp.path(), bad, bad)
             .await
             .expect_err("refused");
         assert!(matches!(why, DiffMapError::NotACommit { .. }), "{why}");
     }
+    assert_eq!(
+        crate::workspace::test_seams::commands_built(),
+        built,
+        "git was started"
+    );
 }
