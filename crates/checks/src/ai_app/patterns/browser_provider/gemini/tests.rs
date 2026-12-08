@@ -520,6 +520,56 @@ fn a_computed_key_or_a_key_header_is_not_settled_as_no_key() {
     }
 }
 
+/// The same holds one step away: a header or computed key in a same-file binding that the call
+/// or the options binding names.
+#[test]
+fn a_key_header_bound_one_step_away_is_not_settled_as_no_key() {
+    for (what, body) in [
+        (
+            "headers bound, named in the call",
+            "const headers = { \"x-goog-api-key\": k };\n\
+             export const ai = new GoogleGenAI({ httpOptions: { headers } });\n",
+        ),
+        (
+            "headers bound, named in the options binding",
+            "const headers = { \"x-goog-api-key\": k };\n\
+             const opts = { httpOptions: { headers } };\n\
+             export const ai = new GoogleGenAI(opts);\n",
+        ),
+        (
+            "computed key bound",
+            "const extra = { [name]: k };\n\
+             export const ai = new GoogleGenAI({ httpOptions: { extra } });\n",
+        ),
+    ] {
+        let src =
+            format!("\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{body}");
+        let line = src.lines().count();
+        let v = one(COMPONENT, &src);
+        assert_eq!(v.len(), 1, "{what}: {v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::NotAssessed, "{what}");
+        assert_eq!(v[0].line, line, "{what}");
+    }
+}
+
+/// A `require` or `import()` of another package binds its names: a receiver among them is not a
+/// Gemini namespace, in a file that names a Gemini package.
+#[test]
+fn a_receiver_bound_by_another_packages_require_is_not_a_gemini_namespace() {
+    for bind in [
+        "const acme = require(\"acme-sdk\");",
+        "const { acme } = require(\"acme-sdk\");",
+        "const acme = await import(\"acme-sdk\");",
+    ] {
+        let src = format!(
+            "\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{bind}\n\
+             const other = new acme.GoogleGenAI({{ apiKey: k }});\n"
+        );
+        let v = one(COMPONENT, &src);
+        assert!(v.is_empty(), "{bind}: {v:?}");
+    }
+}
+
 /// A namespace of another package is not a Gemini namespace, even when the class name matches.
 #[test]
 fn a_namespace_of_another_package_is_not_read() {

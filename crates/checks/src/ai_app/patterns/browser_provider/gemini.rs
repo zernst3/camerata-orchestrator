@@ -230,24 +230,34 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
     }
     let code = view.code.as_str();
     let plain_object = |r: Range<usize>| {
-        let text = code[r.clone()].trim();
-        text.starts_with('{')
-            && !text.contains("...")
-            && !has_computed_key(text)
-            && !view
-                .strings_in(r)
-                .any(|s| s.text.eq_ignore_ascii_case("x-goog-api-key"))
+        let text = code[r].trim();
+        text.starts_with('{') && !text.contains("...")
     };
     let text = code[first.clone()].trim();
     let single_identifier = !text.is_empty()
         && text
             .chars()
             .all(|c| c.is_alphanumeric() || c == '_' || c == '$');
-    let settled = if single_identifier {
-        binding_is_settled(view, text) && view.initializer_of(text).is_some_and(plain_object)
-    } else {
-        plain_object(first)
-    };
+    // The scopes the `apiKey` search reads, and the options binding's own, each one step deep: a
+    // computed key or an `x-goog-api-key` header in any of them may carry the key.
+    let mut scopes = with_bindings(view, args);
+    if single_identifier {
+        if let Some(init) = view.initializer_of(text) {
+            scopes.extend(with_bindings(view, init));
+        }
+    }
+    let may_hold_key = scopes.iter().any(|scope| {
+        has_computed_key(code[scope.clone()].trim())
+            || view
+                .strings_in(scope.clone())
+                .any(|s| s.text.eq_ignore_ascii_case("x-goog-api-key"))
+    });
+    let settled = !may_hold_key
+        && if single_identifier {
+            binding_is_settled(view, text) && view.initializer_of(text).is_some_and(plain_object)
+        } else {
+            plain_object(first)
+        };
     if settled {
         Key::Absent
     } else {
