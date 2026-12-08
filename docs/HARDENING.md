@@ -117,24 +117,52 @@ with the operator's environment, which is what the host runners do (`sh -c` in t
   (`command::cli_env`), so even a bare `-e NAME` would have nothing secret to copy.
 - **Network only for install.** Build and tests run with `--network none`.
 - **A copy, not the worktree.** Links are copied as links and never followed; `.git` (folder or
-  linked-worktree file), host build output and files named like secrets (`.env`, keys,
-  credentials) stay out. The copy carries a marker the container checks first, so an engine that
-  mounts an empty folder in place of the copy fails closed instead of testing nothing.
-- **Bounded.** Memory (swap held to the same figure) and CPU caps, a per-phase timeout that kills
-  the command line and removes the container by name, an output cap that keeps the tail while
-  draining the pipe and `no-new-privileges`.
+  linked-worktree file), host build output and files that are secret by convention stay out
+  (the `.env` family, key and certificate files, `id_rsa` and `id_ed25519`, `credentials`,
+  `.netrc`, `.pypirc`, config or data files with "secret" in the name and `.npmrc` unless the
+  job opts it in). Every file left out is named in the run record with the rule that matched. The
+  copy carries a marker the container checks first, so an engine that mounts an empty folder in
+  place of the copy fails closed instead of testing nothing.
+- **Bounded.** Memory (swap held to the same figure), CPU and process (`--pids-limit`, 512 by
+  default; the guard refuses a list without one) limits, a per-phase timeout, a copy size cap
+  (10 GiB by default, measured every second while a phase runs) and an output cap that keeps the
+  tail while draining the pipe, plus `no-new-privileges`. A phase past its timeout or the copy
+  size cap is stopped as "could not run" and its container removed by name; its output so far is
+  for the operator only.
+- **Stopped means removed.** A check dropped mid-phase (an operator stop, a forced stop, the app
+  quitting while its runtime still runs) or a panic in it removes the phase's container from its
+  own thread (`container_runner/stop.rs`).
+- **One container per phase.** Each phase is a new `--rm` container; only `/workspace` carries
+  over, so install must write what build and tests need under `/workspace` (the `ContainerJob`
+  doc comment and TECHNICAL.md give the contract). One container per job is decided in #659.
 - **Fail closed.** Every way the check cannot run is an error with a plain sentence, never a pass.
 - **Client never on the host.** `policy::select_check_runner` gives a client or unknown
   engagement the container runner or a refusal.
 
 Open, to settle on the Mac gate's real arm64 run or by the owner:
 
+- **What the install network reaches.** Install runs on the engine's bridge network with the copy
+  of the client's source mounted, and it runs client code (package install scripts). That network
+  reaches not only package registries: it reaches anything the machine's network can, including
+  services on the host itself through the engine's gateway (a local database, a development
+  server, the engine's own address) and the local network. This is the main way data could still
+  leave during a check. Closing it needs an egress allowlist (a proxy that admits the package
+  registries only) or install from a pre-built image with no network at all; to be decided with
+  #659.
+- **Capabilities and user.** The target is "drop all capabilities, add back only what install
+  proves it needs": `--cap-drop ALL` plus the few `--cap-add` entries the real run shows a
+  package install as root on a bind mount cannot do without, and a non-root `--user` where the
+  image allows it. Until the Mac gate's real run settles that list, neither is applied.
+- **A process killed outright.** A check dropped or panicking removes its container, but a
+  process killed outright (power loss, `kill -9`) runs no code: its container (named
+  `camerata-check-<pid>-...`) runs on until its own command ends, and its copy
+  (`camerata-container-check-*` in the temporary folder) stays. `docker ps -a --filter
+  name=camerata-check-` lists such containers. A sweep at startup is for #659, with the run
+  wiring.
+
 - A Docker CLI `proxies` entry in `~/.docker/config.json` makes the CLI add proxy variables to
   every container it starts. No run option turns that off; pointing `DOCKER_CONFIG` at an empty
   folder would, but would also drop the context that OrbStack and Colima select there.
-- `--cap-drop ALL` and a non-root `--user` are not applied: package installs as root on a bind
-  mount need some capabilities, and the image's own user layout differs per stack. To be decided
-  with the real run.
 - On a Linux engine (not Docker Desktop or OrbStack, which map file owners), files the container
   writes into the copy as root may be left behind when the copy is deleted.
 - The job's image is trusted as named; pinning it by digest is the job author's choice.

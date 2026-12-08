@@ -307,3 +307,34 @@ fn the_script_merges_stderr_into_stdout_so_the_output_keeps_its_order() {
         shell_script("npm test")
     );
 }
+
+#[test]
+fn every_phase_has_the_process_limit_from_settings() {
+    for phase in Phase::ALL {
+        let args = args(phase);
+        assert_eq!(value_of(&args, "--pids-limit"), vec!["512"], "{phase:?}");
+        assert_eq!(forbidden_arg(&args), None, "{phase:?}: {args:?}");
+    }
+    let settings = ContainerRunnerSettings {
+        process_limit: 64,
+        ..ContainerRunnerSettings::default()
+    };
+    let args = run_args(&spec(Phase::Test), &settings).unwrap();
+    assert_eq!(value_of(&args, "--pids-limit"), vec!["64"]);
+}
+
+#[test]
+fn the_guard_refuses_an_unlimited_or_missing_process_limit() {
+    let base = args(Phase::Test);
+    for bad in ["-1", "0", "unlimited", ""] {
+        let mut args = base.clone();
+        let at = args.iter().position(|a| a == "--pids-limit").unwrap();
+        args[at + 1] = bad.to_string();
+        assert_eq!(forbidden_arg(&args), Some(bad), "{args:?}");
+    }
+    // An option list with no process limit at all is refused: a fork bomb would stall the engine.
+    let mut args = base.clone();
+    let at = args.iter().position(|a| a == "--pids-limit").unwrap();
+    args.drain(at..at + 2);
+    assert_eq!(forbidden_arg(&args), Some("--pids-limit"), "{args:?}");
+}

@@ -113,6 +113,7 @@ async fn removing_a_container_the_engine_never_created_is_not_an_error() {
         args: vec![],
         env: path_only(),
         output_cap: 100,
+        live: LiveTail::new(100),
     };
     assert_eq!(
         remove_with_retry(&inv(tool), "c1", Duration::from_millis(10)).await,
@@ -131,6 +132,7 @@ fn sh(script: &str, env: Vec<(OsString, OsString)>, cap: usize) -> CliInvocation
         args: vec!["-c".to_string(), script.to_string()],
         env,
         output_cap: cap,
+        live: LiveTail::new(cap),
     }
 }
 
@@ -197,6 +199,7 @@ async fn the_real_seam_reports_a_program_that_cannot_start() {
         args: vec![],
         env: path_only(),
         output_cap: 100,
+        live: LiveTail::new(100),
     };
     assert!(SystemContainerCli.run(&inv).await.is_err());
     assert!(SystemContainerCli.remove(&inv, "x").await.is_err());
@@ -289,10 +292,47 @@ async fn a_container_created_late_is_removed_on_the_second_try() {
         args: vec![],
         env: path_only(),
         output_cap: 100,
+        live: LiveTail::new(100),
     };
     assert_eq!(
         remove_with_retry(&inv, "c1", Duration::from_millis(10)).await,
         Ok(())
     );
     assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_real_seam_fills_the_live_tail_while_the_command_runs() {
+    let inv = sh(
+        "echo first-line; echo to-err >&2; exec sleep 30",
+        path_only(),
+        4096,
+    );
+    let live = inv.live.clone();
+    let run = SystemContainerCli.run(&inv);
+    tokio::pin!(run);
+    let seen = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            tokio::select! {
+                _ = &mut run => panic!("the command must still be running"),
+                _ = tokio::time::sleep(Duration::from_millis(10)) => {}
+            }
+            let text = live.text();
+            if text.contains("first-line") && text.contains("to-err") {
+                return text;
+            }
+        }
+    })
+    .await
+    .expect("the live tail must fill before the command ends");
+    assert!(seen.contains("first-line"), "{seen}");
+}
+
+#[test]
+fn the_live_tail_keeps_the_last_bytes() {
+    let live = LiveTail::new(5);
+    live.push(b"abc");
+    live.clone().push(b"defg");
+    assert_eq!(live.text(), "cdefg");
 }

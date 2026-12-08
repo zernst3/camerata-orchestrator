@@ -4,12 +4,16 @@
 //! manifest runner runs `sh -c` in the worktree with the inherited environment, this one:
 //!
 //! 1. copies the worktree to a temporary folder ([`copy`]); the container never sees the
-//!    worktree itself, and the copy is removed when the check ends;
+//!    worktree itself and files that are secret by convention stay out (each named, with its
+//!    rule, in the [`ContainerRunRecord`]); the copy is removed when the check ends;
 //! 2. runs each phase of the [`ContainerJob`] (install, build, tests) in its own container on
 //!    that copy, with the `run` arguments from [`command::run_args`]: no host environment ever,
-//!    network only for install, memory and CPU caps from [`settings`];
-//! 3. stops a phase at its timeout: the command line is killed and the container removed by
-//!    name, and the run fails closed ("Could not run: timed out after N minutes.");
+//!    network only for install, memory, CPU and process limits from [`settings`];
+//! 3. stops a phase at its timeout, or when the copy grows past the copy size cap: the command
+//!    line is killed and the container removed by name; the run fails closed ("Could not run:
+//!    timed out after N minutes."). The output so far goes to the operator's record, never into
+//!    the sentence. A check dropped mid-phase (a stop, the app quitting) or a panic removes the
+//!    container too (`stop.rs`);
 //! 4. keeps the tail of each phase's output within the cap and returns it through the redaction
 //!    checkpoint (`camerata_secrets::model_input::redact_for_model`), because the diagnostics go
 //!    into the bounce prompt.
@@ -29,11 +33,13 @@ pub mod command;
 pub mod copy;
 pub mod policy;
 pub mod process;
+pub mod record;
 pub mod settings;
+mod stop;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::bail;
@@ -45,13 +51,15 @@ pub use command::{
     cli_env, forbidden_arg, run_args, Phase, RunSpec, CLI_ENV_ALLOWLIST, COPY_MARKER,
     COPY_NOT_VISIBLE_EXIT, COPY_NOT_VISIBLE_LINE,
 };
+pub use copy::{CopyOptions, ExclusionRule, LeftOutFile};
 pub use policy::{
     container_tool_ready, select_check_runner, CheckRunnerKind, ContainerToolReadiness, Engagement,
     RunnerRefusal, HOST_REFUSED, INSTALL_SENTENCE,
 };
 pub use process::{
-    probe_container_tool, CliInvocation, CliOutput, ContainerCli, SystemContainerCli,
+    probe_container_tool, CliInvocation, CliOutput, ContainerCli, LiveTail, SystemContainerCli,
 };
+pub use record::ContainerRunRecord;
 pub use settings::{ContainerRunnerSettings, DEFAULT_OUTPUT_CAP_BYTES};
 
 /// The exit code Docker and Podman use when the engine itself could not start the container (no
@@ -62,17 +70,34 @@ const ENGINE_ERROR_EXIT: i32 = 125;
 const KILLED_EXIT: i32 = 137;
 
 /// What a container check runs. The commands are shell commands run in the image's `sh`, in the
-/// copy of the worktree.
+/// copy of the worktree, mounted at `/workspace`.
+///
+/// **The per-phase contract.** Each phase runs in a NEW container, started with `--rm`, so it is
+/// removed when the phase ends. The only thing one phase hands the next is `/workspace` (the copy
+/// of the worktree). So `install` must write what build and tests need UNDER `/workspace`:
+/// `npm ci` does (`node_modules`), but `pip install` into the image's site-packages, `cargo
+/// fetch` into `~/.cargo`, Go modules, Maven's `~/.m2`, Bundler's gem home and `apt-get` do not,
+/// and build and tests would then fail as the client's code failing. Point the tool at the
+/// project folder (`pip install --target /workspace/.deps` with `PYTHONPATH`, `CARGO_HOME=
+/// /workspace/.cargo`, `GOMODCACHE=/workspace/.gomod`, `mvn -Dmaven.repo.local=/workspace/.m2`,
+/// `bundle config set path /workspace/vendor/bundle`), or use an image that already holds the
+/// dependencies. Whether the phases share one container whose network is removed after install
+/// is decided in #659.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerJob {
     /// The image every phase runs in (pulled, if missing, only by the install phase).
     pub image: String,
-    /// Install the dependencies (network on). `None`: no install phase.
+    /// Install the dependencies (network on), under `/workspace` (see the per-phase contract
+    /// above). `None`: no install phase.
     pub install: Option<String>,
     /// Build (no network). `None`: no build phase.
     pub build: Option<String>,
     /// Run the tests (no network).
     pub test: String,
+    /// Copy the worktree's `.npmrc` files into the container (a private registry needs them).
+    /// Off by default, because they often hold a registry token and install has network; the
+    /// run record says when a job opted in.
+    pub copy_npmrc: bool,
 }
 
 impl ContainerJob {
@@ -95,6 +120,10 @@ pub struct ContainerCheckRunner {
     settings: ContainerRunnerSettings,
     job: ContainerJob,
     cli: Arc<dyn ContainerCli>,
+    /// How often the copy's size is measured while a phase runs.
+    copy_size_poll: Duration,
+    /// The record of the last check this runner ran (see [`ContainerCheckRunner::last_record`]).
+    last_record: Mutex<Option<ContainerRunRecord>>,
 }
 
 impl ContainerCheckRunner {
@@ -109,7 +138,31 @@ impl ContainerCheckRunner {
         job: ContainerJob,
         cli: Arc<dyn ContainerCli>,
     ) -> Self {
-        Self { settings, job, cli }
+        Self {
+            settings,
+            job,
+            cli,
+            copy_size_poll: stop::COPY_SIZE_POLL,
+            last_record: Mutex::new(None),
+        }
+    }
+
+    /// The same runner, measuring the copy's size every `poll` (tests use a short one).
+    #[cfg(test)]
+    fn with_copy_size_poll(mut self, poll: Duration) -> Self {
+        self.copy_size_poll = poll;
+        self
+    }
+
+    /// The operator's record of the last check this runner ran: every file left out of the copy
+    /// with the rule that matched, the `.npmrc` opt-in and the output tail of a phase that was
+    /// stopped. `None` before the first check copies the worktree. A runner is built per job, so
+    /// one check at a time writes it.
+    pub fn last_record(&self) -> Option<ContainerRunRecord> {
+        self.last_record
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     /// The job this runner checks.
@@ -118,13 +171,15 @@ impl ContainerCheckRunner {
     }
 
     /// Run one phase. `Ok(None)` when it passed, `Ok(Some(diagnostics))` when it ran and failed,
-    /// `Err` when it could not run.
+    /// `Err` when it could not run. A phase stopped early (its timeout, the copy size cap) leaves
+    /// its redacted output tail in `record`, never in the sentence.
     async fn run_phase(
         &self,
         phase: Phase,
         command: &str,
         copy_dir: &Path,
         pull_image: bool,
+        record: &mut ContainerRunRecord,
     ) -> anyhow::Result<Option<String>> {
         let program = self.settings.container_command.trim();
         let name = container_name(phase);
@@ -143,7 +198,7 @@ impl ContainerCheckRunner {
         if let Some(bad) = forbidden_arg(&args) {
             bail!(
                 "Could not run: the container options held `{bad}`, which could carry host data \
-                 into the container."
+                 into the container or lift one of its limits."
             );
         }
         let inv = CliInvocation {
@@ -151,13 +206,44 @@ impl ContainerCheckRunner {
             args,
             env: cli_env(std::env::vars_os()),
             output_cap: self.settings.output_cap_bytes,
+            live: LiveTail::new(self.settings.output_cap_bytes),
         };
         let timeout = phase.timeout(&self.settings);
-        let out = match tokio::time::timeout(timeout, self.cli.run(&inv)).await {
-            Err(_elapsed) => {
+        let cap = self.settings.copy_size_cap_bytes();
+        // Armed until the phase's command line ends on its own: a check dropped mid-phase still
+        // removes its container.
+        let mut guard = stop::RemoveOnDrop::new(self.cli.clone(), inv.clone(), name.clone());
+        let ended = tokio::select! {
+            // A phase that finished wins over a stop that came due at the same moment.
+            biased;
+            out = self.cli.run(&inv) => Ended::Ran(out),
+            () = tokio::time::sleep(timeout) => {
+                Ended::Stopped(format!("timed out after {}", show_timeout(timeout)))
+            }
+            size = stop::watch_copy_size(copy_dir.to_path_buf(), cap, self.copy_size_poll) => {
+                Ended::Stopped(match size {
+                    stop::SizeStop::Over(bytes) => format!(
+                        "the {} step wrote past the copy size cap of {} (the copy held {})",
+                        phase.label(),
+                        settings::show_mib(self.settings.copy_size_cap_mib),
+                        settings::show_mib(bytes.div_ceil(1024 * 1024))
+                    ),
+                    stop::SizeStop::Unreadable(why) => format!(
+                        "the size of the copy could not be read during the {} step ({})",
+                        phase.label(),
+                        redact_for_model(&why)
+                    ),
+                })
+            }
+        };
+        let out = match ended {
+            Ended::Stopped(reason) => {
                 // The wait was dropped, which kills the command line; the container may still be
-                // running under the engine, so remove it by name.
-                let after = match self.cli.remove(&inv, &name).await {
+                // running under the engine, so remove it by name. The guard stays armed until
+                // the removal has answered, in case the check is dropped meanwhile.
+                let removed = self.cli.remove(&inv, &name).await;
+                guard.disarm();
+                let after = match removed {
                     Ok(()) => format!(
                         "The {} step was stopped and its container removed.",
                         phase.label()
@@ -169,16 +255,29 @@ impl ContainerCheckRunner {
                         redact_for_model(&why)
                     ),
                 };
-                bail!(
-                    "Could not run: timed out after {}. {after}",
-                    show_timeout(timeout)
+                // The output so far is the operator's: the client sentence never quotes it.
+                let tail = redact_for_model(&inv.live.text()).trim().to_string();
+                tracing::warn!(
+                    phase = phase.label(),
+                    reason = %reason,
+                    tail = %tail,
+                    "a container check phase was stopped before it ended"
                 );
+                record.stopped_phase = Some(phase);
+                record.stopped_phase_tail = Some(tail);
+                bail!("Could not run: {reason}. {after}");
             }
-            Ok(Err(e)) => bail!(
+            Ended::Ran(out) => {
+                guard.disarm();
+                out
+            }
+        };
+        let out = match out {
+            Err(e) => bail!(
                 "Could not run: the container command `{program}` could not be started ({e}). \
                  {INSTALL_SENTENCE}"
             ),
-            Ok(Ok(out)) => out,
+            Ok(out) => out,
         };
         let redacted = redact_for_model(&out.output);
         let text = redacted.trim();
@@ -228,6 +327,14 @@ impl ContainerCheckRunner {
     }
 }
 
+/// How a phase's wait ended.
+enum Ended {
+    /// The command line ended on its own.
+    Ran(std::io::Result<CliOutput>),
+    /// The runner stopped it, for this reason (a sentence fragment).
+    Stopped(String),
+}
+
 /// Whether a phase's exit is the engine failing to start the container rather than the job's
 /// command failing in it. Exit 125 is Docker's and Podman's own error. nerdctl exits 1 on its own
 /// errors, so its `level=fatal` line counts too, as does Docker's "Error response from daemon".
@@ -253,10 +360,17 @@ fn is_engine_error(code: i32, text: &str) -> bool {
 impl ContainerCheckRunner {
     /// Every phase of the job in order, on the copy at `copy_dir`. Only the first phase may pull
     /// the image.
-    async fn run_phases(&self, copy_dir: &Path) -> anyhow::Result<CheckOutcome> {
+    async fn run_phases(
+        &self,
+        copy_dir: &Path,
+        record: &mut ContainerRunRecord,
+    ) -> anyhow::Result<CheckOutcome> {
         let mut outcome = CheckOutcome::clean();
         for (i, (phase, command)) in self.job.phases().into_iter().enumerate() {
-            if let Some(diagnostics) = self.run_phase(phase, command, copy_dir, i == 0).await? {
+            if let Some(diagnostics) = self
+                .run_phase(phase, command, copy_dir, i == 0, record)
+                .await?
+            {
                 outcome.violated.push(phase.rule());
                 outcome.push_diagnostics(&diagnostics);
                 // The phases after a failed one would fail for its reason, not their own.
@@ -314,14 +428,39 @@ impl CheckRunner for ContainerCheckRunner {
         if !problems.is_empty() {
             bail!("Could not run: {}", problems.join(" "));
         }
-        let copy = copy::copy_worktree_async(worktree.to_path_buf())
+        let options = CopyOptions {
+            copy_npmrc: self.job.copy_npmrc,
+        };
+        let copy = copy::copy_worktree_async(worktree.to_path_buf(), options)
             .await
             .map_err(|e| {
                 anyhow::anyhow!(
                     "Could not run: the worktree could not be copied for the container ({e})."
                 )
             })?;
-        let result = self.run_phases(copy.path()).await;
+        let mut record = ContainerRunRecord {
+            left_out: copy.left_out().to_vec(),
+            npmrc_opt_in: self.job.copy_npmrc,
+            copied_by_opt_in: copy.copied_by_opt_in().to_vec(),
+            ..ContainerRunRecord::default()
+        };
+        if !record.left_out.is_empty() || record.npmrc_opt_in {
+            tracing::info!(
+                left_out = %record.left_out_lines().join("; "),
+                npmrc_opt_in = record.npmrc_opt_in,
+                "the container check's copy left files out"
+            );
+        }
+        let mut result = self.run_phases(copy.path(), &mut record).await;
+        if let Ok(outcome) = &mut result {
+            // The agent sees what was left out when a phase fails: a test that reads a file the
+            // copy left out fails for that reason, not its code's.
+            if !outcome.violated.is_empty() && !record.left_out.is_empty() {
+                let note = redact_for_model(&record.left_out_lines().join("\n")).into_owned();
+                outcome.push_diagnostics(&note);
+            }
+        }
+        *self.last_record.lock().unwrap_or_else(|p| p.into_inner()) = Some(record);
         // Deleted off the runtime threads, and a failure is logged, never silent: the copy holds
         // the client's code and what its install wrote.
         let copy_path = copy.path().to_path_buf();
@@ -339,3 +478,7 @@ impl CheckRunner for ContainerCheckRunner {
 #[cfg(test)]
 #[path = "container_runner/runner_tests.rs"]
 mod runner_tests;
+
+#[cfg(test)]
+#[path = "container_runner/runner_stop_tests.rs"]
+mod runner_stop_tests;

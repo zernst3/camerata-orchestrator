@@ -105,7 +105,9 @@ fn a_worktree_that_is_not_a_folder_is_refused() {
 async fn the_async_copy_runs_off_the_runtime_threads() {
     let src = tempfile::tempdir().unwrap();
     write(src.path(), "a", "1");
-    let copy = copy_worktree_async(src.path().to_path_buf()).await.unwrap();
+    let copy = copy_worktree_async(src.path().to_path_buf(), CopyOptions::default())
+        .await
+        .unwrap();
     assert!(copy.path().join("a").is_file());
 }
 
@@ -123,43 +125,184 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
     out
 }
 
+/// The paths left out of `copy`, each with the rule that matched.
+fn left_out(copy: &WorktreeCopy) -> Vec<(String, ExclusionRule)> {
+    copy.left_out()
+        .iter()
+        .map(|f| (f.path.clone(), f.rule))
+        .collect()
+}
+
 #[test]
 fn secret_files_stay_out_of_the_copy() {
     let src = tempfile::tempdir().unwrap();
     write(src.path(), "app.js", "1");
-    for secret in [
-        ".env",
-        ".env.production",
-        "config/.ENV.local",
-        "certs/server.pem",
-        "certs/server.key",
-        "store.p12",
-        "store.pfx",
-        "id_rsa",
-        "aws/credentials",
-        "config/secrets.yml",
-    ] {
+    let secrets = [
+        (".env", ExclusionRule::EnvFile),
+        (".env.production", ExclusionRule::EnvFile),
+        ("config/.ENV.local", ExclusionRule::EnvFile),
+        ("certs/server.pem", ExclusionRule::KeyOrCertificate),
+        ("certs/server.key", ExclusionRule::KeyOrCertificate),
+        ("store.p12", ExclusionRule::KeyOrCertificate),
+        ("store.pfx", ExclusionRule::KeyOrCertificate),
+        ("id_rsa", ExclusionRule::SshKey),
+        ("home/id_ed25519", ExclusionRule::SshKey),
+        ("aws/credentials", ExclusionRule::CredentialsFile),
+        (".netrc", ExclusionRule::PackageLogin),
+        ("py/.pypirc", ExclusionRule::PackageLogin),
+        ("config/secrets.yml", ExclusionRule::SecretConfigFile),
+    ];
+    for (secret, _) in secrets {
         write(src.path(), secret, "TOKEN=value");
     }
     write(src.path(), "docs/README.env.md", "kept: not a secret name");
     let copy = copy_worktree(src.path()).unwrap();
-    for secret in [
-        ".env",
-        ".env.production",
-        "config/.ENV.local",
-        "certs/server.pem",
-        "certs/server.key",
-        "store.p12",
-        "store.pfx",
-        "id_rsa",
-        "aws/credentials",
-        "config/secrets.yml",
-    ] {
+    for (secret, _) in secrets {
         assert!(!copy.path().join(secret).exists(), "{secret}");
     }
     assert!(copy.path().join("app.js").is_file());
     assert!(copy.path().join("docs/README.env.md").is_file());
-    assert_eq!(copy.secret_files_left_out(), 10);
+    let mut named = left_out(&copy);
+    named.sort();
+    let mut expected: Vec<(String, ExclusionRule)> =
+        secrets.iter().map(|(p, r)| (p.to_string(), *r)).collect();
+    expected.sort();
+    assert_eq!(named, expected);
+}
+
+#[test]
+fn a_config_or_data_file_with_secret_in_its_name_stays_out() {
+    let src = tempfile::tempdir().unwrap();
+    let config = [
+        "config/secrets.yml",
+        "secret.yaml",
+        "k8s/app-secret.json",
+        "Secrets.toml",
+        "db_secret.ini",
+        "secret.env",
+        "notes/secret.txt",
+        "tls/secret.pem",
+        "tls/secret.key",
+    ];
+    for name in config {
+        write(src.path(), name, "value");
+    }
+    let copy = copy_worktree(src.path()).unwrap();
+    for name in config {
+        assert!(!copy.path().join(name).exists(), "{name}");
+    }
+    let rules: Vec<ExclusionRule> = copy.left_out().iter().map(|f| f.rule).collect();
+    assert_eq!(rules.len(), config.len(), "{:?}", copy.left_out());
+    // `.pem` and `.key` are key files first: that is the rule named.
+    let secret_config = rules
+        .iter()
+        .filter(|r| **r == ExclusionRule::SecretConfigFile)
+        .count();
+    assert_eq!(secret_config, 7, "{:?}", copy.left_out());
+}
+
+#[test]
+fn a_source_or_test_file_with_secret_in_its_name_is_copied() {
+    let src = tempfile::tempdir().unwrap();
+    let source = [
+        "src/secrets_manager.rs",
+        "tests/test_secret_rotation.py",
+        "lib/secret-store.ts",
+        "app/SecretService.java",
+        "pkg/secret.go",
+    ];
+    for name in source {
+        write(src.path(), name, "code");
+    }
+    let copy = copy_worktree(src.path()).unwrap();
+    for name in source {
+        assert!(copy.path().join(name).is_file(), "{name} must be copied");
+    }
+    assert_eq!(copy.left_out(), &[] as &[LeftOutFile]);
+    assert_eq!(copy.files(), source.len());
+}
+
+#[test]
+fn npmrc_stays_out_by_default_and_is_named() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), ".npmrc", "//registry.example.com/:_authToken=x");
+    write(
+        src.path(),
+        "web/.npmrc",
+        "//registry.example.com/:_authToken=x",
+    );
+    let copy = copy_worktree(src.path()).unwrap();
+    assert!(!copy.path().join(".npmrc").exists());
+    assert!(!copy.path().join("web/.npmrc").exists());
+    let mut named = left_out(&copy);
+    named.sort();
+    assert_eq!(
+        named,
+        vec![
+            (".npmrc".to_string(), ExclusionRule::Npmrc),
+            ("web/.npmrc".to_string(), ExclusionRule::Npmrc),
+        ]
+    );
+    assert!(copy.copied_by_opt_in().is_empty());
+}
+
+#[test]
+fn a_job_that_opts_npmrc_in_gets_it_and_the_copy_says_so() {
+    let src = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        ".npmrc",
+        "registry=https://registry.example.com/",
+    );
+    write(src.path(), ".env", "TOKEN=value");
+    let copy = copy_worktree_with(src.path(), CopyOptions { copy_npmrc: true }).unwrap();
+    assert!(copy.path().join(".npmrc").is_file());
+    assert_eq!(copy.copied_by_opt_in(), &[".npmrc".to_string()]);
+    // The opt-in is for `.npmrc` only.
+    assert_eq!(
+        left_out(&copy),
+        vec![(".env".to_string(), ExclusionRule::EnvFile)]
+    );
+}
+
+#[test]
+fn every_rule_has_a_plain_description() {
+    for rule in [
+        ExclusionRule::EnvFile,
+        ExclusionRule::KeyOrCertificate,
+        ExclusionRule::SshKey,
+        ExclusionRule::CredentialsFile,
+        ExclusionRule::PackageLogin,
+        ExclusionRule::SecretConfigFile,
+        ExclusionRule::Npmrc,
+        ExclusionRule::NameNotText,
+    ] {
+        let text = rule.describe();
+        assert!(!text.is_empty(), "{rule:?}");
+        assert!(!text.contains('\u{2014}'), "{rule:?}");
+    }
+    assert!(ExclusionRule::SecretConfigFile
+        .describe()
+        .contains("secret"));
+    assert!(ExclusionRule::Npmrc.describe().contains("opt"));
+}
+
+#[test]
+fn the_size_counts_every_file_and_never_follows_a_link() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "a", &"x".repeat(1000));
+    write(src.path(), "deep/b/c", &"y".repeat(24));
+    let outside = tempfile::tempdir().unwrap();
+    write(outside.path(), "big", &"z".repeat(5000));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), src.path().join("link")).unwrap();
+    assert_eq!(dir_size(src.path()).unwrap(), 1024);
+}
+
+#[test]
+fn the_size_of_a_folder_that_is_gone_is_an_error() {
+    let gone = tempfile::tempdir().unwrap().path().to_path_buf();
+    assert!(dir_size(&gone).is_err());
 }
 
 #[test]

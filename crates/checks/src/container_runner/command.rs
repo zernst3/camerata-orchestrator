@@ -12,6 +12,9 @@
 //!    its engine (its path, home folder and engine address), so even a `-e NAME` with no value
 //!    (which copies the caller's value of `NAME`) would find nothing secret to copy.
 //!
+//! Limits: memory (swap held to the same figure), CPUs and a process count (`--pids-limit`)
+//! from [`ContainerRunnerSettings`]; the guard refuses a list with no process limit.
+//!
 //! Network: the install phase runs on the engine's default bridge network; the build and test
 //! phases run with `--network none`. Only a job's first phase may pull the image
 //! (`--pull missing`); the later ones use the image already there (`--pull never`).
@@ -200,6 +203,8 @@ pub fn run_args(
         &memory,
         "--cpus",
         &settings.cpu_cap.to_string(),
+        "--pids-limit",
+        &settings.process_limit.to_string(),
         "--security-opt",
         "no-new-privileges",
         "--mount",
@@ -229,6 +234,7 @@ const KNOWN_OPTIONS: &[(&str, bool)] = &[
     ("--memory", true),
     ("--memory-swap", true),
     ("--cpus", true),
+    ("--pids-limit", true),
     ("--security-opt", true),
     ("--mount", true),
     ("--workdir", true),
@@ -243,6 +249,8 @@ fn value_allowed(option: &str, value: &str) -> bool {
         "--network" => matches!(value, "none" | "bridge"),
         "--security-opt" => value == "no-new-privileges",
         "--pull" => matches!(value, "missing" | "never"),
+        // A whole number above zero: `-1` and `0` mean no limit to the engines.
+        "--pids-limit" => value.parse::<u32>().is_ok_and(|n| n > 0),
         "--mount" => {
             let parts: Vec<&str> = value.split(',').collect();
             parts.len() == 3
@@ -259,17 +267,20 @@ fn value_allowed(option: &str, value: &str) -> bool {
 /// The first argument in `args` that could carry host data into the container or widen its
 /// reach, or `None`. Only the options before the image are read (what follows the image is the
 /// container's own command), and every one of them must be a [`KNOWN_OPTIONS`] entry with an
-/// allowed value; exactly one mount is allowed. So `-e`, `--env*`, `-v`, `--volume`,
-/// `--volumes-from`, `--privileged`, `--user`, `--cap-add`, `--device`, `--pid`, the host network
-/// and anything else are refused, wherever they stand before the image.
+/// allowed value; exactly one mount is allowed, and a process limit must be there. So `-e`,
+/// `--env*`, `-v`, `--volume`, `--volumes-from`, `--privileged`, `--user`, `--cap-add`,
+/// `--device`, `--pid`, the host network, an unlimited process count and anything else are
+/// refused, wherever they stand before the image.
 pub fn forbidden_arg(args: &[String]) -> Option<&str> {
     let mut i = usize::from(args.first().is_some_and(|a| a == "run"));
     let mut mounts = 0;
+    let mut process_limit = false;
     while i < args.len() {
         let arg = args[i].as_str();
         if !arg.starts_with('-') {
-            // The image: everything after it is the container's command.
-            return None;
+            // The image: everything after it is the container's command. With no process limit
+            // a fork bomb in a client test would stall the engine for every container.
+            return (!process_limit).then_some("--pids-limit");
         }
         let Some((_, takes_value)) = KNOWN_OPTIONS.iter().find(|(name, _)| *name == arg) else {
             return Some(arg);
@@ -280,6 +291,9 @@ pub fn forbidden_arg(args: &[String]) -> Option<&str> {
             };
             if !value_allowed(arg, value) {
                 return Some(value);
+            }
+            if arg == "--pids-limit" {
+                process_limit = true;
             }
             if arg == "--mount" {
                 mounts += 1;

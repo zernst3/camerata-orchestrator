@@ -6,9 +6,15 @@
 //!
 //! What stays out: version control data and what the host built or installed
 //! ([`SKIPPED_DIRS`]): the container installs and builds for itself, and host-built packages
-//! (native modules, virtual environments) are for the wrong machine. Files whose name marks them
-//! as secret ([`is_secret_file_name`]: `.env`, keys, credentials) stay out as well: the install
-//! step has network, and a client's install script could send them out.
+//! (native modules, virtual environments) are for the wrong machine. Files that are secret by
+//! convention stay out as well ([`exclusion_rule`]): the install step has network, and a client's
+//! install script could send them out. The rule is the product owner's (#671, round 2): the
+//! `.env` family, key and certificate files, private SSH keys, `credentials`, `.netrc` and
+//! `.pypirc`; a config or data file with "secret" in its name (`config/secrets.yml`). `.npmrc`
+//! stays out as well unless the job opts it in. A SOURCE file with "secret" in its name
+//! (`src/secrets_manager.rs`, `tests/test_secret_rotation.py`) is copied: leaving it out would
+//! break the build or skip the test without a word. Every file left out is named, with the rule
+//! that matched ([`WorktreeCopy::left_out`]), so it never happens silently.
 //!
 //! Links are copied as links and never followed. A link that points outside the worktree (to a
 //! key in the home folder, say) would otherwise copy that file into the container. Inside the
@@ -35,12 +41,67 @@ pub const SKIPPED_DIRS: &[&str] = &[
     ".camerata-worktrees",
 ];
 
+/// Why a file was left out of the copy. Every file left out is named in the run record with the
+/// rule that matched ([`LeftOutFile`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ExclusionRule {
+    /// `.env` or `.env.*`.
+    EnvFile,
+    /// A key or certificate file (`.pem`, `.key`, `.p12`, `.pfx`).
+    KeyOrCertificate,
+    /// A private SSH key (`id_rsa`, `id_ed25519`).
+    SshKey,
+    /// A credentials file (`credentials`).
+    CredentialsFile,
+    /// A login file for a package host (`.netrc`, `.pypirc`).
+    PackageLogin,
+    /// A config or data file with "secret" in its name (`config/secrets.yml`, `secret.yaml`).
+    SecretConfigFile,
+    /// `.npmrc`, which often holds a registry token: out unless the job opts it in.
+    Npmrc,
+    /// A name that is not valid text cannot be checked against the rules above.
+    NameNotText,
+}
+
+impl ExclusionRule {
+    /// The rule as the run record names it.
+    pub fn describe(self) -> &'static str {
+        match self {
+            ExclusionRule::EnvFile => "an .env file",
+            ExclusionRule::KeyOrCertificate => "a key or certificate file",
+            ExclusionRule::SshKey => "a private SSH key",
+            ExclusionRule::CredentialsFile => "a credentials file",
+            ExclusionRule::PackageLogin => "a package host login file",
+            ExclusionRule::SecretConfigFile => "a config or data file with \"secret\" in its name",
+            ExclusionRule::Npmrc => "an .npmrc file, which this job did not opt in",
+            ExclusionRule::NameNotText => "a name that is not valid text and cannot be checked",
+        }
+    }
+}
+
+/// One file left out of the copy: its path from the worktree root (`/` between parts) and the
+/// rule that matched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOutFile {
+    pub path: String,
+    pub rule: ExclusionRule,
+}
+
+/// What a job may ask the copy to take in beyond the defaults.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CopyOptions {
+    /// Copy `.npmrc` files (a private registry needs them). Off by default: they often hold a
+    /// token, and the install step has network.
+    pub copy_npmrc: bool,
+}
+
 /// The temporary copy of a worktree. The folder is removed when this is dropped.
 #[derive(Debug)]
 pub struct WorktreeCopy {
     dir: tempfile::TempDir,
     files: usize,
-    secrets_left_out: usize,
+    left_out: Vec<LeftOutFile>,
+    copied_by_opt_in: Vec<String>,
 }
 
 impl WorktreeCopy {
@@ -49,10 +110,14 @@ impl WorktreeCopy {
         self.dir.path()
     }
 
-    /// How many files were left out because their name marks them as secret
-    /// ([`is_secret_file_name`]).
-    pub fn secret_files_left_out(&self) -> usize {
-        self.secrets_left_out
+    /// Every file left out, with the rule that matched, in the order the copy met them.
+    pub fn left_out(&self) -> &[LeftOutFile] {
+        &self.left_out
+    }
+
+    /// The files copied only because the job opted them in (`.npmrc`).
+    pub fn copied_by_opt_in(&self) -> &[String] {
+        &self.copied_by_opt_in
     }
 
     /// Delete the copy and say whether that worked (dropping it deletes it too, but silently).
@@ -74,9 +139,14 @@ impl WorktreeCopy {
     }
 }
 
-/// Copy `worktree` into a new temporary folder. Blocking: call [`copy_worktree_async`] from
-/// async code.
+/// Copy `worktree` into a new temporary folder with the default [`CopyOptions`]. Blocking: call
+/// [`copy_worktree_async`] from async code.
 pub fn copy_worktree(worktree: &Path) -> io::Result<WorktreeCopy> {
+    copy_worktree_with(worktree, CopyOptions::default())
+}
+
+/// Copy `worktree` into a new temporary folder with `options`. Blocking.
+pub fn copy_worktree_with(worktree: &Path, options: CopyOptions) -> io::Result<WorktreeCopy> {
     let meta = fs::metadata(worktree)?;
     if !meta.is_dir() {
         return Err(io::Error::new(
@@ -88,7 +158,10 @@ pub fn copy_worktree(worktree: &Path) -> io::Result<WorktreeCopy> {
         .prefix("camerata-container-check-")
         .tempdir()?;
     let mut counts = Counts::default();
-    copy_dir(worktree, dir.path(), &mut counts)?;
+    copy_dir(worktree, dir.path(), "", options, &mut counts)?;
+    // The order a folder is read in differs by platform; the record lists paths in order.
+    counts.left_out.sort_by(|a, b| a.path.cmp(&b.path));
+    counts.copied_by_opt_in.sort();
     fs::write(
         dir.path().join(COPY_MARKER),
         "camerata container check copy\n",
@@ -96,14 +169,18 @@ pub fn copy_worktree(worktree: &Path) -> io::Result<WorktreeCopy> {
     Ok(WorktreeCopy {
         dir,
         files: counts.files,
-        secrets_left_out: counts.secrets_left_out,
+        left_out: counts.left_out,
+        copied_by_opt_in: counts.copied_by_opt_in,
     })
 }
 
 /// [`copy_worktree`] on the blocking thread pool, so a large worktree does not stall the
 /// runtime's worker threads.
-pub async fn copy_worktree_async(worktree: PathBuf) -> io::Result<WorktreeCopy> {
-    tokio::task::spawn_blocking(move || copy_worktree(&worktree))
+pub async fn copy_worktree_async(
+    worktree: PathBuf,
+    options: CopyOptions,
+) -> io::Result<WorktreeCopy> {
+    tokio::task::spawn_blocking(move || copy_worktree_with(&worktree, options))
         .await
         .map_err(io::Error::other)?
 }
@@ -112,29 +189,63 @@ pub async fn copy_worktree_async(worktree: PathBuf) -> io::Result<WorktreeCopy> 
 #[derive(Default)]
 struct Counts {
     files: usize,
-    secrets_left_out: usize,
+    left_out: Vec<LeftOutFile>,
+    copied_by_opt_in: Vec<String>,
 }
 
-/// Whether a file's name marks it as one that may hold a secret: `.env` and `.env.*`, key and
-/// certificate files (`.pem`, `.key`, `.p12`, `.pfx`), `id_rsa`, `credentials` and any name with
-/// `secret` in it, in any letter case. The same list keeps such files out of every model prompt
-/// (`is_secret_file` in `crates/server/src/grounding.rs`); the install step has network, so a
-/// secret in the copy could leave the machine.
-pub fn is_secret_file_name(name: &str) -> bool {
+/// The extensions of config and data files: with "secret" in the name, such a file stays out.
+/// A source file with "secret" in its name is copied.
+pub const SECRET_CONFIG_EXTENSIONS: &[&str] = &[
+    "yml", "yaml", "json", "toml", "ini", "env", "txt", "pem", "key",
+];
+
+/// The rule that keeps the file named `name` out of the copy, or `None` when it is copied. Letter
+/// case is ignored. The install step has network, so a secret in the copy could leave the
+/// machine. The list is the product owner's (#671, round 2); grounding keeps its own, wider list
+/// for model prompts (`is_secret_file` in `crates/server/src/grounding.rs`), where a source file
+/// does not need to build.
+pub fn exclusion_rule(name: &str, options: CopyOptions) -> Option<ExclusionRule> {
     let base = name.to_ascii_lowercase();
-    base == ".env"
-        || base.starts_with(".env.")
-        || base.ends_with(".pem")
-        || base.ends_with(".key")
-        || base.ends_with(".p12")
-        || base.ends_with(".pfx")
-        || base == "id_rsa"
-        || base == "credentials"
-        || base.contains("secret")
+    let extension = base.rsplit_once('.').map(|(_, ext)| ext);
+    if base == ".env" || base.starts_with(".env.") {
+        Some(ExclusionRule::EnvFile)
+    } else if matches!(extension, Some("pem" | "key" | "p12" | "pfx")) {
+        Some(ExclusionRule::KeyOrCertificate)
+    } else if base == "id_rsa" || base == "id_ed25519" {
+        Some(ExclusionRule::SshKey)
+    } else if base == "credentials" {
+        Some(ExclusionRule::CredentialsFile)
+    } else if base == ".netrc" || base == ".pypirc" {
+        Some(ExclusionRule::PackageLogin)
+    } else if base.contains("secret")
+        && extension.is_some_and(|ext| SECRET_CONFIG_EXTENSIONS.contains(&ext))
+    {
+        Some(ExclusionRule::SecretConfigFile)
+    } else if base == ".npmrc" && !options.copy_npmrc {
+        Some(ExclusionRule::Npmrc)
+    } else {
+        None
+    }
 }
 
-/// Copy the entries of `from` into the existing folder `to`.
-fn copy_dir(from: &Path, to: &Path, counts: &mut Counts) -> io::Result<()> {
+/// `parent/name` as the run record writes a path: from the worktree root, `/` between parts.
+fn rel_path(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_string()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
+
+/// Copy the entries of `from` into the existing folder `to`. `rel` is `from`'s path from the
+/// worktree root ("" at the root).
+fn copy_dir(
+    from: &Path,
+    to: &Path,
+    rel: &str,
+    options: CopyOptions,
+    counts: &mut Counts,
+) -> io::Result<()> {
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let source = entry.path();
@@ -144,6 +255,7 @@ fn copy_dir(from: &Path, to: &Path, counts: &mut Counts) -> io::Result<()> {
         if name == Some(".git") {
             continue;
         }
+        let path = rel_path(rel, &file_name.to_string_lossy());
         let target = to.join(&file_name);
         // `file_type` does not follow links.
         let kind = entry.file_type()?;
@@ -153,19 +265,62 @@ fn copy_dir(from: &Path, to: &Path, counts: &mut Counts) -> io::Result<()> {
             let skipped = name.is_some_and(|name| SKIPPED_DIRS.contains(&name));
             if !skipped {
                 fs::create_dir(&target)?;
-                copy_dir(&source, &target, counts)?;
+                copy_dir(&source, &target, &path, options, counts)?;
             }
         } else if kind.is_file() {
-            if name.is_none_or(is_secret_file_name) {
-                // A name that is not valid text cannot be checked, so it stays out as well.
-                counts.secrets_left_out += 1;
+            // A name that is not valid text cannot be checked, so it stays out as well.
+            let rule = match name {
+                Some(name) => exclusion_rule(name, options),
+                None => Some(ExclusionRule::NameNotText),
+            };
+            if let Some(rule) = rule {
+                counts.left_out.push(LeftOutFile { path, rule });
                 continue;
             }
             fs::copy(&source, &target)?;
             counts.files += 1;
+            if name.is_some_and(|n| n.eq_ignore_ascii_case(".npmrc")) {
+                counts.copied_by_opt_in.push(path);
+            }
         }
     }
     Ok(())
+}
+
+/// The bytes the files under `dir` hold, links not followed (a link counts as nothing). An entry
+/// that vanishes while it is read (a step deleting what it wrote) is skipped; any other error is
+/// returned, so a size that cannot be read is never taken as small.
+pub fn dir_size(dir: &Path) -> io::Result<u64> {
+    let mut total: u64 = 0;
+    let mut pending = vec![dir.to_path_buf()];
+    let mut root = true;
+    while let Some(folder) = pending.pop() {
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(e) if !root && e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        root = false;
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            // `symlink_metadata` does not follow links.
+            let meta = match fs::symlink_metadata(entry.path()) {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            if meta.is_dir() {
+                pending.push(entry.path());
+            } else if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    Ok(total)
 }
 
 /// Recreate the link at `source` as a link at `target`, pointing where it points. Never read

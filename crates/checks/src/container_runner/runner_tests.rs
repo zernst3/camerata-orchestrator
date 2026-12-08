@@ -115,6 +115,7 @@ fn job() -> ContainerJob {
         install: Some("npm ci".to_string()),
         build: Some("npm run build".to_string()),
         test: "npm test".to_string(),
+        copy_npmrc: false,
     }
 }
 

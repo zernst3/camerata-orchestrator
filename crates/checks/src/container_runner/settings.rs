@@ -1,10 +1,10 @@
 //! The container check runner's settings: each one has a default and help text.
 //!
-//! The limits registry (#673) is being built beside this story and is not on the integration
-//! branch yet. Until it lands, every setting the container runner reads lives here, in one place,
-//! with its default and the sentence Settings shows under it ([`setting_help`]). When the
-//! registry lands, these entries move into it unchanged and [`ContainerRunnerSettings`] is read
-//! from it.
+//! Every setting the container runner reads lives here, in one place, with its default and the
+//! sentence Settings shows under it ([`setting_help`]). The limits registry (#673,
+//! `camerata_api_types::limits`) holds the limits a run reads at its start; no run selects this
+//! runner yet, so these entries move into it, unchanged, with the run policy wiring (#659), and
+//! [`ContainerRunnerSettings`] is then read from it.
 
 use std::time::Duration;
 
@@ -28,6 +28,15 @@ pub const DEFAULT_MEMORY_CAP_MIB: u32 = 4096;
 /// The CPUs one container may use.
 pub const DEFAULT_CPU_CAP: u32 = 2;
 
+/// The most processes one container may run at once (`--pids-limit`): a fork bomb in a client
+/// test stops at this count instead of stalling the engine for every other container.
+pub const DEFAULT_PROCESS_LIMIT: u32 = 512;
+
+/// The most the copy of the worktree may hold while a phase runs, in MiB (10 GiB). The copy is a
+/// folder on the host's disk mounted into the container, so a client step that writes without end
+/// would otherwise fill the host's disk. Past it the phase is stopped as "could not run".
+pub const DEFAULT_COPY_SIZE_CAP_MIB: u64 = 10 * 1024;
+
 /// The smallest memory cap the runner accepts, in MiB: below this a package install cannot
 /// start, and the failure would read as the client's code failing.
 pub const MIN_MEMORY_CAP_MIB: u32 = 256;
@@ -47,6 +56,10 @@ pub struct ContainerRunnerSettings {
     pub memory_cap_mib: u32,
     /// The CPU cap of one container.
     pub cpu_cap: u32,
+    /// The most processes one container may run at once.
+    pub process_limit: u32,
+    /// The most the copy of the worktree may hold while a phase runs, in MiB.
+    pub copy_size_cap_mib: u64,
 }
 
 impl Default for ContainerRunnerSettings {
@@ -58,6 +71,8 @@ impl Default for ContainerRunnerSettings {
             output_cap_bytes: DEFAULT_OUTPUT_CAP_BYTES,
             memory_cap_mib: DEFAULT_MEMORY_CAP_MIB,
             cpu_cap: DEFAULT_CPU_CAP,
+            process_limit: DEFAULT_PROCESS_LIMIT,
+            copy_size_cap_mib: DEFAULT_COPY_SIZE_CAP_MIB,
         }
     }
 }
@@ -100,7 +115,18 @@ impl ContainerRunnerSettings {
         if self.cpu_cap == 0 {
             problems.push("The CPU cap is zero.".to_string());
         }
+        if self.process_limit == 0 {
+            problems.push("The container process limit is zero.".to_string());
+        }
+        if self.copy_size_cap_mib == 0 {
+            problems.push("The copy size cap is zero.".to_string());
+        }
         problems
+    }
+
+    /// The copy size cap in bytes.
+    pub fn copy_size_cap_bytes(&self) -> u64 {
+        self.copy_size_cap_mib.saturating_mul(1024 * 1024)
     }
 }
 
@@ -161,7 +187,30 @@ pub fn setting_help() -> Vec<SettingHelp> {
             default: DEFAULT_CPU_CAP.to_string(),
             help: "The CPUs one container may use.",
         },
+        SettingHelp {
+            key: "container.process_limit",
+            label: "Container process limit",
+            default: DEFAULT_PROCESS_LIMIT.to_string(),
+            help: "The most processes one container may run at once, so a runaway test cannot \
+                   stall the container engine.",
+        },
+        SettingHelp {
+            key: "container.copy_size_cap",
+            label: "Copy size cap",
+            default: show_mib(DEFAULT_COPY_SIZE_CAP_MIB),
+            help: "The most the copy of the client's code may hold while a step runs. A step \
+                   that writes past it is stopped, and the check could not run.",
+        },
     ]
+}
+
+/// A size in MiB as Settings and sentences show it: whole GiB when it is whole GiB.
+pub fn show_mib(mib: u64) -> String {
+    if mib >= 1024 && mib.is_multiple_of(1024) {
+        format!("{} GiB", mib / 1024)
+    } else {
+        format!("{mib} MiB")
+    }
 }
 
 #[cfg(test)]
@@ -182,11 +231,15 @@ mod tests {
             output_cap_bytes: 0,
             memory_cap_mib: 64,
             cpu_cap: 0,
+            process_limit: 0,
+            copy_size_cap_mib: 0,
         };
         let problems = s.problems();
-        assert_eq!(problems.len(), 6, "{problems:?}");
+        assert_eq!(problems.len(), 8, "{problems:?}");
         assert!(problems[0].contains("container command"));
         assert!(problems[4].contains("256 MiB"));
+        assert!(problems[6].contains("process limit"), "{problems:?}");
+        assert!(problems[7].contains("copy size cap"), "{problems:?}");
     }
 
     #[test]
@@ -210,7 +263,7 @@ mod tests {
     #[test]
     fn every_setting_has_a_default_and_help() {
         let help = setting_help();
-        assert_eq!(help.len(), 6);
+        assert_eq!(help.len(), 8);
         for row in &help {
             assert!(!row.default.is_empty(), "{}", row.key);
             assert!(!row.help.is_empty(), "{}", row.key);
@@ -220,5 +273,10 @@ mod tests {
         assert_eq!(help[3].default, "1 MiB");
         assert_eq!(DEFAULT_OUTPUT_CAP_BYTES, 1_048_576);
         assert_eq!(help[2].default, "15 minutes");
+        assert_eq!(help[6].key, "container.process_limit");
+        assert_eq!(help[6].default, "512");
+        assert_eq!(help[7].key, "container.copy_size_cap");
+        assert_eq!(help[7].default, "10 GiB");
+        assert_eq!(DEFAULT_COPY_SIZE_CAP_MIB, 10 * 1024);
     }
 }

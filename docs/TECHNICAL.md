@@ -632,14 +632,20 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   that is deleted when the check ends (on the blocking pool; a failed deletion is logged).
   `.git` (a folder, or the file of a linked worktree), `node_modules`, `target`, `.venv`,
   `__pycache__` and Camerata's own shared target and worktree folders are left out, at any depth.
-  Files whose name marks them as secret are left out too (`is_secret_file_name`: `.env`,
-  `.env.*`, `.pem`, `.key`, `.p12`, `.pfx`, `id_rsa`, `credentials`, any name with `secret`; the
-  same list `grounding.rs` keeps out of prompts), because the install step has network. Links are
-  copied as links and never followed, so a link to a file outside the worktree copies nothing of
-  it. The copy carries a marker file (`.camerata-copy-check`).
+  Files that are secret by convention are left out too, because the install step has network
+  (`exclusion_rule`, the product owner's list for #671 round 2): `.env` and `.env.*`; `.pem`,
+  `.key`, `.p12` and `.pfx`; `id_rsa` and `id_ed25519`; `credentials`; `.netrc` and `.pypirc`; a
+  config or data file with `secret` in its name (extension `yml`, `yaml`, `json`, `toml`, `ini`,
+  `env`, `txt`, `pem` or `key`, so `config/secrets.yml` and `secret.yaml`). `.npmrc` stays out
+  as well unless the job sets `copy_npmrc`. A source file with `secret` in its name (`src/secrets_manager.rs`,
+  `tests/test_secret_rotation.py`) is copied, so a build does not break and a test is not skipped
+  without a word. Every file left out is named with the rule that matched
+  (`WorktreeCopy::left_out`, sorted by path). Grounding keeps its own, wider list out of prompts
+  (`grounding.rs`). Links are copied as links and never followed, so a link to a file outside the
+  worktree copies nothing of it. The copy carries a marker file (`.camerata-copy-check`).
 - **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>
   --network <bridge|none> --pull <missing|never> --memory <cap> --memory-swap <cap> --cpus <cap>
-  --security-opt no-new-privileges --mount type=bind,source=<copy>,target=/workspace --workdir
+  --pids-limit <limit> --security-opt no-new-privileges --mount type=bind,source=<copy>,target=/workspace --workdir
   /workspace --entrypoint sh <image> -c <script>`. No `--env`, `--env-file` or host variable is
   ever passed. Install runs on the bridge network; build and tests run with `--network none`. The
   job's first phase may pull the image (`--pull missing`; pulling is the engine's request, so an
@@ -650,22 +656,49 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   command. `forbidden_arg` reads the finished option list before every spawn and refuses any
   option `run_args` does not emit (so `-e`, `--env*`, `-v`, `--privileged`, `--user`,
   `--cap-add` and the rest are refused wherever they stand before the image), a network other
-  than `none` or `bridge`, a security option other than `no-new-privileges`, and a second mount
-  or one not shaped `type=bind,source=<absolute path>,target=/workspace`. `cli_env` gives the command line itself only `PATH`, `HOME`,
+  than `none` or `bridge`, a security option other than `no-new-privileges`, a process limit
+  that is missing or not a whole number above zero (`-1` and `0` mean no limit to the engines),
+  and a second mount or one not shaped `type=bind,source=<absolute path>,target=/workspace`. `cli_env` gives the command line itself only `PATH`, `HOME`,
   `TMPDIR`, `XDG_RUNTIME_DIR` and the engine address variables (`DOCKER_HOST`, `DOCKER_CONTEXT`,
   `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `CONTAINER_HOST`,
   `CONTAINER_CONNECTION`, `CONTAINERD_ADDRESS`, `CONTAINERD_NAMESPACE`).
 - **The process seam** (`container_runner/process.rs`). `ContainerCli` is the one place the
   command line starts; tests hand in a fake. `SystemContainerCli` clears the environment, closes
   stdin, sets `kill_on_drop` and keeps the tail of each stream within the output cap while still
-  draining it (`TailBuffer`).
-- **Timeout.** Each phase runs under `tokio::time::timeout` (install: the install timeout; build
-  and tests: the test timeout). Past it the wait is dropped, which kills the command line, and
-  `<command> rm -f <name>` removes the container the engine may still be running (asked twice,
-  two seconds apart, when the engine first says it has no such container: a create request still
-  in flight can make one a moment later). The check
-  returns `Err("Could not run: timed out after N minutes. ...")`; when the removal fails the
-  sentence names the command to remove it by hand.
+  draining it (`TailBuffer`). It also pushes each chunk to the invocation's `LiveTail` as it
+  arrives, so a phase stopped early still leaves its output so far.
+- **One container per phase: the install contract.** Each phase is a new container started with
+  `--rm`; the only thing one phase hands the next is `/workspace`. So install must write what
+  build and tests need under `/workspace` (`npm ci` does; `pip install` into site-packages,
+  `~/.cargo`, Go's module cache, `~/.m2`, Bundler's gem home and `apt-get` do not, and the later
+  phase then fails as the client's code failing). The `ContainerJob` doc comment lists the
+  switches that point each tool at the project folder. Pinned by
+  `each_phase_is_a_fresh_container_that_shares_only_the_copy`. One container per job, with its
+  network removed after install, is decided in #659.
+- **Stopping a phase** (`container_runner/stop.rs`). Each phase races its command line against
+  its timeout (install: the install timeout; build and tests: the test timeout) and against a
+  watch that measures the copy every second (`copy::dir_size`, links not followed, an entry
+  that vanishes while read skipped, any other read error a stop: an unread size is never taken
+  as small). Past the timeout, or past the copy size cap, the wait is dropped, which kills the
+  command line, and `<command> rm -f <name>` removes the container the engine may still be
+  running (asked twice, two seconds apart, when the engine first says it has no such container:
+  a create request still in flight can make one a moment later). The check returns
+  `Err("Could not run: timed out after N minutes. ...")` or `Err("Could not run: the <phase>
+  step wrote past the copy size cap of 10 GiB ...")`; when the removal fails the sentence names
+  the command to remove it by hand. The output so far is the operator's: it goes, redacted, to
+  the run record and the log; the sentence never quotes it. A check dropped mid-phase (an
+  operator stop, a forced stop, a task abort, the app quitting) or a panic in it still removes
+  the container: `RemoveOnDrop` is armed for each phase until its command line ends on its own
+  (when `--rm` removes it) and, when dropped armed, asks for the removal from its own thread and
+  runtime, because the dropping runtime may be shutting down. A process killed outright runs no
+  code; HARDENING.md section 5 lists that case.
+- **The run record** (`container_runner/record.rs`). `ContainerCheckRunner::last_record` is the
+  operator's record of the last check. It names every file left out with its rule and says
+  whether the job opted `.npmrc` in and which files that copied. It also keeps the phase that was
+  stopped, with its redacted tail. When a phase fails, the left-out files are also added to the
+  diagnostics, one line each ("Left out of the container's copy: <path> (<rule>)", the first 20,
+  then a count), so the agent can tell a test that read a left-out file from its own failure.
+  Part c (#659) saves the record with the run.
 - **Outcome.** A phase that exits 0 passes. A phase that runs and fails is a violation under
   `LAYER2-CONTAINER-INSTALL-1`, `LAYER2-CONTAINER-BUILD-1` or `LAYER2-CONTAINER-TEST-1` with its
   output as diagnostics, followed by the phase line (`$ tests in <image> (exit N)`, last so the
@@ -674,7 +707,7 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   a command line that cannot start, an engine error (`is_engine_error`: exit 125, a first line
   with "Error response from daemon" or nerdctl's `level=fatal`, or exit 126 or 127 when the
   runtime could not execute `sh`), the copy not visible, a command line ended by a signal, a
-  timeout. All output, in diagnostics and in
+  timeout, a copy past the copy size cap or one whose size cannot be read. All output, in diagnostics and in
   error sentences, passes `camerata_secrets::model_input::redact_for_model`, the one redaction
   checkpoint for text bound for a model.
 - **Policy and readiness** (`container_runner/policy.rs`, pure). `select_check_runner` gives a
@@ -688,8 +721,10 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   sentence before anything runs) and starts no container and calls no model.
 - **Settings** (`container_runner/settings.rs`). Container command (`docker`), install timeout
   (10 minutes), test timeout (15 minutes), output size cap (1 MiB), memory cap (4096 MiB, at least
-  256) and CPU cap (2), each with help text (`setting_help`). They move into the limits registry
-  (#673) when it lands.
+  256), CPU cap (2), process limit (512) and copy size cap (10 GiB), each with help text
+  (`setting_help`); a zero value is refused before any container starts. The limits registry
+  (#673, `camerata_api_types::limits`) holds the limits a run reads at its start; these move into
+  it with the run policy wiring (#659), when a run first reads them.
 
 Not wired yet: the run policy (#659) selects this runner for a client Fix run and shows the
 Readiness row and the Settings rows. The real arm64 container run is checked on the Mac gate; the

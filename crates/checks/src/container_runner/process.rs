@@ -10,11 +10,16 @@
 //! - keeps only the tail of each stream ([`TailBuffer`]) while still draining it, so a test that
 //!   floods its output cannot fill memory or stall on a full pipe.
 //!
-//! Killing the command line does not stop a container an engine is running on its behalf, so on
-//! a timeout the runner also calls [`ContainerCli::remove`] (`<command> rm -f <name>`).
+//! - pushes the output to the invocation's [`LiveTail`] as it arrives, so a phase the runner
+//!   stops early still leaves its tail for the operator.
+//!
+//! Killing the command line does not stop a container an engine is running on its behalf, so a
+//! phase that ends early also calls [`ContainerCli::remove`] (`<command> rm -f <name>`): see
+//! `container_runner/stop.rs`.
 
 use std::ffi::OsString;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -42,6 +47,34 @@ pub struct CliInvocation {
     pub env: Vec<(OsString, OsString)>,
     /// How many bytes of output to keep (the tail).
     pub output_cap: usize,
+    /// The output as it arrives, so a phase stopped before it ends (its timeout, the copy size
+    /// cap) still leaves its tail for the operator.
+    pub live: LiveTail,
+}
+
+/// The tail of a running command's output, shared between the seam that reads the output and the
+/// runner that may stop the command. Cloning shares the same buffer.
+#[derive(Debug, Clone)]
+pub struct LiveTail(Arc<Mutex<TailBuffer>>);
+
+impl LiveTail {
+    /// An empty tail that keeps the last `cap` bytes.
+    pub fn new(cap: usize) -> Self {
+        Self(Arc::new(Mutex::new(TailBuffer::new(cap))))
+    }
+
+    /// Append `bytes` as they arrive.
+    pub fn push(&self, bytes: &[u8]) {
+        // A poisoned lock means a reader panicked mid-push; the bytes are still usable.
+        let mut buf = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        buf.push(bytes);
+    }
+
+    /// What has arrived so far (the tail within the cap), as text.
+    pub fn text(&self) -> String {
+        let buf = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        buf.text()
+    }
 }
 
 /// What one start of the command line returned.
@@ -80,15 +113,23 @@ fn bare_command(program: &str, env: &[(OsString, OsString)]) -> Command {
     cmd
 }
 
-/// Read `stream` to its end, keeping its last `cap` bytes.
-async fn read_tail<R: AsyncRead + Unpin>(stream: Option<R>, cap: usize) -> (String, bool) {
+/// Read `stream` to its end, keeping its last `cap` bytes, and pushing each chunk to `live` as
+/// it arrives.
+async fn read_tail<R: AsyncRead + Unpin>(
+    stream: Option<R>,
+    cap: usize,
+    live: &LiveTail,
+) -> (String, bool) {
     let mut buf = TailBuffer::new(cap);
     if let Some(mut stream) = stream {
         let mut chunk = [0u8; 8192];
         loop {
             match stream.read(&mut chunk).await {
                 Ok(0) | Err(_) => break,
-                Ok(n) => buf.push(&chunk[..n]),
+                Ok(n) => {
+                    buf.push(&chunk[..n]);
+                    live.push(&chunk[..n]);
+                }
             }
         }
     }
@@ -107,8 +148,8 @@ impl ContainerCli for SystemContainerCli {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let ((out, out_cut), (err, err_cut), status) = tokio::join!(
-            read_tail(stdout, inv.output_cap),
-            read_tail(stderr, inv.output_cap),
+            read_tail(stdout, inv.output_cap, &inv.live),
+            read_tail(stderr, inv.output_cap, &inv.live),
             child.wait()
         );
         let status = status?;
@@ -215,7 +256,12 @@ impl TailBuffer {
     /// The kept bytes as text. A character cut at the front by the cap is dropped, and any other
     /// invalid byte is replaced, so the text is always valid.
     pub fn into_text(self) -> String {
-        let bytes: Vec<u8> = self.bytes.into_iter().collect();
+        self.text()
+    }
+
+    /// [`TailBuffer::into_text`] without giving the buffer up.
+    pub fn text(&self) -> String {
+        let bytes: Vec<u8> = self.bytes.iter().copied().collect();
         // Skip continuation bytes left at the front by the cut (at most three).
         let start = if self.truncated {
             bytes
