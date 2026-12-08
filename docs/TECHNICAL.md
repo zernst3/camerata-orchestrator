@@ -5397,6 +5397,7 @@ Operator side only. None of these is in any export.
 | `finder-rooms/` | the run folder | the CLI transport's rooms |
 | `finder-traces/` | the run folder, internal CLI runs only | the stream records of each call |
 | `cost_checkpoint.json` | the run folder | the latest cost checkpoint |
+| `preflight_plan.json` | the run folder | the plan the pre-flight priced, kept once when the run starts; a resume prices the pieces it leaves from it |
 
 `--compare-with <state folder>` reads every `*.finder-run.json` in that folder, or when there is none
 the findings of every `*.cache.json` (the other finder's scan cache), and matches the two runs'
@@ -6369,6 +6370,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/rules/sha256-<hex>.json` | the rule snapshot: the parsed rules the run loaded, named by its pinned rule digest (section 14) |
 | `runs/<run-id>/checkpoints/` | stage checkpoints: `finder_<repo>`, `alternatives_<repo>`, `fix_<repo>`, `duplicate-check` and the others |
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
+| `runs/<run-id>/preflight_plan.json` | the agent finder's pre-flight plan (pieces, cost of one piece, joints calls), kept when the run starts so a resume can count and price the pieces it leaves (#576). Figures only |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/rule-candidates.json` | the rule candidate list (section 6p): written beside `report.json` every time the report is saved. Operator-only, never in an export |
 | `runs/<run-id>/finder-rooms/`, `finder-traces/` | agent finder, CLI transport |
@@ -6506,10 +6508,21 @@ loudly: a run that stops early is incomplete, and says so everywhere.
   resume prints "spend limit: $X. The limit counts the whole run, stored replies included: $Y is
   already spent, so $Z remain for what is left to do", or that no further call will be sent when the
   stored replies already pass the limit. Set the limit to the stored spend plus what you will allow
-  for the rest. The stored spend (`journal::stored_spend`) reads `calls/`, `batches/` and the agent
-  finder's stage checkpoint (`checkpoints/finder_<repo>.jsonl`, the last line of each key, as the
-  replay reads it), because a finished finder piece is kept there and not in `calls/`. Other stages'
-  checkpoint lines are not added: their replies are already under `calls/` or `batches/` (#567).
+  for the rest. The stored spend (`run_store/resume_cost.rs`, `stored_spend`) reads `calls/`,
+  `batches/` and the agent finder's stage checkpoint (`checkpoints/finder_<repo>.jsonl`, the last
+  line of each key, as the replay reads it), because a finished finder piece is kept there and not in
+  `calls/`. Other stages' checkpoint lines are not added: their replies are already under `calls/` or
+  `batches/` (#567). A stored reply that recorded no dollar figure is priced from its tokens at the
+  model's list prices, as the usage meter prices a live one (#576).
+* **A stored cost that cannot be priced refuses a resume under a limit (#576).** A stored reply with
+  no dollar figure whose model has no list price cannot be counted, and counting it as nothing would
+  let the resume spend past the limit. `RunStore::stored_usd_for_limit` then refuses the resume
+  before any call, in both the command line and the app: "Run <id> cannot be resumed under its spend
+  limit of $X: N stored replies recorded no cost, and <model> has no list price to price their tokens
+  from, so the limit cannot count what the run already spent. Nothing was sent to a model. Start the
+  inspection again to run it under a limit." The cockpit's preview (`preview_resume`) shows the same
+  refusal under the limit the run saved. With no limit the figure only informs, and the resume's
+  stored line says what it leaves out.
 
 ### The live cost panel and Approve and continue
 
@@ -10686,9 +10699,30 @@ A resume is also refused for a run started in the other place: a cockpit run is 
 cockpit (**Run what remains**), a command line run with `--resume`. `--resume latest` picks the newest
 run with work left that the asking place started (with `--repo`, of that project). When the resume
 starts it prints what remains, how many model calls are stored and will not be sent again, how many
-will be sent again, the upper estimate for the remaining work and what the stored calls cost (a spend
-limit counts it). A group review or an agent finder stored reply is replayed through the same code a
-fresh one goes through.
+will be sent again, the estimate for the remaining work and what the stored calls cost (a spend limit
+counts it). A group review or an agent finder stored reply is replayed through the same code a fresh
+one goes through.
+
+**The resume estimate (#576, `run_store/resume_cost.rs`).** A run of the agent finder adds a line of
+its own, "finder: N piece(s) stored and not run again; M to run": the finder's pieces live in its
+stage checkpoint, not in `calls/`, so they are never counted as stored calls. M is the pieces the
+run's pre-flight plan counted (`preflight_plan.json`, kept by `RunStore::arm_checkpoint` when a new
+run starts) less the stored ones; a run that kept no plan says the number is not known. The figure is
+reached in this order:
+
+1. No model work remains (every model part done, no call owed): "up to $0.00".
+2. The engine finder's run recorded its pre-flight estimate of the whole run: that estimate less
+   everything already spent (the finder's pieces included), "projected at API prices from the run's
+   own pre-flight estimate". A part that failed counts as left to do, as one that never started does.
+   This is the figure `--plan-only` prints for those stages.
+3. Otherwise part by part: calls owed again at the average of the stored ones, and the agent finder's
+   pieces still to run at the cost of the stored pieces, or, with none stored, at the pre-flight's
+   cost of one piece (plus its joints calls). The agent finder's pre-flight prices the finder stage
+   only, so its figure is never used for the later stages.
+
+Work nothing prices (no call stored to average, no pre-flight figure left) is named after "not
+priced:", and the figure reads "at least $X", or "not known" when nothing at all is priced. A part
+that has not run is never shown as costing $0.00.
 
 **Saved inspections in the cockpit.** `GET /api/inspections` lists the open project's saved runs
 (`run_store::list_inspections_in`): id, start time, repos, status (`complete`, `incomplete`,

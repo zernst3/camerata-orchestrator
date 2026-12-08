@@ -1,0 +1,403 @@
+//! Issue 576: what a resume says it will cost, and what it counts as already spent. The figures
+//! are read from a saved run's folder the way a resume reads them; the command line's own resume
+//! is covered end to end in `crates/cli/tests/inspect_resume_estimate_e2e.rs`.
+
+use super::journal::{request_key, CallEntry, CallFile, EntryStatus, StoredResponse};
+use super::*;
+use crate::checkpoint::{checkpoint_dir_of, AbsorbedLine, StageCheckpoint};
+use crate::cost_checkpoint::CheckpointPlan;
+
+/// A model with a list price, so a reply's tokens can be priced.
+fn priced_model() -> String {
+    crate::llm::models()
+        .into_iter()
+        .find(|m| m.price_in > 0.0 && m.price_out > 0.0)
+        .expect("the registry prices a model")
+        .id
+        .to_string()
+}
+
+/// A model with no list price.
+const UNPRICED: &str = "vendor/unpriced";
+
+/// Store one call entry under `prompt` for the run `store`.
+fn store_call(store: &RunStore, prompt: &str, kind: PartKind, entry: CallEntry) {
+    let key = request_key(&ask(prompt));
+    let file = CallFile {
+        key: key.clone(),
+        kind,
+        repo: "acme/api".to_string(),
+        files: Vec::new(),
+        owner: None,
+        entries: [(0usize, entry)].into_iter().collect(),
+    };
+    let dir = store.dir().join("calls");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_atomic(
+        &dir.join(format!("{key}.json")),
+        &serde_json::to_vec(&file).unwrap(),
+    )
+    .unwrap();
+}
+
+fn reply(model: &str, cost_usd: Option<f64>) -> StoredResponse {
+    StoredResponse {
+        text: r#"{"findings":[]}"#.to_string(),
+        model: model.to_string(),
+        backend: "api".to_string(),
+        cost_usd,
+        input_tokens: Some(1_000_000),
+        output_tokens: Some(0),
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        or_cache_discount: None,
+        truncated: false,
+        reported_model: None,
+        cli_cost_usd: None,
+        elapsed_ms: None,
+        ended_unix_ms: None,
+    }
+}
+
+/// A call the provider refused: no reply, nothing billed. A resume sends it again.
+fn failed_call() -> CallEntry {
+    CallEntry {
+        attempt: 1,
+        status: EntryStatus::Failed,
+        at: "2026-12-07T10:00:00Z".to_string(),
+        response: None,
+        error: Some("Anthropic API HTTP 529: overloaded".to_string()),
+        class: Some("transport".to_string()),
+        cost_usd: 0.0,
+        reason: None,
+        output_path: None,
+    }
+}
+
+/// A good stored reply that cost `cost_usd` (recorded as the journal records it).
+fn good_call(model: &str, cost_usd: Option<f64>) -> CallEntry {
+    CallEntry {
+        attempt: 1,
+        status: EntryStatus::Done,
+        at: "2026-12-07T10:00:00Z".to_string(),
+        response: Some(reply(model, cost_usd)),
+        error: None,
+        class: None,
+        cost_usd: cost_usd.unwrap_or(0.0),
+        reason: None,
+        output_path: None,
+    }
+}
+
+/// Keep a finder line for `acme/api` in the run's checkpoint, as the agent finder keeps one.
+fn store_finder_line(store: &RunStore, key: &str, model: &str, cost_usd: Option<f64>) {
+    StageCheckpoint::new(&checkpoint_dir_of(store.dir()), "finder_acme/api")
+        .record_absorbed(&AbsorbedLine {
+            key: key.to_string(),
+            model: model.to_string(),
+            backend: "api".to_string(),
+            cost_usd,
+            input_tokens: Some(5_000),
+            output_tokens: Some(500),
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            text: String::new(),
+            members: Vec::new(),
+            batch_id: None,
+        })
+        .unwrap();
+}
+
+/// Set every part of the plan with `status`, the export to `export`.
+fn set_all(store: &RunStore, status: PartStatus, export: PartStatus) {
+    {
+        let mut state = store.lock_state();
+        for part in &mut state.record.plan {
+            part.status = if part.kind == PartKind::Export {
+                export
+            } else {
+                status
+            };
+        }
+    }
+    store.persist().unwrap();
+}
+
+/// The run's finder is the agent finder.
+fn agent_finder(store: &RunStore) {
+    store.lock_state().record.models.finder = "agent".to_string();
+    store.persist().unwrap();
+}
+
+fn estimate_of(store: &RunStore) -> ResumeEstimate {
+    super::journal::estimate_remaining(store.dir(), &store.record())
+}
+
+/// The estimate's own line of `text`.
+fn estimate_line(text: &str) -> &str {
+    text.lines()
+        .find(|l| l.contains("estimated cost of the remaining work:"))
+        .unwrap_or_else(|| panic!("no estimate line in:\n{text}"))
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_that_stored_nothing_is_priced_from_its_own_preflight_estimate() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    // The first attempt: every call refused, every part failed.
+    store_call(&store, "scan one", PartKind::Scan, failed_call());
+    store_call(&store, "scan two", PartKind::Scan, failed_call());
+    set_all(&store, PartStatus::Failed, PartStatus::Failed);
+
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.calls_stored, 0);
+    assert_eq!(estimate.calls_to_send_again, 2);
+    assert!((estimate.usd - 10.0).abs() < 1e-9, "{estimate:?}");
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    let text = estimate.render();
+    let line = estimate_line(&text);
+    assert!(line.contains("up to $10.00"), "{text}");
+    assert!(line.contains("projected at API prices"), "{text}");
+    assert!(!text.contains('\u{2014}'), "{text}");
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_run_with_no_figure_and_nothing_stored_says_not_known_never_zero() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    store.lock_state().record.estimate_usd = None;
+    store_call(&store, "scan one", PartKind::Scan, failed_call());
+    set_all(&store, PartStatus::Failed, PartStatus::Pending);
+
+    let estimate = estimate_of(&store);
+    assert!(!estimate.not_priced.is_empty(), "{estimate:?}");
+    let text = estimate.render();
+    let line = estimate_line(&text);
+    assert!(line.contains("not known"), "{text}");
+    assert!(!line.contains("$0.00"), "{text}");
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_with_only_the_export_left_is_priced_at_nothing() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    store_call(&store, "scan one", PartKind::Scan, failed_call());
+    set_all(&store, PartStatus::Done, PartStatus::Failed);
+
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.calls_to_send_again, 0, "the scan finished");
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        estimate_line(&estimate.render()).contains("up to $0.00"),
+        "{}",
+        estimate.render()
+    );
+}
+
+/// "Already spent" is the whole stored figure: the pre-flight estimate is reduced by every
+/// stored dollar, the finder's pieces included, not only by the stored calls.
+#[test]
+#[serial_test::serial(process_env)]
+fn already_spent_takes_off_every_stored_dollar_the_finders_pieces_included() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    store_finder_line(&store, "piece-1", "claude-a", Some(1.5));
+    store_call(&store, "scan one", PartKind::Scan, failed_call());
+    set_all(&store, PartStatus::Failed, PartStatus::Pending);
+
+    let estimate = estimate_of(&store);
+    assert!((estimate.stored_usd - 1.5).abs() < 1e-9, "{estimate:?}");
+    assert!((estimate.usd - 8.5).abs() < 1e-9, "{estimate:?}");
+    assert!(
+        estimate.basis.contains("less the $1.50 already spent"),
+        "{}",
+        estimate.basis
+    );
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn the_stored_figure_holds_the_finders_pieces_and_its_joints_call() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    agent_finder(&store);
+    store_finder_line(&store, "piece-1", "claude-a", Some(0.05));
+    store_finder_line(&store, "piece-2", "claude-a", Some(0.05));
+    store_finder_line(&store, "joints", "claude-a", Some(0.02));
+
+    assert!((store.stored_usd() - 0.12).abs() < 1e-9);
+    assert_eq!(
+        store.stored_usd_for_limit(Some(5.0)),
+        Ok(store.stored_usd())
+    );
+    let estimate = estimate_of(&store);
+    assert_eq!(
+        estimate.finder_pieces_stored, 2,
+        "the joints call is not a piece"
+    );
+    assert_eq!(estimate.calls_stored, 0, "a piece is not a stored call");
+    let text = estimate.render();
+    assert!(
+        text.contains("finder: 2 piece(s) stored and not run again"),
+        "{text}"
+    );
+}
+
+/// The agent finder's pre-flight plan, kept when the run starts, counts and prices the pieces a
+/// resume still has to run.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_finders_pieces_still_to_run_are_counted_and_priced_from_its_plan() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    agent_finder(&store);
+    let mut controls = crate::cost_cap::RunControls::default();
+    controls.checkpoint.plan = Some(CheckpointPlan {
+        pieces: 5,
+        per_piece_usd: 0.4,
+        joints_usd: 0.1,
+        ..CheckpointPlan::default()
+    });
+    store.arm_checkpoint(&mut controls);
+    set_all(&store, PartStatus::Pending, PartStatus::Pending);
+
+    // Nothing stored yet: the pre-flight's cost of one piece.
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.finder_pieces_to_run, Some(5));
+    assert!(
+        (estimate.usd - (5.0 * 0.4 + 0.1)).abs() < 1e-9,
+        "{estimate:?}"
+    );
+    let text = estimate.render();
+    assert!(
+        text.contains("finder: 0 piece(s) stored and not run again; 5 to run"),
+        "{text}"
+    );
+    assert!(
+        text.contains("projected at API prices by the pre-flight"),
+        "{text}"
+    );
+    assert!(!estimate_line(&text).contains("$0.00"), "{text}");
+
+    // Two pieces stored: three to run, at the cost of the stored ones.
+    store_finder_line(&store, "piece-1", "claude-a", Some(0.3));
+    store_finder_line(&store, "piece-2", "claude-a", Some(0.3));
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.finder_pieces_to_run, Some(3));
+    assert!(
+        (estimate.usd - (3.0 * 0.3 + 0.1)).abs() < 1e-9,
+        "{estimate:?}"
+    );
+    // The scan is done: no piece is left to run.
+    set_all(&store, PartStatus::Done, PartStatus::Pending);
+    assert_eq!(estimate_of(&store).finder_pieces_to_run, Some(0));
+}
+
+/// A resume keeps the plan its run started with: arming it again never replaces it.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_preflight_plan_is_kept_once_and_never_replaced() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let plan = CheckpointPlan {
+        pieces: 4,
+        per_piece_usd: 0.25,
+        ..CheckpointPlan::default()
+    };
+    let mut controls = crate::cost_cap::RunControls::default();
+    controls.checkpoint.plan = Some(plan.clone());
+    store.arm_checkpoint(&mut controls);
+    let mut other = crate::cost_cap::RunControls::default();
+    other.checkpoint.plan = Some(CheckpointPlan {
+        pieces: 9,
+        ..CheckpointPlan::default()
+    });
+    store.arm_checkpoint(&mut other);
+    assert_eq!(CheckpointPlan::preflight_of(store.dir()), Some(plan));
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_stored_reply_with_tokens_and_no_dollar_figure_is_priced_from_its_tokens() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let model = priced_model();
+    store_call(&store, "scan one", PartKind::Scan, good_call(&model, None));
+    let expected = crate::llm::usage_cost_usd(
+        &model,
+        &crate::llm::CallUsage {
+            input: Some(1_000_000),
+            output: Some(0),
+            cache_read: 0,
+            cache_creation: 0,
+            cache_creation_1h: None,
+        },
+        crate::llm::PriceBasis::realtime(),
+    )
+    .unwrap();
+    assert!(expected > 0.0);
+    assert!((store.stored_usd() - expected).abs() < 1e-9);
+}
+
+/// A stored reply that recorded no cost and whose model has no list price cannot be counted. A
+/// resume under a spend limit is refused in plain words rather than count it as nothing; with no
+/// limit the resume says what the figure leaves out.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_stored_cost_that_cannot_be_priced_refuses_a_resume_under_a_limit() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    store_finder_line(&store, "piece-1", "claude-a", Some(0.5));
+    store_finder_line(&store, "piece-2", UNPRICED, None);
+    store_call(
+        &store,
+        "scan one",
+        PartKind::Scan,
+        good_call(UNPRICED, None),
+    );
+
+    let why = store
+        .stored_usd_for_limit(Some(5.0))
+        .expect_err("the limit cannot count the whole run");
+    assert!(
+        why.contains("cannot be resumed under its spend limit"),
+        "{why}"
+    );
+    assert!(why.contains("2 stored replies recorded no cost"), "{why}");
+    assert!(why.contains(UNPRICED), "{why}");
+    assert!(why.contains("Nothing was sent"), "{why}");
+    assert!(!why.contains('\u{2014}'), "{why}");
+    // With no limit the figure only informs.
+    assert_eq!(store.stored_usd_for_limit(None), Ok(0.5));
+    let text = estimate_of(&store).render();
+    assert!(
+        text.contains("the stored calls cost $0.50 when they were made, leaving out what 2 stored replies recorded no cost"),
+        "{text}"
+    );
+
+    // The cockpit's preview refuses it too, under the limit the run saved.
+    store.save_spend_limit(Some(5.0)).unwrap();
+    let id = store.run_id();
+    drop(store);
+    let preview = preview_resume(&id).unwrap();
+    assert!(
+        preview
+            .refusal
+            .as_deref()
+            .is_some_and(|r| r.contains("cannot be resumed under its spend limit of $5.00")),
+        "{:?}",
+        preview.refusal
+    );
+}

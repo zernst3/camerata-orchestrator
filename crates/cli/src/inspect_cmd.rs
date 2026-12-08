@@ -1302,11 +1302,18 @@ async fn run_inspect_pipeline_as(
         .as_ref()
         .and_then(|(store, _)| store.rerun_misses().cloned());
     // A resumed run is held to the whole run's spend: what its stored replies cost counts toward
-    // `--max-cost-usd`, every stored dollar of it. The meter takes off again whatever a
-    // checkpoint replays onto it, so a stored dollar is counted once, at every moment.
+    // `--max-cost-usd`, every stored dollar of it, the finder's stored pieces included. The meter
+    // takes off again whatever a checkpoint replays onto it, so a stored dollar is counted once,
+    // at every moment. A stored reply that cannot be priced refuses a resume under a limit (#576).
     let mut group_review_notice: Option<String> = None;
     if let Some((store, _)) = &resumed {
-        controls.stored_spend_usd = if rerun { 0.0 } else { store.stored_usd() };
+        controls.stored_spend_usd = if rerun {
+            0.0
+        } else {
+            store
+                .stored_usd_for_limit(controls.max_cost_usd)
+                .map_err(InspectError::Failed)?
+        };
         // The group reviewer stays on the model the run started with, whatever the default is now.
         let notice = store
             .hold_group_review_model(&mut controls, args.group_review_model.as_deref())

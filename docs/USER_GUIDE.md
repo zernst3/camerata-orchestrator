@@ -3581,11 +3581,19 @@ camerata inspect --resume latest          # the newest run that still has work l
 
 A resume first prints what remains and what it should cost (only the remaining work, as an upper
 estimate), then sends only the model calls that were not stored as good and builds the report and
-the export from everything. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
+the export from everything. The estimate comes from the run's own pre-flight figures, at API prices:
+a run whose first attempt stored nothing is priced from its pre-flight estimate, never at $0.00. With
+the agent finder a line of its own counts the finder's pieces: "finder: 3 piece(s) stored and not run
+again; 2 to run". Work that nothing prices is named after "not priced:" and the figure then reads "at
+least" (or "not known"); only a resume with no model work left reads "up to $0.00". The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
 replies included**: the resume prints the stored spend beside the limit before any call ("$X is already
 spent, so $Y remain for what is left to do", or, when the stored replies already reach the limit, "no
 further call will be sent. Raise the limit by what you are willing to spend on what remains"). Set it
-to the stored spend plus what the operator will allow for the rest. Everything else is the saved run's.
+to the stored spend plus what the operator will allow for the rest. The stored spend includes the
+agent finder's finished pieces. When a stored reply recorded no cost and its model has no list price,
+the stored spend cannot be worked out, and a resume under a spend limit is refused before any call
+("cannot be resumed under its spend limit ... Start the inspection again to run it under a limit").
+Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
 another commit; a file was edited or added; the models or the rules differ; or this is another

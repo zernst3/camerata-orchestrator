@@ -324,8 +324,7 @@ async fn resume_text(
     export: &Path,
     max_cost_usd: Option<f64>,
 ) -> (String, Result<(), InspectError>) {
-    let sink = Box::leak(Box::new(Mutex::new(Vec::<String>::new())));
-    let sink_ref: &'static Mutex<Vec<String>> = sink;
+    let sink: &'static Mutex<Vec<String>> = Box::leak(Box::new(Mutex::new(Vec::new())));
     let result = resume_inspect(
         run_id,
         &[],
@@ -337,7 +336,7 @@ async fn resume_text(
             resume: None,
             llm: Some(model),
             preflight_sink: Box::leak(Box::new(move |text: &str| {
-                sink_ref.lock().unwrap().push(text.to_string());
+                sink.lock().unwrap().push(text.to_string());
             })),
             tools: None,
         },

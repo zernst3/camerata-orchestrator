@@ -22,10 +22,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{
-    hex, now, read_json, write_atomic, FinishFailure, PartKind, PartStatus, ResumeEstimate,
-    RunRecord, RunStore,
-};
+use super::{hex, now, read_json, write_atomic, FinishFailure, PartKind, RunStore};
 use camerata_llm::failure::FailureClass;
 
 use crate::ai_audit::BatchApi;
@@ -1914,80 +1911,27 @@ pub(crate) fn count_calls(store: &RunStore) {
     let _ = store.persist();
 }
 
-/// What the stored calls and the stored batch rows of the run in `dir` cost in all. Every stored call counts, a reply later
-/// set aside included: the money was paid either way. A spend limit on a resume counts this whole
-/// figure up front ([`crate::cost_cap::RunControls::stored_spend_usd`]).
+/// What the stored calls, the stored batch rows and the finder's stored pieces of the run in
+/// `dir` cost in all, as far as they can be priced (see [`super::resume_cost::stored_spend`],
+/// which also names what cannot be). A spend limit on a resume counts this whole figure up front
+/// ([`crate::cost_cap::RunControls::stored_spend_usd`]).
 pub(crate) fn stored_spend(dir: &Path) -> f64 {
-    let mut all = 0.0f64;
-    if let Ok(entries) = std::fs::read_dir(dir.join("calls")) {
-        for file in entries
-            .filter_map(Result::ok)
-            .filter_map(|e| read_json::<CallFile>(&e.path()))
-        {
-            for entry in file.entries.values() {
-                all += entry.cost_usd;
-            }
-        }
-    }
-    // The fetched rows of the batches the run submitted live under `batches/`, not `calls/`. A
-    // stage's checkpoint replays them onto the meter as resumed usage, so the stored figure has to
-    // hold them too, or the limit would take off more than it ever added.
-    if let Ok(entries) = std::fs::read_dir(dir.join("batches")) {
-        for batch in entries
-            .filter_map(Result::ok)
-            .filter_map(|e| read_json::<BatchFile>(&e.path()))
-        {
-            for row in batch.rows.iter().flatten() {
-                for paid in [row.response.as_ref(), row.billed.as_ref()]
-                    .into_iter()
-                    .flatten()
-                {
-                    all += paid.cost_usd.unwrap_or(0.0);
-                }
-            }
-        }
-    }
-    all + stored_finder_spend(dir)
+    super::resume_cost::stored_spend(dir).usd
 }
 
-/// What the agent finder's stored pieces in `dir` cost: the finder keeps each finished piece (and
-/// its joints call) in its stage checkpoint (`checkpoints/finder_<repo>.jsonl`), never under
-/// `calls/`, and a resume replays every one of them onto the meter as resumed usage. So the
-/// stored figure holds them too, the last line of each key as the replay reads it, priced from
-/// its tokens when no cost was recorded, as the replay prices it. Other stages' checkpoint lines
-/// are not added: their replies are already under `calls/` or `batches/`.
-fn stored_finder_spend(dir: &Path) -> f64 {
-    let checkpoints = crate::checkpoint::checkpoint_dir_of(dir);
-    let Ok(entries) = std::fs::read_dir(&checkpoints) else {
-        return 0.0;
+/// Every reply a stored batch row was paid for (its response, and what a refused row billed),
+/// for the stored figure ([`super::resume_cost::stored_spend`]).
+pub(super) fn stored_batch_payments(dir: &Path) -> Vec<StoredResponse> {
+    let Ok(entries) = std::fs::read_dir(dir.join("batches")) else {
+        return Vec::new();
     };
-    let mut all = 0.0f64;
-    for entry in entries.filter_map(Result::ok) {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(stem) = name
-            .strip_suffix(".jsonl")
-            .filter(|s| s.starts_with("finder_"))
-        else {
-            continue;
-        };
-        for line in crate::checkpoint::StageCheckpoint::new(&checkpoints, stem).absorbed() {
-            all += line.cost_usd.unwrap_or_else(|| {
-                crate::llm::usage_cost_usd(
-                    &line.model,
-                    &crate::llm::CallUsage {
-                        input: line.input_tokens,
-                        output: line.output_tokens,
-                        cache_read: line.cache_read_input_tokens,
-                        cache_creation: line.cache_creation_input_tokens,
-                        cache_creation_1h: None,
-                    },
-                    crate::llm::PriceBasis::realtime(),
-                )
-                .unwrap_or(0.0)
-            });
-        }
-    }
-    all
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|e| read_json::<BatchFile>(&e.path()))
+        .flat_map(|batch| batch.rows.unwrap_or_default())
+        .flat_map(|row| [row.response, row.billed])
+        .flatten()
+        .collect()
 }
 
 /// The model the group reviewer's stored replies in `dir` came from: the requested model of the
@@ -2019,98 +1963,7 @@ pub(crate) fn stored_group_review_model(dir: &Path) -> Option<String> {
     found.into_iter().max().map(|(_, model)| model)
 }
 
-/// Whether every part of `kind` for `repo` in the plan is done. A call whose repo the prompt did
-/// not name is matched against the parts of that kind in any repo.
-fn part_finished(record: &RunRecord, kind: PartKind, repo: &str) -> bool {
-    let mut parts = record
-        .plan
-        .iter()
-        .filter(|p| p.kind == kind && (repo.is_empty() || p.repo.is_empty() || p.repo == repo))
-        .peekable();
-    parts.peek().is_some() && parts.all(|p| p.status == PartStatus::Done)
-}
-
-/// What a resume of `record` would cost, from the stored files of `dir`.
-pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstimate {
-    let mut stored = 0usize;
-    let mut again = 0usize;
-    let mut spent = 0.0f64;
-    let stored_usd = stored_spend(dir);
-    if let Ok(entries) = std::fs::read_dir(dir.join("calls")) {
-        for file in entries
-            .filter_map(Result::ok)
-            .filter_map(|e| read_json::<CallFile>(&e.path()))
-        {
-            for entry in file.entries.values() {
-                if entry_replays(entry, file.kind) {
-                    stored += 1;
-                    spent += entry.cost_usd;
-                } else if !part_finished(record, file.kind, &file.repo) {
-                    // A call that came back unusable or failed is owed again only while its part
-                    // is open. A finished part read its item on a later try (under another
-                    // request): the entry is a superseded first try and owes nothing.
-                    again += 1;
-                }
-            }
-        }
-    }
-    let average = if stored > 0 {
-        spent / stored as f64
-    } else {
-        0.0
-    };
-    let unreached = record
-        .plan
-        .iter()
-        .filter(|p| {
-            p.kind.is_model_work() && matches!(p.status, PartStatus::Pending | PartStatus::Running)
-        })
-        .count();
-    let again_usd = again as f64 * average;
-    let (usd, basis) = match record.estimate_usd {
-        Some(full) if unreached > 0 => (
-            (full - spent).max(again_usd),
-            format!(
-                "the run's own pre-flight estimate of ${full:.2}, less the ${spent:.2} already \
-                 spent; {unreached} stage(s) had not finished"
-            ),
-        ),
-        _ if unreached > 0 => (
-            again_usd,
-            format!(
-                "{again} call(s) at the ${average:.4} average of the stored ones; {unreached} \
-                 stage(s) had not finished and this run recorded no estimate for them"
-            ),
-        ),
-        _ => (
-            again_usd,
-            format!("{again} call(s) at the ${average:.4} average of the stored ones"),
-        ),
-    };
-    ResumeEstimate {
-        remaining: record
-            .remaining_parts()
-            .iter()
-            .map(|p| {
-                let status = match p.status {
-                    PartStatus::Failed => "failed",
-                    PartStatus::Running => "was running",
-                    _ => "not started",
-                };
-                if p.repo.is_empty() {
-                    format!("{} ({status})", p.kind.label())
-                } else {
-                    format!("{}: {} ({status})", p.repo, p.kind.label())
-                }
-            })
-            .collect(),
-        calls_stored: stored,
-        calls_to_send_again: again,
-        usd,
-        stored_usd,
-        basis,
-    }
-}
+pub(crate) use super::resume_cost::estimate_remaining;
 
 #[cfg(test)]
 mod unrun_row_tests {
