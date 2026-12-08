@@ -208,7 +208,9 @@ fn check(seed: u64) {
     // A place reported unchanged is a window of kept lines that stayed contiguous.
     for radius in [0usize, 1, 3] {
         for line in 1..=c.old.len() {
-            if m.place_changed(PATH, line, radius) {
+            if m.place_changed(PATH, line, radius)
+                .expect("a repository path")
+            {
                 continue;
             }
             let lo = line.saturating_sub(radius).max(1);
@@ -230,7 +232,11 @@ fn check(seed: u64) {
         // And a deleted line's place is always changed.
         for line in 1..=c.old.len() {
             if !c.kept[line - 1] {
-                assert!(m.place_changed(PATH, line, radius), "seed {seed}");
+                assert!(
+                    m.place_changed(PATH, line, radius)
+                        .expect("a repository path"),
+                    "seed {seed}"
+                );
             }
         }
     }

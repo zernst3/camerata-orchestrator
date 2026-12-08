@@ -127,7 +127,10 @@ fn ten_lines_inserted_above_line_40_move_it_to_line_50() {
         deleted("src/acme.rs", 100, 1)
     );
     assert_eq!(m.map_line("src/acme.rs", 91), kept("src/acme.rs", 101));
-    assert_eq!(m.path_fate("src/acme.rs"), PathFate::Same);
+    assert_eq!(
+        m.path_fate("src/acme.rs").expect("a repository path"),
+        PathFate::Same
+    );
 }
 
 #[test]
@@ -204,10 +207,12 @@ rename to src/new.rs
         assert_eq!(m.map_line("src/old.rs", line), kept("src/new.rs", line));
     }
     assert_eq!(
-        m.path_fate("src/old.rs"),
+        m.path_fate("src/old.rs").expect("a repository path"),
         PathFate::RenamedTo("src/new.rs".into())
     );
-    assert!(!m.place_changed("src/old.rs", 40, 3));
+    assert!(!m
+        .place_changed("src/old.rs", 40, 3)
+        .expect("a repository path"));
 }
 
 #[test]
@@ -243,7 +248,7 @@ index 1111111..2222222 100644
         kept("src/new name.rs", 23)
     );
     assert_eq!(
-        m.path_fate("src/old name.rs"),
+        m.path_fate("src/old name.rs").expect("a repository path"),
         PathFate::RenamedTo("src/new name.rs".into())
     );
 }
@@ -265,8 +270,13 @@ index 1111111..0000000
     for line in [1, 3, 500] {
         assert_eq!(m.map_line("gone.txt", line), Ok(LineFate::FileRemoved));
     }
-    assert_eq!(m.path_fate("gone.txt"), PathFate::Removed);
-    assert!(m.place_changed("gone.txt", 2, 0));
+    assert_eq!(
+        m.path_fate("gone.txt").expect("a repository path"),
+        PathFate::Removed
+    );
+    assert!(m
+        .place_changed("gone.txt", 2, 0)
+        .expect("a repository path"));
 }
 
 #[test]
@@ -277,8 +287,13 @@ fn an_unchanged_file_maps_every_line_to_itself_without_being_listed() {
         &numstat(&["11 1 src/acme.rs"]),
     );
     assert_eq!(m.map_line("src/other.rs", 40), kept("src/other.rs", 40));
-    assert_eq!(m.path_fate("src/other.rs"), PathFate::Same);
-    assert!(!m.place_changed("src/other.rs", 40, 100));
+    assert_eq!(
+        m.path_fate("src/other.rs").expect("a repository path"),
+        PathFate::Same
+    );
+    assert!(!m
+        .place_changed("src/other.rs", 40, 100)
+        .expect("a repository path"));
     let empty = DiffMap::from_git_text(&GitTexts::default()).expect("no change is a valid diff");
     assert_eq!(empty.map_line("a.rs", 7), kept("a.rs", 7));
 }
@@ -299,8 +314,8 @@ index 0000000..3e75765
         &[&["A", "new file.txt"]],
         &numstat(&["1 0 new file.txt"]),
     );
-    assert!(m.is_added("new file.txt"));
-    assert!(!m.is_added("other.txt"));
+    assert!(m.is_added("new file.txt").expect("a repository path"));
+    assert!(!m.is_added("other.txt").expect("a repository path"));
 }
 
 #[test]
@@ -318,8 +333,11 @@ index e69de29..0000000
         &[&["A0", "empty"], &["D0", "was empty"]],
         &numstat(&["0 0 empty", "0 0 was empty"]),
     );
-    assert!(m.is_added("empty"));
-    assert_eq!(m.path_fate("was empty"), PathFate::Removed);
+    assert!(m.is_added("empty").expect("a repository path"));
+    assert_eq!(
+        m.path_fate("was empty").expect("a repository path"),
+        PathFate::Removed
+    );
 }
 
 #[test]
@@ -331,7 +349,7 @@ new mode 100755
 ";
     let m = map(patch, &[&["M=", "run.sh"]], &numstat(&["0 0 run.sh"]));
     assert_eq!(m.map_line("run.sh", 3), kept("run.sh", 3));
-    assert!(!m.place_changed("run.sh", 3, 5));
+    assert!(!m.place_changed("run.sh", 3, 5).expect("a repository path"));
 }
 
 #[test]
@@ -358,12 +376,14 @@ Binary files a/a b.bin and b/c d.bin differ
             path: "logo.png".into()
         })
     );
-    assert!(m.place_changed("logo.png", 1, 0));
+    assert!(m
+        .place_changed("logo.png", 1, 0)
+        .expect("a repository path"));
     assert_eq!(
-        m.path_fate("a b.bin"),
+        m.path_fate("a b.bin").expect("a repository path"),
         PathFate::RenamedTo("c d.bin".into())
     );
-    assert!(m.place_changed("a b.bin", 1, 0));
+    assert!(m.place_changed("a b.bin", 1, 0).expect("a repository path"));
 }
 
 #[test]
@@ -408,7 +428,7 @@ rename to \"tab\\there.txt\"
     );
     assert_eq!(m.map_line("quo\"te.txt", 2), kept("quo\"te.txt", 3));
     assert_eq!(
-        m.path_fate("plain.txt"),
+        m.path_fate("plain.txt").expect("a repository path"),
         PathFate::RenamedTo("tab\there.txt".into())
     );
 }
@@ -495,7 +515,7 @@ index 0000000..f73f309
 ";
     let m = map(patch, &[&["T", "link"]], &numstat(&["1 1 link"]));
     assert_eq!(m.map_line("link", 1), Ok(LineFate::FileRemoved));
-    assert!(m.is_added("link"));
+    assert!(m.is_added("link").expect("a repository path"));
 }
 
 #[test]
@@ -518,7 +538,7 @@ index 1111111..2222222 100644
     assert_eq!(m.map_line("a.txt", 10), deleted("a.txt", 10, 1));
     assert_eq!(m.map_line("a.txt", 11), kept("a.txt", 11));
     assert_eq!(m.map_line("a.txt", 13), deleted("a.txt", 13, 1));
-    assert!(!m.place_changed("a.txt", 11, 0));
+    assert!(!m.place_changed("a.txt", 11, 0).expect("a repository path"));
 }
 
 #[test]
@@ -541,11 +561,21 @@ fn a_place_is_changed_when_a_line_within_the_radius_was_deleted() {
         &numstat(&["11 1 src/acme.rs"]),
     );
     // Line 90 was replaced.
-    assert!(m.place_changed("src/acme.rs", 90, 0));
-    assert!(m.place_changed("src/acme.rs", 87, 3));
-    assert!(m.place_changed("src/acme.rs", 93, 3));
-    assert!(!m.place_changed("src/acme.rs", 86, 3));
-    assert!(!m.place_changed("src/acme.rs", 94, 3));
+    assert!(m
+        .place_changed("src/acme.rs", 90, 0)
+        .expect("a repository path"));
+    assert!(m
+        .place_changed("src/acme.rs", 87, 3)
+        .expect("a repository path"));
+    assert!(m
+        .place_changed("src/acme.rs", 93, 3)
+        .expect("a repository path"));
+    assert!(!m
+        .place_changed("src/acme.rs", 86, 3)
+        .expect("a repository path"));
+    assert!(!m
+        .place_changed("src/acme.rs", 94, 3)
+        .expect("a repository path"));
 }
 
 #[test]
@@ -556,13 +586,27 @@ fn an_insertion_inside_or_at_the_edge_of_the_window_changes_the_place() {
         &[&["M", "src/acme.rs"]],
         &numstat(&["11 1 src/acme.rs"]),
     );
-    assert!(m.place_changed("src/acme.rs", 40, 0));
-    assert!(m.place_changed("src/acme.rs", 39, 0));
-    assert!(m.place_changed("src/acme.rs", 42, 2));
-    assert!(m.place_changed("src/acme.rs", 37, 2));
-    assert!(!m.place_changed("src/acme.rs", 43, 2));
-    assert!(!m.place_changed("src/acme.rs", 36, 2));
-    assert!(!m.place_changed("src/acme.rs", 20, 5));
+    assert!(m
+        .place_changed("src/acme.rs", 40, 0)
+        .expect("a repository path"));
+    assert!(m
+        .place_changed("src/acme.rs", 39, 0)
+        .expect("a repository path"));
+    assert!(m
+        .place_changed("src/acme.rs", 42, 2)
+        .expect("a repository path"));
+    assert!(m
+        .place_changed("src/acme.rs", 37, 2)
+        .expect("a repository path"));
+    assert!(!m
+        .place_changed("src/acme.rs", 43, 2)
+        .expect("a repository path"));
+    assert!(!m
+        .place_changed("src/acme.rs", 36, 2)
+        .expect("a repository path"));
+    assert!(!m
+        .place_changed("src/acme.rs", 20, 5)
+        .expect("a repository path"));
 }
 
 #[test]
@@ -572,8 +616,12 @@ fn a_huge_radius_does_not_overflow() {
         &[&["M", "src/acme.rs"]],
         &numstat(&["11 1 src/acme.rs"]),
     );
-    assert!(m.place_changed("src/acme.rs", 1, usize::MAX));
-    assert!(m.place_changed("src/acme.rs", usize::MAX, usize::MAX));
+    assert!(m
+        .place_changed("src/acme.rs", 1, usize::MAX)
+        .expect("a repository path"));
+    assert!(m
+        .place_changed("src/acme.rs", usize::MAX, usize::MAX)
+        .expect("a repository path"));
 }
 
 // ---- fail closed: malformed or truncated text is an error, never an empty map ----

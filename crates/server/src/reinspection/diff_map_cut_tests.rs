@@ -108,7 +108,10 @@ rename to c
         &[&["R100", "a b/c", "c"]],
         &numstat(&["0 0 a b/c => c"]),
     );
-    assert_eq!(m.path_fate("a b/c"), PathFate::RenamedTo("c".into()));
+    assert_eq!(
+        m.path_fate("a b/c").expect("a repository path"),
+        PathFate::RenamedTo("c".into())
+    );
 }
 
 #[test]
@@ -151,7 +154,9 @@ index 84028a9..4a1e9ab 160000
         &[&["M", "vendor/lib"]],
         &numstat(&["1 1 vendor/lib"]),
     );
-    assert!(m.place_changed("vendor/lib", 1, 0));
+    assert!(m
+        .place_changed("vendor/lib", 1, 0)
+        .expect("a repository path"));
 }
 
 #[test]
@@ -186,7 +191,9 @@ new mode 100755
         &numstat(&["- - b in.dat => b out.dat", "- - tool.bin"]),
     );
     assert_eq!(m.map_line("b in.dat", 3), kept("b out.dat", 3));
-    assert!(!m.place_changed("tool.bin", 1, 2));
+    assert!(!m
+        .place_changed("tool.bin", 1, 2)
+        .expect("a repository path"));
 }
 
 #[test]
@@ -230,7 +237,7 @@ index 1111111..0000000
     };
     let counts = numstat(&["0 1 s1"]);
     let m = DiffMap::from_git_text(&texts(whole.as_bytes(), &names, &counts)).expect("maps");
-    assert!(m.is_added("s1"));
+    assert!(m.is_added("s1").expect("a repository path"));
     let why = refused(removal.as_bytes(), &names, &counts);
     assert!(why.to_string().contains("no block for s1"), "{why}");
 }

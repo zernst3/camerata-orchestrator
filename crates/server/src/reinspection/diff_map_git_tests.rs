@@ -6,7 +6,25 @@
 
 use std::path::Path;
 
+use camerata_api_types::limits::{LimitKey, Limits, SavedLimits};
+
 use super::*;
+
+/// Every limit at its default, through the saved-settings path a project uses.
+fn defaults() -> Limits {
+    SavedLimits::default()
+        .resolve()
+        .expect("the defaults resolve")
+}
+
+/// The limits with the Rename limit setting saved as `n`.
+fn with_rename_limit(n: u64) -> Limits {
+    let mut saved = SavedLimits::default();
+    saved
+        .run
+        .insert(LimitKey::RenameLimit.id().to_string(), serde_json::json!(n));
+    saved.resolve().expect("the rename limit resolves")
+}
 
 /// The system git in `dir` with the test identity, started offline; raw stdout.
 fn git(dir: &Path, args: &[&str]) -> Vec<u8> {
@@ -141,11 +159,12 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
         ("diff.context", "7"),
         ("color.ui", "always"),
         ("diff.relative", "true"),
+        ("diff.renameLimit", "1"),
     ] {
         git(&dir, &["config", key, value]);
     }
 
-    let m = diff_map_between(&dir, &from, &to)
+    let m = diff_map_between(&dir, &from, &to, &defaults())
         .await
         .expect("the commits compare");
 
@@ -159,11 +178,15 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
         })
     );
     assert_eq!(m.map_line("src/acme.rs", 51), kept("src/acme.rs", 63));
-    assert!(m.place_changed("src/acme.rs", 50, 0));
-    assert!(!m.place_changed("src/acme.rs", 45, 2));
+    assert!(m
+        .place_changed("src/acme.rs", 50, 0)
+        .expect("a repository path"));
+    assert!(!m
+        .place_changed("src/acme.rs", 45, 2)
+        .expect("a repository path"));
 
     assert_eq!(
-        m.path_fate("src/old name.rs"),
+        m.path_fate("src/old name.rs").expect("a repository path"),
         PathFate::RenamedTo("src/new name.rs".into())
     );
     assert_eq!(m.map_line("src/old name.rs", 4), kept("src/new name.rs", 4));
@@ -189,23 +212,32 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
     assert_eq!(m.map_line(odd, 1), kept(odd, 2));
     assert_eq!(m.map_line("target.txt", 1), kept("target.txt", 1));
     assert_eq!(
-        m.path_fate("pic in.bin"),
+        m.path_fate("pic in.bin").expect("a repository path"),
         PathFate::RenamedTo("pic out.bin".into())
     );
-    assert!(!m.place_changed("pic in.bin", 1, 0));
-    assert!(m.is_added("empty.txt"));
-    assert_eq!(m.path_fate("kept empty.txt"), PathFate::Same);
+    assert!(!m
+        .place_changed("pic in.bin", 1, 0)
+        .expect("a repository path"));
+    assert!(m.is_added("empty.txt").expect("a repository path"));
+    assert_eq!(
+        m.path_fate("kept empty.txt").expect("a repository path"),
+        PathFate::Same
+    );
     #[cfg(unix)]
     {
         assert_eq!(m.map_line("run.sh", 1), kept("run.sh", 1));
-        assert!(!m.place_changed("run.sh", 1, 3));
-        assert!(!m.place_changed("tool.bin", 1, 3));
+        assert!(!m.place_changed("run.sh", 1, 3).expect("a repository path"));
+        assert!(!m
+            .place_changed("tool.bin", 1, 3)
+            .expect("a repository path"));
         assert_eq!(m.map_line("link", 1), Ok(LineFate::FileRemoved));
-        assert!(m.is_added("link"));
+        assert!(m.is_added("link").expect("a repository path"));
     }
 
     // The same commit on both sides is an empty map, not an error.
-    let same = diff_map_between(&dir, &to, &to).await.expect("compares");
+    let same = diff_map_between(&dir, &to, &to, &defaults())
+        .await
+        .expect("compares");
     assert_eq!(same, DiffMap::default());
 }
 
@@ -224,7 +256,7 @@ async fn a_commit_that_is_not_there_is_an_error_in_a_plain_sentence() {
     write(&dir, "a.txt", b"a\n");
     let sha = commit(&dir, "one");
     let missing = "0123456789abcdef0123456789abcdef01234567";
-    let why = diff_map_between(&dir, &sha, missing)
+    let why = diff_map_between(&dir, &sha, missing, &defaults())
         .await
         .expect_err("a missing commit is refused");
     assert!(why.to_string().contains("git could not compare"), "{why}");
@@ -235,7 +267,7 @@ async fn a_commit_name_that_is_not_a_full_sha_is_refused_before_git_starts() {
     let tmp = tempfile::TempDir::new().expect("a folder");
     let built = crate::workspace::test_seams::commands_built();
     for bad in ["HEAD", "--output=/tmp/x", "abc123", ""] {
-        let why = diff_map_between(tmp.path(), bad, bad)
+        let why = diff_map_between(tmp.path(), bad, bad, &defaults())
             .await
             .expect_err("refused");
         assert!(matches!(why, DiffMapError::NotACommit { .. }), "{why}");
@@ -245,4 +277,126 @@ async fn a_commit_name_that_is_not_a_full_sha_is_refused_before_git_starts() {
         built,
         "git was started"
     );
+}
+
+/// A repository where two files were renamed and edited (renames git finds only by comparing
+/// content), with the repository's own `diff.renameLimit` set to `repo_limit`.
+fn two_edited_renames(repo_limit: &str) -> (tempfile::TempDir, std::path::PathBuf, String, String) {
+    let tmp = tempfile::TempDir::new().expect("a folder");
+    let dir = tmp.path().join("acme-app");
+    std::fs::create_dir_all(&dir).expect("a folder");
+    git(&dir, &["init", "-q"]);
+    write(
+        &dir,
+        "src/billing.rs",
+        numbered("billing", 1..=40).as_bytes(),
+    );
+    write(
+        &dir,
+        "src/invoices.rs",
+        numbered("invoices", 1..=40).as_bytes(),
+    );
+    let from = commit(&dir, "one");
+    git(&dir, &["mv", "src/billing.rs", "src/payments.rs"]);
+    git(&dir, &["mv", "src/invoices.rs", "src/receipts.rs"]);
+    let mut payments = String::from("edited payments\n");
+    payments.push_str(&numbered("billing", 1..=40));
+    write(&dir, "src/payments.rs", payments.as_bytes());
+    let mut receipts = String::from("edited receipts\n");
+    receipts.push_str(&numbered("invoices", 1..=40));
+    write(&dir, "src/receipts.rs", receipts.as_bytes());
+    let to = commit(&dir, "two");
+    git(&dir, &["config", "diff.renameLimit", repo_limit]);
+    (tmp, dir, from, to)
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_map_refuses_when_git_skips_rename_detection() {
+    if !git_installed() {
+        eprintln!("SKIPPED the_map_refuses_when_git_skips_rename_detection: no git");
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    // The repository's own config would let git search; the setting (1 file) does not.
+    let (_tmp, dir, from, to) = two_edited_renames("100000");
+    let why = diff_map_between(&dir, &from, &to, &with_rename_limit(1))
+        .await
+        .expect_err("a skipped rename search is refused, never read as removed files");
+    assert_eq!(why, DiffMapError::RenamesSkipped { limit: 1 });
+    let sentence = why.to_string();
+    for needed in [
+        "Rename limit",
+        "(1)",
+        "Settings, This project, Limits",
+        "Compare closer commits",
+    ] {
+        assert!(
+            sentence.contains(needed),
+            "{needed:?} missing from: {sentence}"
+        );
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_rename_limit_setting_not_the_repository_config_decides_the_search() {
+    if !git_installed() {
+        eprintln!(
+            "SKIPPED the_rename_limit_setting_not_the_repository_config_decides_the_search: \
+             no git"
+        );
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    // The repository's own config would make git give up at once; the setting's default does
+    // not, so both renames are found.
+    let (_tmp, dir, from, to) = two_edited_renames("1");
+    let m = diff_map_between(&dir, &from, &to, &defaults())
+        .await
+        .expect("the default Rename limit finds both renames");
+    assert_eq!(
+        m.path_fate("src/billing.rs"),
+        Ok(PathFate::RenamedTo("src/payments.rs".into()))
+    );
+    assert_eq!(
+        m.path_fate("src/invoices.rs"),
+        Ok(PathFate::RenamedTo("src/receipts.rs".into()))
+    );
+    assert_eq!(m.map_line("src/billing.rs", 1), kept("src/payments.rs", 2));
+    assert_eq!(
+        m.map_line("src/invoices.rs", 40),
+        kept("src/receipts.rs", 41)
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_file_renamed_with_most_of_it_rewritten_reads_as_removed_and_added() {
+    if !git_installed() {
+        eprintln!(
+            "SKIPPED a_file_renamed_with_most_of_it_rewritten_reads_as_removed_and_added: no git"
+        );
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().expect("a folder");
+    let dir = tmp.path().join("acme-app");
+    std::fs::create_dir_all(&dir).expect("a folder");
+    git(&dir, &["init", "-q"]);
+    write(&dir, "src/old.rs", numbered("old", 1..=20).as_bytes());
+    let from = commit(&dir, "one");
+    git(&dir, &["mv", "src/old.rs", "src/new.rs"]);
+    // Below git's 50% similarity: four of twenty lines kept.
+    let mut rewritten = numbered("old", 1..=4);
+    rewritten.push_str(&numbered("rewritten", 5..=20));
+    write(&dir, "src/new.rs", rewritten.as_bytes());
+    let to = commit(&dir, "two");
+    let m = diff_map_between(&dir, &from, &to, &defaults())
+        .await
+        .expect("the commits compare");
+    // Not followed: matching it by content is #428's job.
+    assert_eq!(m.path_fate("src/old.rs"), Ok(PathFate::Removed));
+    assert_eq!(m.map_line("src/old.rs", 1), Ok(LineFate::FileRemoved));
+    assert_eq!(m.is_added("src/new.rs"), Ok(true));
 }

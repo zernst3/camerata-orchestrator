@@ -30,18 +30,32 @@
 //! the diff does not list cannot be checked that way: if it decodes like a listed one, it is read
 //! as that one, as the inspection's own file list already does.
 //!
+//! Every question takes a path written from the top of the repository, as git and the
+//! inspection's file list write it. A path the diff does not name is an unchanged file only when it
+//! is written so; anything else (absolute, climbing out with `..`, `./` in front) is refused
+//! ([`LineError::NotARepositoryPath`]) rather than mapped to itself.
+//!
+//! The map follows lines, not content. A block moved within a file or to another file reads as
+//! deleted at its old place and added at its new one, and a file renamed with more than half of it
+//! rewritten reads as removed plus a new file. So "deleted" and "removed" do not mean "gone":
+//! matching moved code by its content is #428's job, which must not report those problems as fixed.
+//!
 //! Line numbers are 1-based. A [`Hunk`] keeps git's numbering for `--unified=0`: a side with no
 //! lines names the line before the change (`@@ -39,0 +40,10 @@` inserts ten lines after old
 //! line 39).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+
+use camerata_api_types::limits::{LimitKey, SETTINGS_PLACE};
 
 use crate::client_source::rescan::parse_name_status_z;
 
+mod git;
 mod numstat;
 mod parse;
 mod raw;
+
+pub use git::diff_map_between;
 
 use numstat::Counts;
 use parse::{Body, FileDiff};
@@ -104,11 +118,17 @@ pub enum DiffMapError {
     NotACommit { given: String },
     #[error("git could not compare the two commits: {why}.")]
     Git { why: String },
+    /// git gave up looking for renamed files: more were removed and added than the Rename limit
+    /// setting allows. A moved file would read as removed and every problem in it as fixed.
+    #[error("{}", renames_skipped(*.limit))]
+    RenamesSkipped { limit: u64 },
 }
 
-/// Why one line could not be followed.
+/// Why one line or one file could not be followed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LineError {
+    #[error("{path:?} is not a path from the top of the repository, so it cannot be followed.")]
+    NotARepositoryPath { path: String },
     #[error("Line numbers start at 1.")]
     NotALine,
     #[error("{path} is a binary file that changed, so its lines cannot be followed.")]
@@ -130,13 +150,47 @@ enum OldEntry {
     Removed,
 }
 
-/// The map from the earlier commit to the later one. A path the diff does not name is unchanged.
+/// The map from the earlier commit to the later one. A repository path the diff does not name is
+/// unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiffMap {
     /// Every file of the earlier commit the diff names.
     old: BTreeMap<String, OldEntry>,
     /// Files of the later commit that were not in the earlier one.
     added: BTreeSet<String>,
+}
+
+/// The refusal when git skipped rename detection: it names the setting, its value and what to do.
+fn renames_skipped(limit: u64) -> String {
+    let setting = LimitKey::RenameLimit.spec().label;
+    format!(
+        "git stopped looking for renamed files because more files were removed and added than \
+         the {setting} setting allows ({limit}), so a moved file would look removed and every \
+         problem in it fixed. Compare closer commits, or raise {setting} in {SETTINGS_PLACE}."
+    )
+}
+
+/// A path the diff does not name is answered as an unchanged file only when it is written the
+/// way git and the inspection's file list write a path: from the top of the repository, parts
+/// joined by `/`, none of them empty, `.` or `..`. Anything else (absolute, a drive letter,
+/// climbing out, `./` in front, a doubled or trailing `/`) is refused: read as unchanged, it
+/// would map every line to itself and report every problem in it as still open, unchanged.
+fn unnamed_path(path: &str) -> Result<(), LineError> {
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes.get(2), None | Some(b'/') | Some(b'\\'));
+    let climbs = path
+        .split(['/', '\\'])
+        .any(|part| part == "." || part == "..");
+    let hollow = path.split('/').any(str::is_empty);
+    if drive || climbs || hollow || path.starts_with('\\') {
+        return Err(LineError::NotARepositoryPath {
+            path: path.to_string(),
+        });
+    }
+    Ok(())
 }
 
 fn text(path: &[u8]) -> String {
@@ -332,18 +386,32 @@ impl DiffMap {
     }
 
     /// Where the file at `old_path` in the earlier commit is in the later one.
-    pub fn path_fate(&self, old_path: &str) -> PathFate {
-        match self.old.get(old_path) {
-            None => PathFate::Same,
+    pub fn path_fate(&self, old_path: &str) -> Result<PathFate, LineError> {
+        Ok(match self.old.get(old_path) {
+            None => {
+                unnamed_path(old_path)?;
+                PathFate::Same
+            }
             Some(OldEntry::Removed) => PathFate::Removed,
             Some(OldEntry::Kept { new_path, .. }) if new_path == old_path => PathFate::Same,
             Some(OldEntry::Kept { new_path, .. }) => PathFate::RenamedTo(new_path.clone()),
-        }
+        })
     }
 
     /// Whether `new_path` is a file of the later commit that the earlier one did not have.
-    pub fn is_added(&self, new_path: &str) -> bool {
-        self.added.contains(new_path)
+    pub fn is_added(&self, new_path: &str) -> Result<bool, LineError> {
+        if self.added.contains(new_path) {
+            return Ok(true);
+        }
+        // Named by the diff as a file of both commits, or else it must read as a repository path.
+        if !self
+            .old
+            .values()
+            .any(|e| matches!(e, OldEntry::Kept { new_path: n, .. } if n == new_path))
+        {
+            unnamed_path(new_path)?;
+        }
+        Ok(false)
     }
 
     /// Every added file of the later commit, in order.
@@ -358,10 +426,11 @@ impl DiffMap {
         }
         let (path, hunks) = match self.old.get(old_path) {
             None => {
+                unnamed_path(old_path)?;
                 return Ok(LineFate::Kept {
                     path: old_path.to_string(),
                     line: old_line,
-                })
+                });
             }
             Some(OldEntry::Removed) => return Ok(LineFate::FileRemoved),
             Some(OldEntry::Kept {
@@ -417,14 +486,22 @@ impl DiffMap {
     /// and a binary file that changed are always changed; a file the diff does not name, a pure
     /// rename and a mode-only change never are. The "code did not change" guard of #429 errs
     /// toward "changed".
-    pub fn place_changed(&self, old_path: &str, old_line: usize, radius: usize) -> bool {
+    pub fn place_changed(
+        &self,
+        old_path: &str,
+        old_line: usize,
+        radius: usize,
+    ) -> Result<bool, LineError> {
         let hunks = match self.old.get(old_path) {
-            None => return false,
+            None => {
+                unnamed_path(old_path)?;
+                return Ok(false);
+            }
             Some(OldEntry::Removed)
             | Some(OldEntry::Kept {
                 lines: Lines::BinaryChanged,
                 ..
-            }) => return true,
+            }) => return Ok(true),
             Some(OldEntry::Kept {
                 lines: Lines::Hunks(hunks),
                 ..
@@ -432,7 +509,7 @@ impl DiffMap {
         };
         let lo = old_line.saturating_sub(radius).max(1);
         let hi = old_line.saturating_add(radius);
-        hunks.iter().any(|h| {
+        Ok(hunks.iter().any(|h| {
             if h.old_len == 0 {
                 // The gap between old lines `old_start` and `old_start + 1` touches the window
                 // when it is inside it or right at either edge.
@@ -440,7 +517,7 @@ impl DiffMap {
             } else {
                 h.old_start <= hi && h.old_start + h.old_len > lo
             }
-        })
+        }))
     }
 }
 
@@ -485,36 +562,6 @@ fn check_hunks(hunks: &[Hunk], path: Option<&[u8]>) -> Result<(), DiffMapError> 
     Ok(())
 }
 
-/// Arguments that make `git diff` print what [`DiffMap::from_git_text`] reads, whatever the
-/// repository's own settings say: no colour, no external diff or text conversion, `a/` and `b/`
-/// prefixes, names quoted with octal escapes, paths from the top of the repository, renames
-/// found, a submodule shown as its one pointer line and no context fused between hunks.
-const DIFF_ARGS: &[&str] = &[
-    "-c",
-    "core.quotePath=true",
-    "-c",
-    "diff.noprefix=false",
-    "-c",
-    "diff.mnemonicPrefix=false",
-    "-c",
-    "color.ui=never",
-    "diff",
-    "--no-color",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    "--no-relative",
-    "--ignore-submodules=none",
-    "--submodule=short",
-    "--inter-hunk-context=0",
-    "-M",
-];
-
-/// What git writes when it gave up looking for renames (too many files): the diff would show a
-/// moved file as removed and added, and every problem in it as fixed.
-const RENAMES_SKIPPED: &str = "rename detection was skipped";
-
 /// The four texts git prints for one pair of commits, all with renames found (`-M`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GitTexts<'a> {
@@ -528,64 +575,6 @@ pub struct GitTexts<'a> {
     pub raw: &'a [u8],
 }
 
-/// THE thin git caller: map the commit `from` to the commit `to` in the repository at `dir`.
-/// Both must be full shas. Runs the system git four times (through [`crate::workspace::git_command`],
-/// killed if the future is dropped) and hands the texts to [`DiffMap::from_git_text`].
-pub async fn diff_map_between(dir: &Path, from: &str, to: &str) -> Result<DiffMap, DiffMapError> {
-    for given in [from, to] {
-        if !crate::client_source::git::is_full_sha(given) {
-            return Err(DiffMapError::NotACommit {
-                given: given.to_string(),
-            });
-        }
-    }
-    let patch = run_git_diff(dir, &["--unified=0", from, to]).await?;
-    let names = run_git_diff(dir, &["--name-status", "-z", from, to]).await?;
-    let counts = run_git_diff(dir, &["--numstat", "-z", from, to]).await?;
-    let raw = run_git_diff(dir, &["--raw", "-z", "--no-abbrev", from, to]).await?;
-    DiffMap::from_git_text(&GitTexts {
-        patch: &patch,
-        name_status: &names,
-        numstat: &counts,
-        raw: &raw,
-    })
-}
-
-async fn run_git_diff(dir: &Path, args: &[&str]) -> Result<Vec<u8>, DiffMapError> {
-    let mut cmd = crate::workspace::git_command(Some(dir), crate::workspace::GitEnv::Isolated);
-    cmd.args(DIFF_ARGS)
-        .args(args)
-        .arg("--")
-        .env_remove("GIT_DIFF_OPTS")
-        .env_remove("GIT_EXTERNAL_DIFF")
-        // git translates its warnings; the rename check reads the English one.
-        .env("LC_ALL", "C")
-        .env("LANGUAGE", "C")
-        .stdin(std::process::Stdio::null());
-    let out = cmd.output().await.map_err(|e| DiffMapError::Git {
-        why: if e.kind() == std::io::ErrorKind::NotFound {
-            "git is not installed on this computer".to_string()
-        } else {
-            format!("git could not be started ({e})")
-        },
-    })?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if !out.status.success() {
-        let first = stderr.lines().next().unwrap_or("no reason given").trim();
-        return Err(DiffMapError::Git {
-            why: first.to_string(),
-        });
-    }
-    if stderr.contains(RENAMES_SKIPPED) {
-        return Err(DiffMapError::Git {
-            why: "git skipped looking for renamed files because too many changed, so a moved \
-                  file would look removed"
-                .to_string(),
-        });
-    }
-    Ok(out.stdout)
-}
-
 #[cfg(test)]
 #[path = "diff_map_tests.rs"]
 mod tests;
@@ -593,6 +582,10 @@ mod tests;
 #[cfg(test)]
 #[path = "diff_map_cut_tests.rs"]
 mod cut_tests;
+
+#[cfg(test)]
+#[path = "diff_map_path_tests.rs"]
+mod path_tests;
 
 #[cfg(test)]
 #[path = "diff_map_property_tests.rs"]

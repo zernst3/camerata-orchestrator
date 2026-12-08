@@ -58,6 +58,9 @@ fn the_owner_defaults_are_the_registry_defaults() {
     // The constant the agent turns limit replaced was 40; the default keeps today's behavior.
     assert_eq!(d(LimitKey::AgentTurns), Some(40));
     assert_eq!(registry_limits().agents_at_once(), 3);
+    // git's own default for `git diff` (PO ruling on #427: a setting with a default).
+    assert_eq!(d(LimitKey::RenameLimit), Some(1_000));
+    assert_eq!(registry_limits().rename_limit(), 1_000);
 }
 
 #[test]
@@ -82,6 +85,7 @@ fn the_settings_rows_follow_the_po_flow_order() {
             "Container timeout",
             "Work in progress",
             "Usage line",
+            "Rename limit",
         ]
     );
 }
