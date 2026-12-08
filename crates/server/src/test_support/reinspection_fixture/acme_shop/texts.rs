@@ -160,7 +160,7 @@ import { buildCsv } from "./csv-rows";
 
 export function exportOrders(req: Request, res: Response) {
   try {
-    res.type("text/csv").send(buildCsv(req.query));
+    res.send(buildCsv(req.query));
   } catch (err) {
     sendError(res, err);
   }
@@ -177,7 +177,7 @@ import { sendError } from "../http/errors";
 
 export function exportOrders(req: Request, res: Response) {
   try {
-    res.type("text/csv").send(buildCsv(req.query));
+    res.send(buildCsv(req.query));
   } catch (err) {
     sendError(res, err);
   }
