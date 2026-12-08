@@ -8297,7 +8297,30 @@ in-memory copies (transcripts, finished jobs). Both scan entry points (`start_au
 run's `SessionSink` snapshot again after stage 2, just before the run and the inspection are saved,
 so the sessions of the rule fit judge, the group reviewer and the possible-duplicate check are
 recorded too (#831; `client_source/stage2_sessions_tests.rs` drives both paths over a stand-in
-`claude` that writes session files, then deletes). Kept on purpose: the review draft and the inspection,
+`claude` that writes session files, then deletes).
+
+**The session list on disk (#889).** A saved inspection holds a run's session ids only when the run
+finishes, so every Claude Code spawn is also recorded on a list on disk BEFORE the call is made
+(`camerata_llm::session_sink`: `SessionSink::journaled(path)`, and `try_record` called by
+`cli_attempt` ahead of the spawn). A line is one JSON `ModelSession` (`session_id`, `cwd`,
+`created_at`), appended, flushed and `sync_all`ed, with the folder synced when the file is new. The
+file is `model-sessions.jsonl` in the run's folder (`session_lists::run_list_path`), opened by the
+app's scan job, the resume and `camerata inspect` through `session_lists::sink_for_run`, so a
+resume appends to the same file and keeps the earlier attempt's ids. A call with no run folder (the
+synchronous audit route, an alternatives rescan, `audit_repos_controlled`) uses
+`<state folder>/model-sessions/<project id>.jsonl` (`sink_for_loose`; `no-project.jsonl` without a
+project). Fail closed: when the list cannot be written, `try_record` returns an error and
+`cli_attempt` stops before the spawn with "This call was not made: ... Nothing was sent to the
+model."; a run with no run folder gets `SessionSink::refusing`, which refuses every call. The
+purge reads the lists of every saved run that covers the checkout and the project's loose lists
+(`purge::plan`, `delete_project`), as well as the inspections, and plans the session steps before
+the saved-run step that removes the run's folder (and the list in it). A list that cannot be read is
+a refused step and never read as empty. `run_import::import_cli_run` merges the run's list into the
+report's `provenance.model_sessions` (`session_lists::merge_run_sessions`) so the project's
+inspection carries it. The server's test seam `CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE` (compiled
+only under `test`/`test-support`) fails the job after stage 1 for `session_list_tests.rs`.
+
+Kept on purpose: the review draft and the inspection,
 both of which hold finding excerpts that are part of the delivered product. Everything checked and
 found to hold no client code is listed in `storage::DATA_DIR_ENTRIES`; a test proves it covers every
 store `AppState` opens.

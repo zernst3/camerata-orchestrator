@@ -440,6 +440,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
                         PurgedKind::ServerScanCache
                             | PurgedKind::SavedRun
                             | PurgedKind::ModelSessionFile
+                            | PurgedKind::ModelSessionList
                             | PurgedKind::InMemory
                     ) && !is_set_file(&s.item.path)
                 });
@@ -496,6 +497,8 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         }
     };
 
+    // The lists of sessions that runs and calls kept on disk as they made their calls (#889).
+    let mut session_lists: Vec<PathBuf> = Vec::new();
     for cli in &cli_dirs {
         // Per-checkout bookkeeping that is not already in a repo plan.
         let canon = |p: &Path| crate::onboard::finding_context::canonicalize_existing_prefix(p);
@@ -566,7 +569,12 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
             ));
         }
         for dir in runs.mine {
+            session_lists.push(crate::session_lists::run_list_path(&dir));
             add(&mut extras, path_step("saved run", dir));
+        }
+        for list in crate::session_lists::loose_lists_for(cli, &project.id) {
+            session_lists.push(list.clone());
+            add(&mut extras, path_step("model session list", list));
         }
         for dir in runs.shared {
             kept.push(KeptItem {
@@ -596,6 +604,20 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
             .map(|s| s.session_id)
             .filter(|id| is_session_id(id))
             .collect();
+        for list in &session_lists {
+            match crate::session_lists::read_list(list) {
+                Ok(sessions) => ids.extend(
+                    sessions
+                        .into_iter()
+                        .map(|s| s.session_id)
+                        .filter(|id| is_session_id(id)),
+                ),
+                // Never read as empty: the record says sessions may remain.
+                Err(why) => not_reached.push(format!(
+                    "The session list {why}; check the Claude Code sessions of this project by hand."
+                )),
+            }
+        }
         ids.sort();
         ids.dedup();
         for id in ids {

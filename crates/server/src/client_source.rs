@@ -73,6 +73,8 @@ mod rescan_tests;
 #[cfg(test)]
 mod resurrection_tests;
 #[cfg(test)]
+mod session_list_tests;
+#[cfg(test)]
 mod source_file_tests;
 #[cfg(test)]
 mod stage2_sessions_tests;

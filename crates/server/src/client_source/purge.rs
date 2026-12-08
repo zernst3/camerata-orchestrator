@@ -246,6 +246,39 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
         }
     }
 
+    // Claude Code session files (#889): every session on a saved inspection of the project AND
+    // every session on a list a run or a call kept on disk as it made its calls. The lists are
+    // what reaches a run that failed, was killed or never saved an inspection, and the earlier
+    // attempt of a resumed run. They come before the saved runs below, whose folders hold them.
+    if let Some(claude_dir) = &state.storage_roots.claude_projects_dir {
+        let mut ids: Vec<String> = state
+            .inspections
+            .list(&target.project_id)
+            .into_iter()
+            .flat_map(|e| e.model_sessions)
+            .map(|s| s.session_id)
+            .collect();
+        let mut lists: Vec<PathBuf> = Vec::new();
+        for cli_dir in &state_dirs {
+            for run in crate::run_store::runs_covering(&cli_dir.join("runs"), &checkout) {
+                lists.push(crate::session_lists::run_list_path(&run));
+            }
+            lists.extend(crate::session_lists::loose_lists_for(
+                cli_dir,
+                &target.project_id,
+            ));
+        }
+        for list in lists {
+            match crate::session_lists::read_list(&list) {
+                Ok(sessions) => ids.extend(sessions.into_iter().map(|s| s.session_id)),
+                // Never read as empty: an unreadable list is a refused step, so the record says
+                // sessions may remain.
+                Err(why) => steps.push(refused_step(PurgedKind::ModelSessionFile, &list, why)),
+            }
+        }
+        session_steps(claude_dir, ids, &mut steps).await;
+    }
+
     // Saved runs (`runs/<id>/`): the model answers of every run that inspected this checkout.
     for cli_dir in &state_dirs {
         for path in crate::run_store::runs_covering(&cli_dir.join("runs"), &checkout) {
@@ -311,60 +344,10 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
         }
     }
 
-    // Claude Code session files for every session recorded on any of the project's inspections.
-    if let Some(claude_dir) = &state.storage_roots.claude_projects_dir {
-        let mut ids: Vec<String> = state
-            .inspections
-            .list(&target.project_id)
-            .into_iter()
-            .flat_map(|e| e.model_sessions)
-            .map(|s| s.session_id)
-            .collect();
-        ids.sort();
-        ids.dedup();
-        for id in ids.into_iter().filter(|id| is_session_id(id)) {
-            let claude_dir = claude_dir.clone();
-            let id_for_walk = id.clone();
-            let dir_for_walk = claude_dir.clone();
-            let found = tokio::task::spawn_blocking(move || {
-                find_session_paths(&dir_for_walk, &id_for_walk)
-            })
-            .await
-            .unwrap_or_default();
-            if found.is_empty() {
-                steps.push(PurgeStep {
-                    item: PurgedItem {
-                        kind: PurgedKind::ModelSessionFile,
-                        path: claude_dir
-                            .join("*")
-                            .join(format!("{id}.jsonl"))
-                            .to_string_lossy()
-                            .into_owned(),
-                        files: 0,
-                        bytes: 0,
-                        outcome: PurgeOutcome::Planned,
-                    },
-                    action: Action::SessionAbsent,
-                });
-                continue;
-            }
-            for (path, is_dir) in found {
-                let totals = walk_totals(&path, &[]);
-                steps.push(PurgeStep {
-                    item: PurgedItem {
-                        kind: PurgedKind::ModelSessionFile,
-                        path: path.to_string_lossy().into_owned(),
-                        files: totals.0,
-                        bytes: totals.1,
-                        outcome: PurgeOutcome::Planned,
-                    },
-                    action: if is_dir {
-                        Action::SessionDir(path)
-                    } else {
-                        Action::Session(path)
-                    },
-                });
-            }
+    // The lists of calls that had no run folder go once their sessions are removed (#889).
+    for cli_dir in &state_dirs {
+        for path in crate::session_lists::loose_lists_for(cli_dir, &target.project_id) {
+            steps.push(file_step(PurgedKind::ModelSessionList, path, cli_dir));
         }
     }
 
@@ -397,6 +380,60 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
 /// the real location of its parent must be inside the real state folder, so a link in the way
 /// (a linked `runs` or `scan-mirrors` folder) can never carry the removal outside. A path that
 /// fails the check becomes a refused step, recorded as failed with nothing removed.
+/// The steps that remove the Claude Code session files of `ids` (each id once, malformed ids
+/// skipped), or note that a recorded session is already gone.
+pub(super) async fn session_steps(
+    claude_dir: &Path,
+    mut ids: Vec<String>,
+    steps: &mut Vec<PurgeStep>,
+) {
+    ids.sort();
+    ids.dedup();
+    for id in ids.into_iter().filter(|id| is_session_id(id)) {
+        let claude_dir = claude_dir.to_path_buf();
+        let id_for_walk = id.clone();
+        let dir_for_walk = claude_dir.clone();
+        let found =
+            tokio::task::spawn_blocking(move || find_session_paths(&dir_for_walk, &id_for_walk))
+                .await
+                .unwrap_or_default();
+        if found.is_empty() {
+            steps.push(PurgeStep {
+                item: PurgedItem {
+                    kind: PurgedKind::ModelSessionFile,
+                    path: claude_dir
+                        .join("*")
+                        .join(format!("{id}.jsonl"))
+                        .to_string_lossy()
+                        .into_owned(),
+                    files: 0,
+                    bytes: 0,
+                    outcome: PurgeOutcome::Planned,
+                },
+                action: Action::SessionAbsent,
+            });
+            continue;
+        }
+        for (path, is_dir) in found {
+            let totals = walk_totals(&path, &[]);
+            steps.push(PurgeStep {
+                item: PurgedItem {
+                    kind: PurgedKind::ModelSessionFile,
+                    path: path.to_string_lossy().into_owned(),
+                    files: totals.0,
+                    bytes: totals.1,
+                    outcome: PurgeOutcome::Planned,
+                },
+                action: if is_dir {
+                    Action::SessionDir(path)
+                } else {
+                    Action::Session(path)
+                },
+            });
+        }
+    }
+}
+
 fn file_step(kind: PurgedKind, path: PathBuf, root: &Path) -> PurgeStep {
     if let Some(why) = outside_state_folder(&path, root) {
         return refused_step(kind, &path, why);

@@ -2403,7 +2403,8 @@ is a clone of this repo (the same `owner/repo` as GitHub says) and shows the lis
 remove: the checkout, any worktrees, its scan caches, the command-line cache, any scan mirrors (the
 private copies of the code a scan that was stopped part way left behind), the old copies a
 state folder move left behind (shown in the record as a count of untraceable working copies) and the Claude Code
-session files that hold the code it sent to the model. If the operator has uncommitted changes, or commits
+session files that hold the code it sent to the model, including those of a scan that failed, was
+stopped or never saved an inspection (Camerata lists each session on disk before the model call is made). If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.
 Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it), and nothing is removed from any folder that is not this repo's clone

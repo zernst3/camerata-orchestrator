@@ -42,6 +42,9 @@ pub enum PurgedKind {
     /// in the record as one item holding a count; the folder names go only to the operator's log.
     UntraceableCopy,
     ModelSessionFile,
+    /// The list of Claude Code sessions a call kept on disk as it was made (#889), removed once
+    /// the sessions it names are.
+    ModelSessionList,
     InMemory,
 }
 
@@ -59,6 +62,7 @@ impl PurgedKind {
             PurgedKind::ScanMirror => "scan mirror",
             PurgedKind::UntraceableCopy => "untraceable copies",
             PurgedKind::ModelSessionFile => "model session file",
+            PurgedKind::ModelSessionList => "model session list",
             PurgedKind::InMemory => "in-memory copy",
         }
     }

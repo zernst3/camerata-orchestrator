@@ -1619,7 +1619,10 @@ async fn run_inspect_pipeline_as(
     // builds it; every `claude -p` it spawns is remembered so source deletion can find the
     // session files). Held for the whole run: the audit uses it, and so does the group reviewer
     // once every row-adding pass is done.
-    let sessions = camerata_server::llm::SessionSink::new();
+    // Each session goes on the run's list in its folder before its call is made (#889), so a run
+    // that fails, is killed or is never imported still leaves the ids "Delete source" reads. A run
+    // that could not be saved has no list: its Claude Code calls are refused.
+    let sessions = camerata_server::session_lists::sink_for_run(store.as_deref());
     let ai_review_blocked = matches!(&backend_resolution, BackendResolution::Blocked { .. });
     let llm_backend = match &backend_resolution {
         BackendResolution::Api => camerata_server::llm::Backend::Api,

@@ -154,6 +154,7 @@ pub mod schedule_history;
 pub mod schedules;
 pub mod scope_registration;
 pub mod seed;
+pub mod session_lists;
 pub mod severity_bounds;
 pub mod stage_models;
 pub mod stage_telemetry;
@@ -2890,7 +2891,9 @@ async fn onboard_audit(
         // the run's control, so a short drop costs minutes, never the run, and a long one trips
         // the outage stop and no later stage sends. This route saves no run, so the seam has no
         // journal, and it never runs a batch (`synchronous_scan_mode`).
-        let sessions = crate::llm::SessionSink::new();
+        // Each session goes on this project's list on disk before its call is made (#889), so a
+        // run that returns early or crashes still leaves the ids "Delete source" needs.
+        let sessions = crate::session_lists::sink_for_loose(project_id.as_deref());
         let real = crate::onboard::build_llm(
             state.credential_store.as_ref(),
             review_backend,
@@ -3752,7 +3755,11 @@ pub(crate) async fn start_audit_job(
             }
             // The run's own delimiter seed, carried with the audit future below (never global).
             let token_seed = run_store.as_ref().map(|s| s.nonce_seed());
-            let sessions = crate::llm::SessionSink::new();
+            // Each session goes on the run's list in its folder before its call is made (#889):
+            // a job that fails after stage 1, a run that is killed and the attempt a resume
+            // continues all leave their ids where "Delete source" reads them. A run that could
+            // not be saved has no list, so its CLI calls are refused.
+            let sessions = crate::session_lists::sink_for_run(run_store.as_deref());
             let llm_backend = match &backend_resolution {
                 crate::llm::BackendResolution::Api => crate::llm::Backend::Api,
                 _ => crate::llm::Backend::Cli,
@@ -3909,6 +3916,17 @@ pub(crate) async fn start_audit_job(
                     .await;
             // Stage 1's sessions; taken again after stage 2, before the run is saved (#831).
             report.provenance.model_sessions = sessions.snapshot();
+            // TEST SUPPORT (#889): the job fails here, after stage 1's model calls and before any
+            // inspection is saved, the way a preview or dependency audit tool that cannot be
+            // provisioned ends it. Production builds have no such seam.
+            #[cfg(any(test, feature = "test-support"))]
+            if std::env::var_os("CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE").is_some() {
+                body_jobs.fail(
+                    &body_jid,
+                    "a tool could not be provisioned (test seam)".to_string(),
+                );
+                return;
+            }
             // A repo that could not be read is on the report as not inspected, never just
             // absent, and the manifest is corrected for it before it is stored.
             record_unresolved_repos_before_storing(
