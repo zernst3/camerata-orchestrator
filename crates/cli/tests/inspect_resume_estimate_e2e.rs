@@ -533,3 +533,83 @@ fn a_resume_counts_the_finders_stored_pieces_and_what_they_cost() {
         );
     });
 }
+
+/// The product owner's ruling on #576: under a spend limit, a resume whose estimate nothing can
+/// price says so in plain words ("Estimate not known. The run stops if it reaches your spend
+/// limit."), and the run-time spend guard then stops it at that limit. The first attempt stored
+/// the finder's pieces and no other call, so nothing prices the group review and the fix text.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_whose_estimate_is_not_known_says_so_and_stops_at_the_spend_limit() {
+    if !typst_available("a_resume_whose_estimate_is_not_known_stops_at_the_limit") {
+        return;
+    }
+    on_a_big_stack(async {
+        let _env = env();
+        let repo = tempfile::tempdir().unwrap();
+        stage_fixture(repo.path());
+        let out = tempfile::tempdir().unwrap();
+        let export = out.path().join("inspect.zip");
+        let pieces = Arc::new(AtomicUsize::new(0));
+        let agent: Arc<dyn PieceAgent> = Arc::new(CleanReader {
+            pieces: pieces.clone(),
+        });
+        let model = Model::new(true);
+        let err = with_agent_override(
+            agent.clone(),
+            Box::pin(run_inspect_pipeline_with(
+                args(repo.path(), &export, FinderChoice::Agent),
+                true,
+                &camerata_server::credentials::MemoryCredentialStore::new(),
+                Seams {
+                    resume: None,
+                    llm: Some(&model),
+                    preflight_sink: &|_| {},
+                    tools: None,
+                },
+            )),
+        )
+        .await
+        .expect_err("a run whose group review failed is not exported");
+        let run_id = the_run_id(&err);
+        let stored_usd = pieces.load(Ordering::SeqCst) as f64 * PIECE_USD;
+        assert!(stored_usd > 0.0, "the finder ran");
+
+        // The provider is back, each call billed $0.01. The limit leaves half a call's worth
+        // for what remains: the guard admits the first call and nothing after it.
+        model.down.store(false, Ordering::SeqCst);
+        let before = model.calls.load(Ordering::SeqCst);
+        let limit = stored_usd + 0.005;
+        let (text, result) = with_agent_override(
+            agent,
+            Box::pin(resume_text(&model, &run_id, &export, Some(limit))),
+        )
+        .await;
+        assert!(
+            line(&text, "estimated cost of the remaining work:").contains("not known"),
+            "nothing prices the stages left:\n{text}"
+        );
+        assert!(
+            text.contains("Estimate not known. The run stops if it reaches your spend limit."),
+            "the pre-flight says the limit is what holds the spend:\n{text}"
+        );
+        assert!(!text.contains('\u{2014}'), "{text}");
+
+        // The guard held the limit: the run stopped there, incomplete, one call past it at most.
+        let err = result.expect_err("the spend limit stops the resume before the work is done");
+        assert!(
+            matches!(err, InspectError::IncompleteRun(_)),
+            "the run is saved as incomplete: {err}"
+        );
+        let reasons = saved_record(&run_id)["incomplete_reasons"].to_string();
+        assert!(
+            reasons.contains("the spend limit stopped the run"),
+            "the spend limit is named as the stop: {reasons}"
+        );
+        let sent = model.calls.load(Ordering::SeqCst) - before;
+        assert!(
+            stored_usd + sent as f64 * 0.01 <= limit + 0.01 + 1e-9,
+            "{sent} call(s) sent past a limit of ${limit:.3} with ${stored_usd:.2} stored"
+        );
+    });
+}

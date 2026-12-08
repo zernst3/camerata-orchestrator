@@ -401,3 +401,91 @@ fn a_stored_cost_that_cannot_be_priced_refuses_a_resume_under_a_limit() {
         preview.refusal
     );
 }
+
+/// The finder also keeps marker lines: `<key>#refused` for a piece the model refused and
+/// `<key>#split` for one that ended on a stop that repeats. Neither is a finished piece: a resume
+/// runs that piece again as two halves (`<key>/a`, `<key>/b`), and a finished half is half a
+/// piece, as the cost checkpoint counts it. Every line was paid for, so its cost is still in the
+/// stored figure, but a marker's cost stays out of the cost of one piece. The joints call, kept
+/// under `joints:<digest>`, is not a piece either.
+#[test]
+#[serial_test::serial(process_env)]
+fn refused_and_split_markers_are_not_finished_pieces_and_a_half_counts_half() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    agent_finder(&store);
+    let mut controls = crate::cost_cap::RunControls::default();
+    controls.checkpoint.plan = Some(CheckpointPlan {
+        pieces: 4,
+        per_piece_usd: 0.4,
+        joints_usd: 0.1,
+        ..CheckpointPlan::default()
+    });
+    store.arm_checkpoint(&mut controls);
+    set_all(&store, PartStatus::Failed, PartStatus::Pending);
+    // Attempt 1: p1 came back refused and p3 ended on a stop that repeats; a later attempt
+    // finished p1's first half; p2 finished whole.
+    store_finder_line(&store, "acme/api#1:0000aaaa#refused", "claude-a", Some(0.1));
+    store_finder_line(&store, "acme/api#3:0000cccc#split", "claude-a", Some(0.05));
+    store_finder_line(&store, "acme/api#1:0000aaaa/a", "claude-a", Some(0.1));
+    store_finder_line(&store, "acme/api#2:0000bbbb", "claude-a", Some(0.2));
+    store_finder_line(&store, "joints:0123abcd", "claude-a", Some(0.02));
+
+    let estimate = estimate_of(&store);
+    // Every line was paid for.
+    assert!(
+        (estimate.stored_usd - 0.47).abs() < 1e-9,
+        "{estimate:?}"
+    );
+    // 1.5 pieces finished (p2 and half of p1), so 2.5 of the plan's 4 are left, priced at the
+    // cost of the finished ones ($0.30 for 1.5 pieces, $0.20 each) plus the joints call.
+    let text = estimate.render();
+    assert!(
+        text.contains("finder: 1.5 piece(s) stored and not run again; 2.5 to run"),
+        "{text}"
+    );
+    assert!(
+        (estimate.usd - (2.5 * 0.2 + 0.1)).abs() < 1e-9,
+        "{estimate:?}"
+    );
+    assert!(estimate_line(&text).contains("$0.2000 each"), "{text}");
+}
+
+/// The product owner's ruling on #576: an estimate nothing can price does not refuse the resume,
+/// but under a spend limit the pre-flight says in plain words that the limit is what holds the
+/// spend. With no limit it says nothing of a limit.
+#[test]
+#[serial_test::serial(process_env)]
+fn under_a_spend_limit_an_estimate_not_known_says_the_run_stops_at_the_limit() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    store.lock_state().record.estimate_usd = None;
+    store_call(&store, "scan one", PartKind::Scan, failed_call());
+    set_all(&store, PartStatus::Failed, PartStatus::Pending);
+
+    let text = estimate_of(&store).render();
+    assert!(estimate_line(&text).contains("not known"), "{text}");
+    assert!(
+        !text.contains("The run stops if it reaches your spend limit"),
+        "no limit was set:\n{text}"
+    );
+
+    // The cockpit's preview, under the limit the run saved.
+    store.save_spend_limit(Some(5.0)).unwrap();
+    let id = store.run_id();
+    drop(store);
+    let preview = preview_resume(&id).unwrap();
+    assert!(
+        preview
+            .text
+            .contains("Estimate not known. The run stops if it reaches your spend limit."),
+        "{}",
+        preview.text
+    );
+    assert_eq!(
+        preview.refusal, None,
+        "an estimate that is not known does not refuse the resume"
+    );
+}
