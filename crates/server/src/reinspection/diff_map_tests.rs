@@ -4,21 +4,50 @@
 
 use super::*;
 
-/// `git diff --name-status -z -M` text for `entries` (status, then one or two paths).
-fn name_status(entries: &[&[&str]]) -> Vec<u8> {
-    let mut out = Vec::new();
+pub(super) const OLD_ID: &str = "1111111111111111111111111111111111111111";
+pub(super) const NEW_ID: &str = "2222222222222222222222222222222222222222";
+pub(super) const NO_ID: &str = "0000000000000000000000000000000000000000";
+pub(super) const EMPTY_ID: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+
+/// What git lists for a diff: the name list and the blob list.
+pub(super) struct Listed {
+    pub(super) names: Vec<u8>,
+    pub(super) raw: Vec<u8>,
+}
+
+/// `git diff --name-status -z -M` and `git diff --raw -z -M --no-abbrev` text for `entries`
+/// (status, then one or two paths). The content changed for `M`, a rename below 100, `A`, `D`
+/// and `T`; it did not for `R100` and for `M=` (a mode change only). `A0` and `D0` add or remove
+/// an empty file.
+pub(super) fn listed(entries: &[&[&str]]) -> Listed {
+    let mut names = Vec::new();
+    let mut raw = Vec::new();
     for entry in entries {
-        for part in *entry {
-            out.extend_from_slice(part.as_bytes());
-            out.push(0);
+        let (status, paths) = entry.split_first().expect("a status");
+        let (letter, old, new) = match *status {
+            "M=" => ("M", OLD_ID, OLD_ID),
+            "A" => ("A", NO_ID, NEW_ID),
+            "A0" => ("A", NO_ID, EMPTY_ID),
+            "D" => ("D", OLD_ID, NO_ID),
+            "D0" => ("D", EMPTY_ID, NO_ID),
+            "R100" => ("R100", OLD_ID, OLD_ID),
+            other => (other, OLD_ID, NEW_ID),
+        };
+        raw.extend_from_slice(format!(":100644 100644 {old} {new} {letter}\0").as_bytes());
+        names.extend_from_slice(format!("{letter}\0").as_bytes());
+        for path in paths {
+            for out in [&mut names, &mut raw] {
+                out.extend_from_slice(path.as_bytes());
+                out.push(0);
+            }
         }
     }
-    out
+    Listed { names, raw }
 }
 
 /// `git diff --numstat -z -M` text for `lines`, each `ADDED REMOVED PATH` or `ADDED REMOVED OLD
 /// => NEW` for a rename (`-` counts for a binary file).
-fn numstat(lines: &[&str]) -> Vec<u8> {
+pub(super) fn numstat(lines: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     for line in lines {
         let mut f = line.splitn(3, ' ');
@@ -32,18 +61,28 @@ fn numstat(lines: &[&str]) -> Vec<u8> {
     out
 }
 
-fn map(patch: &str, names: &[&[&str]], counts: &[u8]) -> DiffMap {
-    DiffMap::from_git_text(patch.as_bytes(), &name_status(names), counts).expect("the diff maps")
+pub(super) fn texts<'a>(patch: &'a [u8], listed: &'a Listed, counts: &'a [u8]) -> GitTexts<'a> {
+    GitTexts {
+        patch,
+        name_status: &listed.names,
+        numstat: counts,
+        raw: &listed.raw,
+    }
 }
 
-fn kept(path: &str, line: usize) -> Result<LineFate, LineError> {
+pub(super) fn map(patch: &str, entries: &[&[&str]], counts: &[u8]) -> DiffMap {
+    let l = listed(entries);
+    DiffMap::from_git_text(&texts(patch.as_bytes(), &l, counts)).expect("the diff maps")
+}
+
+pub(super) fn kept(path: &str, line: usize) -> Result<LineFate, LineError> {
     Ok(LineFate::Kept {
         path: path.to_string(),
         line,
     })
 }
 
-fn deleted(path: &str, start: usize, len: usize) -> Result<LineFate, LineError> {
+pub(super) fn deleted(path: &str, start: usize, len: usize) -> Result<LineFate, LineError> {
     Ok(LineFate::Deleted {
         path: path.to_string(),
         replaced_by: LineSpan { start, len },
@@ -51,7 +90,7 @@ fn deleted(path: &str, start: usize, len: usize) -> Result<LineFate, LineError> 
 }
 
 /// Ten lines inserted above line 40 (after line 39), and one more edit far below.
-const INSERT_ABOVE: &str = "\
+pub(super) const INSERT_ABOVE: &str = "\
 diff --git a/src/acme.rs b/src/acme.rs
 index 1111111..2222222 100644
 --- a/src/acme.rs
@@ -128,12 +167,11 @@ index 1111111..2222222 100644
 -one
 ";
     // The second hunk is out of order: malformed.
-    assert!(DiffMap::from_git_text(
+    refused(
         patch.as_bytes(),
-        &name_status(&[&["M", "a.txt"]]),
-        &numstat(&["0 3 a.txt"])
-    )
-    .is_err());
+        &listed(&[&["M", "a.txt"]]),
+        &numstat(&["0 3 a.txt"]),
+    );
     let patch = "\
 diff --git a/a.txt b/a.txt
 index 1111111..2222222 100644
@@ -241,7 +279,7 @@ fn an_unchanged_file_maps_every_line_to_itself_without_being_listed() {
     assert_eq!(m.map_line("src/other.rs", 40), kept("src/other.rs", 40));
     assert_eq!(m.path_fate("src/other.rs"), PathFate::Same);
     assert!(!m.place_changed("src/other.rs", 40, 100));
-    let empty = DiffMap::from_git_text(b"", b"", b"").expect("no change is a valid diff");
+    let empty = DiffMap::from_git_text(&GitTexts::default()).expect("no change is a valid diff");
     assert_eq!(empty.map_line("a.rs", 7), kept("a.rs", 7));
 }
 
@@ -277,7 +315,7 @@ index e69de29..0000000
 ";
     let m = map(
         patch,
-        &[&["A", "empty"], &["D", "was empty"]],
+        &[&["A0", "empty"], &["D0", "was empty"]],
         &numstat(&["0 0 empty", "0 0 was empty"]),
     );
     assert!(m.is_added("empty"));
@@ -291,7 +329,7 @@ diff --git a/run.sh b/run.sh
 old mode 100644
 new mode 100755
 ";
-    let m = map(patch, &[&["M", "run.sh"]], &numstat(&["0 0 run.sh"]));
+    let m = map(patch, &[&["M=", "run.sh"]], &numstat(&["0 0 run.sh"]));
     assert_eq!(m.map_line("run.sh", 3), kept("run.sh", 3));
     assert!(!m.place_changed("run.sh", 3, 5));
 }
@@ -384,8 +422,12 @@ index 1111111..2222222 100644\n\
 +++ \"b/x\\377.txt\"\n\
 @@ -2,0 +3 @@\n\
 +new\n";
-    let names = b"M\0x\xff.txt\0";
-    let m = DiffMap::from_git_text(patch, names, b"1\t0\tx\xff.txt\0").expect("the diff maps");
+    let listed = Listed {
+        names: b"M\0x\xff.txt\0".to_vec(),
+        raw: format!(":100644 100644 {OLD_ID} {NEW_ID} M\0x\u{fffd}.txt\0").into_bytes(),
+    };
+    let m = DiffMap::from_git_text(&texts(patch, &listed, b"1\t0\tx\xff.txt\0"))
+        .expect("the diff maps");
     let path = "x\u{fffd}.txt";
     assert_eq!(m.map_line(path, 3), kept(path, 4));
 }
@@ -423,11 +465,11 @@ index da58862..2cf65f9 100644
 #[test]
 fn a_whole_diff_with_crlf_line_ends_is_read() {
     let patch = INSERT_ABOVE.replace('\n', "\r\n");
-    let m = DiffMap::from_git_text(
+    let m = DiffMap::from_git_text(&texts(
         patch.as_bytes(),
-        &name_status(&[&["M", "src/acme.rs"]]),
+        &listed(&[&["M", "src/acme.rs"]]),
         &numstat(&["11 1 src/acme.rs"]),
-    )
+    ))
     .expect("the diff maps");
     assert_eq!(m.map_line("src/acme.rs", 40), kept("src/acme.rs", 50));
 }
@@ -536,8 +578,8 @@ fn a_huge_radius_does_not_overflow() {
 
 // ---- fail closed: malformed or truncated text is an error, never an empty map ----
 
-fn refused(patch: &[u8], names: &[u8], counts: &[u8]) -> DiffMapError {
-    match DiffMap::from_git_text(patch, names, counts) {
+pub(super) fn refused(patch: &[u8], listed: &Listed, counts: &[u8]) -> DiffMapError {
+    match DiffMap::from_git_text(&texts(patch, listed, counts)) {
         Ok(m) => panic!("expected an error, got {m:?}"),
         Err(e) => e,
     }
@@ -546,13 +588,10 @@ fn refused(patch: &[u8], names: &[u8], counts: &[u8]) -> DiffMapError {
 #[test]
 fn text_that_is_not_a_diff_is_an_error() {
     let one = numstat(&["1 1 a.txt"]);
-    refused(b"hello\n", b"", b"");
-    refused(b"fatal: bad revision\n", b"M\0a.txt\0", &one);
-    refused(
-        b"--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n",
-        b"M\0a.txt\0",
-        &one,
-    );
+    let a = listed(&[&["M", "a.txt"]]);
+    refused(b"hello\n", &listed(&[]), b"");
+    refused(b"fatal: bad revision\n", &a, &one);
+    refused(b"--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n", &a, &one);
 }
 
 #[test]
@@ -560,7 +599,7 @@ fn a_hunk_cut_short_is_an_error() {
     let cut = &INSERT_ABOVE[..INSERT_ABOVE.find("+e\n").unwrap()];
     refused(
         cut.as_bytes(),
-        &name_status(&[&["M", "src/acme.rs"]]),
+        &listed(&[&["M", "src/acme.rs"]]),
         &numstat(&["11 1 src/acme.rs"]),
     );
 }
@@ -570,7 +609,7 @@ fn text_cut_in_the_middle_of_a_line_is_an_error() {
     let cut = INSERT_ABOVE.trim_end_matches('\n');
     refused(
         cut.as_bytes(),
-        &name_status(&[&["M", "src/acme.rs"]]),
+        &listed(&[&["M", "src/acme.rs"]]),
         &numstat(&["11 1 src/acme.rs"]),
     );
 }
@@ -578,7 +617,7 @@ fn text_cut_in_the_middle_of_a_line_is_an_error() {
 #[test]
 fn a_diff_cut_between_files_disagrees_with_the_name_list() {
     let patch = INSERT_ABOVE;
-    let names = name_status(&[&["M", "src/acme.rs"], &["M", "src/later.rs"]]);
+    let names = listed(&[&["M", "src/acme.rs"], &["M", "src/later.rs"]]);
     let counts = numstat(&["11 1 src/acme.rs", "1 1 src/later.rs"]);
     let why = refused(patch.as_bytes(), &names, &counts);
     assert!(why.to_string().contains("src/later.rs"), "{why}");
@@ -586,8 +625,8 @@ fn a_diff_cut_between_files_disagrees_with_the_name_list() {
 
 #[test]
 fn a_name_list_cut_in_the_middle_is_an_error() {
-    let mut names = name_status(&[&["M", "src/acme.rs"]]);
-    names.pop();
+    let mut names = listed(&[&["M", "src/acme.rs"]]);
+    names.names.pop();
     refused(
         INSERT_ABOVE.as_bytes(),
         &names,
@@ -597,9 +636,11 @@ fn a_name_list_cut_in_the_middle_is_an_error() {
 
 #[test]
 fn a_diff_with_no_name_list_is_an_error() {
+    let mut names = listed(&[&["M", "src/acme.rs"]]);
+    names.names.clear();
     refused(
         INSERT_ABOVE.as_bytes(),
-        b"",
+        &names,
         &numstat(&["11 1 src/acme.rs"]),
     );
 }
@@ -618,7 +659,7 @@ index 1111111..2222222 100644
 ";
     refused(
         patch.as_bytes(),
-        &name_status(&[&["M", "a.txt"]]),
+        &listed(&[&["M", "a.txt"]]),
         &numstat(&["2 1 a.txt"]),
     );
 }
@@ -639,7 +680,7 @@ index 1111111..2222222 100644
 ";
     refused(
         patch.as_bytes(),
-        &name_status(&[&["M", "a.txt"]]),
+        &listed(&[&["M", "a.txt"]]),
         &numstat(&["1 1 a.txt"]),
     );
 }
@@ -658,7 +699,7 @@ fn bad_hunk_headers_are_an_error() {
         );
         refused(
             patch.as_bytes(),
-            &name_status(&[&["M", "a.txt"]]),
+            &listed(&[&["M", "a.txt"]]),
             &numstat(&["1 1 a.txt"]),
         );
     }
@@ -669,7 +710,7 @@ fn an_unknown_header_line_is_an_error() {
     let patch = "diff --git a/a.txt b/a.txt\nsomething else\n";
     refused(
         patch.as_bytes(),
-        &name_status(&[&["M", "a.txt"]]),
+        &listed(&[&["M", "a.txt"]]),
         &numstat(&["0 0 a.txt"]),
     );
 }
@@ -684,7 +725,7 @@ copy to b.txt
 ";
     refused(
         patch.as_bytes(),
-        &name_status(&[&["C100", "a.txt", "b.txt"]]),
+        &listed(&[&["C100", "a.txt", "b.txt"]]),
         &numstat(&["0 0 a.txt => b.txt"]),
     );
 }
@@ -695,7 +736,7 @@ fn the_same_old_path_twice_is_an_error() {
     let patch = format!("{block}{block}");
     refused(
         patch.as_bytes(),
-        &name_status(&[&["M", "a.txt"]]),
+        &listed(&[&["M", "a.txt"]]),
         &numstat(&["0 0 a.txt"]),
     );
 }
@@ -714,7 +755,7 @@ rename to c.txt
 ";
     refused(
         patch.as_bytes(),
-        &name_status(&[&["R100", "a.txt", "c.txt"], &["R100", "b.txt", "c.txt"]]),
+        &listed(&[&["R100", "a.txt", "c.txt"], &["R100", "b.txt", "c.txt"]]),
         &numstat(&["0 0 a.txt => c.txt", "0 0 b.txt => c.txt"]),
     );
 }
@@ -732,7 +773,7 @@ index 1111111..2222222 100644
 ";
     refused(
         patch.as_bytes(),
-        &name_status(&[&["M", "a.txt"], &["M", "b.txt"]]),
+        &listed(&[&["M", "a.txt"], &["M", "b.txt"]]),
         &numstat(&["1 1 a.txt"]),
     );
 }
@@ -770,7 +811,7 @@ index 0000000..3e75765
 ";
     refused(
         added.as_bytes(),
-        &name_status(&[&["A", "n.txt"]]),
+        &listed(&[&["A", "n.txt"]]),
         &numstat(&["1 0 n.txt"]),
     );
     let removed = "\
@@ -784,13 +825,13 @@ index 3e75765..0000000
 ";
     refused(
         removed.as_bytes(),
-        &name_status(&[&["D", "g.txt"]]),
+        &listed(&[&["D", "g.txt"]]),
         &numstat(&["0 1 g.txt"]),
     );
     let both = "diff --git a/b.txt b/b.txt\nnew file mode 100644\ndeleted file mode 100644\n";
     refused(
         both.as_bytes(),
-        &name_status(&[&["A", "b.txt"]]),
+        &listed(&[&["A", "b.txt"]]),
         &numstat(&["0 0 b.txt"]),
     );
 }
@@ -800,7 +841,7 @@ fn a_rename_with_one_side_or_that_is_also_an_addition_is_an_error() {
     let one_side = "diff --git a/a.txt b/b.txt\nsimilarity index 100%\nrename from a.txt\n";
     refused(
         one_side.as_bytes(),
-        &name_status(&[&["R100", "a.txt", "b.txt"]]),
+        &listed(&[&["R100", "a.txt", "b.txt"]]),
         &numstat(&["0 0 a.txt => b.txt"]),
     );
     let added = "\
@@ -811,159 +852,7 @@ rename to b.txt
 ";
     refused(
         added.as_bytes(),
-        &name_status(&[&["R100", "a.txt", "b.txt"]]),
+        &listed(&[&["R100", "a.txt", "b.txt"]]),
         &numstat(&["0 0 a.txt => b.txt"]),
-    );
-}
-
-// ---- review round 1: a cut inside the last file's header, odd but valid input ----
-
-/// A rename with edits, as git prints it.
-const RENAME_WITH_EDITS: &str = "\
-diff --git a/src/old.rs b/src/new.rs
-similarity index 90%
-rename from src/old.rs
-rename to src/new.rs
-index 1111111..2222222 100644
---- a/src/old.rs
-+++ b/src/new.rs
-@@ -3 +3 @@
--three
-+THREE
-";
-
-#[test]
-fn a_diff_cut_inside_the_last_files_header_is_an_error() {
-    let names = name_status(&[&["R090", "src/old.rs", "src/new.rs"]]);
-    let counts = numstat(&["1 1 src/old.rs => src/new.rs"]);
-    // The whole text maps.
-    DiffMap::from_git_text(RENAME_WITH_EDITS.as_bytes(), &names, &counts).expect("maps");
-    // Cut at every line break before the first hunk: each cut is refused, never read as a pure
-    // rename with every line kept.
-    let mut at = 0;
-    while let Some(next) = RENAME_WITH_EDITS[at..].find('\n') {
-        at += next + 1;
-        if at >= RENAME_WITH_EDITS.find("+THREE").unwrap() {
-            break;
-        }
-        let cut = &RENAME_WITH_EDITS[..at];
-        assert!(
-            DiffMap::from_git_text(cut.as_bytes(), &names, &counts).is_err(),
-            "a cut after {:?} was read as complete",
-            cut.lines().last()
-        );
-    }
-}
-
-#[test]
-fn a_mode_change_with_edits_cut_before_its_index_line_is_an_error() {
-    let whole = "\
-diff --git a/run.sh b/run.sh
-old mode 100644
-new mode 100755
-index 1111111..2222222
---- a/run.sh
-+++ b/run.sh
-@@ -1 +1 @@
--echo a
-+echo b
-";
-    let names = name_status(&[&["M", "run.sh"]]);
-    let counts = numstat(&["1 1 run.sh"]);
-    DiffMap::from_git_text(whole.as_bytes(), &names, &counts).expect("maps");
-    let cut = &whole[..whole.find("index").unwrap()];
-    let why = refused(cut.as_bytes(), &names, &counts);
-    assert!(why.to_string().contains("run.sh"), "{why}");
-    // A block with nothing after its `diff --git` line is cut too.
-    let bare = "diff --git a/run.sh b/run.sh\n";
-    refused(bare.as_bytes(), &names, &numstat(&["0 0 run.sh"]));
-}
-
-#[test]
-fn line_counts_that_disagree_with_the_hunks_are_an_error() {
-    let names = name_status(&[&["M", "src/acme.rs"]]);
-    for counts in [
-        numstat(&["10 1 src/acme.rs"]),
-        numstat(&["11 0 src/acme.rs"]),
-        numstat(&["- - src/acme.rs"]),
-        numstat(&["11 1 src/acme.rs", "1 1 src/more.rs"]),
-        Vec::new(),
-    ] {
-        refused(INSERT_ABOVE.as_bytes(), &names, &counts);
-    }
-    // A binary file counted as text.
-    let patch =
-        "diff --git a/x.bin b/x.bin\nindex 1..2 100644\nBinary files a/x.bin and b/x.bin differ\n";
-    refused(
-        patch.as_bytes(),
-        &name_status(&[&["M", "x.bin"]]),
-        &numstat(&["1 1 x.bin"]),
-    );
-}
-
-#[test]
-fn an_unquoted_rename_whose_header_splits_evenly_follows_its_rename_lines() {
-    // git prints `a/a b/c b/a b/c` for `a b/c` renamed to `c`: the halves are equal, but wrong.
-    let patch = "\
-diff --git a/a b/c b/a b/c
-similarity index 100%
-rename from a b/c
-rename to c
-";
-    let m = map(
-        patch,
-        &[&["R100", "a b/c", "c"]],
-        &numstat(&["0 0 a b/c => c"]),
-    );
-    assert_eq!(m.path_fate("a b/c"), PathFate::RenamedTo("c".into()));
-}
-
-#[test]
-fn two_names_that_read_the_same_are_an_error() {
-    // `a\xff` added and `a\xfe` removed both read as `a\u{fffd}`.
-    let patch = b"diff --git \"a/a\\376\" \"b/a\\376\"\n\
-deleted file mode 100644\n\
-index e69de29..0000000\n\
-diff --git \"a/a\\377\" \"b/a\\377\"\n\
-new file mode 100644\n\
-index 0000000..e69de29\n";
-    let names = b"D\0a\xfe\0A\0a\xff\0";
-    let counts = b"0\t0\ta\xfe\x000\t0\ta\xff\0";
-    let why = refused(patch, names, counts);
-    assert!(
-        why.to_string().contains("two different file names"),
-        "{why}"
-    );
-}
-
-#[test]
-fn a_submodule_pointer_is_one_changed_line() {
-    let patch = "\
-diff --git a/vendor/lib b/vendor/lib
-index 84028a9..4a1e9ab 160000
---- a/vendor/lib
-+++ b/vendor/lib
-@@ -1 +1 @@
--Subproject commit 84028a9c0d2b1f6f8e1c1e3f0b2f0c2d5e6f7a8b
-+Subproject commit 4a1e9ab0c1d2e3f405162738495a6b7c8d9e0f1a
-";
-    let m = map(
-        patch,
-        &[&["M", "vendor/lib"]],
-        &numstat(&["1 1 vendor/lib"]),
-    );
-    assert!(m.place_changed("vendor/lib", 1, 0));
-}
-
-#[test]
-fn a_line_number_near_the_top_of_usize_does_not_overflow() {
-    let m = map(
-        INSERT_ABOVE,
-        &[&["M", "src/acme.rs"]],
-        &numstat(&["11 1 src/acme.rs"]),
-    );
-    assert_eq!(
-        m.map_line("src/acme.rs", usize::MAX),
-        kept("src/acme.rs", usize::MAX - 1)
     );
 }

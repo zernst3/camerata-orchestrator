@@ -94,6 +94,9 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
     write(&dir, "crlf.txt", b"l1\r\nl2\r\nl3\r\n");
     write(&dir, "caf\u{e9} \"quoted\".txt", b"one\ntwo\n");
     write(&dir, "target.txt", b"t\n");
+    write(&dir, "pic in.bin", b"\x00\x01picture");
+    write(&dir, "tool.bin", b"\x00\x01tool");
+    write(&dir, "kept empty.txt", b"");
     #[cfg(unix)]
     std::os::unix::fs::symlink("target.txt", dir.join("link")).expect("a link");
     let from = commit(&dir, "one");
@@ -116,10 +119,14 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir.join("run.sh"), std::fs::Permissions::from_mode(0o755))
             .expect("chmod");
+        std::fs::set_permissions(dir.join("tool.bin"), std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
         std::fs::remove_file(dir.join("link")).expect("unlink");
         write(&dir, "link", b"a file now\n");
     }
     write(&dir, "logo.bin", b"\x00\x02acme");
+    git(&dir, &["mv", "pic in.bin", "pic out.bin"]);
+    write(&dir, "empty.txt", b"");
     write(&dir, "crlf.txt", b"l0\r\nl1\r\nL2\r\nl3\r\n");
     write(&dir, "caf\u{e9} \"quoted\".txt", b"zero\none\ntwo\n");
     let to = commit(&dir, "two");
@@ -181,10 +188,18 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
     let odd = "caf\u{e9} \"quoted\".txt";
     assert_eq!(m.map_line(odd, 1), kept(odd, 2));
     assert_eq!(m.map_line("target.txt", 1), kept("target.txt", 1));
+    assert_eq!(
+        m.path_fate("pic in.bin"),
+        PathFate::RenamedTo("pic out.bin".into())
+    );
+    assert!(!m.place_changed("pic in.bin", 1, 0));
+    assert!(m.is_added("empty.txt"));
+    assert_eq!(m.path_fate("kept empty.txt"), PathFate::Same);
     #[cfg(unix)]
     {
         assert_eq!(m.map_line("run.sh", 1), kept("run.sh", 1));
         assert!(!m.place_changed("run.sh", 1, 3));
+        assert!(!m.place_changed("tool.bin", 1, 3));
         assert_eq!(m.map_line("link", 1), Ok(LineFate::FileRemoved));
         assert!(m.is_added("link"));
     }

@@ -8584,14 +8584,19 @@ problem's line moves when code is added above it, and its file can be renamed or
 before #428 can say "the same problem" or #429 "this place did not change", the engine maps the
 inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs` does that.
 
-- **Input.** Three texts git prints for the same pair of commits: `git diff -M --unified=0` (each
-  file's runs of changed lines, renames paired), `git diff --name-status -z -M` (every path
-  touched) and `git diff --numstat -z -M` (each file's lines gained and lost). The second is read
-  by the rescan's `parse_name_status_z` and must name exactly the paths the first names, so a
-  diff cut short between two files is caught. Each file's hunks must add up to the third's
-  counts (binary to `-`), so a diff cut inside the last file's header is caught too: cut before
-  its `index` line, a rename with edits would read as a pure rename and a mode change with edits
-  as a mode change only, with every line kept.
+- **Input.** Four texts git prints for the same pair of commits (`GitTexts`), all with `-M`:
+  `git diff --unified=0` (each file's runs of changed lines, renames paired),
+  `git diff --name-status -z` (every path touched), `git diff --raw -z --no-abbrev` (each file's
+  old and new blob ids) and `git diff --numstat -z` (each file's lines gained and lost). The name
+  list is read by the rescan's `parse_name_status_z` and must name exactly the paths the diff
+  names, so a diff cut short between two files is caught. The blob list says which blocks must
+  exist and which must show changes: a block shows hunks or "Binary files" exactly when its blob
+  ids differ (or an added or removed file is not empty). So a diff cut inside the last file's
+  header, which would read as a pure rename or a mode change only with every line kept, is
+  caught, binary files included, and so is a type change whose added block was cut away. Each
+  file's hunks must add up to the line counts, so a cut between two hunks of the last file is
+  caught too; a binary file whose content did not change (moved or made executable) is counted
+  `-` by git and shows no body, which the blob list has already vouched for.
 - **The map** (`DiffMap::from_git_text`, pure). `path_fate(old_path)` is the same path, renamed to
   a new one or removed; `is_added(new_path)` names new files. `map_line(old_path, old_line)` is
   the line's new path and number, deleted with the span of new lines that replaced it
@@ -8609,27 +8614,29 @@ inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs
   map: text cut in a line, a hunk or a file's header, a block with nothing after `diff --git`, a
   hunk with more or fewer lines than its header, hunks out of order or whose numbers disagree, a
   line number above 2^32 - 1, unknown header lines, the same path twice, two files ending at one
-  path, two different names that read the same once decoded, a copy (not asked for), a name list
-  or line counts cut short or disagreeing with the hunks. Only all three texts empty means
+  path, two different names that read the same once decoded, a copy (not asked for), a name list,
+  blob list or line counts cut short or disagreeing with the diff. Only all four texts empty means
   nothing changed. The `diff --git` line is read for paths only when no rename lines name them
   (an unquoted rename can split into two equal but wrong halves).
 - **The git call.** `diff_map_between(dir, from, to)` is the one function that runs git (through
-  `workspace::git_command`, killed on drop), for two full shas only. It fixes the output whatever
-  the repository's settings say (no colour, external diff or text conversion, `a/` and `b/`
+  `workspace::git_command`, killed on drop) four times, for two full shas only. It fixes the
+  output whatever the repository's settings say (no colour, external diff or text conversion, `a/` and `b/`
   prefixes, quoted names, no relative paths, no fused hunks, a submodule as its one pointer line
   under any `diff.submodule` setting), runs git in the C locale so its warnings are in English,
   and refuses when git skipped rename detection because too many files changed, since a moved
-  file would then look removed. No run
-  calls it yet; #428 and #429 will. It uses the system git, so it joins the readers listed under
+  file would then look removed. No run calls it yet; #428 and #429 will. It uses the system git, so it joins the readers listed under
   "Other shell-outs, still on the system git" in section 8; whether it moves to gitoxide before a
   run calls it is open on the PR.
-- **Tests.** `reinspection/diff_map_tests.rs` (every case above on literal diff text, including
-  a cut at every line break of a rename's header), `diff_map/parse.rs` (quoting, header
-  splitting, hunk numbering, bounds), `diff_map/numstat.rs` (records, renames, binaries, cuts),
+- **Tests.** `reinspection/diff_map_tests.rs` (every case above on literal diff text),
+  `diff_map_cut_tests.rs` (a cut at every line break of a rename's header, a binary rename cut
+  before its binary line, a type change with a block cut away), `diff_map/parse.rs` (quoting, header
+  splitting, hunk numbering, bounds), `diff_map/numstat.rs` and `diff_map/raw.rs` (records,
+  renames, binaries, empty files, type changes, cuts),
   `diff_map_property_tests.rs` (3,000 seeded random edit scripts: every surviving line maps to
   the line with identical content, every deletion is reported and absent, a place reported
   unchanged is a contiguous window of kept lines) and `diff_map_git_tests.rs` (the real git on a
-  repository built in the test, under settings that change how git prints a diff). The
+  repository built in the test, with a binary file moved and one made executable, an empty file
+  added and a type change, under settings that change how git prints a diff). The
   integration test on the #426 sample repository follows once #426 lands.
 
 ### SQLite (`camerata-persistence`)

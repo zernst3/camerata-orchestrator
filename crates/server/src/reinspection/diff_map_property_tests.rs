@@ -147,8 +147,19 @@ fn check(seed: u64) {
             format!("{added}\t{removed}\tsrc/acme file.rs\0").into_bytes(),
         )
     };
-    let m = DiffMap::from_git_text(c.patch.as_bytes(), names, &counts)
-        .unwrap_or_else(|e| panic!("seed {seed}: {e}\n{}", c.patch));
+    let raw: &[u8] = if c.patch.is_empty() {
+        b""
+    } else {
+        b":100644 100644 1111111111111111111111111111111111111111 \
+2222222222222222222222222222222222222222 M\0src/acme file.rs\0"
+    };
+    let m = DiffMap::from_git_text(&GitTexts {
+        patch: c.patch.as_bytes(),
+        name_status: names,
+        numstat: &counts,
+        raw,
+    })
+    .unwrap_or_else(|e| panic!("seed {seed}: {e}\n{}", c.patch));
     let mut mapped: Vec<Option<usize>> = Vec::new();
     for (i, line) in c.old.iter().enumerate() {
         let fate = m.map_line(PATH, i + 1);
