@@ -47,6 +47,15 @@ SC="$T/camerata-scan-t1"
 mkdir -p "$SC/target/release" "$SC/target/debug/incremental"
 echo bin > "$SC/target/release/camerata-server"; echo inc > "$SC/target/debug/incremental/x"
 echo "Signature: 8a477f597d28d172789f06886806bc55" > "$SC/target/CACHEDIR.TAG"
+# the owner's triage build and a folder kept by a .cargo-guard-keep file: idle, never swept at any tier
+for k in camerata-triage-build marked; do
+    mkdir -p "$T/$k/target/release" "$T/$k/target/debug/incremental"
+    echo bin > "$T/$k/target/release/camerata-server"; echo inc > "$T/$k/target/debug/incremental/x"
+    echo "Signature: 8a477f597d28d172789f06886806bc55" > "$T/$k/target/CACHEDIR.TAG"
+done
+touch "$T/marked/.cargo-guard-keep"
+# a name that only CONTAINS the triage name is not protected
+mkdir -p "$T/old-camerata-triage-build/target"; echo "Signature: 8a477f597d28d172789f06886806bc55" > "$T/old-camerata-triage-build/target/CACHEDIR.TAG"
 # a merged, clean worktree whose folder is named camerata-scan-*: must be skipped by the worktree loop
 mkbranch "scw" "$WT/camerata-scan-w"
 # a folder that only CONTAINS the name is not a kept build: matching is on a path component
@@ -153,10 +162,17 @@ done
 [ -f "$SC/target/CACHEDIR.TAG" ] && r=present || r=gone;                 ok "real kept scan build target survives (all tiers)" present "$r"
 [ -f "$SC/target/release/camerata-server" ] && r=present || r=gone;      ok "real kept scan build release survives" present "$r"
 [ -f "$SC/target/debug/incremental/x" ] && r=present || r=gone;          ok "real kept scan build incremental survives" present "$r"
-runguard --dry-run | grep -qF "keep camerata-scan-" && r=logged || r=silent; ok "kept scan build is logged" logged "$r"
+runguard --dry-run | grep -qF "camerata-scan-t1/target (kept scan build, never swept)" && r=logged || r=silent; ok "kept scan build is logged" logged "$r"
 ok "worktree loop skips a camerata-scan-* worktree" present "$([ -d "$WT/camerata-scan-w" ] && echo present || echo gone)"
 runguard --dry-run | grep -qF "would remove merged worktree $WT/camerata-scan-w" && r=listed || r=skipped; ok "dry run never lists a scan worktree" skipped "$r"
 [ -d "$T/my-camerata-scan-x/target" ] && r=present || r=gone; ok "my-camerata-scan-x is NOT protected (component match only)" gone "$r"
+for k in camerata-triage-build marked; do
+    [ -f "$T/$k/target/release/camerata-server" ] && r=present || r=gone; ok "real $k release survives (all tiers)" present "$r"
+    [ -f "$T/$k/target/debug/incremental/x" ] && r=present || r=gone;   ok "real $k incremental survives" present "$r"
+done
+runguard --dry-run | grep -qF "camerata-triage-build/target (owner triage build, never swept)" && r=logged || r=silent; ok "triage build is logged" logged "$r"
+runguard --dry-run | grep -qF "marked/target (kept by $T/marked/.cargo-guard-keep, never swept)" && r=logged || r=silent; ok "keep marker is logged" logged "$r"
+[ -d "$T/old-camerata-triage-build/target" ] && r=present || r=gone; ok "old-camerata-triage-build is NOT protected (component match only)" gone "$r"
 # resolved roots: relative '.' from inside the kept folder, and a symlink with a trailing slash
 (cd "$T/camerata-scan-t2" && CARGO_GUARD_REPOS_ROOT=. CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE_TARGETS=main CARGO_GUARD_ACTIVE_MINUTES=0 CARGO_GUARD_STAMP="$T/stamp" CARGO_GUARD_VOLUME="$T" CARGO_GUARD_TIER1_GIB=100000 CARGO_GUARD_TIER2_GIB=100000 CARGO_GUARD_TIER3_GIB=100000 exec bash "$GUARD" 2>&1) | sed 's/^/  rel: /'
 [ -f "$T/camerata-scan-t2/target/release/camerata-server" ] && r=present || r=gone; ok "REPOS_ROOT=. inside the kept folder survives" present "$r"
@@ -165,10 +181,14 @@ CARGO_GUARD_REPOS_ROOT="$T/lnk/" CARGO_GUARD_ORCH_REPO="$ORCH" CARGO_GUARD_MERGE
 # remove_path backstop: pull the two functions out of the guard and call remove_path directly
 mkdir -p "$T/camerata-scan-t4/target/release"; echo bin > "$T/camerata-scan-t4/target/release/b"
 mkdir -p "$T/plain/target/release"; echo bin > "$T/plain/target/release/b"
-bo="$(DRY_RUN=0; log() { echo "$*"; }; eval "$(awk '/^is_scan_path\(\)/,/^}/; /^remove_path\(\)/,/^}/' "$GUARD")"; remove_path "$T/camerata-scan-t4/target/release"; remove_path "$T/plain/target/release")"
+mkdir -p "$T/tb4/camerata-triage-build/target/release" "$T/mk4/sub/target/release"; touch "$T/mk4/.cargo-guard-keep"
+echo bin > "$T/tb4/camerata-triage-build/target/release/b"; echo bin > "$T/mk4/sub/target/release/b"
+bo="$(DRY_RUN=0; log() { echo "$*"; }; eval "$(awk '/^is_kept_path\(\)/,/^}/; /^remove_path\(\)/,/^}/' "$GUARD")"; remove_path "$T/camerata-scan-t4/target/release"; remove_path "$T/plain/target/release"; remove_path "$T/tb4/camerata-triage-build/target/release"; remove_path "$T/mk4/sub/target/release")"
 [ -f "$T/camerata-scan-t4/target/release/b" ] && r=present || r=gone; ok "remove_path refuses a scan path" present "$r"
 [ -f "$T/plain/target/release/b" ] && r=present || r=gone; ok "remove_path still removes an ordinary target path" gone "$r"
 echo "$bo" | grep -q "REFUSED.*kept scan build" && r=logged || r=silent; ok "remove_path logs the refusal" logged "$r"
+[ -f "$T/tb4/camerata-triage-build/target/release/b" ] && r=present || r=gone; ok "remove_path refuses a triage build path" present "$r"
+[ -f "$T/mk4/sub/target/release/b" ] && r=present || r=gone; ok "remove_path refuses a path under a keep marker" present "$r"
 # branch deletion backstop: plain -d refuses an unmerged branch; protected names are never tried
 bd="$(DRY_RUN=0; ORCH_REPO="$ORCH"; log() { echo "$*"; }; eval "$(awk '/^protected_branch\(\)/,/^}/; /^delete_merged_branch\(\)/,/^}/' "$GUARD")"; delete_merged_branch um; delete_merged_branch main)"
 git -C "$ORCH" rev-parse --verify -q refs/heads/um >/dev/null && r=exists || r=deleted; ok "branch -d refuses unmerged um" exists "$r"

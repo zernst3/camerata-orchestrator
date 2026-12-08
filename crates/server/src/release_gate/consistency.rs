@@ -1286,7 +1286,7 @@ pub fn pdf_count_reconciliation_problems(
         let left_out = heads
             .iter()
             .filter(|p| severity_bucket(&p.head.severity) == severity)
-            .filter(|p| !matches!(p.class, crate::review_tree::PlaceClass::ForAction(_)))
+            .filter(|p| !p.class.is_for_action())
             .count();
         let grid: usize = report
             .priority_grid
@@ -1544,7 +1544,11 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
             p.excluded_noise = parse_excluded_noise(v);
         } else if let Some(v) = line.strip_prefix("Repos inspected: ") {
             p.repos = Some(v.to_string());
-        } else if let Some(v) = line.strip_prefix("Generated: ") {
+        } else if let Some(v) = line
+            .strip_prefix("Inspection started: ")
+            // A package written before the label was renamed (#780) still says "Generated: ".
+            .or_else(|| line.strip_prefix("Generated: "))
+        {
             p.generated = Some(v.to_string());
         } else if line.starts_with("Report version: ") {
             p.report_version = Some(line.to_string());
@@ -1607,9 +1611,11 @@ pub fn parse_readme_provenance(readme: &str) -> ReadmeProvenance {
 /// The README lines of a provenance block, by their opening words. A client README names none of
 /// them: it says what each file is and how to import the tickets, and nothing about how the
 /// inspection was run.
-const PROVENANCE_LINE_OPENINGS: [&str; 20] = [
+const PROVENANCE_LINE_OPENINGS: [&str; 21] = [
     "Prepared for: ",
     "Repos inspected: ",
+    "Inspection started: ",
+    // The label of a package written before the rename (#780): still a provenance line.
     "Generated: ",
     "Report version: ",
     "Inspection date: ",
@@ -1747,7 +1753,7 @@ pub fn verify_readme_provenance(readme: &str, manifest: &Value) -> Vec<Problem> 
         mismatch("Repos inspected");
     }
     if parsed.generated != manifest["generated_at"].as_str().map(str::to_string) {
-        mismatch("Generated");
+        mismatch("Inspection started");
     }
     // The report version and its dates (#720), rendered from the manifest by the README's own
     // function.

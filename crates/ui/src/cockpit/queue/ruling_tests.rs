@@ -92,7 +92,7 @@ fn app() -> Element {
             after: after.clone(),
             writes: writes.clone(),
         }),
-        writes: writes.clone(),
+        writes,
     });
     rsx! { QueueHost {} }
 }

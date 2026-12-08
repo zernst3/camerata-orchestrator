@@ -176,7 +176,7 @@ fn edit_with_a_different_fingerprint_loads_as_stale_and_is_not_applied() {
     let mut gone = edit(2, &a, EditField::Headline, "Title for SEC-1", "Gone");
     gone.key = "acme/app\u{0}src/removed.rs\u{0}deadbeef\u{0}0".to_string();
     let fine = edit(3, &a, EditField::Detail, "", "Still applies.");
-    let reviewed = apply_overlay(&sealed, &[], &[changed.clone(), gone, fine], &[]);
+    let reviewed = apply_overlay(&sealed, &[], &[changed, gone, fine], &[]);
 
     let got = at(reviewed.report(), "src/a.rs");
     assert_eq!(got.severity, "high", "a stale edit is not applied");

@@ -304,7 +304,7 @@ pub(crate) fn ExportGateHost(
     // Read the context outside the hook: a hook may not be called inside another hook's closure.
     let shared = try_use_context::<ReviewApi>();
     let api = use_hook(|| {
-        shared.unwrap_or_else(|| ReviewApi::http(crate::bff_base(), project_id.clone()))
+        shared.unwrap_or_else(|| ReviewApi::http(&crate::bff_base(), project_id.clone()))
     });
     let door = try_use_context::<DoorRequest>();
     let refresh = try_use_context::<ShellRefresh>();

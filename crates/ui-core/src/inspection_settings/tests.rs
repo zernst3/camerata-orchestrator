@@ -21,6 +21,7 @@ fn the_agent_finder_shows_its_rows_in_the_designed_order_and_hides_scan_and_cali
         [
             "Finder",
             "Finder model",
+            "Rule index",
             "Group review model",
             "Fix model",
             "Rule fit model",
@@ -58,13 +59,13 @@ fn the_reveal_button_counts_the_hidden_rows_and_the_revealed_rows_are_marked() {
     );
     assert_eq!(
         unused_rows_button(ProjectFinder::Engine, false).as_deref(),
-        Some("Show the 1 row the Agent finder uses")
+        Some("Show the 2 rows the Agent finder uses")
     );
     assert_eq!(unused_rows_button(ProjectFinder::Agent, true), None);
     let all = rows(&values(ProjectFinder::Agent), true);
-    assert_eq!(all.len(), 10);
+    assert_eq!(all.len(), 11);
     let unused: Vec<_> = all.iter().filter(|r| r.unused_note.is_some()).collect();
-    assert_eq!(order(&all)[2..4], ["Scan model", "Calibration model"]);
+    assert_eq!(order(&all)[3..5], ["Scan model", "Calibration model"]);
     assert_eq!(unused.len(), 2);
     assert_eq!(
         unused[0].unused_note.as_deref(),
@@ -127,6 +128,7 @@ fn each_row_names_the_step_the_route_takes_and_reads_its_own_saved_value() {
         [
             "finder",
             "finder_model",
+            "finder_rule_index",
             "audit",
             "calibration",
             "group_review",
@@ -140,6 +142,7 @@ fn each_row_names_the_step_the_route_takes_and_reads_its_own_saved_value() {
     let v = InspectionValues {
         finder: ProjectFinder::Engine,
         finder_model: "a".into(),
+        rule_index: false,
         scan: "b".into(),
         calibration: "c".into(),
         group_review: "d".into(),
@@ -154,7 +157,7 @@ fn each_row_names_the_step_the_route_takes_and_reads_its_own_saved_value() {
     let current: Vec<&str> = Stage::ALL.iter().map(|s| v.current(*s)).collect();
     assert_eq!(
         current,
-        ["engine", "a", "b", "c", "d", "", "", "e", "", "f"]
+        ["engine", "a", "off", "b", "c", "d", "", "", "e", "", "f"]
     );
 }
 
@@ -389,5 +392,44 @@ fn the_finder_moved_note_follows_the_flag() {
     assert_eq!(
         finder_moved_note(&ReviewSettings::legacy()),
         Some(FINDER_MOVED_NOTE)
+    );
+}
+
+/// #787: the rule index row sits under the finder model, is the Agent finder's only, offers off
+/// and on (off first, the default), reads the project's switch, is never checked as a model, and
+/// a refusal of a bad word reads as one plain sentence.
+#[test]
+fn the_rule_index_row_is_an_agent_switch_that_is_off_by_default() {
+    let off = values(ProjectFinder::Agent);
+    assert!(!off.rule_index, "a new project has the rule index off");
+    assert_eq!(off.current(Stage::RuleIndex), "off");
+    assert_eq!(Stage::RuleIndex.step_key(), "finder_rule_index");
+    assert_eq!(Stage::RuleIndex.only_for(), Some(ProjectFinder::Agent));
+    assert_eq!(Stage::RuleIndex.unset_option(), None);
+    assert!(!Stage::RuleIndex.is_model() && !Stage::Finder.is_model());
+    assert!(Stage::FinderModel.is_model());
+    let choices = Stage::RuleIndex.choices().expect("a switch has choices");
+    assert_eq!(choices[0].0, "off");
+    assert_eq!(choices[1].0, "on");
+    let hint = Stage::RuleIndex.hint();
+    assert!(
+        hint.contains("Experimental") && hint.contains("off by default"),
+        "{hint}"
+    );
+    let on = InspectionValues::of_project(
+        &ReviewSettings {
+            finder_rule_index: true,
+            ..ReviewSettings::for_new_project()
+        },
+        &StepModels::default(),
+        ProjectBackend::Api,
+        true,
+    );
+    assert_eq!(on.current(Stage::RuleIndex), "on");
+    // `on` is not a model id: a client engagement never warns about it.
+    assert!(engagement_model_conflicts(&on).is_empty());
+    assert_eq!(
+        save_error_line(Stage::RuleIndex, "The rule index must be on or off."),
+        "Not saved. Rule index: the rule index must be On or Off. The previous value was kept."
     );
 }

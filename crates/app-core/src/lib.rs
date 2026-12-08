@@ -24,6 +24,7 @@ pub mod readiness;
 pub mod routine;
 pub mod run;
 pub mod schedule;
+pub mod schedule_due;
 pub mod schedule_history;
 pub mod uow;
 

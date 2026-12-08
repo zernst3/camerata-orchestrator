@@ -51,7 +51,7 @@ fn Harness(props: HarnessProps) -> Element {
     let open_sig = use_signal(|| props.project_open);
     OPEN_SIG.with(|c| c.set(Some(open_sig)));
     rsx! {
-        ChatBubble { project_open: open_sig(), finding: props.finding.clone() }
+        ChatBubble { project_open: open_sig(), finding: props.finding }
     }
 }
 

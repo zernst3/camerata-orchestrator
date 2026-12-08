@@ -843,9 +843,9 @@ fn the_gate_refuses_a_pdf_roll_up_that_drops_a_task() {
 /// The entries of a package whose rows wait for a decision. The release gate refuses an unsure row
 /// nobody has decided, so these packages are zipped without it: the checks under test are the
 /// counts check's.
-fn ungated_entries_of(package: ProductPackage) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+fn ungated_entries_of(package: &ProductPackage) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     let report = package.report_json.clone();
-    let bytes = super::zip_package(&package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
+    let bytes = super::zip_package(package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
     (read_zip_entries(&bytes).unwrap(), report)
 }
 
@@ -907,7 +907,7 @@ fn a_task_holding_a_fix_that_needs_a_decision_says_so_and_is_never_first() {
     let mut held = row("acme/api", "SYN-A-1", "src/q.rs", 9, "low");
     held.needs_review = true;
     report.findings = vec![row("acme/web", "SYN-A-1", "src/a.rs", 5, "high"), held];
-    let (entries, report) = ungated_entries_of(package_for(report));
+    let (entries, report) = ungated_entries_of(&package_for(report));
     assert_eq!(
         report.counts.tasks.total, 1,
         "anti-vacuity: one Task of two Fixes"
@@ -986,7 +986,7 @@ fn a_multi_fix_ticket_keeps_the_lead_line_and_the_reason_of_each_fix_that_needs_
     let mut held = row("acme/api", "SYN-A-1", "src/q.rs", 9, "low");
     held.needs_review = true;
     report.findings = vec![row("acme/web", "SYN-A-1", "src/a.rs", 5, "high"), held];
-    let (entries, _) = ungated_entries_of(package_for(report));
+    let (entries, _) = ungated_entries_of(&package_for(report));
     let description = tickets(&entries)[0]["Description"].clone();
     let lead = description.split("\n\n").next().unwrap();
     assert!(

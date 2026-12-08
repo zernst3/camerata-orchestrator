@@ -162,7 +162,7 @@ pub(super) fn ScanExclusionsEditor(
             }
         }
     });
-    let pid = project_id.clone();
+    let pid = project_id;
     let save = move |_| {
         let patterns = patterns_of(&text());
         let based_on = base();

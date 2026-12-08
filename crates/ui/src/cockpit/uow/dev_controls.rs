@@ -80,7 +80,7 @@ pub(in crate::cockpit) fn UowDevControls(
     // Fetch the UoW (keyed on the same refresh tick the panel uses) so we know the
     // current lifecycle `stage` and can derive the status label + seed the phase tab.
     let uow_for_stage = {
-        let sid = uow.id.clone();
+        let sid = uow.id;
         use_resource(move || {
             let sid = sid.clone();
             let _dep = uow_refresh();
@@ -120,7 +120,7 @@ pub(in crate::cockpit) fn UowDevControls(
     // Seed the per-phase selectors from the project tier map once it loads, before the
     // user has touched them. Re-seeds if the active project changes.
     {
-        let tm = project_tier_map.clone();
+        let tm = project_tier_map;
         use_effect(use_reactive(&tm, move |tm| {
             if invest_model.peek().is_empty() {
                 invest_model.set(tm.strongest.clone());
@@ -291,7 +291,7 @@ pub(in crate::cockpit) fn UowDevControls(
                 // baseline is re-bumped to the assign response's `updated_at` -- so this
                 // assign does not itself flag the item CHANGED on the next poll (a later
                 // real update still will). On failure we toast.
-                if let Some(login) = me_login.clone() {
+                if let Some(login) = me_login {
                     {
                         let already = it.assignees.iter().any(|a| a == &login);
                         rsx! {
@@ -463,21 +463,21 @@ pub(in crate::cockpit) fn UowDevControls(
             match phase() {
                 PhaseTab::Intake => rsx! {
                     IntakePhaseView {
-                        story_id: uow_key.clone(),
+                        story_id: uow_key,
                         uow_refresh,
                         item,
                         intake_finished,
-                        models: run_models_snap.clone(),
+                        models: run_models_snap,
                     }
                 },
                 PhaseTab::Investigation => rsx! {
                     InvestigationPhaseView {
-                        story_id: uow_key.clone(),
+                        story_id: uow_key,
                         story_work_item_id: item.read().id.clone(),
                         uow_refresh,
                         uows_refresh,
                         active_run,
-                        models: run_models_snap.clone(),
+                        models: run_models_snap,
                         invest_model,
                         investigation_finished,
                         stage,
@@ -485,11 +485,11 @@ pub(in crate::cockpit) fn UowDevControls(
                 },
                 PhaseTab::Development => rsx! {
                     DevelopmentPhaseView {
-                        story_id: uow_key.clone(),
+                        story_id: uow_key,
                         uow_refresh,
                         uows_refresh,
                         active_run,
-                        models: run_models_snap.clone(),
+                        models: run_models_snap,
                         dev_strongest,
                         dev_balanced,
                         dev_fast,

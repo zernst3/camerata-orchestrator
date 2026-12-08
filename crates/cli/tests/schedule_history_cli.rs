@@ -169,7 +169,7 @@ fn an_unknown_project_prints_the_empty_state() {
 }
 
 #[test]
-fn a_torn_last_line_is_named_and_the_rows_before_it_still_print() {
+fn a_torn_line_is_named_and_the_other_rows_still_print() {
     let data = data_dir_with_fixture();
     let file = data
         .path()
@@ -185,9 +185,29 @@ fn a_torn_last_line_is_named_and_the_rows_before_it_still_print() {
     assert_eq!(stdout.lines().count(), 5, "{stdout}");
     assert!(!stdout.contains("2026-12"), "{stdout}");
     assert!(
-        stderr.contains("(line 10) was cut off part way and was skipped"),
+        stderr.contains("line 10 of ")
+            && stderr.contains("was cut off part way by a write that never finished"),
         "{stderr}"
     );
+
+    // A later line written after it (as the next write starts on a line of its own) leaves the
+    // cut line torn in the middle: still named, never an unreadable line, and the new row prints.
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes.extend_from_slice(
+        b"\n{\"slot\":{\"month\":\"2027-01\"},\"trigger\":\"monthly\",\"at\":\"2027-01-01T09:00:00Z\",\"event\":\"claimed\",\"reason\":\"Made up.\"}\n",
+    );
+    std::fs::write(&file, bytes).unwrap();
+    let out = history(data.path(), PROJECT);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stdout.contains("2027-01"), "{stdout}");
+    assert!(
+        stderr.contains("line 10 of ")
+            && stderr.contains("was cut off part way by a write that never finished"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("could not be read"), "{stderr}");
 }
 
 #[test]

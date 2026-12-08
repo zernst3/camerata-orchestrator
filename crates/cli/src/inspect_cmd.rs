@@ -323,6 +323,7 @@ impl InspectArgs {
                 sample_size_per_run: defaults.sample_size_per_run,
                 finder: defaults.finder,
                 finder_moved_to_agent: false,
+                finder_rule_index: self.finder.checked_rule_index(self.client_engagement)?,
             },
             efficiency,
             max_cost_usd,
@@ -1540,16 +1541,12 @@ async fn run_inspect_pipeline_as(
         };
         (seams.preflight_sink)(&pf.text);
         controls.estimate_hint_usd = pf.estimate_usd;
-        // The cost checkpoint's pre-flight figures for the agent finder (`--plan-only` builds the
-        // same plan with the same function).
-        if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent {
-            if let Some(plan) = preflight::agent_finder_checkpoint_plan(
-                &facts,
-                controls.finder_force_pieces,
-                &finder_model,
-            ) {
-                controls.checkpoint.plan = Some(plan);
-            }
+        // The cost checkpoint's pre-flight plan, from the one producer `--plan-only` and the app's
+        // scan job also call (#635). A repo that could not be read was refused above.
+        if let Some(plan) = camerata_server::preflight::checkpoint_plan_for_run(&controls, &facts)
+            .map_err(InspectError::Failed)?
+        {
+            controls.checkpoint.plan = Some(plan);
         }
         preflight_text = Some(pf.text);
     }
@@ -1982,6 +1979,12 @@ async fn run_inspect_pipeline_as(
         || camerata_server::run_store::engine_pin::ScanBuild::from_pin(&engine_pin),
         |pin| camerata_server::run_store::engine_pin::ScanBuild::from_pin(&pin),
     ));
+    // The inspection date (#780): the saved run's start, which a resume keeps, so a run resumed
+    // after midnight still prints the day it started.
+    camerata_server::run_store::stamp_inspection_date(
+        &mut report,
+        store.as_ref().map(|s| s.record()).as_ref(),
+    );
     let report = report.seal();
 
     // The sealed report, saved in the run's own folder (never in the export) so the app can
@@ -2583,6 +2586,11 @@ pub async fn resume_inspect_controlled(
     if max_cost_usd.is_some() {
         args.max_cost_usd = max_cost_usd;
     }
+    // A resume keeps its build, but its finish (the date version 1 is sealed by) would read a
+    // test clock: a client run refuses while one is set (#780), before any key lookup.
+    if let Some(why) = camerata_server::run_clock::client_refusal(args.client_engagement) {
+        return Err(InspectError::Failed(why));
+    }
     if seams.llm.is_none() {
         require_api_key_for_client_inspection(args.backend, has_api_key)?;
     }
@@ -3014,6 +3022,10 @@ async fn run_inspect_with_store_controlled(
     store: &dyn camerata_server::credentials::CredentialStore,
     control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
+    // A test clock refuses a client run before anything else is looked up (#780).
+    if let Some(why) = camerata_server::run_clock::client_refusal(args.client_engagement) {
+        return Err(InspectError::Failed(why));
+    }
     let has_api_key = api_key_present(store);
     require_api_key_for_client_inspection(args.backend, has_api_key)?;
     refuse_unfit_build_for_client(

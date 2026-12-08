@@ -470,7 +470,7 @@ pub(crate) async fn reapply_edit(
     let by = if req.by.trim().is_empty() {
         old.by.clone()
     } else {
-        req.by.clone()
+        req.by
     };
     let draft = draft_for(
         sealed_row,

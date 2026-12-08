@@ -72,11 +72,14 @@
 
 pub mod engine_pin;
 pub mod figures;
+pub mod inspection_date;
 pub mod journal;
 pub mod recheck;
 mod resume_cost;
 pub mod rule_snapshot;
 pub mod store_only;
+
+pub use inspection_date::stamp_inspection_date;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -298,6 +301,13 @@ pub struct ModelsRecord {
     /// run saved before it was recorded, which read every admitted file.
     #[serde(default)]
     pub scan_exclusions: Vec<String>,
+    /// Whether the agent finder's rule index (#787, experimental) was on when the run started,
+    /// so a resume reviews the remaining pieces the same way and replays the stored ones under
+    /// the check they were answered under, whatever the project's setting is now. False (the
+    /// serde default) for a run saved before it was recorded: no such run had the index on.
+    /// Not part of [`Self::matches_for_resume`]: [`Self::hold_finder_rule_index`] keeps it.
+    #[serde(default)]
+    pub finder_rule_index: bool,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -342,6 +352,9 @@ impl ModelsRecord {
                 String::new()
             },
             scan_exclusions: controls.scope.patterns().to_vec(),
+            finder_rule_index: controls.finder
+                == crate::ai_audit::agent_finder::FinderChoice::Agent
+                && controls.review.finder_rule_index,
         }
     }
 
@@ -407,6 +420,27 @@ impl ModelsRecord {
             format!(
                 "The finder stays on {}, the one this run started with.",
                 finder_word(recorded)
+            )
+        })
+    }
+
+    /// Hold a resumed run to the rule index setting it started with (#787), and return the run
+    /// note when that differs from what the controls chose (the project's setting now). Stored
+    /// pieces are replayed under the check they were answered under: a piece answered from the
+    /// whole checklist read no rule file, so checking it with the index on would leave every
+    /// rule of it not completed on every resume. A run saved before the setting was recorded
+    /// reads as off.
+    pub fn hold_finder_rule_index(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let recorded = self.finder_rule_index;
+        let differs = controls.review.finder_rule_index != recorded;
+        controls.review.finder_rule_index = recorded;
+        differs.then(|| {
+            format!(
+                "The rule index stays {}, the setting this run started with.",
+                if recorded { "on" } else { "off" }
             )
         })
     }
@@ -527,6 +561,14 @@ pub struct RunRecord {
     /// for a run started from scratch and for runs saved before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restarted_from: Option<String>,
+    /// When the inspection started, RFC 3339 in UTC (#780): the inspection date every surface of
+    /// the package prints (the PDF cover and page footers, the workbook footers and Index, the
+    /// manifest and README). Read once from the run clock ([`crate::run_clock`]) when the run is
+    /// created and never changed: a resume, a rerun and a recheck keep it, so a run resumed on a
+    /// later day still prints the day it started. `None` for a run saved before it was recorded;
+    /// that run keeps the date its saved report already carries ([`stamp_inspection_date`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_started_at: Option<String>,
     /// Names the project (the repos together) so the cleanup and `latest` can find its runs.
     pub project_key: String,
     pub repos: Vec<RepoRecord>,
@@ -1435,6 +1477,10 @@ impl RunStore {
     /// alike: a run whose rules cannot be kept is not created, because it could never be
     /// exported.
     pub fn create(new: NewRun<'_>) -> Result<Arc<Self>, RunStoreError> {
+        // The inspection date (#780), read once, before anything is saved: a fixed test clock that
+        // cannot be read refuses the run rather than dating it by the system clock.
+        crate::run_clock::check().map_err(|e| RunStoreError::Refused(e.to_string()))?;
+        let inspection_started_at = crate::run_clock::now_rfc3339();
         let session = Session::begin();
         let run_id = new_run_id();
         let dir = runs_dir().join(&run_id);
@@ -1491,6 +1537,7 @@ impl RunStore {
             reruns: Vec::new(),
             released_seal: None,
             restarted_from: new.restarted_from,
+            inspection_started_at: Some(inspection_started_at),
             project_key: new.project_key,
             repos,
             rules_fingerprint: new.ai_scan_key.directives_fingerprint.clone(),
@@ -1556,6 +1603,9 @@ impl RunStore {
         bytes: Vec<u8>,
         rerun_misses: Option<store_only::StoreOnlyMisses>,
     ) -> Result<Arc<Self>, RunStoreError> {
+        // A run saved before #780 gets its inspection date now, in the same write that marks it
+        // running, from what it already states; refused in plain words when nothing reads.
+        inspection_date::fill_for_old_run(&mut record, &dir)?;
         // Remember what the run was, in the same write that marks it running.
         // A complete run's report is the one its released package was made from (#646): its seal
         // is recorded in this same write, so it outlives a recheck that ends held.
@@ -1888,6 +1938,14 @@ impl RunStore {
     /// [`ModelsRecord::hold_finder`] for this run.
     pub fn hold_finder(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
         self.record().models.hold_finder(controls)
+    }
+
+    /// [`ModelsRecord::hold_finder_rule_index`] for this run.
+    pub fn hold_finder_rule_index(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        self.record().models.hold_finder_rule_index(controls)
     }
 
     /// The secret the prompt tokens of this run are drawn from.

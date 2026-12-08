@@ -169,7 +169,7 @@ pub(crate) async fn post_decisions(
         return corrupt_response();
     }
     match req {
-        PostDecisionsReq::Migrate(m) => migrate(&state, &id, m),
+        PostDecisionsReq::Migrate(m) => migrate(&state, &id, &m),
         PostDecisionsReq::Decide(d) => decide(&state, &id, &d).await,
     }
 }
@@ -457,7 +457,7 @@ fn severity_word(severity: &str) -> String {
     }
 }
 
-fn migrate(state: &AppState, id: &str, req: MigrateDraftReq) -> Response {
+fn migrate(state: &AppState, id: &str, req: &MigrateDraftReq) -> Response {
     if !req.migrated_from_draft {
         return refusal(
             StatusCode::UNPROCESSABLE_ENTITY,

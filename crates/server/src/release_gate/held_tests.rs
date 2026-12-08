@@ -149,12 +149,12 @@ fn release_gate_refuses_a_merged_row_without_a_decision_record() {
 
     // The same merge, made through a decision with a reason, clears the gate.
     let sealed = report_of_three().seal();
-    let target = at(&sealed, "src/db.rs").site_key.clone();
-    let merged = at(&sealed, "src/users.rs").site_key.clone();
+    let target = at(&sealed, "src/db.rs").site_key;
+    let merged = at(&sealed, "src/users.rs").site_key;
     let merge = decision(
         "dec-000001",
         &merged,
-        DecisionState::MergedInto(target.clone()),
+        DecisionState::MergedInto(target),
         "same query helper",
     );
     let reviewed = apply_overlay(&sealed, std::slice::from_ref(&merge), &[], &[]);
@@ -472,7 +472,7 @@ fn an_edit_never_reaches_client_output_as_internal_text() {
     let merge = decision(
         "dec-000001",
         &merged.site_key,
-        DecisionState::MergedInto(target.site_key.clone()),
+        DecisionState::MergedInto(target.site_key),
         "SECRET-MERGE-REASON",
     );
     let records = vec![merge, restore, ruling, accepted, added_ruling];
@@ -567,7 +567,7 @@ fn an_edit_never_reaches_client_output_as_internal_text() {
             "json/decisions.json",
             String::from_utf8_lossy(&entries["json/decisions.json"]).into_owned(),
         ),
-        ("PDF patterns", pdf_data.clone()),
+        ("PDF patterns", pdf_data),
     ];
     for (name, text) in &new_outputs {
         for secret in secrets {
@@ -1002,7 +1002,7 @@ fn export_gate_view_equals_release_gate_refusals() {
     records.push(decision(
         "dec-200000",
         &orders,
-        DecisionState::MergedInto(db.clone()),
+        DecisionState::MergedInto(db),
         "same query helper",
     ));
     // A correction that confirms the engine was right to throw the other row out.
@@ -1387,10 +1387,7 @@ fn the_gate_refuses_when_the_engine_check_file_cannot_be_read() {
     // And the file the store moved aside at open (a restart over a damaged file) refuses too.
     let reopened = EngineCheckStore::at(dir.path().to_path_buf());
     assert!(reopened.is_corrupt("p"));
-    let moved_aside =
-        reviewed
-            .clone()
-            .with_engine_check(reopened.evidence_for("p", CHECK_RUN, Vec::new()));
+    let moved_aside = reviewed.with_engine_check(reopened.evidence_for("p", CHECK_RUN, Vec::new()));
     let problems = engine_check_problems(&moved_aside);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].file.ends_with("p.json"), "{:?}", problems[0]);

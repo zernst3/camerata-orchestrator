@@ -19,17 +19,27 @@ use crate::report_export::{build_report_json, render_data_json, ReportOptions, R
 
 /// The three surfaces of `report`'s export, as the comparison reads them.
 pub(crate) fn export_surfaces(report: &ScanReport) -> Value {
+    export_surfaces_with(report, &HashMap::new(), None)
+}
+
+/// [`export_surfaces`] with the reviewer's dispositions and the rule corpus (#285's drift test
+/// reads the sample inspection, which carries both).
+pub(crate) fn export_surfaces_with(
+    report: &ScanReport,
+    dispositions: &HashMap<String, crate::report_export::DispositionWire>,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> Value {
     let sealed = report.clone().seal();
-    let reviewed = ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let reviewed = ReviewedReport::unreviewed(&sealed, dispositions);
     let opts = ReportOptions::default();
-    let pdf = build_report_json(&reviewed, None, &opts);
+    let pdf = build_report_json(&reviewed, corpus, &opts);
     let inspection =
-        crate::xlsx_export::build_findings_export(&reviewed, None, &pdf, &HashMap::new());
+        crate::xlsx_export::build_findings_export(&reviewed, corpus, &pdf, &HashMap::new());
     let pdf_data: Value =
         serde_json::from_str(&render_data_json(&pdf).expect("the PDF data renders"))
             .expect("the PDF data is JSON");
     let workbook =
-        crate::xlsx_export::build_workbook(&reviewed, None, &opts).expect("the workbook builds");
+        crate::xlsx_export::build_workbook(&reviewed, corpus, &opts).expect("the workbook builds");
     let surfaces = json!({
         "pdf": pdf_data,
         "inspection": serde_json::to_value(&inspection).expect("serializes"),

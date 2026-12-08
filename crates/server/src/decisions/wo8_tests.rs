@@ -452,7 +452,7 @@ async fn hold_set_is_the_only_hold_list() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let done: DecisionRecorded = serde_json::from_value(body).unwrap();
     assert_eq!(done.inherited_count, 1, "only the plain row is covered");
-    let mut left_out = done.decision.except.clone();
+    let mut left_out = done.decision.except;
     left_out.sort();
     let mut want = vec![unverified_k, junk_k, merged_k, restored_k];
     want.sort();
@@ -1241,7 +1241,7 @@ async fn a_whole_place_ruling_never_closes_a_carried_high_or_critical_rule() {
     let (status, value) = post_decision(&app, &pid, body).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-    let mut covered = done.decision.applies_to.clone();
+    let mut covered = done.decision.applies_to;
     covered.sort();
     let mut want = vec![key_of_rule(&entry, "SEC-1"), key_of_rule(&entry, "SEC-2")];
     want.sort();
