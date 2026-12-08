@@ -2730,17 +2730,40 @@ async fn an_app_scan_stopped_by_an_outage_starts_no_group_review_and_a_resume_ru
 pub(crate) const NETWORK_WAIT_ONLY_STEP: std::time::Duration =
     crate::network_wait::NETWORK_WAIT_STEPS[1];
 
+/// How long the sleeper holds the wait's one minute step: past the count taken at the Stop (a
+/// second and a half) and the job's cancel poll (200 ms), so only the Stop waking the wait ends
+/// the step before the count. A working Stop drops it at once, so a passing run waits none of it.
+const ONE_MINUTE_STEP_HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// A sleeper for the long network wait that, at the wait's one minute step, cancels the app's job
-/// the way the cockpit's Stop does (the job's cancel flag) and, once a second and a half has let a
-/// call already on its way land, records how many model calls had gone out. Every other wait is
-/// instant.
+/// the way the cockpit's Stop does (the job's cancel flag), then holds the step for
+/// [`ONE_MINUTE_STEP_HOLD`]. Every other wait is instant.
 ///
-/// The count is taken in a task of its own: the Stop wakes the network wait mid-step and drops this
-/// sleep, as it must, so a count taken inside the sleep would never be recorded (#830).
+/// Once a second and a half has let a call already on its way land, a task of its own records how
+/// many model calls had gone out: the Stop wakes the network wait mid-step and drops this sleep, as
+/// it must, so a count taken inside the sleep would never be recorded (#830). The hold outlasts
+/// the count, so a call the Stop did not wake sends again only after the count, where the test
+/// sees it. A [`MidStep`] guard records whether the step was dropped before its hold ended, which
+/// is the Stop waking the wait.
 struct CancelAtOneMinuteStep {
     job: std::sync::OnceLock<(crate::jobs::JobStore, String)>,
     canceled: std::sync::atomic::AtomicBool,
     sent_at_cancel: Arc<std::sync::Mutex<Option<usize>>>,
+    woken_mid_step: std::sync::atomic::AtomicBool,
+}
+
+/// Held across the one minute step's sleep: dropped before `ended` is set, the step was cut short.
+struct MidStep<'a> {
+    woken: &'a std::sync::atomic::AtomicBool,
+    ended: bool,
+}
+
+impl Drop for MidStep<'_> {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.woken.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
 }
 
 impl crate::network_wait::Sleeper for CancelAtOneMinuteStep {
@@ -2774,7 +2797,12 @@ impl crate::network_wait::Sleeper for CancelAtOneMinuteStep {
                     .count();
                 *sent_at_cancel.lock().unwrap() = Some(sent);
             });
-            tokio::task::yield_now().await;
+            let mut step = MidStep {
+                woken: &self.woken_mid_step,
+                ended: false,
+            };
+            tokio::time::sleep(ONE_MINUTE_STEP_HOLD).await;
+            step.ended = true;
         })
     }
 }
@@ -2791,6 +2819,7 @@ async fn the_cockpit_stop_during_a_network_wait_sends_nothing_more() {
         job: std::sync::OnceLock::new(),
         canceled: std::sync::atomic::AtomicBool::new(false),
         sent_at_cancel: Arc::default(),
+        woken_mid_step: std::sync::atomic::AtomicBool::new(false),
     });
     crate::network_wait::set_process_sleeper(Some(sleeper.clone()));
     let hook = |state: &AppState, id: &str| {
@@ -2825,6 +2854,12 @@ async fn the_cockpit_stop_during_a_network_wait_sends_nothing_more() {
         sent.lines().count(),
         sent_at_cancel,
         "a model call went out after the Stop: {sent}"
+    );
+    assert!(
+        sleeper
+            .woken_mid_step
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "the Stop did not wake the call waiting out the network: its one minute step ran out"
     );
     assert_eq!(rig.job.status, "cancelled", "{:?}", rig.job.message);
 }
@@ -2873,9 +2908,11 @@ async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_mo
         Arc::new(move |d| {
             let (job, canceled, settled) = (job.clone(), canceled.clone(), settled.clone());
             Box::pin(async move {
-                let first_network_step = d >= crate::network_wait::NETWORK_WAIT_STEPS[0]
-                    && !canceled.swap(true, Ordering::SeqCst);
-                if !first_network_step {
+                // Keyed on the one minute step (#830): the finder's quick retries are jittered
+                // (a 30 second retry can come out above 30 seconds), its network steps are not,
+                // and no quick retry reaches a minute.
+                let at_step = d == NETWORK_WAIT_ONLY_STEP && !canceled.swap(true, Ordering::SeqCst);
+                if !at_step {
                     tokio::task::yield_now().await;
                     return;
                 }

@@ -5073,6 +5073,11 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   that stands for the network wait keys on its one minute step (`NETWORK_WAIT_ONLY_STEP` in
   `cockpit_resume_tests.rs`), never on its first: 30 seconds is also the transport's last quick
   retry of a dropped connection, so a test keyed on it passes with the long wait removed (#830).
+  The agent finder's Stop test keys on the same step: its quick retries are jittered, so a 30
+  second retry can match a key on the first step, and no quick retry reaches a minute. A sleeper
+  for a Stop test holds that step past the count taken at the Stop and asserts the Stop woke it
+  (a guard records the step dropped before its hold ended), so a call the Stop does not wake sends
+  again only after the count and the test fails.
 * An outage stops the run (`run_health.rs`): a call whose whole network wait ran out while no real
   call of the run got through (a reply replayed from the run's journal never counts as one), three
   transport failures in a row that together span at least 120 seconds, or one `auth_or_billing`
