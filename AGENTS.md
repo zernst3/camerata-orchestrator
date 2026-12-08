@@ -94,4 +94,6 @@ minutes via launchd (`scripts/install-cargo-disk-guard.sh` installs it): it remo
 idle agent worktrees, drops the `target/` of idle unmerged ones, and escalates (sweep, then
 incremental/release caches, then whole idle targets) as free space falls below 150/75/40 GiB.
 Orchestrating sessions additionally remove each agent worktree as soon as its branch is merged.
-Never disable the guard to save a rebuild; a rebuild costs minutes, a full disk costs the day.
+Never disable the guard to save a rebuild; a rebuild costs minutes, a full disk costs the day. It never touches a kept build at any tier: a
+`camerata-scan-*` folder, the owner's `camerata-triage-build`, or any folder holding a
+`.cargo-guard-keep` file (touch it to keep a build; delete it to let the guard clean there again).
