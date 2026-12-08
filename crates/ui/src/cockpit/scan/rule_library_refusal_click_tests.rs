@@ -330,3 +330,67 @@ async fn rescan_changes_refuses_with_the_same_sentence_and_show() {
         .await;
     assert!(html.contains(FILE), "{html}");
 }
+
+/// The unit's own Development panel: the same refusal and Show under its "Rescan changes for
+/// {repo}" button, with a real `FindingsSourceSection` and a real click.
+#[component]
+fn UnitRetestRefused() -> Element {
+    let (view, _) = cockpit_contexts();
+    let uow_refresh = use_signal(|| 0u32);
+    rsx! {
+        if view() == CockpitView::Rules {
+            RulesView {}
+        } else {
+            crate::cockpit::remediation::FindingsSourceSection {
+                source: crate::cockpit::remediation::FindingsSourceView::default(),
+                retests: Vec::new(),
+                repo: "acme/app".to_string(),
+                story_id: "story-1".to_string(),
+                project_id: Some("p1".to_string()),
+                uow_refresh,
+            }
+        }
+    }
+}
+
+/// The unit retest's Rescan changes refuses with the same sentence and the same Show, inline, and
+/// Show opens the Rules screen at the file.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_unit_retest_refuses_with_the_same_sentence_and_show() {
+    use wiremock::matchers::{method, path};
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/projects/p1/repos/acme%2Fapp/rescan-changes"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "ok": false,
+                "code": crate::source_ui::RULE_LIBRARY_REFUSAL_CODE,
+                "message": refusal(),
+                "rule_file": { "path": FILE, "problem": PROBLEM },
+            })),
+        )
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(UnitRetestRefused);
+    page.until("the retest button", |h| {
+        h.contains("Rescan changes for acme/app")
+    })
+    .await;
+    page.click(crate::source_ui::CTRL_RESCAN_CHANGES);
+    let html = page
+        .until("the refusal with Show", |h| {
+            h.contains("retest-rule-library-refusal-show-rule-file")
+        })
+        .await;
+    assert!(html.contains(&escaped(&refusal())), "{html}");
+
+    page.click(CTRL_SHOW_RULE_FILE_INLINE);
+    let html = page
+        .until("the Rules screen at the file", |h| {
+            h.contains(RULE_FILE_BAND_ID)
+        })
+        .await;
+    assert!(html.contains(FILE), "{html}");
+}

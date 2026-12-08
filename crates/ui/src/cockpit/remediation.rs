@@ -461,6 +461,7 @@ pub(super) fn FindingsSourceSection(
             if !repo.is_empty() {
                 button {
                     class: "btn-run",
+                    "data-control": crate::source_ui::CTRL_RESCAN_CHANGES,
                     disabled: busy(),
                     onclick: {
                         let repo = repo.clone();

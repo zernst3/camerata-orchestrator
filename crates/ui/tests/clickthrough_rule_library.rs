@@ -122,6 +122,21 @@ fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_
         "Start to be disabled",
         "!!document.querySelector('#preflight-start[aria-disabled=\"true\"]')",
     );
+    // It looks switched off: the same computed look as a real `disabled` run button, and the
+    // not-allowed cursor.
+    assert_eq!(
+        stack.js_string(
+            "(() => { const look = (e) => { const s = getComputedStyle(e); \
+             return [s.cursor, s.backgroundColor, s.backgroundImage, s.color].join('|'); }; \
+             const off = document.createElement('button'); off.className = 'btn-run'; \
+             off.disabled = true; document.body.appendChild(off); \
+             const want = look(off); off.remove(); \
+             const got = look(document.querySelector('#preflight-start')); \
+             return got === want && got.startsWith('not-allowed|') ? 'same' : got + ' vs ' + want; })()"
+        ),
+        "same",
+        "the switched-off Start looks like a disabled run button"
+    );
     assert_eq!(
         stack.js_string("document.querySelector('#preflight-start').title"),
         said,

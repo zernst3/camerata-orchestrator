@@ -202,6 +202,7 @@ pub(in crate::cockpit) fn PreflightPanel(
     on_back: EventHandler<()>,
 ) -> Element {
     let allowed = state.start_allowed();
+    let refusal_text_id = format!("{PREFLIGHT_REFUSAL_ID}-text");
     let refusal_text = match &state {
         PreflightState::Refused { message, .. } => Some(message.clone()),
         _ => None,
@@ -289,7 +290,7 @@ pub(in crate::cockpit) fn PreflightPanel(
                     "data-control": CTRL_PREFLIGHT_START,
                     disabled: !allowed && refusal_text.is_none(),
                     "aria-disabled": if refusal_text.is_some() { "true" },
-                    "aria-describedby": if refusal_text.is_some() { "preflight-rule-library-refusal-text" },
+                    "aria-describedby": if refusal_text.is_some() { refusal_text_id },
                     title: refusal_text.clone().unwrap_or_default(),
                     onclick: move |_| {
                         if allowed {
