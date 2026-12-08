@@ -8,8 +8,9 @@
 //! absolute against the folder it starts in before anything reads or saves it, and a resume or a
 //! rerun uses the saved folder as it is, never against its own current folder.
 //!
-//! Fail closed: a resume whose saved folder is relative (a run saved before this rule) or no
-//! longer there is refused in a plain sentence that names the folder.
+//! Fail closed: a resume, a rerun or a recheck (`--recheck-saved`) whose saved folder is relative
+//! (a run saved before this rule) or no longer there is refused in a plain sentence that names the
+//! folder.
 
 use std::path::{Path, PathBuf};
 
@@ -68,8 +69,8 @@ fn absolute_in(start: &Path, dir: &Path) -> PathBuf {
 }
 
 /// The arguments the saved run `run_id` started with (`saved` is its record's `args`), for a
-/// resume or a rerun, with every repo folder checked: it was saved absolute and it is a folder
-/// now. THE one place a resume and a rerun restore a run's arguments.
+/// resume, a rerun or a recheck, with every repo folder checked: it was saved absolute and it is a
+/// folder now. THE one place a resume, a rerun and a recheck restore a run's arguments.
 pub fn saved_args(run_id: &str, saved: &serde_json::Value) -> Result<InspectArgs, InspectError> {
     let args: InspectArgs = serde_json::from_value(saved.clone()).map_err(|e| {
         InspectError::Failed(format!(
@@ -85,7 +86,7 @@ fn check_saved_folders(run_id: &str, args: &InspectArgs) -> Result<(), InspectEr
     for dir in args.repo_dirs() {
         if !dir.is_absolute() {
             return Err(InspectError::Failed(format!(
-                "run {run_id} saved its repository folder as the relative path {}, so a resume \
+                "run {run_id} saved its repository folder as the relative path {}, so Camerata \
                  cannot tell which folder the run read or keep that folder out of the client \
                  files. Start a new run",
                 dir.display()
@@ -94,12 +95,62 @@ fn check_saved_folders(run_id: &str, args: &InspectArgs) -> Result<(), InspectEr
         if !dir.is_dir() {
             return Err(InspectError::Failed(format!(
                 "run {run_id} read the repository folder {}, which is not there now, so the run \
-                 cannot be resumed. Put the folder back where it was or start a new run",
+                 cannot be resumed, rerun or rechecked. Put the folder back where it was or start \
+                 a new run",
                 dir.display()
             )));
         }
     }
     Ok(())
+}
+
+/// The name a `--repo .` went by before #592: `.` has no last part.
+const OLD_DOT_NAME: &str = "repo";
+
+/// Whether `dir` was typed as `.` (`.` or `./`, alone or joined to the folder the run started in):
+/// its last part as typed is `.`, which [`Path::components`] drops, so the text is read.
+fn typed_as_dot(dir: &Path) -> bool {
+    let text = dir.to_string_lossy();
+    let text = text.trim_end_matches(std::path::MAIN_SEPARATOR);
+    text == "." || text.ends_with(&format!("{}.", std::path::MAIN_SEPARATOR))
+}
+
+/// The start `refusal` with advice for each exclusion pattern in it written against the name a
+/// `--repo .` went by before #592 (the PO ruling: refused loudly, naming the pattern and how to
+/// rewrite it). Only a lone repo given as `.` with no `--repo-name` changed its name, so only that
+/// run gets the advice; every other refusal is returned as it is.
+pub(super) fn with_rename_advice(
+    refusal: String,
+    args: &InspectArgs,
+    names: &[String],
+    patterns: &[String],
+) -> String {
+    let [name] = names else {
+        return refusal;
+    };
+    if !args.also_repos.is_empty()
+        || !args.repo_names.is_empty()
+        || !typed_as_dot(&args.repo)
+        || name == OLD_DOT_NAME
+    {
+        return refusal;
+    }
+    let advice: Vec<String> = patterns
+        .iter()
+        .filter(|p| refusal.contains(&format!("\"{p}\"")))
+        .filter_map(|p| {
+            let rest = p.strip_prefix(OLD_DOT_NAME)?.strip_prefix('/')?;
+            Some(format!(
+                "\"{p}\" names the repo {OLD_DOT_NAME}, but --repo . is now named for its folder, \
+                 {name}. Write it as \"{name}/{rest}\""
+            ))
+        })
+        .collect();
+    if advice.is_empty() {
+        refusal
+    } else {
+        format!("{refusal} {}", advice.join(". "))
+    }
 }
 
 #[cfg(test)]

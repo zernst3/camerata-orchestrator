@@ -1171,6 +1171,8 @@ async fn run_inspect_pipeline_as(
     let (refusal, warnings) =
         camerata_server::onboard::scope::start_checks(&sources, &controls.scope).await;
     if let Some(why) = refusal {
+        let patterns = controls.scope.patterns();
+        let why = repo_folders::with_rename_advice(why, &args, &names, patterns);
         return Err(InspectError::Failed(why));
     }
     write_start_warnings(&mut std::io::stderr(), &warnings);

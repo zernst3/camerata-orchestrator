@@ -15,8 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
+use camerata::inspect_cmd::plan_only::run_plan_only_with;
 use camerata::inspect_cmd::{
-    resume_inspect, run_inspect_pipeline_with, InspectArgs, InspectError, InspectOutcome, Seams,
+    recheck_saved_inspect, resume_inspect, run_inspect_pipeline_with, InspectArgs, InspectError,
+    InspectOutcome, Seams,
 };
 use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
 
@@ -258,9 +260,9 @@ async fn a_relative_repo_started_in_one_folder_and_resumed_from_another_keeps_it
         seams(&llm, &sink),
     )
     .await;
-    // The clone folder as the release gate resolves an operator root, from B.
-    let roots_from_b: Vec<Option<PathBuf>> =
-        saved.iter().map(|dir| dir.canonicalize().ok()).collect();
+    // The operator roots the release gate builds from the saved folders, from B: the production
+    // root builder, not a copy of its canonicalization.
+    let roots_from_b = camerata_server::release_gate::operator_paths::roots(&saved);
     std::env::set_current_dir(&original).unwrap();
 
     // Compared canonical on both sides: the saved folder is joined, not resolved, so on a machine
@@ -274,14 +276,184 @@ async fn a_relative_repo_started_in_one_folder_and_resumed_from_another_keeps_it
         Some(clone.clone()),
         "the saved folder is the clone folder in A: {saved:?}"
     );
-    assert_eq!(
-        roots_from_b,
-        vec![Some(clone.clone())],
-        "from another folder the saved folder is still the clone folder in A"
+    let clone_root = clone.to_string_lossy().trim_end_matches('/').to_string();
+    assert!(
+        roots_from_b.contains(&clone_root),
+        "from another folder the release gate still checks the clone folder in A ({clone_root}): \
+         {roots_from_b:?}"
     );
     assert_eq!(
         the_run_id(resumed),
         run_id,
         "the resume read the clone folder in A and ran what remains of the same run"
     );
+}
+
+/// Rewrite the saved run `run_id` the way a build before #592 saved it: its repo folder as typed.
+fn save_repo_as_typed(run_id: &str, typed: &str) {
+    let file = camerata_server::run_store::runs_dir()
+        .join(run_id)
+        .join("run.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    record["args"]["repo"] = serde_json::Value::String(typed.to_string());
+    std::fs::write(&file, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+}
+
+/// Round 2 of #592: `--recheck-saved` restores a run's arguments like a resume and a rerun do. A
+/// run an older build saved with `--repo acme-repo` from folder A, rechecked from folder B that
+/// holds a second clone of the same name, is refused in a plain sentence naming the folder. Read
+/// as typed, the recheck would scan B's clone and hand B's folder to the release gate, so a path
+/// to A's clone in the report would not be caught.
+#[tokio::test]
+async fn a_recheck_of_a_run_saved_with_a_relative_repo_is_refused_from_another_folder() {
+    if delegated_to_child(
+        "a_recheck_of_a_run_saved_with_a_relative_repo_is_refused_from_another_folder",
+    ) {
+        return;
+    }
+    let _env = env().await;
+    let root = tempfile::tempdir().unwrap();
+    let start = root.path().join("start");
+    let elsewhere = root.path().join("elsewhere");
+    stage_fixture(&start.join("acme-repo"));
+    stage_fixture(&elsewhere.join("acme-repo"));
+    std::fs::create_dir_all(root.path().join("out")).unwrap();
+    let export = root.path().join("out").join("inspect.zip");
+    let original = std::env::current_dir().unwrap();
+    let llm = Unreachable;
+    let sink = Mutex::new(Vec::new());
+
+    std::env::set_current_dir(&start).unwrap();
+    let started = run_inspect_pipeline_with(
+        args(Path::new("acme-repo"), &export),
+        true,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        seams(&llm, &sink),
+    )
+    .await;
+    let run_id = the_run_id(started);
+    save_repo_as_typed(&run_id, "acme-repo");
+
+    std::env::set_current_dir(&elsewhere).unwrap();
+    let rechecked = recheck_saved_inspect(
+        &run_id,
+        &[],
+        None,
+        None,
+        None,
+        false,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        seams(&llm, &sink),
+    )
+    .await;
+    std::env::set_current_dir(&original).unwrap();
+
+    match rechecked {
+        Err(InspectError::Failed(why)) => assert_eq!(
+            why,
+            format!(
+                "run {run_id} saved its repository folder as the relative path acme-repo, so \
+                 Camerata cannot tell which folder the run read or keep that folder out of the \
+                 client files. Start a new run"
+            ),
+            "the recheck refuses the relative saved folder in a plain sentence"
+        ),
+        Err(other) => panic!("expected the relative folder refusal, got {other}"),
+        Ok(outcome) => panic!(
+            "expected the relative folder refusal, got a recheck that wrote {} bytes",
+            outcome.export_zip_bytes
+        ),
+    }
+}
+
+/// PO ruling on #592: `--repo .` is now named for its folder, not `repo`. An exclusion pattern
+/// written against the old name matches nothing, so the start is refused, and the refusal names
+/// the pattern and says how to rewrite it.
+#[tokio::test]
+async fn an_old_repo_pattern_for_a_dot_repo_is_refused_with_its_rewrite() {
+    if delegated_to_child("an_old_repo_pattern_for_a_dot_repo_is_refused_with_its_rewrite") {
+        return;
+    }
+    let _env = env().await;
+    let root = tempfile::tempdir().unwrap();
+    let clone = root.path().join("acme-repo");
+    stage_fixture(&clone);
+    std::fs::create_dir_all(root.path().join("out")).unwrap();
+    let export = root.path().join("out").join("inspect.zip");
+    let original = std::env::current_dir().unwrap();
+    let llm = Unreachable;
+    let sink = Mutex::new(Vec::new());
+
+    std::env::set_current_dir(&clone).unwrap();
+    let mut dot = args(Path::new("."), &export);
+    dot.exclude = vec!["repo/src/**".to_string()];
+    let started = run_inspect_pipeline_with(
+        dot,
+        true,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        seams(&llm, &sink),
+    )
+    .await;
+    std::env::set_current_dir(&original).unwrap();
+
+    match started {
+        Err(InspectError::Failed(why)) => {
+            assert!(
+                why.contains("\"repo/src/**\""),
+                "the refusal names the pattern: {why}"
+            );
+            assert!(
+                why.ends_with(
+                    "\"repo/src/**\" names the repo repo, but --repo . is now named for its \
+                     folder, acme-repo. Write it as \"acme-repo/src/**\""
+                ),
+                "the refusal says how to rewrite the pattern: {why}"
+            );
+        }
+        Err(other) => panic!("expected the start refusal, got {other}"),
+        Ok(outcome) => panic!(
+            "expected the start refusal, got a run that wrote {} bytes",
+            outcome.export_zip_bytes
+        ),
+    }
+}
+
+/// `--plan-only` names a `--repo .` repo the way the run does, so a pattern written for its folder
+/// name is accepted by both, and an old `repo/...` pattern is refused by both with its rewrite.
+#[tokio::test]
+async fn a_plan_names_a_dot_repo_for_its_folder_as_the_run_does() {
+    if delegated_to_child("a_plan_names_a_dot_repo_for_its_folder_as_the_run_does") {
+        return;
+    }
+    let _env = env().await;
+    let root = tempfile::tempdir().unwrap();
+    let clone = root.path().join("acme-repo");
+    stage_fixture(&clone);
+    let export = root.path().join("inspect.zip");
+    let original = std::env::current_dir().unwrap();
+
+    std::env::set_current_dir(&clone).unwrap();
+    let mut new_name = args(Path::new("."), &export);
+    new_name.exclude = vec!["acme-repo/src/**".to_string()];
+    let accepted = run_plan_only_with(new_name, true, &|_| {}).await;
+    let mut old_name = args(Path::new("."), &export);
+    old_name.exclude = vec!["repo/src/**".to_string()];
+    let refused = run_plan_only_with(old_name, true, &|_| {}).await;
+    std::env::set_current_dir(&original).unwrap();
+
+    if let Err(why) = accepted {
+        panic!("a pattern for the folder name is accepted by the plan: {why}");
+    }
+    match refused {
+        Err(InspectError::Failed(why)) => assert!(
+            why.ends_with(
+                "\"repo/src/**\" names the repo repo, but --repo . is now named for its folder, \
+                 acme-repo. Write it as \"acme-repo/src/**\""
+            ),
+            "the plan refuses the old pattern with its rewrite: {why}"
+        ),
+        Err(other) => panic!("expected the start refusal, got {other}"),
+        Ok(()) => panic!("expected the start refusal, the plan accepted \"repo/src/**\""),
+    }
 }

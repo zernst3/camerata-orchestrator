@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::finder::FinderArgs;
 use super::super::{source_name, InspectArgs, InspectError};
-use super::{pinned, saved_args};
+use super::{pinned, saved_args, typed_as_dot, with_rename_advice};
 use camerata_server::llm::ProjectBackend;
 
 fn args(repo: &Path, also: &[&Path]) -> InspectArgs {
@@ -158,7 +158,7 @@ fn a_saved_run_whose_folder_was_saved_relative_is_refused_by_name() {
     let why = refusal(saved_args("run-7", &saved));
     assert_eq!(
         why,
-        "run run-7 saved its repository folder as the relative path acme-api, so a resume cannot \
+        "run run-7 saved its repository folder as the relative path acme-api, so Camerata cannot \
          tell which folder the run read or keep that folder out of the client files. Start a new \
          run"
     );
@@ -174,7 +174,7 @@ fn a_saved_run_whose_folder_is_gone_is_refused_by_name() {
         why,
         format!(
             "run run-3 read the repository folder {}, which is not there now, so the run cannot \
-             be resumed. Put the folder back where it was or start a new run",
+             be resumed, rerun or rechecked. Put the folder back where it was or start a new run",
             gone.display()
         )
     );
@@ -191,4 +191,76 @@ fn a_saved_run_without_its_arguments_is_refused() {
         "{why}"
     );
     assert!(why.ends_with("); start a new run"), "{why}");
+}
+
+const REFUSAL: &str = "Cannot start: Excluded by agreement holds a pattern that matches no file: \
+                       \"repo/src/**\". Fix or remove it, then start again.";
+
+fn advised(args: &InspectArgs, names: &[&str], patterns: &[&str]) -> String {
+    let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+    let patterns: Vec<String> = patterns.iter().map(|p| p.to_string()).collect();
+    with_rename_advice(REFUSAL.to_string(), args, &names, &patterns)
+}
+
+#[test]
+fn a_dot_is_read_from_the_path_as_typed_or_joined() {
+    assert!(typed_as_dot(Path::new(".")));
+    assert!(typed_as_dot(Path::new("./")));
+    assert!(typed_as_dot(&Path::new("/work/acme-repo").join(".")));
+    assert!(typed_as_dot(&Path::new("/work/acme-repo").join("./")));
+    assert!(!typed_as_dot(Path::new("/work/acme-repo")));
+    assert!(!typed_as_dot(Path::new("/work/..")));
+    assert!(!typed_as_dot(Path::new("/work/acme.repo")));
+}
+
+#[test]
+fn an_old_repo_pattern_of_a_lone_dot_repo_is_given_its_rewrite() {
+    let dot = args(&Path::new("/work/acme-repo").join("."), &[]);
+    assert_eq!(
+        advised(
+            &dot,
+            &["acme-repo"],
+            &["repo/src/**", "acme-repo/target/**"]
+        ),
+        format!(
+            "{REFUSAL} \"repo/src/**\" names the repo repo, but --repo . is now named for its \
+             folder, acme-repo. Write it as \"acme-repo/src/**\""
+        ),
+        "only the pattern the refusal names is advised"
+    );
+}
+
+#[test]
+fn every_other_refusal_is_returned_as_it_is() {
+    let dot = args(&Path::new("/work/acme-repo").join("."), &[]);
+    // Not typed as `.`: its name did not change, so `repo/...` was never its name.
+    let typed = args(Path::new("/work/acme-repo"), &[]);
+    assert_eq!(advised(&typed, &["acme-repo"], &["repo/src/**"]), REFUSAL);
+    // A `.` whose folder is itself called `repo` kept its name.
+    assert_eq!(advised(&dot, &["repo"], &["repo/src/**"]), REFUSAL);
+    // Named by `--repo-name`: the folder never named it.
+    let mut named = dot.clone();
+    named.repo_names = vec!["acme/api".to_string()];
+    assert_eq!(advised(&named, &["acme/api"], &["repo/src/**"]), REFUSAL);
+    // Several repos each need a `--repo-name`.
+    let several = args(
+        &Path::new("/work/acme-repo").join("."),
+        &[Path::new("/work/acme-web")],
+    );
+    assert_eq!(
+        advised(&several, &["acme-repo", "acme-web"], &["repo/src/**"]),
+        REFUSAL
+    );
+    // A pattern the refusal does not name, or one for another repo, gets no advice.
+    assert_eq!(advised(&dot, &["acme-repo"], &["repo/docs/**"]), REFUSAL);
+    let other = REFUSAL.replace("repo/src/**", "repository/src/**");
+    assert_eq!(
+        with_rename_advice(
+            other.clone(),
+            &dot,
+            &["acme-repo".to_string()],
+            &["repository/src/**".to_string()]
+        ),
+        other
+    );
 }

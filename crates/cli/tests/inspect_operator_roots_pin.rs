@@ -5,6 +5,7 @@
 //! place that builds the package, and a later edit that drops the folders fails here.
 
 const SOURCE: &str = include_str!("../src/inspect_cmd.rs");
+const RECHECK: &str = include_str!("../src/inspect_cmd/recheck.rs");
 
 fn body_of<'a>(start: &str) -> &'a str {
     let at = SOURCE.find(start).unwrap_or_else(|| panic!("{start}"));
@@ -67,5 +68,25 @@ fn a_resume_runs_the_pipeline_on_the_arguments_the_run_saved() {
         body_of("pub async fn rerun_deterministic_inspect(")
             .contains("repo_folders::saved_args(&run_id, &record.args)"),
         "a rerun must restore the saved arguments through the checked function"
+    );
+}
+
+#[test]
+fn a_recheck_restores_the_saved_arguments_through_the_checked_function() {
+    // `--recheck-saved` is the third restore path, beside the resume and the rerun pinned above: a
+    // run saved with a relative repo folder is refused there too, never read against the current
+    // folder (#592).
+    let at = RECHECK
+        .find("async fn derive(")
+        .expect("the recheck's derive");
+    let rest = &RECHECK[at..];
+    let derive = &rest[..rest.find("\n}\n").expect("the end of derive")];
+    assert!(
+        derive.contains("super::repo_folders::saved_args(&run_id, &record.args)"),
+        "a recheck must restore the saved arguments through the checked function"
+    );
+    assert!(
+        !derive.contains("serde_json::from_value(record.args"),
+        "a recheck must not restore the saved arguments its own way"
     );
 }

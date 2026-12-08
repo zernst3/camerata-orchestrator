@@ -3682,11 +3682,17 @@ with uncommitted changes where the run began clean, or changed prompts or rule l
 already complete says so and does nothing.
 
 A run saves each `--repo` folder as a full path when it starts, even when the operator typed it
-relative to the current folder (`--repo acme-repo`). A resume reads that saved folder, so it can be
-run from any folder. It refuses, naming the folder, when the saved folder is not there now (put it
-back where it was or start a new run) and when the run was saved by an older build that kept the
-path as typed (start a new run). `--repo .` is named for the folder it names (it was named `repo`),
-in `camerata count` too, so write an exclusion pattern for it as `<folder name>/...`.
+relative to the current folder (`--repo acme-repo`). A resume, a rerun (`--rerun-deterministic`)
+and a recheck (`--recheck-saved`) read that saved folder, so each can be run from any folder. Each
+refuses, naming the folder, when the saved folder is not there now (put it back where it was or
+start a new run) and when the run was saved by an older build that kept the path as typed (start a
+new run). `--repo .` is named for the folder it names (it was named `repo`), in `camerata count`
+and `--plan-only` too, so write an exclusion pattern for it as `<folder name>/...`; a run given an old `repo/...`
+pattern is refused with the pattern and the name to write instead.
+`--repo ..` is still named `repo`, because `..` names no folder of its own; give `--repo-name` to
+name it.
+The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
+package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
 
 A client export is written only when every part is complete. While a part has failed or has not
 run, the export is refused (nothing is written) and the run stays resumable. `--internal` still
