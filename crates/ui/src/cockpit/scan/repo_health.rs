@@ -35,13 +35,37 @@ pub(in crate::cockpit) async fn fetch_repo_health(
     serde_json::from_value(v.get("repos")?.clone()).ok()
 }
 
-pub(in crate::cockpit) async fn set_repo_path(repo: &str, path: &str) -> bool {
-    reqwest::Client::new()
-        .post(format!("{}/api/repo-path", crate::bff_base()))
-        .json(&serde_json::json!({ "repo": repo, "path": path }))
-        .send()
-        .await
-        .is_ok()
+/// Save `folder` as `repo`'s local folder for the project `project` under the repo path rule
+/// (#788). A refusal or a confirm lands in `notice`, under that repo's row; a save refreshes.
+/// `busy` holds while the save runs: one save at a time, so a double click sends one.
+async fn resolve_repo_path(
+    repo: String,
+    folder: String,
+    project: String,
+    confirm: bool,
+    mut notice: Signal<Option<(String, super::repo_picker::PathNotice)>>,
+    mut refresh: Signal<u32>,
+    mut busy: Signal<bool>,
+) {
+    use super::repo_picker::{save_repo_path, PathNotice, SaveOutcome};
+    if *busy.peek() {
+        return;
+    }
+    busy.set(true);
+    notice.set(None);
+    let saved = save_repo_path(&repo, &folder, Some(&project), confirm).await;
+    busy.set(false);
+    match saved {
+        SaveOutcome::Saved => refresh += 1,
+        // **Use <name> instead** is offered only when the enclosing repository is the one being
+        // resolved: another repository's root is never saved as this one's folder.
+        SaveOutcome::Notice(PathNotice::Inside { name, message, .. })
+            if !name.trim().eq_ignore_ascii_case(repo.trim()) =>
+        {
+            notice.set(Some((repo, PathNotice::Refused(message))))
+        }
+        SaveOutcome::Notice(n) => notice.set(Some((repo, n))),
+    }
 }
 
 /// The broken-path health check (issue #33): for each of a project's repos, shows whether it
@@ -50,8 +74,10 @@ pub(in crate::cockpit) async fn set_repo_path(repo: &str, path: &str) -> bool {
 /// (the Rules view today); the same data backs an import's "resolve paths" prompt.
 #[component]
 pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
-    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let mut refresh = use_signal(|| 0u32);
+    let refresh = use_signal(|| 0u32);
+    // The notice under one repo's row: (repo, what the server said about the folder picked).
+    let mut notice = use_signal(|| Option::<(String, super::repo_picker::PathNotice)>::None);
+    let busy = use_signal(|| false);
     let pid = project_id.clone();
     let health = use_resource(move || {
         let pid = pid.clone();
@@ -103,23 +129,51 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                                 span { class: "repo-health-reason", "{reason}" }
                                 button {
                                     class: "btn-edit-sm",
-                                    onclick: move |_| {
+                                    "data-control": super::repo_picker::mark::RESOLVE,
+                                    disabled: busy(),
+                                    onclick: {
                                         let repo = repo.clone();
-                                        spawn(async move {
-                                            if let Some(folder) = camerata_ui::platform::current()
-                                                .pick_folder("Choose this repo's local folder")
-                                                .await
-                                            {
-                                                let p = folder.to_string_lossy().to_string();
-                                                if set_repo_path(&repo, &p).await {
-                                                    refresh += 1;
-                                                } else {
-                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Couldn't save the repo path.");
+                                        let project = project_id.clone();
+                                        move |_| {
+                                            let repo = repo.clone();
+                                            let project = project.clone();
+                                            spawn(async move {
+                                                if let Some(folder) = camerata_ui::platform::current()
+                                                    .pick_folder("Choose this repo's local folder")
+                                                    .await
+                                                {
+                                                    let p = folder.to_string_lossy().to_string();
+                                                    resolve_repo_path(repo, p, project, false, notice, refresh, busy).await;
                                                 }
-                                            }
-                                        });
+                                            });
+                                        }
                                     },
                                     "Resolve…"
+                                }
+                            }
+                        }
+                        if let Some((for_repo, current)) = notice() {
+                            if for_repo == repo {
+                                {
+                                    let folder = match &current {
+                                        super::repo_picker::PathNotice::Confirm { folder, .. } => folder.clone(),
+                                        _ => String::new(),
+                                    };
+                                    let (use_repo, use_project) = (repo.clone(), project_id.clone());
+                                    let (all_repo, all_project) = (repo.clone(), project_id.clone());
+                                    rsx! {
+                                        super::repo_picker::PathNoticeView {
+                                            notice: current,
+                                            busy: busy(),
+                                            on_use: move |root: String| {
+                                                spawn(resolve_repo_path(use_repo.clone(), root, use_project.clone(), false, notice, refresh, busy));
+                                            },
+                                            on_change_all: move |_| {
+                                                spawn(resolve_repo_path(all_repo.clone(), folder.clone(), all_project.clone(), true, notice, refresh, busy));
+                                            },
+                                            on_cancel: move |_| notice.set(None),
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -993,7 +993,7 @@ fn the_preview_lists_the_keys_of_data_maps() {
         "ledger.discarded.by_reason",
         Node::Keys(super::decisions::KeyClass::Verbatim),
     );
-    let mut with_key = ledger.clone();
+    let mut with_key = ledger;
     set(
         &mut with_key,
         "/discarded/by_reason",

@@ -582,7 +582,7 @@ pub(in crate::cockpit) fn RuleAlternativesPanel(
                 let rec = recommendations.get(&rid).cloned().unwrap_or_default();
                 rsx! {
                     RuleWhyModal {
-                        rule_id: rid.clone(),
+                        rule_id: rid,
                         title,
                         reasoning: rec.recommendation_reasoning,
                         hallucinated: rec.hallucinated,

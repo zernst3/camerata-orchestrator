@@ -58,14 +58,9 @@ fn key_segment(key: &str) -> String {
 /// (`findings[0].also_locations[1].snippet`; the root is `$`). The release gate's JSON check.
 pub fn find_secrets_in_json(value: &Value) -> Vec<(String, SecretMatch)> {
     let mut found = Vec::new();
-    walk(
-        value,
-        "$".to_string(),
-        detect_secrets,
-        &mut |path, _text, m| {
-            found.push((path.to_string(), m));
-        },
-    );
+    walk(value, "$", detect_secrets, &mut |path, _text, m| {
+        found.push((path.to_string(), m));
+    });
     found
 }
 
@@ -86,19 +81,14 @@ pub struct JsonHit {
 /// text.
 pub fn find_secret_hits_in_json(value: &Value) -> Vec<JsonHit> {
     let mut hits = Vec::new();
-    walk(
-        value,
-        "$".to_string(),
-        detect_client_secrets,
-        &mut |path, text, m| {
-            hits.push(JsonHit {
-                path: path.to_string(),
-                shape: m.shape,
-                twin: m.twin.clone(),
-                form: m.redacted_form(text),
-            });
-        },
-    );
+    walk(value, "$", detect_client_secrets, &mut |path, text, m| {
+        hits.push(JsonHit {
+            path: path.to_string(),
+            shape: m.shape,
+            twin: m.twin.clone(),
+            form: m.redacted_form(text),
+        });
+    });
     hits
 }
 
@@ -106,19 +96,19 @@ type Detector = fn(&str) -> Vec<SecretMatch>;
 
 fn walk(
     value: &Value,
-    path: String,
+    path: &str,
     detect: Detector,
     found: &mut dyn FnMut(&str, &str, SecretMatch),
 ) {
     match value {
         Value::String(text) => {
             for m in detect(text) {
-                found(&path, text, m);
+                found(path, text, m);
             }
         }
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
-                walk(item, format!("{path}[{index}]"), detect, found);
+                walk(item, &format!("{path}[{index}]"), detect, found);
             }
         }
         Value::Object(map) => {
@@ -131,7 +121,7 @@ fn walk(
                 for m in detect(key) {
                     found(&child, key, m);
                 }
-                walk(item, child, detect, found);
+                walk(item, &child, detect, found);
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}

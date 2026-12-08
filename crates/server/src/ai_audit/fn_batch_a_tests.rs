@@ -891,10 +891,7 @@ async fn a_cut_off_deep_security_chunk_keeps_its_complete_findings_and_is_report
 fn ai_adjustments_go_through_the_shared_writer_and_share_its_cap() {
     let mut f = finding("AI-X-1", "high", "d");
     // A sentence the corpus bounds wrote, then ours: one list, read by the one reader.
-    crate::severity_bounds::record_adjustment(
-        &mut f,
-        "severity lowered from high to info: bound".into(),
-    );
+    crate::severity_bounds::record_adjustment(&mut f, "severity lowered from high to info: bound");
     record_severity_adjustment(&mut f, "high", "low", "ceiling");
     assert_eq!(adjustments(&f).len(), 2, "{:?}", adjustments(&f));
     for i in 0..20 {
@@ -1050,7 +1047,7 @@ fn with_bookkeeping(rule: &str, path: &str, line: usize) -> Finding {
     f.path = path.to_string();
     f.line = line;
     f.snippet = format!("code at {path}");
-    crate::severity_bounds::record_adjustment(&mut f, SENTENCE.to_string());
+    crate::severity_bounds::record_adjustment(&mut f, SENTENCE);
     f.captures
         .insert("carried_from".to_string(), "abc1234".to_string());
     f

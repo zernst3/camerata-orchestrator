@@ -393,12 +393,8 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
             )
             .ok();
             if agent {
-                // The real run's own plan, from the function the real run builds it with.
-                if let Some(plan) = wording::agent_finder_checkpoint_plan(
-                    &facts,
-                    controls.finder_force_pieces,
-                    &finder_model,
-                ) {
+                // The real run's own plan, from the one producer the real run builds it with.
+                if let Some(plan) = crate::preflight::checkpoint_plan_for_run(&controls, &facts)? {
                     controls.checkpoint.plan = Some(plan);
                 }
                 let paused: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));

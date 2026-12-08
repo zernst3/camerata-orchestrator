@@ -933,7 +933,7 @@ fn finish_investigation_pass(
         run_id,
         story_id,
         agent_result,
-        proposed,
+        &proposed,
         next_seq,
     );
 }
@@ -950,7 +950,7 @@ fn record_investigation_outcome(
     run_id: &str,
     story_id: &str,
     agent_result: anyhow::Result<camerata_core::AgentOutcome>,
-    proposed: Vec<ProposedDecisionRecord>,
+    proposed: &[ProposedDecisionRecord],
     next_seq: &impl Fn() -> usize,
 ) {
     match agent_result {
@@ -1014,7 +1014,7 @@ fn record_investigation_outcome(
                     content_hash: None,
                 },
             );
-            record_proposed_decisions(runs, uow, run_id, story_id, &proposed, next_seq);
+            record_proposed_decisions(runs, uow, run_id, story_id, proposed, next_seq);
             runs.set_status(run_id, RunStatus::AwaitingQa, true);
         }
         Err(e) => {
@@ -1153,7 +1153,7 @@ mod tests {
             &run_id,
             "CAM-INV-EMPTY",
             Ok(outcome),
-            Vec::new(),
+            &[],
             &next_seq,
         );
 
@@ -1196,15 +1196,7 @@ mod tests {
 
         let err: anyhow::Result<camerata_core::AgentOutcome> =
             Err(anyhow::anyhow!("subprocess exited non-zero"));
-        record_investigation_outcome(
-            &runs,
-            &uow,
-            &run_id,
-            "CAM-INV-ERR",
-            err,
-            Vec::new(),
-            &next_seq,
-        );
+        record_investigation_outcome(&runs, &uow, &run_id, "CAM-INV-ERR", err, &[], &next_seq);
 
         let run = runs.get(&run_id).expect("run exists");
         assert!(run.done, "a failed run is terminal");
@@ -1245,7 +1237,7 @@ mod tests {
             &run_id,
             "CAM-INV-OK",
             Ok(outcome),
-            Vec::new(),
+            &[],
             &next_seq,
         );
 
@@ -1474,8 +1466,8 @@ mod tests {
         }
 
         // Reload BOTH stores from disk — the pause point survived the restart.
-        let clarifications = ClarificationStore::at(clar_path.clone());
-        let resume = ClarifyResumeStore::at(resume_path.clone());
+        let clarifications = ClarificationStore::at(clar_path);
+        let resume = ClarifyResumeStore::at(resume_path);
 
         // The clarification survived and is still open.
         let restored_q = clarifications
@@ -1734,7 +1726,7 @@ mod tests {
         let existing = vec![
             approved.clone(),
             rejected.clone(),
-            pending.clone(),
+            pending,
             hand_typed.clone(),
         ];
 
@@ -1854,7 +1846,7 @@ mod tests {
             &run_id,
             story,
             Ok(outcome),
-            proposed,
+            &proposed,
             &next_seq,
         );
 
@@ -1913,15 +1905,7 @@ mod tests {
             cost_usd: None,
             denials: Vec::new(),
         };
-        record_investigation_outcome(
-            &runs,
-            &uow,
-            &run_id,
-            story,
-            Ok(outcome),
-            Vec::new(),
-            &next_seq,
-        );
+        record_investigation_outcome(&runs, &uow, &run_id, story, Ok(outcome), &[], &next_seq);
         assert!(uow.decisions_for(story).is_empty());
         let history: Vec<String> = uow
             .get_or_create(story)

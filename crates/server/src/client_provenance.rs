@@ -82,7 +82,9 @@ pub fn export_provenance_with(
     provenance.cost_cap_unenforced =
         provenance.cost_cap_reached && report.ledger.cost_cap().is_some_and(|cap| cap.cost_unknown);
     provenance.incomplete = report.incomplete_reasons();
-    provenance.vulnerability_data = report.provenance.vulnerability_data.clone();
+    provenance
+        .vulnerability_data
+        .clone_from(&report.provenance.vulnerability_data);
     // The rule library the inspection was SCANNED with, as the scan saved it; the exporting
     // build's own library only for an inspection saved before that was recorded.
     provenance.corpus_version = provenance

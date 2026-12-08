@@ -33,6 +33,11 @@ pub const MAX_WRITE_FILES: usize = 200;
 /// served (see [`NotServed`]), so a client file can never shadow or replace a room file.
 pub const RESERVED_DIR: &str = "_camerata";
 
+/// The folder of the room that holds each rule's own file when the agent finder's rule index is
+/// on (#787): `_camerata/rules/<rule id>.md`. Only [`Room::with_rule_files`] puts a file here, so
+/// the text under it is always the engine's, from its rule corpus, never client text.
+pub const RULES_DIR: &str = "_camerata/rules/";
+
 /// The folder, below the root of a room on disk, that holds the repository's files (see
 /// [`Room::materialize_under_code`]).
 pub const CODE_DIR: &str = "code";
@@ -108,6 +113,8 @@ pub struct Room {
     context_files: Vec<String>,
     /// Read-only files added for a call that needs more than the piece (the joints call).
     extra_files: Vec<String>,
+    /// Each rule's own file under [`RULES_DIR`] when the rule index is on (#787). Empty off.
+    rule_files: Vec<String>,
     out: Mutex<BTreeMap<String, String>>,
 }
 
@@ -116,6 +123,22 @@ pub struct Room {
 /// out every file under `_camerata/`, in any letter case), so the text at it is never client text.
 pub(super) fn is_checklist_path(path: &str) -> bool {
     normalize(path).as_deref() == Some(CHECKLIST_PATH)
+}
+
+/// Whether `path` names one of the room's rule files (#787): a `.md` file directly under
+/// [`RULES_DIR`]. Like the checklist, the text there is the engine's own, so it is served plain.
+pub(super) fn is_rule_file_path(path: &str) -> bool {
+    normalize(path).is_some_and(|p| {
+        p.strip_prefix(RULES_DIR).is_some_and(|name| {
+            name.len() > ".md".len() && name.ends_with(".md") && !name.contains('/')
+        })
+    })
+}
+
+/// Whether `path` names text the engine wrote for the agent to follow (the checklist or a rule
+/// file), which is served as it is stored, never numbered or framed as client text.
+pub(super) fn is_engine_text_path(path: &str) -> bool {
+    is_checklist_path(path) || is_rule_file_path(path)
 }
 
 /// The tree file: every file of the repository, grouped by folder (see [`group_tree`]).
@@ -128,7 +151,7 @@ const MAX_NEIGHBOUR_LINES: usize = 400;
 
 /// A path as the room names it: no leading `./`, no empty or `.` parts. `None` for an absolute
 /// path, a path with `..`, a backslash or a NUL: those name nothing in the room.
-fn normalize(path: &str) -> Option<String> {
+pub(super) fn normalize(path: &str) -> Option<String> {
     if path.starts_with('/') || path.contains('\\') || path.contains('\0') {
         return None;
     }
@@ -347,6 +370,7 @@ impl Room {
                 piece_files: piece_idx.iter().map(|&i| repo[i].0.clone()).collect(),
                 context_files: context_idx.iter().map(|&j| repo[j].0.clone()).collect(),
                 extra_files: Vec::new(),
+                rule_files: Vec::new(),
                 out: Mutex::new(BTreeMap::new()),
             },
             not_served,
@@ -361,9 +385,11 @@ impl Room {
             let normal = normalize(path)
                 .filter(|p| p.starts_with(&format!("{RESERVED_DIR}/")))
                 .filter(|p| !p.starts_with(OUT_DIR))
+                .filter(|p| !p.starts_with(RULES_DIR))
                 .ok_or_else(|| {
                     RoomError::Invalid(format!(
-                        "an extra file must be under {RESERVED_DIR}/ and outside {OUT_DIR}: {path}"
+                        "an extra file must be under {RESERVED_DIR}/ and outside {OUT_DIR} and \
+                         {RULES_DIR}: {path}"
                     ))
                 })?;
             if self.files.contains_key(&normal) {
@@ -381,6 +407,36 @@ impl Room {
     /// The extra read-only files, sorted.
     pub fn extra_files(&self) -> &[String] {
         &self.extra_files
+    }
+
+    /// Add each rule's own file (#787, the rule index): engine text the agent opens when a rule
+    /// is relevant. Each path must name a `.md` file directly under [`RULES_DIR`] and must not
+    /// replace a file the room already has. They are never piece files and never owed in coverage;
+    /// they are served plain, like the checklist.
+    pub fn with_rule_files(mut self, files: &[(String, String)]) -> Result<Room, RoomError> {
+        for (path, text) in files {
+            let normal = normalize(path)
+                .filter(|p| is_rule_file_path(p))
+                .ok_or_else(|| {
+                    RoomError::Invalid(format!(
+                        "a rule file must be a .md file directly under {RULES_DIR}: {path}"
+                    ))
+                })?;
+            if self.files.contains_key(&normal) {
+                return Err(RoomError::Invalid(format!(
+                    "a rule file would replace a file of the room: {normal}"
+                )));
+            }
+            self.files.insert(normal.clone(), text.clone());
+            self.rule_files.push(normal);
+        }
+        self.rule_files.sort();
+        Ok(self)
+    }
+
+    /// The rule files, sorted. Empty when the rule index is off.
+    pub fn rule_files(&self) -> &[String] {
+        &self.rule_files
     }
 
     /// The piece files the room serves with their line counts, in path order. Every caller counts
@@ -412,7 +468,7 @@ impl Room {
     }
 
     /// The same room with only `paths` of the piece's files (for the send-again step). Context,
-    /// tree, neighbours and checklist stay.
+    /// tree, neighbours, checklist and rule files stay.
     pub fn only(&self, paths: &[String]) -> Room {
         let keep: BTreeSet<String> = paths.iter().filter_map(|p| normalize(p)).collect();
         let piece_files: Vec<String> = self
@@ -430,6 +486,7 @@ impl Room {
             piece_files,
             context_files: self.context_files.clone(),
             extra_files: self.extra_files.clone(),
+            rule_files: self.rule_files.clone(),
             out: Mutex::new(BTreeMap::new()),
         }
     }
@@ -519,20 +576,21 @@ impl Room {
         })
     }
 
-    /// Read the room's own checklist as it is: no line numbers, and no byte limit. `count` lines
-    /// from `first_line` (1-based), at most [`MAX_READ_LINES`]; the text is cut from the stored
-    /// text at line ends, so a read of every line is byte for byte the stored text. Any other path
-    /// is refused: client text is only ever served numbered and framed ([`Room::read`]). A page cut
-    /// at the line cap ends with one notice line naming the offset to read next.
+    /// Read the room's own checklist, or one of its rule files (#787), as it is: no line numbers,
+    /// and no byte limit. `count` lines from `first_line` (1-based), at most [`MAX_READ_LINES`];
+    /// the text is cut from the stored text at line ends, so a read of every line is byte for byte
+    /// the stored text. Any other path is refused: client text is only ever served numbered and
+    /// framed ([`Room::read`]). A page cut at the line cap ends with one notice line naming the
+    /// offset to read next.
     pub fn read_plain(
         &self,
         path: &str,
         first_line: usize,
         count: usize,
     ) -> Result<ReadOutput, RoomError> {
-        if !is_checklist_path(path) {
+        if !is_engine_text_path(path) {
             return Err(RoomError::Invalid(format!(
-                "only the checklist is served as plain text: {path}"
+                "only the checklist and the rule files are served as plain text: {path}"
             )));
         }
         let text = self

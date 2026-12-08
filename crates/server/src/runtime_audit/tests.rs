@@ -1867,7 +1867,7 @@ async fn the_stamp_dates_both_feeds_exactly_like_kev_and_epss() {
     let audit = run(&dir, &Fixture::online(), None).await;
     let stamp = VulnDataStamp {
         endoflife: audit.eol.clone(),
-        nvd: audit.nvd.clone(),
+        nvd: audit.nvd,
         ..VulnDataStamp::all_not_checked("x")
     };
     let lines = crate::vuln_intel::readme_lines(Some(&stamp));

@@ -169,10 +169,14 @@ impl RunControls {
     ) {
         let blank = |m: &str| m.trim().is_empty();
         if blank(&self.review.group_review_model) {
-            self.review.group_review_model = project.group_review_model.clone();
+            self.review
+                .group_review_model
+                .clone_from(&project.group_review_model);
         }
         if blank(&self.review.dup_check_model) {
-            self.review.dup_check_model = project.dup_check_model.clone();
+            self.review
+                .dup_check_model
+                .clone_from(&project.dup_check_model);
         }
         if self.finder_model.as_deref().is_none_or(blank) && !blank(&project.finder_model) {
             self.finder_model = Some(project.finder_model.trim().to_string());
@@ -182,7 +186,9 @@ impl RunControls {
             self.clone_judge_model = Some(project.clone_judge_model.trim().to_string());
         }
         if blank(&self.review.rule_fit_model) {
-            self.review.rule_fit_model = project.rule_fit_model.clone();
+            self.review
+                .rule_fit_model
+                .clone_from(&project.rule_fit_model);
         }
     }
 

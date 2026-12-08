@@ -52,7 +52,7 @@ impl LlmPort for Stub {
             elapsed_ms: None,
             text: r#"{"findings":[],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#
                 .to_string(),
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(self.cost),
             input_tokens: Some(1_000),
@@ -654,7 +654,7 @@ impl LlmPort for ProcessDefaultStub {
         let model = if req.model.trim().is_empty() {
             self.process_default.to_string()
         } else {
-            req.model.clone()
+            req.model
         };
         let (input, output) = (24_340u64, 4_000u64);
         let cost_usd = camerata_server::llm::usage_cost_usd(

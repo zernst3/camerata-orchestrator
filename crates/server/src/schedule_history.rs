@@ -10,11 +10,17 @@
 //! its folder), the folder that names it is synced too, so a claim survives a crash, the first
 //! claim of a project included.
 //!
-//! Reading tolerates a torn last line (a write cut off by a crash or a full disk): the line is
-//! skipped and reported in [`ReadHistory::torn_last_line`], every earlier line is kept. Any other
-//! line that does not read is skipped and reported in [`ReadHistory::unreadable`]. A caller that
-//! decides from the history (the due decision, #492) must refuse on an unreadable line, because
-//! it may have been a claim.
+//! Every write takes an exclusive lock on the file first (std `File::lock`). The claim (#492,
+//! [`ScheduleHistoryStore::claim`]) reads the history again under that lock and writes every line
+//! of one due decision only when none of their slots has a line, all or nothing, so a slot is
+//! claimed at most once, whichever process checks. A slot's first line (the claim or Missed) is
+//! written only that way: the plain append refuses it.
+//!
+//! Reading tolerates a torn line (a write cut off by a crash or a full disk) wherever it sits:
+//! the line is skipped and reported in [`ReadHistory::torn`], every other line is kept. A cut
+//! write never returned, so no run started from it. Any other line that does not read is skipped
+//! and reported in [`ReadHistory::unreadable`]. A caller that decides from the history (the due
+//! decision, #492) must refuse on an unreadable line, because it may have been a claim.
 //!
 //! The history is for the operator only. Nothing in a client package reads it: the package is
 //! built from the inspection report alone (`release_gate`), and a pin test proves a released zip
@@ -35,6 +41,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub use camerata_app_core::schedule_due::{DueHistory, DueRefused, UnreadableHistory};
 pub use camerata_app_core::schedule_history::{
     check_claim, first_refusal, latest_line, rows, transition, ClaimCheck, Event, HistoryLine,
     HistoryTime, MonthSlot, Outcome, ReleaseTag, RunId, RunLiveness, Slot, SlotRow, SlotState,
@@ -61,6 +68,8 @@ pub enum HistoryError {
     },
     /// A line could not be written as JSON (it holds nothing that can fail, so this is a bug).
     Encode(serde_json::Error),
+    /// The plain append was given the claim or Missed, which only the claim may write.
+    OpensASlot(Event),
 }
 
 impl std::fmt::Display for HistoryError {
@@ -71,6 +80,11 @@ impl std::fmt::Display for HistoryError {
             ),
             Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
             Self::Encode(e) => write!(f, "a schedule history line could not be written: {e}"),
+            Self::OpensASlot(event) => write!(
+                f,
+                "{} opens a slot, so it is written only through the claim.",
+                event.label()
+            ),
         }
     }
 }
@@ -91,8 +105,8 @@ pub struct UnreadableLine {
 pub struct ReadHistory {
     /// Every line that read, in file order (oldest first).
     pub lines: Vec<HistoryLine>,
-    /// The last line, when it was cut off part way (no line end and it does not read).
-    pub torn_last_line: Option<UnreadableLine>,
+    /// Every line cut off part way by a write that never finished, wherever it sits.
+    pub torn: Vec<UnreadableLine>,
     /// Every other line that did not read.
     pub unreadable: Vec<UnreadableLine>,
 }
@@ -100,12 +114,78 @@ pub struct ReadHistory {
 impl ReadHistory {
     /// True when every line read.
     pub fn is_clean(&self) -> bool {
-        self.torn_last_line.is_none() && self.unreadable.is_empty()
+        self.torn.is_empty() && self.unreadable.is_empty()
     }
 
     /// One row per slot, newest first ([`rows`]).
     pub fn rows(&self) -> Vec<SlotRow> {
         rows(&self.lines)
+    }
+
+    /// The history as the due decision reads it (#492): every line that read, and the first
+    /// unreadable line, named in `file` (the project's history file). Torn lines are left out,
+    /// wherever they sit: the crash came before any run started, so none is a claim.
+    pub fn for_due(&self, file: PathBuf) -> DueHistory<'_> {
+        DueHistory {
+            lines: &self.lines,
+            unreadable: self.unreadable.first().map(|u| UnreadableHistory {
+                file,
+                line_number: u.line_number,
+            }),
+        }
+    }
+}
+
+/// What [`ScheduleHistoryStore::claim`] found under the lock. Every line of the decision was
+/// written, or none was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimOutcome {
+    /// No slot of the decision had a line. Every line was written and synced.
+    Claimed,
+    /// A slot of the decision already has a line, so nothing was written. Holds the latest line
+    /// of the first such slot, in the decision's order.
+    AlreadyClaimed(HistoryLine),
+    /// A line of the decision is for a month older than the newest month in the history (held
+    /// here), so nothing was written. A month before the newest is never due again (#492): the
+    /// decision was stale, or its Missed lines came after their catch-up.
+    Superseded(MonthSlot),
+}
+
+/// Why a claim wrote nothing and decided nothing.
+#[derive(Debug)]
+pub enum ClaimError {
+    History(HistoryError),
+    /// The history has an unreadable line (not a torn one), which may have been a claim.
+    Refused(DueRefused),
+    /// Only the claim or Missed may be a slot's first line.
+    NotAFirstLine(Event),
+    /// The lines are not one decision in the order `Due::lines` gives: none, a slot twice, the
+    /// months out of order or the claim before another line.
+    NotInWriteOrder,
+}
+
+impl std::fmt::Display for ClaimError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::History(e) => e.fmt(f),
+            Self::Refused(refused) => refused.fmt(f),
+            Self::NotAFirstLine(event) => write!(
+                f,
+                "{} cannot be the first line of a slot; only the claim or Missed can.",
+                event.label()
+            ),
+            Self::NotInWriteOrder => f.write_str(
+                "The lines to claim are not one decision in write order: at least one line, each slot once, the months oldest first and the claim last.",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ClaimError {}
+
+impl From<HistoryError> for ClaimError {
+    fn from(e: HistoryError) -> Self {
+        Self::History(e)
     }
 }
 
@@ -141,11 +221,16 @@ impl ScheduleHistoryStore {
     }
 
     /// Add `line` to the end of `project_id`'s file, creating the folder and the file when they
-    /// do not exist. Never rewrites what is there: the file is opened to append, the line is
+    /// do not exist. A line that opens a slot (the claim or Missed) is refused and nothing is
+    /// written ([`HistoryError::OpensASlot`]): those go only through [`Self::claim`], under the
+    /// lock and after its re-read. Never rewrites what is there: the file is opened to append, the line is
     /// written in one write and synced to disk before this returns. When the file ends part way
     /// through a line (a write cut off earlier), the new line starts on a line of its own, so it
     /// is not glued to the cut one and lost with it.
     pub async fn append(&self, project_id: &str, line: &HistoryLine) -> Result<(), HistoryError> {
+        if transition(SlotState::Unclaimed, line.event).is_ok() {
+            return Err(HistoryError::OpensASlot(line.event));
+        }
         let mut text = serde_json::to_string(line).map_err(HistoryError::Encode)?;
         text.push('\n');
         let path = self.file_for(project_id);
@@ -155,6 +240,46 @@ impl ScheduleHistoryStore {
             .map_err(|e| HistoryError::Io {
                 path: self.file_for(project_id),
                 error: std::io::Error::other(e),
+            })?
+    }
+
+    /// Write every line of one due decision, all or nothing (#492): `lines` is
+    /// [`Due::lines`](camerata_app_core::schedule_due::Due::lines), the Missed lines first and
+    /// the claim last. Under an exclusive lock on `project_id`'s file the history is read again,
+    /// and the lines are written in one write only when none of their slots has a line and none
+    /// of their months is older than the newest month in the history. Otherwise nothing is
+    /// written: [`ClaimOutcome::AlreadyClaimed`] holds the latest line of the first taken slot,
+    /// and [`ClaimOutcome::Superseded`] the newest month. Two checks that both found a slot due,
+    /// in this process or another, cannot both claim it, and two decisions that share a slot
+    /// (December alone, and the January catch-up with December missed) cannot both start a run.
+    ///
+    /// The lines must be one decision in write order (at least one line, each slot once, the
+    /// months oldest first and the claim last) and each must be the claim or a Missed record, the
+    /// only two events that may open a slot; anything else is refused before the file is
+    /// touched. A history with an unreadable line is refused and nothing is written: that line
+    /// may have been a claim. A torn line is no claim, wherever it sits. The written lines are
+    /// synced before this returns, so a run starts only after its claim is on disk.
+    pub async fn claim(
+        &self,
+        project_id: &str,
+        lines: &[HistoryLine],
+    ) -> Result<ClaimOutcome, ClaimError> {
+        check_one_decision(lines)?;
+        let mut text = String::new();
+        for line in lines {
+            text.push_str(&serde_json::to_string(line).map_err(HistoryError::Encode)?);
+            text.push('\n');
+        }
+        let path = self.file_for(project_id);
+        let dir = self.dir.clone();
+        let lines = lines.to_vec();
+        tokio::task::spawn_blocking(move || claim_text(&dir, &path, &lines, text))
+            .await
+            .map_err(|e| {
+                ClaimError::History(HistoryError::Io {
+                    path: self.file_for(project_id),
+                    error: std::io::Error::other(e),
+                })
             })?
     }
 
@@ -171,7 +296,97 @@ impl ScheduleHistoryStore {
 }
 
 /// The blocking part of [`ScheduleHistoryStore::append`].
-fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryError> {
+fn append_text(dir: &Path, path: &Path, text: String) -> Result<(), HistoryError> {
+    locked_append(dir, path, |_| (Some(text), ()))
+}
+
+/// Refuse what is not one decision in write order: each line the claim or Missed (the only
+/// events that may open a slot), at least one line, each slot once, the months oldest first and
+/// the claim last.
+fn check_one_decision(lines: &[HistoryLine]) -> Result<(), ClaimError> {
+    if let Some(line) = lines
+        .iter()
+        .find(|l| transition(SlotState::Unclaimed, l.event).is_err())
+    {
+        return Err(ClaimError::NotAFirstLine(line.event));
+    }
+    let Some((_, before_last)) = lines.split_last() else {
+        return Err(ClaimError::NotInWriteOrder);
+    };
+    let claim_before_last = before_last.iter().any(|l| l.event == Event::Claimed);
+    let slot_twice = lines
+        .iter()
+        .enumerate()
+        .any(|(i, l)| lines[..i].iter().any(|earlier| earlier.slot == l.slot));
+    let months: Vec<MonthSlot> = lines.iter().filter_map(|l| month_of(&l.slot)).collect();
+    let months_out_of_order = months.windows(2).any(|pair| pair[0] >= pair[1]);
+    if claim_before_last || slot_twice || months_out_of_order {
+        return Err(ClaimError::NotInWriteOrder);
+    }
+    Ok(())
+}
+
+fn month_of(slot: &Slot) -> Option<MonthSlot> {
+    match slot {
+        Slot::Month(month) => Some(*month),
+        Slot::Release(_) => None,
+    }
+}
+
+/// The blocking part of [`ScheduleHistoryStore::claim`]: under the lock, read the history again
+/// and write `text` (`lines`, encoded) only when no slot of `lines` has a line and no month of
+/// `lines` is older than the newest month in the history. One check of the whole decision and
+/// one write, so it is claimed all or nothing.
+fn claim_text(
+    dir: &Path,
+    path: &Path,
+    lines: &[HistoryLine],
+    text: String,
+) -> Result<ClaimOutcome, ClaimError> {
+    locked_append(dir, path, |bytes| {
+        let read = parse_history(bytes);
+        if let Some(unreadable) = read.unreadable.first() {
+            let refused = DueRefused::UnreadableHistory(UnreadableHistory {
+                file: path.to_path_buf(),
+                line_number: unreadable.line_number,
+            });
+            return (None, Err(ClaimError::Refused(refused)));
+        }
+        if let Some(latest) = lines
+            .iter()
+            .find_map(|line| latest_line(&read.lines, &line.slot))
+        {
+            return (None, Ok(ClaimOutcome::AlreadyClaimed(latest.clone())));
+        }
+        let newest = read.lines.iter().filter_map(|l| month_of(&l.slot)).max();
+        if let Some(newest) = newest {
+            let superseded = lines
+                .iter()
+                .filter_map(|l| month_of(&l.slot))
+                .any(|month| newest > month);
+            if superseded {
+                return (None, Ok(ClaimOutcome::Superseded(newest)));
+            }
+        }
+        (Some(text), Ok(ClaimOutcome::Claimed))
+    })?
+}
+
+/// Every write to a history file goes through here. Create the folder and the file when they do
+/// not exist, take an exclusive lock on the file, read what is there and ask `decide` whether to
+/// write and what to return. The lock is std's `File::lock` (an advisory `flock` on macOS
+/// and Linux), held on this call's own handle until it is dropped at the end of the call, so
+/// every append and claim of the file, from any process, runs one at a time and a claim's read
+/// and its write are one step. Never rewrites what is there: the file is opened to append, the
+/// text is written in one write and synced before this returns. When the file ends part way
+/// through a line (a write cut off earlier), the new text starts on a line of its own, so it is
+/// not glued to the cut one and lost with it. When this call created the file (or its folders),
+/// the folders that name them are synced too.
+fn locked_append<T>(
+    dir: &Path,
+    path: &Path,
+    decide: impl FnOnce(&[u8]) -> (Option<String>, T),
+) -> Result<T, HistoryError> {
     use std::io::{Read, Seek, SeekFrom, Write};
     let io = |error: std::io::Error| HistoryError::Io {
         path: path.to_path_buf(),
@@ -183,17 +398,18 @@ fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryE
         error,
     })?;
     let (mut file, file_is_new) = open_to_append(path).map_err(io)?;
-    let len = file.metadata().map_err(io)?.len();
-    if len > 0 {
-        let mut last = [0u8; 1];
-        file.seek(SeekFrom::Start(len - 1)).map_err(io)?;
-        file.read_exact(&mut last).map_err(io)?;
-        if last[0] != b'\n' {
+    file.lock().map_err(io)?;
+    let mut bytes = Vec::new();
+    file.seek(SeekFrom::Start(0)).map_err(io)?;
+    file.read_to_end(&mut bytes).map_err(io)?;
+    let (text, value) = decide(&bytes);
+    if let Some(mut text) = text {
+        if bytes.last().is_some_and(|last| *last != b'\n') {
             text.insert(0, '\n');
         }
+        file.write_all(text.as_bytes()).map_err(io)?;
+        file.sync_data().map_err(io)?;
     }
-    file.write_all(text.as_bytes()).map_err(io)?;
-    file.sync_data().map_err(io)?;
     for folder in folders_to_sync(dir, &created_folders, file_is_new) {
         std::fs::File::open(&folder)
             .and_then(|f| f.sync_all())
@@ -202,7 +418,7 @@ fn append_text(dir: &Path, path: &Path, mut text: String) -> Result<(), HistoryE
                 error,
             })?;
     }
-    Ok(())
+    Ok(value)
 }
 
 /// Open `path` to append and read, creating it when it does not exist. The flag says whether
@@ -252,8 +468,10 @@ fn folders_to_sync(dir: &Path, created_folders: &[PathBuf], file_is_new: bool) -
 }
 
 /// Read history file bytes: the pure part of [`ScheduleHistoryStore::read`]. Blank lines are
-/// skipped. The last line is torn when the file does not end with a line end and that line does
-/// not read; a whole last line cut off just before its line end still reads and is kept.
+/// skipped. A line that does not read is torn when a write cut it off part way, wherever it sits
+/// (the #492 round 2 ruling): the last line when the file does not end with a line end, or any
+/// line that [`is_cut_off`]. Every other line that does not read is unreadable. A whole last line
+/// cut off just before its line end still reads and is kept.
 pub fn parse_history(bytes: &[u8]) -> ReadHistory {
     let mut read = ReadHistory::default();
     let ends_with_line_end = bytes.last().is_none_or(|b| *b == b'\n');
@@ -277,8 +495,9 @@ pub fn parse_history(bytes: &[u8]) -> ReadHistory {
                     line_number,
                     error: e.to_string(),
                 };
-                if !ends_with_line_end && line_number == count {
-                    read.torn_last_line = Some(unreadable);
+                let last_without_line_end = !ends_with_line_end && line_number == count;
+                if last_without_line_end || is_cut_off(segment) {
+                    read.torn.push(unreadable);
                 } else {
                     read.unreadable.push(unreadable);
                 }
@@ -286,6 +505,20 @@ pub fn parse_history(bytes: &[u8]) -> ReadHistory {
         }
     }
     read
+}
+
+/// Whether `segment`, a line that did not read, is a write cut off part way: its JSON runs out
+/// before it closes, once the zero bytes a crash can leave where the rest of the write was to go
+/// are taken off its end. A line of zero bytes only is one too. A cut write never returned, so
+/// no run started from it. Anything else (not JSON, whole JSON with a wrong value, a stray byte)
+/// is not a cut and stays unreadable, because it may have been a claim.
+fn is_cut_off(segment: &[u8]) -> bool {
+    let end = segment.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1);
+    let Some(kept) = segment.get(..end).filter(|kept| !kept.is_empty()) else {
+        return true;
+    };
+    let text = String::from_utf8_lossy(kept);
+    serde_json::from_str::<serde_json::Value>(&text).is_err_and(|e| e.is_eof())
 }
 
 // ── The run mapping ──────────────────────────────────────────────────────────────────────────
@@ -415,6 +648,14 @@ pub fn run_liveness(liveness: Liveness) -> RunLiveness {
 #[cfg(test)]
 #[path = "schedule_history_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "schedule_history_claim_tests.rs"]
+mod claim_tests;
+
+#[cfg(test)]
+#[path = "schedule_history_claim_race_tests.rs"]
+mod claim_race_tests;
 
 #[cfg(test)]
 #[path = "release_gate/schedule_history_zip_tests.rs"]

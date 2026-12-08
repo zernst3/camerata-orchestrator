@@ -190,7 +190,7 @@ pub(super) fn UsageMeter() -> Element {
     let tokens = fmt_tokens(u.total_tokens());
     let cost = format!("${:.2}", u.total_cost_usd);
     let calls = u.calls;
-    let by_model = u.by_model.clone();
+    let by_model = u.by_model;
     let is_expanded = expanded();
 
     rsx! {
@@ -333,112 +333,6 @@ pub(super) fn GateSelfCheck() -> Element {
     }
 }
 
-/// The loop-guard control (#29): adjust the active project's max developer→checker
-/// bounce-and-revise iterations. Reads the current value from the active project and
-/// writes it back via `POST /api/projects/:id/max-iterations`. On reaching the cap a
-/// dirty stage stops and surfaces its outstanding violations for human review; the
-/// shipped default is 1 (a single bounce).
-#[component]
-pub(super) fn LoopGuardControl() -> Element {
-    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    // Fetch the active project so we know the project id + current ceiling.
-    let active = use_resource(fetch_active_project);
-    // Local edit state, seeded once from the fetched value.
-    let mut value = use_signal(|| 1usize);
-    let mut seeded = use_signal(|| false);
-    let mut saving = use_signal(|| false);
-
-    let proj = active.read().clone().flatten();
-    if let Some(p) = &proj {
-        if !seeded() {
-            value.set(p.max_iterations.max(1));
-            seeded.set(true);
-        }
-    }
-
-    let Some(project) = proj else {
-        return rsx! {
-            div { class: "loop-guard",
-                div { class: "loop-guard-head",
-                    span { class: "loop-guard-title", "Loop guard" }
-                    span { class: "loop-guard-sub", "Create or select a project to configure the bounce-and-revise ceiling." }
-                }
-            }
-        };
-    };
-    let pid = project.id.clone();
-
-    rsx! {
-        div { class: "loop-guard",
-            div { class: "loop-guard-head",
-                span { class: "loop-guard-title", "Loop guard — max revise iterations" }
-                span { class: "loop-guard-sub",
-                    "How many developer→checker bounce-and-revise passes a dirty stage may take before the loop stops and the outstanding violations are raised for review. Default: 1."
-                }
-            }
-            div { class: "loop-guard-row",
-                button {
-                    class: "btn-edit-sm",
-                    disabled: value() <= 1 || saving(),
-                    onclick: move |_| {
-                        let v = value().saturating_sub(1).max(1);
-                        value.set(v);
-                    },
-                    "−"
-                }
-                input {
-                    class: "loop-guard-input",
-                    r#type: "number",
-                    min: "1",
-                    max: "20",
-                    value: "{value}",
-                    oninput: move |e| {
-                        if let Ok(n) = e.value().parse::<usize>() {
-                            value.set(n.clamp(1, 20));
-                        }
-                    },
-                }
-                button {
-                    class: "btn-edit-sm",
-                    disabled: value() >= 20 || saving(),
-                    onclick: move |_| {
-                        let v = (value() + 1).min(20);
-                        value.set(v);
-                    },
-                    "+"
-                }
-                button {
-                    class: "btn-edit-sm loop-guard-save",
-                    disabled: saving(),
-                    onclick: move |_| {
-                        let pid = pid.clone();
-                        let n = value();
-                        saving.set(true);
-                        spawn(async move {
-                            let ok = set_max_iterations(&pid, n).await;
-                            saving.set(false);
-                            if ok {
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Info,
-                                    format!("Loop guard set to {n} iteration(s)."),
-                                );
-                            } else {
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Error,
-                                    "Could not update the loop guard.",
-                                );
-                            }
-                        });
-                    },
-                    if saving() { "Saving…" } else { "Save" }
-                }
-            }
-        }
-    }
-}
-
 #[component]
 pub fn CockpitApp() -> Element {
     // Which cockpit view (control surface vs routines). Declared first so all hooks
@@ -557,18 +451,17 @@ pub fn CockpitApp() -> Element {
     // The shared paused banner (renders nothing when Ready) + resolve modal, injected into
     // every in-project surface's chrome so the gate is inescapable while paused.
     let gate_chrome = {
-        let readiness = readiness.clone();
-        let pid = active_pid.clone();
+        let pid = active_pid;
         rsx! {
-            if let Some(r) = readiness.clone() {
+            if let Some(r) = readiness {
                 crate::readiness_gate::PausedBanner {
                     readiness: r.clone(),
                     open_modal: move |_| modal_open.set(true),
                 }
                 if modal_open() {
                     crate::readiness_gate::ResolveModal {
-                        project_id: pid.clone(),
-                        readiness: r.clone(),
+                        project_id: pid,
+                        readiness: r,
                         on_resolved: move |_| {
                             readiness_refresh += 1;
                             // Close the modal state eagerly so it can't linger open after the
@@ -603,9 +496,9 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     // Onboarding runs the brownfield SCAN — a repo-dependent action. Gated while paused.
-                    if gated { {gated_notice.clone()} } else { OnboardView { connection: conn } }
+                    if gated { {gated_notice} } else { OnboardView { connection: conn } }
                 }
             }
         };
@@ -616,9 +509,9 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     // Rules hosts APPLY (install rules into the local checkout) — repo-dependent. Gated.
-                    if gated { {gated_notice.clone()} } else { RulesView {} }
+                    if gated { {gated_notice} } else { RulesView {} }
                 }
             }
         };
@@ -629,7 +522,7 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     crate::routines::RoutineDashboard {}
                 }
             }
@@ -641,9 +534,9 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll cockpit-scroll-full",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     // The Design Canvas hosts design-PUBLISH (push nodes to GitHub) — repo-dependent. Gated.
-                    if gated { {gated_notice.clone()} } else { crate::design::DesignCanvasView {} }
+                    if gated { {gated_notice} } else { crate::design::DesignCanvasView {} }
                 }
             }
         };
@@ -656,7 +549,7 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     crate::workspace::WorkspaceView {}
                 }
             }
@@ -668,7 +561,7 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     DocsView {}
                 }
             }
@@ -680,7 +573,7 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     SettingsView { global_only: false }
                 }
             }
@@ -694,8 +587,8 @@ pub fn CockpitApp() -> Element {
             AppUpdateBanner {}
             CockpitNav { view }
             div { class: "cockpit-scroll",
-                {gate_chrome.clone()}
-                if gated { {gated_notice.clone()} } else { GovernedDevPage {} }
+                {gate_chrome}
+                if gated { {gated_notice} } else { GovernedDevPage {} }
             }
         }
     }

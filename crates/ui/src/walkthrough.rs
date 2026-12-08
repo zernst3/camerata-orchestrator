@@ -838,7 +838,7 @@ mod tests {
     use camerata_ui_core::walkthrough::{target, STEPS};
     use serde_json::json;
 
-    fn sent(overrides: serde_json::Value) -> serde_json::Value {
+    fn sent(overrides: &serde_json::Value) -> serde_json::Value {
         let mut base = json!({
             "target": target::SETTINGS,
             "ids": [target::SETTINGS, target::NAV_ONBOARD],
@@ -1169,7 +1169,8 @@ console.log(JSON.stringify(out));"#,
 
     #[test]
     fn a_probe_parses_into_what_the_tour_needs() {
-        let p = parse_probe(&sent(json!({ "clicks": ["settings"], "esc": true }))).expect("parses");
+        let p =
+            parse_probe(&sent(&json!({ "clicks": ["settings"], "esc": true }))).expect("parses");
         assert_eq!(p.target, "settings");
         assert!(p.ids.contains("nav-onboard"));
         assert_eq!(
@@ -1195,14 +1196,14 @@ console.log(JSON.stringify(out));"#,
 
     #[test]
     fn a_control_that_is_not_on_screen_has_no_rect() {
-        let p = parse_probe(&sent(json!({ "rect": null }))).expect("parses");
+        let p = parse_probe(&sent(&json!({ "rect": null }))).expect("parses");
         assert_eq!(p.rect, None);
     }
 
     #[test]
     fn what_owns_the_screen_becomes_the_gate_in_the_documented_order() {
         let gate = |r, o, m| {
-            parse_probe(&sent(json!({ "reason": r, "overlay": o, "modal": m })))
+            parse_probe(&sent(&json!({ "reason": r, "overlay": o, "modal": m })))
                 .expect("parses")
                 .gate
         };
@@ -1215,8 +1216,8 @@ console.log(JSON.stringify(out));"#,
     fn a_malformed_probe_is_dropped_not_guessed_at() {
         assert!(parse_probe(&json!({})).is_none());
         assert!(parse_probe(&json!({ "target": "x" })).is_none());
-        assert!(parse_probe(&sent(json!({ "vw": "wide" }))).is_none());
-        assert!(parse_probe(&sent(json!({ "rect": { "x": 1 } }))).is_none());
+        assert!(parse_probe(&sent(&json!({ "vw": "wide" }))).is_none());
+        assert!(parse_probe(&sent(&json!({ "rect": { "x": 1 } }))).is_none());
     }
 
     // ── the mode ─────────────────────────────────────────────────────────────────────────
@@ -1230,7 +1231,7 @@ console.log(JSON.stringify(out));"#,
         tour
     }
 
-    fn look(for_target: &str, rect: bool, gate: serde_json::Value) -> Probe {
+    fn look(for_target: &str, rect: bool, gate: &serde_json::Value) -> Probe {
         let mut v = sent(gate);
         v["target"] = json!(for_target);
         if !rect {
@@ -1243,7 +1244,7 @@ console.log(JSON.stringify(out));"#,
     fn nothing_is_drawn_until_the_page_has_been_looked_at() {
         let tour = tour_on_step("backend");
         assert_eq!(mode_of(&tour, None), PopupMode::Hidden);
-        let fresh = look(target::SETTINGS, true, json!({}));
+        let fresh = look(target::SETTINGS, true, &json!({}));
         assert_eq!(mode_of(&tour, Some(&fresh)), PopupMode::Pointing);
     }
 
@@ -1252,7 +1253,7 @@ console.log(JSON.stringify(out));"#,
         // A harness probe sequence: look, click that advances the step, the (stale) look still
         // held, the fresh look for the new control.
         let mut tour = tour_on_step("backend");
-        let first = look(target::SETTINGS, true, json!({}));
+        let first = look(target::SETTINGS, true, &json!({}));
         assert_eq!(mode_of(&tour, Some(&first)), PopupMode::Pointing);
 
         let mut clicked = first.clone();
@@ -1263,17 +1264,17 @@ console.log(JSON.stringify(out));"#,
         assert_eq!(mode_of(&tour, Some(&first)), PopupMode::Pointing);
 
         // The fresh look says the new control is not on screen: directions, in the same popup.
-        let fresh = look(target::RULES, false, json!({}));
+        let fresh = look(target::RULES, false, &json!({}));
         assert_eq!(mode_of(&tour, Some(&fresh)), PopupMode::Directions);
         // And a dialog that opened in the gap hides it, as ever.
-        let gated = look(target::RULES, true, json!({ "modal": true }));
+        let gated = look(target::RULES, true, &json!({ "modal": true }));
         assert_eq!(mode_of(&tour, Some(&gated)), PopupMode::Hidden);
     }
 
     #[test]
     fn a_missing_control_gets_directions_not_a_pointer() {
         let tour = tour_on_step("backend");
-        let gone = look(target::SETTINGS, false, json!({}));
+        let gone = look(target::SETTINGS, false, &json!({}));
         assert_eq!(mode_of(&tour, Some(&gone)), PopupMode::Directions);
     }
 
@@ -1285,16 +1286,16 @@ console.log(JSON.stringify(out));"#,
             json!({ "overlay": true }),
             json!({ "modal": true }),
         ] {
-            let p = look(target::REVIEW_QUEUE, true, gate);
+            let p = look(target::REVIEW_QUEUE, true, &gate);
             assert_eq!(mode_of(&tour, Some(&p)), PopupMode::Hidden);
-            let p = look(target::REVIEW_QUEUE, false, json!({ "modal": true }));
+            let p = look(target::REVIEW_QUEUE, false, &json!({ "modal": true }));
             assert_eq!(mode_of(&tour, Some(&p)), PopupMode::Hidden);
         }
     }
 
     #[test]
     fn an_off_tour_draws_nothing() {
-        let p = look(target::SETTINGS, true, json!({}));
+        let p = look(target::SETTINGS, true, &json!({}));
         assert_eq!(mode_of(&Tour::new(), Some(&p)), PopupMode::Hidden);
     }
 

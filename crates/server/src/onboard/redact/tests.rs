@@ -309,7 +309,7 @@ fn files_for_model_redacts_every_shape_and_keeps_line_counts() {
 #[test]
 fn model_prompt_redaction_flag_off_sends_raw() {
     let p = planted(SecretShape::GitHubToken);
-    let files = vec![("a.env".to_string(), p.text.clone())];
+    let files = vec![("a.env".to_string(), p.text)];
     let raw = files_for_model_with(&files, false);
     assert_eq!(raw, files, "flag off: the raw set goes to the model");
     let redacted = files_for_model_with(&files, true);
@@ -320,7 +320,7 @@ fn model_prompt_redaction_flag_off_sends_raw() {
 #[serial_test::serial(process_env)]
 fn files_for_model_reads_the_feature_flag_from_the_environment() {
     let p = planted(SecretShape::GitHubToken);
-    let files = vec![("a.env".to_string(), p.text.clone())];
+    let files = vec![("a.env".to_string(), p.text)];
     assert_ne!(files_for_model(&files), files, "default ON");
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_MODEL_PROMPT_REDACTION", "false");
     assert_eq!(files_for_model(&files), files, "operator switched it off");

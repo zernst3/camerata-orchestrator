@@ -465,7 +465,7 @@ mod tests {
         let d = decided(&[&gone], TriageState::Ignored, "fixture");
         assert!(prior_decisions(&rows, &d, &a).is_none());
         // A row listed twice is counted once.
-        let twice = vec![gone.clone(), gone.clone(), a.clone()];
+        let twice = vec![gone.clone(), gone, a.clone()];
         assert_eq!(prior_decisions(&twice, &d, &a).unwrap().rows, 1);
     }
 
@@ -887,32 +887,17 @@ mod tests {
             decided(&[&prior_beta], TriageState::Ignored, "legacy"),
         ]);
         assert_eq!(
-            shared_prefill(
-                &[a1.clone(), b1.clone()],
-                &rows,
-                &differ,
-                TriageState::Ignored
-            ),
+            shared_prefill(&[a1.clone(), b1], &rows, &differ, TriageState::Ignored),
             ""
         );
         // The same cards under one shape still pre-fill.
         assert_eq!(
-            shared_prefill(
-                &[a1.clone(), a2.clone()],
-                &rows,
-                &differ,
-                TriageState::Ignored
-            ),
+            shared_prefill(&[a1.clone(), a2], &rows, &differ, TriageState::Ignored),
             "fixture"
         );
         // One card with no prior at all: empty.
         assert_eq!(
-            shared_prefill(
-                &[a1.clone(), fresh.clone()],
-                &rows,
-                &same,
-                TriageState::Ignored
-            ),
+            shared_prefill(&[a1.clone(), fresh], &rows, &same, TriageState::Ignored),
             ""
         );
         // Nothing checked, or a state that takes no reason: empty.

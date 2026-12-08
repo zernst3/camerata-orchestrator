@@ -781,7 +781,7 @@ mod tests {
         let first_child = idx.children(&cat).next().unwrap().id.clone();
         assert_eq!(
             st.cursor,
-            Some(TreeRef::Node(first_child.clone())),
+            Some(TreeRef::Node(first_child)),
             "steps into the first rule"
         );
         // Left on that closed rule goes to its category; Left on the open category closes it.

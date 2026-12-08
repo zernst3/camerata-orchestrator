@@ -172,6 +172,8 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
             {match &proj {
                 None => rsx! {
                     p { class: "section-hint", "Create or select a project to configure project-level settings." }
+                    p { class: "section-label settings-label", "Limits" }
+                    p { class: "section-hint", "Create or select a project to set limits." }
                 },
                 Some(p) => {
                     let p_owned = p.clone();
@@ -192,9 +194,6 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
                             }
                         }
 
-                        // ── Loop guard ────────────────────────────────────────
-                        LoopGuardControl {}
-
                         // ── Suggested model levels ────────────────────────────
                         p { class: "section-label settings-label", "Suggested model levels" }
                         rules::ModelProfileEditor { project: p_owned.clone(), refresh }
@@ -214,6 +213,15 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
                         // ── Stall thresholds ──────────────────────────────────
                         p { class: "section-label settings-label", "Stall thresholds" }
                         rules::StallThresholdsEditor { project: p_owned.clone() }
+
+                        // ── Limits (#673): every limit the console uses, with its default ──
+                        p { class: "section-label settings-label", "Limits" }
+                        for project_id in [p_owned.id.clone()] {
+                            settings::limits::LimitsSection {
+                                key: "{project_id}",
+                                project_id: project_id.clone(),
+                            }
+                        }
 
                         // ── Commit / PR gate (#65): bypass mode + per-rule toggles ──
                         p { class: "section-label settings-label", "Commit / PR gate" }
