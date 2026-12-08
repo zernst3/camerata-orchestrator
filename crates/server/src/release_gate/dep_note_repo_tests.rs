@@ -43,7 +43,7 @@ fn client_files(
     repos: &[&str],
     notes: Vec<CoverageNote>,
 ) -> std::collections::BTreeMap<String, String> {
-    let package = package_of(notes, client_options(), |report| {
+    let package = package_of(notes, &client_options(), |report| {
         report.repos = repos.iter().map(|r| r.to_string()).collect();
     });
     let (data_json, zip) = released(package);
@@ -78,7 +78,7 @@ fn assert_no_file_says(
     }
 }
 
-/// The red case of #591: two repositories, one dependency audit failed, and every client file
+/// The red case of #591: two repositories, one dependency audit failed and every client file
 /// names that repository and never says "this repo".
 #[test]
 fn a_two_repo_package_names_the_repo_whose_dependency_audit_did_not_run_in_every_client_file() {
