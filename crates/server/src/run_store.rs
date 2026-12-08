@@ -297,6 +297,13 @@ pub struct ModelsRecord {
     /// run saved before it was recorded, which read every admitted file.
     #[serde(default)]
     pub scan_exclusions: Vec<String>,
+    /// Whether the agent finder's rule index (#787, experimental) was on when the run started,
+    /// so a resume reviews the remaining pieces the same way and replays the stored ones under
+    /// the check they were answered under, whatever the project's setting is now. False (the
+    /// serde default) for a run saved before it was recorded: no such run had the index on.
+    /// Not part of [`Self::matches_for_resume`]: [`Self::hold_finder_rule_index`] keeps it.
+    #[serde(default)]
+    pub finder_rule_index: bool,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -341,6 +348,9 @@ impl ModelsRecord {
                 String::new()
             },
             scan_exclusions: controls.scope.patterns().to_vec(),
+            finder_rule_index: controls.finder
+                == crate::ai_audit::agent_finder::FinderChoice::Agent
+                && controls.review.finder_rule_index,
         }
     }
 
@@ -406,6 +416,27 @@ impl ModelsRecord {
             format!(
                 "The finder stays on {}, the one this run started with.",
                 finder_word(recorded)
+            )
+        })
+    }
+
+    /// Hold a resumed run to the rule index setting it started with (#787), and return the run
+    /// note when that differs from what the controls chose (the project's setting now). Stored
+    /// pieces are replayed under the check they were answered under: a piece answered from the
+    /// whole checklist read no rule file, so checking it with the index on would leave every
+    /// rule of it not completed on every resume. A run saved before the setting was recorded
+    /// reads as off.
+    pub fn hold_finder_rule_index(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let recorded = self.finder_rule_index;
+        let differs = controls.review.finder_rule_index != recorded;
+        controls.review.finder_rule_index = recorded;
+        differs.then(|| {
+            format!(
+                "The rule index stays {}, the setting this run started with.",
+                if recorded { "on" } else { "off" }
             )
         })
     }
@@ -1869,6 +1900,14 @@ impl RunStore {
     /// [`ModelsRecord::hold_finder`] for this run.
     pub fn hold_finder(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
         self.record().models.hold_finder(controls)
+    }
+
+    /// [`ModelsRecord::hold_finder_rule_index`] for this run.
+    pub fn hold_finder_rule_index(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        self.record().models.hold_finder_rule_index(controls)
     }
 
     /// The secret the prompt tokens of this run are drawn from.

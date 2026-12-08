@@ -43,6 +43,9 @@ mod story_extension;
 
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
+/// #787: the agent finder's Rule index row in Inspection settings.
+#[path = "clickthrough/rule_index.rs"]
+mod rule_index;
 
 use support::{Seed, Stack};
 

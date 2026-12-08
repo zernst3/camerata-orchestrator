@@ -1,6 +1,13 @@
 //! The rules as the agent's checklist (design section 3): which rules a piece owes an answer to,
 //! the text of `checklist.md`, the checks that run in code on the answers, and the way the
 //! answers of a unit's pieces add up to the unit's conventions.
+//!
+//! With the rule index on (#787, experimental, off by default) `checklist.md` is an index: one
+//! line per rule with its id, title, when it applies and its stack tags. Each rule's directive,
+//! severity bounds and options move to the rule's own file under
+//! [`super::room::RULES_DIR`], which the agent opens when the rule is relevant. The answer
+//! contract does not change; the one new check is that a `clean`, `problems` or
+//! `not_a_problem_here` answer counts only when the trace shows the rule's file was read.
 
 use std::collections::BTreeMap;
 
@@ -26,12 +33,23 @@ pub struct ChecklistRule {
     pub max_severity: Option<String>,
     /// Empty for a rule with no options.
     pub options: Vec<ChecklistOption>,
+    /// When the rule applies: the corpus rule's `qualifies` text, on one line. `None` when the
+    /// corpus does not hold the rule or the rule has no `qualifies` line (its summary is then the
+    /// decision's rationale or the title, which say why the rule exists, not when it applies).
+    /// Shown only on the rule index line.
+    pub applies_when: Option<String>,
+    /// The rule's stack tags: its corpus domain and any extra domains. Shown only on the rule
+    /// index line.
+    pub stacks: Vec<String>,
 }
 
 /// The rules one piece owes an answer to, sorted by id.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Checklist {
     pub rules: Vec<ChecklistRule>,
+    /// The rule index (#787): `checklist.md` lists the rules and each rule's text is its own file.
+    /// Off by default, and then nothing about the checklist differs from before.
+    pub rule_index: bool,
 }
 
 /// A place the agent says it checked: a file and, when given, a line.
@@ -163,6 +181,14 @@ pub struct CheckOutcome {
     /// Rules whose state after the checks is not completed (a downgraded `clean` answer or a
     /// `problems` answer that resolves to no problem), in checklist order.
     pub not_completed: Vec<String>,
+    /// With the rule index on: rules left not completed because their answer (`clean`,
+    /// `problems` or `not_a_problem_here`) was given while the trace shows no read of the rule's
+    /// file. In checklist order; always among [`Self::not_completed`]. Empty with the index off.
+    pub unread_rule_files: Vec<String>,
+    /// With the rule index on: rules whose answer stood as `not_applicable` while the trace shows
+    /// no whole read of the rule's file, so the answer came from the index line alone. In
+    /// checklist order. The issue judges the index on this rate (#787); empty with the index off.
+    pub not_applicable_from_index: Vec<String>,
     /// Citations to a rule that is not on the checklist (the problem stays uncited).
     pub foreign_citations: Vec<Citation>,
     /// Citations to a rule on the checklist about a problem that exists.
@@ -217,17 +243,68 @@ pub fn build(
                     .collect()
             })
             .unwrap_or_default();
+        let title = corpus_rule.map_or_else(|| rule.id.clone(), |r| r.title.clone());
+        let applies_when = corpus_rule
+            .and_then(camerata_rules::Rule::qualifies)
+            .map(one_line)
+            .filter(|s| !s.is_empty() && *s != one_line(&title));
         out.push(ChecklistRule {
             id: rule.id.clone(),
-            title: corpus_rule.map_or_else(|| rule.id.clone(), |r| r.title.clone()),
+            title,
             directive: rule.directive.clone(),
             min_severity: corpus_rule.and_then(|r| r.min_severity.clone()),
             max_severity: corpus_rule.and_then(|r| r.max_severity.clone()),
             options,
+            applies_when,
+            stacks: corpus_rule.map(stacks_of).unwrap_or_default(),
         });
     }
-    Checklist { rules: out }
+    Checklist {
+        rules: out,
+        rule_index: false,
+    }
 }
+
+/// A corpus rule's stack tags: its domain, then its extra domains, each once, blanks left out.
+fn stacks_of(rule: &camerata_rules::Rule) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for d in std::iter::once(&rule.domain).chain(&rule.extra_domains) {
+        let d = d.trim();
+        if !d.is_empty() && !out.iter().any(|o| o == d) {
+            out.push(d.to_string());
+        }
+    }
+    out
+}
+
+/// Text on one line: every run of white space (line breaks included) becomes one space.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The file name a rule id gets under the rules folder: letters, digits, `-`, `_` and `.` are
+/// kept and anything else becomes `_`, so an id can never name a path outside the folder.
+fn rule_file_stem(id: &str) -> String {
+    let stem: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if stem.is_empty() || stem.chars().all(|c| c == '.') {
+        format!("rule{}", stem.replace('.', "_"))
+    } else {
+        stem
+    }
+}
+
+/// Why a rule's answer is not completed when its file was never read (rule index on).
+const UNREAD_RULE_REASON: &str =
+    "the answer was given without reading the rule's file, so it could not be used";
 
 /// A rule's directive with its severity orders turned into guidance. The engine no longer holds
 /// an agent's row to a rule's minimum, so the text must not say it does: "Report at high
@@ -263,16 +340,51 @@ fn plain_path(path: &str) -> String {
     path.trim_start_matches("./").to_string()
 }
 
-impl Checklist {
-    /// The ids on the list, in order.
-    pub fn rule_ids(&self) -> Vec<&str> {
-        self.rules.iter().map(|r| r.id.as_str()).collect()
+/// One rule's block of the whole checklist: its heading, its directive with severity turned into
+/// guidance, its severity bounds and its options. The same text is a rule's file with the rule
+/// index on, so the two can never say different things.
+fn rule_block(rule: &ChecklistRule) -> String {
+    let mut out = format!("\n## {}: {}\n", rule.id, rule.title);
+    out.push_str(&format!(
+        "Directive: {}\n",
+        as_severity_guidance(&rule.directive)
+    ));
+    match (&rule.min_severity, &rule.max_severity) {
+        (Some(lo), Some(hi)) => {
+            out.push_str(&format!("Suggested severity: {lo}, at most {hi}\n"));
+        }
+        (Some(lo), None) => out.push_str(&format!("Suggested severity: {lo}\n")),
+        (None, Some(hi)) => out.push_str(&format!("Suggested severity: at most {hi}\n")),
+        (None, None) => {}
     }
+    if !rule.options.is_empty() {
+        out.push_str("Options:\n");
+        for o in &rule.options {
+            out.push_str(&format!("- {}: {}\n", o.id, o.label));
+        }
+    }
+    out
+}
 
-    /// The text of `_camerata/checklist.md`: the three instructions, then the rules.
-    pub fn render(&self) -> String {
-        let mut out = String::from(concat!(
-            "# Checklist\n\n\
+/// One line of the rule index: `- ID | Title | When it applies: ... | Stacks: ... | Text: path`.
+/// A part with nothing to say is left out; the id, the title and the file always stay.
+fn index_line(rule: &ChecklistRule, path: &str) -> String {
+    let mut parts = vec![rule.id.clone(), one_line(&rule.title)];
+    if let Some(when) = &rule.applies_when {
+        parts.push(format!("When it applies: {when}"));
+    }
+    if !rule.stacks.is_empty() {
+        parts.push(format!("Stacks: {}", rule.stacks.join(", ")));
+    }
+    parts.push(format!("Text: {path}"));
+    format!("- {}\n", parts.join(" | "))
+}
+
+/// The opening of `checklist.md` and its three steps. The whole checklist and the rule index
+/// (#787) share it, so the answer contract never differs between them.
+macro_rules! checklist_steps {
+    () => {
+        "# Checklist\n\n\
              You have written down everything you found. Now go through the rules below. Do these \
              three things, then write `_camerata/out/checklist.json`.\n\n\
              1. Cite. For each problem you already reported that breaks a rule on this list, \
@@ -304,39 +416,112 @@ impl Checklist {
              (step 1) and write no second problem. If the reason is different, it is a new \
              problem, even at the same place. When you are in doubt whether something is a \
              problem, write it with `sure: unsure`. A problem you add goes into a new problems \
-             file with that rule's id as its `label`.\n\n",
-            super::brief_text::safety_rules!(),
-            "\n\n\
-             `checklist.json` looks like this:\n\n\
+             file with that rule's id as its `label`.\n\n"
+    };
+}
+
+/// The example of `checklist.json` at the end of `checklist.md`, shared the same way.
+macro_rules! checklist_example {
+    () => {
+        "\n\n\
+         `checklist.json` looks like this:\n\n\
              {\"citations\": [{\"n\": 1, \"rule\": \"RULE-ID\"}], \"answers\": [{\"rule\": \"RULE-ID\", \
              \"answer\": \"clean\", \"places\": [{\"path\": \"src/a.rs\", \"line\": 10}], \"options\": \
              [{\"id\": \"option-id\", \"count\": 3, \"places\": [\"src/a.rs:10\"]}]}, \
              {\"rule\": \"OTHER-ID\", \"answer\": \"not_a_problem_here\", \"place\": {\"path\": \
              \"src/b.rs\", \"line\": 7}, \"reason\": \"One sentence.\"}, \
              {\"rule\": \"THIRD-ID\", \"answer\": \"not_applicable\", \"reason\": \"One sentence \
-             saying what is absent.\"}]}\n\n\
-             # Rules\n"
+             saying what is absent.\"}]}\n\n"
+    };
+}
+
+impl Checklist {
+    /// The ids on the list, in order.
+    pub fn rule_ids(&self) -> Vec<&str> {
+        self.rules.iter().map(|r| r.id.as_str()).collect()
+    }
+
+    /// The same checklist with the rule index (#787) on or off.
+    #[must_use]
+    pub fn with_rule_index(mut self, on: bool) -> Self {
+        self.rule_index = on;
+        self
+    }
+
+    /// Each rule's file path under [`super::room::RULES_DIR`], in checklist order. Two ids whose
+    /// names would be the same file on a disk that ignores letter case (the command line
+    /// transport writes the room to disk) get `-2`, `-3` and so on, so no rule's file replaces
+    /// another's.
+    pub fn rule_file_paths(&self) -> Vec<String> {
+        let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+        self.rules
+            .iter()
+            .map(|r| {
+                let stem = rule_file_stem(&r.id);
+                let mut name = stem.clone();
+                let mut n = 1usize;
+                while !used.insert(name.to_ascii_lowercase()) {
+                    n += 1;
+                    name = format!("{stem}-{n}");
+                }
+                format!("{}{name}.md", super::room::RULES_DIR)
+            })
+            .collect()
+    }
+
+    /// The rule files of the rule index: each rule's path and text (its heading, directive,
+    /// severity bounds and options, exactly the block the whole checklist holds for it). Empty
+    /// with the rule index off.
+    pub fn rule_files(&self) -> Vec<(String, String)> {
+        if !self.rule_index {
+            return Vec::new();
+        }
+        self.rule_file_paths()
+            .into_iter()
+            .zip(&self.rules)
+            .map(|(path, rule)| (path, rule_block(rule).trim_start_matches('\n').to_string()))
+            .collect()
+    }
+
+    /// The text of `_camerata/checklist.md`: the three instructions, then the rules. With the rule
+    /// index on, the index instead ([`Self::render_index`]).
+    pub fn render(&self) -> String {
+        if self.rule_index {
+            return self.render_index();
+        }
+        let mut out = String::from(concat!(
+            checklist_steps!(),
+            super::brief_text::safety_rules!(),
+            checklist_example!(),
+            "# Rules\n"
         ));
         for rule in &self.rules {
-            out.push_str(&format!("\n## {}: {}\n", rule.id, rule.title));
-            out.push_str(&format!(
-                "Directive: {}\n",
-                as_severity_guidance(&rule.directive)
-            ));
-            match (&rule.min_severity, &rule.max_severity) {
-                (Some(lo), Some(hi)) => {
-                    out.push_str(&format!("Suggested severity: {lo}, at most {hi}\n"));
-                }
-                (Some(lo), None) => out.push_str(&format!("Suggested severity: {lo}\n")),
-                (None, Some(hi)) => out.push_str(&format!("Suggested severity: at most {hi}\n")),
-                (None, None) => {}
-            }
-            if !rule.options.is_empty() {
-                out.push_str("Options:\n");
-                for o in &rule.options {
-                    out.push_str(&format!("- {}: {}\n", o.id, o.label));
-                }
-            }
+            out.push_str(&rule_block(rule));
+        }
+        out
+    }
+
+    /// The text of `_camerata/checklist.md` with the rule index on (#787): the same three
+    /// instructions and the same answer contract, a paragraph on opening a rule's file, then one
+    /// line per rule: its id, title, when it applies, its stack tags and the file that holds its
+    /// text.
+    fn render_index(&self) -> String {
+        let mut out = String::from(concat!(
+            checklist_steps!(),
+            "This list is an index: one line for each rule, with its id, its title, when it \
+             applies, its stacks and the file that holds its full text (its directive, suggested \
+             severity and options). Open a rule's file and read all of it whenever the rule is \
+             relevant to code you read, and always before you cite the rule or answer it \
+             `problems`, `clean` or `not_a_problem_here`: such an answer for a rule whose whole \
+             file you did not read is not accepted. You may answer `not_applicable` from the index line alone \
+             when this part has no code of the kind the rule governs, with the one sentence \
+             saying what is absent.\n\n",
+            super::brief_text::safety_rules!(),
+            checklist_example!(),
+            "# Rule index\n\n"
+        ));
+        for (rule, path) in self.rules.iter().zip(self.rule_file_paths()) {
+            out.push_str(&index_line(rule, &path));
         }
         out
     }
@@ -421,8 +606,47 @@ impl Checklist {
             .iter()
             .map(|r| r.id.to_ascii_uppercase())
             .collect();
+        // With the rule index on: the lines of each rule file the Reads returned, by the file's
+        // name in lower case (names are unique ignoring case, and a disk that ignores case serves
+        // `rust-money-1.md` for `RUST-MONEY-1.md`). Fail closed: a trace that is empty, or holds
+        // no such read, proves no rule was read.
+        let mut rule_reads: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+        if self.rule_index {
+            for e in trace {
+                if let ToolEvent::Read {
+                    path,
+                    first_line,
+                    lines_returned,
+                    ..
+                } = e
+                {
+                    if let (true, Some(name)) = (*lines_returned > 0, super::room::normalize(path))
+                    {
+                        let first = (*first_line).max(1);
+                        rule_reads
+                            .entry(name.to_ascii_lowercase())
+                            .or_default()
+                            .push((first, first + lines_returned - 1));
+                    }
+                }
+            }
+        }
+        // A rule file counts as read only when the Reads cover every one of its lines: a read of
+        // its heading alone did not show the directive (partial input is never good).
+        let rule_files = self.rule_files();
+        let read_whole = |index: usize| -> bool {
+            let Some((path, text)) = rule_files.get(index) else {
+                return false;
+            };
+            let lines = text.split_inclusive('\n').count().max(1);
+            rule_reads
+                .get(&path.to_ascii_lowercase())
+                .is_some_and(|ranges| covers(ranges, lines))
+        };
         let mut out = CheckOutcome::default();
-        for rule in &self.rules {
+        for (index, rule) in self.rules.iter().enumerate() {
+            // An answer that needs the rule's text, for a rule whose file was not read whole.
+            let unread = self.rule_index && !read_whole(index);
             let given: Vec<&RuleAnswer> = answers
                 .answers
                 .iter()
@@ -435,6 +659,12 @@ impl Checklist {
             let mut states: Vec<(Effective, &RuleAnswer)> = Vec::new();
             for answer in given {
                 let state = match answer.kind {
+                    // Not applicable may be answered from the index line alone.
+                    AnswerKind::Problems | AnswerKind::Clean | AnswerKind::NotAProblemHere
+                        if unread =>
+                    {
+                        Effective::NotCompleted(UNREAD_RULE_REASON.to_string())
+                    }
                     AnswerKind::NotApplicable => {
                         if let Some(reason) =
                             answer.reason.as_ref().filter(|r| !r.trim().is_empty())
@@ -547,6 +777,12 @@ impl Checklist {
                 out.downgraded_clean.retain(|r| r != &rule.id);
             } else {
                 out.not_completed.push(rule.id.clone());
+                if matches!(&state, Effective::NotCompleted(why) if why == UNREAD_RULE_REASON) {
+                    out.unread_rule_files.push(rule.id.clone());
+                }
+            }
+            if unread && matches!(state, Effective::NotApplicable) {
+                out.not_applicable_from_index.push(rule.id.clone());
             }
             out.downgraded_clean.dedup();
             out.effective.push(EffectiveAnswer {
@@ -564,6 +800,20 @@ impl Checklist {
         }
         out
     }
+}
+
+/// Whether the inclusive line ranges cover every line from 1 to `lines`.
+fn covers(ranges: &[(usize, usize)], lines: usize) -> bool {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_unstable();
+    let mut next = 1usize;
+    for (a, b) in sorted {
+        if a > next {
+            break;
+        }
+        next = next.max(b + 1);
+    }
+    next > lines
 }
 
 /// Add the option counts of a unit's pieces and apply the two thirds rule: an option with at

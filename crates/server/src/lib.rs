@@ -3597,6 +3597,11 @@ pub(crate) async fn start_audit_job(
                         if let Some(notice) = store.hold_finder(&mut run_controls) {
                             store.add_note(&notice);
                         }
+                        // So does the agent finder's rule index (#787): the stored pieces are
+                        // checked the way they were answered.
+                        if let Some(notice) = store.hold_finder_rule_index(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
                         // The clone judge stays on the model the run started with, whatever the
                         // project's setting is now.
                         if let Some(notice) = store.hold_clone_judge_model(&mut run_controls) {

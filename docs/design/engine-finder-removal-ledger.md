@@ -207,6 +207,7 @@ The check does not read these rows. Change is what the file undergoes: edit, del
 | `crates/server/src/cost_cap.rs` | 1,119 | 14 | edit | Prices the scan and the stage 1 calibration model (`resolve_calibration_model`) and defaults its finder to Engine. Both go with those stages. | #527 |
 | `crates/server/src/run_plan.rs` | 479 | 0 | edit | Shows the calibration model on the plan through `resolve_calibration_model`; the line goes with the stage. | #527 |
 | `crates/server/src/project.rs` | 1,583 | 32 | edit | A project saved with the Engine finder stays Engine (`legacy_finder`). After #527 such a project is read as Agent. | #527 |
+| `crates/server/src/client_lock.rs` | 420 | 10 | edit | A test of `rule_index_refusal` names `FinderChoice::Engine` to show that the rule index of an Engine run is not refused, since the index serves the Agent finder alone (line 400). The case goes with the Engine choice. | #527 |
 | `crates/api-types/src/project.rs` | 771 | 12 | edit | `ProjectFinder::Engine` and its wire word `engine`. The word is still accepted when an old project is read and maps to Agent; it is no longer offered. | #527 |
 | `crates/server/src/diagnostic_bundle/decisions.rs` | 679 | 0 | none | Lists the finder words a diagnostic bundle may carry. It reads old runs, so `engine` stays in the list. |  |
 | `crates/cli/src/main.rs` | 2,380 | 30 | edit | The `--finder`, `--consensus`, scan model and calibration model flags. `--finder engine` and `--consensus` are refused with a reason; the scan and calibration model flags go. | #525, #527 |

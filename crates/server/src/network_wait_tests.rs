@@ -226,6 +226,7 @@ fn new_store() -> Arc<crate::run_store::RunStore> {
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey::default(),
         args: serde_json::Value::Null,

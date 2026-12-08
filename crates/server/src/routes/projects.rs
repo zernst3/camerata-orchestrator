@@ -865,6 +865,11 @@ pub(crate) async fn set_step_model(
     if req.step.trim().eq_ignore_ascii_case("finder") {
         return set_project_finder(&state, &id, req.model.trim());
     }
+    // The agent finder's rule index (#787) is a switch (`on` or `off`), not a model; it lives
+    // with the review settings beside the finder and rides the same route.
+    if req.step.trim().eq_ignore_ascii_case("finder_rule_index") {
+        return set_finder_rule_index(&state, &id, req.model.trim());
+    }
     let Some(step) = parse_step_kind(&req.step) else {
         return Json(serde_json::json!({ "ok": false, "message": "unknown step" }));
     };
@@ -964,6 +969,41 @@ fn set_project_finder(state: &AppState, id: &str, word: &str) -> Json<serde_json
     let settings = camerata_api_types::project::ReviewSettings {
         finder,
         finder_moved_to_agent: false,
+        ..project.review
+    };
+    match state.projects.set_review_settings(id, settings) {
+        Some(Ok(p)) => Json(serde_json::json!({ "ok": true, "project": p })),
+        Some(Err(message)) => Json(serde_json::json!({ "ok": false, "message": message })),
+        None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
+    }
+}
+
+/// Set the agent finder's rule index (`step: "finder_rule_index"` on the step-models route,
+/// #787): `on` or `off`, any letter case. The other review settings are kept as they are.
+/// Anything else is refused and changes nothing.
+fn set_finder_rule_index(state: &AppState, id: &str, word: &str) -> Json<serde_json::Value> {
+    let on = match word.to_ascii_lowercase().as_str() {
+        "on" => true,
+        "off" => false,
+        _ => {
+            return Json(
+                serde_json::json!({ "ok": false, "message": "the rule index must be on or off" }),
+            )
+        }
+    };
+    let Some(project) = state.projects.get(id) else {
+        return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
+    };
+    // A client engagement refuses the experimental index until it is graded (the client lock).
+    // Turning it off is always allowed.
+    if on && project.client_engagement {
+        return Json(serde_json::json!({
+            "ok": false,
+            "message": crate::client_lock::RULE_INDEX_REFUSAL,
+        }));
+    }
+    let settings = camerata_api_types::project::ReviewSettings {
+        finder_rule_index: on,
         ..project.review
     };
     match state.projects.set_review_settings(id, settings) {

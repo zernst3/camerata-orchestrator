@@ -701,6 +701,7 @@ fn saved_cockpit_run(
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey::new("m", Some("m"), &[]),
         args,
@@ -739,6 +740,7 @@ fn saved_cockpit_run_in(
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey::new("m", Some("m"), &[]),
         args: serde_json::to_value(audit_request()).unwrap(),
@@ -1965,6 +1967,72 @@ async fn a_cockpit_resume_keeps_the_finder_the_run_started_with_and_says_so() {
             .exists(),
         "the engine finder builds no rooms"
     );
+}
+
+/// #787 round 2, must-fix 1: an agent finder run started with the rule index off resumes with
+/// it off after the project's setting was turned on. The run says so once and records off, and
+/// no room the resume builds holds rule files: its checklist is the whole list, so the pieces the
+/// run stored (answered from the whole list) are checked the way they were answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_keeps_the_rule_index_setting_the_run_started_with() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_keeps_the_rule_index_setting") {
+        return;
+    }
+    let rig = interrupted_scan_with_finder().await;
+    assert!(
+        !crate::run_store::read_record(&rig.run_id)
+            .unwrap()
+            .models
+            .finder_rule_index
+    );
+    let project = rig.state.projects.get(&rig.project_id).unwrap();
+    rig.state
+        .projects
+        .set_review_settings(
+            &rig.project_id,
+            camerata_api_types::project::ReviewSettings {
+                finder_rule_index: true,
+                ..project.review
+            },
+        )
+        .expect("the project exists")
+        .expect("the setting is accepted");
+    let rooms = crate::run_store::runs_dir()
+        .join(&rig.run_id)
+        .join("finder-rooms");
+    let _ = std::fs::remove_dir_all(&rooms);
+    std::fs::remove_file(&rig.outage_flag).unwrap();
+    let _ = resume_job(&rig).await;
+    let notice = "The rule index stays off, the setting this run started with.";
+    let record = crate::run_store::read_record(&rig.run_id).unwrap();
+    assert_eq!(
+        record.notes.iter().filter(|n| n.as_str() == notice).count(),
+        1,
+        "{:?}",
+        record.notes
+    );
+    assert!(!record.models.finder_rule_index);
+    let built: Vec<std::path::PathBuf> = std::fs::read_dir(&rooms)
+        .unwrap_or_else(|e| panic!("the resume built no room in {}: {e}", rooms.display()))
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("room-"))
+        })
+        .collect();
+    assert!(!built.is_empty(), "the resume built no room");
+    for room in built {
+        assert!(
+            !room.join("_camerata/rules").exists(),
+            "{} holds rule files",
+            room.display()
+        );
+        let checklist =
+            std::fs::read_to_string(room.join("_camerata/checklist.md")).unwrap_or_default();
+        assert!(!checklist.contains("# Rule index"), "{checklist}");
+    }
 }
 
 /// The one server scan with an agent project: the agent finder runs (its rooms are built in the
