@@ -1533,16 +1533,12 @@ async fn run_inspect_pipeline_as(
         };
         (seams.preflight_sink)(&pf.text);
         controls.estimate_hint_usd = pf.estimate_usd;
-        // The cost checkpoint's pre-flight figures for the agent finder (`--plan-only` builds the
-        // same plan with the same function).
-        if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent {
-            if let Some(plan) = preflight::agent_finder_checkpoint_plan(
-                &facts,
-                controls.finder_force_pieces,
-                &finder_model,
-            ) {
-                controls.checkpoint.plan = Some(plan);
-            }
+        // The cost checkpoint's pre-flight plan, from the one producer `--plan-only` and the app's
+        // scan job also call (#635). A repo that could not be read was refused above.
+        if let Some(plan) = camerata_server::preflight::checkpoint_plan_for_run(&controls, &facts)
+            .map_err(InspectError::Failed)?
+        {
+            controls.checkpoint.plan = Some(plan);
         }
         preflight_text = Some(pf.text);
     }

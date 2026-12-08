@@ -3552,6 +3552,33 @@ pub(crate) async fn start_audit_job(
                     return;
                 }
             }
+            // A new run projects from the cost checkpoint's pre-flight plan, built by the one
+            // producer the command line uses (#635), before the run is saved. A plan that cannot be
+            // built stops the start, so the run never goes without the spend checkpoints the
+            // command line's has. A resume starts from the checkpoint its earlier attempt left
+            // (`arm_checkpoint` below), as on the command line. No model call, no plan.
+            if resume_run.is_none()
+                && run_ai_review
+                && !matches!(
+                    &backend_resolution,
+                    crate::llm::BackendResolution::Blocked { .. }
+                )
+            {
+                match Box::pin(crate::preflight::new_run_checkpoint_plan(
+                    &run_controls,
+                    &sources,
+                    &selected,
+                    corpus.as_ref(),
+                ))
+                .await
+                {
+                    Ok(plan) => run_controls.checkpoint.plan = plan,
+                    Err(why) => {
+                        body_jobs.fail(&body_jid, why);
+                        return;
+                    }
+                }
+            }
             let run_store = match &resume_run {
                 Some(id) => match rs::open_for_resume(
                     id,
@@ -5979,6 +6006,9 @@ mod cockpit_resume_tests;
 
 #[cfg(test)]
 mod cockpit_stop_resume_tests;
+
+#[cfg(test)]
+mod app_preflight_plan_tests;
 
 #[cfg(test)]
 mod greenfield_lock_tests;

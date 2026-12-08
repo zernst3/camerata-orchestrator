@@ -4579,7 +4579,7 @@ key). Row parity does not re-run `req_d2`'s count reconciliation at runtime.
 | 4 | Resolve the backend (`resolve_backend`) and the mode (`resolve_scan_mode`: Message Batch on the API backend unless forced or `batch_default` is off, real time on the CLI backend with a printed notice) | `inspect_cmd.rs` | none | nothing |
 | 5 | Only for `--resume`: open the saved run (`open_for_resume`, the checks of section 14). It keeps the group reviewer model the run started on and re-checks the client lock on every model the run will call. A new run is created at step 7b. | `run_store.rs` | none | nothing yet |
 | 6 | With a spend limit, check that every model the run will call has a list price. On the `cli` backend, check each model against the installed Claude Code version. | `RunControls::refuse_if_cap_unenforceable`, `cli_version_refusal` | none | nothing |
-| 7 | Print the pre-flight estimate before the first call (section 6j). With the agent finder, also work out the plan the cost checkpoint projects from. | `preflight::build` | one free token count on the API backend | nothing |
+| 7 | Print the pre-flight estimate before the first call (section 6j). With the agent finder, also work out the plan the cost checkpoint projects from (`preflight::checkpoint_plan_for_run`, the producer the app's scan job also calls). | `preflight::build` | one free token count on the API backend | nothing |
 | 7b | A new run is saved from here on (`RunStore::create`): the plan of parts, every part pending, is written before any work starts, and every model reply is stored as it returns. The cost checkpoint starts recording into the run folder. | `run_store.rs` | none | `<state>/runs/<run-id>/run.json`, `lock.json`, `calls/`, `batches/`, `prior_manifest.json` |
 | 8 | Per repo: read the files, then the deterministic floor, the architectural checkers, the clone candidates and their judge, the finder, the merge stages, the corpus severity bounds, the fix stage and the evidence check (next table). | `onboard::audit_repos_with_llm_controlled` | the finder, the clone judge and the fix stage | stage checkpoints under the run folder |
 | 9 | The mechanical preview tools: `ruff`, `eslint` and `semgrep` read the code as data. `cargo clippy` builds the crate, so on a client engagement it runs only with `--run-client-tooling` (`ScanTool::executes_repo_code`, `crates/server/src/scan_tools.rs`). The ledger and the report say which ran. | `merge_scan_preview` | none | nothing |
@@ -6599,6 +6599,17 @@ spend limit has no checkpoint.
   (`CheckpointPlan::from_stored`). So the app's resume route can tell a checkpoint pause from the
   folder (`checkpoint_stopped`), and a resume at a raised limit still under the projection pauses
   before its first fresh piece on both paths (#567).
+* **The pre-flight plan of a new run** (pieces, cost per piece, joints calls) has one producer,
+  `preflight::checkpoint_plan_for_run`, and both paths set it before the run is saved (#635). The
+  command line builds it from the facts its pre-flight priced. The app's scan job, on a fresh start
+  (a start from the scan screen, a restart of a saved run and a client source rescan, all through
+  `start_audit_job`), gathers the same facts and builds it through
+  `preflight::new_run_checkpoint_plan` before `RunStore::create`, whenever the AI review will run on
+  the agent finder. A plan that cannot be built (a repository folder that cannot be read) fails the
+  job with a plain sentence that names the repository: nothing is saved and no model is called. The
+  engine finder has no plan on either path. The plan's builder in `preflight::wording` is
+  crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
+  handler does not set it; that route has no caller and is filed for deletion (#829).
 * **The cost panel** (`crates/ui/src/cockpit/scan/cost_panel.rs`): a "Cost" heading with "Spent $X of
   $Y approved", a bar, "Projected $Z for the finder stage" (or "with the group review" or "with the
   <name> stage"), and "N pieces done, M left". It shows while a run goes and after it ends, and says
@@ -6718,7 +6729,8 @@ for the `cli` backend); then prints three blocks.
 3. **PRE-FLIGHT.** The text a real run prints (`preflight::build_agent_finder`, or `build` for the
    engine finder), every figure labelled "projected, API prices", and the spend limit check: the
    checkpoint plan (pieces, cost per piece, joints calls) is built by
-   `preflight::agent_finder_checkpoint_plan`, the one function the real run also calls, and is handed
+   `preflight::checkpoint_plan_for_run`, the one function the real run also calls on the command line
+   and in the app, and is handed
    to a meter under the same controls, and the meter's
    `projection_stops_piece` decides, exactly as it does before a real run's first piece. A batch run
    goes through `batch_refusal_reason`.
