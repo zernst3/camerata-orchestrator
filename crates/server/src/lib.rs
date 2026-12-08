@@ -2642,6 +2642,29 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
             return Json(r);
         }
     };
+    let selected: Vec<crate::onboard::SelectedRule> = req
+        .rules
+        .into_iter()
+        .filter(|r| !r.id.trim().is_empty())
+        .map(|r| crate::onboard::SelectedRule {
+            id: r.id,
+            directive: r.directive,
+            repos: r.repos,
+        })
+        .collect();
+    // W4: `split_scannable_rules` no longer excludes anything on CI-tier grounds (see its doc
+    // comment), so `excluded_mechanical` is always empty now. It still derives `preview_rules`
+    // (the scan-runnable mechanical subset that feeds the SCAN-TIME PREVIEW pass below) and
+    // loads `corpus` for reuse. `audit_repos` gets the FULL curated `selected` (unchanged from
+    // before): it needs every id, CI-tier included, both to arm the deterministic
+    // architectural engine (`repo_selected_ids`) and, as of W4, to build its own semantic/AI
+    // prompt (every selected, code-auditable rule now reaches the model).
+    let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
+        split_scannable_rules(selected.clone()).await;
+    // #816: a rule library that did not load in full starts nothing (no model call, no run).
+    if let Err(refusal) = refuse_short_rule_library(&corpus_load_failures) {
+        return Json(client_lock_blocked_report(&repos, refusal.message));
+    }
     // A project being deleted with all its data starts nothing.
     if let Some(why) = state
         .projects
@@ -2709,27 +2732,6 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
         return Json(client_lock_blocked_report(&repos, why));
     }
     notes.extend(start_warnings);
-    let selected: Vec<crate::onboard::SelectedRule> = req
-        .rules
-        .into_iter()
-        .filter(|r| !r.id.trim().is_empty())
-        .map(|r| crate::onboard::SelectedRule {
-            id: r.id,
-            directive: r.directive,
-            repos: r.repos,
-        })
-        .collect();
-    // W4: `split_scannable_rules` no longer excludes anything on CI-tier grounds (see its doc
-    // comment) — `excluded_mechanical` is always empty now. It still derives `preview_rules`
-    // (the scan-runnable mechanical subset that feeds the SCAN-TIME PREVIEW pass below) and
-    // loads `corpus` for reuse. `audit_repos` gets the FULL curated `selected` (unchanged from
-    // before) — it needs every id, CI-tier included, both to arm the deterministic
-    // architectural engine (`repo_selected_ids`) and, as of W4, to build its own semantic/AI
-    // prompt (every selected, code-auditable rule now reaches the model).
-    // W13: `corpus_load_failures` is the fifth element and MUST be consumed — see
-    // `record_corpus_load_failures`'s call below and `split_scannable_rules`'s doc comment.
-    let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
-        split_scannable_rules(selected.clone()).await;
     // Audit + calibration are UI-PICKED non-fleet steps: an explicit request model wins;
     // otherwise the active project's per-step default applies (DEFAULT_MODEL floor only with
     // no active project). Each is resolved to a concrete id (never `None`) so there is no
@@ -2818,19 +2820,6 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
         crate::llm::BackendResolution::Api => crate::llm::Backend::Api,
         _ => crate::llm::Backend::Cli,
     };
-    // An agent finder run stops, before any spend, when a rule file did not load (the rule would
-    // silently not be checked).
-    if let Err(why) = crate::ai_audit::agent_finder::run::refuse_unloadable_rules(
-        &run_controls,
-        run_ai_review && !ai_review_blocked,
-        &corpus_load_failures,
-    ) {
-        let mut r = crate::onboard::ScanReport::gated(&repos);
-        r.gated = false;
-        r.ai_error = Some(why.clone());
-        r.message = Some(why);
-        return Json(r);
-    }
     // The agent finder's setup, built by the one function the command line uses (this request has
     // no run folder of its own, so the rooms go under the per-user state folder).
     let finder_setup = match crate::ai_audit::agent_finder::run::finder_setup_for_run(
@@ -2981,11 +2970,6 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
             state.scan_cache.put(id, manifest);
         }
         report.excluded_mechanical_rules = excluded_mechanical;
-        // W13: as soon as a ScanReport (and therefore a ScanLedger) exists, disclose every
-        // corpus file that would not parse — into the ledger, the integrity gate, one concise
-        // client line and the operator log. Before this, those errors were discarded at the
-        // load site and a rule with a typo'd enum value vanished from the scan silently.
-        record_corpus_load_failures(&mut report, &corpus_load_failures);
         // The engagement this scan ran under, with the models that actually ran.
         report
             .ledger
@@ -3272,8 +3256,6 @@ pub(crate) async fn start_audit_job(
     // subset for the SCAN-TIME PREVIEW below). `audit_repos` gets the FULL `selected` — it
     // needs every id both to arm the deterministic architectural engine and to build its own
     // semantic/AI prompt, which now includes every selected, code-auditable rule.
-    // W13: `corpus_load_failures` is the fifth element and MUST be consumed — see
-    // `record_corpus_load_failures`'s call below and `split_scannable_rules`'s doc comment.
     let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
         split_scannable_rules(selected.clone()).await;
     // Audit + calibration are UI-PICKED non-fleet steps: an explicit request model wins;
@@ -3300,6 +3282,14 @@ pub(crate) async fn start_audit_job(
     // The job is stamped with its project (ROUTES-5, so a project's deep-report export finds ITS
     // OWN latest deep report) AND it seeds the incremental-scan manifest lookup below.
     let project_id = active_project.as_ref().map(|p| p.id.clone());
+    // #816: a rule library that did not load in full starts nothing: the job fails at once with
+    // the refusal (and the rule file it names, for the app's Show), before a run record exists and
+    // before any model call. The resume, the restart and the delta rescan start here too.
+    if let Err(refusal) = refuse_short_rule_library(&corpus_load_failures) {
+        let job_id = state.jobs.create("audit", project_id);
+        state.jobs.fail_on_rule_library(&job_id, refusal);
+        return job_id;
+    }
     // A project being deleted with all its data starts nothing: the job fails at once.
     if let Some(why) = project_id
         .as_deref()
@@ -3837,16 +3827,6 @@ pub(crate) async fn start_audit_job(
                 &backend_resolution,
                 crate::llm::BackendResolution::Blocked { .. }
             );
-            // An agent finder run stops, before any spend, when a rule file did not load (the rule
-            // would silently not be checked).
-            if let Err(why) = crate::ai_audit::agent_finder::run::refuse_unloadable_rules(
-                &run_controls,
-                run_ai_review && !ai_review_blocked,
-                &corpus_load_failures,
-            ) {
-                body_jobs.fail(&body_jid, why);
-                return;
-            }
             // The agent finder's setup, built by the one function the command line uses: the
             // rooms folder inside the run's own folder, the saved key, the project's engagement
             // kind. A missing key stops the run before the first call.
@@ -3967,10 +3947,6 @@ pub(crate) async fn start_audit_job(
                 scan_cache.put(id, manifest);
             }
             report.excluded_mechanical_rules = excluded_mechanical;
-            // W13: see the sync `onboard_audit` handler's identical call — disclose every
-            // corpus file that would not parse into the ledger, the integrity gate, one
-            // concise client line and the operator log.
-            record_corpus_load_failures(&mut report, &corpus_load_failures);
             report.ledger.record_engagement(engagement_record_for_scan(
                 engagement_project.as_ref(),
                 &report,

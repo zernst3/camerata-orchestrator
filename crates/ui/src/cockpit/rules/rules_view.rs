@@ -148,10 +148,24 @@ pub(in crate::cockpit) fn RulesView() -> Element {
         });
     }
 
+    // The rule file a refused inspection start named (#816), opened here by its Show.
+    let rule_file_focus = try_consume_context::<RuleFileFocus>();
+    let focused_file = rule_file_focus.and_then(|RuleFileFocus(f)| f());
+
     rsx! {
         div { class: "page page-wide",
             p { class: "eyebrow", "Project" }
             h1 { class: "h1", "Rules" }
+            if let Some(file) = focused_file {
+                RuleFileProblemBand {
+                    file,
+                    on_close: move |()| {
+                        if let Some(RuleFileFocus(mut f)) = rule_file_focus {
+                            f.set(None);
+                        }
+                    },
+                }
+            }
             p { class: "lede", "Manage the active project's ruleset: repo-local rules, the cross-repo (API contract) rules, the process (commit/PR) rules, and your custom rules. The cross-repo and process rules live at the project level (no repo owns them); the engine's gates read them here. Editing produces one emit that upserts the repo files and the project config — custom rules are preserved." }
 
             div { class: "proj-bar",
@@ -617,6 +631,51 @@ pub(in crate::cockpit) fn RuleCount(label: String, n: usize) -> Element {
         div { class: "rule-count",
             span { class: "rule-count-n", "{n}" }
             span { class: "rule-count-l", "{label}" }
+        }
+    }
+}
+
+/// The html id of the rule file band on the Rules screen (#816).
+pub(in crate::cockpit) const RULE_FILE_BAND_ID: &str = "rules-file-problem";
+
+/// The `data-control` mark of the band's **Close** (a const, so the click tests can find it).
+pub(in crate::cockpit) const CTRL_CLOSE_RULE_FILE: &str = "close-rule-file";
+
+/// The Rules screen at one rule file that did not load (#816): where the Start inspection error
+/// band's **Show** lands. The file did not load, so it is not in the rule tables below; the band
+/// names it, says what is wrong and what to do, and stays until it is closed.
+#[component]
+pub(in crate::cockpit) fn RuleFileProblemBand(
+    file: RuleFileProblemView,
+    on_close: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div {
+            id: "{RULE_FILE_BAND_ID}",
+            class: "onboard-gate rules-file-problem",
+            role: "alert",
+            "data-file": "{file.path}",
+            // Brought into view as it opens: Show lands on the file, not the top of a long page.
+            onmounted: move |e| {
+                spawn(async move {
+                    let _ = e.scroll_to(dioxus::html::ScrollBehavior::Instant).await;
+                });
+            },
+            span { class: "onboard-gate-dot" }
+            div {
+                p { class: "onboard-gate-h", "This rule file did not load" }
+                p { class: "onboard-gate-b rules-file-path", "{file.path}" }
+                p { class: "onboard-gate-b rules-file-why", "{file.problem}." }
+                p { class: "onboard-gate-hint",
+                    "No inspection starts until every rule file loads. Fix this file, then start the inspection again."
+                }
+                button {
+                    class: "btn-secondary",
+                    "data-control": CTRL_CLOSE_RULE_FILE,
+                    onclick: move |_| on_close.call(()),
+                    "Close"
+                }
+            }
         }
     }
 }

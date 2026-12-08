@@ -145,23 +145,26 @@ fastest way to predict what changing it does.
   (`lib.rs:1474-1487`); `load_corpus_lenient` skips bad files and returns `(RuleSet,
   Vec<(PathBuf, RulesError)>)` (`lib.rs:1489-1507`).
 
-- **A parse error is no longer always thrown away (W13), but only on the SCAN path.** This is
-  the single most important correction to the first edition of this document, which said flatly
-  that production discards the error list. Precisely:
-  - **The scan path routes it.** `load_corpus_for_scan` (`server/src/routes/scan.rs`) replaces
-    the old `load_corpus_lenient(..).await.0` idiom; `split_scannable_rules` /
-    `split_scannable_rules_from` (`server/src/routes/scan.rs`) now return a 5-tuple whose
-    fifth element is `Vec<CorpusLoadFailure>` (struct in the same file). Since #628 a corpus
-    folder that does not exist, that holds no rule files or that cannot be walked (the path
-    names a file) is one failure naming the folder, under the `RULE-CORPUS` sentinel rule id.
-    `record_corpus_load_failures` (`server/src/routes/scan.rs`) sends each failure to four
-    places: a ledger entry via `ScanLedger::record_corpus_load_failure`
-    (`scan_ledger.rs:494-520`) under the new `RuleTier::Unloaded` (`scan_ledger.rs:73`, label
-    `"Rule files that failed to load"` at `scan_ledger.rs:106`); the integrity gate; ONE
-    client-facing coverage note; and a `tracing::error!` carrying the path and the parser
-    message. Wired at all three scan entry points: the sync `onboard_audit` and
-    `onboard_audit_start` in `server/src/lib.rs` and the headless `camerata inspect`
-    (`crates/cli/src/inspect_cmd.rs`).
+- **A parse error stops an inspection at its start (#816), but only on the SCAN path.** This
+  is the single most important correction to the first edition of this document, which said
+  flatly that production discards the error list. Precisely:
+  - **No run starts on a library that did not load in full.** `load_corpus_for_scan`
+    (`server/src/routes/scan.rs`) loads the library leniently so it can name every problem;
+    `split_scannable_rules` / `split_scannable_rules_from` return a 5-tuple whose fifth
+    element is `Vec<CorpusLoadFailure>` (struct in the same file). A library folder that does
+    not exist, that holds no rule files or that cannot be walked (the path names a file) is
+    one failure naming the folder, under the `RULE-CORPUS` sentinel rule id. Every start path
+    (the plan, the app's two start routes, which the resume, restart and rescan share,
+    `camerata inspect`, `--recheck-saved` and `camerata repeatability`) asks
+    `refuse_short_rule_library` on that list and stops on any failure, before any model call
+    and before a run record exists: "Not started: the rule library could not be fully loaded.
+    <file or folder>: <problem>. Fix it and start again." The app's error band offers Show,
+    which opens the Rules screen at the rule file.
+  - **What an inspection saved before #816 carries.** Such a run went on and
+    `record_corpus_load_failures` (`server/src/routes/scan.rs`, no production caller now) sent
+    each failure to a ledger entry via `ScanLedger::record_corpus_load_failure` under
+    `RuleTier::Unloaded` (label `"Rule files that failed to load"`), the integrity gate, one
+    coverage note per file and a `tracing::error!` carrying the path and the parser message.
   - **The integrity gate fails on it.** `SkipClass::CorpusLoadFailed`
     (`integrity_gate.rs:95`) is deliberately NOT in `is_justified()`
     (`integrity_gate.rs:102-104`) - it can never be excused under any profile. Two trigger
@@ -177,13 +180,9 @@ fastest way to predict what changing it does.
     route (PDF, package, triage log; internal exports included), the export panel, the group
     decision routes, the release gate's assembly and `camerata inspect --export`. The
     operator's remedy is to fix the corpus and run the inspection again.
-  - **The client line no longer reaches a client.** `tool_coverage_disclosures`
-    (`server/src/report_export/marking.rs`) still renders "N rules in the rule library could
-    not be loaded this scan and did not run; anything they would have reported is not
-    reflected in this report." (one line per scan, carrying neither the file path nor the
-    parser's message), but since #628 a package of such an inspection is refused before it is
-    built, so that line can no longer reach a released package. Whether to remove it, and
-    whether an engine inspection should stop at its start on a short corpus, is #816.
+  - **No client line.** `tool_coverage_disclosures` (`server/src/report_export/marking.rs`)
+    renders nothing for a corpus load note (#816): such an inspection is refused before its
+    package is built, so a line could never reach a client.
   - **The proposal and alternatives paths only log it.** `propose_corpus_rules`
     (`server/src/onboard/propose.rs`), the rerun with overrides
     (`rescan_alternatives_handler`, `server/src/routes/projects.rs`) and the other non-scan
@@ -515,9 +514,9 @@ the `FindingKind::NoConvention` row it produces.
     reached a scan - the gate is what prevents that.
   - A typo'd kind VALUE (`kind = "defct"`) is a different failure: the enum deserialization
     fails, the whole file fails to parse, and the lenient production loader drops the rule
-    entirely (gotcha 10) - `rules_missing_kind` cannot catch a rule that never loaded. On the
-    SCAN path W13 now records that file as a corpus-load failure (section 2); on the proposal
-    path the `errors.is_empty()` assertions in the test suite are still the only net.
+    entirely (gotcha 10) - `rules_missing_kind` cannot catch a rule that never loaded. An
+    inspection now refuses to start on that file, naming it (section 2); on the proposal path
+    the `errors.is_empty()` assertions in the test suite are still the only net.
 
 ### 3.6a `inspectable`
 
@@ -1510,7 +1509,7 @@ found while writing the first edition of this reference; 16 to 18 were added on 
 Three of the originals changed substantively in that revision and are worth re-reading even
 if you know them: **2 is RETRACTED** (it was not a contradiction), **3's figure and its
 headline example were both wrong** and are corrected, and **8, 9 and 10 are each now half
-closed** by gates or by W13's failure routing.
+closed** by gates or by the inspection's refusal to start on a short library (#816).
 
 1. **`normalize_severity` maps every unrecognized string to `"low"`**
    (`report_export.rs:468-479`). A typo'd `max_severity` becomes the HARSHEST ceiling in the
@@ -1608,13 +1607,12 @@ closed** by gates or by W13's failure routing.
    and so is a correctly-spelled key in the WRONG place - `qualifies` inside `[[sources]]` is
    in the accepted vocabulary at both levels and means nothing at one of them (section 3.9).
 
-10. **A wrong VALUE in a strict-enum field still drops the entire rule - but a SCAN now says
-    so.** `enforcement`, `kind`, and `escalation.severity` parse as strict enums; an unknown
-    value fails the FILE's parse. Since W13 the scan path records that file
-    (`record_corpus_load_failures`, `server/src/routes/scan.rs`) and fails
-    `camerata integrity-gate` under `corpus_load_failure`; since #628 the inspection cannot be
-    exported or decided in groups until the file is fixed and the inspection run again
-    (section 2). The PROPOSAL path only logs the error list (`log_corpus_load_errors`), so
+10. **A wrong VALUE in a strict-enum field still drops the entire rule - but an inspection
+    now refuses to start on it.** `enforcement`, `kind` and `escalation.severity` parse as
+    strict enums; an unknown value fails the FILE's parse. Since #816 every inspection start
+    refuses, naming the file and its problem, until it is fixed (section 2); an inspection
+    saved before that carries the failure on its ledger, fails `camerata integrity-gate` under
+    `corpus_load_failure` and cannot be exported or decided in groups (#628). The PROPOSAL path only logs the error list (`log_corpus_load_errors`), so
     the rule disappears from a proposal with only a log line. The backstop there is the test
     suite's `errors.is_empty()` assertions (`onboard.rs` and siblings) - run the tests after
     editing TOMLs.
@@ -2070,9 +2068,9 @@ none are fixed by this document.
 - **~~Item 3, first half: no gate for the `default = false` + `default_with_exceptions`
   contradiction.~~** WITHDRAWN, not implemented. There is no contradiction; the claim and
   the proposed gate were both retracted. See gotcha 2.
-- **Partially closed: item 9, production loads discard parse errors.** W13 routes them on the
-  SCAN path (ledger, integrity gate, one client line, structured log). The proposal and
-  alternatives paths still discard. See the item below and section 2.
+- **Partially closed: item 9, production loads discard parse errors.** On the SCAN path an
+  inspection refuses to start on them, naming each file (#816). The proposal and alternatives
+  paths still discard. See the item below and section 2.
 - **Partially closed: item 1, fields with no consumer.** `tag` is deleted; `layer` and
   `[[emits]]` are now at least DECLARED as accepted-but-unconsumed rather than invisible to
   the schema. Nothing reads them. See the item below.
@@ -2131,13 +2129,12 @@ block above so an old cross-reference still resolves.
    detector never emits silently never fires - the same silent-no-op shape as gotcha 9, one
    level down.
 
-8. **The PROPOSAL path still discards parse errors** (gotcha 10, section 2). W13 fixed the
-   scan path only, and says so in its own test-module comment
-   (`server/src/lib.rs:27363-27371`). `propose_corpus_rules` (`propose.rs:661`),
+8. **The PROPOSAL path still discards parse errors** (gotcha 10, section 2). The scan path
+   refuses to start on them (#816); the proposal path does not. `propose_corpus_rules` (`propose.rs:661`),
    `rescan_alternatives_handler` (`server/src/lib.rs:4275`) and roughly eight further server
    call sites still bind `_errs`, so a rule whose file will not parse is still silently
-   absent from a proposal with nothing recorded. The cheap hardening is the same one W13
-   applied one layer over: route the lenient loader's error list rather than dropping it.
+   absent from a proposal with nothing recorded. The cheap hardening is the one the scan path
+   has, one layer over: route the lenient loader's error list rather than dropping it.
 
 9. **The 167 to 145 drop in the "rules checked" figure is a measurement, not a derivation.** The
     mechanism is certain (section 3.6a) but the delta of 22 does not equal the 26 emit-only

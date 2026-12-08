@@ -14,12 +14,23 @@ use super::*;
 /// for visual consistency with `AiReviewBlockedBanner`. Its own component (rather than
 /// inline in `ScanResults`) so it is directly SSR-testable without standing up
 /// `ScanResults`'s network-backed resources.
+///
+/// A start refused on a rule library that did not load in full (#816) names the rule file it
+/// stopped on in `rule_file`; the banner then offers **Show**, which opens the Rules screen at
+/// that file. A refusal that names only the library folder has no file, so no Show.
 #[component]
-pub(in crate::cockpit) fn ScanJobFailedBanner(message: Option<String>) -> Element {
+pub(in crate::cockpit) fn ScanJobFailedBanner(
+    message: Option<String>,
+    #[props(default)] rule_file: Option<RuleFileProblemView>,
+) -> Element {
+    let nav = try_consume_context::<Signal<CockpitView>>();
+    let focus = try_consume_context::<RuleFileFocus>();
     rsx! {
         if let Some(msg) = message {
             {
                 let kind = job_failure_kind(&msg);
+                // Only the refusal it came with: a file kept from an earlier failure never shows.
+                let show = rule_file.clone().filter(|_| kind == JobFailureKind::RuleLibrary);
                 rsx! {
                     div {
                         class: "onboard-gate scan-job-failed-banner",
@@ -31,6 +42,22 @@ pub(in crate::cockpit) fn ScanJobFailedBanner(message: Option<String>) -> Elemen
                             if let Some(hint) = kind.hint() {
                                 p { class: "onboard-gate-hint", "{hint}" }
                             }
+                            if let Some(file) = show {
+                                button {
+                                    id: "{RULE_FILE_SHOW_ID}",
+                                    class: "btn-secondary",
+                                    "data-control": CTRL_SHOW_RULE_FILE,
+                                    onclick: move |_| {
+                                        if let Some(RuleFileFocus(mut focus)) = focus {
+                                            focus.set(Some(file.clone()));
+                                        }
+                                        if let Some(mut nav) = nav {
+                                            nav.set(CockpitView::Rules);
+                                        }
+                                    },
+                                    "Show"
+                                }
+                            }
                         }
                     }
                 }
@@ -38,6 +65,53 @@ pub(in crate::cockpit) fn ScanJobFailedBanner(message: Option<String>) -> Elemen
         }
     }
 }
+
+/// A refusal on a rule library that did not load in full (#816), shown where a start or a rescan
+/// was asked for: the server's sentence, and **Show** when it names a rule file, which opens the
+/// Rules screen at that file. One way to report a broken library everywhere it can stop work: the
+/// pre-flight and **Rescan changes** use it (the start's failure banner is the same words under
+/// its own heading). `id` is the element's id, so each place keeps its own.
+#[component]
+pub(crate) fn RuleLibraryRefusalNote(
+    id: String,
+    message: String,
+    #[props(default)] rule_file: Option<RuleFileProblemView>,
+) -> Element {
+    let nav = try_consume_context::<Signal<CockpitView>>();
+    let focus = try_consume_context::<RuleFileFocus>();
+    let show_id = format!("{id}-show-rule-file");
+    rsx! {
+        div { id: "{id}", class: "rule-library-refusal", role: "alert",
+            p { id: "{id}-text", class: "preflight-refusal-text", "{message}" }
+            if let Some(file) = rule_file {
+                button {
+                    id: "{show_id}",
+                    class: "btn-secondary",
+                    "data-control": CTRL_SHOW_RULE_FILE_INLINE,
+                    onclick: move |_| {
+                        if let Some(RuleFileFocus(mut focus)) = focus {
+                            focus.set(Some(file.clone()));
+                        }
+                        if let Some(mut nav) = nav {
+                            nav.set(CockpitView::Rules);
+                        }
+                    },
+                    "Show"
+                }
+            }
+        }
+    }
+}
+
+/// The `data-control` mark of [`RuleLibraryRefusalNote`]'s **Show**.
+pub(crate) const CTRL_SHOW_RULE_FILE_INLINE: &str = "show-rule-file-inline";
+
+/// The html id of the failure banner's **Show** (#816).
+pub(in crate::cockpit) const RULE_FILE_SHOW_ID: &str = "job-failed-show-rule-file";
+
+/// The `data-control` mark of the failure banner's **Show** (#816). A const, not a literal, so
+/// the mark is a dynamic attribute the click tests can find the button by.
+pub(in crate::cockpit) const CTRL_SHOW_RULE_FILE: &str = "show-rule-file";
 
 /// What kind of stop a job failure message is, which decides the heading and the hint under it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -51,6 +125,9 @@ pub(in crate::cockpit) enum JobFailureKind {
     Gone,
     /// The job failed on the backend setup (no API key, no Claude CLI, a CLI too old).
     Failed,
+    /// The start was refused because the rule library did not load in full (#816). The
+    /// server's sentence names the file or folder and what to do.
+    RuleLibrary,
     /// Any other refusal or failure: the server's own text, with no guess at the cause.
     Other,
 }
@@ -59,6 +136,7 @@ impl JobFailureKind {
     pub(in crate::cockpit) fn heading(self) -> &'static str {
         match self {
             Self::ClientLock => "Refused for a client engagement",
+            Self::RuleLibrary => "Inspection not started",
             Self::LostContact => "Lost contact with the scan",
             Self::Gone => "Scan no longer running",
             Self::Failed | Self::Other => "Scan failed",
@@ -70,7 +148,7 @@ impl JobFailureKind {
             Self::ClientLock => Some(
                 "Set this project to the Anthropic API with Anthropic models in its settings, then run the scan again.",
             ),
-            Self::LostContact | Self::Gone | Self::Other => None,
+            Self::LostContact | Self::Gone | Self::RuleLibrary | Self::Other => None,
             Self::Failed => Some(
                 "The background scan stopped before it could finish. Check your project's backend setup (Claude CLI on PATH, or an Anthropic API key), then retry the scan.",
             ),
@@ -81,6 +159,11 @@ impl JobFailureKind {
 /// How every client-lock refusal of a scan begins (`camerata_server::client_lock::refusal`; a
 /// server test pins it). The screen matches it to show the server's text under its own heading.
 const CLIENT_LOCK_PREFIX: &str = "This is a client engagement";
+
+/// How every refusal of a start on a short rule library begins (#816,
+/// `camerata_server::RULE_LIBRARY_REFUSAL_PREFIX`; a test pins the two together).
+pub(in crate::cockpit) const RULE_LIBRARY_REFUSAL_PREFIX: &str =
+    "Not started: the rule library could not be fully loaded.";
 
 /// True when a failure is about the backend setup, the only case the setup hint is true for.
 fn mentions_backend_setup(message: &str) -> bool {
@@ -97,6 +180,8 @@ pub(in crate::cockpit) fn job_failure_kind(message: &str) -> JobFailureKind {
         JobFailureKind::Gone
     } else if message.starts_with(CLIENT_LOCK_PREFIX) {
         JobFailureKind::ClientLock
+    } else if message.starts_with(RULE_LIBRARY_REFUSAL_PREFIX) {
+        JobFailureKind::RuleLibrary
     } else if mentions_backend_setup(message) {
         JobFailureKind::Failed
     } else {
