@@ -102,3 +102,37 @@ violated a rule).
   tsc for JS/TS, etc.) as additional `CheckRunner` implementations.
 - "Model-agnostic" must not be heard as "language-agnostic", it is not yet. The corpus
   side of this is tracked in [`RULE_COVERAGE.md`](RULE_COVERAGE.md).
+
+## 5. Client tests in a container: PARTIAL (runner built, run policy wiring pending)
+
+A client Fix run must not run the client's install scripts and tests on the operator's machine
+with the operator's environment, which is what the host runners do (`sh -c` in the worktree).
+`crates/checks/src/container_runner.rs` (#671) is the runner that does not:
+
+- **No host environment.** The `run` arguments never carry an environment option
+  (`command::run_args`), a guard refuses any option list that does (`command::forbidden_arg`:
+  `-e`, `--env*`, `--privileged`, the host network, `--volumes-from`) before every spawn, and the
+  container command line itself starts with `env_clear` plus only the engine address variables
+  (`command::cli_env`), so even a bare `-e NAME` would have nothing secret to copy.
+- **Network only for install.** Build and tests run with `--network none` and `--pull never`.
+- **A copy, not the worktree.** Links are copied as links and never followed; `.git` and host
+  build output stay out. The copy carries a marker the container checks first, so an engine that
+  mounts an empty folder in place of the copy fails closed instead of testing nothing.
+- **Bounded.** Memory (swap held to the same figure) and CPU caps, a per-phase timeout that kills
+  the command line and removes the container by name, an output cap that keeps the tail while
+  draining the pipe and `no-new-privileges`.
+- **Fail closed.** Every way the check cannot run is an error with a plain sentence, never a pass.
+- **Client never on the host.** `policy::select_check_runner` gives a client or unknown
+  engagement the container runner or a refusal.
+
+Open, to settle on the Mac gate's real arm64 run or by the owner:
+
+- A Docker CLI `proxies` entry in `~/.docker/config.json` makes the CLI add proxy variables to
+  every container it starts. No run option turns that off; pointing `DOCKER_CONFIG` at an empty
+  folder would, but would also drop the context that OrbStack and Colima select there.
+- `--cap-drop ALL` and a non-root `--user` are not applied: package installs as root on a bind
+  mount need some capabilities, and the image's own user layout differs per stack. To be decided
+  with the real run.
+- On a Linux engine (not Docker Desktop or OrbStack, which map file owners), files the container
+  writes into the copy as root may be left behind when the copy is deleted.
+- The job's image is trusted as named; pinning it by digest is the job author's choice.

@@ -1,0 +1,228 @@
+//! The output cap, and the real process seam over `sh` (no container needed).
+
+use super::*;
+use crate::container_runner::policy::INSTALL_SENTENCE;
+#[cfg(unix)]
+use std::path::Path;
+
+#[test]
+fn the_tail_buffer_keeps_the_last_bytes_and_says_it_cut() {
+    let mut buf = TailBuffer::new(5);
+    buf.push(b"abc");
+    assert!(!buf.truncated());
+    buf.push(b"defgh");
+    assert!(buf.truncated());
+    assert_eq!(buf.into_text(), "defgh");
+}
+
+#[test]
+fn the_tail_buffer_takes_a_chunk_larger_than_the_cap() {
+    let mut buf = TailBuffer::new(3);
+    buf.push(b"0123456789");
+    assert!(buf.truncated());
+    assert_eq!(buf.into_text(), "789");
+}
+
+#[test]
+fn a_cut_through_a_multibyte_character_stays_valid_text() {
+    let mut buf = TailBuffer::new(4);
+    buf.push("ab\u{00e9}\u{00e9}".as_bytes()); // a b é é = 6 bytes, cut to the last 4
+    let text = buf.into_text();
+    assert!(text.ends_with("\u{00e9}\u{00e9}"), "{text}");
+}
+
+#[test]
+fn combined_output_is_held_to_the_cap() {
+    let (text, truncated) = combine("out".to_string(), false, "err".to_string(), false, 5);
+    assert!(truncated);
+    assert_eq!(text.len(), 5);
+    assert!(text.ends_with("err"), "{text}");
+    let (text, truncated) = combine("o".to_string(), false, "e".to_string(), false, 100);
+    assert!(!truncated);
+    assert_eq!(text, "o\ne");
+}
+
+#[test]
+fn a_container_that_was_never_created_counts_as_removed() {
+    assert!(names_no_such_container(
+        "Error response from daemon: No such container: c1"
+    ));
+    assert!(names_no_such_container(
+        "Error: no container with name or ID \"c1\" found: no such container"
+    ));
+    assert!(!names_no_such_container(
+        "Cannot connect to the Docker daemon"
+    ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn removing_a_container_the_engine_never_created_is_not_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = fake_tool(
+        dir.path(),
+        r#"echo "Error: No such container: $3" >&2; exit 1"#,
+    );
+    let gone = fake_tool_named(
+        dir.path(),
+        "fake-down",
+        r#"echo "Cannot connect" >&2; exit 1"#,
+    );
+    let inv = |program: String| CliInvocation {
+        program,
+        args: vec![],
+        env: path_only(),
+        output_cap: 100,
+    };
+    assert_eq!(SystemContainerCli.remove(&inv(tool), "c1").await, Ok(()));
+    assert_eq!(
+        SystemContainerCli.remove(&inv(gone), "c1").await,
+        Err("Cannot connect".to_string())
+    );
+}
+
+#[cfg(unix)]
+fn sh(script: &str, env: Vec<(OsString, OsString)>, cap: usize) -> CliInvocation {
+    CliInvocation {
+        program: "sh".to_string(),
+        args: vec!["-c".to_string(), script.to_string()],
+        env,
+        output_cap: cap,
+    }
+}
+
+#[cfg(unix)]
+fn path_only() -> Vec<(OsString, OsString)> {
+    std::env::vars_os().filter(|(k, _)| k == "PATH").collect()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_real_seam_returns_the_exit_code_and_both_streams() {
+    let out = SystemContainerCli
+        .run(&sh(
+            "echo to-out; echo to-err >&2; exit 3",
+            path_only(),
+            4096,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(out.exit_code, Some(3));
+    assert!(
+        out.output.contains("to-out") && out.output.contains("to-err"),
+        "{}",
+        out.output
+    );
+    assert!(!out.truncated);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_real_seam_starts_the_command_with_only_the_given_environment() {
+    // The test process has CARGO_* variables; the child must see none of them.
+    assert!(std::env::vars_os().any(|(k, _)| k.to_string_lossy().starts_with("CARGO")));
+    let out = SystemContainerCli
+        .run(&sh("env", path_only(), 64 * 1024))
+        .await
+        .unwrap();
+    assert_eq!(out.exit_code, Some(0));
+    assert!(!out.output.contains("CARGO"), "{}", out.output);
+    assert!(out.output.contains("PATH="), "{}", out.output);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_real_seam_caps_a_flood_of_output() {
+    let out = SystemContainerCli
+        .run(&sh(
+            "i=0; while [ $i -lt 2000 ]; do echo line-$i; i=$((i+1)); done",
+            path_only(),
+            100,
+        ))
+        .await
+        .unwrap();
+    assert!(out.truncated);
+    assert!(out.output.len() <= 100, "{}", out.output.len());
+    assert!(out.output.contains("line-1999"), "{}", out.output);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_real_seam_reports_a_program_that_cannot_start() {
+    let inv = CliInvocation {
+        program: "camerata-no-such-container-tool".to_string(),
+        args: vec![],
+        env: path_only(),
+        output_cap: 100,
+    };
+    assert!(SystemContainerCli.run(&inv).await.is_err());
+    assert!(SystemContainerCli.remove(&inv, "x").await.is_err());
+}
+
+#[cfg(unix)]
+fn fake_tool(dir: &Path, script: &str) -> String {
+    fake_tool_named(dir, "fake-docker", script)
+}
+
+#[cfg(unix)]
+fn fake_tool_named(dir: &Path, name: &str, script: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_probe_finds_a_running_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = fake_tool(
+        dir.path(),
+        r#"case "$1" in --version) echo "Docker version 27.3.1, build x";; info) echo ok;; esac"#,
+    );
+    let settings = ContainerRunnerSettings {
+        container_command: tool.clone(),
+        ..Default::default()
+    };
+    let ready = probe_container_tool(&settings).await;
+    assert_eq!(
+        ready,
+        ContainerToolReadiness::Found {
+            command: tool,
+            version: "Docker version 27.3.1, build x".to_string()
+        }
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_probe_blocks_a_tool_whose_engine_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = fake_tool(
+        dir.path(),
+        r#"case "$1" in --version) echo "podman version 5";; info) echo down >&2; exit 125;; esac"#,
+    );
+    let settings = ContainerRunnerSettings {
+        container_command: tool,
+        ..Default::default()
+    };
+    let ready = probe_container_tool(&settings).await;
+    assert!(
+        ready
+            .blocked_reason()
+            .unwrap()
+            .contains("engine is not running"),
+        "{ready:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_probe_blocks_a_missing_tool_with_the_install_sentence() {
+    let settings = ContainerRunnerSettings {
+        container_command: "camerata-no-such-container-tool".to_string(),
+        ..Default::default()
+    };
+    let ready = probe_container_tool(&settings).await;
+    assert_eq!(ready.blocked_reason(), Some(INSTALL_SENTENCE));
+}

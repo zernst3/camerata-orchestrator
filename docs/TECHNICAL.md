@@ -618,6 +618,67 @@ deterministic process rules (`PROCESS-*`) over commit/PR/branch metadata — the
 fourth enforcement point distinct from the content-layer `CheckRunner`. This gates
 the metadata of the commit or PR Camerata is about to perform.
 
+### The container check runner (`crates/checks/src/container_runner.rs`, #671)
+
+A second `CheckRunner` for client code. The host runners (the manifest runner and the language
+runners above) run `sh -c` in the worktree with the inherited environment; on a client engagement
+that would run the client's install scripts and tests on the operator's machine with the
+operator's variables. `ContainerCheckRunner` runs the same three steps in a container instead,
+with any Docker-compatible command line (`docker` from OrbStack, Colima or Docker Desktop,
+`podman` or `nerdctl`, set by the container command setting).
+
+- **Copy, not mount** (`container_runner/copy.rs`). The worktree is copied to a temporary folder
+  that is removed when the check ends. `.git`, `node_modules`, `target`, `.venv`, `__pycache__` and
+  Camerata's own shared target and worktree folders are left out, at any depth. Links are copied as
+  links and never followed, so a link to a file outside the worktree copies nothing of it. The copy
+  carries a marker file (`.camerata-copy-check`).
+- **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>
+  --network <bridge|none> --pull <missing|never> --memory <cap> --memory-swap <cap> --cpus <cap>
+  --security-opt no-new-privileges --mount type=bind,source=<copy>,target=/workspace --workdir
+  /workspace --entrypoint sh <image> -c <script>`. No `--env`, `--env-file` or host variable is
+  ever passed. Install runs on the bridge network and may pull the image; build and tests run with
+  `--network none` and `--pull never`. The script first checks the marker is visible (exit 97 with
+  a fixed line when it is not, so an engine that mounts an empty folder in place of the copy is a
+  "could not run", never a pass), then runs the job's command. `forbidden_arg` reads the finished
+  option list before every spawn and refuses any environment flag, `--privileged`, the host
+  network or `--volumes-from`. `cli_env` gives the command line itself only `PATH`, `HOME`,
+  `TMPDIR`, `XDG_RUNTIME_DIR` and the engine address variables (`DOCKER_HOST`, `DOCKER_CONTEXT`,
+  `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `CONTAINER_HOST`,
+  `CONTAINER_CONNECTION`, `CONTAINERD_ADDRESS`, `CONTAINERD_NAMESPACE`).
+- **The process seam** (`container_runner/process.rs`). `ContainerCli` is the one place the
+  command line starts; tests hand in a fake. `SystemContainerCli` clears the environment, closes
+  stdin, sets `kill_on_drop` and keeps the tail of each stream within the output cap while still
+  draining it (`TailBuffer`).
+- **Timeout.** Each phase runs under `tokio::time::timeout` (install: the install timeout; build
+  and tests: the test timeout). Past it the wait is dropped, which kills the command line, and
+  `<command> rm -f <name>` removes the container the engine may still be running. The check
+  returns `Err("Could not run: timed out after N minutes. ...")`; when the removal fails the
+  sentence names the command to remove it by hand.
+- **Outcome.** A phase that exits 0 passes. A phase that runs and fails is a violation under
+  `LAYER2-CONTAINER-INSTALL-1`, `LAYER2-CONTAINER-BUILD-1` or `LAYER2-CONTAINER-TEST-1` with its
+  output as diagnostics, and the phases after it are not run. Exit 137 adds "killed, possibly at
+  the memory cap". Every way the check cannot run is an `Err` (fail closed): unusable settings,
+  a command line that cannot start, exit 125 (the engine could not start the container), the copy
+  not visible, a command line ended by a signal, a timeout. All output, in diagnostics and in
+  error sentences, passes `camerata_secrets::model_input::redact_for_model`, the one redaction
+  checkpoint for text bound for a model.
+- **Policy and readiness** (`container_runner/policy.rs`, pure). `select_check_runner` gives a
+  client (or unknown) engagement the container runner or a refusal, never the host runner: asking
+  for the host is refused with "Client tests run only in a container.", and a container tool that
+  is not ready is a refusal with its reason, not a move to the host. `container_tool_ready` turns
+  the answers of `<command> --version` and `<command> info` into the Readiness row (found, with the
+  command and its version line; or blocked, with the install sentence, "engine is not running" or
+  "did not answer"). `probe_container_tool` does that probing (each under the version probe
+  deadline) and starts no container and calls no model.
+- **Settings** (`container_runner/settings.rs`). Container command (`docker`), install timeout
+  (10 minutes), test timeout (15 minutes), output size cap (1 MiB), memory cap (4096 MiB, at least
+  256) and CPU cap (2), each with help text (`setting_help`). They move into the limits registry
+  (#673) when it lands.
+
+Not wired yet: the run policy (#659) selects this runner for a client Fix run and shows the
+Readiness row and the Settings rows. The real arm64 container run is checked on the Mac gate; the
+tests here use a fake command line and `sh`.
+
 ### Layer-2 bootstrap bypass (`skip_layer2`)
 
 Layer 2 is fail-closed: a repo with a manifest but no lint/test wired returns
