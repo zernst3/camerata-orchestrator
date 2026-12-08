@@ -323,9 +323,12 @@ async fn export_everything(report: &ScanReport, render_pdf: bool) -> (usize, usi
     let mut pdf_bytes = None;
     if render_pdf && camerata_test_env::typst_on_path() {
         let started = std::time::Instant::now();
-        let pdf = crate::report_export::compile_pdf_from_data(&data)
-            .await
-            .expect("the PDF must render");
+        let pdf = crate::report_export::compile_pdf_from_data(
+            &crate::release_gate::ReleaseAssembly::for_tests(),
+            &data,
+        )
+        .await
+        .expect("the PDF must render");
         eprintln!("scale: PDF {} bytes in {:?}", pdf.len(), started.elapsed());
         assert!(pdf.starts_with(b"%PDF"));
         pdf_bytes = Some(pdf.len());

@@ -735,6 +735,7 @@ async fn the_bundled_fonts_alone_render_the_report_in_inter_and_jetbrains_mono()
     assert!(json.brand_mark, "the kit's own brand renders the mark");
 
     let (pdf, warnings) = run_typst(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
         &render_data_json(&json).expect("serialize"),
         FontSources::BundledOnly,
     )

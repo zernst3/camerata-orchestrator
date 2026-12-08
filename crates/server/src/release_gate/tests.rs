@@ -953,7 +953,7 @@ pub(super) fn production_part(source: &str) -> &str {
     source
 }
 
-fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+pub(super) fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -969,7 +969,7 @@ fn rust_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 
 /// Every production call site of `needle(` across `crates/*/src`, as `file:line`. Definitions
 /// (`fn needle(`) and comment lines are not call sites.
-fn production_call_sites(needle: &str) -> Vec<String> {
+pub(super) fn production_call_sites(needle: &str) -> Vec<String> {
     let crates = std::fs::canonicalize(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
         .expect("the crates directory");
     let mut files = Vec::new();
@@ -980,9 +980,14 @@ fn production_call_sites(needle: &str) -> Vec<String> {
     let call = format!("{needle}(");
     let mut sites = Vec::new();
     for file in files {
-        // Test-only source files and the gate's own tests are not production code.
-        let name = file.to_string_lossy().to_string();
-        if name.contains("/tests/") || name.ends_with("tests.rs") || name.contains("_tests") {
+        // Test-only source files and the gate's own tests are not production code. Filtered on
+        // the path inside `crates/` (`server/src/...`), never the absolute path.
+        let short = file
+            .strip_prefix(&crates)
+            .expect("a file under crates/")
+            .to_string_lossy()
+            .to_string();
+        if super::pdf_guard_tests::is_test_source(&short) {
             continue;
         }
         let source = std::fs::read_to_string(&file).unwrap_or_default();
@@ -992,7 +997,6 @@ fn production_call_sites(needle: &str) -> Vec<String> {
                 continue;
             }
             if line.contains(&call) && !line.contains(&format!("fn {call}")) {
-                let short = name.rsplit("/crates/").next().unwrap_or(&name);
                 sites.push(format!("{short}:{}", i + 1));
             }
         }
@@ -1031,19 +1035,9 @@ fn the_unreleased_zip_wrapper_is_never_called_by_production_code() {
 }
 
 #[test]
-fn compile_pdf_from_data_is_called_from_the_release_assembly_only() {
+fn the_pdf_route_passes_the_full_release_gate() {
     // The PDF-only route once compiled its own PDF after a partial gate. It now takes its PDF from
-    // the package assembly and passes the full release gate (`gated_release`), so no route calls
-    // the compile: only the assembly (release_gate.rs) and the wrapper's home (report_export.rs).
-    let sites = production_call_sites("compile_pdf_from_data");
-    let allowed = |s: &String| {
-        s.starts_with("server/src/release_gate.rs") || s.starts_with("server/src/report_export.rs")
-    };
-    let outside: Vec<&String> = sites.iter().filter(|s| !allowed(s)).collect();
-    assert!(
-        outside.is_empty(),
-        "compile_pdf_from_data( called elsewhere: {outside:?}"
-    );
+    // the package assembly and passes the full release gate (`gated_release`).
     let lib = production_part(include_str!("../lib.rs"));
     let route_start = lib
         .find("async fn export_audit_report(")
@@ -1114,19 +1108,6 @@ fn the_assembly_checks_and_holds_before_it_compiles() {
     ] {
         assert!(report.contains(needle), "gate_report must run {needle}");
     }
-}
-
-#[test]
-fn the_wrapper_compile_pdf_is_not_called_by_production_code_outside_report_export() {
-    let sites = production_call_sites("compile_pdf");
-    let outside: Vec<&String> = sites
-        .iter()
-        .filter(|s| !s.starts_with("server/src/report_export.rs"))
-        .collect();
-    assert!(
-        outside.is_empty(),
-        "compile_pdf( bypasses the gate: {outside:?}"
-    );
 }
 
 // ---- the HTTP routes ----------------------------------------------------------------------------

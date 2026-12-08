@@ -3943,7 +3943,7 @@ thing:
 
 - **The PDF** is the SUMMARY. It does not need every row, and omitting rows is not
   a PDF fault. `report_export::build_report_json` produces `AuditReportJson`;
-  `compile_pdf` runs `typst compile` over
+  `compile_pdf_from_data` (only the release assembly can call it, #281) runs `typst compile` over
   `crates/server/templates/audit_report.typ`, with the pinned Typst 0.15.0 from the
   tooling folder by its absolute path and the child `PATH` (#587,
   `pinned_tools::typst_for_report`), provisioned on first use; never a `typst` on the
@@ -4427,8 +4427,24 @@ The deterministic floor and checkers still read RAW code (they must find the sec
 
 **The gate** (`server/src/release_gate.rs`). `build_product_package` is the one assembly of a
 product export and `release` is the ONLY function that returns zip bytes (HTTP `export_product`,
-`camerata inspect --export` and the sample generator all use it; source-grep tests pin
-`build_product_zip(` and `compile_pdf_from_data(`). `release` zips, then runs **21 checks** (`CheckId::ALL` in `crates/server/src/release_gate/report.rs`,
+`camerata inspect --export` and the sample generator all use it; a source-grep test pins
+`build_product_zip(`). Only the release module can compile the client's PDF (#281). The compiler
+holds it: `compile_pdf_from_data`, and below it `run_typst` and `run_typst_within` (the one place
+Typst starts), ask for a `release_gate::ReleaseAssembly`, whose one field is private to the release
+module, so no route, exporter or submodule of `report_export` can compile the PDF (the
+`compile_fail` examples on `ReleaseAssembly` show the errors; the first passes the proof it asks
+for, so privacy is the only error it can hit). Forging the proof needs `unsafe`, which the crate
+forbids (`#![forbid(unsafe_code)]` in `lib.rs` as well as the workspace lint table). The ungated
+test wrapper `report_export::compile_pdf` and the `release_gate::compile_without_the_gate` behind
+it exist only in test builds (`cfg(test)` or the `test-support` feature); a unit test that compiles
+a hand-built `data.json` takes `ReleaseAssembly::for_tests()`, which is `cfg(test)`. The guards
+that stay source scans (`release_gate/pdf_guard_tests.rs`), each filtering test files on the path
+inside the crate and checking that it read production files: the release module's submodules
+neither build the proof nor compile, and `release_gate.rs` builds it only in the assembly and the
+test wrapper (privacy cannot tell a module from its submodules); no production code outside
+`report_export.rs` calls `compile_pdf(` or `compile_without_the_gate(` (CI builds with
+`--all-targets`, where `test-support` is on, so the feature alone would not catch it); no production
+file under `report_export/` resolves Typst or embeds the template itself. `release` zips, then runs **21 checks** (`CheckId::ALL` in `crates/server/src/release_gate/report.rs`,
 updated 2026-11-28; the first version had nine) over the archive it built and over the package's own
 rows. The label is what the operator reads in `[brackets]` and in the "Release checks" line:
 
@@ -8850,7 +8866,9 @@ payload exists to be put in front of a model (tested). (4) By construction: the 
 `options` only (a test asserts the body's keys), and `FindingView` and the Queue CSV carry no such
 field (tested). The PDF is checked through its data (the template's only input) and, when Typst is
 installed, through its rendered text (`tests/release_gate_pdf_text.rs`: a clean package's extracted
-text names none of it, and a name put into a rendered string is found, so the check can fail).
+text names none of it; `release_gate/pdf_text_bypass_tests.rs`, inside the release module because only
+it can compile a hand-built `data.json`: a name put into a rendered string is found, so the check can
+fail).
 
 **Order presets** (work order B.4; `camerata_ui_core::order_preset`, `recut_table` and
 `group_columns` in `scan.rs`, `table::apply_grouping`). `OrderPreset` is `Curated` (default),
@@ -8904,6 +8922,11 @@ while a repo is deleted.
 `exports_regenerate_from_the_stored_report_after_source_deletion_e2e` and
 `export_product_works_after_restart_and_records_package` (need `typst`; each prints SKIPPED when it is
 missing), `exports_never_touch_resolve_repo_dir_or_read_the_repo`), `client_source/resurrection_tests.rs`, the SSR tests in `crates/ui`.
+`exports_never_touch_resolve_repo_dir_or_read_the_repo` stays a source scan (#281): the crate root
+itself calls `workspace::resolve_repo_dir`, so every module of `camerata-server`, the exporters
+included, can name it, and Rust privacy cannot hide an item from one sibling module. It can become a
+compiler rule only once the exporters live in their own crate; the item moved to #279 (its
+visibility step).
 
 ### SQLite (`camerata-persistence`)
 

@@ -161,3 +161,36 @@ fn the_gate_refuses_a_client_readme_that_carries_a_provenance_line() {
         );
     }
 }
+
+#[test]
+fn a_report_with_no_review_tree_adds_its_sentence_right_after_the_tickets_paragraph() {
+    // The README of a report with no review tree (a run stored before the tree existed) says why
+    // the tickets file holds its header alone, in a sentence put directly after the tickets
+    // paragraph. The release gate's mutation run (#281 round 2) found nothing held the place:
+    // inserting it before the paragraph's end (`at - len`) or past it (`at * len`) survived.
+    // Sealing always builds a tree, so the fixture takes it away from the sealed report.
+    let sealed = scan_report().seal().overlaid(|r| r.tree = None);
+    let reviewed = ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    assert!(
+        !crate::xlsx_export::no_tree_note(&reviewed).is_empty(),
+        "the fixture must be a report with no review tree"
+    );
+    let options = client_options();
+    let json = build_report_json(&reviewed, None, &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let readme = assemble_package(
+        &reviewed,
+        None,
+        &options,
+        "acme-inspection",
+        (json, data, b"%PDF-1.7 stand-in".to_vec()),
+    )
+    .expect("the package assembles")
+    .readme;
+    let end = crate::tickets_paragraph_end();
+    let sentence = "  This report has no review tree, so the file has its header and no tickets;\n";
+    assert!(
+        readme.contains(&format!("{end}{sentence}")),
+        "the no-tree sentence must follow {end:?} directly:\n{readme}"
+    );
+}

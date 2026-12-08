@@ -8,7 +8,25 @@
 //! call to obtain zip bytes. [`release`] zips the package, then runs every check over the
 //! archive it just built, so what is checked is the exact bytes that would ship, and refuses it
 //! if any check finds a problem. A source-grep test pins that no other production code calls
-//! `build_product_zip(` or `compile_pdf_from_data(`.
+//! `build_product_zip(`.
+//!
+//! Only this module can compile the client's PDF (#281). What is guarded, and how:
+//! - **By the compiler.** Every function that runs Typst over the report template
+//!   (`report_export::compile_pdf_from_data`, and below it `run_typst` and `run_typst_within`)
+//!   asks for a [`ReleaseAssembly`], whose one field is private to this module, so no code
+//!   outside `release_gate`, a submodule of `report_export` included, can compile. Forging the
+//!   proof without the field needs `unsafe`, which the crate forbids (`#![forbid(unsafe_code)]`
+//!   in `lib.rs` and the workspace lint table). The ungated test wrapper
+//!   `report_export::compile_pdf` (and [`compile_without_the_gate`] behind it) exists only in
+//!   test builds (`cfg(test)` or the `test-support` feature), so a production build does not
+//!   have it.
+//! - **By source scans, where privacy cannot reach** (`release_gate/pdf_guard_tests.rs`): this
+//!   module's own submodules see its private field, so a scan holds that only the assembly and
+//!   the test wrapper build the proof; CI builds with `--all-targets`, where `test-support` is
+//!   on, so a scan refuses a production call to `compile_pdf` or [`compile_without_the_gate`];
+//!   and a scan of `report_export/` refuses a submodule that resolves Typst or embeds the
+//!   template on its own. Each scan filters test files on the path inside the crate and proves
+//!   it read production files.
 //!
 //! The checks, in order: secrets, dataset set, dataset parity, row parity, severity and kind
 //! counts, finding content, reviewer decision on unverified evidence, reviewer decision on every
@@ -120,6 +138,62 @@ pub struct ProductPackage {
     pub internal: bool,
 }
 
+/// Proof that the caller is the release module, and the only way to compile the client's PDF:
+/// [`crate::report_export::compile_pdf_from_data`] takes one, and so do the two functions below
+/// it that run Typst. Its one field is private, so only code inside `release_gate` can build it,
+/// and the compiler (not a list of files) refuses a PDF compiled anywhere else (#281). It is
+/// neither `Clone` nor `Default` and nothing hands one out. It is built in exactly two places:
+/// the assembly, on its own stack after the gate's checks, and the test-build wrapper
+/// [`compile_without_the_gate`]. Unit tests use `ReleaseAssembly::for_tests`, which is
+/// `cfg(test)`.
+///
+/// Inside the release module the compiler cannot tell the assembly from its submodules; the
+/// test `inside_the_release_module_only_the_assembly_compiles_the_pdf` holds that remainder.
+///
+/// An exporter outside the release module cannot call the compile, even holding a proof. The
+/// example passes the arguments the compile asks for, so the only error it can hit is the
+/// function's privacy (E0603); were the function made public again, the example would compile
+/// and this test would fail:
+///
+/// ```compile_fail,E0603
+/// use camerata_server::release_gate::ReleaseAssembly;
+///
+/// async fn an_exporter_outside_the_release_module(release: &ReleaseAssembly, data_json: &str) {
+///     let _pdf = camerata_server::report_export::compile_pdf_from_data(release, data_json).await;
+/// }
+/// ```
+///
+/// Nor can it make the proof the compile asks for (field privacy is the same rule for a sibling
+/// module of the crate as for another crate):
+///
+/// ```compile_fail,E0451
+/// let _proof = camerata_server::release_gate::ReleaseAssembly { _sealed: () };
+/// ```
+pub struct ReleaseAssembly {
+    _sealed: (),
+}
+
+impl ReleaseAssembly {
+    /// A proof for a unit test that compiles a PDF on its own (a planted or hand-built
+    /// `data.json`). `cfg(test)`: it exists only in this crate's own test build, so no production
+    /// build, and no other crate, can call it.
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        Self { _sealed: () }
+    }
+}
+
+/// The PDF of a `data.json` with no release gate, for the test wrapper
+/// `report_export::compile_pdf` only. It exists in test builds only (`cfg(test)` or the
+/// `test-support` feature), so no production build has it, and it builds its proof here, where
+/// the field is visible, rather than handing a proof out. A source scan pins that only
+/// `compile_pdf` calls it.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) async fn compile_without_the_gate(data_json: &str) -> anyhow::Result<Vec<u8>> {
+    let proof = ReleaseAssembly { _sealed: () };
+    crate::report_export::compile_pdf_from_data(&proof, data_json).await
+}
+
 /// THE assembly: `build_report_json`, `render_data_json`, `compile_pdf_from_data`,
 /// `build_workbook`, `build_findings_export`, the CSV and JSON datasets, `export_provenance`
 /// and `product_export_readme`, in that order, over one [`ReviewedReport`]: the sealed report
@@ -184,7 +258,9 @@ pub async fn build_product_package_with_stem(
     if let Some(failure) = held_refusal(&package)? {
         return Err(ReleaseError::Blocked(failure).into());
     }
-    package.pdf = crate::report_export::compile_pdf_from_data(&package.data_json).await?;
+    // Only this module can build the proof the compile asks for ([`ReleaseAssembly`]).
+    let release = ReleaseAssembly { _sealed: () };
+    package.pdf = crate::report_export::compile_pdf_from_data(&release, &package.data_json).await?;
     Ok(package)
 }
 
@@ -1055,6 +1131,14 @@ mod held_tests;
 
 #[cfg(test)]
 mod internal_held_tests;
+
+// The PDF smoke tests that compile a hand-built `data.json` (#281: only this module can).
+#[cfg(test)]
+mod pdf_text_bypass_tests;
+
+// The guards that keep the PDF compile inside this module (#281): what privacy cannot hold.
+#[cfg(test)]
+mod pdf_guard_tests;
 
 #[cfg(test)]
 mod discarded_tests;

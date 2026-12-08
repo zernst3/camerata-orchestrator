@@ -7,7 +7,9 @@
 //! byte scan of the PDF is meaningless. These tests close the loop from the other side: they
 //! extract the RENDERED text with `pdf-extract` and prove (1) a package built from findings that
 //! carried secrets renders only the redacted forms, and (2) the extraction approach CAN fail, so
-//! a clean result means something.
+//! a clean result means something. The two tests of (2) compile a hand-built `data.json`,
+//! which only the release module may do (#281), so they live in
+//! `src/release_gate/pdf_text_bypass_tests.rs`.
 
 use std::collections::HashMap;
 
@@ -16,10 +18,7 @@ use camerata_server::onboard::{
     AuditedRef, Finding, LanguageVolume, ScanProvenance, ScanReport, SealedReport,
 };
 use camerata_server::release_gate::{audit_zip, build_product_package, release};
-use camerata_server::report_export::{
-    build_report_json, compile_pdf_from_data, render_data_json, ReportOptions,
-};
-use serde_json::Value;
+use camerata_server::report_export::ReportOptions;
 
 /// The release gate refuses a critical or unsure finding with no decision of its own. These
 /// fixtures are about the PDF's text, so each such finding carries the reviewer's decision.
@@ -204,70 +203,6 @@ async fn pdf_text_contains_the_redacted_form_and_never_the_value() {
     );
 }
 
-#[tokio::test]
-async fn pdf_text_extraction_detects_a_raw_secret_when_the_gate_is_bypassed() {
-    if !typst_on_path() {
-        eprintln!(
-            "skipping pdf_text_extraction_detects_a_raw_secret_when_the_gate_is_bypassed: no typst"
-        );
-        return;
-    }
-    // Bypass construction-time redaction and the gate on purpose: render a hand-built data.json
-    // whose every headline is a raw key (the PDF prints headlines, not snippets), then look at
-    // what the PDF shows. This proves the
-    // extraction approach CAN fail (a check that can never fail proves nothing), and that the
-    // data.json check is the load-bearing one: a raw value in data.json is a raw value in the PDF.
-    let sealed = report_with_one_finding_per_shape();
-    let json = build_report_json(
-        &camerata_server::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
-        None,
-        &ReportOptions::default(),
-    );
-    let mut data: Value =
-        serde_json::from_str(&render_data_json(&json).expect("renders")).expect("parses");
-    let raw =
-        camerata_secrets::fixtures::planted(camerata_secrets::SecretShape::StripeLiveSecretKey)
-            .value;
-    set_every_headline(&mut data, &raw);
-    let pdf = compile_pdf_from_data(&data.to_string())
-        .await
-        .expect("typst compiles the hand-built data");
-
-    let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
-    let joined: String = text.chars().filter(|c| *c != '\n').collect();
-    assert!(
-        camerata_secrets::first_secret(&text).is_some()
-            || camerata_secrets::first_secret(&joined).is_some(),
-        "a raw key in data.json must be visible in the extracted PDF text"
-    );
-}
-
-/// Set every headline of the data (the top three's and the escalated places') to `raw`: the one
-/// string of a problem the PDF prints, now that it prints no snippet. The template sets the
-/// headline from its `headline_segments` (Rust parses the code spans, the template parses
-/// none), so the hand-built data carries the same text as one prose run.
-fn set_every_headline(value: &mut Value, raw: &str) {
-    match value {
-        Value::Object(map) => {
-            let planted = format!("const key = \"{raw}\";");
-            if map.get("headline").is_some_and(Value::is_string) {
-                map.insert("headline".to_string(), Value::String(planted.clone()));
-                map.insert(
-                    "headline_segments".to_string(),
-                    serde_json::json!([{"code": false, "text": planted}]),
-                );
-            }
-            for (key, item) in map.iter_mut() {
-                if key != "headline" && key != "headline_segments" {
-                    set_every_headline(item, raw);
-                }
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|i| set_every_headline(i, raw)),
-        _ => {}
-    }
-}
-
 // ── Internal-only review-time data (code viewer step 7a) ─────────────────────────────────────
 
 /// Every internal-only name and phrase found in `text` or in `text` with its line breaks removed
@@ -309,33 +244,6 @@ async fn the_rendered_pdf_text_names_no_review_time_data() {
     assert!(
         found.is_empty(),
         "internal-only review-time data in the rendered PDF: {found:?}"
-    );
-}
-
-/// The check CAN fail: a name put into a rendered string shows up in the extracted text and is
-/// found, so a clean result above means something.
-#[tokio::test]
-async fn the_rendered_pdf_text_check_finds_a_name_that_is_there() {
-    if !typst_on_path() {
-        eprintln!("skipping the_rendered_pdf_text_check_finds_a_name_that_is_there: no typst");
-        return;
-    }
-    let sealed = report_with_one_finding_per_shape();
-    let json = build_report_json(
-        &camerata_server::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
-        None,
-        &ReportOptions::default(),
-    );
-    let mut data: Value =
-        serde_json::from_str(&render_data_json(&json).expect("renders")).expect("parses");
-    set_every_headline(&mut data, "reviewed_by");
-    let pdf = compile_pdf_from_data(&data.to_string())
-        .await
-        .expect("typst compiles the hand-built data");
-    let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
-    assert!(
-        internal_terms_in(&text).contains(&"reviewed_by"),
-        "a listed name rendered into the PDF must be found in its text"
     );
 }
 

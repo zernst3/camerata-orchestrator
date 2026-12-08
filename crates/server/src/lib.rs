@@ -31,6 +31,11 @@
 //! router, which is the property the first paragraph above describes and which has
 //! not changed.
 
+// Forging a `release_gate::ReleaseAssembly` without its private field takes `unsafe`
+// (`mem::zeroed`, `transmute`). The workspace lint table forbids it too; saying it here keeps the
+// rule in the crate's own source (#281).
+#![forbid(unsafe_code)]
+
 pub mod ai_audit;
 pub mod api_agent_driver;
 pub mod app_dirs;
