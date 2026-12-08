@@ -67,6 +67,8 @@ async fn run_preview_pass(report: &mut crate::onboard::ScanReport) {
 #[serial_test::serial(process_env)]
 async fn an_outage_stopped_attempt_has_no_ran_row_for_a_tool_that_never_started() {
     let mut report = outage_stopped_report_with_tool_rows();
+    // Twice: a caller can reach the stopped pass more than once, and nothing doubles.
+    run_preview_pass(&mut report).await;
     run_preview_pass(&mut report).await;
 
     // The saved report is the JSON the run store keeps; read the rows back from it.
@@ -89,6 +91,18 @@ async fn an_outage_stopped_attempt_has_no_ran_row_for_a_tool_that_never_started(
                 .as_deref()
                 .is_some_and(|r| r.contains("did not run")),
             "{rule} says why it did not run: {row:?}"
+        );
+    }
+    for (_, rule) in RULES {
+        let disclosed = saved
+            .failed_passes
+            .iter()
+            .filter(|f| f.reason.starts_with(rule) && f.reason.contains("did not run"))
+            .count();
+        assert_eq!(
+            disclosed, 1,
+            "{rule} is disclosed as not run exactly once: {:?}",
+            saved.failed_passes
         );
     }
     assert!(

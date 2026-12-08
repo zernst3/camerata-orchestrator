@@ -4940,7 +4940,13 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   export gate reads it. The
   scan's deterministic merges do not run after the stop either (`ScanReport::scan_merges_refusal`,
   asked by `merge_scan_preview`, `run_runtime_audit` and `dep_audit::sources_to_audit` on every
-  surface); each leaves one run note. The stderr stop line (`inspect_cmd::outage_stop_line`)
+  surface); each leaves one run note. The preview merge still reconciles the external-tool rows
+  on its way out, with nothing attempted (`reconcile_external_tool_ledger`, issue #849): the
+  scan's CI-tier rule loop records each such rule as "ran, 0 findings" before the preview pass
+  runs any tool, so without it the saved report, the integrity gate and the internal export of
+  the stopped attempt said a tool ran that never started. Each row now reads "did not run" with
+  its reason, disclosed once however often the stopped pass is reached
+  (`tests/outage_tool_rows.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
   and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
   (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
   billing refusal.
