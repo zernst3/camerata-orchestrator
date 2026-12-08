@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! Each inspection stage's effort is a project setting (#673, round 2 must-fix 3): the effort a
-//! project saves for a stage is the effort that stage's model requests ask for, and the token
-//! cap of those requests is sized from it. A saved effort that cannot be read refuses the
-//! inspection with a sentence naming it.
+//! The scan passes read their effort from the project's saved stage efforts (#673): the effort
+//! a project saves for Scan passes is the effort the scan requests ask for, and their token cap
+//! is sized from it. Scan-specific, so it goes with the scan passes in #526; the mechanism's own
+//! tests moved to `stage_effort_kept_stages_tests.rs` (a stage that stays).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -152,95 +152,4 @@ async fn a_saved_scan_effort_reaches_the_scan_requests_and_their_cap() {
             "the cap is sized from the saved effort"
         );
     }
-}
-
-#[tokio::test]
-async fn an_unreadable_saved_stage_effort_refuses_the_inspection_by_name() {
-    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
-    let project = project_with_scan_effort(&state, serde_json::json!("very high"));
-    let job_id = crate::start_audit_job(
-        &state,
-        audit_req(),
-        crate::routes::AuditJobOptions {
-            project_id: Some(project.id.clone()),
-            ..Default::default()
-        },
-    )
-    .await;
-    let job = state.jobs.get(&job_id).expect("the job is recorded");
-    assert_eq!(job.status, "failed");
-    assert_eq!(
-        job.message.as_deref(),
-        Some(
-            "The saved Scan passes effort setting is \"very high\", which is not one of low, \
-             medium, high, xhigh, max. Nothing was started. Set it again in Settings, This \
-             project, Limits."
-        )
-    );
-}
-
-/// Outside a run (the pre-flight estimate, `camerata inspect`) every stage asks for its default;
-/// inside one, for the run's saved effort. A project with nothing saved runs at the defaults.
-#[tokio::test]
-async fn the_stage_efforts_hold_inside_the_run_and_nowhere_else() {
-    use crate::ai_audit::{stage_effort, Stage};
-    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
-    let plain = state.projects.create("Plain", vec![]).expect("project");
-    assert_eq!(
-        crate::inspection_stage_efforts(Some(&plain)).unwrap(),
-        camerata_api_types::limits::StageEfforts::default()
-    );
-    let project = project_with_scan_effort(&state, serde_json::json!("max"));
-    let efforts = crate::inspection_stage_efforts(Some(&project)).unwrap();
-    assert_eq!(stage_effort(Stage::ScanPass), Some("high"));
-    let inside = crate::ai_audit::with_run_stage_efforts(efforts, async {
-        (
-            stage_effort(Stage::ScanPass),
-            stage_effort(Stage::FixGeneration),
-            crate::ai_audit::fix_effort(),
-        )
-    })
-    .await;
-    assert_eq!(inside, (Some("max"), Some("low"), "low"));
-    assert_eq!(
-        stage_effort(Stage::ScanPass),
-        Some("high"),
-        "only inside the run"
-    );
-}
-
-/// The synchronous scan refuses the same way: the report says why and nothing ran.
-#[tokio::test]
-async fn an_unreadable_saved_stage_effort_refuses_the_synchronous_scan_by_name() {
-    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
-    project_with_scan_effort(&state, serde_json::json!("very high"));
-    let axum::Json(report) =
-        crate::onboard_audit(axum::extract::State(state.clone()), axum::Json(audit_req())).await;
-    assert!(report.blocked, "nothing ran");
-    assert_eq!(
-        report.message.as_deref(),
-        Some(
-            "The saved Scan passes effort setting is \"very high\", which is not one of low, \
-             medium, high, xhigh, max. Nothing was started. Set it again in Settings, This \
-             project, Limits."
-        )
-    );
-    assert!(report.actual_usage.is_none(), "nothing was spent");
-}
-
-/// The stage telemetry counts each call under the effort it was sent at: it records inside the
-/// run, so a saved stage effort is what the report's Model stages names (the blocker TECHNICAL
-/// recorded on #673).
-#[tokio::test]
-async fn the_telemetry_counts_a_call_at_the_saved_effort_it_was_sent_at() {
-    use crate::ai_audit::Stage;
-    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
-    let project = project_with_scan_effort(&state, serde_json::json!("max"));
-    let efforts = crate::inspection_stage_efforts(Some(&project)).unwrap();
-    let model = "claude-opus-5-5";
-    let inside = crate::ai_audit::with_run_stage_efforts(efforts, async {
-        crate::stage_telemetry::effort_key_of(Stage::ScanPass, model, "api")
-    })
-    .await;
-    assert_eq!(inside, "max");
 }

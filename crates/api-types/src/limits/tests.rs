@@ -289,3 +289,17 @@ fn reset_sends_every_default() {
 fn registry_limits() -> Limits {
     Limits::defaults()
 }
+
+/// Round 4 nit 1: the Loop guard is the project's `max_iterations`, so a stray `loop_guard` in
+/// the saved map (the save never writes one) is dropped before the rest is checked, whatever it
+/// holds, and the project's own value decides.
+#[test]
+fn a_stray_loop_guard_in_the_map_is_dropped_and_the_projects_value_decides() {
+    let mut saved = SavedLimits::default();
+    saved
+        .run
+        .insert("loop_guard".to_string(), serde_json::json!("abc"));
+    let limits = saved.resolve_for_project(None, 4).unwrap();
+    assert_eq!(limits.loop_guard(), 4);
+    assert!(saved.resolve_for_project(None, 21).is_err());
+}

@@ -757,7 +757,8 @@ pub(crate) async fn start_governed_run(
         // The active project's loop-guard ceiling (#29) governs how many times a dirty
         // stage may bounce-and-revise before its residual violations are surfaced.
         // Read through the project's limits (the Loop guard row of Settings, This project,
-        // Limits), the same read that admitted the run.
+        // Limits). This is a second read of the project, after the one that admitted the run
+        // under the runs lock; a save landing between the two applies from the next run start.
         let max_iterations = match super::run_start_limits(state) {
             Ok(limits) => limits.loop_guard(),
             Err(sentence) => {

@@ -642,10 +642,12 @@ impl SavedLimits {
         per_unit_budget_cents: Option<u64>,
         loop_guard: usize,
     ) -> Result<Limits, LimitError> {
-        let mut limits = self.resolve()?;
         // The Loop guard is kept where it was before limits existed: the project's
-        // `max_iterations`. A saved `loop_guard` in the map is ignored; that field is the one
-        // source.
+        // `max_iterations`. The save never writes it into the map; a `loop_guard` found there
+        // anyway is dropped before the rest is checked, so that field is the one source.
+        let mut without_guard = self.clone();
+        without_guard.run.remove(LimitKey::LoopGuard.id());
+        let mut limits = without_guard.resolve()?;
         let guard = LimitKey::LoopGuard.spec();
         let guard_value = u64::try_from(loop_guard).unwrap_or(u64::MAX);
         guard.check(Some(guard_value)).map_err(|_| {

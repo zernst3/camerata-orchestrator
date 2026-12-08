@@ -435,6 +435,9 @@ mod output_caps_tests;
 mod stage_effort_setting_tests;
 
 #[cfg(test)]
+mod stage_effort_kept_stages_tests;
+
+#[cfg(test)]
 mod structured_output_tests;
 
 #[cfg(test)]

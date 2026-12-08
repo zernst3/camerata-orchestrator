@@ -417,3 +417,64 @@ async fn a_saved_loop_guard_outside_its_bounds_is_refused_by_name() {
         "{why}"
     );
 }
+
+/// Round 4 must-fix 2 (PO ruling): the Loop guard keeps travelling in a project export, and an
+/// import checks its bounds like a save. In range it shows in Limits; out of range (0, 21, a
+/// negative number) the import is refused with the field, the value and the range, and nothing
+/// is created or overwritten. It is never clamped.
+#[tokio::test]
+async fn an_import_keeps_a_loop_guard_in_range_and_refuses_one_outside_it_by_name() {
+    let (state, app, _id) = app_with_project();
+    let before = state.projects.list().len();
+    let (status, ok) = call(
+        &app,
+        "POST",
+        "/api/projects/import",
+        Some(json!({ "name": "Imported", "max_iterations": 7 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{ok}");
+    assert_eq!(ok["ok"], true, "{ok}");
+    let imported = ok["project"]["id"].as_str().unwrap().to_string();
+    let (_, view) = call(
+        &app,
+        "GET",
+        &format!("/api/projects/{imported}/limits"),
+        None,
+    )
+    .await;
+    assert_eq!(row(&view, "loop_guard")["value"], 7);
+
+    for bad in [0, 21, -3] {
+        let (_, refused) = call(
+            &app,
+            "POST",
+            "/api/projects/import",
+            Some(json!({ "name": "Rejected", "max_iterations": bad })),
+        )
+        .await;
+        assert_eq!(refused["ok"], false, "{refused}");
+        let message = refused["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("Loop guard in this import is {bad}"))
+                && message.contains("outside 1 to 20"),
+            "{message}"
+        );
+    }
+    assert_eq!(
+        state.projects.list().len(),
+        before + 1,
+        "only the in-range import created a project"
+    );
+
+    // An overwrite is refused too, and the project keeps its value.
+    let (_, refused) = call(
+        &app,
+        "POST",
+        "/api/projects/import",
+        Some(json!({ "name": "Imported", "max_iterations": 25, "overwrite": true })),
+    )
+    .await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(state.projects.get(&imported).unwrap().max_iterations, 7);
+}

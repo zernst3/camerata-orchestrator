@@ -4344,10 +4344,10 @@ means no budget.
 
 | Limit | Default | What it bounds |
 |---|---|---|
-| Agents at once | 3 | Counts runs. A run that starts helper agents counts once. #664 will count every agent. The most governed runs that hold an agent at the same time. A start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."), whether it comes from the Run button, the orchestrator chat, a routine or a resume. A run waiting on you does not count. |
+| Agents at once | 3 | The most governed runs that hold an agent at the same time. Counts runs. A run that starts helper agents counts once. #664 will count every agent. A start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."), whether it comes from the Run button, the orchestrator chat, a routine or a resume. A run waiting on you does not count. |
 | Compiling agents | 3 | The most agents that build or run tests at the same time. |
 | Review rounds | 3 | The review rounds a piece of work gets before it comes to you. Not the **Loop guard**, the next row. |
-| Loop guard | 1 | How often one run's automatic checks send its work back before it stops. Not Review rounds, which counts reviews. It is the same setting as the project's revise-iterations ceiling, kept in one place: this row. |
+| Loop guard | 1 | How often one run's automatic checks send its work back before it stops. Not Review rounds, which counts reviews. It is stored with the project, and this row is the one place to set it. |
 | Messages per agent | 10 | The most messages one agent may send to other agents in a run. |
 | Open questions | 1 | The most questions one agent may have waiting on you at once. |
 | Agent turns | 40 | The most model turns one agent on the API takes before it stops and reports what it has. |
@@ -4394,7 +4394,7 @@ read (edited by hand, or out of its bounds), the section shows the sentence nami
 in Settings, This project, Limits.", and no run or inspection starts until the limits are saved
 again. Camerata never falls back to a default on its own.
 
-Limits are not part of a project export: an imported project starts at the defaults.
+The **Loop guard** travels with an exported project, as it always has; the other Run limits do not yet, so an imported project starts at their defaults. An import checks the Loop guard against its bounds (1 to 20): a value outside them refuses the whole import with "The Loop guard in this import is N, which is outside 1 to 20. Nothing was imported." and is never clamped.
 
 #### Commit / PR gate (the VCS gate)
 

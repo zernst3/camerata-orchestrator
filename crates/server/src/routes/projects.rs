@@ -131,6 +131,26 @@ pub(crate) async fn export_project(
     Ok(Json(ProjectExportDoc { project, routines }))
 }
 
+fn default_import_max_iterations() -> i64 {
+    i64::try_from(crate::project::default_max_iterations()).unwrap_or(1)
+}
+
+/// The refusal for an import whose Loop guard is outside its bounds: the field, the value and
+/// the allowed range. The import never clamps it (#673).
+pub(crate) fn import_loop_guard_refusal(value: i64) -> Option<String> {
+    let spec = camerata_api_types::limits::LimitKey::LoopGuard.spec();
+    let ok = u64::try_from(value)
+        .ok()
+        .is_some_and(|v| spec.check(Some(v)).is_ok());
+    (!ok).then(|| {
+        format!(
+            "The Loop guard in this import is {value}, which is outside {} to {}. Nothing was \
+             imported. Fix the value in the file and import again.",
+            spec.min, spec.max
+        )
+    })
+}
+
 /// A project import document (a prior export). `id` in the JSON is ignored — the import
 /// always gets a fresh id (new) or preserves the existing id (overwrite).
 #[derive(serde::Deserialize)]
@@ -146,8 +166,9 @@ pub(crate) struct ImportProjectReq {
     pub(crate) onboarded: Vec<String>,
     /// Loop-guard iteration cap (#111). `#[serde(default)]` (via the project's helper) keeps
     /// back-compat with older exports that omit it.
-    #[serde(default = "crate::project::default_max_iterations")]
-    pub(crate) max_iterations: usize,
+    /// Read as a signed number so a negative value is refused by name, not by the parser.
+    #[serde(default = "default_import_max_iterations")]
+    pub(crate) max_iterations: i64,
     /// Per-capability-band model mapping (ORCH-MODEL-TIERING-1). Transferable config (#111);
     /// `#[serde(default)]` for back-compat with older exports.
     #[serde(default)]
@@ -269,13 +290,18 @@ pub(crate) async fn import_project(
     Json(req): Json<ImportProjectReq>,
 ) -> Json<serde_json::Value> {
     use crate::project::{ImportOutcome, ProjectImport};
+    // The Loop guard travels with an export and is checked like a save: out of its bounds, the
+    // import is refused before anything is created or overwritten.
+    if let Some(why) = import_loop_guard_refusal(req.max_iterations) {
+        return Json(serde_json::json!({ "ok": false, "message": why }));
+    }
     let name = req.name.clone();
     let imported_routines = req.routines;
     let import = ProjectImport {
         repos: req.repos,
         ruleset: req.ruleset,
         onboarded: req.onboarded,
-        max_iterations: req.max_iterations,
+        max_iterations: usize::try_from(req.max_iterations).unwrap_or(1),
         tier_map: req.tier_map,
         process_rule_config: req.process_rule_config,
         step_models: req.step_models,
