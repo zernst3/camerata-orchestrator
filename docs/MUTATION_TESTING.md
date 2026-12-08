@@ -247,10 +247,10 @@ equivalent:
 
 ## Browser rule, Gemini case, rounds 2 and 3 (#810)
 
-The first run missed 18 mutants. Twelve were the `_` and `$` branches of the identifier tests (a
+The first run missed 18 mutants. Eleven were the `_` and `$` branches of the identifier tests (a
 namespace, a `function` name, a whole-module `require`, an import of another package and a
-parameter that starts with `async`), and two were the `names_a_package` guard and the member name
-in `unbound_receiver_class`. `names_with_underscores_and_dollars_are_read_whole` and
+parameter that starts with `async`), and one was the `names_a_package` guard.
+`names_with_underscores_and_dollars_are_read_whole` and
 `an_unbound_receiver_is_read_only_in_a_file_naming_a_package_and_for_a_gemini_class` kill them.
 Six survivors are equivalent:
 
