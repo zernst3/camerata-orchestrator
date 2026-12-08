@@ -3481,6 +3481,12 @@ no model and `--recheck-saved` applies it to a saved inspection. It stores the r
 so a saved report regroups without the folders again. The Fix ids of the
 dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
 
+**A dependency audit that did not run names its repo.** When the dependency audit could not run on a
+repo, the report, the workbook and `json/inspection.json` say so for that repo by name, for example
+"Dependency audit (osv-scanner) did not run on acme/api", in a one-repo package too. An inspection
+saved before notes carried their repo says "this repo" when it has one repo, and "one of the repos in
+this inspection" when it has several, because it cannot say which.
+
 **Development-only advisories are lowered one level.** An advisory in a package that only builds,
 tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
 inspection records each dependency's scope (production, development or unknown) and lowers a

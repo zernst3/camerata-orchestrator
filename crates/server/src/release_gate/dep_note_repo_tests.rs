@@ -70,7 +70,9 @@ fn assert_no_file_says(
 ) {
     for file in CLIENT_FILES {
         assert!(
-            !texts[file].to_lowercase().contains(&unwanted.to_lowercase()),
+            !texts[file]
+                .to_lowercase()
+                .contains(&unwanted.to_lowercase()),
             "{case}: {file} still says {unwanted:?}"
         );
     }
@@ -177,7 +179,11 @@ fn a_stored_note_without_its_repo_never_names_the_wrong_one() {
         "dependency audit (osv-scanner) did not run on one of the repos in this inspection",
         "two repos, no repo on the note",
     );
-    assert_no_file_says(&two, "did not run on this repo", "two repos, no repo on the note");
+    assert_no_file_says(
+        &two,
+        "did not run on this repo",
+        "two repos, no repo on the note",
+    );
     for repo in ["acme/portal", "acme/api"] {
         assert_no_file_says(
             &two,
