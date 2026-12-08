@@ -287,6 +287,8 @@ pub struct ExecutiveSummaryJson {
     pub do_next: usize,
     pub plan: usize,
     pub accepted: usize,
+    /// Rows with no ruling or a Confirmed one, less the held rows: a legacy row tally no client
+    /// sentence prints, neither the open nor the to do of `review_tree/places.rs`.
     pub open: usize,
     /// W6: one explicit sentence per audit pass that FAILED or timed out this run (e.g. the
     /// alternative-recommendation pass hitting the CLI hang timeout) — see
@@ -602,7 +604,7 @@ pub(crate) fn build_priority_grid(matrix: &MatrixJson, counts: &ReportCounts) ->
     let places = problem_places(matrix);
     let action_findings: Vec<&FindingRefJson> = places
         .iter()
-        .filter(|p| matches!(p.class, crate::review_tree::PlaceClass::ForAction(_)))
+        .filter(|p| p.class.is_for_action())
         .map(|p| p.head)
         .collect();
 

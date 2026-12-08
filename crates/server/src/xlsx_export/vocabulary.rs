@@ -276,8 +276,8 @@ pub fn fix_class_label(class: crate::review_tree::FixClass) -> &'static str {
 }
 
 /// The word a place prints in the Fix order column: its own class.
-pub fn place_class_label(class: crate::review_tree::PlaceClass) -> &'static str {
-    fix_class_label(crate::review_tree::FixClass::from(class))
+pub fn place_class_label(class: crate::review_tree::FixClass) -> &'static str {
+    fix_class_label(class)
 }
 
 // ── Column headers ──────────────────────────────────────────────────────────────────────

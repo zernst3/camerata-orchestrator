@@ -293,7 +293,7 @@ fn merge_class(a: FixClass, b: FixClass) -> FixClass {
 
 /// The repository a Fix is in (a Fix is in one repository, #612).
 pub(crate) fn repo_of(g: &FixFacts) -> String {
-    g.open
+    g.to_do
         .first()
         .map(|s| s.repo.clone())
         .unwrap_or_else(|| g.repo.clone())
@@ -302,7 +302,7 @@ pub(crate) fn repo_of(g: &FixFacts) -> String {
 /// The linter whose own automatic fix makes the change of `g`, when `g` is tool-fixable (rule 2
 /// of the module doc).
 fn tool_fixable(g: &FixFacts) -> Option<&'static Linter> {
-    if g.is_dependency || g.open.is_empty() {
+    if g.is_dependency || g.to_do.is_empty() {
         return None;
     }
     // Every row still to fix was found by one tool, and by nothing else.
@@ -411,7 +411,7 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
                 task.severity = g.severity.clone();
             }
             task.class = merge_class(task.class, g.class);
-            task.places += g.open_site_total;
+            task.places += g.to_do_places;
             if !task.repos.contains(&repo) {
                 task.repos.push(repo);
                 task.repos.sort();
@@ -459,7 +459,7 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
             fixes: vec![i],
             severity: g.severity.clone(),
             class: g.class,
-            places: g.open_site_total,
+            places: g.to_do_places,
             repos: vec![repo],
             area: g
                 .category
@@ -592,7 +592,7 @@ mod tests {
         assert_eq!(one.id(), "0123456789ab");
     }
 
-    use crate::review_tree::{FixOrder, PlaceClass};
+    use crate::review_tree::FixOrder;
     use crate::xlsx_export::subgroups::{FixRule, RuleState, SiteFact};
 
     /// A Fix of `rule` in `repo`, found by `tool` (empty for a row no outside tool found), with
@@ -619,7 +619,7 @@ mod tests {
             also_rules: Vec::new(),
             // The rules never read a place's class; only `review_tree/places.rs` builds one for
             // action.
-            class: PlaceClass::InformationOnly,
+            class: FixClass::InformationOnly,
             tool: tool.to_string(),
         };
         FixFacts {
@@ -645,10 +645,10 @@ mod tests {
             }],
             category: "Security".to_string(),
             severity: severity.to_string(),
-            open: vec![site],
+            to_do: vec![site],
             ignored: 0,
             live_sites: 1,
-            open_site_total: 1,
+            to_do_places: 1,
             review_levels: BTreeMap::new(),
             escalated: 0,
             effort: "low".to_string(),
