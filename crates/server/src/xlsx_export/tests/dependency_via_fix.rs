@@ -46,8 +46,9 @@ fn advisory(coord: &str, fixed: &str, severity: &str, id: &str) -> Finding {
 /// web 1.0.0 asks for qs `^6.0.0`, which already allows the fixed 6.2.0: here a lockfile refresh
 /// would fix the advisory with no web upgrade, as the Fix's cause says. The row text still names
 /// the web upgrade, as #643 asks. When the offline range check (#827) is built, the expected text
-/// for this fixture changes to the lockfile refresh; the two-level fixture below is the one to
-/// give a range that does not allow the fix.
+/// for this fixture changes to the lockfile refresh. When #827 is built, change the two-level
+/// fixture's range to one that does not allow the fix: body-parser asks for qs `^6.0.0` today,
+/// which allows 6.2.0, so that fixture is also a lockfile refresh case.
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -118,7 +119,7 @@ fn fix_of<'a>(fixes: &'a [subgroups::FixFacts], package: &str) -> &'a subgroups:
     fixes
         .iter()
         .find(|f| {
-            f.open
+            f.to_do
                 .iter()
                 .any(|s| s.headline.starts_with(&format!("{package}@")))
         })

@@ -59,7 +59,7 @@ fn finding_key_is_the_site_key_with_no_line_in_it() {
     moved.line = 700;
     assert_eq!(finding_key(&moved), finding_key(&f));
     // A keyed row reports the key it was given.
-    let mut keyed = f.clone();
+    let mut keyed = f;
     keyed.site_key = "assigned".to_string();
     assert_eq!(finding_key(&keyed), "assigned");
 }
@@ -130,7 +130,7 @@ fn sealing_a_report_keys_every_row_and_tells_repeats_apart() {
     a.snippet = "same()".to_string();
     b.snippet = "same()".to_string();
     b.line = 90;
-    let report = report_with(vec![b.clone(), a.clone()], vec!["RULE-X"]);
+    let report = report_with(vec![b, a], vec!["RULE-X"]);
     let sealed = report.seal();
     let keys: Vec<String> = sealed.findings.iter().map(finding_key).collect();
     assert_eq!(keys.len(), 2);
@@ -182,7 +182,7 @@ fn build_report_json_strips_zero_width_characters_from_finding_paths() {
     let f = finding("SEC-1", "apps/\u{200B}web/\u{FEFF}a.ts", 1, "critical");
     let report = report_with(vec![f], vec!["SEC-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -210,7 +210,7 @@ fn build_findings_export_strips_zero_width_characters_from_finding_paths() {
         &empty_opts(),
     );
     let export = crate::xlsx_export::build_findings_export(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &json,
         &HashMap::new(),
@@ -388,7 +388,7 @@ fn no_export_artifact_ever_contains_a_space_inserted_inside_an_identifier_or_abb
     );
 
     let findings_export = crate::xlsx_export::build_findings_export(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &json,
         &HashMap::new(),
@@ -428,7 +428,7 @@ fn false_positive_findings_are_excluded_and_counted_once() {
     );
     let report = report_with(vec![f1, f2], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -451,7 +451,7 @@ fn ignored_finding_is_accepted_risk_with_reason_when_client_confirmed() {
     dispositions.insert(finding_key(&f), confirmed_wire("accepted for now"));
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -480,7 +480,7 @@ fn ignored_finding_without_client_confirmation_needs_client_confirmation() {
     );
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -503,7 +503,7 @@ fn ignored_finding_without_reason_or_confirmation_is_plain_needs_client_confirma
     dispositions.insert(finding_key(&f), wire("Ignored", "", ""));
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -525,7 +525,7 @@ fn tech_debt_now_and_later_route_to_matrix_do_now_and_plan() {
     dispositions.insert(finding_key(&later_f), wire("TechDebt", "", "Later"));
     let report = report_with(vec![now_f, later_f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -544,7 +544,7 @@ fn unresolved_high_severity_low_effort_is_do_now() {
     f.effort = Some("low".to_string());
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -564,7 +564,7 @@ fn unresolved_high_severity_unknown_effort_is_do_now() {
     let f = finding("SEC-1", "a.rs", 1, "high");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -577,7 +577,7 @@ fn unresolved_low_severity_is_plan() {
     let f = finding("STYLE-1", "a.rs", 1, "low");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -599,7 +599,7 @@ fn unresolved_critical_with_no_effort_is_do_now_not_do_next() {
     );
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -618,7 +618,7 @@ fn unresolved_high_with_unknown_effort_is_not_downgraded_to_plan() {
     let f = finding("ARCH-1", "a.rs", 1, "high");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -634,7 +634,7 @@ fn unresolved_disposition_label_names_its_bucket() {
     let f = finding("ARCH-1", "a.rs", 1, "high");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -649,7 +649,7 @@ fn unresolved_disposition_label_names_plan_bucket() {
     let f = finding("STYLE-1", "a.rs", 1, "low");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -666,7 +666,7 @@ fn severity_casing_drift_is_normalized_not_silently_demoted_to_low() {
     let f = finding("SEC-1", "a.rs", 1, "Critical"); // upstream casing drift
     let report = report_with(vec![f], vec!["SEC-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -790,7 +790,7 @@ fn req_a5_2_report_json_caps_a_deviation_at_medium_but_not_a_defect() {
     defect.kind = Some(camerata_api_types::audit::FindingKind::Defect);
     let report = report_with(vec![dev, defect], vec!["DEV-RULE-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -825,7 +825,7 @@ fn req_a5_6_report_json_rows_carry_kind_and_legacy_renders_unspecified() {
     let legacy = finding("LEGACY-RULE-1", "b.rs", 2, "high");
     let report = report_with(vec![dev, legacy], vec!["DEV-RULE-1", "LEGACY-RULE-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -948,7 +948,7 @@ fn req_e2_max_severity_clamps_a_critical_finding_down_to_the_declared_ceiling() 
     let f = finding("CEILING-1", "a.rs", 1, "critical");
     let report = report_with(vec![f], vec!["CEILING-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -978,7 +978,7 @@ fn req_e2_max_severity_never_raises_a_lower_severity_up_to_the_ceiling() {
     let f = finding("CEILING-1", "a.rs", 1, "low");
     let report = report_with(vec![f], vec!["CEILING-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );

@@ -321,6 +321,31 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the workspace" are the same act. **No GitHub connection is needed to onboard**; a token is only
    used later, to push the governance branch and open a PR.
 
+   **Pick the repository's own folder.** A folder inside a repository (say `src/api` inside a clone of
+   `acme/widgets`) is refused, because a repository's history, branches and commits belong to its root.
+   A notice under the picker says "This folder is inside the repository acme/widgets
+   (/work/acme-widgets). Pick the repository's own folder." and offers one button, **Use acme/widgets
+   instead**, which picks the root. The root goes through the same checks as any pick, so the
+   already-onboarded guard below still applies. A refused folder adds no row: the list only ever
+   shows the repository the operator picked.
+
+   **A saved folder never changes silently.** Camerata keeps one local folder per repository on this
+   machine, shared by every project that has it. If a pick would change the folder another project
+   reads for a repository (another clone of it, say), Camerata asks first, naming the other projects
+   but not the open one: "This changes the local folder of acme/widgets for: Example Client Ltd
+   Portal." **Change for all** saves the new folder for every project; **Cancel** changes nothing.
+   This holds for a first save too: when nothing is saved yet but another project reads the
+   repository from the workspace's own checkout (`<workspace root>/acme/widgets`), picking a
+   different clone asks the same way. When no project reads the repository from anywhere, nothing is
+   asked. The same confirm appears on **Resolve…** on the repo health panel, on **Select existing
+   clone...** in the **Link this project's repo** dialog and on **Link to this folder...** in the
+   Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
+   picker with the reason. While a pick is being checked and saved its buttons are off, so a double
+   click saves once.
+   Starting a new repository from scratch never takes over a name already in use: if the name
+   already has a saved folder, or another project has a repository with that name, Camerata refuses
+   it before anything is created and asks for another name.
+
    **Already-onboarded guard:** if the operator points at a repo this project has already onboarded, Camerata
    **refuses with an error** rather than silently re-running. Onboarding is a one-time act per repo;
    to change a repo's rules after the fact, edit them in the **Rules** view (§4), don't re-onboard.
@@ -345,6 +370,26 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
    inspected, billed or counted. What Coverage says about them is unchanged.
+
+   **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
+   client library shows **Blockchain client** in the detected stack list with the library, for
+   example "Blockchain client (ethers)". The libraries are `ethers`, `viem`, `web3`, `wagmi`,
+   `@solana/web3.js`, `@solana/kit` and `@coral-xyz/anchor` in `package.json`, `web3` in a
+   requirements file or `pyproject.toml` (shown as web3.py) and `go-ethereum` in `go.mod`. A
+   `Cargo.toml` naming `anchor-lang` shows **Anchor program**. Neither has rules of its own yet,
+   and Coverage says so on its general rules line (below).
+
+   **Read under the general rules only.** Each language or framework the scan detects that has no
+   rules of its own gets one line, in the pre-start check, in `camerata count` and in the
+   package's Coverage section: "Kotlin: read under the general rules only; no rules written for
+   Kotlin yet." The files are read and billed like any other; the line says which rules they were
+   held to. A Blockchain client reads "Blockchain client (ethers): read under the general rules
+   only; no blockchain rules yet." and an Anchor program reads "Anchor program: read under the
+   general Rust rules only; smart contract checks are outside this inspection." Coverage also
+   names, per repo, the areas whose rules ran on it ("Rules applied: Javascript, Universal."): a
+   line under "Checked against:" in the PDF's Coverage and a row of the workbook's Rules checked
+   sheet. It is not a gap, so a
+   run with nothing left out still says "Everything in scope was checked."
 
    **The scan is current-branch-only.** It reads whatever is checked out on disk right now; it does
    not check out or select a branch for the operator. Switch branches first if the operator wants a different branch
@@ -530,7 +575,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    beside the first 10 paths. A project file or `Gemfile` is still opened for its declared runtime and package
    versions, so it is listed as "this file type is not inspected yet; only its declared runtime and package versions
    are checked", never plainly not read. The report's method text says the same in one sentence. `camerata count
-   --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. Coverage says what each class of file gets. A file that declares itself generated in a header is
+   --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. Smart
+   contract code (`.sol`, `.vy`, `.move` and `.cairo`) is not read, billed or searched for secrets and is listed as
+   "Smart contract code (outside this inspection)": checking contracts is not part of this inspection. Every other
+   file of a type nothing reads or lists (an image, a `.zzz` file) is listed too, never dropped: as "File type not
+   recognized (.zzz, 2 files)" under Not read in Coverage, and in `camerata count` and the start warning. In the
+   desktop's pre-start check both groups are rows that expand to their file paths when you click them; they are
+   information only and Start stays on. Coverage says what each class of file gets. A file that declares itself generated in a header is
    "generated: searched for secrets and by the linters, not billed" (the linters run over the folder
    as they do over any file); a generated file the secret checks could not open is "generated: not
    billed, not searched for secrets, run through the linters". Build output, vendored code and
@@ -1087,7 +1138,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repo's local clone is resolved from its recorded path (or, as a fallback, a workspace folder). The
    branch is Camerata-managed and regenerated each run (force-pushed), so re-applying is safe. Edit
    the working copy freely, then click **Open governance PR** (a separate, optional button) when ready.
-   **Camerata never opens a PR automatically.** **Applying marks the repo onboarded.**
+   **Camerata never opens a PR automatically.** **Applying marks the repo onboarded.** On a client
+   engagement this step pushes to the client's repository, so it is refused with nothing sent and
+   nothing written until the approval step is built (see "Delivery to a client's repository").
 
    The files written on apply:
 
@@ -1287,7 +1340,8 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   are left as they are").
 
 If nothing is left to write, the prompt says "Nothing to write: every site here is held, an outlier
-you did not tick, already recorded or kept its own decision." After a batch the Undo bar shows for five seconds.
+you did not tick, already recorded or kept its own decision." After a batch the Undo bar works for five
+seconds, then stays, greyed.
 
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
@@ -1346,6 +1400,19 @@ server refuses a blank reason either way.
 12. **Buttons**: the four decisions, **Merge into** (key M), **Add finding** (key A) and, on a row the
     engine threw out, the line "It is in no package. Put it back into review to rule on it, or
     confirm it was rightly thrown out."
+
+**The undo bar.** After an edit, a merge or a **Reapply**, a bar at the very top of the pane, above
+the site's header line, says what was done, with an undo button for five seconds. When the five
+seconds are up the bar stays where it is, greyed and without its button, until you open another
+site, so nothing in the pane moves under the pointer. Pressing **Undo edit** (or **Undo**) leaves the
+bar in place the same way, greyed, so a double click cannot land on whatever moved up; once the undo
+has gone through, its words become "Undone.". If the undo fails, the words stay as they were and the
+message says what went wrong. The bar above the Tree and the Escalations lanes, which says "1 row
+confirmed." after a decision on the row, behaves the same: when its five seconds are up it stays
+greyed in place with its words, and after you press its **Undo** it reads "Undone." once the undo has
+gone through, until the next decision replaces it. Screen readers read the words of the bars as
+status messages, not the countdown, and add "Undo no longer available" once the window has closed.
+**Reapply** on a stale decision records the earlier decision again with its state and its reason.
 
 **Merge into (key M).** Opens "Merge this site into another (the row stays in the tree)". Search by
 `path:line` or rule, pick the target, give a reason ("Why these are one problem (required)").
@@ -1671,6 +1738,39 @@ Everything after the finder is the same for both: the possible-duplicate check, 
 The agent finder reviews with the rules as a checklist, so it needs the rules the operator selected,
 as the engine finder does.
 
+### The rule index (experimental, off by default)
+
+The **Rule index** row sits under **Finder model** in the project's Inspection settings ("Finder and
+models", on the inspection start screen, in Settings > This project and in Review > Settings). It is
+shown for the Agent finder only and offers two choices: **Off (the whole checklist)**, which is
+the default, or **On (experimental: an index, each rule opened when relevant)**. The choice is saved on the project the
+moment it is picked, like the other rows. On the command line, `camerata inspect --finder-rule-index`
+turns it on for that run (and for a resume of it).
+
+- **Off** is the agent finder exactly as described above: every rule's full text is in the checklist.
+- **On**, the checklist is a short index instead, one line per rule with its id, title, when it
+  applies (shown only when the rule has its own line saying so) and its stacks. Each rule's full text (its directive, suggested severity and options) is a
+  file of its own in the review room, `_camerata/rules/<rule id>.md`, which the agent opens when the
+  rule matters for the code it read. The answers are the same four. A **problems**, **clean** or
+  **not a problem here** answer counts only when the tool trace shows the agent read that rule's
+  whole file (a read of its first line only does not count); otherwise the rule is asked about once more, naming the file, and a rule still unopened after
+  that is recorded as not completed for that unit, never as clean. A **not applicable** answer may come
+  from the index line alone, with its one sentence saying what is absent.
+
+It is experimental: it aims to use fewer tokens per piece, and it stays off by default until graded
+runs show it finds as much as the whole checklist does. Until then it is for your own development
+only. On a client engagement the row refuses **On**, and an inspection or a resume with it on is
+refused before anything is read, with the reason: "This is a client engagement, so the agent
+finder's rule index is refused ...". On the command line `--finder-rule-index` needs `--internal`
+and `--finder agent`.
+
+An inspection keeps the setting it started with: if you change the row while an inspection is
+unfinished, **Run what remains** still reviews the rest the way it started and notes "The rule index
+stays off, the setting this run started with." (or on).
+
+With it on, the run's ledger holds one line for each repository counting the rules answered not
+applicable from the index line alone, the figure graded runs judge the index on.
+
 ### The estimate with the agent finder
 
 With the agent finder on, the pre-scan estimate shows, for each repository, a line such as
@@ -1948,7 +2048,9 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   says "nothing exported", and `--resume` finishes it. This holds wherever the stop comes, the group
   review and the possible-duplicate check included. Nothing else runs after the stop either: the
   preview checks, the runtime end of life check and the dependency audit are noted as not run, and
-  the resume runs them. The line on the error output names why the run stopped: the service could
+  the resume runs them. The saved run and `camerata integrity-gate` list every rule checked by an
+  external tool (Semgrep, ESLint and the like) as not run, never as run with nothing found. The
+  line on the error output names why the run stopped: the service could
   not be reached, it kept answering that it was over its rate limit or it refused the request for
   billing.
 - **A client export is refused** while any part failed or did not run. Nothing is written and the run
@@ -2038,9 +2140,19 @@ camerata run import --run <RUN-ID>
 - **What it checks.** The run must be complete (finish it with `camerata inspect --resume <ID>`)
   or held (see "A held inspection" below).
   Its engine pin must name its build. The saved report must be the one that build made for this
-  run. The rule library this copy of Camerata loads must be the one the run was pinned to (the
-  review screens and every export read rules from the library loaded now). The report must
-  be there and readable. Each refusal says which of these failed, writes nothing and exits 1.
+  run: the same run, the same Camerata version and the same rule selection the run was started
+  with. That selection is the rules the report says the scan assessed plus the rules the run
+  started with that a scan never assesses (rules about how the team works, such as writing a
+  regression test with each fix, which the report does not list), each with its default
+  directive. The rules come from the copy the run kept in its own folder, the ones it ran with,
+  so a rule library that has gained or changed rules since does not stop the import (the review
+  screens and every export read that same copy). A run whose kept rules are missing or damaged
+  is refused; for a run saved before runs kept their rules, the refusal names the
+  `camerata run snapshot-rules` command that saves them, then you import again. The report must
+  be there and readable. Each refusal says which of these failed, writes
+  nothing and exits 1. A run saved by an earlier build imports the same way; it needs no rerun.
+  A run started from the app with an option other than a rule's default is refused here; the app
+  already holds that inspection.
 - **What it does.** The report goes through the same steps an app inspection goes through before
   it is stored (the reviewer's restores, the patterns across services and the secret sweep), then
   opens on the review screens like an inspection run in the app.
@@ -2117,9 +2229,9 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**455 rules across 22 domains** as of 2026-11-15: Rust,
+- **All rules**: the full corpus (**456 rules across 23 domains** as of 2026-12-06: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
-  always-on security floor and the agentic governance rules), viewable even when unassigned. Each row
+  always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
   on, directly here) and a jump to the project-rules table for editing.
 
@@ -2150,7 +2262,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-455 corpus rules are emit-only.** For the operator, that means:
+456 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.
@@ -2183,7 +2295,8 @@ previous to be checked:
 3. **Open a PR**: open a pull request for it.
 
 Unchecking a level clears the deeper ones, so a request can never push without a branch or PR
-without a push. **Push and Open-a-PR require a connected GitHub token**; local-only and branch-only
+without a push. On a client engagement, ticking **Push to GitHub** or **Open a PR** is refused with
+nothing sent (see "Delivery to a client's repository"); the local levels still work. **Push and Open-a-PR require a connected GitHub token**; local-only and branch-only
 emits do not. Custom rules are always carried through. (There is no longer a separate
 "Emit ruleset to repos (re-emit)" PR button; this single button covers local writes through PRs.)
 
@@ -2265,7 +2378,8 @@ button, or opening the project, opens the **Link this project's repo** dialog. F
 repo it says "This project is coupled with `owner/repo`, but no local match exists. Clone it now, or
 select a local clone you already have?" and offers **Clone it now** (pick a destination folder; it
 clones there) or **Select existing clone...** (pick the folder; a folder whose origin does not match
-is rejected with the reason). **Dismiss (stay paused)** closes the dialog and leaves the project
+is rejected with the reason; a clone that would change the folder another project reads for the
+repo asks first, naming those projects, with **Change for all** and **Cancel**, as in onboarding). **Dismiss (stay paused)** closes the dialog and leaves the project
 paused. A repo whose source was deleted (§5a) says so instead: "Source for owner/repo was deleted on
 <date>. Re-fetch source from the Workspace tab to rescan."
 
@@ -2344,7 +2458,9 @@ The **Governed Development** view is built around two objects:
 All project-level configuration lives in the **Settings** nav item (§17), not on the Governed
 Development page. The settings that affect runs are:
 
-- **Loop guard**: the maximum number of revise iterations a governed run may take before it stops.
+- **Loop guard**: how often one run's automatic checks send its work back before it stops. It is a
+  Run limits row in Settings, This project, Limits (§17), right after **Review rounds**, which
+  counts reviews and not this.
 - **Model configuration**: the full tier-map, suggested profile, helper-agent models, Designer band
   toggle, and L3 AI code review config (see §17).
 - **Stall thresholds**: two numeric fields (in seconds) that control how long a run can be idle
@@ -2565,8 +2681,9 @@ local worktree. What happens next depends on the project:
 - **Client engagement:** the run never pushes on its own, whatever GitHub token is set. It stops at
   the local commit, and the run's trail says the push waits for you. The same holds when the
   project cannot be read (for example, no project is active): the run treats it as a client
-  engagement. A guarded push of exactly the commit you approved is planned (#408); until then you
-  push the branch yourself.
+  engagement. A guarded push of exactly the commit you approved is planned (#408). Until then
+  delivery to a client's repository is closed (see "Delivery to a client's repository" below) and
+  you push the branch yourself.
 - **Your own project** (Client engagement turned off): the run pushes the branch when a GitHub token
   is set, so it is ready for CI and a pull request. With no token, the commit stays local for you
   to push.
@@ -2605,7 +2722,9 @@ gate still apply.** It is deliberate and visible, never silent or sticky.
 **Per-repo Ship panel.** Below the run controls, a Ship panel shows one row per in-scope repo (set
 in Intake). Each row has its own push, PR and comment controls. A **"Ship all repos →"** chain
 button runs push → open PR → comment across all in-scope repos in sequence. The per-repo breakdown
-reflects the repos that will be touched by the story's fan-out work.
+reflects the repos that will be touched by the story's fan-out work. On a client engagement every
+Ship control (**Push branch**, **Open PR**, **Ship all repos**) stays enabled and refuses when
+clicked: see "Delivery to a client's repository" below.
 
 **Done / archive.** A **"Mark Done (archive)"** button transitions the UoW to an archived state
 (read-only in the cockpit). The UoW is never deleted; reopening Development from the archived
@@ -2637,6 +2756,9 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
     same rule as the dev run: on your own project with a GitHub token it pushes so the PR re-runs
     its checks, and on a client engagement it never pushes on its own.
   - **Comment**: posts a comment on the PR/issue from the console.
+
+  On a client engagement **Push & open PR** refuses when clicked and sends nothing (see "Delivery
+  to a client's repository" below).
 
 - **Source issue and comments**: the UoW keeps an **Open issue ↗** link to the source issue and shows a
   **Comments** thread inline, in the Intake and Investigation phases. The thread fetches and renders every
@@ -2676,6 +2798,57 @@ and as `camerata gate-probe` on the CLI.
 > which file, during which run) is planned but not yet built.
 
 ---
+
+## Delivery to a client's repository
+
+Nothing reaches a client's repository without your explicit approval, and the approval step is not
+built yet (#408). Until it is, **delivery is closed on a client engagement**: Camerata sends no
+code to the client's repository from any control.
+
+**What is closed.** On a project with **Client engagement** on, these controls refuse:
+
+- **Repository Workspace:** **Push** (in the Sync row) and **Ship (push + PR)**.
+- **Governed Development:** **Push & open PR** (the PR panel of each unit), and in the Ship panel
+  **Push branch**, **Open PR** and **Ship all repos**.
+- **Onboarding and Rules:** applying the ruleset (it pushes the governance branch), **Open
+  governance PR**, arming, Process in Inspection triage for the findings marked Ignore (it writes
+  the baseline file) or Tech debt (it files a ticket), the CI story buttons and **Emit rules
+  locally** when **Push to GitHub** or **Open a PR** is ticked. Emitting locally with neither
+  ticked only writes into your working copy and still works.
+- **Pull request comments:** the Ship panel's **Comment link on story**. Signing off a run still
+  records your sign-off, but the evidence comment it would post on the pull request is skipped, and
+  the unit's history carries the notice.
+- **Issue writes on the client's repository:** commenting on an issue, assigning it, setting its
+  parent and publishing a unit or a design as issues. A clarifying question you post stays in
+  Camerata and is not written back to the tracker.
+- **Create App** when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have.
+
+**It is decided by the repository.** Camerata sends to a repository only when one of your own
+projects lists it and no client engagement lists it. A repository that any client engagement lists
+is closed whichever project is open, and so is a repository that no project lists, a name that is
+not written as `owner/repo` and any spelling of a client repository (a URL, a `.git` suffix, other
+capital letters). If a client engagement lists an entry Camerata cannot read, every repository is
+closed until you correct that entry.
+
+**What you see.** Every one of these controls stays visible and enabled, so it can explain itself.
+Click it and nothing is sent. A notice appears directly under the control: "Not sent. On a client
+engagement, delivery to the client's repository waits for the approval step, which is not built
+yet. Nothing left this machine." The link button **What the approval step will do** opens this
+section. Your local commit, branch and worktree stay exactly as they were, so you can still push
+the branch yourself from your own terminal when the engagement allows it.
+
+**It fails closed.** A project that cannot be read (for example, none is active) is treated as a
+client engagement, so the same refusal applies. The check runs before Camerata contacts the code
+host. To deliver to a repository of your own, list it on one of your own projects.
+
+**Your own projects** (Client engagement turned off) work as before: the controls push and open
+pull requests when a GitHub token is set.
+
+**What the approval step will do (#408).** When it is built, a push to a client's repository will
+go through one guarded function that allows only the exact commit you approved, on a branch of
+this engagement, never the repository's default branch and never forced. You will confirm the
+repository, branch and commit before it is sent, and each push will be written to the governance
+log. The refusal above is then replaced by that check.
 
 ## 6a. L3 AI code review (opt-in per project)
 
@@ -3150,6 +3323,13 @@ line. Exporting on another build changes no finding row and calls no model.
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short
 handling note (who the report is for, and not to forward it outside that company without consent).
+The date is the inspection date: the day the inspection started, in UTC, saved with the run. A run
+that is stopped and resumed on a later day keeps the day it started, and so does every later export
+of it. A run saved by an older Camerata, which did not record that date, gets it the first time it is
+resumed or rerun: the date its saved report states, else the day its run was created; if neither can
+be read, the resume or rerun is refused with a message saying so, and the run is left unchanged. The
+PDF cover and the workbook's Index label the date "Inspection started". The file timestamps inside the
+zip are the time of the export, by design.
 The client name is part of the inspection setup: the **Client name** field above the cost estimate
 on the scan screen, saved with the project as the operator leaves the field. An export with no client name is
 refused with a message saying where to enter it. On the command line, `--client` is required and is
@@ -3369,10 +3549,9 @@ advisory's own fix in the app and its What to do cell on the Dependencies sheet 
 advisory's lowest fixed version. The fix, its worked example and the PDF use the same wording but
 name every package the parent brings in, each with the highest of its lowest fixed versions: two
 advisories of qs fixed in 6.0.4 and 6.2.0 have rows that name 6.0.4 and 6.2.0, and a fix that names
-qs 6.2.0. A package no direct
-dependency reaches gets an override fix (unless a workspace folder pattern could not be read, when
-the fix says to upgrade the package and makes no claim about who brings it in), and an advisory with
-no fixed version yet gets its own fix. Direct and transitive status is read from `package-lock.json`
+qs 6.2.0. A package no direct dependency reaches gets an override fix (unless a workspace folder
+pattern could not be read, when the fix says to upgrade the package and makes no claim about who
+brings it in), and an advisory with no fixed version yet gets its own fix. Direct and transitive status is read from `package-lock.json`
 and `npm-shrinkwrap.json` (lockfile version 2 and 3, workspace members included) and classic
 `yarn.lock` (with the workspace members the root `package.json` lists as folders or `folder/*`),
 each with the `package.json` beside it; other lockfiles group by package. The Fix plan counts a
@@ -3525,7 +3704,7 @@ command and has no button for it.
 | 3 | The release gate refused the export. Nothing was written. |
 | 4 | The spend limit stopped the run. Raise the limit and resume. |
 | 6 | The run is incomplete and `--resume` finishes it: a part failed after its retries, or the AI service could not be reached (a call waited about 15 minutes for the network with no answer, three failed calls in a row or a login or billing failure). Why it stopped is written in the run's `run.json` (`incomplete_reasons`). A client export was refused. Resume when the service is back. A finding whose tailored fix never passed the checks does not cause this: it ships a Standard fix and the run is complete. |
-| 130 | The operator stopped the run with Ctrl+C, or pressed Ctrl+C a second time to exit at once. What finished is saved. Resume it to run what remains. |
+| 130 | The operator stopped the run with Ctrl+C, or pressed Ctrl+C a second time to exit sooner (the batches still running are canceled first). What finished is saved. Resume it to run what remains. |
 | 143 | The operator stopped the run with SIGTERM. What finished is saved. Resume it to run what remains. |
 
 **Stopping a run from the command line.** Press **Ctrl+C** (or send SIGTERM) to stop `camerata
@@ -3536,9 +3715,16 @@ SIGTERM (the codes a shell gives a process those signals end); `camerata inspect
 what remains and gives the same result as an uninterrupted inspection. A batch the service would not
 cancel is printed with its id and listed in the failure report beside the ledger ("could NOT be
 canceled"): cancel it by hand in the Anthropic console, since it may still run and be billed. If
-the stop is slow (the service is slow to answer a cancel), press Ctrl+C again to exit at once with
+the stop is slow (the service is slow to answer a cancel), press Ctrl+C again to exit sooner with
 code 130. A cancel the service has not answered within 7 seconds is listed as not canceled, and the
-command never waits past 10 seconds after the first Ctrl+C or SIGTERM. After a stop nothing is
+command never waits past 10 seconds after the first Ctrl+C or SIGTERM. When it exits before the stop
+finished (a second Ctrl+C, or the stop still at work 8 seconds after the first signal because the
+run is stuck), it first asks the service to cancel every batch still running, in the time left of
+those 10 seconds, and writes a stop note to the failure report: the signal, why it exited early and
+each batch by id, canceled or "could NOT be canceled". So no batch is left running unrecorded, even
+when the run itself is stuck. Pressing Ctrl+C once more while it cancels exits at once; the batches
+whose cancel had not answered are still listed. A batch the exit had no time left to wait for is
+listed as "no time was left before the exit to wait for the cancel". After a stop nothing is
 exported, internal or for a client, even when the last stage finished during those seconds. A
 stopped `--recheck-saved` names its run for `--resume` and writes its failure report like any run. The
 app's Stop does the same for a scan the app started: nothing is sent after it and a call that is
@@ -3576,7 +3762,11 @@ scope or upgrade grouping). It runs the deterministic checks only and asks no mo
   folder under its seal (`report-<seal>.json`), and the run records both builds and the seal of the
   version it replaces. If nothing changed, nothing is written and the command says so.
 - Every package's cover states its report version and the date it was sealed ("Report version 2,
-  dated <date>") and, on its own line, the inspection date. A new version adds "Replaces the report
+  sealed <date>") and, on its own line, "Inspection started <date>" (when the inspection started,
+  which never changes). Version 1 is sealed when the inspection finishes, so an inspection that
+  started before midnight UTC and finished after it shows the next day on the version line and the
+  start day on the inspection line. The README and the manifest call the same version date
+  "dated". A new version adds "Replaces the report
   dated <date>." with the date the replaced version was sealed. The manifest carries the same version
   and dates, and an internal package also states the replaced version's seal in its README and
   manifest.
@@ -4226,9 +4416,75 @@ Under **This project**, in this order: **Backend** (CLI or API; "Backend set to 
 models are refused before anything is read."; off reads "Not a client engagement: your own
 development. Any backend and model may run, and so may the repository's own tooling."; with it on, a
 second checkbox **Run client tooling** opts in to steps that build or run the repository's own code),
-**Loop guard** (§6), **Suggested model levels**, **Fleet model bands**, **Helper-agent models**,
-**L3 AI code review**, **Stall thresholds**, **Commit / PR gate** (next), **Soft context** (product
-brief, operating principles, work hierarchy, project memory).
+**Suggested model levels**, **Fleet model bands**, **Helper-agent models**,
+**L3 AI code review**, **Stall thresholds**, **Limits** (next), **Commit / PR gate**, **Soft context**
+(product brief, operating principles, work hierarchy, project memory).
+
+#### Limits
+
+Every number the console uses as a limit has a default and is set here, per project. Four buttons
+sit under the **Limits** heading: **Run limits** (selected first), **Effort**, **Context per role**
+and **Review table**. One panel shows at a time; the selected button has the accent underline.
+
+**Run limits** lists one row per limit: its name, a number field, what the number counts, "Default:
+N" and one sentence of help. A zero or anything that is not a whole number shows "Type a whole
+number above 0." under the row and **Save limits** stays off until it is fixed; a number past the
+limit's bounds shows "Type a whole number from 1 to N." The two budgets may be left blank, which
+means no budget.
+
+| Limit | Default | What it bounds |
+|---|---|---|
+| Agents at once | 3 | The most governed runs that hold an agent at the same time. Counts runs. A run that starts helper agents counts once. #664 will count every agent. A start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."), whether it comes from the Run button, the orchestrator chat, a routine or a resume. A run waiting on you does not count. |
+| Compiling agents | 3 | The most agents that build or run tests at the same time. |
+| Review rounds | 3 | The review rounds a piece of work gets before it comes to you. Not the **Loop guard**, the next row. |
+| Loop guard | 1 | How often one run's automatic checks send its work back before it stops. Not Review rounds, which counts reviews. It is stored with the project, and this row is the one place to set it. |
+| Messages per agent | 10 | The most messages one agent may send to other agents in a run. |
+| Open questions | 1 | The most questions one agent may have waiting on you at once. |
+| Agent turns | 40 | The most model turns one agent on the API takes before it stops and reports what it has. |
+| CLI turns | 40 | The most turns one agent on the Claude CLI takes before the CLI stops it. |
+| CLI time | 60 minutes | The longest one agent on the Claude CLI may run before it is stopped. |
+| CLI daily tokens | 5,000,000 | The most tokens the Claude CLI may use on this project in one day. |
+| Escalation steps | 2 | How many times work may move to a stronger model before it comes to you. |
+| Engagement budget | not set | The most the whole engagement may spend on model calls. |
+| Per-unit budget | not set | The most one development run may spend on model calls, in whole US dollars. A client engagement needs it set. It is the same setting as the development run spend limit. |
+| Container timeout | 120 minutes | The longest a cloud container may run one piece of work. |
+| Work in progress | 5 | The most pieces of work started and not yet finished at once. |
+| Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
+
+Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
+Camerata starts today. The others are saved now and say "Takes effect when #N lands." under the
+row: the console story that uses each one reads it when it lands.
+
+**Save limits** saves the whole set and shows "Limits saved. They apply from the next run start." A
+run that is going keeps the limits it started with; the next run start reads the change. If the
+save fails the toast reads "Could not save limits." and what you typed stays. **Reset to defaults**
+asks "Reset all limits on this project to their defaults?" with **Cancel** and **Reset**, and
+says "The engagement and per-unit budgets are cleared. A client engagement starts no development
+run until a per-unit budget is set again." A value the server refuses shows its sentence just
+above **Save limits**, and what you typed stays. **Save limits** and **Reset to defaults** are off
+while a save is going.
+
+**Effort** holds the check box **Automatic effort** (on by default). Turn it off and one select
+per model tier appears (Haiku, Sonnet, Opus, Fable; each defaults to high), offering the effort
+levels that tier's model accepts; a tier whose model takes no effort setting says so instead.
+Automatic effort and the per-tier efforts are saved now and say "Takes effect when #661 lands."
+Below, **Inspection stage effort** lists each inspection stage with the effort it asks for: scan
+passes high, fix writing low; alternatives, detail writing, calibration, group review and rule fit
+medium. An inspection reads them when it starts: each stage's requests ask for its effort, and the
+most a reply may write is sized from it. They never change on their own. The pre-flight estimate
+does not change with them.
+
+**Context per role** and **Review table** are filled by their own stories; for now each says it is
+not set here yet.
+
+If the limits cannot be loaded the section reads "Could not load limits." with **Try again**. With
+no project open it reads "Create or select a project to set limits." If a saved limit cannot be
+read (edited by hand, or out of its bounds), the section shows the sentence naming it, for example
+"The saved Agents at once setting is 0, which is outside 1 to 32. Nothing was started. Set it again
+in Settings, This project, Limits.", and no run or inspection starts until the limits are saved
+again. Camerata never falls back to a default on its own.
+
+The **Loop guard** travels with an exported project, as it always has; the other Run limits do not yet, so an imported project starts at their defaults. An import checks the Loop guard against its bounds (1 to 20): a value outside them refuses the whole import with "The Loop guard in this import is N, which is outside 1 to 20. Nothing was imported. Fix the value in the file and import again." and is never clamped.
 
 #### Commit / PR gate (the VCS gate)
 
@@ -4635,6 +4891,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "--finder agent cannot be combined with --consensus" | The two options contradict (command line). | Drop `--consensus`. |
 | "--finder agent needs a full inspection ... Pass --full" | An earlier inspection of the same code exists (command line). | Add `--full`. |
 | "--finder-force-pieces is for internal runs only" or "...needs --finder agent" | Misused internal flag. | Add `--internal` and `--finder agent`, or drop it. |
+| "CAMERATA_TEST_CLOCK is set, so this run would be dated by a test clock..." | A test's fixed clock is set in the environment, and a client inspection is never dated by it. | Unset `CAMERATA_TEST_CLOCK`, or add `--internal`. |
+| "...was saved before Camerata recorded when an inspection started... cannot be dated" | A run saved by an older Camerata has no inspection date, and neither its saved report nor its record gives one. | Start the inspection again. |
 | "Select at least one rule (tick its checkbox) to audit against." | No rule is ticked. | Tick a rule. |
 | "Source for <repo> was deleted. Re-fetch source from the Workspace tab to rescan." | The client's source was deleted from this machine (§5a). | Re-fetch it, then rescan. |
 | "Paused" (a dash on screen) "link this project's repo before you can run it." or "...N repos still need a local clone before this project can run." | A repo has no local folder. | Use **Link repo** or clone it (§5). |
@@ -4699,7 +4957,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Each tier requires at least one model id." | A fleet band was saved empty. | Give each band a model. |
 | "Choose an alternative first for: <rules>" | A rule needs an option before arming. | Pick the option (§3). |
 | "Apply failed" (a dash on screen) "set a workspace folder + connect GitHub (Contents write)." | Apply needs a workspace folder and a token. | Set both (§0, §3). |
-| "Open PR failed" (a dash on screen) "needs PR write on the connected token." | The token cannot open PRs. | Use a token with PR write. |
+| "Open PR failed: needs PR write on the connected token." | The token cannot open PRs. | Use a token with PR write. |
 | "TESTING MODE" (a dash on screen) "data safety OFF. Prompts may be retained or trained on. Do not use with client repositories." | Provider safety testing mode is on. | Turn it off before any client work. |
 | "Corpus freshness: ..." banner | A rule pack is overdue for its sweep (§9). | See §9. |
 | "Camerata X is available (you are running Y)." | An app update exists. | **View release**. |
@@ -4759,7 +5017,8 @@ above. A control not listed has its own heading in the section named for its scr
 | Settings (cross-project) | Background Animation: Animate, Preview | 17 |
 | Settings (project) | **Backend** CLI or API | 0, 17 |
 | Settings (project) | **Client engagement**, **Run client tooling** | 0, 3b, 17 |
-| Settings (project) | **Loop guard**, **Stall thresholds** | 6 |
+| Settings (project) | **Stall thresholds** | 6 |
+| Settings (project) | **Limits**: **Loop guard** and the other Run limits rows | 6, 17 |
 | Settings (project) | **Suggested model levels**, **Fleet model bands**, Designer band | 17 |
 | Settings (project) | **Helper-agent models** (Audit, Calibration, Fix, Story authoring, Decomposition, Escalation, Clarification) | 17 |
 | Settings (project) | **L3 AI code review** | 6a, 17 |

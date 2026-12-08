@@ -461,9 +461,9 @@ pub(super) fn FindingsSourceSection(
                     class: "btn-run",
                     disabled: busy(),
                     onclick: {
-                        let repo = repo.clone();
-                        let story_id = story_id.clone();
-                        let unit_project = project_id.clone();
+                        let repo = repo;
+                        let story_id = story_id;
+                        let unit_project = project_id;
                         move |_| {
                             let active = project.read().clone().flatten().map(|p| p.id);
                             let Some(project_id) = rescan_project_id(unit_project.as_deref(), active) else {
@@ -588,7 +588,7 @@ mod tests {
             rules_changed: true,
             ..RetestEvidenceView::default()
         };
-        let both = [first.clone(), latest.clone()];
+        let both = [first, latest.clone()];
         assert_eq!(finding_status("fp-a", &both), "gone at 2222222");
         assert_eq!(finding_status("fp-b", &both), "still present at 2222222");
         assert_eq!(finding_status("fp-c", &both), "not rechecked");

@@ -10,6 +10,9 @@ workspace = true
 
 [dependencies]
 camerata-core = { path = "../core" }
+# The reviewed model provider host table, shared with stack detection, so an AI pattern rule (#371)
+# reads the same hosts detection arms on. A leaf crate with no camerata dependency.
+camerata-ai-detect = { path = "../ai-detect" }
 camerata-liveness = { path = "../liveness" }
 camerata-rules = { path = "../rules" }
 # The clone judge's input is redacted here, so it is safe whichever host assembled the files.

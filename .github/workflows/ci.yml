@@ -6,7 +6,7 @@ name: CI
 #
 # Every gate is its own job, so they run in parallel (issue #340):
 #
-#   paths, fmt, clippy, self-measurement, doctests, deny, strict-frontier,
+#   paths, ignores, fmt, clippy, self-measurement, doctests, deny, strict-frontier,
 #   clean-container                                                         start at once
 #   build                    compiles every test binary ONCE into a nextest archive
 #   test (partitions 1..N)   need `build`; each runs 1/N of the tests from the archive, except
@@ -24,7 +24,7 @@ on:
     # Feature and fix branches are gated on every push, not only once a PR is
     # opened: long-lived branches that were never gated drifted months out of
     # compliance before anyone saw a red build.
-    branches: [main, "feat/**", "fix/**", "test/**", "chore/**", "docs/**", "integrate/**"]
+    branches: [main, "feat/**", "fix/**", "test/**", "chore/**", "docs/**", "integrate/**", "refactor/**", "perf/**", "release/**", "cloud/**", "claude/**"]
   # A pull request into feat/audit-report-export from one of the branches above already gets a
   # run from its push on the same commit; a second pull_request run doubled the queue on this
   # account's runner limit (2026-11-30). Pull requests into main keep their own run.
@@ -66,6 +66,27 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Personal path gate
         run: ./scripts/ci-gate.sh "Personal path gate" ./scripts/check-personal-paths.sh
+
+  # Gate 0b: no test is #[ignore]d to hide a bug (#361). Every ignored test in the workspace needs
+  # a row with a permitted harness reason on .config/test-ignore-allowlist.txt, every row needs
+  # its ignored test, and every wall time row names the full gate step that runs it. The check is
+  # a test of the camerata-test-env crate, which has no dependencies, so this job compiles in
+  # seconds and reports before the partitions (which run the same test again).
+  ignores:
+    name: Test-ignore allowlist gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - name: Test-ignore allowlist gate
+        run: >
+          ./scripts/ci-gate.sh "Test-ignore allowlist gate"
+          cargo test -p camerata-test-env --locked --test ignore_allowlist
 
   # Gate 1: formatting is mechanically enforced (no "looks fine to me"). Needs rustfmt only,
   # so no system packages, no cache and no build.
@@ -420,7 +441,7 @@ jobs:
   # tests of the run into the job summary.
   govern:
     name: Camerata governs its own code
-    needs: [paths, fmt, clippy, self-measurement, build, test, test-long, verify-tests, doctests, deny, clean-container]
+    needs: [paths, ignores, fmt, clippy, self-measurement, build, test, test-long, verify-tests, doctests, deny, clean-container]
     if: always()
     runs-on: ubuntu-latest
     steps:

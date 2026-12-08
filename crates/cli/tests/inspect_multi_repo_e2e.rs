@@ -175,7 +175,7 @@ async fn two_repos_with_the_same_path_are_one_project_one_report_one_cache() {
     }
 
     // One ledger, at the project key, not one per repo.
-    let ledger = outcome.ledger_path.clone();
+    let ledger = outcome.ledger_path;
     let ledger_name = ledger.file_name().unwrap().to_string_lossy().to_string();
     assert!(ledger_name.starts_with("project-2-"), "{ledger_name}");
     assert!(ledger.is_file());

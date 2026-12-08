@@ -79,7 +79,7 @@ fn violating_option_and_convention_rows_redact_evidence_and_reasoning() {
     };
     let alternatives = vec![RuleAlternatives {
         rule_id: "ARCH-X-1".to_string(),
-        options: vec![good.clone()],
+        options: vec![good],
         selected_option_id: Some("good".to_string()),
         kind: None,
     }];
@@ -88,7 +88,7 @@ fn violating_option_and_convention_rows_redact_evidence_and_reasoning() {
         rule_id: "ARCH-X-1".to_string(),
         recommended_option_id: "good".to_string(),
         recommendation_reasoning: reasoning.clone(),
-        evidence: Some(evidence.clone()),
+        evidence: Some(evidence),
         currently_followed: Some(true),
         ..RuleRecommendation::default()
     };
@@ -576,7 +576,7 @@ fn a_published_example_key_in_an_example_file_keeps_its_placeholder_cap() {
         path: ".env.example".to_string(),
         rule_id: "SEC-NO-VENDOR-TOKEN-1".to_string(),
         severity: "high".to_string(),
-        snippet: real.text.clone(),
+        snippet: real.text,
         ..Finding::default()
     };
     crate::onboard::redact::redact_finding(&mut leak);

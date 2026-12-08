@@ -183,10 +183,11 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
                             if has_mechanical {
                                 {
                                     let repo_m = repo.clone();
-                                    let rules_m = mech_rules.clone();
+                                    let rules_m = mech_rules;
                                     rsx! {
                                         button {
                                             class: "btn-run",
+                                            "data-control": crate::delivery_notice::CTRL_CI_STORY_MECHANICAL,
                                             disabled: busy(),
                                             onclick: move |_| {
                                                 let r = repo_m.clone();
@@ -213,10 +214,11 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
                             if has_architectural {
                                 {
                                     let repo_a = repo.clone();
-                                    let rules_a = arch_rules.clone();
+                                    let rules_a = arch_rules;
                                     rsx! {
                                         button {
                                             class: "btn-run",
+                                            "data-control": crate::delivery_notice::CTRL_CI_STORY_ARCHITECTURAL,
                                             disabled: busy(),
                                             onclick: move |_| {
                                                 let r = repo_a.clone();
@@ -242,11 +244,12 @@ pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem
                             }
                             if has_vcs_metadata {
                                 {
-                                    let repo_v = repo.clone();
-                                    let rules_v = vcs_rules.clone();
+                                    let repo_v = repo;
+                                    let rules_v = vcs_rules;
                                     rsx! {
                                         button {
                                             class: "btn-run",
+                                            "data-control": crate::delivery_notice::CTRL_CI_STORY_VCS_METADATA,
                                             disabled: busy(),
                                             onclick: move |_| {
                                                 let r = repo_v.clone();
@@ -314,7 +317,7 @@ pub(in crate::cockpit) async fn poll_run_to_done(
                         );
                     }
                 }
-                prev_status = rv.status.clone();
+                prev_status.clone_from(&rv.status);
                 active_run.set(Some(rv));
                 if done {
                     uow_refresh += 1;

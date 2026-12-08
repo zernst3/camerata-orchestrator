@@ -1,0 +1,6 @@
+# #458: the map holds an entry for this call, with its model id not determined and the reason.
+id = "unresolved-model-id-import"
+issue = 458
+file = "js-service/src/imported-model.ts"
+marker = "planted: unresolved-model-id-import"
+expect = "not determined"

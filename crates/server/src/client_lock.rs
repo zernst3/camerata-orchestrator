@@ -102,7 +102,29 @@ pub fn refusal_for_run_models(
         controls,
     );
     refusal(client_engagement, backend, &models)
+        .or_else(|| rule_index_refusal(client_engagement, controls))
 }
+
+/// The refusal of the agent finder's rule index (#787) on a client engagement, or `None`. The
+/// index is experimental: it changes what the finder reads, and it stays on internal runs until
+/// graded runs show it finds as much as the whole checklist. Only an agent finder run with the
+/// setting on is refused; the engine never reads the checklist. The text names the fix on both
+/// surfaces, so a caller appends nothing.
+pub fn rule_index_refusal(
+    client_engagement: bool,
+    controls: &crate::cost_cap::RunControls,
+) -> Option<String> {
+    let on = controls.finder == crate::ai_audit::agent_finder::FinderChoice::Agent
+        && controls.review.finder_rule_index;
+    (client_engagement && on).then(|| RULE_INDEX_REFUSAL.to_string())
+}
+
+/// What [`rule_index_refusal`] says. It starts with the prefix the desktop matches.
+pub const RULE_INDEX_REFUSAL: &str = "This is a client engagement, so the agent finder's rule \
+     index is refused: it is experimental and stays on internal runs until graded runs show it \
+     finds as much as the whole checklist. Nothing was read and no model was called. Set Rule \
+     index to Off in Inspection settings (on the command line, leave out --finder-rule-index), \
+     or turn off Client engagement if this is your own development and not client work.";
 
 /// Every model a scan may use, by role, for the lock to check BEFORE the scan starts: the
 /// models the run's own `controls` will call (the scan, calibration, group review, fix, duplicate
@@ -336,5 +358,63 @@ mod refusal_prefix_tests {
         let other = refusal(true, ProjectBackend::Api, &models).expect("a non-Anthropic model");
         assert!(other.starts_with(PREFIX), "{other}");
         assert_eq!(refusal(false, ProjectBackend::Cli, &[]), None);
+        assert!(
+            RULE_INDEX_REFUSAL.starts_with(PREFIX),
+            "{RULE_INDEX_REFUSAL}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod rule_index_tests {
+    use super::*;
+    use crate::ai_audit::agent_finder::FinderChoice;
+
+    fn controls(finder: FinderChoice, on: bool) -> crate::cost_cap::RunControls {
+        let mut c = crate::cost_cap::RunControls {
+            scope: Default::default(),
+            finder,
+            ..crate::cost_cap::RunControls::default()
+        };
+        c.review.finder_rule_index = on;
+        c
+    }
+
+    /// #787 round 2, question 2: a client engagement refuses the rule index until it is graded;
+    /// an internal run, a run with it off and an engine run are not refused.
+    #[test]
+    fn a_client_engagement_refuses_the_rule_index_on_the_agent_finder_only() {
+        assert_eq!(
+            rule_index_refusal(true, &controls(FinderChoice::Agent, true)).as_deref(),
+            Some(RULE_INDEX_REFUSAL)
+        );
+        assert_eq!(
+            rule_index_refusal(false, &controls(FinderChoice::Agent, true)),
+            None
+        );
+        assert_eq!(
+            rule_index_refusal(true, &controls(FinderChoice::Agent, false)),
+            None
+        );
+        assert_eq!(
+            rule_index_refusal(true, &controls(FinderChoice::Engine, true)),
+            None
+        );
+    }
+
+    /// A resume checks the controls it will run with: a run started internal with the index on,
+    /// resumed while the project is a client engagement, is refused before any model call.
+    #[test]
+    fn a_resume_on_a_client_engagement_with_the_rule_index_kept_on_is_refused() {
+        let why = refusal_for_run_models(
+            true,
+            ProjectBackend::Api,
+            Some("claude-a"),
+            Some("claude-a"),
+            false,
+            &[],
+            &controls(FinderChoice::Agent, true),
+        );
+        assert_eq!(why.as_deref(), Some(RULE_INDEX_REFUSAL));
     }
 }

@@ -48,7 +48,7 @@ fn sign_off_with_hook_emits_docs_and_records_history() {
     let dir = tempfile::tempdir().unwrap();
     let emitter = Arc::new(StoryDocEmitter::new(DocConvention::PerStoryDocs));
     let store = UowStore::new()
-        .with_story_doc_hook(emitter.clone())
+        .with_story_doc_hook(emitter)
         .with_workspace_root(dir.path().to_path_buf());
 
     // Seed decisions so the hook gets real content.

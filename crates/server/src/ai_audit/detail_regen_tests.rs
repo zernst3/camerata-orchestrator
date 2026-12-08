@@ -2409,6 +2409,7 @@ async fn a_detail_reply_that_left_a_finding_out_says_so_and_the_clean_reply_stay
                 finder: String::new(),
                 finder_model: String::new(),
                 scan_exclusions: Vec::new(),
+                finder_rule_index: false,
             },
             ai_scan_key: crate::scan_cache::AiScanKey {
                 audit_model: "claude-a".to_string(),

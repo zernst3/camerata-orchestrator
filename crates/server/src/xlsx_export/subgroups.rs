@@ -25,9 +25,7 @@ use std::collections::BTreeMap;
 use super::{severity_rank, title_case, vocabulary, DepRow, FindingRow};
 use crate::report_export::prose_checks::client_text;
 use crate::report_export::{Disposition, ReviewedReport};
-use crate::review_tree::{
-    class_of_fix, class_of_place, is_thrown_out_id, FixClass, NodeLevel, PlaceClass,
-};
+use crate::review_tree::{class_of_fix, class_of_place, is_thrown_out_id, FixClass, NodeLevel};
 
 /// What the plan, the tickets and the PDF's patterns say for a report that has findings and no
 /// review tree (one stored before the tree existed): there are no sub-groups to plan, and
@@ -83,7 +81,7 @@ pub(crate) struct SiteFact {
     pub also_rules: Vec<(String, String, String, bool)>,
     /// The class of the place by the one place rule: every row at the place, whatever the rule or
     /// the Fix, decides it.
-    pub class: PlaceClass,
+    pub class: FixClass,
     /// The outside tool that found the row (`eslint`), empty for a row no outside tool found. The
     /// Task rule reads it ([`super::tasks`]).
     pub tool: String,
@@ -143,10 +141,10 @@ pub(crate) struct SubgroupFacts {
     /// The worst severity among the places still to fix, in title case.
     pub severity: String,
     /// The places still to fix: not a false positive and not accepted risk. Sorted by place.
-    pub open: Vec<SiteFact>,
-    /// Every place of the sub-group that is not a false positive (open and ignored).
+    pub to_do: Vec<SiteFact>,
+    /// Every place of the sub-group that is not a false positive (to do and ignored).
     pub live: Vec<SiteFact>,
-    /// The effort most of the open places carry: `low`, `medium`, `high` or empty.
+    /// The effort most of the places to do carry: `low`, `medium`, `high` or empty.
     pub effort: String,
     /// The fix, written once.
     pub fix: String,
@@ -219,7 +217,7 @@ fn top_folders<'a>(
 
 /// The class of a dependency advisory: a place that is for action, ordered by the one rule from
 /// its severity (an advisory has no effort estimate and no decision).
-fn dependency_class(severity: &str) -> PlaceClass {
+fn dependency_class(severity: &str) -> FixClass {
     let bucket = crate::report_export::matrix_bucket(
         Disposition::Unresolved,
         &severity.to_ascii_lowercase(),
@@ -309,14 +307,14 @@ fn subgroup_facts_with(
                 // An advisory the baseline or a waiver carries is shown in the Fix (it is still a row
                 // of the group) and is never a change to make: it drives no severity, no order and
                 // no place count, as a suppressed problem row drives none. A Fix of only such advisories
-                // has nothing still to fix: `open` is empty, and its severity and order are read from
+                // has nothing still to fix: `to_do` is empty, and its severity and order are read from
                 // all of its advisories (the Fix plan leaves it out, so only the sheets that list
                 // every Fix show them).
-                let is_open = |d: &&DepRow| !crate::finding_status::is_suppressed(&d.status);
+                let is_to_do = |d: &&DepRow| !crate::finding_status::is_suppressed(&d.status);
                 let driving: Vec<&DepRow> = dep_in_group
                     .iter()
                     .copied()
-                    .filter(|d| is_open(d))
+                    .filter(|d| is_to_do(d))
                     .collect();
                 let rank = (if driving.is_empty() {
                     &dep_in_group
@@ -360,8 +358,8 @@ fn subgroup_facts_with(
                 };
                 let mut sites: Vec<SiteFact> = dep_in_group.iter().map(site_of_dep).collect();
                 sites.sort_by(by_place_and_headline);
-                let mut open_sites: Vec<SiteFact> = driving.iter().map(site_of_dep).collect();
-                open_sites.sort_by(by_place_and_headline);
+                let mut to_do_sites: Vec<SiteFact> = driving.iter().map(site_of_dep).collect();
+                to_do_sites.sort_by(by_place_and_headline);
                 // A package that comes in through a parent is fixed by upgrading the parent: the
                 // Fix and its worked example say so, from the one producer the row's own Fix and
                 // the Dependencies sheet read (#643). Any other Fix keeps the package upgrade.
@@ -397,17 +395,17 @@ fn subgroup_facts_with(
                     citation: String::new(),
                     category: "Dependencies".to_string(),
                     class: class_of_fix(
-                        (if open_sites.is_empty() {
+                        (if to_do_sites.is_empty() {
                             &sites
                         } else {
-                            &open_sites
+                            &to_do_sites
                         })
                         .iter()
                         .map(|s| s.class),
                     ),
                     severity,
                     live: sites,
-                    open: open_sites,
+                    to_do: to_do_sites,
                     effort: String::new(),
                     fix_raw: dependency_fix.clone(),
                     fix: dependency_fix,
@@ -419,29 +417,23 @@ fn subgroup_facts_with(
             }
 
             let live: Vec<&FindingRow> = in_group.iter().copied().filter(|r| !r.is_fp).collect();
-            let open: Vec<&FindingRow> = live
+            let to_do: Vec<&FindingRow> = live
                 .iter()
                 .copied()
                 .filter(|r| {
                     // Only a problem row (a defect or a departure) is a change still to make; a
                     // convention row or a row for a rule that could not be completed is not, so the
-                    // Fix plan and the count of Fixes to do (and the gate's recount) agree.
+                    // Fix plan and the count of Fixes to do (and the gate's recount) agree. Whether
+                    // the change is still to make is THE predicate ([`super::sheets::row_is_to_do`]).
                     crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&r.kind.tag())
-                        && !matches!(
-                            r.disposition_kind,
-                            Some(
-                                Disposition::Ignored
-                                    | Disposition::BaselineAccepted
-                                    | Disposition::WaivedInline
-                            )
-                        )
+                        && super::sheets::row_is_to_do(r)
                 })
                 .collect();
-            if open.is_empty() && (!include_closed || live.is_empty()) {
+            if to_do.is_empty() && (!include_closed || live.is_empty()) {
                 continue;
             }
             // A sub-group with nothing left to fix describes itself from its ignored sites.
-            let basis: &[&FindingRow] = if open.is_empty() { &live } else { &open };
+            let basis: &[&FindingRow] = if to_do.is_empty() { &live } else { &to_do };
             let primary = basis
                 .iter()
                 .copied()
@@ -489,7 +481,7 @@ fn subgroup_facts_with(
                         .get(&(repo.to_string(), path.to_string(), line, rule.to_string()))
                         .copied()
                         // Fail closed: a row whose place is unknown is not settled.
-                        .unwrap_or(PlaceClass::NeedsDecision)
+                        .unwrap_or(FixClass::NeedsDecision)
                 },
                 tool: r
                     .provenance
@@ -500,7 +492,7 @@ fn subgroup_facts_with(
             let by_place = |a: &SiteFact, b: &SiteFact| {
                 (&a.repo, &a.path, a.line, &a.site_id).cmp(&(&b.repo, &b.path, b.line, &b.site_id))
             };
-            let mut sites: Vec<SiteFact> = open.iter().map(site_of).collect();
+            let mut sites: Vec<SiteFact> = to_do.iter().map(site_of).collect();
             sites.sort_by(by_place);
             let mut live_sites: Vec<SiteFact> = live.iter().map(site_of).collect();
             live_sites.sort_by(by_place);
@@ -526,7 +518,7 @@ fn subgroup_facts_with(
                     .map(|s| s.class),
                 ),
                 severity,
-                open: sites,
+                to_do: sites,
                 live: live_sites,
                 effort,
                 fix: primary.fix.clone().unwrap_or_default(),
@@ -668,13 +660,13 @@ pub(crate) struct FixFacts {
     /// The worst severity among the places still to fix, in title case.
     pub severity: String,
     /// The places still to fix, each once. Sorted by place.
-    pub open: Vec<SiteFact>,
+    pub to_do: Vec<SiteFact>,
     /// Places the reviewer ignored as accepted risk.
     pub ignored: usize,
-    /// Every place of the Fix that is not a false positive (open and ignored).
+    /// Every place of the Fix that is not a false positive (to do and ignored).
     pub live_sites: usize,
     /// The places still to fix, counted the same way.
-    pub open_site_total: usize,
+    pub to_do_places: usize,
     /// Live places by review level wire name.
     pub review_levels: BTreeMap<String, usize>,
     /// Live places the group reviewer escalated.
@@ -688,7 +680,7 @@ pub(crate) struct FixFacts {
     /// `fix` and `worked_example` with their code-span backticks intact (see [`SubgroupFacts`]).
     pub fix_raw: String,
     pub worked_example_raw: String,
-    /// The three folders holding most of the open places, with their counts.
+    /// The three folders holding most of the places to do, with their counts.
     pub folders: Vec<String>,
     /// The Fix order, or the class when no place of it is for action: [`class_of_fix`] over the
     /// places still to fix (every live place when none is).
@@ -773,11 +765,12 @@ fn union_places<'a>(lists: impl Iterator<Item = &'a [SiteFact]>) -> Vec<SiteFact
 /// PDF lines and the headline counts all read a Fix's severity through it, and the release gate
 /// restates it from the rows' files (#626).
 pub(crate) fn fix_severity_rank<'a>(
-    open: impl Iterator<Item = &'a str>,
+    to_do: impl Iterator<Item = &'a str>,
     live: impl Iterator<Item = &'a str>,
 ) -> u8 {
     let rank_of = |s: &str| severity_rank(&s.to_ascii_lowercase());
-    open.map(rank_of)
+    to_do
+        .map(rank_of)
         .min()
         .or_else(|| live.map(rank_of).min())
         .unwrap_or(3)
@@ -804,19 +797,19 @@ fn fold_fix(
     } else {
         union_places(members.iter().map(|m| m.live.as_slice()))
     };
-    let open_all: Vec<SiteFact> = if is_dependency {
-        members.iter().flat_map(|m| m.open.clone()).collect()
+    let to_do_all: Vec<SiteFact> = if is_dependency {
+        members.iter().flat_map(|m| m.to_do.clone()).collect()
     } else {
-        union_places(members.iter().map(|m| m.open.as_slice()))
+        union_places(members.iter().map(|m| m.to_do.as_slice()))
     };
-    let open_keys: std::collections::HashSet<(String, String, usize, String)> =
-        open_all.iter().map(SiteFact::place).collect();
+    let to_do_keys: std::collections::HashSet<(String, String, usize, String)> =
+        to_do_all.iter().map(SiteFact::place).collect();
     let mut review_levels: BTreeMap<String, usize> = BTreeMap::new();
     for s in &live_all {
         *review_levels.entry(s.review_level.clone()).or_default() += 1;
     }
     let severity = severity_title(fix_severity_rank(
-        open_all.iter().map(|s| s.severity.as_str()),
+        to_do_all.iter().map(|s| s.severity.as_str()),
         live_all.iter().map(|s| s.severity.as_str()),
     ))
     .to_string();
@@ -829,10 +822,10 @@ fn fold_fix(
     // The Fix's order is the one Fix rule over its own places, not the earliest of its members:
     // a place two members share counts once, as it does everywhere else.
     let class = class_of_fix(
-        if open_all.is_empty() {
+        if to_do_all.is_empty() {
             &live_all
         } else {
-            &open_all
+            &to_do_all
         }
         .iter()
         .map(|s| s.class),
@@ -852,10 +845,10 @@ fn fold_fix(
         waiting: String,
     }
     let basis = |m: &SubgroupFacts| -> Vec<SiteFact> {
-        if m.open.is_empty() {
+        if m.to_do.is_empty() {
             m.live.clone()
         } else {
-            m.open.clone()
+            m.to_do.clone()
         }
     };
     let mut accs: BTreeMap<String, Acc> = BTreeMap::new();
@@ -874,7 +867,7 @@ fn fold_fix(
             waiting: String::new(),
         }
     }
-    fn note(acc: &mut Acc, site: &SiteFact, multi_repo: bool, in_open: bool) {
+    fn note(acc: &mut Acc, site: &SiteFact, multi_repo: bool, in_to_do: bool) {
         acc.rank = acc
             .rank
             .min(severity_rank(&site.severity.to_ascii_lowercase()));
@@ -885,7 +878,7 @@ fn fold_fix(
             site.line,
             site.label(multi_repo),
         ));
-        if !in_open {
+        if !in_to_do {
             return;
         }
         if site.decided.is_empty() {
@@ -898,20 +891,20 @@ fn fold_fix(
         }
     }
     for (order, m) in members.iter().enumerate() {
-        let in_open = !m.open.is_empty();
+        let in_to_do = !m.to_do.is_empty();
         for site in basis(m) {
             // A row fitted to a library rule is that rule's in the Fix (#696): one rule, counted
             // once, never the finder's own name beside it.
             let acc = accs
                 .entry(site.counted_rule_id.clone())
                 .or_insert_with(|| blank(&site.rule_title, site.rule_known, &site.citation, order));
-            note(acc, &site, multi_repo, in_open);
+            note(acc, &site, multi_repo, in_to_do);
             // A rule collapsed into the row is a rule of the Fix at the row's place.
             for (rule_id, title, citation, known) in &site.also_rules {
                 let other = extra
                     .entry(rule_id.clone())
                     .or_insert_with(|| blank(title, *known, citation, order + members.len()));
-                note(other, &site, multi_repo, in_open);
+                note(other, &site, multi_repo, in_to_do);
             }
         }
     }
@@ -928,10 +921,10 @@ fn fold_fix(
             .collect::<std::collections::HashSet<_>>()
             .len()
     };
-    let fix_places = if open_all.is_empty() {
+    let fix_places = if to_do_all.is_empty() {
         distinct_places(&live_all)
     } else {
-        distinct_places(&open_all)
+        distinct_places(&to_do_all)
     };
     let mut rules: Vec<(u8, usize, String, FixRule)> = accs
         .into_iter()
@@ -972,7 +965,7 @@ fn fold_fix(
         .collect();
     rules.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
     let rules: Vec<FixRule> = rules.into_iter().map(|r| r.3).collect();
-    let decision = decision_of(&rules, !open_all.is_empty() && !is_dependency);
+    let decision = decision_of(&rules, !to_do_all.is_empty() && !is_dependency);
 
     let mut fix_texts: Vec<String> = Vec::new();
     for m in &members {
@@ -1005,16 +998,16 @@ fn fold_fix(
                 .collect()
         })
         .unwrap_or_default();
-    let folder_basis: &[SiteFact] = if open_all.is_empty() {
+    let folder_basis: &[SiteFact] = if to_do_all.is_empty() {
         &live_all
     } else {
-        &open_all
+        &to_do_all
     };
-    let covers_advisories = if is_dependency { open_all.len() } else { 0 };
+    let covers_advisories = if is_dependency { to_do_all.len() } else { 0 };
     let covers_places = if is_dependency {
-        distinct_places(&open_all)
+        distinct_places(&to_do_all)
     } else {
-        open_all.iter().map(|s| s.count).sum()
+        to_do_all.iter().map(|s| s.count).sum()
     };
     FixFacts {
         id: id.to_string(),
@@ -1031,17 +1024,17 @@ fn fold_fix(
         severity,
         ignored: live_all
             .iter()
-            .filter(|s| !open_keys.contains(&s.place()))
+            .filter(|s| !to_do_keys.contains(&s.place()))
             .count(),
         live_sites: if is_dependency {
             distinct_places(&live_all)
         } else {
             live_all.iter().map(|s| s.count).sum()
         },
-        open_site_total: if is_dependency {
-            distinct_places(&open_all)
+        to_do_places: if is_dependency {
+            distinct_places(&to_do_all)
         } else {
-            open_all.iter().map(|s| s.count).sum()
+            to_do_all.iter().map(|s| s.count).sum()
         },
         review_levels,
         escalated: live_all.iter().filter(|s| s.escalated).count(),
@@ -1066,11 +1059,11 @@ fn fold_fix(
         covers_advisories,
         found_by: members
             .iter()
-            .flat_map(|m| m.open.iter().map(|s| s.tool.clone()))
+            .flat_map(|m| m.to_do.iter().map(|s| s.tool.clone()))
             .collect::<std::collections::BTreeSet<String>>()
             .into_iter()
             .collect(),
-        open: open_all,
+        to_do: to_do_all,
     }
 }
 
@@ -1202,7 +1195,7 @@ pub(crate) fn in_plan_order(facts: Vec<FixFacts>) -> Vec<FixFacts> {
     let findings: Vec<PlanFinding> = facts
         .iter()
         .flat_map(|g| {
-            g.open.iter().map(|s| PlanFinding {
+            g.to_do.iter().map(|s| PlanFinding {
                 key: s.site_id.clone(),
                 fingerprint: s.site_id.clone(),
                 repo: String::new(),
@@ -1365,7 +1358,7 @@ pub(crate) fn pdf_sections(
     let (rows, deps) = super::partition_rows_for(reviewed, corpus, chosen_options, false);
     let mut escalated = escalated_places(&rows);
     let mut facts = fix_facts(reviewed, &rows, &deps, corpus, true);
-    facts.sort_by_key(|g| (g.open.is_empty(), g.class));
+    facts.sort_by_key(|g| (g.to_do.is_empty(), g.class));
     // What each escalated place's Fix asks of the reader, in two sentences, and its effort.
     for entry in &mut escalated {
         if let Some(g) = facts.iter().find(|g| g.id == entry.fix_id) {
@@ -1393,7 +1386,7 @@ pub(crate) fn pdf_sections(
                 g.id.clone(),
                 PdfFixFacts {
                     rules: g.rules.iter().map(|r| r.rule_id.clone()).collect(),
-                    places: g.open_site_total,
+                    places: g.to_do_places,
                     effort: g.effort.clone(),
                     severity: g.severity.clone(),
                     why_business: g.why_business.clone(),
@@ -1469,7 +1462,7 @@ pub(crate) fn pdf_sections(
             why_business: g.why_business,
             severity: g.severity,
             site_count: g.live_sites,
-            open_sites: g.open_site_total,
+            to_do_places: g.to_do_places,
             ignored_sites: g.ignored,
             review_levels: g.review_levels,
             escalated: g.escalated,
@@ -1477,12 +1470,7 @@ pub(crate) fn pdf_sections(
             fix: g.fix,
             worked_example: g.worked_example,
             folders: g.folders,
-            // A Fix with every place accepted has no order to print.
-            sequence: if g.class == FixClass::AcceptedRisk {
-                String::new()
-            } else {
-                vocabulary::fix_class_label(g.class).to_string()
-            },
+            fix_order: g.class,
         })
         .collect();
     PdfSections {

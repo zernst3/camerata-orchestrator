@@ -6,6 +6,18 @@ use axum::http::Request;
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
+/// Make an internal project (Client engagement off) the active one. The client-delivery guard
+/// (#785) fails closed with no readable project, so a test of a guarded route's own validation
+/// (a missing token, an empty body) runs under one, as in real use.
+fn activate_internal_project(state: &AppState) {
+    let project = state.projects.create("Own project", Vec::new()).unwrap();
+    state
+        .projects
+        .update(&project.id, |p| p.client_engagement = false)
+        .unwrap();
+    state.projects.set_active(&project.id);
+}
+
 async fn body_json(resp: Response) -> serde_json::Value {
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     serde_json::from_slice(&bytes).unwrap()
@@ -16,6 +28,7 @@ mod credentials_engagement;
 mod exports_context;
 mod lint_merge_severity;
 mod old_project_defaults;
+mod outage_tool_rows;
 mod rule_snapshot_export;
 mod runs_feedback;
 mod scan_dedup_ci;
@@ -98,7 +111,12 @@ fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
         actual_usage: None,
         deep: None,
         coverage_notes: Vec::new(),
-        provenance: crate::onboard::ScanProvenance::default(),
+        // A fixed scan time (#780): an export dates the package by it, never by the clock.
+        provenance: crate::onboard::ScanProvenance {
+            started_at: "2026-10-21T10:00:00Z".to_string(),
+            finished_at: "2026-10-21T10:05:00Z".to_string(),
+            ..Default::default()
+        },
         recommendations: std::collections::HashMap::new(),
         failed_passes: Vec::new(),
         ledger: crate::scan_ledger::ScanLedger::new(),

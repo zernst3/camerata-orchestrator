@@ -46,7 +46,6 @@ fn the_cover_of_an_internal_incomplete_export_names_every_part_that_failed_or_di
         .report_json
         .cover
         .internal_incomplete
-        .clone()
         .expect("the cover is marked");
     assert_marks(&cover, "the cover marking");
 }
@@ -60,9 +59,12 @@ async fn the_first_page_of_an_internal_incomplete_pdf_says_incomplete_and_names_
         return;
     }
     let package = package_from(two_part_report(), &internal_options()).expect("internal exports");
-    let pdf = crate::report_export::compile_pdf_from_data(&package.data_json)
-        .await
-        .expect("the PDF compiles");
+    let pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &package.data_json,
+    )
+    .await
+    .expect("the PDF compiles");
     let pages = match text_style::pdf_text(&pdf) {
         text_style::PdfText::Pages(pages) => pages,
         text_style::PdfText::NotJudged => panic!("the compiled PDF was not read"),

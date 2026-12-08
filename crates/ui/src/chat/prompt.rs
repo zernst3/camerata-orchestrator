@@ -537,7 +537,7 @@ pub(crate) fn with_focus(
 ) -> Option<FindingContext> {
     let mut f = asked?;
     if let FocusRead::Ready(text) = read {
-        f.focused = text.clone();
+        f.focused.clone_from(text);
     }
     Some(f)
 }

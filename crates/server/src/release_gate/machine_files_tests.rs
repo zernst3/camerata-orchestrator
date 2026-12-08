@@ -129,7 +129,7 @@ fn findings_json_and_the_finding_datasets_carry_the_list_and_number_fields() {
     // The dataset carries the same rows, and the CSV the same columns.
     assert_eq!(
         json_rows(dataset(&package, "json/all-findings.json")),
-        findings.to_vec()
+        findings.clone()
     );
     let headers = csv_headers(dataset(&package, "csv/all-findings.csv"));
     for key in ["citation_url_list", "est_hours_min", "est_hours_max"] {

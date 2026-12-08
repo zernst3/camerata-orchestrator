@@ -1,0 +1,6 @@
+# #458: the map holds an entry for this call, with its model id determined.
+id = "py-constant-model-id"
+issue = 458
+file = "py-service/app/constant.py"
+marker = "planted: py-constant-model-id"
+expect = "entry"

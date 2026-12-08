@@ -134,19 +134,30 @@ pub fn tech_debt_issue_body(findings: &[Finding]) -> String {
 /// Open a GitHub issue in `owner/repo` with the selected findings as accepted tech
 /// debt. Returns the issue URL. Needs Issues write on the token.
 pub async fn create_tech_debt_ticket(
+    projects: &crate::project::ProjectStore,
     owner: &str,
     repo: &str,
     token: &str,
     title: &str,
     findings: &[Finding],
 ) -> anyhow::Result<String> {
-    create_issue(owner, repo, token, title, &tech_debt_issue_body(findings)).await
+    crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    create_issue(
+        projects,
+        owner,
+        repo,
+        token,
+        title,
+        &tech_debt_issue_body(findings),
+    )
+    .await
 }
 
 /// Create a GitHub issue (the generic "emit a story to the tracker" primitive). Onboarding
 /// produces stories — tech-debt tickets, the CI-wiring task, resolve-now items — as issues;
 /// the dev layer (Pillar 2) does the actual work. Returns the issue's html_url.
 pub async fn create_issue(
+    projects: &crate::project::ProjectStore,
     owner: &str,
     repo: &str,
     token: &str,
@@ -154,6 +165,13 @@ pub async fn create_issue(
     body: &str,
 ) -> anyhow::Result<String> {
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
+    crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    #[cfg(test)]
+    if let Some(e) =
+        crate::workspace::outbound::intercept("create_issue", &format!("{owner}/{repo}"))
+    {
+        return Err(e);
+    }
     let transport = ReqwestTransport::new(format!("Bearer {token}"))?;
     let url = format!("https://api.github.com/repos/{owner}/{repo}/issues");
     let payload = serde_json::to_string(&serde_json::json!({

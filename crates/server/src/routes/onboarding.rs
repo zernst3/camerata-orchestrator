@@ -202,6 +202,10 @@ pub(crate) async fn detect_repo(
     State(state): State<AppState>,
     Json(req): Json<DetectRepoReq>,
 ) -> Json<serde_json::Value> {
+    // #788: a folder inside a repository is refused, naming the repository and its root.
+    if let Some(refusal) = crate::repo_path_rule::refuse_inside_repository(&req.path).await {
+        return Json(refusal);
+    }
     match crate::workspace::detect_inspection_repo(std::path::Path::new(&req.path)).await {
         Ok(found) => {
             let repo = found.name;
@@ -244,20 +248,24 @@ pub(crate) struct TicketReq {
 pub(crate) async fn onboard_ticket(
     State(state): State<AppState>,
     Json(req): Json<TicketReq>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let Some((owner, repo)) = req.repo.split_once('/') else {
         return Json(
             serde_json::json!({ "ok": false, "message": "Target repo must be `owner/repo`." }),
-        );
+        )
+        .into_response();
     };
     if req.findings.is_empty() {
-        return Json(serde_json::json!({ "ok": false, "message": "No findings selected." }));
+        return Json(serde_json::json!({ "ok": false, "message": "No findings selected." }))
+            .into_response();
     }
     let token = state.github_token();
     let Some(token) = token else {
         return Json(
             serde_json::json!({ "ok": false, "message": "Connect GitHub to file a ticket." }),
-        );
+        )
+        .into_response();
     };
     let title = req.title.unwrap_or_else(|| {
         format!(
@@ -265,10 +273,24 @@ pub(crate) async fn onboard_ticket(
             req.findings.len()
         )
     });
-    match crate::onboard::create_tech_debt_ticket(owner, repo, &token, &title, &req.findings).await
+    match crate::onboard::create_tech_debt_ticket(
+        &state.projects,
+        owner,
+        repo,
+        &token,
+        &title,
+        &req.findings,
+    )
+    .await
     {
-        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })),
-        Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
+        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
+        // #785: a repository that is not an internal project's is refused whichever project is open.
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => {
+                Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
+            }
+        },
     }
 }
 
@@ -487,7 +509,15 @@ pub(crate) async fn onboard_arm(
     // the team is unblocked at onboarding and the gate enforces only on new code.
     let baselines = baselines_from_findings(&req.findings, "architect");
 
-    let results = emit_to_repos(&repos, &repo_local, &custom, &baselines, &token).await;
+    let results = emit_to_repos(
+        &state.projects,
+        &repos,
+        &repo_local,
+        &custom,
+        &baselines,
+        &token,
+    )
+    .await;
     Json(serde_json::json!({ "ok": true, "results": results }))
 }
 
@@ -605,6 +635,7 @@ pub(crate) async fn onboard_apply(
         };
         let msg = format!("chore(governance): apply Camerata ruleset to {repo}");
         match crate::workspace::apply_local_and_push(
+            &state.projects,
             &dir,
             repo,
             clone_root,
@@ -662,6 +693,12 @@ pub(crate) struct RepoPathReq {
     /// The chosen local folder; empty clears the override.
     #[serde(default)]
     pub(crate) path: String,
+    /// The project the pick is for: it is not "another project" for the confirm (#788).
+    #[serde(default)]
+    pub(crate) project: Option<String>,
+    /// The operator's **Change for all** (#788).
+    #[serde(default)]
+    pub(crate) confirm: bool,
 }
 
 /// Set (or clear) a repo's machine-local path override, then re-validate it (issue #33).
@@ -669,6 +706,29 @@ pub(crate) async fn set_repo_path(
     State(state): State<AppState>,
     Json(req): Json<RepoPathReq>,
 ) -> Json<serde_json::Value> {
+    // #788: the pick is for the open project; an id naming any other project would hide that
+    // project from the confirm, so it is refused before anything is read or written.
+    if let Some(id) = req.project.as_deref() {
+        if state.projects.active().map(|p| p.id).as_deref() != Some(id) {
+            return Json(serde_json::json!({
+                "ok": false,
+                "code": "project_not_active",
+                "message": "That project is not the open one. Open it, then pick the folder again.",
+            }));
+        }
+    }
+    // #788: never a folder inside a repository, never a silent change another project sees.
+    if let Some(refusal) = crate::repo_path_rule::check_save(
+        &state,
+        &req.repo,
+        &req.path,
+        req.project.as_deref(),
+        req.confirm,
+    )
+    .await
+    {
+        return Json(refusal);
+    }
     let path = if req.path.trim().is_empty() {
         None
     } else {
@@ -752,6 +812,9 @@ pub(crate) async fn derive_project_readiness(
 pub(crate) struct LinkRepoReq {
     /// Absolute path to an existing local clone the architect selected.
     pub(crate) path: String,
+    /// The operator's **Change for all** (#788).
+    #[serde(default)]
+    pub(crate) confirm: bool,
 }
 
 /// `POST /api/projects/:id/repos/:repo/link` — LINK an existing local clone to a repo (ADR
@@ -759,7 +822,7 @@ pub(crate) struct LinkRepoReq {
 /// percent-encoded into one path segment (axum's `Path` extractor decodes it), matching the
 /// repo-rule-override route convention.
 ///
-/// Body: `{ "path": "/abs/path/to/clone" }`.
+/// Body: `{ "path": "/abs/path/to/clone", "confirm"?: bool }`.
 ///
 /// Validates the folder is a git clone whose `origin` matches the project's identity for `:repo`
 /// (accepts both `https://github.com/owner/repo(.git)` and `git@github.com:owner/repo(.git)`,
@@ -769,7 +832,9 @@ pub(crate) struct LinkRepoReq {
 ///
 /// Success (200): `{ "ok": true, "readiness": "ready"|"unlinked"|"partial" }`
 /// Failure (400): `{ "ok": false, "error": "<reason>" }` — bad path / not a git repo / origin
-/// mismatch. The Clone path is a SEPARATE action (reuses `POST .../checkout`); this endpoint never
+/// mismatch. #788: a clone that would change the folder another project reads answers 409
+/// `{ "ok": false, "code": "confirm_change", "projects", "error" }` and records nothing until
+/// the request carries `confirm: true` (see `repo_path_rule`). The Clone path is a SEPARATE action (reuses `POST .../checkout`); this endpoint never
 /// clones.
 pub(crate) async fn link_repo(
     State(state): State<AppState>,
@@ -797,6 +862,12 @@ pub(crate) async fn link_repo(
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "ok": false, "error": reason })),
         );
+    }
+    // #788: never a silent change to the folder another project reads.
+    if let Some((status, refusal)) =
+        crate::repo_path_rule::check_link(&state, &repo, path, &id, req.confirm).await
+    {
+        return (status, Json(refusal));
     }
     // Match: record the machine-local per-repo override and persist.
     state.settings.set_repo_path(&repo, Some(path.to_string()));
@@ -960,8 +1031,15 @@ pub(crate) async fn onboard_open_pr(
     }
     let mut results = Vec::new();
     for repo in &repos {
-        match crate::workspace::open_branch_pr(repo, crate::arm::ARM_BRANCH, title, body, &token)
-            .await
+        match crate::workspace::open_branch_pr(
+            &state.projects,
+            repo,
+            crate::arm::ARM_BRANCH,
+            title,
+            body,
+            &token,
+        )
+        .await
         {
             Ok(url) => results.push(serde_json::json!({ "repo": repo, "ok": true, "url": url })),
             Err(e) => results
@@ -1065,6 +1143,7 @@ pub(crate) async fn onboard_ignore(
     let json = serde_json::to_string_pretty(&baseline)
         .map_err(|e| AppError(anyhow::anyhow!("serialize baseline: {e}")))?;
     let url = crate::arm::arm_repo(
+        &state.projects,
         owner,
         name,
         &token,
@@ -1813,27 +1892,32 @@ pub(crate) fn ci_story_body_vcs_metadata(repo: &str, rules: &[CiStoryRule]) -> S
 pub(crate) async fn onboard_ci_rules(
     State(state): State<AppState>,
     Json(req): Json<CiRulesReq>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
     let Some((owner, repo)) = req.repo.split_once('/') else {
-        return Json(serde_json::json!({ "ok": false, "message": "repo must be owner/repo" }));
+        return Json(serde_json::json!({ "ok": false, "message": "repo must be owner/repo" }))
+            .into_response();
     };
     if req.tier != "mechanical" && req.tier != "architectural" && req.tier != "vcs-metadata" {
         return Json(serde_json::json!({
             "ok": false,
             "message": format!("unknown tier '{}': must be 'mechanical', 'architectural', or 'vcs-metadata'", req.tier)
-        }));
+        }))
+        .into_response();
     }
     if req.rules.is_empty() {
         return Json(serde_json::json!({
             "ok": false,
             "message": format!("no {} rules to wire", req.tier)
-        }));
+        }))
+        .into_response();
     }
     let token = state.github_token();
     let Some(token) = token else {
         return Json(
             serde_json::json!({ "ok": false, "message": "Connect GitHub to create the story issue." }),
-        );
+        )
+        .into_response();
     };
 
     let (title, body) = match req.tier.as_str() {
@@ -1864,9 +1948,14 @@ pub(crate) async fn onboard_ci_rules(
         }
     };
 
-    match crate::onboard::create_issue(owner, repo, &token, &title, &body).await {
-        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })),
-        Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
+    match crate::onboard::create_issue(&state.projects, owner, repo, &token, &title, &body).await {
+        Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => {
+                Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
+            }
+        },
     }
 }
 
@@ -2019,6 +2108,13 @@ pub(crate) async fn onboard_greenfield(
         );
     }
     let dest = std::path::PathBuf::from(&path_str);
+
+    // #788: a saved folder never changes silently. The name is free text; one that already has a
+    // saved folder, or that another project lists, would re-point that repository for every
+    // project. Refuse before anything is written (fail closed).
+    if let Some(message) = crate::repo_path_rule::greenfield_name_in_use(&state, &name) {
+        return Json(serde_json::json!({ "ok": false, "message": message }));
+    }
 
     // Resolve the repo-local rules (drop cross-repo / process: they're project-level,
     // not written into any single repo's files). Clone the vecs so they are 'static
@@ -2179,6 +2275,7 @@ pub(crate) fn save_armed_to_project(
 /// governance PR per repo. Shared by initial arm and re-emit. Each repo receives the
 /// rules bound to it plus the domain-matching custom rules.
 pub(crate) async fn emit_to_repos(
+    projects: &crate::project::ProjectStore,
     repos: &[String],
     rules: &[crate::arm::ArmRule],
     custom: &[crate::project::CustomRule],
@@ -2208,7 +2305,7 @@ pub(crate) async fn emit_to_repos(
         if let Some(baseline_json) = baselines.get(repo) {
             files.push((".camerata/baseline.json".to_string(), baseline_json.clone()));
         }
-        match crate::arm::arm_repo(owner, name, token, &files).await {
+        match crate::arm::arm_repo(projects, owner, name, token, &files).await {
             Ok(url) => results.push(serde_json::json!({ "repo": repo, "ok": true, "url": url })),
             Err(e) => results
                 .push(serde_json::json!({ "repo": repo, "ok": false, "message": format!("{e}") })),
@@ -2372,6 +2469,7 @@ pub(crate) async fn emit_project(
     // Re-emit carries no new baseline (it's a ruleset refresh, not onboarding).
     let no_baselines = std::collections::HashMap::new();
     let results = emit_to_repos(
+        &state.projects,
         &repos,
         &rules,
         &project.ruleset.custom,
@@ -2406,6 +2504,15 @@ pub(crate) async fn emit_project_local(
     let (want_branch, want_push, want_pr) =
         normalize_emit_cascade(req.branch, req.push, req.open_pr);
 
+    // A push or a pull request sends code to the repository: refused on a client engagement
+    // (#785), before the token or anything else is read. A local-only emit sends nothing.
+    if want_push {
+        if let Err(refusal) =
+            crate::client_delivery::refuse_client_delivery(&state.projects, Some(&id))
+        {
+            return Json(refusal.body());
+        }
+    }
     let Some(project) = state.projects.get(&id) else {
         return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
     };
@@ -2491,6 +2598,7 @@ pub(crate) async fn emit_project_local(
         };
         let msg = format!("chore(governance): re-emit Camerata ruleset to {repo}");
         match crate::workspace::apply_local(
+            &state.projects,
             &dir,
             repo,
             clone_root,
@@ -2524,6 +2632,7 @@ pub(crate) async fn emit_project_local(
                         entry["vcs_gate"] = record.into();
                     }
                     match crate::workspace::open_branch_pr(
+                        &state.projects,
                         repo,
                         crate::arm::ARM_BRANCH,
                         &title,
@@ -2616,7 +2725,7 @@ pub(crate) async fn adopt_story(
     Json(req): Json<AdoptReq>,
 ) -> Result<Json<CanonicalStory>, AppError> {
     let reference = ExternalRef {
-        provider: state.provider.current().provider.kind(),
+        provider: state.provider.current().reader().kind(),
         external_id: req.external_id.clone(),
         container: req.container.clone(),
         url: String::new(),
@@ -2625,7 +2734,7 @@ pub(crate) async fn adopt_story(
     let story = state
         .provider
         .current()
-        .provider
+        .reader()
         .ingest_story(&reference)
         .await
         .map_err(AppError)?;

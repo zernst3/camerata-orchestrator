@@ -777,27 +777,36 @@ pub(in crate::cockpit) async fn check_work_items_updated(
 pub(in crate::cockpit) async fn comment_on_work_item(
     work_item_id: &str,
     body: &str,
-) -> Option<String> {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/workitems/comment", crate::bff_base()))
-        .json(&serde_json::json!({ "work_item_id": work_item_id, "body": body }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    // `ok` must be truthy; surface the url it returns.
-    if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
-        Some(
-            v.get("url")
-                .and_then(|u| u.as_str())
-                .unwrap_or_default()
-                .to_string(),
-        )
-    } else {
-        None
+) -> crate::delivery_notice::Delivery<String> {
+    use crate::delivery_notice::Delivery;
+    let answer: Option<serde_json::Value> = async {
+        reqwest::Client::new()
+            .post(format!("{}/api/workitems/comment", crate::bff_base()))
+            .json(&serde_json::json!({ "work_item_id": work_item_id, "body": body }))
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()
     }
+    .await;
+    let Some(v) = answer else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        // `ok` must be truthy; surface the url it returns.
+        if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+            Some(
+                v.get("url")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        } else {
+            None
+        }
+    })
 }
 
 /// Set (link) a parent issue for a work item (`POST /api/workitems/set-parent`). Returns

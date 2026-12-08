@@ -145,6 +145,16 @@ pub(crate) async fn start_run(
             .into_response();
     }
 
+    // The project's limits (#673), read now, at the run start: a change saved while a run is
+    // going applies from the next start. A saved limit that cannot be read refuses the start.
+    if let Some(why) = super::run_start_limits_refusal(&state) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": why, "reason": why, "story_id": story_id })),
+        )
+            .into_response();
+    }
+
     // Repository pre-flight (live runs only; the scripted run writes no code): a unit that
     // should work in a repository but cannot (no branch selected, no local clone, ...) is
     // refused here with the reason, never silently handed to the greenfield scaffolder.
@@ -325,19 +335,34 @@ pub(crate) async fn resume_governed_run(
     directive: &str,
 ) -> Result<(String, &'static str), &'static str> {
     // Guard: a checkpoint resumes at most once.
-    if state.checkpoints.mark_resumed(&checkpoint.id).is_none() {
+    if state
+        .checkpoints
+        .get(&checkpoint.id)
+        .is_none_or(|c| c.resumed.is_some())
+    {
         return Err("checkpoint already resumed or unknown");
     }
     let live = live_mode_enabled();
     let mode = if live { "live" } else { "scripted" };
     let story_id = checkpoint.story_id.clone();
+    // Agents at once (#673): a resumed run takes an agent again. A refused resume leaves the
+    // checkpoint unconsumed, so the owner can resume it once a slot is free.
+    let (run_id, refused) =
+        super::create_run_within_limits(state, &story_id, mode, crate::run::RunKind::Watched);
+    if refused.is_some() {
+        return Ok((run_id, mode));
+    }
+    if state.checkpoints.mark_resumed(&checkpoint.id).is_none() {
+        // Another resume consumed it between the check and now.
+        state
+            .runs
+            .fail_with_reason(&run_id, "This checkpoint was already resumed.".to_string());
+        return Err("checkpoint already resumed or unknown");
+    }
     let (title, desc) = match state.stories.get(&story_id).await {
         Ok(Some(s)) => (s.title, s.description),
         _ => (story_id.clone(), String::new()),
     };
-    let run_id = state
-        .runs
-        .create(&story_id, mode, crate::run::RunKind::Watched);
     state
         .record_governance(
             camerata_persistence::GovernanceEvent::info(run_id.clone(), "run_started", "system")
@@ -688,7 +713,12 @@ pub(crate) async fn start_governed_run(
     let live = live_mode_enabled();
     let mode = if live { "live" } else { "scripted" };
     let kind_label = format!("{kind:?}");
-    let run_id = state.runs.create(story_id, mode, kind);
+    // Agents at once (#673): checked under the runs lock with the run's creation. A refused
+    // start is a run that failed with the sentence; it never reaches an agent.
+    let (run_id, refused) = super::create_run_within_limits(state, story_id, mode, kind);
+    if refused.is_some() {
+        return (run_id, mode);
+    }
     state
         .record_governance(
             camerata_persistence::GovernanceEvent::info(run_id.clone(), "run_started", "system")
@@ -726,11 +756,16 @@ pub(crate) async fn start_governed_run(
 
         // The active project's loop-guard ceiling (#29) governs how many times a dirty
         // stage may bounce-and-revise before its residual violations are surfaced.
-        let max_iterations = state
-            .projects
-            .active()
-            .map(|p| p.max_iterations)
-            .unwrap_or(1);
+        // Read through the project's limits (the Loop guard row of Settings, This project,
+        // Limits). This is a second read of the project, after the one that admitted the run
+        // under the runs lock; a save landing between the two applies from the next run start.
+        let max_iterations = match super::run_start_limits(state) {
+            Ok(limits) => limits.loop_guard(),
+            Err(sentence) => {
+                state.runs.fail_with_reason(&rid, sentence);
+                return (run_id, mode);
+            }
+        };
 
         // ── Brownfield vs. greenfield dispatch ────────────────────────────────
         //
@@ -879,34 +914,40 @@ pub(crate) async fn start_governed_run(
                         let rid_register = rid.clone();
                         // The lead and its children act as one run: one spend meter (the
                         // project's dev run limit), one read log, one governance trail.
-                        let live_controls = live_fleet::greenfield_run_controls(
+                        // The project's limits are read here, at the run start (#673); a saved
+                        // limit that cannot be read stops the run with the sentence naming it.
+                        match live_fleet::greenfield_run_controls(
                             greenfield_project.as_ref(),
                             state.governance_log.clone(),
                             &rid,
-                        );
-                        let handle = tokio::spawn(async move {
-                            live_fleet::execute_live_run_tiered(
-                                store,
-                                rid,
-                                title,
-                                desc,
-                                map,
-                                max_iterations,
-                                skip_layer2,
-                                vision_enabled,
-                                live_registry,
-                                live_policy,
-                                live_creds,
-                                live_limiter,
-                                live_backend,
-                                live_controls,
-                            )
-                            .await;
-                            runs_for_clear.clear_abort(&rid_for_clear);
-                        });
-                        state
-                            .runs
-                            .register_abort(&rid_register, handle.abort_handle());
+                        ) {
+                            Err(why) => state.runs.fail_with_reason(&rid, why.sentence),
+                            Ok(live_controls) => {
+                                let handle = tokio::spawn(async move {
+                                    live_fleet::execute_live_run_tiered(
+                                        store,
+                                        rid,
+                                        title,
+                                        desc,
+                                        map,
+                                        max_iterations,
+                                        skip_layer2,
+                                        vision_enabled,
+                                        live_registry,
+                                        live_policy,
+                                        live_creds,
+                                        live_limiter,
+                                        live_backend,
+                                        live_controls,
+                                    )
+                                    .await;
+                                    runs_for_clear.clear_abort(&rid_for_clear);
+                                });
+                                state
+                                    .runs
+                                    .register_abort(&rid_register, handle.abort_handle());
+                            }
+                        }
                     }
                     // Single-model path (back-compat): one operator-wide model for every agent.
                     None => {
@@ -1758,12 +1799,29 @@ pub(crate) async fn sign_off_run(
         }
         let markdown = crate::evidence::render_pr_markdown(&evidence_for_pr);
 
-        if let Some((owner, repo_name)) = pr_repo.split_once('/') {
+        // #785: a client engagement's repository is never written to without the approval step.
+        // The sign-off itself is already recorded; only the comment is skipped, with the notice.
+        let refused = crate::client_delivery::refuse_client_delivery(&state.projects, None)
+            .and_then(|()| crate::client_delivery::refuse_client_repo(&state.projects, pr_repo));
+        if refused.is_err() {
+            state.uow.append_history(
+                &run.story_id,
+                "evidence_pr_comment_skipped",
+                crate::client_delivery::NOTICE,
+            );
+            uow = state.uow.get_or_create(&run.story_id);
+        } else if let Some((owner, repo_name)) = pr_repo.split_once('/') {
             let token = state.github_token().unwrap_or_default();
-            let comment_url =
-                crate::arm::post_pr_comment(owner, repo_name, pr_number, &markdown, &token)
-                    .await
-                    .unwrap_or_default(); // graceful degradation: None on any failure
+            let comment_url = crate::arm::post_pr_comment(
+                &state.projects,
+                owner,
+                repo_name,
+                pr_number,
+                &markdown,
+                &token,
+            )
+            .await
+            .unwrap_or_default(); // graceful degradation: None on any failure
 
             if let Some(url) = comment_url {
                 // Record the PR comment link in the UoW history (best-effort update).
@@ -1882,11 +1940,12 @@ pub(crate) async fn post_clarification(
         if let Ok(Some(story)) = state.stories.get(&story_id).await {
             if let Some(reference) = story.external_ref.as_ref() {
                 let questions = [req.question.clone()];
+                // #785: a client engagement's repository is never written to; the question
+                // stays in the local record.
                 if let Err(e) = state
                     .provider
                     .current()
-                    .provider
-                    .post_clarifying_questions(reference, &questions)
+                    .post_clarifying_questions(&state.projects, reference, &questions)
                     .await
                 {
                     eprintln!("[camerata-server] clarify write-back to tracker failed: {e}");

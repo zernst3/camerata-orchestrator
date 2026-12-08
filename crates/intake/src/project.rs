@@ -165,7 +165,7 @@ impl Project {
             return Err(LifecycleError::OnboardingFrozen);
         }
         self.onboarding_frozen = true;
-        self.stories = stories.clone();
+        self.stories.clone_from(&stories);
         let session = RefinementSession::pre_build(session_id, stories);
         self.sessions.push(session);
         self.phase = Phase::Refining;

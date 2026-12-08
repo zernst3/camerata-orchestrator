@@ -634,7 +634,7 @@ fn apply_verdicts_reads_the_complete_verdicts_of_a_reply_cut_off_mid_object() {
         "the unfinished verdict is not guessed at"
     );
 
-    let none = apply_verdicts(r#"{"verdicts":[{"index":0,"sev"#, findings.clone());
+    let none = apply_verdicts(r#"{"verdicts":[{"index":0,"sev"#, findings);
     assert_eq!(none.len(), 3);
     assert!(none.iter().all(|f| f.severity == "medium"));
 }

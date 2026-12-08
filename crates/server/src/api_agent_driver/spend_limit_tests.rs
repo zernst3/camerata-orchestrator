@@ -146,7 +146,7 @@ async fn a_driver_with_no_limit_is_not_stopped_by_spend() {
     let outcome = driver.run(&role(), "go").await.unwrap();
     assert_eq!(
         completer.calls(),
-        MAX_ITERATIONS,
+        DriverControls::without_a_run().agent_limits().agent_turns(),
         "only the turn cap bounds it"
     );
     assert!(
@@ -238,7 +238,7 @@ async fn a_child_sharing_the_meter_spends_against_the_parents_limit() {
     // A child built from the parent's controls spends $10 through the same meter.
     let controls = DriverControls {
         spend: Some(parent.spend_meter()),
-        ..DriverControls::default()
+        ..DriverControls::without_a_run()
     };
     let child_completer = Spendthrift::new(1_000_000, 0);
     let child = apply_controls(

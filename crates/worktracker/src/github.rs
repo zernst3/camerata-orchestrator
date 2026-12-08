@@ -400,7 +400,7 @@ pub fn parse_issues(json: &str) -> anyhow::Result<Vec<InboundWorkItemEvent>> {
                 body: None,
                 delivery_id: format!("github-poll-{id_str}"),
                 is_echo: false,
-                occurred_at: issue.updated_at.clone(),
+                occurred_at: issue.updated_at,
             }
         })
         .collect();
@@ -486,25 +486,31 @@ impl<T: HttpTransport> GithubProvider<T> {
         })
     }
 
-    fn issue_url(coord: &RepoCoord, number: &str) -> String {
-        format!(
+    /// The issue number as it goes into a URL path: ASCII digits only. Anything else (a `/`, a
+    /// `..`, a `?`) could address another repository once the path is collapsed, so it is refused
+    /// before a request is built (#785).
+    fn issue_number(number: &str) -> anyhow::Result<&str> {
+        if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+            Ok(number)
+        } else {
+            anyhow::bail!("GitHub issue number must be digits only: {number:?}")
+        }
+    }
+
+    fn issue_url(coord: &RepoCoord, number: &str) -> anyhow::Result<String> {
+        let number = Self::issue_number(number)?;
+        Ok(format!(
             "https://api.github.com/repos/{}/{}/issues/{number}",
             coord.owner, coord.repo
-        )
+        ))
     }
 
-    fn labels_url(coord: &RepoCoord, number: &str) -> String {
-        format!(
-            "https://api.github.com/repos/{}/{}/issues/{number}/labels",
-            coord.owner, coord.repo
-        )
+    fn labels_url(coord: &RepoCoord, number: &str) -> anyhow::Result<String> {
+        Ok(format!("{}/labels", Self::issue_url(coord, number)?))
     }
 
-    fn comments_url(coord: &RepoCoord, number: &str) -> String {
-        format!(
-            "https://api.github.com/repos/{}/{}/issues/{number}/comments",
-            coord.owner, coord.repo
-        )
+    fn comments_url(coord: &RepoCoord, number: &str) -> anyhow::Result<String> {
+        Ok(format!("{}/comments", Self::issue_url(coord, number)?))
     }
 
     fn poll_url(coord: &RepoCoord, cursor: Option<&str>) -> String {
@@ -521,7 +527,7 @@ impl<T: HttpTransport> WorkItemProvider for GithubProvider<T> {
 
     async fn ingest_story(&self, reference: &ExternalRef) -> anyhow::Result<CanonicalStory> {
         let coord = self.resolve_coord(reference)?;
-        let url = Self::issue_url(&coord, &reference.external_id);
+        let url = Self::issue_url(&coord, &reference.external_id)?;
         let resp = self.transport.get(&url).await?;
         if resp.status < 200 || resp.status >= 300 {
             anyhow::bail!(
@@ -553,7 +559,7 @@ impl<T: HttpTransport> WorkItemProvider for GithubProvider<T> {
         let state_value = if closed { "closed" } else { "open" };
         let patch_body = serde_json::to_string(&serde_json::json!({ "state": state_value }))
             .unwrap_or_else(|_| format!(r#"{{"state":"{state_value}"}}"#));
-        let issue_url = Self::issue_url(&coord, number);
+        let issue_url = Self::issue_url(&coord, number)?;
         let patch_resp = self.transport.post(&issue_url, &patch_body).await?;
         if patch_resp.status >= 300 {
             anyhow::bail!(
@@ -579,7 +585,7 @@ impl<T: HttpTransport> WorkItemProvider for GithubProvider<T> {
 
         let labels_body = serde_json::to_string(&serde_json::json!({ "labels": labels }))
             .unwrap_or_else(|_| r#"{"labels":[]}"#.to_string());
-        let labels_url = Self::labels_url(&coord, number);
+        let labels_url = Self::labels_url(&coord, number)?;
         let labels_resp = self.transport.put(&labels_url, &labels_body).await?;
         if labels_resp.status >= 300 {
             anyhow::bail!(
@@ -594,7 +600,7 @@ impl<T: HttpTransport> WorkItemProvider for GithubProvider<T> {
         let md = status_rollup_md(report);
         let comment_body = serde_json::to_string(&serde_json::json!({ "body": md }))
             .unwrap_or_else(|_| format!(r#"{{"body":"{}"}}"#, md.replace('"', "\\\"")));
-        let comments_url = Self::comments_url(&coord, number);
+        let comments_url = Self::comments_url(&coord, number)?;
         let comment_resp = self.transport.post(&comments_url, &comment_body).await?;
         if comment_resp.status >= 300 {
             anyhow::bail!(
@@ -617,7 +623,7 @@ impl<T: HttpTransport> WorkItemProvider for GithubProvider<T> {
         let md = clarifying_questions_md_with_marker(&reference.external_id, questions);
         let body = serde_json::to_string(&serde_json::json!({ "body": md }))
             .unwrap_or_else(|_| format!(r#"{{"body":"{}"}}"#, md.replace('"', "\\\"")));
-        let url = Self::comments_url(&coord, &reference.external_id);
+        let url = Self::comments_url(&coord, &reference.external_id)?;
         let resp = self.transport.post(&url, &body).await?;
         if resp.status < 200 || resp.status >= 300 {
             anyhow::bail!(
@@ -1421,6 +1427,45 @@ mod tests {
             comment_body.contains("camerata.internal/provenance"),
             "rollup comment must contain provenance URL: {comment_body}"
         );
+    }
+
+    const PATH_FORM_ID: &str = "5/../../../../client/api/issues/7";
+
+    #[tokio::test]
+    async fn a_path_form_issue_id_builds_no_request_on_any_provider_call() {
+        let transport = FakeTransport::new()
+            .on("GET", "/issues", 200, SINGLE_ISSUE_JSON)
+            .on("POST", "/issues", 200, "{}")
+            .on("PUT", "/labels", 200, "[]")
+            .on("POST", "/comments", 201, r#"{"id":1}"#);
+        let provider = GithubProvider::new(test_config(), transport);
+        let bad = github_ref(PATH_FORM_ID);
+        assert!(provider.ingest_story(&bad).await.is_err());
+        let report = make_report(FeatureStatus::Done);
+        assert!(provider.push_status(&bad, &report).await.is_err());
+        assert!(provider
+            .post_clarifying_questions(&bad, &["q".to_string()])
+            .await
+            .is_err());
+        assert!(
+            provider.transport.recorded_calls().is_empty(),
+            "a non-numeric issue id must not reach the transport"
+        );
+    }
+
+    #[test]
+    fn issue_urls_accept_digits_only() {
+        let coord = RepoCoord {
+            owner: "o".into(),
+            repo: "r".into(),
+        };
+        for bad in ["", "7/x", "..", "7?x", "7#", "-1", "7 ", "٣"] {
+            assert!(
+                GithubProvider::<FakeTransport>::issue_url(&coord, bad).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(GithubProvider::<FakeTransport>::comments_url(&coord, "42").is_ok());
     }
 
     #[tokio::test]

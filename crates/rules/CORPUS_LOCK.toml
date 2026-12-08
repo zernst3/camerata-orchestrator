@@ -12,6 +12,7 @@
 
 [rules]
 "AGENTIC-NO-TEST-TAMPER-1" = { version = 4, hash = "sha256:2343f09ade0f703e89b750a6f1f41fd3580887038a2fbc37a42dfcdfe351d0ee" }
+"AI-APP-NO-BROWSER-PROVIDER-CALLS-1" = { version = 3, hash = "sha256:d6db301a6c2859047b6aab7ce25da3a5c096e168bd0f1b7bdb66d6dfd3566c8b" }
 "ARCH-API-DTOS-1" = { version = 4, hash = "sha256:7d85914bc72182fec3ec9a3060f9dab1a218d43873befa04f2296ae1d5054853" }
 "ARCH-API-VERSIONING-1" = { version = 4, hash = "sha256:0a1c417964d087a224f54960bb1206f36f1e2dc7da9e27e7377991e3d1f6a52d" }
 "ARCH-BOUNDARY-VALIDATION-1" = { version = 4, hash = "sha256:1fd02f6b54faac6b3c49bddfc9130d2a91dd33bfd033199a5c611cdd04df43bf" }

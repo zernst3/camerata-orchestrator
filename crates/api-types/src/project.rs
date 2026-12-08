@@ -388,6 +388,14 @@ pub struct ReviewSettings {
     /// a project file that never moved is unchanged.
     #[serde(default, skip_serializing_if = "is_false")]
     pub finder_moved_to_agent: bool,
+    /// The agent finder's rule index (#787), experimental and off by default. On, each piece's
+    /// `checklist.md` is an index (one line per rule) and each rule's text is its own file the
+    /// agent opens when the rule is relevant; an answer that needs a rule's text counts only once
+    /// the trace shows its file was read. Off, the checklist is the whole text as before. Set only
+    /// on the project or by the `--finder-rule-index` flag, never by the environment. Not written
+    /// while off, so a project file stays as it was until it is turned on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub finder_rule_index: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -426,6 +434,8 @@ struct StoredReviewSettings {
     finder: Option<ProjectFinder>,
     #[serde(default)]
     finder_moved_to_agent: bool,
+    #[serde(default)]
+    finder_rule_index: bool,
 }
 
 impl From<StoredReviewSettings> for ReviewSettings {
@@ -448,6 +458,7 @@ impl From<StoredReviewSettings> for ReviewSettings {
             sample_size_per_run: stored.sample_size_per_run,
             finder,
             finder_moved_to_agent,
+            finder_rule_index: stored.finder_rule_index,
         }
     }
 }
@@ -556,6 +567,7 @@ impl Default for ReviewSettings {
             sample_size_per_run: default_sample_size_per_run(),
             finder: ProjectFinder::default(),
             finder_moved_to_agent: false,
+            finder_rule_index: false,
         }
     }
 }
@@ -704,6 +716,28 @@ mod review_settings_tests {
         assert!(!serde_json::to_string(&ReviewSettings::default())
             .unwrap()
             .contains("finder_moved_to_agent"));
+    }
+
+    /// #787: the rule index is off for a new project and for one saved before it existed. A
+    /// project with it off writes no key (its file is unchanged); on survives a save.
+    #[test]
+    fn the_rule_index_is_off_by_default_and_written_only_when_on() {
+        assert!(!ReviewSettings::default().finder_rule_index);
+        assert!(!ReviewSettings::for_new_project().finder_rule_index);
+        assert!(!ReviewSettings::legacy().finder_rule_index);
+        let old: ReviewSettings = serde_json::from_str(r#"{"finder":"agent"}"#).unwrap();
+        assert!(!old.finder_rule_index);
+        assert!(!serde_json::to_string(&ReviewSettings::default())
+            .unwrap()
+            .contains("finder_rule_index"));
+        let on = ReviewSettings {
+            finder_rule_index: true,
+            ..ReviewSettings::default()
+        };
+        let text = serde_json::to_string(&on).unwrap();
+        assert!(text.contains(r#""finder_rule_index":true"#), "{text}");
+        let reloaded: ReviewSettings = serde_json::from_str(&text).unwrap();
+        assert!(reloaded.finder_rule_index);
     }
 
     #[test]

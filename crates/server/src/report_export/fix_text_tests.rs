@@ -130,9 +130,12 @@ async fn a_code_span_in_fix_text_prints_without_its_backticks() {
         "Move the key out of apps/web/.env.production and rename VITE_KEY. Redeploy afterwards."
     );
     let data = render_data_json(&json).unwrap();
-    let pdf = crate::report_export::compile_pdf_from_data(&data)
-        .await
-        .expect("the PDF compiles");
+    let pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &data,
+    )
+    .await
+    .expect("the PDF compiles");
     // Test-only hook, the same one `addition_tests` documents: keep the PDF for a look.
     if let Ok(out) = std::env::var("CAMERATA_RENDER_OUT") {
         std::fs::write(out, &pdf).expect("write the PDF for a look");
@@ -446,9 +449,12 @@ async fn the_production_path_sends_the_same_text_and_code_runs_to_every_surface(
             .collect();
         assert_eq!(sent, codes, "{raw}");
         // And the PDF prints that text.
-        let pdf = crate::report_export::compile_pdf_from_data(&data)
-            .await
-            .expect("the PDF compiles");
+        let pdf = crate::report_export::compile_pdf_from_data(
+            &crate::release_gate::ReleaseAssembly::for_tests(),
+            &data,
+        )
+        .await
+        .expect("the PDF compiles");
         // Test-only hook (like CAMERATA_RENDER_OUT in `addition_tests`): keep each case's PDF
         // in this directory for a look.
         if let Ok(dir) = std::env::var("CAMERATA_RENDER_OUT_DIR") {
@@ -563,9 +569,12 @@ async fn the_pdf_keeps_the_backticks_of_a_command_substitution() {
     assert!(which_typst().is_some(), "typst must be on PATH");
     let json = escalation_json_for("Run `` echo `date` `` to stamp it").await;
     let data = render_data_json(&json).unwrap();
-    let pdf = crate::report_export::compile_pdf_from_data(&data)
-        .await
-        .expect("the PDF compiles");
+    let pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &data,
+    )
+    .await
+    .expect("the PDF compiles");
     let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
     let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("echo"), "{flat}");
@@ -615,9 +624,12 @@ async fn the_segments_come_from_the_redacted_and_reviewed_fix_text() {
         (json, data)
     };
     let pdf_text = |data: String| async move {
-        let pdf = crate::report_export::compile_pdf_from_data(&data)
-            .await
-            .expect("the PDF compiles");
+        let pdf = crate::report_export::compile_pdf_from_data(
+            &crate::release_gate::ReleaseAssembly::for_tests(),
+            &data,
+        )
+        .await
+        .expect("the PDF compiles");
         pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts")
     };
 
@@ -775,9 +787,12 @@ async fn a_secret_in_a_reviewers_edit_never_reaches_the_runs() {
         !data.contains(&secret),
         "the data sent to Typst carries the secret"
     );
-    let pdf = crate::report_export::compile_pdf_from_data(&data)
-        .await
-        .expect("the PDF compiles");
+    let pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &data,
+    )
+    .await
+    .expect("the PDF compiles");
     let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
     assert!(!text.contains(&secret), "the PDF carries the secret");
     // The rest of the edit is rendered (anti-vacuity).
@@ -1023,7 +1038,8 @@ const EXPECTED_CHANGES: &[(&str, &str)] = &[
 ];
 
 /// The number of option remediation texts in the shipped rule library. Update with the corpus.
-const EXPECTED_CORPUS_TEXTS: usize = 537;
+/// 538 since #371 (`AI-APP-NO-BROWSER-PROVIDER-CALLS-1`).
+const EXPECTED_CORPUS_TEXTS: usize = 538;
 /// The number of fixture fix texts found in the repo's Rust sources. Update when fixtures change.
 /// 30 since #454: `chat_finding/tests.rs` holds one ("Bind the input as a parameter.").
 const EXPECTED_FIXTURE_TEXTS: usize = 30;

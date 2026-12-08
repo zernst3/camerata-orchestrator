@@ -125,8 +125,9 @@ impl DraftStore {
     pub fn at(path: PathBuf, live_ids: &[String]) -> Self {
         let mut notices: Vec<Notice> = Vec::new();
         let mut mem: HashMap<String, serde_json::Value> = HashMap::new();
+        let path = Arc::new(path);
         let store = Self {
-            path: Some(Arc::new(path.clone())),
+            path: Some(Arc::clone(&path)),
             mem: Arc::new(Mutex::new(HashMap::new())),
             notice: Arc::new(Mutex::new(Vec::new())),
         };
@@ -179,7 +180,7 @@ impl DraftStore {
                 }
                 Self::merge(&mut mem, eligible, false);
                 if let Ok(mut m) = store.mem.lock() {
-                    *m = mem.clone();
+                    (*m).clone_from(&mem);
                 }
                 let all_written = ids.iter().all(|id| store.write_project(id).is_ok());
                 // The shared file is moved aside only when every project in it is accounted for:
@@ -190,7 +191,7 @@ impl DraftStore {
                     .iter()
                     .all(|id| own_ids.contains(id) || (live_ids.contains(id) && ids.contains(id)));
                 if !live_ids.is_empty() && all_written && accounted {
-                    let _ = std::fs::rename(&path, Self::backup_name(&path));
+                    let _ = std::fs::rename(path.as_path(), Self::backup_name(&path));
                 }
             }
         }

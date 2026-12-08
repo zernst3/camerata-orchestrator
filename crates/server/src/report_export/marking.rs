@@ -99,8 +99,9 @@ pub struct PatternJson {
     pub severity: String,
     /// Every site of the sub-group that is not a false positive.
     pub site_count: usize,
-    /// Of those, the sites still to fix, and the ones accepted as a risk.
-    pub open_sites: usize,
+    /// Of those, the places still to do (a row no acceptance, baseline record or waiver covers),
+    /// and the ones accepted as a risk.
+    pub to_do_places: usize,
     pub ignored_sites: usize,
     /// Sites by review level wire name.
     pub review_levels: std::collections::BTreeMap<String, usize>,
@@ -111,7 +112,12 @@ pub struct PatternJson {
     /// The primary site's own fix for its code.
     pub worked_example: String,
     pub folders: Vec<String>,
-    pub sequence: String,
+    /// The Fix's class ([`crate::review_tree::class_of_fix`]), carried typed (#285: once the word
+    /// it prints, under the name of a rule that no longer exists). The PDF data writes it as the
+    /// word the Fix plan prints, and as nothing for a Fix whose every place is accepted, which has
+    /// no order to print.
+    #[serde(serialize_with = "fix_order_word")]
+    pub fix_order: crate::review_tree::FixClass,
     /// "N sites, see Sites sheet, filter Group = <id>": the PDF names no individual site here.
     pub pointer: String,
     /// The repository the Fix is in (a Fix is in one repository).
@@ -120,6 +126,17 @@ pub struct PatternJson {
     /// The id of the Task the Fix belongs to (#690).
     #[serde(default)]
     pub task_id: String,
+}
+
+/// A pattern's class as the PDF data writes it: the Fix plan's word, empty for accepted risk.
+fn fix_order_word<S: serde::Serializer>(
+    class: &crate::review_tree::FixClass,
+    out: S,
+) -> Result<S::Ok, S::Error> {
+    match class {
+        crate::review_tree::FixClass::AcceptedRisk => out.serialize_str(""),
+        other => out.serialize_str(crate::xlsx_export::vocabulary::fix_class_label(*other)),
+    }
 }
 
 /// One Task as the PDF lists it (#690): one thing a developer needs to do.

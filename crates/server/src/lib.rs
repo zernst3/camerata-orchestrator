@@ -31,6 +31,11 @@
 //! router, which is the property the first paragraph above describes and which has
 //! not changed.
 
+// Forging a `release_gate::ReleaseAssembly` without its private field takes `unsafe`
+// (`mem::zeroed`, `transmute`). The workspace lint table forbids it too; saying it here keeps the
+// rule in the crate's own source (#281).
+#![forbid(unsafe_code)]
+
 pub mod ai_audit;
 pub mod api_agent_driver;
 pub mod app_dirs;
@@ -41,6 +46,7 @@ mod chat_review_context;
 pub mod checkpoint;
 pub mod clarify;
 pub mod clarify_resume;
+pub mod client_delivery;
 pub mod client_lock;
 pub mod client_provenance;
 pub mod client_source;
@@ -70,6 +76,7 @@ pub(crate) mod export_rules;
 pub mod feature_flags;
 pub mod finding_status;
 pub mod fix;
+pub mod fix_work_counts;
 pub mod follow_reviewers;
 pub mod github_issues;
 mod governed_push;
@@ -122,6 +129,7 @@ pub mod remediation;
 pub mod remediation_plan;
 /// H5: compare two runs of the same scan (`camerata repeatability`, the consensus option).
 pub mod repeatability;
+pub mod repo_path_rule;
 pub mod report_export;
 pub mod review_agent;
 /// The review tree's cross-run site matching (`match_runs`); the stable site key it matches on is
@@ -130,6 +138,7 @@ pub mod review_tree;
 pub mod review_view;
 pub mod routine;
 pub mod run;
+pub mod run_clock;
 pub mod run_health;
 pub mod run_import;
 pub mod run_plan;
@@ -1389,6 +1398,139 @@ impl AppState {
         );
     }
 
+    /// Open every store of the data folder `dir` (`<data dir>/camerata`), as `serve` does.
+    ///
+    /// On a first launch the folder does not exist yet: it is made first (readable by this user
+    /// only), so the governance event log, the feedback store and the orchestrator decision log
+    /// open on a brand new data folder instead of warning that they could not (#858). When it
+    /// cannot be made, that is said as an error and each store that then fails to open still
+    /// warns that it could not, as before: governance events are never lost without a word.
+    fn open_data_folder(&mut self, dir: &std::path::Path) {
+        if !dir.exists() {
+            if let Err(e) = crate::run_store::create_private_dir(dir) {
+                tracing::error!(
+                    path = %dir.display(),
+                    error = %e,
+                    "the data folder could not be made; the stores kept in it will not open"
+                );
+            }
+        }
+        self.open_json_stores(dir);
+        // Central artifact store (ROUTE-A): per-story decision records + investigation
+        // notes are versioned here. Opened on the same data dir as the other stores.
+        // Best-effort: if the store can't be opened (no runtime handle, or sqlx error),
+        // the UoW keeps its inline-decisions behaviour so the app still runs.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let db_path = dir.join("artifacts.db");
+            let opened = tokio::task::block_in_place(|| {
+                handle.block_on(camerata_persistence::SqliteStore::open_path(&db_path))
+            });
+            if let Ok(store) = opened {
+                let store: Arc<dyn camerata_persistence::ArtifactStore> = Arc::new(store);
+                self.artifacts = Some(store.clone());
+                self.uow = std::mem::take(&mut self.uow).with_artifacts(store);
+            }
+
+            // Enforcement-catch ledger: append-only SQLite log of every gate deny,
+            // layer-2 bounce, and floor audit catch. Opened best-effort (fail-soft):
+            // if it can't open, a no-op ledger is used and runs/scans are unaffected.
+            let ledger_path = dir.join("enforcement_catches.db");
+            self.enforcement_ledger = tokio::task::block_in_place(|| {
+                handle.block_on(crate::enforcement_ledger::EnforcementLedger::open(
+                    &ledger_path,
+                ))
+            });
+
+            // Governance-event audit trail (Phase H1 foundation): a READABLE SQLite
+            // log of a governed run's lifecycle (run started, agent steps, gate
+            // verdicts, escalations, sign-off, commit/PR gates, how it finished).
+            // Opened best-effort, same fail-soft pattern as the enforcement ledger
+            // above: on open failure, log a warning and leave `governance_log` as
+            // `None` so startup and every run/scan path is unaffected. No lifecycle
+            // site calls `record_governance` yet in this phase; that instrumentation
+            // is a later phase; this just wires the plumbing.
+            let governance_path = dir.join("governance_events.db");
+            self.governance_log = match tokio::task::block_in_place(|| {
+                handle.block_on(camerata_persistence::GovernanceLog::open(&governance_path))
+            }) {
+                Ok(log) => {
+                    tracing::info!(
+                        path = %governance_path.display(),
+                        "governance-event log opened"
+                    );
+                    Some(Arc::new(log))
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        path = %governance_path.display(),
+                        error = %e,
+                        "governance-event log could not open; governance events will \
+                         not be recorded this session"
+                    );
+                    None
+                }
+            };
+
+            // Product-Owner feedback loop: the defect-report store (auto-capture +
+            // click-to-report ingest). Opened best-effort, same fail-soft pattern as
+            // the governance log above: on open failure, log a warning and leave
+            // `feedback_store` as `None` so startup and every request path is
+            // unaffected (the endpoints degrade to `{ ok: false, ... }` / empty
+            // lists rather than a 500).
+            let feedback_path = dir.join("feedback.db");
+            self.feedback_store = match tokio::task::block_in_place(|| {
+                handle.block_on(camerata_persistence::FeedbackStore::open(&feedback_path))
+            }) {
+                Ok(store) => {
+                    tracing::info!(
+                        path = %feedback_path.display(),
+                        "feedback store opened"
+                    );
+                    Some(Arc::new(store))
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        path = %feedback_path.display(),
+                        error = %e,
+                        "feedback store could not open; defect reports will not be \
+                         recorded this session"
+                    );
+                    None
+                }
+            };
+
+            // The confidence engine's decision + calibration store. Opened
+            // best-effort, same fail-soft pattern as the stores above: on open
+            // failure, log a warning and leave `orchestrator_decisions` as `None`
+            // so startup is unaffected (no lifecycle site calls
+            // `record_orchestrator_decision` yet; that instrumentation is the
+            // orchestrator-loop phase; this just wires the plumbing).
+            let orchestrator_decisions_path = dir.join("orchestrator_decisions.db");
+            self.orchestrator_decisions = match tokio::task::block_in_place(|| {
+                handle.block_on(camerata_persistence::OrchestratorDecisionLog::open(
+                    &orchestrator_decisions_path,
+                ))
+            }) {
+                Ok(log) => {
+                    tracing::info!(
+                        path = %orchestrator_decisions_path.display(),
+                        "orchestrator-decision log opened"
+                    );
+                    Some(Arc::new(log))
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        path = %orchestrator_decisions_path.display(),
+                        error = %e,
+                        "orchestrator-decision log could not open; decisions will not \
+                         be recorded this session"
+                    );
+                    None
+                }
+            };
+        }
+    }
+
     /// The REAL runtime state: a CLEAN SLATE (no seeded stories, clarifications,
     /// or routines) plus the provider selected from the environment (GitHub when
     /// `CAMERATA_GITHUB_TOKEN` is set, native otherwise). This is what `serve`
@@ -1408,120 +1550,7 @@ impl AppState {
         // restart. Falls back to an in-memory store if the data dir can't be
         // resolved (the app still runs; it just won't persist that session).
         if let Some(dir) = crate::app_dirs::camerata_dir() {
-            state.open_json_stores(&dir);
-            // Central artifact store (ROUTE-A): per-story decision records + investigation
-            // notes are versioned here. Opened on the same data dir as the other stores.
-            // Best-effort: if the store can't be opened (no runtime handle, or sqlx error),
-            // the UoW keeps its inline-decisions behaviour so the app still runs.
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                let db_path = dir.join("artifacts.db");
-                let opened = tokio::task::block_in_place(|| {
-                    handle.block_on(camerata_persistence::SqliteStore::open_path(&db_path))
-                });
-                if let Ok(store) = opened {
-                    let store: Arc<dyn camerata_persistence::ArtifactStore> = Arc::new(store);
-                    state.artifacts = Some(store.clone());
-                    state.uow = state.uow.with_artifacts(store);
-                }
-
-                // Enforcement-catch ledger: append-only SQLite log of every gate deny,
-                // layer-2 bounce, and floor audit catch. Opened best-effort (fail-soft):
-                // if it can't open, a no-op ledger is used and runs/scans are unaffected.
-                let ledger_path = dir.join("enforcement_catches.db");
-                state.enforcement_ledger = tokio::task::block_in_place(|| {
-                    handle.block_on(crate::enforcement_ledger::EnforcementLedger::open(
-                        &ledger_path,
-                    ))
-                });
-
-                // Governance-event audit trail (Phase H1 foundation): a READABLE SQLite
-                // log of a governed run's lifecycle (run started, agent steps, gate
-                // verdicts, escalations, sign-off, commit/PR gates, how it finished).
-                // Opened best-effort, same fail-soft pattern as the enforcement ledger
-                // above: on open failure, log a warning and leave `governance_log` as
-                // `None` so startup and every run/scan path is unaffected. No lifecycle
-                // site calls `record_governance` yet in this phase — that instrumentation
-                // is a later phase; this just wires the plumbing.
-                let governance_path = dir.join("governance_events.db");
-                state.governance_log = match tokio::task::block_in_place(|| {
-                    handle.block_on(camerata_persistence::GovernanceLog::open(&governance_path))
-                }) {
-                    Ok(log) => {
-                        tracing::info!(
-                            path = %governance_path.display(),
-                            "governance-event log opened"
-                        );
-                        Some(Arc::new(log))
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            path = %governance_path.display(),
-                            error = %e,
-                            "governance-event log could not open; governance events will \
-                             not be recorded this session"
-                        );
-                        None
-                    }
-                };
-
-                // Product-Owner feedback loop: the defect-report store (auto-capture +
-                // click-to-report ingest). Opened best-effort, same fail-soft pattern as
-                // the governance log above: on open failure, log a warning and leave
-                // `feedback_store` as `None` so startup and every request path is
-                // unaffected (the endpoints degrade to `{ ok: false, ... }` / empty
-                // lists rather than a 500).
-                let feedback_path = dir.join("feedback.db");
-                state.feedback_store = match tokio::task::block_in_place(|| {
-                    handle.block_on(camerata_persistence::FeedbackStore::open(&feedback_path))
-                }) {
-                    Ok(store) => {
-                        tracing::info!(
-                            path = %feedback_path.display(),
-                            "feedback store opened"
-                        );
-                        Some(Arc::new(store))
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            path = %feedback_path.display(),
-                            error = %e,
-                            "feedback store could not open; defect reports will not be \
-                             recorded this session"
-                        );
-                        None
-                    }
-                };
-
-                // The confidence engine's decision + calibration store. Opened
-                // best-effort, same fail-soft pattern as the stores above: on open
-                // failure, log a warning and leave `orchestrator_decisions` as `None`
-                // so startup is unaffected (no lifecycle site calls
-                // `record_orchestrator_decision` yet — that instrumentation is the
-                // orchestrator-loop phase; this just wires the plumbing).
-                let orchestrator_decisions_path = dir.join("orchestrator_decisions.db");
-                state.orchestrator_decisions = match tokio::task::block_in_place(|| {
-                    handle.block_on(camerata_persistence::OrchestratorDecisionLog::open(
-                        &orchestrator_decisions_path,
-                    ))
-                }) {
-                    Ok(log) => {
-                        tracing::info!(
-                            path = %orchestrator_decisions_path.display(),
-                            "orchestrator-decision log opened"
-                        );
-                        Some(Arc::new(log))
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            path = %orchestrator_decisions_path.display(),
-                            error = %e,
-                            "orchestrator-decision log could not open; decisions will not \
-                             be recorded this session"
-                        );
-                        None
-                    }
-                };
-            }
+            state.open_data_folder(&dir);
         }
         // Feature flags: load from .camerata/features.toml (CWD-relative) with env
         // overrides applied on top. Loaded last so the flags are available to every
@@ -1562,6 +1591,11 @@ pub fn router(state: AppState) -> Router {
         state.clone(),
         crate::client_source::resolution::scope_gate,
     );
+    // Every route that can send code to a repository refuses on a client engagement, before its
+    // handler runs (#785). Layered INSIDE the source gate, so a deleted source is still reported
+    // first. The list is `client_delivery::GUARDED_ROUTES`.
+    let delivery_gate =
+        axum::middleware::from_fn_with_state(state.clone(), crate::client_delivery::delivery_gate);
     Router::new()
         .route("/api/health", get(health))
         .route("/api/rules", get(rules))
@@ -1604,7 +1638,10 @@ pub fn router(state: AppState) -> Router {
             get(export_project_ruleset).post(import_project_ruleset),
         )
         .route("/api/projects/:id/reconcile", get(reconcile_project))
-        .route("/api/projects/:id/emit", post(emit_project))
+        .route(
+            "/api/projects/:id/emit",
+            post(emit_project).layer(delivery_gate.clone()),
+        )
         // Writes into every repo's local clone (and clones a missing one): turned away with
         // `409 source_deleted` when any repo of the project had its source deleted.
         .route(
@@ -1613,7 +1650,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/projects/:id/custom", post(add_custom_rule))
         .route("/api/projects/:id/custom/delete", post(delete_custom_rule))
-        .route("/api/projects/:id/max-iterations", post(set_max_iterations))
         // Model-tiering: read/write the project's fast/balanced/strongest/vision model bindings (#63).
         .route("/api/projects/:id/tier-map", post(set_tier_map))
         // Designer (vision) band toggle: enable/disable the vision band for this project.
@@ -1638,10 +1674,6 @@ pub fn router(state: AppState) -> Router {
             post(set_client_engagement_handler),
         )
         .route(
-            "/api/projects/:id/dev-run-spend-limit",
-            post(set_dev_run_spend_limit_handler),
-        )
-        .route(
             "/api/projects/:id/scan-exclusions",
             post(set_scan_exclusions_handler),
         )
@@ -1652,6 +1684,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/projects/:id/scan-exclusions/remove",
             post(remove_scan_exclusion_handler),
+        )
+        // Every limit the console uses (#673): read and saved per project.
+        .route(
+            "/api/projects/:id/limits",
+            get(get_project_limits).post(save_project_limits),
         )
         // Stall-detection thresholds: per-project idle timeout config.
         .route(
@@ -1797,14 +1834,21 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/finding-fix", get(onboard_finding_fix))
         .route("/api/git/detect-repo", post(detect_repo))
         .route("/api/gate-probe", post(gate_probe))
-        .route("/api/onboard/ticket", post(onboard_ticket))
+        .route(
+            "/api/onboard/ticket",
+            post(onboard_ticket).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/onboard/arm",
-            post(onboard_arm).layer(source_gate.clone()),
+            post(onboard_arm)
+                .layer(delivery_gate.clone())
+                .layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/apply",
-            post(onboard_apply).layer(source_gate.clone()),
+            post(onboard_apply)
+                .layer(delivery_gate.clone())
+                .layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/apply/preflight",
@@ -1812,7 +1856,9 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/api/onboard/open-pr",
-            post(onboard_open_pr).layer(source_gate.clone()),
+            post(onboard_open_pr)
+                .layer(delivery_gate.clone())
+                .layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/draft",
@@ -1821,7 +1867,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/draft/clear", post(onboard_draft_clear))
         .route("/api/projects/:id/repo-health", get(project_repo_health))
         .route("/api/repo-path", post(set_repo_path))
-        .route("/api/onboard/ci-rules", post(onboard_ci_rules))
+        .route(
+            "/api/onboard/ci-rules",
+            post(onboard_ci_rules).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/projects/active/generate-ci-workflow",
             post(generate_ci_workflow),
@@ -1829,7 +1878,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/onboard/greenfield", post(onboard_greenfield))
         .route("/api/onboard/complete", post(onboard_complete))
         .route("/api/projects/:id/suppressions", get(project_suppressions))
-        .route("/api/onboard/ignore", post(onboard_ignore))
+        .route(
+            "/api/onboard/ignore",
+            post(onboard_ignore).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/stories/:id/clarify/suggest",
             post(suggest_clarifications),
@@ -1942,14 +1994,20 @@ pub fn router(state: AppState) -> Router {
         .route("/api/projects/:id/repos/:repo/link", post(link_repo))
         .route("/api/projects/:id/reset-onboarding", post(reset_onboarding))
         .route("/api/projects/:id/branch", post(checkout_branch))
-        .route("/api/projects/:id/ship", post(ship_repo))
+        .route(
+            "/api/projects/:id/ship",
+            post(ship_repo).layer(delivery_gate.clone()),
+        )
         // ── Local git controls (issue #37) ───────────────────────────────────
         .route("/api/projects/:id/git/branches", get(git_branches))
         .route("/api/projects/:id/git/log", get(git_log))
         .route("/api/projects/:id/git/status", get(git_status_endpoint))
         .route("/api/projects/:id/git/checkout", post(git_checkout))
         .route("/api/projects/:id/git/commit", post(git_commit))
-        .route("/api/projects/:id/git/push", post(git_push))
+        .route(
+            "/api/projects/:id/git/push",
+            post(git_push).layer(delivery_gate.clone()),
+        )
         .route("/api/projects/:id/git/pull", post(git_pull))
         .route("/api/projects/:id/git/fetch", post(git_fetch))
         .route("/api/projects/:id/git/cherry-pick", post(git_cherry_pick))
@@ -1960,15 +2018,24 @@ pub fn router(state: AppState) -> Router {
         // ref) and drive it through the EXISTING governed-dev endpoints (the gate).
         .route("/api/workitems/pull", post(workitems_pull))
         .route("/api/workitems/refresh", post(workitems_refresh))
-        .route("/api/workitems/comment", post(workitems_comment))
+        .route(
+            "/api/workitems/comment",
+            post(workitems_comment).layer(delivery_gate.clone()),
+        )
         .route("/api/workitems/comments", post(workitems_comments))
         .route("/api/workitems/assignees", post(workitems_assignees))
-        .route("/api/workitems/assign", post(workitems_assign))
+        .route(
+            "/api/workitems/assign",
+            post(workitems_assign).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/workitems/updated-check",
             post(workitems_updated_check),
         )
-        .route("/api/workitems/set-parent", post(workitems_set_parent))
+        .route(
+            "/api/workitems/set-parent",
+            post(workitems_set_parent).layer(delivery_gate.clone()),
+        )
         .route("/api/me", get(me))
         .route("/api/uows", get(uows_list))
         .route("/api/uow/from-workitem", post(uow_from_workitem))
@@ -2005,7 +2072,10 @@ pub fn router(state: AppState) -> Router {
             "/api/designs/:id/nodes/:node_id",
             axum::routing::delete(design_delete_node),
         )
-        .route("/api/designs/:id/publish", post(design_publish))
+        .route(
+            "/api/designs/:id/publish",
+            post(design_publish).layer(delivery_gate.clone()),
+        )
         .route("/api/designs/:id/status", post(design_set_status))
         .route("/api/designs/:id", axum::routing::delete(design_delete))
         .route("/api/projects/:id/designs", get(list_project_designs))
@@ -2013,7 +2083,10 @@ pub fn router(state: AppState) -> Router {
             "/api/uow/:story_id/set-draft-parent",
             post(uow_set_draft_parent),
         )
-        .route("/api/uow/:story_id/publish", post(uow_publish))
+        .route(
+            "/api/uow/:story_id/publish",
+            post(uow_publish).layer(delivery_gate.clone()),
+        )
         .route("/api/uow", get(uow_list))
         .route("/api/uow/:story_id", get(uow_get).delete(uow_delete))
         .route("/api/uow/:story_id/status", post(uow_set_status))
@@ -2034,7 +2107,10 @@ pub fn router(state: AppState) -> Router {
         )
         // Per-repo Ship (R3.f / R6): push + open PR for each in-scope repo's story branch.
         // This is the multi-repo generalisation of `POST /api/uow/:story_id/pr/open`.
-        .route("/api/uow/:story_id/intake/ship", post(uow_intake_ship))
+        .route(
+            "/api/uow/:story_id/intake/ship",
+            post(uow_intake_ship).layer(delivery_gate.clone()),
+        )
         .route(
             "/api/uow/:story_id/investigation/chat",
             post(uow_append_investigation_chat),
@@ -2062,9 +2138,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/uow/:story_id/branches", post(uow_list_branches))
         .route("/api/uow/:story_id/update-branch", post(uow_update_branch))
         // ── Per-UoW PR lifecycle (Decision 2) ─────────────────────────────────
-        .route("/api/uow/:story_id/pr/open", post(uow_pr_open))
+        .route(
+            "/api/uow/:story_id/pr/open",
+            post(uow_pr_open).layer(delivery_gate.clone()),
+        )
         .route("/api/uow/:story_id/pr", get(uow_pr_get))
-        .route("/api/uow/:story_id/pr/comment", post(uow_pr_comment))
+        .route(
+            "/api/uow/:story_id/pr/comment",
+            post(uow_pr_comment).layer(delivery_gate.clone()),
+        )
         .route("/api/uow/:story_id/pr/resolve", post(uow_pr_resolve))
         .route(
             "/api/uow/:story_id/begin-investigation",
@@ -2291,6 +2373,12 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     if swept > 0 {
         println!("removed {swept} leftover system prompt folder(s) from an earlier run");
     }
+    // Each process's empty working folder for `claude` calls outlives it (#82): remove the ones
+    // a gone process left.
+    let swept = camerata_api_types::claude_cli::sweep_leftover_empty_cwds();
+    if swept > 0 {
+        println!("removed {swept} leftover empty working folder(s) from an earlier run");
+    }
     let state = AppState::from_env();
 
     // OpenRouter model-registry refresh, trigger 1 of 3 (startup). The other two are the
@@ -2507,6 +2595,26 @@ async fn onboard_audit(
     State(state): State<AppState>,
     Json(req): Json<AuditReq>,
 ) -> Json<crate::onboard::ScanReport> {
+    // The project's limits (#673), read at the inspection start: a saved stage effort that cannot
+    // be read refuses the inspection with the sentence naming it, before anything is read or
+    // sent. Every request of the inspection asks for the saved stage efforts.
+    let stage_efforts = match inspection_stage_efforts(state.projects.active().as_ref()) {
+        Ok(efforts) => efforts,
+        Err(why) => {
+            let repos: Vec<String> = req
+                .repos
+                .iter()
+                .filter(|r| !r.trim().is_empty())
+                .cloned()
+                .collect();
+            return Json(client_lock_blocked_report(&repos, why));
+        }
+    };
+    crate::ai_audit::with_run_stage_efforts(stage_efforts, onboard_audit_in_run(state, req)).await
+}
+
+/// The body of [`onboard_audit`], run inside the inspection's stage efforts.
+async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onboard::ScanReport> {
     // The spend checks of a start (#564) need the whole request; they run after the client lock
     // and the build check below, before any repository is located.
     let spend_req = req.clone();
@@ -2853,6 +2961,7 @@ async fn onboard_audit(
         let (mut report, mut manifest) =
             crate::ai_audit::agent_finder::run::with_optional_finder_setup(finder_setup, audit)
                 .await;
+        // Stage 1's sessions, on any report this route returns early; stage 2's are added below.
         report.provenance.model_sessions = sessions.snapshot();
         // A repo that could not be read is on the report as not inspected, never just absent,
         // and the manifest is corrected for it before it is stored.
@@ -2864,6 +2973,8 @@ async fn onboard_audit(
             corpus.as_ref(),
         );
         report.provenance.scanned_with = Some(scanned_with);
+        // This route saves no run, so the inspection date is this scan's own start (#780).
+        crate::run_store::stamp_inspection_date(&mut report, None);
         // Persist the fresh manifest (even after a forced full scan) so the NEXT scan can be
         // incremental. Only when there's an active project to key it to.
         if let Some(id) = &project_id {
@@ -3060,6 +3171,12 @@ async fn onboard_audit(
             });
         }
 
+        // Every Claude Code session the run created, stage 2's included (#831): the snapshot after
+        // stage 1 misses the rule fit judge, the group reviewer and the duplicate check, whose
+        // prompts carry the client's paths, findings and code excerpts. Taken again here, after
+        // the last model call and before the report is stored, so source deletion finds them all.
+        report.provenance.model_sessions = sessions.snapshot();
+
         // ── Write last_scan (synchronous path) ───────────────────────────────────────
         // Store the completed report immediately so chat grounding can read it regardless
         // of whether the UI has round-tripped the draft back yet (timing race fixed).
@@ -3094,6 +3211,19 @@ async fn onboard_audit(
 /// the call in [`start_audit_job`]).
 pub(crate) fn captures_enforcement_catches(is_resume: bool, is_delta_retest: bool) -> bool {
     !is_resume && !is_delta_retest
+}
+
+/// The stage efforts an inspection of `project` runs at (#673): the project's saved ones, read at
+/// the start; the built-in ones with no project. `Err` is the sentence naming a saved value that
+/// cannot be read: the inspection is refused with it and nothing is read or sent.
+pub(crate) fn inspection_stage_efforts(
+    project: Option<&crate::project::Project>,
+) -> Result<camerata_api_types::limits::StageEfforts, String> {
+    match project.map(crate::project::Project::limits) {
+        Some(Ok(limits)) => Ok(limits.stage_efforts()),
+        Some(Err(why)) => Err(why.sentence),
+        None => Ok(camerata_api_types::limits::StageEfforts::default()),
+    }
 }
 
 /// Start the audit job for `req` and return its id. The asynchronous body of
@@ -3179,6 +3309,17 @@ pub(crate) async fn start_audit_job(
         state.jobs.fail(&job_id, why);
         return job_id;
     }
+    // The project's limits (#673), read at the inspection start: a saved stage effort that
+    // cannot be read fails the job with the sentence naming it, before anything is read or sent.
+    // Every request of the job asks for the saved stage efforts.
+    let stage_efforts = match inspection_stage_efforts(active_project.as_ref()) {
+        Ok(efforts) => efforts,
+        Err(why) => {
+            let job_id = state.jobs.create("audit", project_id);
+            state.jobs.fail(&job_id, why);
+            return job_id;
+        }
+    };
     // The client-engagement lock, before any repository is located or read: the job fails at
     // once with the reason, and nothing is spawned.
     if let Some(why) = client_lock_refusal_for_scan(
@@ -3460,15 +3601,47 @@ pub(crate) async fn start_audit_job(
             // The scanning build as the package will state it, from this pin (a resume keeps the
             // saved run's own, see below).
             let pin_scanned_with = rs::engine_pin::ScanBuild::from_pin(&engine_pin);
+            let client_engagement = engagement_project
+                .as_ref()
+                .is_none_or(|p| p.client_engagement);
             if resume_run.is_none() {
-                let client_engagement = engagement_project
-                    .as_ref()
-                    .is_none_or(|p| p.client_engagement);
                 if let Some(why) =
                     rs::engine_pin::client_start_refusal(client_engagement, &engine_pin.build)
                 {
                     body_jobs.fail(&body_jid, why);
                     return;
+                }
+            } else if let Some(why) = crate::run_clock::client_refusal(client_engagement) {
+                // A resume keeps its build, but its finish (the date version 1 is sealed by)
+                // would read the test clock (#780).
+                body_jobs.fail(&body_jid, why);
+                return;
+            }
+            // A new run projects from the cost checkpoint's pre-flight plan, built by the one
+            // producer the command line uses (#635), before the run is saved. A plan that cannot be
+            // built stops the start, so the run never goes without the spend checkpoints the
+            // command line's has. A resume starts from the checkpoint its earlier attempt left
+            // (`arm_checkpoint` below), as on the command line. No model call, no plan.
+            if resume_run.is_none()
+                && run_ai_review
+                && !matches!(
+                    &backend_resolution,
+                    crate::llm::BackendResolution::Blocked { .. }
+                )
+            {
+                match Box::pin(crate::preflight::new_run_checkpoint_plan(
+                    &run_controls,
+                    &sources,
+                    &selected,
+                    corpus.as_ref(),
+                ))
+                .await
+                {
+                    Ok(plan) => run_controls.checkpoint.plan = plan,
+                    Err(why) => {
+                        body_jobs.fail(&body_jid, why);
+                        return;
+                    }
                 }
             }
             let run_store = match &resume_run {
@@ -3487,6 +3660,11 @@ pub(crate) async fn start_audit_job(
                         // The run keeps the finder it started with, whatever the project's
                         // setting is now (a mid-run switch would mix two finders' work).
                         if let Some(notice) = store.hold_finder(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
+                        // So does the agent finder's rule index (#787): the stored pieces are
+                        // checked the way they were answered.
+                        if let Some(notice) = store.hold_finder_rule_index(&mut run_controls) {
                             store.add_note(&notice);
                         }
                         // The clone judge stays on the model the run started with, whatever the
@@ -3773,6 +3951,7 @@ pub(crate) async fn start_audit_job(
             let (mut report, mut manifest) =
                 crate::ai_audit::agent_finder::run::with_optional_finder_setup(finder_setup, audit)
                     .await;
+            // Stage 1's sessions; taken again after stage 2, before the run is saved (#831).
             report.provenance.model_sessions = sessions.snapshot();
             // A repo that could not be read is on the report as not inspected, never just
             // absent, and the manifest is corrected for it before it is stored.
@@ -4006,6 +4185,16 @@ pub(crate) async fn start_audit_job(
                         rs::engine_pin::ScanBuild::from_pin(&pin)
                     }),
             );
+            // The inspection date (#780): the saved run's start, which "Run what remains" keeps.
+            crate::run_store::stamp_inspection_date(
+                &mut report,
+                run_store.as_ref().map(|store| store.record()).as_ref(),
+            );
+            // Every Claude Code session the run created, stage 2's included (#831): taken again
+            // after the last model call and before the run and the inspection are saved, so
+            // source deletion finds the rule fit judge's, the group reviewer's and the duplicate
+            // check's session files too. See the synchronous route's identical call.
+            report.provenance.model_sessions = sessions.snapshot();
             if let Some(store) = &run_store {
                 report.run_id = Some(store.run_id());
                 if let Err(e) = crate::run_store::finish_run(
@@ -4099,9 +4288,10 @@ pub(crate) async fn start_audit_job(
         })
         .await;
         };
-    tokio::spawn(
+    tokio::spawn(crate::ai_audit::with_run_stage_efforts(
+        stage_efforts,
         crate::ai_audit::agent_finder::run::with_carried_agent_override(agent_override, job_body),
-    );
+    ));
 
     job_id
 }
@@ -4574,6 +4764,10 @@ async fn gated_release(
             if let Some(incomplete) = e.downcast_ref::<crate::report_export::RunIncomplete>() {
                 return Err(run_incomplete_response(incomplete));
             }
+            if let Some(undated) = e.downcast_ref::<crate::release_gate::InspectionDateUnreadable>()
+            {
+                return Err(inspection_date_unreadable_response(undated));
+            }
             if let Some(refusal) =
                 e.downcast_ref::<crate::run_store::rule_snapshot::SnapshotRefusal>()
             {
@@ -4891,6 +5085,24 @@ fn run_incomplete_response(incomplete: &crate::report_export::RunIncomplete) -> 
         .into_response()
 }
 
+/// The 422 the export routes return when the package cannot be dated (#780):
+/// `{ ok: false, gate: "inspection_date", message }`.
+fn inspection_date_unreadable_response(
+    undated: &crate::release_gate::InspectionDateUnreadable,
+) -> Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({
+            "ok": false,
+            "gate": "inspection_date",
+            "message": undated.to_string(),
+        })),
+    )
+        .into_response()
+}
+
 /// The 422 the export routes return when the report covers fewer repos than the project holds:
 /// `{ ok: false, gate: "repositories", message, repos }`.
 fn repositories_missing_response(missing: &crate::report_export::RepositoriesMissing) -> Response {
@@ -5091,6 +5303,10 @@ pub fn product_export_readme(
 
 /// The current wall-clock time as a `zip::DateTime`, for stamping every entry's
 /// last-modified field with the actual build time.
+///
+/// By design these are the time of the export, not the inspection date (#780): they say when each
+/// file was written. Every date the package states about the inspection is read from the report
+/// (`report_export::scan_instant`), never from these.
 ///
 /// The `zip` crate's `SimpleFileOptions::default()` leaves `last_modified_time` at its own
 /// `Default` — the DOS epoch, 1980-01-01 — unless a caller sets one explicitly. `zip`'s own
@@ -5435,7 +5651,7 @@ impl ManifestProvenance {
             out.push_str(&format!("Prepared for: {client}\n"));
         }
         out.push_str(&format!(
-            "Repos inspected: {}\nGenerated: {}\n",
+            "Repos inspected: {}\nInspection started: {}\n",
             names.join(", "),
             self.generated_at
         ));
@@ -5825,6 +6041,10 @@ impl AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        // A delivery primitive refused a client repository (#785): answer the one refusal shape.
+        if let Some(refusal) = crate::client_delivery::refusal_in(&self.err) {
+            return refusal.into_response();
+        }
         let body = Json(serde_json::json!({ "error": self.err.to_string() }));
         (self.status, body).into_response()
     }
@@ -5884,6 +6104,9 @@ mod enforcement_capture_tests {
 mod lib_multirepo_tests;
 
 #[cfg(test)]
+mod data_folder_first_launch_tests;
+
+#[cfg(test)]
 mod preview_evidence_tests;
 
 #[cfg(test)]
@@ -5891,6 +6114,9 @@ mod cockpit_resume_tests;
 
 #[cfg(test)]
 mod cockpit_stop_resume_tests;
+
+#[cfg(test)]
+mod app_preflight_plan_tests;
 
 #[cfg(test)]
 mod greenfield_lock_tests;

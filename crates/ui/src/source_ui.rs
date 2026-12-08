@@ -475,11 +475,11 @@ pub fn DeleteSourceModalView(
                         }
                     }
                 }
-                if let Some(text) = result.clone() {
+                if let Some(text) = result {
                     p { class: "rule-modal-detail",
                         "The source code was removed from this machine. Keep this record as your proof."
                     }
-                    if let Some(note) = result_note.clone() {
+                    if let Some(note) = result_note {
                         p { class: "src-refusal", "{note}" }
                     }
                     RecordBlock { text, on_copy, on_save }
@@ -487,7 +487,7 @@ pub fn DeleteSourceModalView(
                         button { class: "btn-run", onclick: move |_| on_done.call(()), "Done" }
                     }
                 } else {
-                    match plan.clone() {
+                    match plan {
                         None => rsx! {
                             if refusal.is_none() {
                                 p { class: "rule-modal-detail", "Checking what will be removed\u{2026}" }
@@ -538,7 +538,7 @@ pub fn DeleteSourceModalView(
                             }
                         },
                     }
-                    if let Some(message) = refusal.clone() {
+                    if let Some(message) = refusal {
                         p { class: "src-refusal", "{message}" }
                     }
                     div { class: "src-modal-foot",
@@ -595,7 +595,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
     };
 
     let confirm = {
-        let (pid, rp) = (project_id.clone(), repo.clone());
+        let (pid, rp) = (project_id, repo.clone());
         move |()| {
             let (pid, rp, text, include) = (pid.clone(), rp.clone(), typed(), ticked());
             busy.set(true);
@@ -635,7 +635,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
         }
         if open() {
             DeleteSourceModalView {
-                repo: repo.clone(),
+                repo,
                 plan: plan(),
                 typed: typed(),
                 ticked: ticked(),
@@ -703,7 +703,7 @@ pub fn RefetchDialogView(
                         "\u{2715}"
                     }
                 }
-                match probe.clone() {
+                match probe {
                     ProbeState::Loading => rsx! {
                         p { class: "rule-modal-detail", "Checking GitHub\u{2026}" }
                     },
@@ -751,7 +751,7 @@ pub fn RefetchDialogView(
                     }
                 }
                 p { class: "src-destination", "Into {destination}" }
-                if let Some(message) = error.clone() {
+                if let Some(message) = error {
                     p { class: "src-refusal", "{message}" }
                 }
                 div { class: "src-modal-foot",
@@ -815,7 +815,7 @@ pub fn RefetchFlow(
     };
 
     let confirm = {
-        let (pid, rp, sha) = (project_id.clone(), repo.clone(), inspected_sha.clone());
+        let (pid, rp, sha) = (project_id, repo.clone(), inspected_sha.clone());
         move |()| {
             let (pid, rp, sha, picked) = (pid.clone(), rp.clone(), sha.clone(), choice());
             busy.set(true);
@@ -837,11 +837,11 @@ pub fn RefetchFlow(
         button { class: "btn-run", onclick: open_dialog, "Re-fetch source" }
         if open() {
             RefetchDialogView {
-                repo: repo.clone(),
-                destination: destination.clone(),
+                repo,
+                destination,
                 probe: probe(),
-                inspected_sha: inspected_sha.clone(),
-                inspected_at: inspected_at.clone(),
+                inspected_sha,
+                inspected_at,
                 choice: choice(),
                 busy: busy(),
                 error: error(),
@@ -869,7 +869,7 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
     let mut failed = use_signal(|| false);
 
     let show = {
-        let (pid, rid) = (project_id.clone(), record_id.clone());
+        let (pid, rid) = (project_id, record_id.clone());
         move |_| {
             let (pid, rid) = (pid.clone(), rid.clone());
             open.set(true);
@@ -883,7 +883,7 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
         }
     };
     let shown = text().unwrap_or_default();
-    let (copy, save) = record_actions(toasts, record_id.clone(), shown.clone());
+    let (copy, save) = record_actions(toasts, record_id, shown.clone());
 
     rsx! {
         button { class: "btn-edit-sm", onclick: show, "View deletion record" }
@@ -991,6 +991,42 @@ pub fn ScanBlockNotice(block: ScanBlock) -> Element {
     }
 }
 
+/// The id prefix of each not-read row's toggle in [`OverLimitNotice`] (`not-read-row-0`, ...), so a
+/// test drives the real control.
+pub const NOT_READ_ROW_ID_PREFIX: &str = "not-read-row-";
+
+/// One not-read row of the pre-start check (#855): its line as a toggle that expands to the
+/// files. Information only: it never holds Start.
+#[component]
+fn NotReadRowView(index: usize, row: camerata_ui_core::readiness::NotReadRow) -> Element {
+    let mut open = use_signal(|| false);
+    let paths = camerata_ui_core::readiness::not_read_row_paths(&row);
+    let expanded = open();
+    rsx! {
+        div { class: "not-read-row",
+            button {
+                id: "{NOT_READ_ROW_ID_PREFIX}{index}",
+                class: "btn-edit-sm not-read-row-toggle",
+                r#type: "button",
+                "aria-expanded": "{expanded}",
+                onclick: move |_| open.toggle(),
+                if expanded {
+                    "\u{25BE} {row.line}"
+                } else {
+                    "\u{25B8} {row.line}"
+                }
+            }
+            if expanded {
+                ul { class: "over-limit-list not-read-paths",
+                    for path in paths.iter() {
+                        li { key: "{path}", class: "over-limit-row not-read-path", "{path}" }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The id prefix of each "Remove pattern" button in [`OverLimitNotice`] (`unmatched-remove-0`, ...).
 pub const UNMATCHED_REMOVE_ID_PREFIX: &str = "unmatched-remove-";
 
@@ -1051,6 +1087,28 @@ pub fn OverLimitNotice(
             }
             if !versions_paths.is_empty() {
                 p { class: "not-inspected-versions-paths", "{versions_paths}" }
+            }
+            if !block.not_read_rows.is_empty() {
+                div { class: "not-read-groups",
+                    p { class: "not-read-note", "{camerata_ui_core::readiness::NOT_READ_ROWS_NOTE}" }
+                    for (i , row) in block.not_read_rows.iter().enumerate() {
+                        NotReadRowView { key: "{row.line}", index: i, row: row.clone() }
+                    }
+                }
+            }
+            if !block.general_rules_only.is_empty() {
+                div { class: "general-rules-only",
+                    p { class: "general-rules-only-heading",
+                        "{camerata_ui_core::readiness::GENERAL_RULES_ONLY_HEADING}"
+                    }
+                    ul { class: "over-limit-list",
+                        for line in block.general_rules_only.iter() {
+                            li { key: "{line}", class: "over-limit-row general-rules-only-row",
+                                "{line}"
+                            }
+                        }
+                    }
+                }
             }
             if !text.is_empty() {
                 p { "{text}" }
@@ -1221,6 +1279,8 @@ mod tests {
     }
 
     fn render_modal(case: ModalCase) -> String {
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: ModalCase) -> Element {
             let warnings: Vec<&str> = case.warnings.iter().map(String::as_str).collect();
             rsx! {
@@ -1377,13 +1437,15 @@ mod tests {
             probe: ProbeState,
             inspected: Option<String>,
         }
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: Case) -> Element {
             rsx! {
                 RefetchDialogView {
                     repo: "acme/app".to_string(),
                     destination: "/w/acme/app".to_string(),
                     probe: case.probe.clone(),
-                    inspected_sha: case.inspected.clone(),
+                    inspected_sha: case.inspected,
                     inspected_at: Some("2026-10-24T10:05:00Z".to_string()),
                     choice: RefetchChoice::Latest,
                     busy: false,

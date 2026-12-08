@@ -281,6 +281,12 @@ enum Command {
         /// joints step runs on small code too. Needs `--internal` and `--finder agent`.
         #[arg(long = "finder-force-pieces", value_name = "K")]
         finder_force_pieces: Option<usize>,
+        /// Experimental, off by default: the agent finder's checklist becomes an index (one line
+        /// per rule) and each rule's full text is a file the agent opens when the rule is
+        /// relevant. An answer that needs a rule's text counts only once its file was read. The
+        /// same switch as the Rule index row of a project's Inspection settings.
+        #[arg(long = "finder-rule-index")]
+        finder_rule_index: bool,
         /// After the run, compare its problems with the ones an earlier agent finder run left in
         /// this state folder (the folder `CAMERATA_STATE_DIR` named for that run) and write the
         /// difference as an operator note beside the ledger. Never in the export.
@@ -464,8 +470,10 @@ enum Command {
         #[arg(long)]
         data_dir: PathBuf,
         /// `base` (one inspection), `moved` (a second inspection after the code moved, so a
-        /// decision and an edit are stale and one site is new since a group decision) or `clean`
-        /// (the base project with every held row released, so the export has nothing refused).
+        /// decision and an edit are stale and one site is new since a group decision), `clean`
+        /// (the base project with every held row released, so the export has nothing refused) or
+        /// `pack` (the Agent Pack's client project: the clean inspection of a sample repository
+        /// whose clone holds the files a coding tool reads).
         #[arg(long, value_enum, default_value = "base")]
         variant: camerata::seed_review_cmd::VariantArg,
         /// Seed a data directory that is not empty, adding the project beside what is there.
@@ -572,12 +580,12 @@ enum RunAction {
     /// record and its saved report and never changes the run folder. A complete run and a held
     /// run (every part done, only the client release gate refused the export, so you decide the
     /// held rows in the app) are accepted. Refused with the reason when: the run is neither; a
-    /// process is working on it; its engine pin is missing or does not match its report; the rule
-    /// library loaded now is not the run's; the report is missing or cannot be read; the project
-    /// does not hold exactly the run's repositories or disagrees on client engagement. Importing
-    /// a run twice changes nothing; importing it again after `--recheck-saved` replaces the
-    /// earlier import only when every decision, edit and ruling you made still lands on the same
-    /// row. Close the app first: it reads its store when it opens.
+    /// process is working on it; its engine pin is missing or does not match its report; the rules
+    /// it ran with cannot be read back from its folder; the report is missing or cannot be read;
+    /// the project does not hold exactly the run's repositories or disagrees on client engagement.
+    /// Importing a run twice changes nothing; importing it again after `--recheck-saved` replaces
+    /// the earlier import only when every decision, edit and ruling you made still lands on the
+    /// same row. Close the app first: it reads its store when it opens.
     Import {
         /// The run's id, as `camerata inspect` printed it.
         #[arg(long, value_name = "ID")]
@@ -877,6 +885,7 @@ async fn main() -> anyhow::Result<()> {
             finder,
             finder_model,
             finder_force_pieces,
+            finder_rule_index,
             compare_with,
             resume,
             rerun_deterministic,
@@ -956,6 +965,7 @@ async fn main() -> anyhow::Result<()> {
                     model: finder_model,
                     force_pieces: finder_force_pieces,
                     compare_with,
+                    rule_index: finder_rule_index,
                 },
                 exclude,
             };
@@ -1942,6 +1952,7 @@ mod cli_parse_tests {
                 finder,
                 finder_model,
                 finder_force_pieces,
+                finder_rule_index,
                 compare_with,
                 resume,
                 rerun_deterministic,
@@ -1963,6 +1974,7 @@ mod cli_parse_tests {
                     "the agent finder unless the engine is asked for"
                 );
                 assert!(finder_model.is_none() && finder_force_pieces.is_none());
+                assert!(!finder_rule_index, "the rule index is off unless asked for");
                 assert!(compare_with.is_none());
                 assert!(
                     group_review_model.is_none(),
@@ -2077,6 +2089,7 @@ mod cli_parse_tests {
             "4",
             "--compare-with",
             "/tmp/earlier",
+            "--finder-rule-index",
         ])
         .expect("must parse");
         match cli.command {
@@ -2084,6 +2097,7 @@ mod cli_parse_tests {
                 finder,
                 finder_model,
                 finder_force_pieces,
+                finder_rule_index,
                 compare_with,
                 ..
             } => {
@@ -2094,6 +2108,10 @@ mod cli_parse_tests {
                 assert_eq!(finder_model.as_deref(), Some("claude-fable-5-2"));
                 assert_eq!(finder_force_pieces, Some(4));
                 assert_eq!(compare_with, Some(PathBuf::from("/tmp/earlier")));
+                assert!(
+                    finder_rule_index,
+                    "--finder-rule-index turns the rule index on"
+                );
             }
             other => panic!("expected Command::Inspect: {other:?}"),
         }

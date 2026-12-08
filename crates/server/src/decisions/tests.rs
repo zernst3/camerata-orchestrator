@@ -139,7 +139,7 @@ fn node_decision_writes_one_record_per_member_with_the_reason() {
         .unwrap();
 
     assert_eq!(written, 3, "one per-site record per member");
-    assert_eq!(record.scope, Scope::Node(node.clone()));
+    assert_eq!(record.scope, Scope::Node(node));
     assert_eq!(record.applies_to, members);
 
     let all = store.list("p");
@@ -377,7 +377,7 @@ fn decision_applies_only_to_an_exact_key_match() {
     let forged = vec![
         Decision {
             scope: Scope::Node(node.clone()),
-            applies_to: vec![a.clone()],
+            applies_to: vec![a],
             ..blank("dec-000001", &node)
         },
         Decision {
@@ -520,7 +520,7 @@ fn undoing_one_site_of_a_group_decision_revokes_only_its_record_and_a_site_rulin
 
     // An undo of one site (the UI's revert) revokes just that site's record.
     let revoked = store.revoke("p", &inherited_id, NOW).unwrap();
-    assert_eq!(revoked, vec![inherited_id.clone()]);
+    assert_eq!(revoked, vec![inherited_id]);
     let applied = apply_to(&tree, &store.active("p"), &[]);
     assert!(applied.get(&a).is_none_or(|s| s.decision.is_none()));
     assert!(
@@ -2430,7 +2430,7 @@ fn a_fix_decision_made_before_the_split_reads_on_each_repo_fix_and_loses_no_row_
     assert_eq!(covered_in(api), 1);
 
     // A row new since the decision, in either repo, is marked against the former Fix.
-    let mut again = rows.clone();
+    let mut again = rows;
     again.push(row_of_repo(
         "acme/api",
         "src/d.rs",

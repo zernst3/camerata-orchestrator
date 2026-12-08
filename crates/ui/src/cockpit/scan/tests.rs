@@ -1101,9 +1101,9 @@ async fn set_repo_path_posts_repo_and_path() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::set_repo_path("owner/a", "/local/a").await;
+    let out = super::repo_picker::save_repo_path("owner/a", "/local/a", None, false).await;
 
-    assert!(ok, "set_repo_path succeeds on a 2xx");
+    assert_eq!(out, super::repo_picker::SaveOutcome::Saved);
 }
 
 #[tokio::test]
@@ -1130,7 +1130,9 @@ async fn ignore_findings_posts_payload_and_returns_url() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::ignore_findings("owner/repo", &[f], "noise", Some("CAM-9".to_string())).await;
+    let url = super::ignore_findings("owner/repo", &[f], "noise", Some("CAM-9".to_string()))
+        .await
+        .done();
 
     assert_eq!(url.as_deref(), Some("https://github.com/owner/repo/pull/9"));
 }
@@ -1149,7 +1151,9 @@ async fn ignore_findings_returns_none_when_not_ok() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let url = super::ignore_findings("owner/repo", &[], "r", None).await;
+    let url = super::ignore_findings("owner/repo", &[], "r", None)
+        .await
+        .done();
 
     assert!(url.is_none(), "ok:false must yield None");
 }
