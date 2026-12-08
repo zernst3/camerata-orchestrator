@@ -659,3 +659,79 @@ fn an_import_clause_binds_its_names() {
     let b = read("} G {");
     assert!(b.classes.is_empty(), "{b:?}");
 }
+
+// ── Kill tests from the round 3 mutation run (#810) ─────────────────────────────────────────
+
+/// A name with `_` and `$` in it is one name wherever the reading splits identifiers: a
+/// namespace through `.then`, a `function` name, a whole-module `require` or an import of another
+/// package, and the callee of a keyless options binding.
+#[test]
+fn names_with_underscores_and_dollars_are_read_whole() {
+    let gem = "import { GoogleGenAI } from \"@google/genai\";\n";
+    // Each is a Defect on the constructor's line.
+    for (what, src) in [
+        (
+            "namespace parameter",
+            "import(\"@google/genai\").then(($g_1) => new $g_1.GoogleGenAI({ apiKey: k }));\n",
+        ),
+        (
+            "function name",
+            "import(\"@google/genai\").then(function $l_1(genai) { return new genai.GoogleGenAI({ apiKey: k }); });\n",
+        ),
+        (
+            "a parameter that starts with async",
+            "import(\"@google/genai\").then(async_x => new async_x.GoogleGenAI({ apiKey: k }));\n",
+        ),
+        (
+            "a parameter that starts with async and a dollar",
+            "import(\"@google/genai\").then(async$x => new async$x.GoogleGenAI({ apiKey: k }));\n",
+        ),
+    ] {
+        let src = format!("\"use client\";\n{src}");
+        assert_one_defect(&one(COMPONENT, &src), 2, what);
+    }
+    // Each is silent: the receiver is bound to another package, or the options settle as none.
+    for (what, bind) in [
+        ("import clause", "import * as $acme_1 from \"acme-sdk\";\n"),
+        (
+            "whole-module require",
+            "const $acme_1 = require(\"acme-sdk\");\n",
+        ),
+        (
+            "whole-module underscore",
+            "const acme_1 = require(\"acme-sdk\");\n",
+        ),
+    ] {
+        let recv = if bind.contains("$acme_1") {
+            "$acme_1"
+        } else {
+            "acme_1"
+        };
+        let src = format!(
+            "\"use client\";\n{gem}{bind}const o = new {recv}.GoogleGenAI({{ apiKey: k }});\n"
+        );
+        let v = one(COMPONENT, &src);
+        assert!(v.is_empty(), "{what}: {v:?}");
+    }
+    let src = format!(
+        "\"use client\";\nimport * as $g_1 from \"@google/genai\";\n\
+         const opts = {{ httpOptions: {{ baseUrl: \"/api/gemini\" }} }};\n\
+         export const ai = new $g_1.GoogleGenAI(opts);\n"
+    );
+    assert!(
+        one(COMPONENT, &src).is_empty(),
+        "keyless through a namespace with $ and _"
+    );
+}
+
+/// The unbound-receiver reading needs a Gemini package in the file and a Gemini class name.
+#[test]
+fn an_unbound_receiver_is_read_only_in_a_file_naming_a_package_and_for_a_gemini_class() {
+    // The class name appears but no package does: not read.
+    let src = "\"use client\";\nconst ai = new acme.GoogleGenAI({ apiKey: k });\n";
+    assert!(one(COMPONENT, src).is_empty());
+    // A package is named, the member is not a Gemini class: not read.
+    let src = "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
+               const s = new acme.AcmeSearch({ apiKey: k });\n";
+    assert!(one(COMPONENT, src).is_empty());
+}
