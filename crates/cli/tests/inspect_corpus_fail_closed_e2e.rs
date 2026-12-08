@@ -106,6 +106,11 @@ fn repo() -> tempfile::TempDir {
     dir
 }
 
+/// A second repository for a multi-repo run.
+fn repo_of_a_second_project() -> tempfile::TempDir {
+    repo()
+}
+
 fn args(repo: &Path, export: &Path) -> InspectArgs {
     InspectArgs {
         repo: repo.to_path_buf(),
@@ -159,6 +164,7 @@ fn library_with_a_broken_file() -> (tempfile::TempDir, PathBuf, PathBuf) {
 }
 
 /// What one start over a library left behind.
+#[derive(Debug)]
 struct Started {
     result: Result<(), String>,
     /// Whether the run wrote its export zip.
@@ -166,6 +172,18 @@ struct Started {
     model_calls: usize,
     /// Run folders under the state folder's `runs` afterwards.
     runs: usize,
+    /// Files of any kind left anywhere under the state folder.
+    state_files: usize,
+}
+
+/// Every file under `dir`, however deep.
+fn count_files(dir: &Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .map(|e| e.unwrap().path())
+            .map(|p| if p.is_dir() { count_files(&p) } else { 1 })
+            .sum()
+    })
 }
 
 /// Every run folder in the runs folder the state folder override `state` resolves to
@@ -180,17 +198,29 @@ fn run_folders(state: &Path) -> usize {
 /// `camerata inspect` over the library at `corpus`, with a recording model, a key present and
 /// fake scan tools in a temp tooling folder (nothing is downloaded or installed).
 async fn inspect_over(corpus: &Path) -> Started {
+    inspect_over_repos(corpus, false).await
+}
+
+/// [`inspect_over`] over one repository, or over two (which records which folders the run
+/// covers before anything else is saved).
+async fn inspect_over_repos(corpus: &Path, two_repos: bool) -> Started {
     let state = tempfile::tempdir().unwrap();
     let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
     let _audit = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
     let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", corpus);
     let repo = repo();
+    let second = repo_of_a_second_project();
     let out = tempfile::tempdir().unwrap();
     let export = out.path().join("inspect.zip");
+    let mut run_args = args(repo.path(), &export);
+    if two_repos {
+        run_args.also_repos = vec![second.path().to_path_buf()];
+        run_args.repo_names = vec!["acme/api".to_string(), "acme/web".to_string()];
+    }
     let llm = Recording::default();
     let fakes = FakeTools::quiet();
     let result = run_inspect_pipeline_with(
-        args(repo.path(), &export),
+        run_args,
         true,
         &camerata_server::credentials::MemoryCredentialStore::new(),
         Seams {
@@ -208,6 +238,7 @@ async fn inspect_over(corpus: &Path) -> Started {
         result,
         model_calls: llm.calls.load(Ordering::SeqCst),
         runs: run_folders(state.path()),
+        state_files: count_files(state.path()),
     }
 }
 
@@ -266,6 +297,19 @@ async fn inspect_refuses_to_start_on_an_empty_library_folder_naming_it() {
             corpus.display()
         )),
     );
+}
+
+/// A multi-repo start that is refused saves nothing at all, not even the list of folders the run
+/// would have covered.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_refused_multi_repo_start_saves_nothing() {
+    let (_root, corpus, _broken) = library_with_a_broken_file();
+    let started = inspect_over_repos(&corpus, true).await;
+    assert!(started.result.is_err(), "the start is refused");
+    assert_eq!(started.model_calls, 0, "no model may be called");
+    assert_eq!(started.runs, 0, "no run record may be created");
+    assert_eq!(started.state_files, 0, "nothing is saved: {started:?}");
 }
 
 #[cfg(unix)]

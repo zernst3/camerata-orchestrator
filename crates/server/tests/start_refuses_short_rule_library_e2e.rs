@@ -381,8 +381,9 @@ async fn the_synchronous_start_refuses_a_rule_file_that_cannot_be_read() {
 
 // ── a full library is not refused ─────────────────────────────────────────────────────────────
 
-/// A full library passes the check: the start goes on to its next check (here the repository,
-/// which this test never links), and its reason is never the library's.
+/// A full library passes the check: the start goes on to its next check (the spend limit for the
+/// job, the build check for the synchronous route, neither a model call), and its reason is never
+/// the library's.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_full_library_is_not_refused_on_either_route() {
@@ -406,6 +407,82 @@ async fn a_full_library_is_not_refused_on_either_route() {
         let text = report[field].as_str().unwrap_or_default();
         assert!(!text.starts_with(PREFIX), "{report}");
     }
+    // The start stopped at a later check (the spend limit for the job, the build check for the
+    // synchronous route), before any model call.
+    assert_eq!(
+        app.model.calls.load(Ordering::SeqCst),
+        0,
+        "no model may be called"
+    );
+}
+
+// ── the plan (the pre-flight and `--plan-only`) ───────────────────────────────────────────────
+
+/// The plan refuses a rule library that did not load in full, for every finder: here the engine
+/// finder, which the old check (agent finder only) let through. The exact sentence, no figures.
+#[tokio::test]
+async fn the_plan_refuses_a_short_rule_library_for_the_engine_finder_too() {
+    let rule_file = PathBuf::from("/Users/auditor/principles/made-up/made-up-raised-1.toml");
+    let controls = camerata_server::cost_cap::RunControls {
+        finder: camerata_server::ai_audit::agent_finder::FinderChoice::Engine,
+        ..camerata_server::cost_cap::RunControls::default()
+    };
+    let refused = camerata_server::run_plan::plan(camerata_server::run_plan::PlanInputs {
+        sources: Vec::new(),
+        selected: Vec::new(),
+        corpus: None,
+        corpus_load_failures: vec![camerata_server::CorpusLoadFailure {
+            rule_id: "MADE-UP-RAISED-1".to_string(),
+            path: rule_file.clone(),
+            error: format!(
+                "I/O error reading corpus at {}: denied",
+                rule_file.display()
+            ),
+        }],
+        controls,
+        backend: camerata_server::llm::ProjectBackend::Api,
+        backend_resolution: camerata_server::llm::BackendResolution::Api,
+        requested_mode: None,
+        model: None,
+        calibration_model: None,
+        incremental: false,
+        client_engagement: false,
+        start_warnings: Vec::new(),
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refused,
+        format!(
+            "{PREFIX} {}: it could not be read: denied.{SUFFIX}",
+            rule_file.display()
+        )
+    );
+}
+
+/// An unreadable subfolder is recorded on the library folder with the loader's own words. The
+/// refusal says "rule library", never "corpus", and names the subfolder once.
+#[test]
+fn an_unreadable_subfolder_is_named_as_part_of_the_rule_library() {
+    let library = PathBuf::from("/Users/auditor/principles");
+    let refusal =
+        camerata_server::refuse_short_rule_library(&[camerata_server::CorpusLoadFailure {
+            rule_id: "RULE-CORPUS".to_string(),
+            path: library.clone(),
+            error:
+                "I/O error reading corpus at /Users/auditor/principles/made-up: Permission denied"
+                    .to_string(),
+        }])
+        .unwrap_err();
+    assert_eq!(
+        refusal.message,
+        format!(
+            "{PREFIX} {}: the rule library could not be read at \
+             /Users/auditor/principles/made-up: Permission denied.{SUFFIX}",
+            library.display()
+        )
+    );
+    assert!(!refusal.message.contains("corpus"), "{}", refusal.message);
 }
 
 /// The user guide quotes the refusal and says what to do, in its troubleshooting table too.

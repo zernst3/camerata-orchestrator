@@ -915,6 +915,21 @@ pub(in crate::cockpit) struct RuleFileProblemView {
 #[derive(Clone, Copy)]
 pub(in crate::cockpit) struct RuleFileFocus(pub Signal<Option<RuleFileProblemView>>);
 
+/// Forget the last start's failure when a new start (or a resume) begins: the failure banner's
+/// message and file, and the Rules screen's band for that file, so no band outlives the start
+/// that showed it.
+pub(in crate::cockpit) fn forget_job_failure(
+    mut message: Signal<Option<String>>,
+    mut file: Signal<Option<RuleFileProblemView>>,
+    focus: Option<RuleFileFocus>,
+) {
+    message.set(None);
+    file.set(None);
+    if let Some(RuleFileFocus(mut focus)) = focus {
+        focus.set(None);
+    }
+}
+
 /// Full envelope for `GET /api/onboard/audit/job/:id` — the server wraps
 /// `JobState` under a `job:` key alongside stall/cancel metadata.
 #[derive(Clone, serde::Deserialize, Default)]

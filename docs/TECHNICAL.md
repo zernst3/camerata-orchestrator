@@ -10557,18 +10557,24 @@ check that itself failed (a folder that could not be walked) refuses too. The me
 `RuleLibraryRefusal::message`: "Not started: the rule library could not be fully loaded.
 <file or folder>: <problem>. Fix it and start again.", one "<path>: <problem>." per failure, the
 problem in one line (`plain_problem`: a TOML error keeps its position and its last line, an I/O
-error says the file could not be read, a folder failure says "the folder ..."). The start paths:
+error says the file could not be read, a folder failure says "the folder ...", an unreadable
+subfolder says "the rule library could not be read at <subfolder>"). The start paths:
 the app's synchronous `POST /api/onboard/audit` (a blocked report, before every other refusal
 after the mode check) and `start_audit_job` (the job fails at once, before every other refusal,
 with `JobStore::fail_on_rule_library`), which serves `POST /api/onboard/audit/start`, the resume,
-the restart and the delta rescan; `camerata inspect` (and `--resume`, `--rerun`), `camerata
+the restart and the delta rescan (`rescan_changes` checks the library first of all, before it
+claims the repository or reads a file, and refuses with the code `rule_library_not_loaded`, so a
+refused rescan changes nothing); `camerata inspect` (and `--resume`, `--rerun`; a multi-repo run records its folder list only after
+the check passes), `camerata
 inspect --recheck-saved` and `camerata repeatability` (`InspectError::Failed`, exit 1); the plan
 (`run_plan::plan`, so the pre-flight and `--plan-only`) says the same. The failed job carries
 `JobState::rule_file` (`RuleFileProblem`: the first rule file named, `None` when only the folder
 is): the app's Start inspection error band shows the sentence under "Inspection not started"
 (`JobFailureKind::RuleLibrary`, matched on `RULE_LIBRARY_REFUSAL_PREFIX`) with **Show**, which
 sets the cockpit's `RuleFileFocus` and switches to Rules, where `RuleFileProblemBand` names the
-file and its problem. The agent finder's own check (`refuse_unloadable_rules`, which let an engine
+file and its problem. A later start or resume clears the band
+(`forget_job_failure`). The pre-flight panel shows the refusal as its own sentence, not inside "The
+pre-flight could not be made". The agent finder's own check (`refuse_unloadable_rules`, which let an engine
 run go on) is gone, and so is the client line a corpus load note used to get in the report's
 coverage lines: no client can read a report short of a rule. `record_corpus_load_failures` has no
 production caller now; it stays as the one writer of the record older reports carry. An internal

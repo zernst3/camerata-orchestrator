@@ -369,6 +369,13 @@ pub async fn rescan_changes(
             "A scan is running for this project. Wait for it to finish or cancel it first.",
         ));
     }
+    // #816: a rule library that did not load in full starts no inspection, so the rescan checks it
+    // first, before it claims the repository, reads a file or lists a change: a refused start
+    // changes nothing. `start_audit_job` checks again at the start itself.
+    let (_corpus, load_failures) =
+        crate::load_corpus_for_scan(&camerata_rules::corpus_path()).await;
+    crate::refuse_short_rule_library(&load_failures)
+        .map_err(|refusal| Refusal::conflict("rule_library_not_loaded", refusal.message))?;
     let Some(_claim) = state.source_ops.try_begin(&project.id, &repo) else {
         return Err(Refusal::conflict(
             "scan_in_progress",

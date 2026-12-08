@@ -649,7 +649,14 @@ fn plain_problem(failure: &CorpusLoadFailure) -> String {
             let missing_field = format!("rule file {path} is missing a required field: ");
             match error.strip_prefix(missing_field.as_str()) {
                 Some(field) => format!("it is missing the required field {}", field.trim()),
-                None => one_line(error),
+                // The walk's failure on a subfolder is recorded on the library folder and names
+                // the subfolder in the loader's own words: "rule library", never "corpus".
+                None => match error.strip_prefix("I/O error reading corpus at ") {
+                    Some(rest) => {
+                        format!("the rule library could not be read at {}", one_line(rest))
+                    }
+                    None => one_line(error),
+                },
             }
         }
     };

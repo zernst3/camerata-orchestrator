@@ -1172,20 +1172,6 @@ async fn run_inspect_pipeline_as(
     let (manifest_path, ledger_file) = args.state_paths();
     // The operator's stop records itself in the failure report beside this ledger.
     control.set_ledger_file(ledger_file.clone());
-    // A multi-repo run's one cache and one ledger cover several folders; record which, so that
-    // deleting any one of them can find and remove the files (see `project_files_covering`).
-    // Written before anything is spent: a cache that deletion could not find must not exist.
-    if args.repo_dirs().len() > 1 {
-        camerata_server::scan_cache::state_dir::write_project_repos(&args.repo_dirs()).map_err(
-            |e| {
-                InspectError::Failed(format!(
-                    "could not record which folders this run covers in {}: {e}",
-                    camerata_state_dir().display()
-                ))
-            },
-        )?;
-    }
-
     // ── Phase 1: stack detection + rule proposal ────────────────────────────────────────
     let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
     let selected = curated_rule_selection(&scan.proposed_rules);
@@ -1203,6 +1189,20 @@ async fn run_inspect_pipeline_as(
     // and no run folder. The same sentence as the app's, naming each file or folder; exit 1.
     camerata_server::refuse_short_rule_library(&corpus_load_failures)
         .map_err(|refusal| InspectError::Failed(refusal.message))?;
+    // A multi-repo run's one cache and one ledger cover several folders; record which, so that
+    // deleting any one of them can find and remove the files (see `project_files_covering`).
+    // Written after the rule library check (a refused start saves nothing) and before anything
+    // is spent: a cache that deletion could not find must not exist.
+    if args.repo_dirs().len() > 1 {
+        camerata_server::scan_cache::state_dir::write_project_repos(&args.repo_dirs()).map_err(
+            |e| {
+                InspectError::Failed(format!(
+                    "could not record which folders this run covers in {}: {e}",
+                    camerata_state_dir().display()
+                ))
+            },
+        )?;
+    }
 
     // ── Backend resolution + the process-local usage ledger ────────────────────────────
     // A rerun asks no model, so it needs no key: the backend resolves as the run's own did.
@@ -2110,6 +2110,10 @@ async fn run_inspect_pipeline_as(
     // it back the same verified way; a client run never gets here without a run folder. A run
     // whose rule corpus did not load in full is refused first, naming the file (#628): its
     // snapshot is that short corpus, and a run with no corpus folder kept none at all.
+    // Since #816 no run starts on a short library, so a report here never carries the record
+    // (`unloaded_rule_files`); the check stays as defense for the one writer that still can
+    // (`record_corpus_load_failures`). The refusal itself is proven where an export meets such a
+    // saved report: `corpus_fail_closed_e2e` in the server crate.
     let rules = match camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&report)
         .and_then(|()| {
             store.as_ref().map_or_else(

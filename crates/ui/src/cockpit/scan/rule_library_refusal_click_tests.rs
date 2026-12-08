@@ -141,3 +141,44 @@ fn the_refusal_and_its_file_read_as_the_server_sends_them() {
         JobFailureKind::RuleLibrary
     );
 }
+
+/// A start (or a resume) forgets the last refusal everywhere it showed: the banner's message and
+/// file, and the Rules screen's band for that file.
+/// A const, so the control's mark is a dynamic attribute the click support records.
+const START_AGAIN: &str = "start-again";
+
+#[component]
+fn LaterStart() -> Element {
+    let message = use_signal(|| Some(refusal()));
+    let file = use_signal(|| Some(problem()));
+    let focus = RuleFileFocus(use_signal(|| Some(problem())));
+    rsx! {
+        if focus.0().is_some() {
+            p { id: "band-open", "band" }
+        }
+        if message().is_some() || file().is_some() {
+            p { id: "banner-open", "banner" }
+        }
+        button {
+            "data-control": START_AGAIN,
+            onclick: move |_| forget_job_failure(message, file, Some(focus)),
+            "Start inspection"
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_later_start_clears_the_rules_band_with_the_banner() {
+    let mut page = Mounted::mount(LaterStart);
+    page.until("the band and the banner", |h| {
+        h.contains("band-open") && h.contains("banner-open") && h.contains("start-again")
+    })
+    .await;
+    page.click("start-again");
+    let html = page
+        .until("both cleared", |h| {
+            !h.contains("band-open") && !h.contains("banner-open")
+        })
+        .await;
+    assert!(html.contains("start-again"), "{html}");
+}

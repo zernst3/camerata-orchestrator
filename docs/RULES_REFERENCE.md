@@ -1605,7 +1605,7 @@ closed** by gates or by the inspection's refusal to start on a short library (#8
    in the accepted vocabulary at both levels and means nothing at one of them (section 3.9).
 
 10. **A wrong VALUE in a strict-enum field still drops the entire rule - but an inspection
-    now refuses to start on it.** `enforcement`, `kind`, and `escalation.severity` parse as
+    now refuses to start on it.** `enforcement`, `kind` and `escalation.severity` parse as
     strict enums; an unknown value fails the FILE's parse. Since #816 every inspection start
     refuses, naming the file and its problem, until it is fixed (section 2); an inspection
     saved before that carries the failure on its ledger, fails `camerata integrity-gate` under

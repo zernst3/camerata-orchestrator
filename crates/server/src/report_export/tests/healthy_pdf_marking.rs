@@ -238,6 +238,44 @@ fn req_w13_a_corpus_load_note_gets_no_client_line() {
     }
 }
 
+/// Item 24: a Firebase repository's report states what Firebase coverage means, in the one
+/// written sentence, once, in both the executive summary and the methodology, with no dash.
+#[test]
+fn the_firebase_scope_sentence_reaches_the_summary_and_methodology_verbatim() {
+    let mut report = report_with(vec![], vec![]);
+    report.coverage_notes = vec![CoverageNote {
+        tool_failed: false,
+        repo: None,
+        tool: crate::FIREBASE_SCOPE_COVERAGE_TOOL.to_string(),
+        message: "operator note".to_string(),
+    }];
+    let json = build_report_json(
+        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    let line = crate::FIREBASE_SCOPE_SENTENCE;
+    assert_eq!(
+        json.executive_summary
+            .failed_passes
+            .iter()
+            .filter(|n| n.as_str() == line)
+            .count(),
+        1,
+        "{:?}",
+        json.executive_summary.failed_passes
+    );
+    assert!(json.methodology.failed_passes.iter().any(|n| n == line));
+    assert!(
+        !line.contains('\u{2014}') && !line.contains('\u{2013}'),
+        "{line}"
+    );
+    assert!(
+        !line.contains("static-analysis"),
+        "not the generic tool wording"
+    );
+}
+
 // ── Executive summary override ─────────────────────────────────────────────
 
 #[test]

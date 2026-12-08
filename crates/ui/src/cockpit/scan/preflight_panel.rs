@@ -169,6 +169,19 @@ fn count(v: usize) -> String {
     out
 }
 
+/// The line the panel shows when the plan could not be made. A refused start (#816, a rule library
+/// that did not load in full) is already a whole sentence that says what to do, so it stands as it
+/// is; any other reason is named and Start is said to make its own checks.
+fn failed_line(why: &str) -> String {
+    if why.starts_with("Not started:") {
+        return why.to_string();
+    }
+    let why = why.trim_end_matches('.');
+    format!(
+        "The pre-flight could not be made: {why}. Start makes its own checks and says why if it does not start."
+    )
+}
+
 /// The panel. `on_start` sends the inspection; `on_back` closes the panel without sending it.
 #[component]
 pub(in crate::cockpit) fn PreflightPanel(
@@ -188,12 +201,9 @@ pub(in crate::cockpit) fn PreflightPanel(
                     p { class: "preflight-loading", "Working out the pre-flight\u{2026}" }
                 },
                 PreflightState::Failed(why) => {
-                    // A reason that is a whole sentence (a refused start, #816) keeps one period.
-                    let why = why.trim_end_matches('.');
+                    let line = failed_line(why);
                     rsx! {
-                        p { class: "preflight-failed", role: "alert",
-                            "The pre-flight could not be made: {why}. Start makes its own checks and says why if it does not start."
-                        }
+                        p { class: "preflight-failed", role: "alert", "{line}" }
                     }
                 }
                 PreflightState::Ready { plan, start_refusal } => rsx! {
@@ -266,5 +276,25 @@ pub(in crate::cockpit) fn PreflightPanel(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod failed_line_tests {
+    use super::failed_line;
+
+    #[test]
+    fn a_refused_start_stands_as_its_own_sentence() {
+        let refusal = "Not started: the rule library could not be fully loaded. /r/a.toml: it is not valid TOML. Fix it and start again.";
+        assert_eq!(failed_line(refusal), refusal);
+    }
+
+    #[test]
+    fn any_other_reason_is_named_with_one_period() {
+        assert_eq!(
+            failed_line("the server could not be reached"),
+            "The pre-flight could not be made: the server could not be reached. Start makes its own checks and says why if it does not start."
+        );
+        assert!(failed_line("a reason.").contains("a reason. Start makes"));
     }
 }
