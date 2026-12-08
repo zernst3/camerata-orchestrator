@@ -36,8 +36,9 @@ fn a_resume_runs_the_pipeline_on_the_arguments_the_run_saved() {
     );
     let resume = body_of("pub async fn resume_inspect_controlled(");
     assert!(
-        resume.contains("serde_json::from_value(record.args.clone())"),
-        "a resume must restore the saved arguments, repo folders included"
+        resume.contains("repo_folders::saved_args(&run_id, &record.args)"),
+        "a resume must restore the saved arguments, repo folders included, through the one \
+         function that checks the saved folders (#592)"
     );
     assert!(
         resume.contains("run_inspect_pipeline_controlled("),
@@ -54,5 +55,17 @@ fn a_resume_runs_the_pipeline_on_the_arguments_the_run_saved() {
             "&args.repo_dirs(),\n    )\n    .await\n    {\n        Ok(released) => released,"
         ),
         "the pipeline must pass the run's repo folders to release_product_export"
+    );
+    // The folders it passes are absolute: the pipeline pins them before anything reads them, and a
+    // rerun restores them through the same checked function (#592).
+    assert!(
+        body_of("async fn run_inspect_pipeline_as(")
+            .contains("let args = repo_folders::pinned(args, seams.resume.as_deref())?;"),
+        "the pipeline must make every repo folder absolute before it reads or saves one"
+    );
+    assert!(
+        body_of("pub async fn rerun_deterministic_inspect(")
+            .contains("repo_folders::saved_args(&run_id, &record.args)"),
+        "a rerun must restore the saved arguments through the checked function"
     );
 }

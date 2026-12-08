@@ -3593,6 +3593,13 @@ build of Camerata (the build that starts an inspection must finish it: a differe
 with uncommitted changes where the run began clean, or changed prompts or rule library all refuse). It also refuses while another process works on the same run. A run that is
 already complete says so and does nothing.
 
+A run saves each `--repo` folder as a full path when it starts, even when the operator typed it
+relative to the current folder (`--repo acme-repo`). A resume reads that saved folder, so it can be
+run from any folder. It refuses, naming the folder, when the saved folder is not there now (put it
+back where it was or start a new run) and when the run was saved by an older build that kept the
+path as typed (start a new run). `--repo .` is named for the folder it names (it was named `repo`),
+in `camerata count` too, so write an exclusion pattern for it as `<folder name>/...`.
+
 A client export is written only when every part is complete. While a part has failed or has not
 run, the export is refused (nothing is written) and the run stays resumable. `--internal` still
 writes an export, marked INTERNAL INCOMPLETE, unless the run stopped for an outage: then nothing

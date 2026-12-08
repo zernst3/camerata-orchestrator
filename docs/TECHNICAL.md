@@ -4428,7 +4428,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
 | 19 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
 | 20 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
-| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders, or a repo's clone folder. A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
+| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders, or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 
 **Which checks an internal package skips.** The gate has one rule: every problem blocks, and there is no
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
@@ -10681,6 +10681,24 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
    its stored replies answer different questions; start a new run".
 8. The way the scan asks the model changed (prompt layout, measures or models; `AiScanKey`).
 9. The run is being worked on right now (a live lock): "wait for it to finish".
+
+**The repo folders a command line run saves (#592).** `--repo` may be typed relative to the folder
+the command runs in. Before anything reads or saves a folder, a new run joins every relative
+`--repo` to that folder (`inspect_cmd/repo_folders.rs`, `pinned`), so `run.json` holds each repo
+folder as an absolute path. Joined, not resolved: a symbolic link is kept, and the folder's own
+name, which names the repo when `--repo-name` is not given, is the last part as typed. The one
+change: `--repo .` has no last part and was named `repo`; it is now named for the folder it names,
+and `camerata count` names it the same way (`repo_folders::joined_to_current_folder`), so an
+exclusion pattern means the same files in both. A resume and a rerun restore the saved arguments through
+`repo_folders::saved_args` and read those folders as saved, wherever they are run from, so the
+clone folder the run read stays an operator root of the release gate (check 21) and the resume never
+reads another folder of the same name. Fail closed: a saved folder that is relative (a run saved by
+an older build) is refused, "run <id> saved its repository folder as the relative path P, so a
+resume cannot tell which folder the run read or keep that folder out of the client files. Start a
+new run", and a saved folder that is not there now is refused, "run <id> read the repository folder
+P, which is not there now, so the run cannot be resumed. Put the folder back where it was or start
+a new run". A recheck (`--recheck-saved`) restores the saved arguments its own way; a run saved by
+this build holds absolute folders for it too.
 
 A resume is also refused for a run started in the other place: a cockpit run is resumed in the
 cockpit (**Run what remains**), a command line run with `--resume`. `--resume latest` picks the newest

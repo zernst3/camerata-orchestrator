@@ -1,0 +1,281 @@
+#![allow(clippy::unwrap_used)]
+//! A relative `--repo` keeps its clone folder as an operator root on resume (#592, after #557).
+//!
+//! `camerata inspect` hands the release gate the folders of the repos it read, so no client file
+//! may name one. A run started with `--repo acme-repo` from one folder once saved that path as
+//! typed, and a resume from another folder read it against the new current folder: the clone
+//! folder the run had read was no longer the folder the gate looked for (or the resume read a
+//! different folder of the same name). A run now saves each repo folder as an absolute path when
+//! it starts, and a resume uses that folder, wherever it is run from.
+//!
+//! The current folder is process-wide, so the test runs again in a child process of its own
+//! (`offline_command`, as every spawned test binary), which changes folders freely.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use camerata::inspect_cmd::{
+    resume_inspect, run_inspect_pipeline_with, InspectArgs, InspectError, InspectOutcome, Seams,
+};
+use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
+
+const CHILD: &str = "CAMERATA_TEST_REPO_ROOT_ON_RESUME_CHILD";
+
+/// In the parent: run `name` again in a child and require that it passed. `true` in the parent.
+fn delegated_to_child(name: &str) -> bool {
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let out = camerata_test_env::offline_command(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--test-threads=1", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "the child failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    true
+}
+
+/// A model that is never reachable: every part of the run fails like an unreachable provider, so
+/// the run stops incomplete and is saved, and a resume of it stops the same way. No network, no
+/// spend.
+struct Unreachable;
+
+#[async_trait]
+impl LlmPort for Unreachable {
+    async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
+        if let Some(reply) = camerata_server::rule_fit::judge::stand_in_response(&req) {
+            return Ok(reply);
+        }
+        Err(anyhow::Error::new(
+            camerata_server::failure::LlmCallFailure::new(
+                camerata_server::failure::FailureClass::Transport,
+                "Anthropic API HTTP 529: overloaded",
+            ),
+        ))
+    }
+    async fn complete_streaming(
+        &self,
+        req: LlmRequest,
+        on_delta: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    ) -> anyhow::Result<LlmResponse> {
+        let reply = self.complete(req).await?;
+        on_delta(&reply.text);
+        Ok(reply)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The fixture repo, committed at a fixed time, in `dest`.
+fn stage_fixture(dest: &Path) {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/tests/fixtures/e2e_report_repo");
+    fn copy(src: &Path, dest: &Path) {
+        std::fs::create_dir_all(dest).unwrap();
+        for entry in std::fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let to = dest.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy(&entry.path(), &to);
+            } else {
+                std::fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    copy(&root, dest);
+    let git = |args: &[&str]| {
+        let out = camerata_test_env::offline_command("git")
+            .current_dir(dest)
+            .args(args)
+            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "repo-root@camerata.local"]);
+    git(&["config", "user.name", "Repo Root"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "fixture"]);
+}
+
+fn args(repo: &Path, export: &Path) -> InspectArgs {
+    InspectArgs {
+        repo: repo.to_path_buf(),
+        also_repos: Vec::new(),
+        repo_names: Vec::new(),
+        export: export.to_path_buf(),
+        backend: ProjectBackend::Api,
+        batch: false,
+        realtime: true,
+        model: None,
+        calibration_model: None,
+        fix_model: None,
+        clone_judge_model: None,
+        group_review_model: None,
+        dup_check_model: None,
+        rule_fit_model: None,
+        escalation_rate: None,
+        escalation_floor: None,
+        full: true,
+        verbose: false,
+        max_cost_usd: None,
+        efficiency: vec![
+            "warm_schedule=off".to_string(),
+            "terse_output=off".to_string(),
+        ],
+        client: "Example Client Ltd".to_string(),
+        // An internal run: a client run needs typst at its start, and the folder rule is the same.
+        client_engagement: false,
+        run_client_tooling: false,
+        consensus: false,
+        finder: Default::default(),
+        exclude: Vec::new(),
+    }
+}
+
+fn seams<'a>(llm: &'a Unreachable, sink: &'a Mutex<Vec<String>>) -> Seams<'a> {
+    Seams {
+        resume: None,
+        llm: Some(llm),
+        preflight_sink: Box::leak(Box::new(move |text: &str| {
+            sink.lock().unwrap().push(text.to_string());
+        })),
+        tools: None,
+    }
+}
+
+/// The saved run of a run the unreachable model stopped. An internal run that stopped for an
+/// outage ends with nothing exported and its run kept; a run that ended any other way is a failure
+/// of the test, named.
+fn the_run_id(result: Result<InspectOutcome, InspectError>) -> String {
+    match result {
+        Ok(outcome) if outcome.export_zip_bytes == 0 && outcome.outage.is_some() => {
+            outcome.run_id.expect("the run was saved")
+        }
+        Ok(outcome) => panic!(
+            "expected a run stopped by the outage, got an export of {} bytes",
+            outcome.export_zip_bytes
+        ),
+        Err(InspectError::IncompleteRun(run)) => run.run_id.clone().expect("the run was saved"),
+        Err(other) => panic!("expected a run stopped by the outage, got {other}"),
+    }
+}
+
+/// The folders the saved run `run_id` reads, as a resume restores them.
+fn saved_repo_dirs(run_id: &str) -> Vec<PathBuf> {
+    let record = camerata_server::run_store::read_record(run_id).unwrap();
+    let args: InspectArgs = serde_json::from_value(record.args).unwrap();
+    args.repo_dirs()
+}
+
+/// Everything the run writes outside its own temp folders is turned off or kept in them. The
+/// child is offline, so its tooling folder is seeded with the real pins' stand-ins: the run finds
+/// every tool ready and downloads nothing.
+struct Env {
+    _state: tempfile::TempDir,
+    _tooling: tempfile::TempDir,
+    _guards: Vec<camerata_test_env::EnvGuard>,
+    _span: camerata_server::run_health::OutageSpanGuard,
+}
+
+async fn env() -> Env {
+    let state = tempfile::tempdir().unwrap();
+    let tooling = tempfile::tempdir().unwrap();
+    camerata_server::pinned_tools::fixtures::seed_fakes_under_the_real_pins(tooling.path()).await;
+    std::mem::forget(camerata_server::network_wait::InstantWaits::install());
+    Env {
+        _guards: vec![
+            camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path()),
+            camerata_test_env::EnvGuard::set(
+                camerata_server::tool_provisioning::TOOLING_DIR_ENV,
+                tooling.path(),
+            ),
+            camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
+            camerata_test_env::EnvGuard::set(
+                camerata_server::scan_tools::DISABLE_SEMGREP_ENV_VAR,
+                "1",
+            ),
+        ],
+        _state: state,
+        _tooling: tooling,
+        _span: camerata_server::run_health::OutageSpanGuard::set(std::time::Duration::ZERO),
+    }
+}
+
+/// Red first for #592: a run started with a relative `--repo` from folder A and resumed from
+/// folder B still reads, and still hands the release gate, the clone folder in A.
+#[tokio::test]
+async fn a_relative_repo_started_in_one_folder_and_resumed_from_another_keeps_its_clone_folder() {
+    if delegated_to_child(
+        "a_relative_repo_started_in_one_folder_and_resumed_from_another_keeps_its_clone_folder",
+    ) {
+        return;
+    }
+    let _env = env().await;
+    let root = tempfile::tempdir().unwrap();
+    let start = root.path().join("start");
+    let elsewhere = root.path().join("elsewhere");
+    let clone = start.join("acme-repo");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    stage_fixture(&clone);
+    let clone = clone.canonicalize().unwrap();
+    std::fs::create_dir_all(root.path().join("out")).unwrap();
+    let export = root.path().join("out").join("inspect.zip");
+    let original = std::env::current_dir().unwrap();
+    let llm = Unreachable;
+    let sink = Mutex::new(Vec::new());
+
+    // Start in A with the repo given relative to A.
+    std::env::set_current_dir(&start).unwrap();
+    let started = run_inspect_pipeline_with(
+        args(Path::new("acme-repo"), &export),
+        true,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        seams(&llm, &sink),
+    )
+    .await;
+    let run_id = the_run_id(started);
+    let saved = saved_repo_dirs(&run_id);
+
+    // Resume from B, where `acme-repo` names nothing.
+    std::env::set_current_dir(&elsewhere).unwrap();
+    let resumed = resume_inspect(
+        &run_id,
+        &[],
+        None,
+        None,
+        true,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        seams(&llm, &sink),
+    )
+    .await;
+    // The clone folder as the release gate resolves an operator root, from B.
+    let roots_from_b: Vec<Option<PathBuf>> =
+        saved.iter().map(|dir| dir.canonicalize().ok()).collect();
+    std::env::set_current_dir(&original).unwrap();
+
+    assert_eq!(
+        saved,
+        vec![clone.clone()],
+        "the run saves the clone folder it reads as an absolute path"
+    );
+    assert_eq!(
+        roots_from_b,
+        vec![Some(clone.clone())],
+        "from another folder the saved folder is still the clone folder in A"
+    );
+    assert_eq!(
+        the_run_id(resumed),
+        run_id,
+        "the resume read the clone folder in A and ran what remains of the same run"
+    );
+}
