@@ -1881,3 +1881,48 @@ fn each_new_check_names_what_is_off() {
         ))
     );
 }
+
+// Mutation run (PR 843): a finding Delivered or Merged without being verified is not fixed, so
+// marking one fixed is refused as more fixed findings than findings in a fixed state, by name.
+
+#[test]
+fn a_delivered_or_merged_not_verified_finding_marked_fixed_is_more_than_the_fixed_states() {
+    let (findings, fixes, decisions) = acme_shop();
+    let good = run(&findings, &fixes, &decisions).unwrap();
+    // acme-shop over findings: 6 Verified, 3 Delivered (1 not verified: headers under fx16) and
+    // 2 Merged (1 not verified: deps under fx18), so 9 findings are in a fixed state.
+    assert_eq!(good.findings_fixed, 9, "anti-vacuity");
+    for name in ["headers", "deps"] {
+        let mut bad = good.clone();
+        let w = bad
+            .per_finding
+            .iter_mut()
+            .find(|w| w.finding == key(name))
+            .unwrap();
+        let FindingOutcome::InFix { fixed, .. } = &mut w.outcome else {
+            panic!("{name} is counted under a Fix");
+        };
+        assert!(!*fixed, "{name} is not fixed before the tamper");
+        *fixed = true;
+        bad.findings_fixed += 1;
+        let err = bad.check().unwrap_err();
+        assert_eq!(
+            err,
+            CountsError::MoreThanItsWhole {
+                part: "findings fixed",
+                part_count: 10,
+                whole: "findings verified, or delivered or merged after verification",
+                whole_count: 9,
+            },
+            "{name}"
+        );
+        assert_eq!(
+            err.to_string(),
+            blocked(
+                "10 findings fixed but only 9 findings verified, or delivered or merged after \
+                 verification."
+            ),
+            "{name}"
+        );
+    }
+}
