@@ -1565,6 +1565,9 @@ async fn run_inspect_pipeline_as(
                     let _ = camerata_server::run_store::prune_runs(
                         &project_key,
                         camerata_server::run_store::DEFAULT_KEEP_RUNS,
+                        camerata_server::client_source::storage::StorageRoots::from_environment()
+                            .claude_projects_dir
+                            .as_deref(),
                     );
                     Some(store)
                 }
@@ -1581,9 +1584,19 @@ async fn run_inspect_pipeline_as(
                     )));
                 }
                 Err(e) => {
+                    // On the Claude Code backend a run with no folder has no place for the list
+                    // of its sessions (#889): it does not start.
+                    if let Some(why) = camerata_server::session_lists::refusal_without_run_folder(
+                        matches!(backend_resolution, BackendResolution::Cli),
+                        seams.llm.is_some(),
+                        false,
+                        "make the state folder writable, then start again",
+                    ) {
+                        return Err(InspectError::Failed(format!("{why} ({e})")));
+                    }
                     eprintln!(
-                        "camerata inspect: this run cannot be saved ({e}); it will run, but it \
-                         cannot be resumed if it is interrupted or a part fails"
+                        "camerata inspect: this run cannot be saved ({e}); on the API backend it \
+                         will run, but it cannot be resumed if it is interrupted or a part fails"
                     );
                     None
                 }

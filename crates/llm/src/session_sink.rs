@@ -198,6 +198,7 @@ fn append_synced(path: &Path, session: &ModelSession) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    repair_tail(path)?;
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -213,20 +214,57 @@ fn append_synced(path: &Path, session: &ModelSession) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The sessions on the list at `path`, oldest first. A missing file is an empty list. A line
-/// that cannot be read (a write cut short by a crash, which is also a call that was never made)
-/// is skipped; any other read failure is an error, so a deletion never mistakes an unreadable
-/// list for an empty one.
+/// Make the file end in a newline before a line is appended. A write cut short by a crash leaves
+/// a fragment with no newline; appended to as it is, the next session would join the fragment
+/// and neither would read. A fragment that is a whole session (only the newline is missing) is
+/// kept and ended; any other fragment is cut off (it was a call that was never made).
+fn repair_tail(path: &Path) -> std::io::Result<()> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if bytes.is_empty() || bytes.ends_with(b"\n") {
+        return Ok(());
+    }
+    let cut = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let whole = serde_json::from_slice::<ModelSession>(&bytes[cut..]).is_ok();
+    let file = std::fs::OpenOptions::new().write(true).open(path)?;
+    if whole {
+        let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
+        file.write_all(b"\n")?;
+        file.sync_all()
+    } else {
+        file.set_len(cut as u64)?;
+        file.sync_all()
+    }
+}
+
+/// The sessions on the list at `path`, oldest first. A missing file is an empty list. Only the
+/// LAST line may be unreadable (a write cut short by a crash, which is also a call that was
+/// never made) and is then skipped. An unreadable line anywhere else, or any other read failure,
+/// is an error, so a deletion never mistakes a damaged list for a complete one.
 pub fn read_session_list(path: &Path) -> std::io::Result<Vec<ModelSession>> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    Ok(text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<ModelSession>(l).ok())
-        .collect())
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let mut out = Vec::with_capacity(lines.len());
+    for (i, l) in lines.iter().enumerate() {
+        match serde_json::from_str::<ModelSession>(l) {
+            Ok(s) => out.push(s),
+            Err(_) if i + 1 == lines.len() && !text.ends_with('\n') => {}
+            Err(e) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("line {} is not a session record ({e})", i + 1),
+                ))
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// A fresh random (version 4) UUID in the canonical 8-4-4-4-12 lowercase form, which is what
@@ -356,5 +394,73 @@ mod tests {
         });
         let ids: Vec<String> = sink.snapshot().into_iter().map(|s| s.session_id).collect();
         assert_eq!(ids, ["a", "b"]);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("camerata-sink-{name}-{}", new_session_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("model-sessions.jsonl")
+    }
+
+    fn session(id: &str) -> ModelSession {
+        ModelSession {
+            session_id: id.into(),
+            cwd: "/x".into(),
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_cut_short_line_never_swallows_the_next_session() {
+        let list = scratch("cut");
+        let sink = SessionSink::journaled(&list);
+        sink.try_record(session("a")).unwrap();
+        // A crash mid-write leaves half a line with no newline.
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&list)
+            .unwrap();
+        f.write_all(b"{\"session_id\":\"half").unwrap();
+        drop(f);
+        SessionSink::journaled(&list)
+            .try_record(session("b"))
+            .unwrap();
+        let ids: Vec<String> = read_session_list(&list)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect();
+        assert_eq!(ids, ["a", "b"]);
+    }
+
+    #[test]
+    fn a_whole_last_line_without_a_newline_is_kept() {
+        let list = scratch("tail");
+        std::fs::write(&list, serde_json::to_string(&session("a")).unwrap()).unwrap();
+        SessionSink::journaled(&list)
+            .try_record(session("b"))
+            .unwrap();
+        let ids: Vec<String> = read_session_list(&list)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect();
+        assert_eq!(ids, ["a", "b"]);
+    }
+
+    #[test]
+    fn an_unreadable_line_in_the_middle_is_an_error() {
+        let list = scratch("mid");
+        let good = serde_json::to_string(&session("a")).unwrap();
+        std::fs::write(&list, format!("{good}\nnot json\n{good}\n")).unwrap();
+        assert!(read_session_list(&list).is_err());
+    }
+
+    #[test]
+    fn a_cut_short_last_line_is_tolerated_on_read() {
+        let list = scratch("last");
+        let good = serde_json::to_string(&session("a")).unwrap();
+        std::fs::write(&list, format!("{good}\n{{\"session_id\":\"ha")).unwrap();
+        assert_eq!(read_session_list(&list).unwrap().len(), 1);
     }
 }

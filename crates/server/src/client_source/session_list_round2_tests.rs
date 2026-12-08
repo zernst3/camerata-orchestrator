@@ -1,0 +1,380 @@
+//! #889 round 2: the order of a deletion and what a session list belongs to.
+//!
+//! The rules these tests hold:
+//! - Session files are removed FIRST. A saved run folder or a session list is removed only when
+//!   every session it names is clear, so a session file that cannot be removed leaves the ids a
+//!   retry needs (both "Delete source" and "Delete project and all its data").
+//! - Every run has its own list. A project's deletion removes the sessions of ITS runs only, never
+//!   an unrelated run's, and "Delete source" on a run no project owns removes that run's alone.
+//!
+//! No `claude` is started: a session file is a plain file under the sandboxed Claude Code folder,
+//! its id written to the run's list the way the CLI backend writes it, before the call.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use camerata_llm::session_sink::{ModelSession, SessionSink};
+
+use super::delete::{delete_source, DeleteOutcome, DeleteRequest};
+use super::delete_project::{delete_all, DeleteAllRequest};
+use super::delete_project_tests::put_run;
+use super::run_sessions::delete_run_sessions;
+use super::test_support::{fixture, Fx, REPO};
+
+const S1: &str = "11111111-1111-4111-8111-111111111111";
+const S2: &str = "22222222-2222-4222-8222-222222222222";
+const S3: &str = "33333333-3333-4333-8333-333333333333";
+
+/// A session file with `id` under the sandbox's Claude Code folder, in a folder named `folder`.
+fn session_file(fx: &Fx, folder: &str, id: &str) -> PathBuf {
+    let dir = fx
+        .roots()
+        .claude_projects_dir
+        .unwrap()
+        .join(format!("-{folder}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{id}.jsonl"));
+    std::fs::write(&path, "the prompt, with client source").unwrap();
+    path
+}
+
+/// Put `ids` on the list inside `run_json`'s folder, as the CLI backend does before each call.
+fn list_sessions(run_json: &Path, ids: &[&str]) -> PathBuf {
+    let run_dir = run_json.parent().unwrap().to_path_buf();
+    let list = camerata_llm::session_sink::SESSION_LIST_FILE;
+    let sink = SessionSink::journaled(run_dir.join(list));
+    for id in ids {
+        sink.try_record(ModelSession {
+            session_id: (*id).to_string(),
+            cwd: "/work".to_string(),
+            created_at: "2026-11-19T09:00:00Z".to_string(),
+        })
+        .unwrap();
+    }
+    run_dir
+}
+
+/// Make `dir` unwritable so a file in it cannot be removed; the returned guard restores it.
+struct Locked(PathBuf);
+impl Locked {
+    fn new(dir: &Path) -> Self {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        Self(dir.to_path_buf())
+    }
+}
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+fn delete_request() -> DeleteRequest {
+    DeleteRequest {
+        confirm: REPO.to_string(),
+        include_uncommitted: false,
+    }
+}
+
+#[tokio::test]
+async fn delete_source_keeps_a_runs_list_and_folder_while_one_of_its_sessions_cannot_be_removed() {
+    let fx = fixture();
+    let run_json = put_run(&fx, "run-aaaaaaaaaaaa", None);
+    let free = session_file(&fx, "free", S1);
+    let stuck = session_file(&fx, "stuck", S2);
+    let run_dir = list_sessions(&run_json, &[S1, S2]);
+
+    let first = {
+        let _locked = Locked::new(stuck.parent().unwrap());
+        delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+            .await
+            .unwrap_or_else(|r| panic!("the deletion ran: {r:?}"))
+    };
+    let DeleteOutcome::Done { partial, .. } = first else {
+        panic!("the purge ran");
+    };
+    assert!(partial, "a session file could not be removed");
+    assert!(!free.exists(), "the removable session is gone");
+    assert!(stuck.exists(), "the stuck session is still there");
+    assert!(
+        run_dir.join("model-sessions.jsonl").exists() && run_json.exists(),
+        "the run's list and folder stay while a session it names remains"
+    );
+
+    // The retry finds the ids again and finishes.
+    let second = delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+    if let DeleteOutcome::Done {
+        partial, record, ..
+    } = second
+    {
+        assert!(!partial, "{:?}", record.items);
+    }
+    assert!(!stuck.exists(), "the retry removed the stuck session");
+    assert!(
+        !run_dir.exists(),
+        "the run folder goes once its sessions are clear"
+    );
+}
+
+#[tokio::test]
+async fn delete_project_keeps_a_runs_list_and_folder_while_one_of_its_sessions_cannot_be_removed() {
+    let fx = fixture();
+    let run_json = put_run(&fx, "run-bbbbbbbbbbbb", Some(&fx.project_id));
+    let free = session_file(&fx, "free", S1);
+    let stuck = session_file(&fx, "stuck", S2);
+    let run_dir = list_sessions(&run_json, &[S1, S2]);
+    let req = DeleteAllRequest {
+        confirm: "Acme".to_string(),
+    };
+
+    let first = {
+        let _locked = Locked::new(stuck.parent().unwrap());
+        delete_all(&fx.state, &fx.project_id, &req).await.unwrap()
+    };
+    assert!(first.partial, "a session file could not be removed");
+    assert!(!free.exists());
+    assert!(stuck.exists());
+    assert!(
+        run_dir.join("model-sessions.jsonl").exists(),
+        "the list stays while a session it names remains"
+    );
+    assert!(
+        fx.state.projects.get(&fx.project_id).is_some(),
+        "the project is kept until everything is clear"
+    );
+
+    let second = delete_all(&fx.state, &fx.project_id, &req).await.unwrap();
+    assert!(!second.partial, "{:?}", second.record.items);
+    assert!(!stuck.exists());
+    assert!(!run_dir.exists());
+}
+
+#[tokio::test]
+async fn deleting_a_project_leaves_an_unrelated_no_project_runs_sessions_in_place() {
+    let fx = fixture();
+    // A run of this project's checkout, and a command line run over some other folder.
+    let mine = put_run(&fx, "run-cccccccccccc", None);
+    let mine_session = session_file(&fx, "mine", S1);
+    list_sessions(&mine, &[S1]);
+    let other = put_run(&fx, "run-dddddddddddd", None);
+    let other_dir = fx.root.join("elsewhere").join("tool");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&other).unwrap()).unwrap();
+    record["repos"][0]["dir"] = serde_json::json!(other_dir.to_string_lossy());
+    std::fs::write(&other, serde_json::to_vec(&record).unwrap()).unwrap();
+    let other_session = session_file(&fx, "other", S3);
+    let other_dir_run = list_sessions(&other, &[S3]);
+
+    let req = DeleteAllRequest {
+        confirm: "Acme".to_string(),
+    };
+    let out = delete_all(&fx.state, &fx.project_id, &req).await.unwrap();
+
+    assert!(!out.partial, "{:?}", out.record.items);
+    assert!(
+        !mine_session.exists(),
+        "the project's own run's session is removed"
+    );
+    assert!(
+        other_session.exists(),
+        "an unrelated run's session is left in place"
+    );
+    assert!(
+        other_dir_run.join("model-sessions.jsonl").exists(),
+        "and so is its list"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_repos_source_leaves_an_unrelated_no_project_runs_sessions_in_place() {
+    let fx = fixture();
+    let mine = put_run(&fx, "run-eeeeeeeeeeee", None);
+    let mine_session = session_file(&fx, "mine", S1);
+    list_sessions(&mine, &[S1]);
+    // A list from a call of some other project is never read by this deletion.
+    let state_dir = fx.roots().cli_state_dir.unwrap();
+    let other_list = crate::session_lists::loose_list_in(&state_dir, "some-other-project");
+    std::fs::create_dir_all(other_list.parent().unwrap()).unwrap();
+    let other_session = session_file(&fx, "other", S3);
+    SessionSink::journaled(&other_list)
+        .try_record(ModelSession {
+            session_id: S3.to_string(),
+            cwd: "/work".to_string(),
+            created_at: String::new(),
+        })
+        .unwrap();
+
+    delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the deletion ran: {r:?}"));
+
+    assert!(!mine_session.exists());
+    assert!(other_session.exists() && other_list.exists());
+}
+
+#[tokio::test]
+async fn a_run_level_delete_removes_every_session_of_that_run_and_no_other() {
+    let fx = fixture();
+    let run = put_run(&fx, "run-ffffffffffff", None);
+    let a = session_file(&fx, "one", S1);
+    let b = session_file(&fx, "two", S2);
+    let run_dir = list_sessions(&run, &[S1, S2]);
+    let neighbour = put_run(&fx, "run-gggggggggggg", None);
+    let c = session_file(&fx, "three", S3);
+    let neighbour_dir = list_sessions(&neighbour, &[S3]);
+
+    let done = delete_run_sessions(&fx.state, "run-ffffffffffff")
+        .await
+        .unwrap();
+
+    assert_eq!(done.removed.sessions, 2);
+    assert!(
+        !a.exists() && !b.exists(),
+        "both sessions of the run are removed"
+    );
+    assert!(
+        !run_dir.join("model-sessions.jsonl").exists(),
+        "its list goes once they are clear"
+    );
+    assert!(run.exists(), "the saved run itself and its findings stay");
+    assert!(c.exists() && neighbour_dir.join("model-sessions.jsonl").exists());
+    assert!(done.message().contains("removed from this machine"));
+}
+
+#[tokio::test]
+async fn a_run_level_delete_that_cannot_remove_a_session_keeps_the_list_for_a_retry() {
+    let fx = fixture();
+    let run = put_run(&fx, "run-hhhhhhhhhhhh", None);
+    let free = session_file(&fx, "free", S1);
+    let stuck = session_file(&fx, "stuck", S2);
+    let run_dir = list_sessions(&run, &[S1, S2]);
+    {
+        let _locked = Locked::new(stuck.parent().unwrap());
+        let err = delete_run_sessions(&fx.state, "run-hhhhhhhhhhhh")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "sessions_not_removed", "{err}");
+    }
+    assert!(!free.exists() && stuck.exists());
+    assert!(run_dir.join("model-sessions.jsonl").exists());
+    delete_run_sessions(&fx.state, "run-hhhhhhhhhhhh")
+        .await
+        .unwrap();
+    assert!(!stuck.exists());
+}
+
+#[tokio::test]
+async fn a_run_level_delete_refuses_a_project_run_an_imported_run_and_a_bad_id() {
+    let fx = fixture();
+    let owned = put_run(&fx, "run-iiiiiiiiiiii", Some(&fx.project_id));
+    list_sessions(&owned, &[S1]);
+    let err = delete_run_sessions(&fx.state, "run-iiiiiiiiiiii")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "run_belongs_to_a_project", "{err}");
+
+    // Imported: an inspection of a project carries the run's id.
+    let imported = put_run(&fx, "run-jjjjjjjjjjjj", None);
+    list_sessions(&imported, &[S2]);
+    let mut report = super::test_support::report_at(REPO, &"0".repeat(40));
+    report.run_id = Some("run-jjjjjjjjjjjj".to_string());
+    fx.state.set_last_scan(fx.project_id.clone(), report);
+    let err = delete_run_sessions(&fx.state, "run-jjjjjjjjjjjj")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "run_imported", "{err}");
+
+    let err = delete_run_sessions(&fx.state, "../run-x")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "invalid_run_id", "{err}");
+    let err = delete_run_sessions(&fx.state, "run-nope")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "unknown_run", "{err}");
+}
+
+#[tokio::test]
+async fn an_unreadable_list_is_never_read_as_empty_by_a_run_level_delete() {
+    let fx = fixture();
+    let run = put_run(&fx, "run-kkkkkkkkkkkk", None);
+    let file = session_file(&fx, "one", S1);
+    let run_dir = list_sessions(&run, &[S1]);
+    let list = run_dir.join("model-sessions.jsonl");
+    // A damaged line in the middle.
+    let good = std::fs::read_to_string(&list).unwrap();
+    std::fs::write(&list, format!("{good}not json\n{good}")).unwrap();
+    let err = delete_run_sessions(&fx.state, "run-kkkkkkkkkkkk")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "sessions_not_removed", "{err}");
+    assert!(file.exists() && list.exists(), "nothing was removed");
+}
+
+/// #889: a job on the Claude Code backend whose run folder cannot be made has no place for its
+/// session list, so it does not start and says why in plain words; nothing is sent to a model.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_job_with_no_run_folder_on_the_claude_code_backend_does_not_start() {
+    let fx = fixture();
+    let blocker = fx.root.join("not-a-folder");
+    std::fs::write(&blocker, "a file where the state folder should be").unwrap();
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &blocker);
+    let job = crate::start_audit_job(
+        &fx.state,
+        super::stage2_sessions_tests::scan_request(),
+        crate::AuditJobOptions {
+            project_id: Some(fx.project_id.clone()),
+            ..crate::AuditJobOptions::default()
+        },
+    )
+    .await;
+    let job = crate::cockpit_resume_tests::finished(&fx.state, &job).await;
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    let why = job.message.clone().unwrap_or_default();
+    assert!(
+        why.contains("cannot start on the Claude Code backend")
+            && why.contains("Nothing was sent to the model")
+            && why.contains("make the state folder writable"),
+        "{why}"
+    );
+}
+
+/// #889 (PO ruling): importing a run carries its list onto the project's inspection
+/// ([`crate::session_lists::merge_run_sessions`], the step the import takes), so deleting the
+/// project afterwards removes the imported run's sessions, whatever happened to the run's folder.
+#[tokio::test]
+async fn import_then_project_delete_removes_the_imported_runs_sessions() {
+    let fx = fixture();
+    let run_json = put_run(&fx, "run-llllllllllll", None);
+    let a = session_file(&fx, "one", S1);
+    let b = session_file(&fx, "two", S2);
+    let run_dir = list_sessions(&run_json, &[S1, S2]);
+
+    // The import: the run's list is merged into the report, which becomes the inspection.
+    let mut report = super::test_support::report_at(REPO, &"0".repeat(40));
+    report.run_id = Some("run-llllllllllll".to_string());
+    crate::session_lists::merge_run_sessions(&mut report, &run_dir).unwrap();
+    fx.state.set_last_scan(fx.project_id.clone(), report);
+    let entry = fx.state.inspections.latest(&fx.project_id).unwrap();
+    assert_eq!(
+        entry.model_sessions.len(),
+        2,
+        "the inspection carries the ids"
+    );
+    // The run's own folder is gone (cleaned up, or moved): the inspection's ids are enough.
+    std::fs::remove_dir_all(&run_dir).unwrap();
+
+    let req = DeleteAllRequest {
+        confirm: "Acme".to_string(),
+    };
+    let out = delete_all(&fx.state, &fx.project_id, &req).await.unwrap();
+
+    assert!(!out.partial, "{:?}", out.record.items);
+    assert!(
+        !a.exists() && !b.exists(),
+        "the imported run's sessions are removed"
+    );
+}

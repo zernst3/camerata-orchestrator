@@ -8439,22 +8439,47 @@ both paths over a stand-in `claude` that writes session files, then deletes).
 finishes, so every Claude Code spawn is also recorded on a list on disk BEFORE the call is made
 (`camerata_llm::session_sink`: `SessionSink::journaled(path)`, and `try_record` called by
 `cli_attempt` ahead of the spawn). A line is one JSON `ModelSession` (`session_id`, `cwd`,
-`created_at`), appended, flushed and `sync_all`ed, with the folder synced when the file is new. The
-file is `model-sessions.jsonl` in the run's folder (`session_lists::run_list_path`), opened by the
-app's scan job, the resume and `camerata inspect` through `session_lists::sink_for_run`, so a
-resume appends to the same file and keeps the earlier attempt's ids. A call with no run folder (the
-synchronous audit route, an alternatives rescan, `audit_repos_controlled`) uses
-`<state folder>/model-sessions/<project id>.jsonl` (`sink_for_loose`; `no-project.jsonl` without a
-project). Fail closed: when the list cannot be written, `try_record` returns an error and
-`cli_attempt` stops before the spawn with "This call was not made: ... Nothing was sent to the
-model."; a run with no run folder gets `SessionSink::refusing`, which refuses every call. The
-purge reads the lists of every saved run that covers the checkout and the project's loose lists
-(`purge::plan`, `delete_project`), as well as the inspections, and plans the session steps before
-the saved-run step that removes the run's folder (and the list in it). A list that cannot be read is
-a refused step and never read as empty. `run_import::import_cli_run` merges the run's list into the
-report's `provenance.model_sessions` (`session_lists::merge_run_sessions`) so the project's
-inspection carries it. The server's test seam `CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE` (compiled
-only under `test`/`test-support`) fails the job after stage 1 for `session_list_tests.rs`.
+`created_at`), appended, flushed and `sync_all`ed, with the folder synced when the file is new. Before
+a line is appended `repair_tail` ends a file that does not end in a newline: a fragment that is a
+whole record keeps its record and gets its newline, any other fragment (a write cut short) is cut
+off. `read_session_list` returns an error for an unreadable line anywhere but a last line with no
+newline, so a damaged list is never read as shorter than it is. Every run has its OWN list, with no
+list shared by runs: `model-sessions.jsonl` in the run's folder (`session_lists::run_list_path`),
+opened by the app's scan job, the resume, `camerata inspect` and the recheck's lazy model
+(`inspect_cmd/recheck.rs::LazyLlm`, through `sink_for_run_dir`), so a resume appends to the same
+file and keeps the earlier attempt's ids. A call with no run folder (the synchronous audit route,
+an alternatives rescan) uses `<state folder>/model-sessions/<project id>.jsonl` (`sink_for_loose`);
+with no project it gets `SessionSink::refusing`. Fail closed: when the list cannot be written,
+`try_record` returns an error and `cli_attempt` stops before the spawn with "This call was not
+made: ... Nothing was sent to the model."; a run with no run folder is refused up front by
+`session_lists::refusal_without_run_folder` (the scan job, `camerata inspect` for an internal run
+whose folder cannot be made, and `camerata repeatability`, whose `audit_repos_controlled` call
+keeps an in-memory sink because it saves no run).
+
+Order of removal. The purge (`purge::plan`) and the project delete (`delete_project::build`) plan the
+session-file steps FIRST, from the inspections' ids and the lists of the project's own runs
+(`runs_covering` / `runs_of_project`: a run that covered none of the project's checkouts is never
+read) and the project's own loose list (`loose_lists_for`, which never reads another project's).
+A saved-run folder and a loose list are `Action::AfterSessions` steps: at execute time
+`purge::sessions_still_named` checks that no session file named by that list is left (an
+unreadable list or an unconfigured Claude Code folder keeps it too), and only then removes the
+path. A session file that cannot be removed therefore leaves its list and run folder, and a retry
+finds the ids again. `delete_source` re-plans when the recorded deletion left such an item
+(`guard::leftovers_target`, no checkout needed); `delete_all` always re-plans. The saved-run cleanup
+(`run_store::prune_runs_in_with`) calls `client_source::run_sessions::remove_listed_sessions` under
+the run's lock before it removes `run.json`, and keeps the run when that fails. A run no project
+owns has its own delete: `run_sessions::delete_run_sessions` (route
+`POST /api/inspections/:id/delete-source`, `camerata run delete-source --run <id>`) refuses a run
+that belongs to a project, was imported (`InspectionStore::find_run`), is live, or whose list cannot
+be read, removes the listed sessions and then the list, and leaves the run's record and findings.
+`InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
+an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
+merges the run's list into the report's `provenance.model_sessions`
+(`session_lists::merge_run_sessions`) so the project's inspection carries it. The server's test
+seam `CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE` (compiled only under `test`/`test-support`) fails the
+job after stage 1 for `session_list_tests.rs`; the round 2 tests are in
+`client_source/session_list_round2_tests.rs`, `run_store/tests/prune_sessions.rs` and
+`crates/ui/tests/clickthrough_run_delete_source.rs`.
 
 Kept on purpose: the
 review draft and the inspection, both of which hold finding excerpts that are part of the delivered

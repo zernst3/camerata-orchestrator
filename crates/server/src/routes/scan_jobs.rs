@@ -1570,9 +1570,43 @@ pub(crate) async fn list_saved_inspections(
     })
     .await
     .unwrap_or_default();
+    // A run imported into a project has its sessions on that project's inspection: the project's
+    // own "Delete source" reaches them, so the run offers no action of its own (#889).
+    let listed: Vec<_> = listed
+        .into_iter()
+        .map(|mut row| {
+            if row.can_delete_source && state.inspections.find_run(&row.id).is_some() {
+                row.can_delete_source = false;
+            }
+            row
+        })
+        .collect();
     Json(serde_json::json!({
         "project_id": project_id, "inspections": listed, "state_folder": state_folder
     }))
+}
+
+/// `POST /api/inspections/:id/delete-source`: "Delete source" for one saved run no project owns
+/// (#889). Removes the Claude Code sessions the run's list names, then the list; the run's
+/// findings, reports and exports stay. The words in `message` are the ones the app shows.
+pub(crate) async fn delete_run_source(
+    State(state): State<AppState>,
+    axum::extract::Path(run_id): axum::extract::Path<String>,
+) -> axum::response::Response {
+    match crate::client_source::run_sessions::delete_run_sessions(&state, &run_id).await {
+        Ok(done) => Json(serde_json::json!({
+            "ok": true,
+            "code": "deleted",
+            "message": done.message(),
+            "run_id": done.run_id,
+            "sessions": done.removed.sessions,
+            "files_removed": done.removed.files_removed,
+            "bytes_removed": done.removed.bytes_removed,
+            "already_gone": done.removed.already_gone,
+        }))
+        .into_response(),
+        Err(refusal) => refusal.into_response(),
+    }
 }
 
 /// How long the scan screen says how many saved runs the move brought over.

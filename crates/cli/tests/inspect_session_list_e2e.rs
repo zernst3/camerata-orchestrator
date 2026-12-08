@@ -384,3 +384,38 @@ fn a_command_line_run_lists_every_session_it_creates_through_a_kill_and_a_resume
         "the resume kept the earlier attempt's ids"
     );
 }
+
+/// A run on the Claude Code backend whose run folder cannot be made has no place for its session
+/// list, so it does not start: nothing is sent to the model (the stand-in `claude` never runs) and
+/// the refusal says why in plain words (#889).
+#[test]
+#[serial_test::serial(process_env)]
+fn a_cli_run_whose_run_folder_cannot_be_made_does_not_start() {
+    if !python_and_typst_available("a_cli_run_whose_run_folder_cannot_be_made_does_not_start") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let w = world(&root, "no-folder");
+    // The state folder is a plain file, so no run folder can be made in it.
+    let blocked = root.path().join("no-folder").join("state-is-a-file");
+    std::fs::write(&blocked, "not a folder").unwrap();
+    let export = root.path().join("none.zip");
+    let blocked_text = blocked.to_string_lossy().into_owned();
+    let out = inspect(&w, &export, &[], &[("CAMERATA_STATE_DIR", &blocked_text)])
+        .status()
+        .unwrap();
+    assert!(!out.success(), "the run is refused");
+    let said = std::fs::read_to_string(w.log.with_extension("err")).unwrap_or_default()
+        + &std::fs::read_to_string(w.log.with_extension("out")).unwrap_or_default();
+    assert!(
+        said.contains("cannot start on the Claude Code backend")
+            && said.contains("Nothing was sent to the model"),
+        "{said}"
+    );
+    assert!(
+        !w.log.exists(),
+        "the stand-in claude was never called: {:?}",
+        std::fs::read_to_string(&w.log)
+    );
+    assert!(session_ids_on_disk(&w.projects).is_empty());
+}

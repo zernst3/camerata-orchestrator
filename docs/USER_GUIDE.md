@@ -2406,7 +2406,7 @@ remove: the checkout, any worktrees, its scan caches, the command-line cache, an
 private copies of the code a scan that was stopped part way left behind), the old copies a
 state folder move left behind (shown in the record as a count of untraceable working copies) and the Claude Code
 session files that hold the code it sent to the model, including those of a scan that failed, was
-stopped or never saved an inspection (Camerata lists each session on disk before the model call is made). If the operator has uncommitted changes, or commits
+stopped or never saved an inspection (Camerata lists each session on disk before the model call is made, and removes the session files first: the saved run that holds the list stays until every session on it is gone, so if one cannot be removed, delete again). If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.
 Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it), and nothing is removed from any folder that is not this repo's clone
@@ -2416,6 +2416,8 @@ the reason).
 When it finishes the operator gets the **deletion record**: what was removed, from where and when, with the
 inspected commit. Use **Copy record** or **Save record as .txt** to hand it to the client. The same
 record is under **View deletion record** on the card afterwards.
+
+**A saved run that belongs to no project.** A run made from the command line that nobody imported keeps its own list of Claude Code sessions, and no project's delete touches it. The Inspection screen lists such runs under **Saved runs with Claude Code session files**, each with **Delete source**: press it, read what will be removed (the session files that hold the code the run sent to the model; its findings and reports stay), press **Delete source code**, and the line under the run says what was removed. On the command line the same is `camerata run delete-source --run <run id>`. A run imported into a project has no button: delete it through that project. Running Camerata on the Claude Code subscription with no place to keep the list (for example the state folder cannot be written, or `camerata repeatability`) is refused before anything is sent to the model.
 
 If the operator linked the repo to a folder themselves (Repo health, "choose the folder"), Delete works on
 that folder. It can aim at any clone, anywhere on disk, whose `origin` is the project's repo: that

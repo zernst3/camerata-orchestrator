@@ -1823,6 +1823,10 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/:id/reviewed-report",
             get(crate::edits::routes::get_reviewed_report),
         )
+        .route(
+            "/api/inspections/:id/delete-source",
+            post(delete_run_source),
+        )
         .route("/api/inspections/:id/figures", get(inspection_figures))
         .route("/api/inspections/:id/plan", get(run_resume_plan))
         .route("/api/inspections/:id/resume", post(run_resume_start))
@@ -3432,18 +3436,17 @@ pub(crate) async fn start_audit_job(
     // A test's stand-in finder agent, read here and carried into the job's own task (production
     // sets none).
     let agent_override = crate::ai_audit::agent_finder::run::current_agent_override();
-    let job_body =
-        async move {
-            // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
-            // rationale): everything below runs the entire AI + deterministic pipeline in this
-            // detached background task. `body_jobs` / `body_jid` are clones moved into the
-            // body itself so it can report progress and its own terminal state; the outer
-            // `jobs` / `jid` stay behind for the guard to fail the job on a panic the body
-            // never got to handle.
-            let body_jobs = jobs.clone();
-            let body_jid = jid.clone();
-            let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
-            run_job_body_with_panic_guard(&jobs, &jid, async move {
+    let job_body = async move {
+        // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
+        // rationale): everything below runs the entire AI + deterministic pipeline in this
+        // detached background task. `body_jobs` / `body_jid` are clones moved into the
+        // body itself so it can report progress and its own terminal state; the outer
+        // `jobs` / `jid` stay behind for the guard to fail the job on a panic the body
+        // never got to handle.
+        let body_jobs = jobs.clone();
+        let body_jid = jid.clone();
+        let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
+        run_job_body_with_panic_guard(&jobs, &jid, async move {
             // Held to the end of the body (normal end, cancel, panic): closes any row left running.
             let _sweep = sweep;
             if sources.is_empty() {
@@ -3774,18 +3777,38 @@ pub(crate) async fn start_audit_job(
                         if let Some(p) = &prior {
                             store.save_prior_manifest(p);
                         }
-                        let _ = rs::prune_runs(&project_key, rs::DEFAULT_KEEP_RUNS);
+                        let _ = rs::prune_runs(
+                            &project_key,
+                            rs::DEFAULT_KEEP_RUNS,
+                            state.storage_roots.claude_projects_dir.as_deref(),
+                        );
                         Some(store)
                     }
                     Err(e) => {
                         eprintln!(
-                            "[camerata-server] this scan cannot be saved ({e}); it runs, but it \
-                             cannot be resumed"
+                            "[camerata-server] this scan cannot be saved ({e}); on the API backend it \
+                             runs but cannot be resumed, on the Claude Code backend it does not \
+                             start"
                         );
                         None
                     }
                 },
             };
+            // On the Claude Code backend a run with no folder has no place for the list of its
+            // sessions (#889): it does not start, and says why in plain words.
+            #[cfg(any(test, feature = "test-support"))]
+            let scripted = test_run_model.is_some();
+            #[cfg(not(any(test, feature = "test-support")))]
+            let scripted = false;
+            if let Some(why) = crate::session_lists::refusal_without_run_folder(
+                matches!(backend_resolution, crate::llm::BackendResolution::Cli),
+                scripted,
+                run_store.is_some(),
+                "make the state folder writable, then start again",
+            ) {
+                body_jobs.fail(&body_jid, why);
+                return;
+            }
             // The cost checkpoint records into the run's folder, and a resume starts its projection
             // from the checkpoint the earlier attempt left there, as on the command line.
             if let Some(store) = &run_store {
@@ -4285,7 +4308,7 @@ pub(crate) async fn start_audit_job(
             body_jobs.finish(&body_jid, report);
         })
         .await;
-        };
+    };
     tokio::spawn(crate::ai_audit::with_run_stage_efforts(
         stage_efforts,
         crate::ai_audit::agent_finder::run::with_carried_agent_override(agent_override, job_body),

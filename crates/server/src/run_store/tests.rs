@@ -4412,3 +4412,7 @@ mod state_dir_migration;
 /// a live holder reads as none.
 #[path = "tests/lock_order.rs"]
 mod lock_order;
+
+/// #889: the cleanup removes a run's Claude Code session files before the run's folder.
+#[path = "tests/prune_sessions.rs"]
+mod prune_sessions;

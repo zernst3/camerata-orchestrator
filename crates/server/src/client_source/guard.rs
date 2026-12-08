@@ -278,6 +278,42 @@ pub async fn guard(
     })
 }
 
+/// The target for finishing a deletion whose checkout is already gone but whose Claude Code
+/// session files, run folders or session lists were not all removed (#889). There is no checkout
+/// to guard, so the plan finds only the leftovers: R1 (the repo is the project's), R12 (nothing
+/// is running) and the repo's operation claim apply, and nothing else.
+pub async fn leftovers_target(
+    state: &AppState,
+    project_id: &str,
+    repo_param: &str,
+) -> Result<GuardedTarget, Refusal> {
+    let (project, repo) = project_and_repo(state, project_id, repo_param)?;
+    if let Some(refusal) = run_in_flight_refusal(state, &project.id, &repo) {
+        return Err(refusal);
+    }
+    let Some(claim) = state.source_ops.try_begin(&project.id, &repo) else {
+        return Err(Refusal::conflict(
+            "scan_in_progress",
+            format!("Another operation on {repo} is already running. Wait for it to finish."),
+        ));
+    };
+    let path = resolve_dir(state, &repo)
+        .map(|p| canonicalize_existing_prefix(&p))
+        .unwrap_or_default();
+    Ok(GuardedTarget {
+        project_id: project.id.clone(),
+        repo,
+        path,
+        origin_url: None,
+        head_sha: None,
+        dirty_files: 0,
+        stashes: 0,
+        unpushed: Vec::new(),
+        worktrees: Vec::new(),
+        _claim: claim,
+    })
+}
+
 /// R12's run checks, on their own: the refusal when a scan is running for the project, or an
 /// unfinished governed run is working on `repo`, else `None`. The project deletion asks it for
 /// repos that have no checkout (the full guard stops earlier for those).

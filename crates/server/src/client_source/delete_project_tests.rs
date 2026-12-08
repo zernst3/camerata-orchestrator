@@ -1546,7 +1546,7 @@ async fn deleting_an_onboarding_only_project_removes_its_inspected_checkout_and_
     );
 }
 
-fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
+pub(super) fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
     let cli = fx.roots().cli_state_dir.unwrap();
     let run_dir = cli.join("runs").join(run_id);
     let record = RunRecord {

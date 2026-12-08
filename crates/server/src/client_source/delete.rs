@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 
-use super::guard::{guard, GuardedTarget, Intent};
+use super::guard::{guard, leftovers_target, GuardedTarget, Intent};
 use super::purge::{execute, plan};
 use super::records::{
     format_bytes, group_thousands, now_rfc3339, residual_other_projects, DeletionRecord,
@@ -56,25 +56,36 @@ pub async fn delete_source(
     req: &DeleteRequest,
 ) -> Result<DeleteOutcome, Refusal> {
     let (project, repo) = project_and_repo(state, project_id, repo_param)?;
+    let mut retry_leftovers = false;
     if let RepoSourceStatus::Deleted { record_id, .. } =
         source_status(state, &project.id, &repo).await
     {
         if let Some(record) = state.source_records.deletion(&project.id, &record_id) {
-            return Ok(DeleteOutcome::AlreadyDeleted(Box::new(record)));
+            // A deletion that could not remove a Claude Code session file, or the run folder or
+            // list that holds its ids, is finished by asking again (#889): those are kept until
+            // every session they name is clear, and the checkout being gone does not end it.
+            if !left_session_items(&record) {
+                return Ok(DeleteOutcome::AlreadyDeleted(Box::new(record)));
+            }
+            retry_leftovers = true;
         }
     }
 
     let requested_at = now_rfc3339();
-    let target = guard(
-        state,
-        project_id,
-        repo_param,
-        Intent::Delete {
-            confirm: &req.confirm,
-            include_uncommitted: req.include_uncommitted,
-        },
-    )
-    .await?;
+    let target = if retry_leftovers {
+        leftovers_target(state, project_id, repo_param).await?
+    } else {
+        guard(
+            state,
+            project_id,
+            repo_param,
+            Intent::Delete {
+                confirm: &req.confirm,
+                include_uncommitted: req.include_uncommitted,
+            },
+        )
+        .await?
+    };
 
     let purge_plan = plan(state, &target).await;
     let had_recorded_sessions = purge_plan
@@ -129,6 +140,18 @@ pub async fn delete_source(
             })
         }
     }
+}
+
+/// Whether the record has a Claude Code session file, session list or saved run that could not be
+/// removed (#889).
+fn left_session_items(record: &DeletionRecord) -> bool {
+    record.items.iter().any(|i| {
+        !i.outcome.is_clear()
+            && matches!(
+                i.kind,
+                PurgedKind::ModelSessionFile | PurgedKind::ModelSessionList | PurgedKind::SavedRun
+            )
+    })
 }
 
 /// Whether every item of `kind` ended up clear (removed or already absent).

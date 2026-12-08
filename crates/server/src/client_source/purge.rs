@@ -14,7 +14,7 @@
 //! | CLI cache, ledger and folder list of a multi-repo run | every `project-*.repos.json` that lists the checkout | `remove_file` |
 //! | scan mirrors (issue 717) | every `scan-mirrors/scan-*/` whose `source-path` names the checkout or a worktree (or names nothing: an earlier version's), in every state folder and in a `scan-mirrors` old copy waiting for removal | `remove_dir_all`; never through a link, never outside the state folder, never a mirror whose scan is alive |
 //! | old copies the state folder move was removing (issue 342) | every `.state-removing-*` in every state folder: each was verified in the new folder before it was renamed, and a part of one cannot be told apart by client, so all go; with the unnamed mirrors they are one count in the record | `remove_dir_all` / `remove_file` |
-//! | Claude Code session files | the ids recorded on the project's inspection entries | `remove_file` / `remove_dir_all` on `<claude dir>/*/<id>.jsonl` and `<id>/` |
+//! | Claude Code session files (removed BEFORE the saved runs below, #889) | the ids recorded on the project's inspection entries, on the list in each saved run that covered the checkout and on the project's own list of calls with no run folder | `remove_file` / `remove_dir_all` on `<claude dir>/*/<id>.jsonl` and `<id>/` |
 //! | in-memory copies | scan transcripts, finished jobs of the project | cleared |
 //!
 //! Every removal first passes [`ensure_not_real_location_in_test`], and every path is derived
@@ -41,6 +41,14 @@ enum Action {
     ServerScanCache,
     /// A single file (a CLI cache or ledger).
     File(PathBuf),
+    /// A saved run folder or a session list, removed only when every Claude Code session it
+    /// names is gone (#889): the list is what lets a retry find a session file a failed removal
+    /// left, so it stays until none is left. `unreadable` is why the list could not be read.
+    AfterSessions {
+        path: PathBuf,
+        ids: Vec<String>,
+        unreadable: Option<String>,
+    },
     /// A Claude Code session file.
     Session(PathBuf),
     /// Claude Code's sidecar directory for a session.
@@ -247,10 +255,20 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
     }
 
     // Claude Code session files (#889): every session on a saved inspection of the project AND
-    // every session on a list a run or a call kept on disk as it made its calls. The lists are
-    // what reaches a run that failed, was killed or never saved an inspection, and the earlier
-    // attempt of a resumed run. They come before the saved runs below, whose folders hold them.
-    if let Some(claude_dir) = &state.storage_roots.claude_projects_dir {
+    // every session on the list of a run that covered this checkout or of a call the project
+    // made with no run folder. The lists are what reaches a run that failed, was killed or never
+    // saved an inspection, and the earlier attempt of a resumed run. The session files go
+    // FIRST; a run folder or list is removed only when every session it names is clear, so a
+    // failed removal leaves the ids a retry needs.
+    struct Guarded {
+        kind: PurgedKind,
+        removes: PathBuf,
+        state_dir: PathBuf,
+        ids: Vec<String>,
+        unreadable: Option<String>,
+    }
+    let mut guards: Vec<Guarded> = Vec::new();
+    {
         let mut ids: Vec<String> = state
             .inspections
             .list(&target.project_id)
@@ -258,32 +276,66 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
             .flat_map(|e| e.model_sessions)
             .map(|s| s.session_id)
             .collect();
-        let mut lists: Vec<PathBuf> = Vec::new();
         for cli_dir in &state_dirs {
+            let mut lists: Vec<(PurgedKind, PathBuf, PathBuf)> = Vec::new();
             for run in crate::run_store::runs_covering(&cli_dir.join("runs"), &checkout) {
-                lists.push(crate::session_lists::run_list_path(&run));
+                lists.push((
+                    PurgedKind::SavedRun,
+                    run.clone(),
+                    crate::session_lists::run_list_path(&run),
+                ));
             }
-            lists.extend(crate::session_lists::loose_lists_for(
-                cli_dir,
-                &target.project_id,
-            ));
-        }
-        for list in lists {
-            match crate::session_lists::read_list(&list) {
-                Ok(sessions) => ids.extend(sessions.into_iter().map(|s| s.session_id)),
-                // Never read as empty: an unreadable list is a refused step, so the record says
-                // sessions may remain.
-                Err(why) => steps.push(refused_step(PurgedKind::ModelSessionFile, &list, why)),
+            for list in crate::session_lists::loose_lists_for(cli_dir, &target.project_id) {
+                lists.push((PurgedKind::ModelSessionList, list.clone(), list));
+            }
+            for (kind, removes, list) in lists {
+                match crate::session_lists::read_list(&list) {
+                    Ok(sessions) => {
+                        let named: Vec<String> =
+                            sessions.into_iter().map(|s| s.session_id).collect();
+                        ids.extend(named.iter().cloned());
+                        guards.push(Guarded {
+                            kind,
+                            removes,
+                            state_dir: cli_dir.clone(),
+                            ids: named,
+                            unreadable: None,
+                        });
+                    }
+                    // Never read as empty: an unreadable list is a refused step, so the record
+                    // says sessions may remain, and the run folder that holds it stays.
+                    Err(why) => {
+                        steps.push(refused_step(
+                            PurgedKind::ModelSessionFile,
+                            &list,
+                            why.clone(),
+                        ));
+                        guards.push(Guarded {
+                            kind,
+                            removes,
+                            state_dir: cli_dir.clone(),
+                            ids: Vec::new(),
+                            unreadable: Some(why),
+                        });
+                    }
+                }
             }
         }
-        session_steps(claude_dir, ids, &mut steps).await;
+        if let Some(claude_dir) = &state.storage_roots.claude_projects_dir {
+            session_steps(claude_dir, ids, &mut steps).await;
+        }
     }
 
-    // Saved runs (`runs/<id>/`): the model answers of every run that inspected this checkout.
-    for cli_dir in &state_dirs {
-        for path in crate::run_store::runs_covering(&cli_dir.join("runs"), &checkout) {
-            steps.push(file_step(PurgedKind::SavedRun, path, cli_dir));
-        }
+    // Saved runs (`runs/<id>/`): the model answers of every run that inspected this checkout, and
+    // the lists of calls that had no run folder, each once its sessions are removed.
+    for g in guards {
+        steps.push(guarded_file_step(
+            g.kind,
+            g.removes,
+            &g.state_dir,
+            g.ids,
+            g.unreadable,
+        ));
     }
 
     // Scan mirrors (issue 717): the private copies a killed scan left. Each run folder names the
@@ -341,13 +393,6 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
                 path.clone(),
                 cli_dir,
             ));
-        }
-    }
-
-    // The lists of calls that had no run folder go once their sessions are removed (#889).
-    for cli_dir in &state_dirs {
-        for path in crate::session_lists::loose_lists_for(cli_dir, &target.project_id) {
-            steps.push(file_step(PurgedKind::ModelSessionList, path, cli_dir));
         }
     }
 
@@ -432,6 +477,63 @@ pub(super) async fn session_steps(
             });
         }
     }
+}
+
+/// Why a saved run or a session list must stay for now (#889): the list could not be read, or a
+/// session it names still has a file under the Claude Code folder (or there is no folder to
+/// check). `None` when every session it names is clear, so the list may go.
+pub(super) fn sessions_still_named(
+    claude_dir: Option<&Path>,
+    ids: &[String],
+    unreadable: Option<&str>,
+) -> Option<String> {
+    if let Some(why) = unreadable {
+        return Some(format!(
+            "the session list {why}, so it is kept; fix it or check the Claude Code sessions by \
+             hand"
+        ));
+    }
+    let ids: Vec<&String> = ids.iter().filter(|id| is_session_id(id)).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let Some(claude_dir) = claude_dir else {
+        return Some(
+            "it names Claude Code sessions and there is no Claude Code session folder to check \
+             them in, so it is kept"
+                .to_string(),
+        );
+    };
+    let left = ids
+        .iter()
+        .filter(|id| !find_session_paths(claude_dir, id).is_empty())
+        .count();
+    (left > 0).then(|| {
+        format!(
+            "{left} Claude Code session file(s) it names could not be removed, so it is kept; \
+             delete again to retry"
+        )
+    })
+}
+
+/// The step that removes `path` (a saved run folder or a session list) once the sessions it names
+/// are clear, in place of a plain [`file_step`].
+pub(super) fn guarded_file_step(
+    kind: PurgedKind,
+    path: PathBuf,
+    root: &Path,
+    ids: Vec<String>,
+    unreadable: Option<String>,
+) -> PurgeStep {
+    let mut step = file_step(kind, path, root);
+    if let Action::File(path) = step.action {
+        step.action = Action::AfterSessions {
+            path,
+            ids,
+            unreadable,
+        };
+    }
+    step
 }
 
 fn file_step(kind: PurgedKind, path: PathBuf, root: &Path) -> PurgeStep {
@@ -593,6 +695,22 @@ pub async fn execute(state: &AppState, target: &GuardedTarget, plan: PurgePlan) 
             }
             Action::File(path) | Action::Session(path) | Action::SessionDir(path) => {
                 run_blocking(move || remove_path(&path)).await
+            }
+            Action::AfterSessions {
+                path,
+                ids,
+                unreadable,
+            } => {
+                let claude = state.storage_roots.claude_projects_dir.clone();
+                run_blocking(move || {
+                    match sessions_still_named(claude.as_deref(), &ids, unreadable.as_deref()) {
+                        Some(why) => PurgeOutcome::Failed {
+                            error: format!("{}: {why}", path.display()),
+                        },
+                        None => remove_path(&path),
+                    }
+                })
+                .await
             }
             Action::SessionAbsent => PurgeOutcome::AlreadyAbsent,
             Action::Refused(why) => PurgeOutcome::Failed {

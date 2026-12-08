@@ -88,6 +88,10 @@ struct LazyLlm<'a> {
     client_engagement: bool,
     usage: Arc<camerata_server::usage_ledger::UsageLedger>,
     notice: &'a (dyn Fn(&str) + Sync),
+    /// Where each Claude Code session this model starts is listed, before its call is made
+    /// (#889): the saved run's own list, so "Delete source" finds the files a recheck's calls
+    /// leave.
+    sessions: camerata_server::llm::SessionSink,
     built: std::sync::OnceLock<Result<camerata_server::llm::Llm, String>>,
 }
 
@@ -107,11 +111,10 @@ impl LazyLlm<'_> {
                 camerata_server::llm::BackendResolution::Api => camerata_server::llm::Backend::Api,
                 _ => camerata_server::llm::Backend::Cli,
             };
-            Ok(camerata_server::onboard::build_llm(
-                self.creds,
-                backend,
-                Some(self.usage.clone()),
-            ))
+            Ok(
+                camerata_server::onboard::build_llm(self.creds, backend, Some(self.usage.clone()))
+                    .with_session_sink(self.sessions.clone()),
+            )
         });
         built.as_ref().map_err(|e| anyhow::anyhow!("{e}"))
     }
@@ -349,6 +352,9 @@ pub async fn recheck_saved_inspect(
             client_engagement: args.client_engagement,
             usage,
             notice: seams.preflight_sink,
+            sessions: camerata_server::session_lists::sink_for_run_dir(
+                &rs::runs_dir().join(&run_id),
+            ),
             built: std::sync::OnceLock::new(),
         }),
         _ => None,
@@ -628,6 +634,7 @@ mod tests {
             client_engagement: true,
             usage: Arc::new(camerata_server::usage_ledger::UsageLedger::new()),
             notice: &sink,
+            sessions: camerata_server::llm::SessionSink::new(),
             built: std::sync::OnceLock::new(),
         };
         assert_eq!(store.0.load(Ordering::SeqCst), 0, "built, nothing asked");
@@ -641,5 +648,63 @@ mod tests {
         let _ = lazy.complete(LlmRequest::new("y".to_string())).await;
         assert_eq!(store.0.load(Ordering::SeqCst), asked, "not read again");
         assert_eq!(said.lock().unwrap().len(), 1, "not said again");
+    }
+
+    /// #889: a recheck's model call is on the saved run's list, on disk, BEFORE the call is made:
+    /// the stand-in `claude` reads the list while it runs and finds its own session id on it.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_rechecks_model_calls_are_listed_on_the_runs_list_before_they_are_made() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("model-sessions.jsonl");
+        let seen = dir.path().join("seen-before-the-call");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // Copies the list as it is when the call starts, then answers.
+        let script = format!(
+            "#!/bin/sh\n[ -n \"$CAMERATA_FAKE_WARM\" ] && exit 0\ncat > /dev/null\ncp '{}' '{}' 2>/dev/null\n\
+             echo '{{\"type\":\"result\",\"is_error\":false,\"result\":\"{{}}\",\"total_cost_usd\":0,\"usage\":{{\"input_tokens\":1,\"output_tokens\":1}}}}'\n",
+            list.display(),
+            seen.display()
+        );
+        let claude = bin.join("claude");
+        std::fs::write(&claude, script).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // not a Camerata binary: the stand-in model CLI, run once so the OS checks it before the
+        // call that is timed.
+        let _ = std::process::Command::new(&claude)
+            .env("CAMERATA_FAKE_WARM", "1")
+            .status();
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let _path = camerata_test_env::EnvGuard::set("PATH", path);
+        let _no_keychain = camerata_test_env::EnvGuard::set("CAMERATA_NO_KEYCHAIN", "1");
+        let _no_key = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+        let store = Counting(AtomicUsize::new(0));
+        let sink = |_: &str| {};
+        let lazy = LazyLlm {
+            creds: &store,
+            backend: ProjectBackend::Cli,
+            client_engagement: false,
+            usage: Arc::new(camerata_server::usage_ledger::UsageLedger::new()),
+            notice: &sink,
+            sessions: camerata_server::session_lists::sink_for_run_dir(dir.path()),
+            built: std::sync::OnceLock::new(),
+        };
+        lazy.complete(LlmRequest::new("the prompt".to_string()).with_model("claude-sonnet-5-5"))
+            .await
+            .expect("the stand-in answers");
+        let before = camerata_server::session_lists::read_list(&seen).unwrap();
+        assert_eq!(
+            before.len(),
+            1,
+            "the session was on the list when the call started"
+        );
+        let after = camerata_server::session_lists::read_list(&list).unwrap();
+        assert_eq!(after, before, "and it is the only one");
     }
 }
