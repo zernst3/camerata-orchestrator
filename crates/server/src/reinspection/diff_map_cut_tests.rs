@@ -255,3 +255,50 @@ fn a_block_the_blob_list_does_not_vouch_for_is_an_error() {
     );
     assert!(why.to_string().contains("does not name"), "{why}");
 }
+
+// ---- mutation testing: what the first run left alive ----
+
+#[test]
+fn line_counts_that_disagree_name_only_the_files_that_disagree() {
+    let names = listed(&[&["M", "src/acme.rs"]]);
+    let counts = numstat(&["11 1 src/acme.rs", "1 1 src/more.rs"]);
+    let why = refused(INSERT_ABOVE.as_bytes(), &names, &counts).to_string();
+    assert!(why.contains("src/more.rs"), "{why}");
+    assert!(!why.contains("src/acme.rs"), "{why}");
+}
+
+/// A hunk with the given old and new start and length.
+fn hunk(old_start: usize, old_len: usize, new_start: usize, new_len: usize) -> Hunk {
+    Hunk {
+        old_start,
+        old_len,
+        new_start,
+        new_len,
+    }
+}
+
+#[test]
+fn hunks_that_touch_without_overlapping_are_in_order() {
+    // Line 5 deleted, then two lines inserted after it; then line 9 deleted, then line 10.
+    let hunks = [
+        hunk(5, 1, 4, 0),
+        hunk(5, 0, 5, 2),
+        hunk(9, 1, 9, 0),
+        hunk(10, 1, 9, 0),
+    ];
+    assert!(check_hunks(&hunks, Some(b"src/acme.rs")).is_ok());
+}
+
+#[test]
+fn hunks_that_overlap_are_an_error_even_when_their_shifts_agree() {
+    // Two insertions after the same line.
+    let twice = [hunk(5, 0, 6, 2), hunk(5, 0, 8, 1)];
+    // An insertion inside a deleted run.
+    let inside = [hunk(5, 6, 4, 0), hunk(7, 0, 2, 1)];
+    // A deletion that starts inside the run deleted before it.
+    let deleted_twice = [hunk(5, 6, 4, 0), hunk(8, 1, 1, 0)];
+    for hunks in [&twice[..], &inside[..], &deleted_twice[..]] {
+        let why = check_hunks(hunks, Some(b"src/acme.rs")).expect_err("overlap");
+        assert!(why.to_string().contains("overlap"), "{why}");
+    }
+}
