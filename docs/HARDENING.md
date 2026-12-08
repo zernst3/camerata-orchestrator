@@ -110,13 +110,15 @@ with the operator's environment, which is what the host runners do (`sh -c` in t
 `crates/checks/src/container_runner.rs` (#671) is the runner that does not:
 
 - **No host environment.** The `run` arguments never carry an environment option
-  (`command::run_args`), a guard refuses any option list that does (`command::forbidden_arg`:
-  `-e`, `--env*`, `--privileged`, the host network, `--volumes-from`) before every spawn, and the
+  (`command::run_args`), a guard refuses any option it does not expect before every spawn
+  (`command::forbidden_arg` is an allowlist: an unknown option could take a value the guard would
+  read as the image and hide a later `-e`), and the
   container command line itself starts with `env_clear` plus only the engine address variables
   (`command::cli_env`), so even a bare `-e NAME` would have nothing secret to copy.
-- **Network only for install.** Build and tests run with `--network none` and `--pull never`.
-- **A copy, not the worktree.** Links are copied as links and never followed; `.git` and host
-  build output stay out. The copy carries a marker the container checks first, so an engine that
+- **Network only for install.** Build and tests run with `--network none`.
+- **A copy, not the worktree.** Links are copied as links and never followed; `.git` (folder or
+  linked-worktree file), host build output and files named like secrets (`.env`, keys,
+  credentials) stay out. The copy carries a marker the container checks first, so an engine that
   mounts an empty folder in place of the copy fails closed instead of testing nothing.
 - **Bounded.** Memory (swap held to the same figure) and CPU caps, a per-phase timeout that kills
   the command line and removes the container by name, an output cap that keeps the tail while

@@ -195,7 +195,8 @@ and **nerdctl** work too. Start it before the run. If you use Podman or nerdctl,
 command to `podman` or `nerdctl`.
 
 What the container gets: a copy of the repository (not your checkout itself; the copy is deleted
-afterwards) and none of your environment variables or keys. Only the install step has network;
+afterwards) without its `.env` files, keys or git data, and none of your environment variables. A
+client test that needs a `.env.test` file must create it itself. Only the install step has network;
 the build and the tests run with none. Each step has a time limit; a step past it is stopped and
 the run says "Could not run: timed out after N minutes." With Colima, the copy is made in your
 system's temporary folder, which Colima does not share by default; if a run says the container

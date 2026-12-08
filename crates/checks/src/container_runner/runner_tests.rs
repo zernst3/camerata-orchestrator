@@ -536,3 +536,84 @@ async fn each_phase_gets_its_own_container_name() {
     );
     assert_ne!(names[0], names[1]);
 }
+
+// ---- review round 1 ----
+
+#[tokio::test]
+async fn the_first_phase_pulls_the_image_and_the_others_do_not() {
+    let cli = FakeCli::new(vec![ok(""), ok(""), ok("")]);
+    let dir = worktree();
+    check(&runner(cli.clone(), Default::default()), dir.path())
+        .await
+        .unwrap();
+    let pulls: Vec<String> = cli
+        .runs()
+        .iter()
+        .map(|r| value_of(&r.args, "--pull").unwrap())
+        .collect();
+    assert_eq!(pulls, vec!["missing", "never", "never"]);
+
+    // A job with no install step still pulls, on its first (offline) phase.
+    let cli = FakeCli::new(vec![ok("")]);
+    let only_tests = ContainerJob {
+        install: None,
+        build: None,
+        ..job()
+    };
+    let runner = ContainerCheckRunner::with_cli(Default::default(), only_tests, cli.clone());
+    check(&runner, dir.path()).await.unwrap();
+    assert_eq!(value_of(&cli.runs()[0].args, "--pull").unwrap(), "missing");
+    assert_eq!(value_of(&cli.runs()[0].args, "--network").unwrap(), "none");
+}
+
+#[tokio::test]
+async fn engine_errors_are_could_not_run_whatever_the_exit_code() {
+    for (code, output) in [
+        (1, "time=\"2026-12-08\" level=fatal msg=\"image not found\""),
+        (1, "docker: Error response from daemon: pull access denied."),
+        (
+            127,
+            "OCI runtime exec failed: exec: \"sh\": executable file not found in $PATH",
+        ),
+        (
+            126,
+            "Error: crun: executable file `sh` not found in $PATH: No such file or directory",
+        ),
+    ] {
+        let cli = FakeCli::new(vec![Reply::Exit(code, output.to_string())]);
+        let dir = worktree();
+        let err = check(&runner(cli, Default::default()), dir.path())
+            .await
+            .expect_err(output)
+            .to_string();
+        assert!(err.starts_with("Could not run:"), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn a_client_command_that_is_not_found_is_still_a_failure_of_that_phase() {
+    // `sh` ran (the image is fine); the job's own command is missing: the agent can see it.
+    let cli = FakeCli::new(vec![Reply::Exit(127, "sh: 1: jest: not found".to_string())]);
+    let dir = worktree();
+    let out = check(&runner(cli, Default::default()), dir.path())
+        .await
+        .unwrap();
+    assert_eq!(out.violated, vec![Phase::Install.rule()]);
+}
+
+#[tokio::test]
+async fn the_phase_line_survives_a_flood_of_output() {
+    let flood = format!("{}\nFAILED adds_two", "warning: unused\n".repeat(4000));
+    let cli = FakeCli::new(vec![ok(""), ok(""), Reply::Exit(101, flood)]);
+    let dir = worktree();
+    let out = check(&runner(cli, Default::default()), dir.path())
+        .await
+        .unwrap();
+    assert!(out.diagnostics.contains("FAILED adds_two"));
+    assert!(
+        out.diagnostics
+            .contains("$ tests in node:22-bookworm (exit 101)"),
+        "the phase line must be kept: {}",
+        &out.diagnostics[out.diagnostics.len().saturating_sub(300)..]
+    );
+}

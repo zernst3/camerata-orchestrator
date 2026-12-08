@@ -122,3 +122,65 @@ fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+#[test]
+fn secret_files_stay_out_of_the_copy() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "app.js", "1");
+    for secret in [
+        ".env",
+        ".env.production",
+        "config/.ENV.local",
+        "certs/server.pem",
+        "certs/server.key",
+        "store.p12",
+        "store.pfx",
+        "id_rsa",
+        "aws/credentials",
+        "config/secrets.yml",
+    ] {
+        write(src.path(), secret, "TOKEN=value");
+    }
+    write(src.path(), "docs/README.env.md", "kept: not a secret name");
+    let copy = copy_worktree(src.path()).unwrap();
+    for secret in [
+        ".env",
+        ".env.production",
+        "config/.ENV.local",
+        "certs/server.pem",
+        "certs/server.key",
+        "store.p12",
+        "store.pfx",
+        "id_rsa",
+        "aws/credentials",
+        "config/secrets.yml",
+    ] {
+        assert!(!copy.path().join(secret).exists(), "{secret}");
+    }
+    assert!(copy.path().join("app.js").is_file());
+    assert!(copy.path().join("docs/README.env.md").is_file());
+    assert_eq!(copy.secret_files_left_out(), 10);
+}
+
+#[test]
+fn a_git_file_of_a_linked_worktree_stays_out() {
+    let src = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        ".git",
+        "gitdir: /somewhere/main/.git/worktrees/x",
+    );
+    write(src.path(), "a", "1");
+    let copy = copy_worktree(src.path()).unwrap();
+    assert!(!copy.path().join(".git").exists());
+}
+
+#[tokio::test]
+async fn closing_the_copy_removes_it_and_reports_success() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "deep/a/b/c", "1");
+    let copy = copy_worktree(src.path()).unwrap();
+    let path = copy.path().to_path_buf();
+    copy.close_async().await.unwrap();
+    assert!(!path.exists());
+}

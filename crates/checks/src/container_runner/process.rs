@@ -121,28 +121,53 @@ impl ContainerCli for SystemContainerCli {
     }
 
     async fn remove(&self, inv: &CliInvocation, container_name: &str) -> Result<(), String> {
-        let mut cmd = bare_command(&inv.program, &inv.env);
-        cmd.args(["rm", "-f", container_name])
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        match tokio::time::timeout(REMOVE_DEADLINE, cmd.output()).await {
-            Ok(Ok(out)) if out.status.success() => Ok(()),
-            Ok(Ok(out)) => {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                if names_no_such_container(&stderr) {
-                    // Killed before the engine created it: there is nothing to remove.
-                    Ok(())
-                } else {
-                    Err(stderr)
-                }
-            }
-            Ok(Err(e)) => Err(e.to_string()),
-            Err(_) => Err(format!(
-                "it did not answer within {} s",
-                REMOVE_DEADLINE.as_secs()
-            )),
-        }
+        remove_with_retry(inv, container_name, REMOVE_RETRY_DELAY).await
     }
+}
+
+/// How long to wait before asking a second time to remove a container the engine said it does
+/// not have.
+pub const REMOVE_RETRY_DELAY: Duration = Duration::from_secs(2);
+
+/// One `<command> rm -f <name>`, under [`REMOVE_DEADLINE`]. `Ok(true)` when removed, `Ok(false)`
+/// when the engine has no such container.
+async fn remove_once(inv: &CliInvocation, container_name: &str) -> Result<bool, String> {
+    let mut cmd = bare_command(&inv.program, &inv.env);
+    cmd.args(["rm", "-f", container_name])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    match tokio::time::timeout(REMOVE_DEADLINE, cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => Ok(true),
+        Ok(Ok(out)) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if names_no_such_container(&stderr) {
+                Ok(false)
+            } else {
+                Err(stderr)
+            }
+        }
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => Err(format!(
+            "it did not answer within {} s",
+            REMOVE_DEADLINE.as_secs()
+        )),
+    }
+}
+
+/// Remove `container_name`. When the engine says it has no such container, the command line may
+/// have been killed while its create request was still in flight, and the engine may create the
+/// container a moment later (never started, so `--rm` would not clean it up). So it asks once
+/// more after `retry_after`; no such container both times counts as removed.
+pub async fn remove_with_retry(
+    inv: &CliInvocation,
+    container_name: &str,
+    retry_after: Duration,
+) -> Result<(), String> {
+    if remove_once(inv, container_name).await? {
+        return Ok(());
+    }
+    tokio::time::sleep(retry_after).await;
+    remove_once(inv, container_name).await.map(|_| ())
 }
 
 /// Whether `rm -f`'s error says the container does not exist (Docker and nerdctl: "No such

@@ -628,20 +628,29 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
 `podman` or `nerdctl`, set by the container command setting).
 
 - **Copy, not mount** (`container_runner/copy.rs`). The worktree is copied to a temporary folder
-  that is removed when the check ends. `.git`, `node_modules`, `target`, `.venv`, `__pycache__` and
-  Camerata's own shared target and worktree folders are left out, at any depth. Links are copied as
-  links and never followed, so a link to a file outside the worktree copies nothing of it. The copy
-  carries a marker file (`.camerata-copy-check`).
+  that is deleted when the check ends (on the blocking pool; a failed deletion is logged).
+  `.git` (a folder, or the file of a linked worktree), `node_modules`, `target`, `.venv`,
+  `__pycache__` and Camerata's own shared target and worktree folders are left out, at any depth.
+  Files whose name marks them as secret are left out too (`is_secret_file_name`: `.env`,
+  `.env.*`, `.pem`, `.key`, `.p12`, `.pfx`, `id_rsa`, `credentials`, any name with `secret`; the
+  same list `grounding.rs` keeps out of prompts), because the install step has network. Links are
+  copied as links and never followed, so a link to a file outside the worktree copies nothing of
+  it. The copy carries a marker file (`.camerata-copy-check`).
 - **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>
   --network <bridge|none> --pull <missing|never> --memory <cap> --memory-swap <cap> --cpus <cap>
   --security-opt no-new-privileges --mount type=bind,source=<copy>,target=/workspace --workdir
   /workspace --entrypoint sh <image> -c <script>`. No `--env`, `--env-file` or host variable is
-  ever passed. Install runs on the bridge network and may pull the image; build and tests run with
-  `--network none` and `--pull never`. The script first checks the marker is visible (exit 97 with
-  a fixed line when it is not, so an engine that mounts an empty folder in place of the copy is a
-  "could not run", never a pass), then runs the job's command. `forbidden_arg` reads the finished
-  option list before every spawn and refuses any environment flag, `--privileged`, the host
-  network or `--volumes-from`. `cli_env` gives the command line itself only `PATH`, `HOME`,
+  ever passed. Install runs on the bridge network; build and tests run with `--network none`. The
+  job's first phase may pull the image (`--pull missing`; pulling is the engine's request, so an
+  offline first phase can still pull), the later phases use it as it is (`--pull never`). The
+  script first joins stderr to stdout (`exec 2>&1`, so the output keeps its order), then checks
+  the marker is visible (exit 97 with a fixed line when it is not, so an engine that mounts an
+  empty folder in place of the copy is a "could not run", never a pass), then runs the job's
+  command. `forbidden_arg` reads the finished option list before every spawn and refuses any
+  option `run_args` does not emit (so `-e`, `--env*`, `-v`, `--privileged`, `--user`,
+  `--cap-add` and the rest are refused wherever they stand before the image), a network other
+  than `none` or `bridge`, a security option other than `no-new-privileges`, and a second mount
+  or one not shaped `type=bind,source=<absolute path>,target=/workspace`. `cli_env` gives the command line itself only `PATH`, `HOME`,
   `TMPDIR`, `XDG_RUNTIME_DIR` and the engine address variables (`DOCKER_HOST`, `DOCKER_CONTEXT`,
   `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `CONTAINER_HOST`,
   `CONTAINER_CONNECTION`, `CONTAINERD_ADDRESS`, `CONTAINERD_NAMESPACE`).
@@ -651,15 +660,20 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   draining it (`TailBuffer`).
 - **Timeout.** Each phase runs under `tokio::time::timeout` (install: the install timeout; build
   and tests: the test timeout). Past it the wait is dropped, which kills the command line, and
-  `<command> rm -f <name>` removes the container the engine may still be running. The check
+  `<command> rm -f <name>` removes the container the engine may still be running (asked twice,
+  two seconds apart, when the engine first says it has no such container: a create request still
+  in flight can make one a moment later). The check
   returns `Err("Could not run: timed out after N minutes. ...")`; when the removal fails the
   sentence names the command to remove it by hand.
 - **Outcome.** A phase that exits 0 passes. A phase that runs and fails is a violation under
   `LAYER2-CONTAINER-INSTALL-1`, `LAYER2-CONTAINER-BUILD-1` or `LAYER2-CONTAINER-TEST-1` with its
-  output as diagnostics, and the phases after it are not run. Exit 137 adds "killed, possibly at
+  output as diagnostics, followed by the phase line (`$ tests in <image> (exit N)`, last so the
+  capped tail keeps it), and the phases after it are not run. Exit 137 adds "killed, possibly at
   the memory cap". Every way the check cannot run is an `Err` (fail closed): unusable settings,
-  a command line that cannot start, exit 125 (the engine could not start the container), the copy
-  not visible, a command line ended by a signal, a timeout. All output, in diagnostics and in
+  a command line that cannot start, an engine error (`is_engine_error`: exit 125, a first line
+  with "Error response from daemon" or nerdctl's `level=fatal`, or exit 126 or 127 when the
+  runtime could not execute `sh`), the copy not visible, a command line ended by a signal, a
+  timeout. All output, in diagnostics and in
   error sentences, passes `camerata_secrets::model_input::redact_for_model`, the one redaction
   checkpoint for text bound for a model.
 - **Policy and readiness** (`container_runner/policy.rs`, pure). `select_check_runner` gives a

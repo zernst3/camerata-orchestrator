@@ -54,8 +54,8 @@ pub use process::{
 };
 pub use settings::{ContainerRunnerSettings, DEFAULT_OUTPUT_CAP_BYTES};
 
-/// The exit code Docker, Podman and nerdctl use when the engine itself could not start the
-/// container (no engine, image not found under `--pull never`, a bad option).
+/// The exit code Docker and Podman use when the engine itself could not start the container (no
+/// engine, image not found under `--pull never`, a bad option). See [`is_engine_error`].
 const ENGINE_ERROR_EXIT: i32 = 125;
 
 /// The exit code of a container killed by SIGKILL, which is what reaching the memory cap does.
@@ -124,6 +124,7 @@ impl ContainerCheckRunner {
         phase: Phase,
         command: &str,
         copy_dir: &Path,
+        pull_image: bool,
     ) -> anyhow::Result<Option<String>> {
         let program = self.settings.container_command.trim();
         let name = container_name(phase);
@@ -134,6 +135,7 @@ impl ContainerCheckRunner {
                 command,
                 copy_dir,
                 container_name: &name,
+                pull_image,
             },
             &self.settings,
         )
@@ -186,9 +188,8 @@ impl ContainerCheckRunner {
                 "Could not run: the container command was stopped by a signal during the {} step.",
                 phase.label()
             ),
-            Some(ENGINE_ERROR_EXIT) => bail!(
-                "Could not run: `{program}` could not start the {} container (exit \
-                 {ENGINE_ERROR_EXIT}): {}",
+            Some(code) if is_engine_error(code, text) => bail!(
+                "Could not run: `{program}` could not start the {} container (exit {code}): {}",
                 phase.label(),
                 first_lines(text, 5)
             ),
@@ -199,27 +200,70 @@ impl ContainerCheckRunner {
                 copy_dir.display()
             ),
             Some(code) => {
-                let mut header = format!(
+                // The phase line goes AFTER the output: the diagnostics keep their tail, so a
+                // long output would otherwise cut the line that says which phase failed.
+                let mut phase_line = format!(
                     "$ {} in {} (exit {code})",
                     phase.label(),
                     self.job.image.trim()
                 );
                 if code == KILLED_EXIT {
-                    header.push_str(&format!(
+                    phase_line.push_str(&format!(
                         ": killed, possibly at the memory cap of {} MiB",
                         self.settings.memory_cap_mib
                     ));
                 }
-                if out.truncated {
-                    header.push_str("\n[... earlier output cut to the output size cap ...]");
-                }
-                // The header names the job's own image; redact the whole text once more so no
+                let cut = if out.truncated {
+                    "[... earlier output cut to the output size cap ...]\n"
+                } else {
+                    ""
+                };
+                // The phase line names the job's own image; redact the whole text once more so no
                 // part of the diagnostics skips the checkpoint.
                 Ok(Some(
-                    redact_for_model(&format!("{header}\n{text}")).into_owned(),
+                    redact_for_model(&format!("{cut}{text}\n{phase_line}")).into_owned(),
                 ))
             }
         }
+    }
+}
+
+/// Whether a phase's exit is the engine failing to start the container rather than the job's
+/// command failing in it. Exit 125 is Docker's and Podman's own error. nerdctl exits 1 on its own
+/// errors, so its `level=fatal` line counts too, as does Docker's "Error response from daemon".
+/// Exit 126 or 127 counts only when the runtime could not execute `sh` itself (an image with no
+/// shell); a job command the shell could not find is the job's failure, which the agent can see.
+/// Only the first line is read: the engine's error comes before anything the container prints.
+fn is_engine_error(code: i32, text: &str) -> bool {
+    if code == ENGINE_ERROR_EXIT {
+        return true;
+    }
+    let first = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if first.contains("error response from daemon") || first.contains("level=fatal") {
+        return true;
+    }
+    matches!(code, 126 | 127) && first.contains("executable file") && first.contains("not found")
+}
+
+impl ContainerCheckRunner {
+    /// Every phase of the job in order, on the copy at `copy_dir`. Only the first phase may pull
+    /// the image.
+    async fn run_phases(&self, copy_dir: &Path) -> anyhow::Result<CheckOutcome> {
+        let mut outcome = CheckOutcome::clean();
+        for (i, (phase, command)) in self.job.phases().into_iter().enumerate() {
+            if let Some(diagnostics) = self.run_phase(phase, command, copy_dir, i == 0).await? {
+                outcome.violated.push(phase.rule());
+                outcome.push_diagnostics(&diagnostics);
+                // The phases after a failed one would fail for its reason, not their own.
+                break;
+            }
+        }
+        Ok(outcome)
     }
 }
 
@@ -277,16 +321,18 @@ impl CheckRunner for ContainerCheckRunner {
                     "Could not run: the worktree could not be copied for the container ({e})."
                 )
             })?;
-        let mut outcome = CheckOutcome::clean();
-        for (phase, command) in self.job.phases() {
-            if let Some(diagnostics) = self.run_phase(phase, command, copy.path()).await? {
-                outcome.violated.push(phase.rule());
-                outcome.push_diagnostics(&diagnostics);
-                // The phases after a failed one would fail for its reason, not their own.
-                break;
-            }
+        let result = self.run_phases(copy.path()).await;
+        // Deleted off the runtime threads, and a failure is logged, never silent: the copy holds
+        // the client's code and what its install wrote.
+        let copy_path = copy.path().to_path_buf();
+        if let Err(e) = copy.close_async().await {
+            tracing::warn!(
+                path = %copy_path.display(),
+                error = %e,
+                "the container check's copy of the worktree could not be fully deleted"
+            );
         }
-        Ok(outcome)
+        result
     }
 }
 

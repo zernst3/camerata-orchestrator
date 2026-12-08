@@ -74,7 +74,10 @@ async fn removing_a_container_the_engine_never_created_is_not_an_error() {
         env: path_only(),
         output_cap: 100,
     };
-    assert_eq!(SystemContainerCli.remove(&inv(tool), "c1").await, Ok(()));
+    assert_eq!(
+        remove_with_retry(&inv(tool), "c1", Duration::from_millis(10)).await,
+        Ok(())
+    );
     assert_eq!(
         SystemContainerCli.remove(&inv(gone), "c1").await,
         Err("Cannot connect".to_string())
@@ -225,4 +228,31 @@ async fn the_probe_blocks_a_missing_tool_with_the_install_sentence() {
     };
     let ready = probe_container_tool(&settings).await;
     assert_eq!(ready.blocked_reason(), Some(INSTALL_SENTENCE));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_container_created_late_is_removed_on_the_second_try() {
+    // First answer: not there yet (the killed command line's create request was still in
+    // flight). Second answer: removed.
+    let dir = tempfile::tempdir().unwrap();
+    let count = dir.path().join("count");
+    let tool = fake_tool(
+        dir.path(),
+        &format!(
+            r#"echo x >> {c}; if [ "$(wc -l < {c})" -lt 2 ]; then echo "Error: No such container: $3" >&2; exit 1; fi"#,
+            c = count.display()
+        ),
+    );
+    let inv = CliInvocation {
+        program: tool,
+        args: vec![],
+        env: path_only(),
+        output_cap: 100,
+    };
+    assert_eq!(
+        remove_with_retry(&inv, "c1", Duration::from_millis(10)).await,
+        Ok(())
+    );
+    assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 2);
 }

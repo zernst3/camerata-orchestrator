@@ -11,6 +11,7 @@ fn spec(phase: Phase) -> RunSpec<'static> {
         command: "npm ci && npm test",
         copy_dir: Path::new("/tmp/camerata-container-check-1"),
         container_name: "camerata-check-1-install",
+        pull_image: phase == Phase::Install,
     }
 }
 
@@ -48,7 +49,6 @@ fn the_test_and_build_phases_have_no_network() {
     for phase in [Phase::Build, Phase::Test] {
         let args = args(phase);
         assert_eq!(value_of(&args, "--network"), vec!["none"], "{phase:?}");
-        assert_eq!(value_of(&args, "--pull"), vec!["never"], "{phase:?}");
     }
 }
 
@@ -56,7 +56,6 @@ fn the_test_and_build_phases_have_no_network() {
 fn only_install_has_network() {
     let args = args(Phase::Install);
     assert_eq!(value_of(&args, "--network"), vec!["bridge"]);
-    assert_eq!(value_of(&args, "--pull"), vec!["missing"]);
     let with_network: Vec<Phase> = Phase::ALL
         .into_iter()
         .filter(|p| p.network() == Network::Bridge)
@@ -156,7 +155,7 @@ fn the_guard_catches_every_way_of_passing_environment() {
     ];
     assert_eq!(forbidden_arg(&host_net), Some("host"));
     let short_net = vec!["run".to_string(), "--net".to_string(), "host".to_string()];
-    assert_eq!(forbidden_arg(&short_net), Some("host"));
+    assert_eq!(forbidden_arg(&short_net), Some("--net"));
 }
 
 #[test]
@@ -203,4 +202,81 @@ fn each_phase_has_its_own_timeout_and_rule() {
     assert_eq!(Phase::Install.rule().0, "LAYER2-CONTAINER-INSTALL-1");
     assert_eq!(Phase::Build.rule().0, "LAYER2-CONTAINER-BUILD-1");
     assert_eq!(Phase::Test.rule().0, "LAYER2-CONTAINER-TEST-1");
+}
+
+#[test]
+fn only_the_first_phase_may_pull_the_image() {
+    let mut s = spec(Phase::Test);
+    s.pull_image = true;
+    let first = run_args(&s, &ContainerRunnerSettings::default()).unwrap();
+    assert_eq!(value_of(&first, "--pull"), vec!["missing"]);
+    // Pulling is the engine's, not the container's: the test container still has no network.
+    assert_eq!(value_of(&first, "--network"), vec!["none"]);
+    s.pull_image = false;
+    let later = run_args(&s, &ContainerRunnerSettings::default()).unwrap();
+    assert_eq!(value_of(&later, "--pull"), vec!["never"]);
+}
+
+#[test]
+fn the_guard_refuses_an_option_it_does_not_know_so_nothing_hides_behind_it() {
+    let base = args(Phase::Test);
+    for unknown in [
+        vec!["--user", "0", "-e", "AWS_SECRET_ACCESS_KEY"],
+        vec!["-v", "/:/host"],
+        vec!["--volume", "/:/host"],
+        vec!["--pid", "host"],
+        vec!["--cap-add", "ALL"],
+        vec!["--device", "/dev/sda"],
+    ] {
+        let mut args = vec![base[0].clone()];
+        args.extend(unknown.iter().map(|a| a.to_string()));
+        args.extend(base[1..].iter().cloned());
+        assert_eq!(forbidden_arg(&args), Some(unknown[0]), "{unknown:?}");
+    }
+}
+
+#[test]
+fn the_guard_refuses_a_second_mount_or_one_that_is_not_the_copy() {
+    let base = args(Phase::Test);
+    let mut two = vec![
+        base[0].clone(),
+        "--mount".to_string(),
+        "type=bind,source=/,target=/host".to_string(),
+    ];
+    two.extend(base[1..].iter().cloned());
+    assert_eq!(forbidden_arg(&two), Some("type=bind,source=/,target=/host"));
+    let swapped: Vec<String> = base
+        .iter()
+        .map(|a| {
+            if a.starts_with("type=bind,") {
+                "type=bind,source=/home,target=/workspace,readonly=false".to_string()
+            } else {
+                a.clone()
+            }
+        })
+        .collect();
+    assert!(forbidden_arg(&swapped).is_some());
+}
+
+#[test]
+fn the_guard_refuses_a_network_or_security_option_it_does_not_expect() {
+    for (flag, from, to) in [
+        ("--network", "none", "container:other"),
+        ("--security-opt", "no-new-privileges", "seccomp=unconfined"),
+    ] {
+        let mut args = args(Phase::Test);
+        let at = args.iter().position(|a| a == flag).unwrap();
+        assert_eq!(args[at + 1], from);
+        args[at + 1] = to.to_string();
+        assert_eq!(forbidden_arg(&args), Some(to), "{flag}");
+    }
+}
+
+#[test]
+fn the_script_merges_stderr_into_stdout_so_the_output_keeps_its_order() {
+    assert!(
+        shell_script("npm test").starts_with("exec 2>&1\n"),
+        "{}",
+        shell_script("npm test")
+    );
 }

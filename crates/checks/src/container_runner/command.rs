@@ -3,16 +3,18 @@
 //! Three walls keep the host out of the container, each testable without a container:
 //! 1. [`run_args`] never emits an environment flag: no `--env`, no `--env-file`, no host
 //!    variable. The container sees only what its image sets.
-//! 2. [`forbidden_arg`] reads the finished option list and refuses it if any option could carry
-//!    host data in (an environment flag, `--privileged`, the host network, another container's
-//!    volumes). The runner calls it before every spawn, so a later edit to [`run_args`] that adds
-//!    one fails closed instead of leaking.
+//! 2. [`forbidden_arg`] reads the finished option list and refuses any option [`run_args`] does
+//!    not emit, and any value that would widen the container's reach (a network other than none
+//!    or bridge, a second mount, another security option). The runner calls it before every
+//!    spawn, so a later edit to [`run_args`] that adds an environment flag fails closed instead of
+//!    leaking.
 //! 3. [`cli_env`] gives the container command line itself only the variables it needs to reach
 //!    its engine (its path, home folder and engine address), so even a `-e NAME` with no value
 //!    (which copies the caller's value of `NAME`) would find nothing secret to copy.
 //!
-//! Network: the install phase runs on the engine's default bridge network and may pull its image;
-//! the build and test phases run with `--network none` and `--pull never`.
+//! Network: the install phase runs on the engine's default bridge network; the build and test
+//! phases run with `--network none`. Only a job's first phase may pull the image
+//! (`--pull missing`); the later ones use the image already there (`--pull never`).
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -104,14 +106,6 @@ impl Phase {
             Phase::Test => "tests",
         }
     }
-
-    /// The `--pull` policy: only the networked phase may fetch an image.
-    fn pull(self) -> &'static str {
-        match self.network() {
-            Network::Bridge => "missing",
-            Network::None => "never",
-        }
-    }
 }
 
 /// The network a phase's container is attached to.
@@ -144,14 +138,20 @@ pub struct RunSpec<'a> {
     pub copy_dir: &'a Path,
     /// The container's name, so a timed-out container can be removed by name.
     pub container_name: &'a str,
+    /// Whether the engine may pull the image if it is missing (`--pull missing`), or must use
+    /// the one it has (`--pull never`). The runner lets the first phase of a job pull. Pulling is
+    /// the engine's request, not the container's: a phase with no network may still pull.
+    pub pull_image: bool,
 }
 
-/// The script the container's shell runs: first a check that the copy is visible (an engine that
-/// does not share the temporary folder mounts an empty folder, and a test command run over an
-/// empty folder may exit 0 having tested nothing), then the job's command on its own line.
+/// The script the container's shell runs. First stderr is joined to stdout, so the output keeps
+/// the order it was written in (kept separately, a flood of warnings on one stream would push the
+/// failing test on the other out of the capped tail). Then a check that the copy is visible (an
+/// engine that does not share the temporary folder mounts an empty folder, and a test command run
+/// over an empty folder may exit 0 having tested nothing). Then the job's command on its own line.
 pub fn shell_script(command: &str) -> String {
     format!(
-        "if [ ! -f {WORKDIR}/{COPY_MARKER} ]; then echo '{COPY_NOT_VISIBLE_LINE}' >&2; \
+        "exec 2>&1\nif [ ! -f {WORKDIR}/{COPY_MARKER} ]; then echo '{COPY_NOT_VISIBLE_LINE}' >&2; \
          exit {COPY_NOT_VISIBLE_EXIT}; fi\n{command}"
     )
 }
@@ -193,7 +193,7 @@ pub fn run_args(
         "--network",
         spec.phase.network().as_arg(),
         "--pull",
-        spec.phase.pull(),
+        if spec.pull_image { "missing" } else { "never" },
         "--memory",
         &memory,
         "--memory-swap",
@@ -218,53 +218,79 @@ pub fn run_args(
     Ok(args)
 }
 
-/// The options (before the image) that take a value as the next argument. The image is the
-/// first argument that is neither an option nor such a value.
-const VALUE_OPTIONS: &[&str] = &[
-    "--name",
-    "--network",
-    "--net",
-    "--pull",
-    "--memory",
-    "--memory-swap",
-    "--cpus",
-    "--security-opt",
-    "--mount",
-    "--workdir",
-    "--entrypoint",
+/// The only options [`run_args`] emits before the image, with whether each takes a value. The
+/// guard refuses any other option: an option it does not know could take a value it would then
+/// read as the image, and stop reading before a later `-e`.
+const KNOWN_OPTIONS: &[(&str, bool)] = &[
+    ("--rm", false),
+    ("--name", true),
+    ("--network", true),
+    ("--pull", true),
+    ("--memory", true),
+    ("--memory-swap", true),
+    ("--cpus", true),
+    ("--security-opt", true),
+    ("--mount", true),
+    ("--workdir", true),
+    ("--entrypoint", true),
 ];
 
-/// The first option in `args` that could carry host data into the container, or `None`. Only the
-/// options before the image are read: what follows the image is the container's own command.
+/// Whether `value` is acceptable for the known option `option`. The values that could widen the
+/// container's reach (its network, its security options, what is mounted) are held to exactly
+/// what [`run_args`] emits.
+fn value_allowed(option: &str, value: &str) -> bool {
+    match option {
+        "--network" => matches!(value, "none" | "bridge"),
+        "--security-opt" => value == "no-new-privileges",
+        "--pull" => matches!(value, "missing" | "never"),
+        "--mount" => {
+            let parts: Vec<&str> = value.split(',').collect();
+            parts.len() == 3
+                && parts[0] == "type=bind"
+                && parts[1]
+                    .strip_prefix("source=")
+                    .is_some_and(|source| source.starts_with('/') && source.len() > 1)
+                && parts[2] == format!("target={WORKDIR}")
+        }
+        _ => !value.starts_with('-'),
+    }
+}
+
+/// The first argument in `args` that could carry host data into the container or widen its
+/// reach, or `None`. Only the options before the image are read (what follows the image is the
+/// container's own command), and every one of them must be a [`KNOWN_OPTIONS`] entry with an
+/// allowed value; exactly one mount is allowed. So `-e`, `--env*`, `-v`, `--volume`,
+/// `--volumes-from`, `--privileged`, `--user`, `--cap-add`, `--device`, `--pid`, the host network
+/// and anything else are refused, wherever they stand before the image.
 pub fn forbidden_arg(args: &[String]) -> Option<&str> {
     let mut i = usize::from(args.first().is_some_and(|a| a == "run"));
+    let mut mounts = 0;
     while i < args.len() {
         let arg = args[i].as_str();
-        let is_env = arg == "-e"
-            || (arg.starts_with("-e") && !arg.starts_with("--"))
-            || arg.starts_with("--env");
-        if is_env
-            || arg == "--privileged"
-            || arg.starts_with("--volumes-from")
-            || arg == "--network=host"
-            || arg == "--net=host"
-        {
-            return Some(arg);
+        if !arg.starts_with('-') {
+            // The image: everything after it is the container's command.
+            return None;
         }
-        if VALUE_OPTIONS.contains(&arg) {
-            let value = args.get(i + 1).map(String::as_str);
-            if matches!(arg, "--network" | "--net") && value == Some("host") {
-                return value;
+        let Some((_, takes_value)) = KNOWN_OPTIONS.iter().find(|(name, _)| *name == arg) else {
+            return Some(arg);
+        };
+        if *takes_value {
+            let Some(value) = args.get(i + 1).map(String::as_str) else {
+                return Some(arg);
+            };
+            if !value_allowed(arg, value) {
+                return Some(value);
+            }
+            if arg == "--mount" {
+                mounts += 1;
+                if mounts > 1 {
+                    return Some(value);
+                }
             }
             i += 2;
-            continue;
-        }
-        if arg.starts_with('-') {
+        } else {
             i += 1;
-            continue;
         }
-        // The image: everything after it is the container's command.
-        return None;
     }
     None
 }
