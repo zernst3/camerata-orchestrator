@@ -1650,6 +1650,62 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
     );
 }
 
+/// A client engagement run resumed from the cockpit while the test clock is set is refused: the
+/// finish (the date version 1 is sealed by) would read the test clock, not this computer's
+/// clock (#780). The job fails with the plain sentence and the saved run is not touched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_of_a_client_run_is_refused_while_the_test_clock_is_set() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_of_a_client_run_is_refused") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["models"]["backend"] = serde_json::json!("api");
+    });
+    // A client engagement on the API with a key (a test value that never leaves the machine),
+    // so the only thing left to refuse is the test clock.
+    rig.state
+        .credential_store
+        .set(crate::credentials::ANTHROPIC_API_KEY, "sk-ant-test-value")
+        .unwrap();
+    rig.state
+        .projects
+        .set_backend(&rig.project_id, crate::project::ProjectBackend::Api)
+        .unwrap();
+    rig.state
+        .projects
+        .set_client_engagement(&rig.project_id, true, false)
+        .unwrap();
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    let record_path = crate::run_store::runs_dir()
+        .join(&rig.run_id)
+        .join("run.json");
+    let before = std::fs::read(&record_path).unwrap();
+    let calls_before = stage_calls(&rig.log).len();
+
+    let _clock =
+        camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, "2026-12-05T00:00:30Z");
+    let job = resume_job(&rig).await;
+    assert_eq!(
+        job.status, "failed",
+        "a client run must not resume on a test clock: {:?}",
+        job.message
+    );
+    let why = job.message.clone().unwrap_or_default();
+    assert!(why.contains("CAMERATA_TEST_CLOCK is set"), "{why}");
+    assert_eq!(
+        std::fs::read(&record_path).unwrap(),
+        before,
+        "a refused resume leaves run.json byte for byte as it was"
+    );
+    assert_eq!(
+        stage_calls(&rig.log).len(),
+        calls_before,
+        "no model call was made"
+    );
+}
+
 /// The group review calls the fake `claude` answered, as the models they asked for.
 fn group_review_models(model_log: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(model_log)

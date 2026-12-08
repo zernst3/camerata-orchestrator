@@ -5548,7 +5548,7 @@ impl ManifestProvenance {
             out.push_str(&format!("Prepared for: {client}\n"));
         }
         out.push_str(&format!(
-            "Repos inspected: {}\nGenerated: {}\n",
+            "Repos inspected: {}\nInspection started: {}\n",
             names.join(", "),
             self.generated_at
         ));
