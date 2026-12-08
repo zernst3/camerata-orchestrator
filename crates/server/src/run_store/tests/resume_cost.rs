@@ -240,7 +240,7 @@ fn the_stored_figure_holds_the_finders_pieces_and_its_joints_call() {
     );
     let estimate = estimate_of(&store);
     assert_eq!(
-        estimate.finder_pieces_stored, 2,
+        estimate.finder_pieces_stored, 2.0,
         "the joints call is not a piece"
     );
     assert_eq!(estimate.calls_stored, 0, "a piece is not a stored call");
@@ -272,7 +272,7 @@ fn the_finders_pieces_still_to_run_are_counted_and_priced_from_its_plan() {
 
     // Nothing stored yet: the pre-flight's cost of one piece.
     let estimate = estimate_of(&store);
-    assert_eq!(estimate.finder_pieces_to_run, Some(5));
+    assert_eq!(estimate.finder_pieces_to_run, Some(5.0));
     assert!(
         (estimate.usd - (5.0 * 0.4 + 0.1)).abs() < 1e-9,
         "{estimate:?}"
@@ -292,14 +292,14 @@ fn the_finders_pieces_still_to_run_are_counted_and_priced_from_its_plan() {
     store_finder_line(&store, "piece-1", "claude-a", Some(0.3));
     store_finder_line(&store, "piece-2", "claude-a", Some(0.3));
     let estimate = estimate_of(&store);
-    assert_eq!(estimate.finder_pieces_to_run, Some(3));
+    assert_eq!(estimate.finder_pieces_to_run, Some(3.0));
     assert!(
         (estimate.usd - (3.0 * 0.3 + 0.1)).abs() < 1e-9,
         "{estimate:?}"
     );
     // The scan is done: no piece is left to run.
     set_all(&store, PartStatus::Done, PartStatus::Pending);
-    assert_eq!(estimate_of(&store).finder_pieces_to_run, Some(0));
+    assert_eq!(estimate_of(&store).finder_pieces_to_run, Some(0.0));
 }
 
 /// A resume keeps the plan its run started with: arming it again never replaces it.
@@ -434,10 +434,7 @@ fn refused_and_split_markers_are_not_finished_pieces_and_a_half_counts_half() {
 
     let estimate = estimate_of(&store);
     // Every line was paid for.
-    assert!(
-        (estimate.stored_usd - 0.47).abs() < 1e-9,
-        "{estimate:?}"
-    );
+    assert!((estimate.stored_usd - 0.47).abs() < 1e-9, "{estimate:?}");
     // 1.5 pieces finished (p2 and half of p1), so 2.5 of the plan's 4 are left, priced at the
     // cost of the finished ones ($0.30 for 1.5 pieces, $0.20 each) plus the joints call.
     let text = estimate.render();

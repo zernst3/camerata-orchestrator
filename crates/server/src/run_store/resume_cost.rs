@@ -16,7 +16,10 @@
 //!   saved when the run started ([`crate::cost_checkpoint::CheckpointPlan::save_preflight`]).
 //!   Calls to send again are priced at the average of the stored ones. Work nothing prices is
 //!   named in [`ResumeEstimate::not_priced`] and the figure says it leaves it out: a stage that
-//!   has not run is never shown as costing $0.00.
+//!   has not run is never shown as costing $0.00. An estimate that is not known does not refuse
+//!   the resume. Under a spend limit ([`ResumeEstimate::under_limit`]) it says the limit is what
+//!   holds the spend ([`NOT_KNOWN_UNDER_LIMIT`]): every resume that can send a model call runs
+//!   under the run-time spend guard, which stops it at that limit.
 
 use std::path::Path;
 
@@ -134,18 +137,62 @@ fn call_files(dir: &Path) -> Vec<CallFile> {
 /// What the agent finder's checkpoints in `dir` hold.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct StoredFinder {
-    /// Finished pieces (and halves of a piece cut in two), each paid for once.
-    pub pieces: usize,
-    /// What the pieces cost.
+    /// Finished pieces of the plan. A finished half of a piece cut in two counts as half a piece
+    /// (a half of a half as a quarter), as the cost checkpoint counts it, so a planned piece is
+    /// counted once however it was cut. Marker lines are not finished pieces.
+    pub pieces: f64,
+    /// What the finished pieces cost.
     pub pieces_usd: f64,
+    /// What the marker lines cost: a piece the model refused (`<key>#refused`) or that ended on a
+    /// stop that repeats (`<key>#split`). It was paid for, so it is in the stored figure, but a
+    /// resume runs that piece again in halves, so it is not the cost of a finished piece.
+    pub markers_usd: f64,
     /// What the joints calls cost (one per repository whose pieces all finished).
     pub joints_usd: f64,
     /// The model of each line that cannot be priced.
     pub unpriced: Vec<String>,
 }
 
-/// The key the finder stores its joints call under (one per repository).
-const JOINTS_KEY: &str = "joints";
+/// What one line of the finder's checkpoint is, read from its key.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FinderLine {
+    /// The joints call of a repository: `joints:<digest>` (the agent finder's run) or a bare
+    /// `joints`.
+    Joints,
+    /// A marker, not a finished piece: `<key>#refused` or `<key>#split`. A resume runs the piece
+    /// again as two halves, `<key>/a` and `<key>/b` (a one-file piece cannot be halved and runs
+    /// again whole, or, refused, stays a named failed part).
+    Marker,
+    /// A finished piece, as the share of a planned piece it stands for: 1 for a whole piece, a
+    /// half for each `/a` or `/b` cut.
+    Piece(f64),
+}
+
+/// What the checkpoint line under `key` is (see `split_key` and `refused_key` in
+/// `ai_audit/agent_finder/run.rs` for the markers, `expand` there for the halves).
+fn finder_line(key: &str) -> FinderLine {
+    if key == "joints" || key.starts_with("joints:") {
+        return FinderLine::Joints;
+    }
+    if key.ends_with("#refused") || key.ends_with("#split") {
+        return FinderLine::Marker;
+    }
+    // A planned piece's key ends in the digest of its files (`<unit>#<n>:<hex>`), never in
+    // `/a` or `/b`, so every such ending is a cut.
+    let mut share = 1.0f64;
+    let mut rest = key;
+    while let Some(parent) = rest.strip_suffix("/a").or_else(|| rest.strip_suffix("/b")) {
+        share /= 2.0;
+        rest = parent;
+    }
+    FinderLine::Piece(share)
+}
+
+/// A count of pieces in plain figures: `3`, `1.5`, `0.25`.
+pub(crate) fn pieces_text(pieces: f64) -> String {
+    let text = format!("{pieces:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
 
 /// What the agent finder's stored pieces in `dir` cost: the finder keeps each finished piece (and
 /// its joints call) in its stage checkpoint (`checkpoints/finder_<repo>.jsonl`), never under
@@ -153,6 +200,12 @@ const JOINTS_KEY: &str = "joints";
 /// stored figure holds them too, the last line of each key as the replay reads it, priced from
 /// its tokens when no cost was recorded, as the replay prices it. Other stages' checkpoint lines
 /// are not added: their replies are already under `calls/` or `batches/`.
+///
+/// Only finished pieces are counted as pieces ([`finder_line`]): a refused or split marker was
+/// paid for, so its cost is in the stored figure, but its piece runs again in halves and its cost
+/// stays out of the cost of one piece. A refused one-file piece is not run again, and nothing
+/// here can tell it from a longer one, so it is counted as still to run: the estimate is then a
+/// little high, never low.
 pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
     let mut out = StoredFinder::default();
     let checkpoints = crate::checkpoint::checkpoint_dir_of(dir);
@@ -181,14 +234,15 @@ pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
                     crate::llm::PriceBasis::realtime(),
                 )
             });
-            let joints = line.key == JOINTS_KEY;
-            if !joints {
-                out.pieces += 1;
+            let kind = finder_line(&line.key);
+            if let FinderLine::Piece(share) = kind {
+                out.pieces += share;
             }
-            match cost {
-                Some(c) if joints => out.joints_usd += c,
-                Some(c) => out.pieces_usd += c,
-                None => out.unpriced.push(line.model.clone()),
+            match (cost, kind) {
+                (Some(c), FinderLine::Joints) => out.joints_usd += c,
+                (Some(c), FinderLine::Marker) => out.markers_usd += c,
+                (Some(c), FinderLine::Piece(_)) => out.pieces_usd += c,
+                (None, _) => out.unpriced.push(line.model.clone()),
             }
         }
     }
@@ -219,7 +273,7 @@ pub(crate) fn stored_spend(dir: &Path) -> StoredSpend {
         }
     }
     let finder = stored_finder(dir);
-    out.usd += finder.pieces_usd + finder.joints_usd;
+    out.usd += finder.pieces_usd + finder.markers_usd + finder.joints_usd;
     out.unpriced.extend(finder.unpriced.iter().cloned());
     out.finder = finder;
     out
@@ -238,11 +292,12 @@ pub struct ResumeEstimate {
     /// Whether the run's finder is the agent finder (its pieces are then shown on a line of their
     /// own).
     pub agent_finder: bool,
-    /// The agent finder's pieces its checkpoint holds: paid for, and not run again.
-    pub finder_pieces_stored: usize,
+    /// The agent finder's finished pieces its checkpoint holds: paid for, and not run again. A
+    /// finished half of a piece cut in two counts as half a piece.
+    pub finder_pieces_stored: f64,
     /// The agent finder's pieces still to run: the pieces its pre-flight plan counted less the
     /// stored ones. `None` when the run kept no plan to count them from.
-    pub finder_pieces_to_run: Option<usize>,
+    pub finder_pieces_to_run: Option<f64>,
     /// The estimate in US dollars of the work that remains. When `not_priced` is not empty this
     /// leaves that work out, and is the least the resume should cost.
     pub usd: f64,
@@ -257,9 +312,29 @@ pub struct ResumeEstimate {
     pub stored_unpriced: Option<String>,
     /// How the figure was reached, in one sentence.
     pub basis: String,
+    /// The spend limit the resume runs under, when it has one ([`Self::under_limit`]). With part
+    /// of the estimate not known, the text then says the limit is what holds the spend.
+    pub spend_limit_usd: Option<f64>,
 }
 
+/// What the pre-flight of a resume says under a spend limit when nothing prices the work that
+/// remains (the product owner's ruling on #576). The run-time guard stops the run at the limit.
+pub const NOT_KNOWN_UNDER_LIMIT: &str =
+    "Estimate not known. The run stops if it reaches your spend limit.";
+
+/// The same, when part of the work is priced and part is not.
+pub const PART_NOT_KNOWN_UNDER_LIMIT: &str =
+    "Part of the estimate is not known. The run stops if it reaches your spend limit.";
+
 impl ResumeEstimate {
+    /// This estimate for a resume that runs under `limit` (the limit the run-time spend guard
+    /// holds it to).
+    #[must_use]
+    pub fn under_limit(mut self, limit: Option<f64>) -> Self {
+        self.spend_limit_usd = limit;
+        self
+    }
+
     /// The text the CLI prints and the cockpit shows before a resume.
     pub fn render(&self) -> String {
         let mut out = String::from("Resume: what remains\n");
@@ -275,14 +350,14 @@ impl ResumeEstimate {
         ));
         if self.agent_finder {
             let to_run = match self.finder_pieces_to_run {
-                Some(n) => format!("{n} to run"),
+                Some(n) => format!("{} to run", pieces_text(n)),
                 None => "the number still to run is not known (the run kept no plan of its \
                          pieces)"
                     .to_string(),
             };
             out.push_str(&format!(
                 "  finder: {} piece(s) stored and not run again; {to_run}\n",
-                self.finder_pieces_stored
+                pieces_text(self.finder_pieces_stored)
             ));
         }
         let figure = if self.not_priced.is_empty() {
@@ -304,6 +379,14 @@ impl ResumeEstimate {
         out.push_str(&format!(
             "  estimated cost of the remaining work: {figure}\n"
         ));
+        if self.spend_limit_usd.is_some() && !self.not_priced.is_empty() {
+            let sentence = if self.usd < NOTHING_USD {
+                NOT_KNOWN_UNDER_LIMIT
+            } else {
+                PART_NOT_KNOWN_UNDER_LIMIT
+            };
+            out.push_str(&format!("  {sentence}\n"));
+        }
         let short = self
             .stored_unpriced
             .as_ref()
@@ -374,10 +457,10 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     let finder_pieces_to_run = if !agent_finder {
         None
     } else if !scan_open {
-        Some(0)
+        Some(0.0)
     } else {
         plan.as_ref()
-            .map(|p| p.pieces.saturating_sub(finder.pieces))
+            .map(|p| (p.pieces as f64 - finder.pieces).max(0.0))
     };
 
     let estimate = |usd: f64, not_priced: Vec<String>, basis: String| ResumeEstimate {
@@ -403,6 +486,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         stored_usd: spend.usd,
         stored_unpriced: spend.unpriced_sentence(),
         basis,
+        spend_limit_usd: None,
     };
 
     if open.is_empty() && again == 0 {
@@ -458,11 +542,8 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     }
     let mut finder_priced = false;
     if agent_finder && scan_open {
-        let per_piece = if finder.pieces > 0 {
-            Some((
-                finder.pieces_usd / finder.pieces as f64,
-                "of the stored ones",
-            ))
+        let per_piece = if finder.pieces > 0.0 {
+            Some((finder.pieces_usd / finder.pieces, "of the stored ones"))
         } else {
             plan.as_ref()
                 .map(|p| (p.per_piece_usd, "projected at API prices by the pre-flight"))
@@ -470,10 +551,11 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         match (finder_pieces_to_run, per_piece) {
             (Some(pieces), Some((each, whence))) => {
                 let joints = plan.as_ref().map_or(0.0, |p| p.joints_usd);
-                usd += pieces as f64 * each + joints;
+                usd += pieces * each + joints;
                 basis.push(format!(
-                    "{pieces} finder piece(s) at ${each:.4} each, {whence}, and the joints \
-                     call(s) at ${joints:.2}"
+                    "{} finder piece(s) at ${each:.4} each, {whence}, and the joints call(s) at \
+                     ${joints:.2}",
+                    pieces_text(pieces)
                 ));
                 finder_priced = true;
             }

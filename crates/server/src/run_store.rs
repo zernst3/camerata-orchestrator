@@ -2752,16 +2752,17 @@ pub fn estimate_resume(run_id: &str) -> Result<ResumeEstimate, RunStoreError> {
 
 /// Open the saved run `run_id` to resume it: refuse in plain words when anything its stored
 /// replies depend on differs now, and say what remains and what it should cost. Returns the opened
-/// store and the text to show before any work starts. THE one implementation of "resume": the
-/// command line (`camerata inspect --resume`) and the cockpit's "Run what remains" both come
-/// through it.
+/// store and the estimate to show before any work starts: the caller renders it under the spend
+/// limit the resume runs with ([`ResumeEstimate::under_limit`]), the limit its run-time spend guard
+/// holds. THE one implementation of "resume": the command line (`camerata inspect --resume`) and
+/// the cockpit's "Run what remains" both come through it.
 pub fn open_for_resume(
     run_id: &str,
     sources: &[(String, PathBuf)],
     ai_scan_key: &AiScanKey,
     models: &ModelsRecord,
     pin: &engine_pin::EnginePin,
-) -> Result<(Arc<RunStore>, String), RunStoreError> {
+) -> Result<(Arc<RunStore>, ResumeEstimate), RunStoreError> {
     // The trees do not depend on the record, so they are read before the lock, which keeps the
     // time the lock refuses a second opener short.
     let trees = sources
@@ -2790,7 +2791,7 @@ pub fn open_for_resume(
     if let Some(note) = note {
         store.add_note(&note);
     }
-    Ok((store, estimate.render()))
+    Ok((store, estimate))
 }
 
 /// Open the saved run `run_id` to rerun its deterministic stages on this build with no model calls
@@ -2885,7 +2886,9 @@ pub struct ResumePreview {
 pub fn preview_resume(run_id: &str) -> Result<ResumePreview, RunStoreError> {
     let dir = runs_dir().join(run_id);
     let record = load_record(&dir)?;
-    let estimate = journal::estimate_remaining(&dir, &record);
+    // The resume runs under the limit the run saved, and its spend guard holds it there.
+    let estimate = journal::estimate_remaining(&dir, &record)
+        .under_limit(record.args["max_cost_usd"].as_f64());
     let trees = record
         .repos
         .iter()

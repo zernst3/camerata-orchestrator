@@ -575,11 +575,11 @@ fn a_resume_whose_estimate_is_not_known_says_so_and_stops_at_the_spend_limit() {
         let stored_usd = pieces.load(Ordering::SeqCst) as f64 * PIECE_USD;
         assert!(stored_usd > 0.0, "the finder ran");
 
-        // The provider is back, each call billed $0.01. The limit leaves half a call's worth
-        // for what remains: the guard admits the first call and nothing after it.
+        // The provider is back, each call billed $0.01. The limit leaves one call's worth for
+        // what remains: the guard admits the first call and nothing once it is spent.
         model.down.store(false, Ordering::SeqCst);
         let before = model.calls.load(Ordering::SeqCst);
-        let limit = stored_usd + 0.005;
+        let limit = stored_usd + 0.01;
         let (text, result) = with_agent_override(
             agent,
             Box::pin(resume_text(&model, &run_id, &export, Some(limit))),

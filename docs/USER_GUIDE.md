@@ -3654,8 +3654,13 @@ estimate), then sends only the model calls that were not stored as good and buil
 the export from everything. The estimate comes from the run's own pre-flight figures, at API prices:
 a run whose first attempt stored nothing is priced from its pre-flight estimate, never at $0.00. With
 the agent finder a line of its own counts the finder's pieces: "finder: 3 piece(s) stored and not run
-again; 2 to run". Work that nothing prices is named after "not priced:" and the figure then reads "at
-least" (or "not known"); only a resume with no model work left reads "up to $0.00". The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
+again; 2 to run". Only finished pieces count. A piece the model refused (or one that stopped in a
+way that repeats) runs again as two halves. A finished half counts as half a piece ("1.5
+piece(s) stored"). Work that nothing prices is named after "not priced:" and the figure then reads "at
+least" (or "not known"); only a resume with no model work left reads "up to $0.00". An estimate that
+is not known does not stop the resume. Under a spend limit the resume says so: "Estimate not known.
+The run stops if it reaches your spend limit." The limit is checked before every model call of the
+resume, so the run stops there. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
 replies included**: the resume prints the stored spend beside the limit before any call ("$X is already
 spent, so $Y remain for what is left to do", or, when the stored replies already reach the limit, "no
 further call will be sent. Raise the limit by what you are willing to spend on what remains"). Set it
