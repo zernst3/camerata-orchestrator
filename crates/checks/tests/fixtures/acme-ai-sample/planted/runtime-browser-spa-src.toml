@@ -1,0 +1,7 @@
+# #786: a file under a Vite single-page app's src/ is browser code (input from PR 807 on #458).
+id = "runtime-browser-spa-src"
+issue = 786
+file = "vite-app/src/lib/assistant.ts"
+marker = "planted: runtime-browser-spa-src"
+expect = "entry"
+runtime = "browser"

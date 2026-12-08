@@ -1,0 +1,7 @@
+# #786 twin: a shared file that imports a server-only SDK and is imported only by an API route is server code, not browser code.
+id = "runtime-server-shared-lib-twin"
+issue = 786
+file = "web/src/lib/threadSummary.ts"
+marker = "planted: runtime-server-shared-lib-twin"
+expect = "entry"
+runtime = "server"

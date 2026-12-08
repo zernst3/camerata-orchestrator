@@ -1,0 +1,7 @@
+# #786: a file that starts a BullMQ queue worker runs as a worker.
+id = "runtime-worker-bullmq"
+issue = 786
+file = "js-service/src/digest-worker.ts"
+marker = "planted: runtime-worker-bullmq"
+expect = "entry"
+runtime = "worker"

@@ -329,6 +329,34 @@ mod tests {
         );
     }
 
+    /// #807's request on #786: an app router in one package of a monorepo says nothing about a
+    /// sibling package. The Vite package's `src/components/` call stays browser code.
+    #[test]
+    fn an_app_router_in_one_package_does_not_open_a_sibling_packages_components() {
+        let files = repo(&[
+            (
+                "site/package.json",
+                "{\"dependencies\": {\"next\": \"15.0.0\"}}",
+            ),
+            ("site/app/page.tsx", "export default function Page() {}\n"),
+            ("site/src/components/Help.tsx", "export {};\n"),
+            (
+                "spa/package.json",
+                "{\"devDependencies\": {\"vite\": \"5.0.0\"}}",
+            ),
+            ("spa/src/components/Ask.tsx", "export {};\n"),
+        ]);
+        let runtimes = RepoRuntimes::new(&files);
+        assert_eq!(
+            runtimes.runtime_of("spa/src/components/Ask.tsx").value(),
+            Some(&Runtime::Browser)
+        );
+        // The app router package itself is unchanged: its component is not decided by its path.
+        assert!(!runtimes
+            .runtime_of("site/src/components/Help.tsx")
+            .is_determined());
+    }
+
     #[test]
     fn a_file_imported_by_both_sides_or_by_nothing_is_not_determined() {
         let files = repo(&[

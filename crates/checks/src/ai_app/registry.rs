@@ -120,6 +120,11 @@ pub const EXTRACTOR_SLOTS: &[ExtractorSlot] = &[
         issue: 724,
         register: extractors::outputs_and_identity::register,
     },
+    ExtractorSlot {
+        file: "call_context",
+        issue: 786,
+        register: extractors::call_context::register,
+    },
 ];
 
 /// The check slots.

@@ -1,0 +1,7 @@
+# #786: a Supabase function is an edge function by its path.
+id = "runtime-edge-function"
+issue = 786
+file = "supabase/functions/draft-reply/index.ts"
+marker = "planted: runtime-edge-function"
+expect = "entry"
+runtime = "edge function"
