@@ -22,6 +22,7 @@ tests would not catch a real bug.
 | one place grouping and one class (#285) | 2026-12-07 | 41 mutants: 34 caught, 0 missed, 0 timeouts, 7 unviable; catch rate 100% (caught over caught and missed) | cargo-mutants 27.1.0, `--in-place`, about three hours over two sittings (the first stopped after 24 mutants and `--iterate` ran the other 17). Targeted with `--file` on `review_tree/places.rs` and `report_export/marking.rs` and `--re` on the grouping and the class mapping (`group_by_place`, `places_of`, `merge_places_where`, `PlaceMergeBlock::of`, `place_key`, `class_of_bucket`, `place_precedence`, `class_of_place`, `class_of_fix`, `FixClass::is_for_action`, `fix_order_word`), the server's library tests filtered to `review_tree report_export xlsx_export`. No survivor, so no new test; the seven unviable mutants do not compile (a `Decision` built without its `revoked_at` field, and default values for types that have none: `PlaceNode`, `Place` and a generic row) |
 | integrity gate | not yet run | | open item in the repo hardening work order |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
+| camerata-checks `model_calls` (model call sites, #458) | 2026-12-07 | Round 2 run over every file of the module: 774 mutants: 527 caught, 55 missed, 0 timeouts, 192 unviable in the first run. After `model_calls/tests/mutation_kills_round2.rs` and the new review tests, reruns of the misses caught 41 of the 55. Final: 568 caught, 14 missed, 192 unviable; catch rate 97.6% (caught over caught and missed). The 14 are ledgered as equivalent below. Round 1 (2026-12-06, six files): 526 mutants, final 388 caught, 9 missed, 129 unviable | cargo-mutants 27.1.0 on all eleven files, `mod.rs` and `table.rs` included, in two shards of about 41 and 34 minutes, then reruns of the misses of 8 and 9 minutes. In `table.rs` the rows are mutated too: each row fills its fields over `sdk(...)` defaults, so a mutant can delete a field, and a test reads every row by a call. Round 3 (2026-12-07: scope of a reassigned client, duplicate keys and spreads, the other cloud clients, the shared-variable reason, class-body and wildcard writes) has not been mutation-run yet; the counts above are round 2's |
 | schedule history (#493) | 2026-12-06, round 2 2026-12-07 | Round 1: app-core `schedule_history.rs`: 84 mutants, 65 caught, 0 missed, 19 unviable. Server `schedule_history.rs` (the run mapping and the store): 38 mutants, 31 caught, 0 missed, 7 unviable. Round 2 (the #271 transitions, the folder sync): app-core `schedule_history.rs` again: 82 mutants, 63 caught, 0 missed, 19 unviable. Server, the changed store functions (`append_text`, `open_to_append`, `missing_folders`, `folders_to_sync`): 25 mutants, 19 caught, 4 missed, 2 unviable; the 4 were in the untested branch for a file created by another writer between two opens, so `open_to_append` now tries `create_new` first and opens the existing file only on AlreadyExists. Its rerun: 5 mutants, 2 caught, 1 missed, 2 unviable. The one left is ledgered as equivalent below | cargo-mutants 27.1.0, `--in-place`, nextest; the app-core runs used the crate's own tests, the server runs the server library tests named `schedule_history` (round 1 about 68 minutes; round 2 55 and 9 minutes). The run mapping did not change in round 2 (docs only), so its round 1 result stands. The first app-core run missed 6 (Display forms and two accessors); `the_plain_forms_are_the_values_themselves` kills them |
 | AI pattern rules (#371: `crates/checks/src/ai_app/patterns/`) | 2026-12-06 | 230 mutants: 141 caught, 53 missed, 36 unviable, 0 timeouts. Rerun of the 53 after the kill tests: 49 caught, 4 missed, all four ledgered as equivalent below (190 caught over 194 caught and missed, 97.9%) 2026-12-06 rerun after the round 2 and 3 changes (server data bodies, the call destination, the `apiKey` value, the runtime fact): 386 mutants in `browser_provider.rs`, `code.rs` and `runtime.rs`, each tested. 11 missed, all ledgered as equivalent below; 5 timeouts, each a mutant that makes a scan loop forever; the rest caught or unviable | cargo-mutants 27.1.0, about 22 minutes, `--in-place` on `runtime.rs`, `browser_provider.rs`, `code.rs` and `mod.rs`, the `ai_app::patterns` tests only. Every `runtime.rs` mutant was caught in the first run. The rerun took about three hours on a loaded machine in three passes (a first run stopped before its deadline, then two `--iterate` runs that test only what is missed or untested). Every `runtime.rs` mutant was caught again |
 | cross-run pairing (#534) | 2026-12-07 | `repeatability::pair_runs` and the agent finder note's `run_diff::diff_runs`: 18 mutants, 18 caught, 0 missed, 0 timeouts, 0 unviable | cargo-mutants 27.1.0 with `--file` on `repeatability.rs` and `run_diff.rs`, `-F 'pair_runs|run_diff.rs.*diff_runs'` and the server lib tests filtered to `run_diff`, `repeatability` and `match_runs`. Finding identity is the risk class: every operator of the site pass (same repo, path and rule, the window bound) and the note's pair bookkeeping is killed by a named test |
@@ -103,6 +104,26 @@ are on for this run only.
 CARGO_INCREMENTAL=1 cargo mutants -p camerata-ai-detect --in-place
 ```
 
+The model call-site extractor (#458) is a module of `camerata-checks`, so its run is limited to its
+files and to its own tests by name; `--iterate` then retests only the mutants the last run missed.
+
+```
+CARGO_INCREMENTAL=1 cargo mutants -p camerata-checks --in-place \
+  -f crates/checks/src/model_calls/ecma.rs -f crates/checks/src/model_calls/ecma_values.rs \
+  -f crates/checks/src/model_calls/ecma_writes.rs -f crates/checks/src/model_calls/python.rs \
+  -f crates/checks/src/model_calls/python_values.rs \
+  -f crates/checks/src/model_calls/python_writes.rs -f crates/checks/src/model_calls/receiver.rs \
+  -f crates/checks/src/model_calls/resolve.rs -f crates/checks/src/model_calls/scoped.rs \
+  -f crates/checks/src/model_calls/mod.rs -f crates/checks/src/model_calls/table.rs \
+  -- --lib -- model_calls
+```
+
+Since round 2 of its review the run covers every file of the module: `mod.rs` (which files are read,
+and what a stopped reader reports) and the functions in `table.rs` (`hints`, a prefilter, and
+`methods_named`) can drop a call too. The table's rows are mutated as well: each row sets its
+fields over the defaults of `sdk(...)`, and cargo-mutants deletes one field at a time, so a row
+no call reads shows up as a survivor. `mutation_kills_round2.rs` reads each such row by a call.
+
 The new branch in the server that sets the `AI app` label (`detect_frameworks` and
 `detect_stack_with_ai_manifests` in `onboard/propose.rs`) is not mutated, since each mutant would
 rebuild the server. A test per branch outcome covers it instead (`ai_signal_tests.rs`: a file with a
@@ -138,6 +159,59 @@ cargo-mutants does not change the `+ 3` where the search for an escaped literal'
 starts, so a review found that bug by hand: starting at `+ 2` let `'\''` close on the quote it
 escapes, and a `'"'` after it then hid the next host. `edge.rs` has a Rust and a C case for it,
 each failing before the fix.
+
+## camerata-checks `model_calls`
+
+The first run missed 111 mutants. `model_calls/tests/mutation_kills.rs` kills 102 of them: renamed
+and member `require` bindings, which constructions are SDK clients, where a client stored on `this`
+or `self` is visible, options objects held in constants or spread, shorthand options, the Vercel AI
+SDK model value through constants, the constant-hop limit on every path in both languages, shadowing
+by parameters and locals, scopes through objects, assignments, fields and lambdas, Python import
+aliases, dict entries, class attributes and `os.environ`. They also pin the exact length and key-shape limits.
+Writing them settled one behaviour: a chain of constants is named by the constant that holds the
+value in the code (`C0` in `const C1 = C0`), which is where a reader would change it.
+
+Nine survivors of the first run are equivalent and are ledgered here; all nine survive the round 2
+run too:
+
+- `worth_parsing` returning `true`. It is a speed filter only: a file with none of the table's
+  names has no import, client or call the extractor could match, so parsing it gives nothing.
+- The guard `v.kind() == "identifier"` in `Imports::add_require` returning `true`. The other value
+  kinds of a `{ key: value }` pattern (a nested pattern or a default) insert a key no code looks up,
+  so the names the file uses are bound the same way.
+- The three guards in the JavaScript `assigned_key` (`is("value")` twice and `is("right")`)
+  returning `true`, and the guard on `right` in the Python `assigned_key`. A construction can only be
+  the value of a declarator or field, and a construction on the left of an assignment has a member
+  or subscript as its parent, never the assignment, so the guard never sees a false case.
+- The guard `object.kind() == "object"` in `option` returning `true`. The only extra case it lets
+  through is a constant that aliases another constant object (`const A = B`), which it then reads
+  correctly; every other kind still ends as "built outside".
+- The guard `expr.kind() == "assignment"` in Python `record_assignment` returning `true`. It differs
+  only for an augmented assignment to a name the module never assigned, which fails at runtime.
+- `&&` becoming `||` in `shared_operation`. The shape rule matches method paths of two segments or
+  more, and every such path in the table has one known operation, so the shapes never disagree and
+  never lack one. `every_method_path_the_shape_rule_can_match_has_one_known_operation` fails if a
+  table change ever breaks that.
+
+Round 2 (2026-12-07) ran every file of the module, and new tests kill 41 of its 55 misses. In
+`review_values.rs`: the JavaScript write tracking (`++`, `delete`, a write to another key and a loop
+with no declaration). In `mutation_kills_round2.rs`: each Python member write on its own, an aliased
+import, a walrus in a lambda, a `global` in a nested function, the table rows no other test read
+(the Vercel factories and provider functions, the LangChain and LlamaIndex wrappers and Google's
+`GenerativeModel`), which rows cite a second page and the shape rule across the three Anthropic
+packages. Nine of the 14 left are the ledger above; five more are equivalent:
+
+- `at + 1` becoming `at * 1` in `option`, the start of the spread check after the matched key.
+  `members[at]` is the matched pair or shorthand, never a spread, so starting one member earlier
+  finds the same spreads.
+- Deleting the arm `"identifier" => Vec::new()` in Python `member_targets`. The default arm returns
+  the targets among an identifier's named children, and it has none.
+- Deleting `provider` from the `@anthropic-ai/bedrock-sdk` and `@anthropic-ai/vertex-sdk` rows.
+  Every client in those rows is hosted, so a call through one always takes the hosted reason, and a
+  call the shape rule finds takes the "made in another file" reason. The row's provider is never
+  read; it states the model maker for a reader.
+- `hints` returning `vec![""]`. Every file contains the empty string, so every file is parsed: the
+  same as `worth_parsing` returning `true` above, a speed filter only.
 
 ## Schedule history (#493)
 

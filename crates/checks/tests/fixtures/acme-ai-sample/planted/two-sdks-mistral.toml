@@ -1,0 +1,6 @@
+# #458: the map holds an entry for this call, with its model id determined.
+id = "two-sdks-mistral"
+issue = 458
+file = "py-service/app/two_sdks.py"
+marker = "planted: two-sdks-mistral"
+expect = "entry"
