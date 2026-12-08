@@ -325,6 +325,8 @@ pub fn build(
 }
 
 /// [`build`] with an explicit table and salt, for the tests.
+// Takes the salt by value on purpose: it is not `Clone`, so each build consumes its own salt.
+#[allow(clippy::needless_pass_by_value)]
 pub(crate) fn build_with(
     run: &Value,
     ledger: Option<&Value>,

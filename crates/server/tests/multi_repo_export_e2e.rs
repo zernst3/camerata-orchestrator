@@ -150,7 +150,7 @@ fn two_repos_with_the_same_path_produce_distinct_sites_in_every_site_list() {
     assert_eq!(deviations[0]["locations"][0], "acme/web/src/list.ts:3");
     let csv = build_csv_exports(
         &camerata_server::report_export::ReviewedReport::unreviewed(
-            &report.clone().seal(),
+            &report.seal(),
             &HashMap::new(),
         ),
         None,

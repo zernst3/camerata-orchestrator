@@ -312,9 +312,8 @@ pub(super) fn ProposedDecisionCard(
                     class: "btn-secondary",
                     disabled: busy() || !other_picked,
                     onclick: {
-                        let d = d.clone();
-                        let decisions = decisions.clone();
-                        let sid = story_id.clone();
+                        let decisions = decisions;
+                        let sid = story_id;
                         move |_| {
                             let now = chrono::Utc::now().to_rfc3339();
                             if let Some(record) = approve_other(&d, &selected(), &architect_text(), &now) {

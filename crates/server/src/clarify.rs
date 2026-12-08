@@ -640,7 +640,7 @@ mod tests {
         }
 
         // Reopen at the same path: the question + its answer survived the restart.
-        let reopened = ClarificationStore::at(path.clone());
+        let reopened = ClarificationStore::at(path);
         let restored = reopened
             .for_story("CAM-7")
             .into_iter()

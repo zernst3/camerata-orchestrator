@@ -565,7 +565,7 @@ async fn an_unrelated_row_at_the_same_place_does_not_mask_a_lost_finder_row() {
         .cloned()
         .collect();
     // An unrelated row (another rule) at the very place of the lost one.
-    let mut other = victim.clone();
+    let mut other = victim;
     other.rule_id = "SOMETHING-ELSE-1".into();
     other.captures.clear();
     kept.push(other);

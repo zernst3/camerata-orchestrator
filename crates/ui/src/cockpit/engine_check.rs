@@ -139,7 +139,7 @@ pub(crate) fn EngineScreen(
                         card,
                         index: state.card,
                         count,
-                        state: state.clone(),
+                        state,
                         merge_options,
                         on_prev,
                         on_next,
@@ -439,7 +439,7 @@ fn EngineCardView(
                 }
             }
             {
-                match state.phase.clone() {
+                match state.phase {
                     Phase::Picking { highlighted } => rsx! {
                         WrongList { highlighted, on_pick, on_cancel }
                     },
@@ -969,7 +969,7 @@ pub(crate) fn EngineHost() -> Element {
     });
 
     let commit = use_callback({
-        let api = api.clone();
+        let api = api;
         move |()| {
             let (Some(card), Phase::Correcting(correction)) =
                 (current_card(), ls.peek().phase.clone())

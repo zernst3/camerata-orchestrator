@@ -124,6 +124,61 @@ fn a_run_saved_before_the_flags_existed_loads_with_the_engine() {
     assert_eq!(round.finder.force_pieces, Some(3));
 }
 
+/// #787: `--finder-rule-index` reaches the run's review settings and is off unless given. It is
+/// saved with the run so a resume keeps it; a run saved before the flag existed loads with it off.
+#[test]
+fn the_rule_index_flag_reaches_the_run_and_is_saved_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = args(dir.path());
+    agent(&mut a);
+    assert!(!a.run_controls().unwrap().review.finder_rule_index);
+    a.finder.rule_index = true;
+    assert!(a.run_controls().unwrap().review.finder_rule_index);
+    let round: InspectArgs = serde_json::from_value(serde_json::to_value(&a).unwrap()).unwrap();
+    assert!(round.finder.rule_index);
+    let mut old = serde_json::to_value(&a).unwrap();
+    old["finder"].as_object_mut().unwrap().remove("rule_index");
+    let loaded: InspectArgs = serde_json::from_value(old).unwrap();
+    assert!(!loaded.finder.rule_index);
+}
+
+/// #787 round 2, question 2: a client engagement refuses `--finder-rule-index` the way it
+/// refuses `--finder-force-pieces`, before anything is read or spent.
+#[test]
+fn a_client_engagement_refuses_the_rule_index_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = args(dir.path());
+    agent(&mut a);
+    a.finder.rule_index = true;
+    a.client_engagement = true;
+    let why = a.run_controls().expect_err("refused");
+    assert!(
+        why.contains("--finder-rule-index is for internal runs only"),
+        "{why}"
+    );
+    let why = validate_args(&a, true).expect_err("refused");
+    assert!(
+        why.contains("--finder-rule-index is for internal runs only"),
+        "{why}"
+    );
+    a.client_engagement = false;
+    assert!(a.run_controls().unwrap().review.finder_rule_index);
+}
+
+/// Round 2 nit: `--finder-rule-index` with the engine finder is refused by name, not ignored.
+#[test]
+fn the_rule_index_flag_needs_the_agent_finder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = args(dir.path());
+    a.finder.rule_index = true;
+    let why = a.run_controls().expect_err("refused");
+    assert_eq!(why, "--finder-rule-index needs --finder agent.");
+    assert_eq!(
+        validate_args(&a, true).expect_err("refused"),
+        "--finder-rule-index needs --finder agent."
+    );
+}
+
 fn finding(rule: &str, path: &str, line: usize) -> camerata_server::onboard::Finding {
     camerata_server::onboard::Finding {
         repo: "acme/app".into(),

@@ -123,7 +123,7 @@ async fn a_child_driver_sharing_the_handle_logs_into_the_parent_log() {
     let parent = driver(&f);
     let child_controls = DriverControls {
         read_log: Some(parent.read_log()),
-        ..DriverControls::default()
+        ..DriverControls::without_a_run()
     };
     let child = apply_controls(driver(&f), &child_controls).with_agent_label("delegate-child");
     let _ = execute_tool(
@@ -150,7 +150,7 @@ async fn the_factories_hand_their_read_log_to_every_child_and_lead() {
     let log = ReadLog::default();
     let controls = DriverControls {
         read_log: Some(log.clone()),
-        ..DriverControls::default()
+        ..DriverControls::without_a_run()
     };
     let child = child_controls_from(&controls);
     assert!(

@@ -420,7 +420,7 @@ mod tests {
         assert!(summary.contains("3 parts remain"), "{summary}");
         assert!(summary.contains("$0.50"), "{summary}");
         assert!(!summary.contains('\u{2014}'), "{summary}");
-        let mut one = interrupted.clone();
+        let mut one = interrupted;
         one.remaining_parts = 1;
         assert!(one.summary().contains("1 part remain"), "{}", one.summary());
     }

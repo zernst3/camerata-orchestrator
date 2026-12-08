@@ -259,7 +259,7 @@ static RULINGS: std::sync::Mutex<Vec<Value>> = std::sync::Mutex::new(Vec::new())
 /// The inspection the server holds. The scan this screen opens on is the phase-1 scan, which
 /// carries NO convention records (only the inspection writes them), so the screen must read the
 /// records from the inspection (the saved draft's audit), as a real run does.
-fn set_inspection(inspection: Value) {
+fn set_inspection(inspection: &Value) {
     let mut scan = inspection.clone();
     if let Some(o) = scan.as_object_mut() {
         o.remove("conventions");
@@ -274,7 +274,7 @@ fn set_inspection(inspection: Value) {
 }
 
 /// A ruling as the server stores and returns it.
-fn ruling_json(id: &str, repo: &str, rule: &str, choice: Value) -> Value {
+fn ruling_json(id: &str, repo: &str, rule: &str, choice: &Value) -> Value {
     json!({
         "id": id, "repo": repo, "rule_id": rule, "choice": choice, "reason": "",
         "decided_by": "z", "decided_at": "t", "run_id": "insp-1", "engine_version": "0",
@@ -298,7 +298,7 @@ impl wiremock::Respond for RulingPost {
             &format!("std-{:06}", all.len() + 1),
             body["repo"].as_str().unwrap_or_default(),
             body["rule_id"].as_str().unwrap_or_default(),
-            body["choice"].clone(),
+            &body["choice"].clone(),
         );
         all.push(r.clone());
         ResponseTemplate::new(200).set_body_json(r)
@@ -446,7 +446,7 @@ async fn stub_server_answering(refusal: Option<ResponseTemplate>) -> MockServer 
 
 /// The screen over `report`, loaded, with the hub open on the rule.
 async fn screen_with_the_hub_open(inspection: Value) -> Mounted {
-    set_inspection(inspection);
+    set_inspection(&inspection);
     let mut m = Mounted::mount(screen);
     // The Queue draws its pane once the screen has read the project, its decisions and the saved
     // inspection (the records live there).
@@ -467,7 +467,7 @@ async fn screen_with_the_hub_open(inspection: Value) -> Mounted {
 
 /// [`screen_with_the_hub_open`] on a server that already holds these rulings.
 async fn screen_with_the_hub_open_after(inspection: Value, rulings: Vec<Value>) -> Mounted {
-    set_inspection(inspection.clone());
+    set_inspection(&inspection.clone());
     *RULINGS.lock().expect("rulings") = rulings;
     let mut m = Mounted::mount(screen);
     m.pump(700).await;
@@ -649,7 +649,7 @@ async fn withdraw_posts_the_revoke_of_the_live_ruling() {
             "std-000001",
             "me/api",
             "ARCH-PAR-1",
-            json!({"accept": {"option_id": "seq"}}),
+            &json!({"accept": {"option_id": "seq"}}),
         )],
     )
     .await;
@@ -872,7 +872,7 @@ const SPLIT_LINE: &str = "1 split rule needs a decision: ARCH-PAR-1";
 
 async fn no_convention_panel(server: &MockServer) -> (Mounted, camerata_test_env::EnvGuard) {
     let env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    set_inspection(split_report_json());
+    set_inspection(&split_report_json());
     let mut m = Mounted::mount(screen);
     m.pump(700).await;
     m.click("data-kind=No convention");
@@ -1011,7 +1011,7 @@ async fn accepting_on_a_split_posts_the_ruling_and_the_queue_lane_shows_the_depa
         })
         .mount(&server)
         .await;
-    set_inspection(split_report_json());
+    set_inspection(&split_report_json());
     let mut m = Mounted::mount(screen);
     m.pump(700).await;
     // The Review lanes, on the Queue lane.
@@ -1061,7 +1061,7 @@ async fn accepting_on_a_split_posts_the_ruling_and_the_queue_lane_shows_the_depa
 async fn after_a_reload_a_ruled_split_shows_its_ruling_with_withdraw() {
     let server = stub_server().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    set_inspection(split_report_json());
+    set_inspection(&split_report_json());
     let mut first = Mounted::mount(screen);
     first.pump(700).await;
     first.click("data-kind=No convention");
@@ -1109,7 +1109,7 @@ async fn a_split_row_with_no_record_is_read_only_and_claims_no_choice() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut report = split_report_json();
     report["conventions"] = json!([]);
-    set_inspection(report);
+    set_inspection(&report);
     let mut m = Mounted::mount(screen);
     m.pump(700).await;
     m.click("data-kind=No convention");
@@ -1132,12 +1132,12 @@ async fn a_split_row_with_no_record_is_read_only_and_claims_no_choice() {
 async fn a_new_inspection_in_the_same_screen_does_not_show_the_old_ruling() {
     let server = stub_server().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    set_inspection(split_report_json());
+    set_inspection(&split_report_json());
     *RULINGS.lock().expect("rulings") = vec![ruling_json(
         "std-000001",
         "me/api",
         "ARCH-PAR-1",
-        json!({"accept": {"option_id": "seq"}}),
+        &json!({"accept": {"option_id": "seq"}}),
     )];
     let mut m = Mounted::mount(screen);
     m.pump(700).await;
@@ -1169,7 +1169,7 @@ async fn a_new_inspection_in_the_same_screen_does_not_show_the_old_ruling() {
 async fn when_the_rulings_cannot_be_read_the_panel_says_so_and_claims_no_choice() {
     let server = stub_server().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    set_inspection(split_report_json());
+    set_inspection(&split_report_json());
     RULINGS_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);
     let mut m = Mounted::mount(screen);
     m.pump(700).await;

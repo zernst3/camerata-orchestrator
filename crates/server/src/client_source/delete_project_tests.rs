@@ -76,7 +76,7 @@ fn seed(
     let state = &fx.state;
     let roots = fx.roots();
     let cli = roots.cli_state_dir.clone().unwrap();
-    let claude = roots.claude_projects_dir.clone().unwrap();
+    let claude = roots.claude_projects_dir.unwrap();
     let mut files = Vec::new();
     let mut put = |p: PathBuf, body: String| {
         write(&p, &body);
@@ -252,6 +252,7 @@ fn seed(
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         rules_fingerprint: String::new(),
         ai_scan_key: Default::default(),
@@ -264,6 +265,7 @@ fn seed(
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        inspection_started_at: None,
     };
     put(
         run_dir.join("run.json"),
@@ -1581,6 +1583,7 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         rules_fingerprint: String::new(),
         ai_scan_key: Default::default(),
@@ -1593,6 +1596,7 @@ fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        inspection_started_at: None,
     };
     let run_json = run_dir.join("run.json");
     write(&run_json, &serde_json::to_string(&record).unwrap());

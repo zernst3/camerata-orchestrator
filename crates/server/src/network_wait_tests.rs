@@ -50,7 +50,7 @@ struct Flaky {
 #[async_trait::async_trait]
 impl LlmPort for Flaky {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
-        self.prompts.lock().unwrap().push(req.prompt.clone());
+        self.prompts.lock().unwrap().push(req.prompt);
         if self.sends.fetch_add(1, Ordering::SeqCst) < self.down {
             return Err(transport());
         }
@@ -226,6 +226,7 @@ fn new_store() -> Arc<crate::run_store::RunStore> {
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         ai_scan_key: crate::scan_cache::AiScanKey::default(),
         args: serde_json::Value::Null,

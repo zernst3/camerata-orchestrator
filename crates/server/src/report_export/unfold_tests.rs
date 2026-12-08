@@ -280,7 +280,7 @@ fn the_internal_note_names_the_host_and_the_client_files_do_not() {
     let data = render_data_json(&json).expect("data.json renders");
     for (name, text) in [
         ("json/inspection.json", findings.to_string()),
-        ("data.json", data.clone()),
+        ("data.json", data),
     ] {
         assert!(
             !text.contains(UNFOLDED_FROM_CAPTURE),

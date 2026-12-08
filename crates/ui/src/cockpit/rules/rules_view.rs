@@ -448,7 +448,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                             let pid_add = p_owned.id.clone();
                             let custom_rules = p_owned.ruleset.custom.clone();
                             let project_id_cr = p_owned.id.clone();
-                            let cr_repo_opts = p_owned.repos.clone();
+                            let cr_repo_opts = &p_owned.repos;
                             rsx! {
                                 // Adopts the same .custom-rule-editor/-actions structure the
                                 // scan-side editor uses (rules.rs ~4596), instead of the
@@ -550,7 +550,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                         // Repo scoping for the import: which repos the imported rules target.
                         // None checked = keep the scoping that's in the imported JSON.
                         {
-                            let import_repo_opts = p_owned.repos.clone();
+                            let import_repo_opts = p_owned.repos;
                             rsx! {
                                 div { class: "repo-multiselect",
                                     span { class: "repo-multiselect-label", "Apply imported rules to:" }

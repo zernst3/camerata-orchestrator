@@ -184,3 +184,81 @@ async fn removing_a_project_with_no_data_is_confirmed_by_the_server() {
         toast_messages()
     );
 }
+
+const LOOP_GUARD_REFUSAL: &str = "The Loop guard in this import is 21, which is outside 1 to 20. \
+     Nothing was imported. Fix the value in the file and import again.";
+
+/// The real Projects page, the real Import button and the real import action: the file picker
+/// is the recording platform answering with a file that holds a Loop guard of 21, and the
+/// server (a stub here) refuses it with its sentence. The toast must carry that sentence, not
+/// a generic "Import failed.", and no project may be created.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn importing_a_file_with_a_loop_guard_of_21_shows_the_servers_sentence_and_creates_nothing() {
+    use camerata_ui::platform::{RecordingPlatform, Script};
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("export.json");
+    std::fs::write(&file, r#"{"name":"Imported","max_iterations":21}"#).unwrap();
+    let platform = std::sync::Arc::new(RecordingPlatform::new());
+    platform.script(Script {
+        files: [Some(file)].into(),
+        ..Script::default()
+    });
+    assert!(
+        camerata_ui::platform::install(platform.clone()).is_ok(),
+        "this test needs the recording platform to be the first one installed in its process"
+    );
+
+    let server =
+        stub(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true}))).await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/import"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(serde_json::json!({
+            "ok": false, "message": LOOP_GUARD_REFUSAL
+        })))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(home);
+    let mut w = Wired::default();
+    w.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut w, 600).await;
+
+    let import = w
+        .marks
+        .iter()
+        .rev()
+        .find(|(t, _)| t == "import-project")
+        .map(|(_, id)| *id)
+        .unwrap_or_else(|| panic!("no Import button: {:?}", w.marks));
+    click(&vdom, import);
+    pump(&mut vdom, &mut w, 600).await;
+
+    let messages = toast_messages();
+    assert!(
+        messages.iter().any(|m| m == LOOP_GUARD_REFUSAL),
+        "{messages:?}"
+    );
+    assert!(
+        !messages.iter().any(|m| m == "Import failed."),
+        "{messages:?}"
+    );
+    let posts: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert_eq!(
+        posts,
+        vec!["/api/projects/import".to_string()],
+        "only the import was asked for, no project was created"
+    );
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("Acme"), "{html}");
+    assert!(!html.contains("Imported"), "no new project listed: {html}");
+}

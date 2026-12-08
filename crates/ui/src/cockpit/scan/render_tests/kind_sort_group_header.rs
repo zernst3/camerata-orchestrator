@@ -8,7 +8,7 @@ use super::*;
 pub(super) fn kinded_finding(
     rule_id: &str,
     severity: &str,
-    kind: serde_json::Value,
+    kind: &serde_json::Value,
 ) -> FindingView {
     let mut row = serde_json::json!({
         "repo": "me/api", "path": "src/x.rs", "line": 1, "rule_id": rule_id,
@@ -36,17 +36,17 @@ fn req_pass2_5_findings_table_has_a_kind_column_carrying_the_wire_tag() {
     let defect = kinded_finding(
         "SQL-INJECTION-1",
         "critical",
-        serde_json::json!({"kind": "defect"}),
+        &serde_json::json!({"kind": "defect"}),
     );
     let deviation = kinded_finding(
         "API-VERSIONING-1",
         "medium",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation", "deviating_sites": 2, "assessed_sites": 47,
             "convention_option_id": "versioned", "convention_label": "URI-versioned endpoints"
         }),
     );
-    let unmapped = kinded_finding("LEGACY-1", "high", serde_json::json!({}));
+    let unmapped = kinded_finding("LEGACY-1", "high", &serde_json::json!({}));
     assert_eq!(
         (kind_col.accessor)(&defect),
         CellValue::Text("defect".to_string())
@@ -71,11 +71,11 @@ fn req_pass2_4_conflict_banner_is_silent_when_healthy_and_loud_when_violated() {
         rsx! {
             KindSurfaceConflictBanner {
                 findings: vec![
-                    kinded_finding("D-1", "high", serde_json::json!({ "kind": "defect" })),
+                    kinded_finding("D-1", "high", &serde_json::json!({ "kind": "defect" })),
                     kinded_finding(
                         "C-1",
                         "info",
-                        serde_json::json!({
+                        &serde_json::json!({
                             "kind": "convention_observed",
                             "convention_option_id": "opt",
                             "convention_label": "A convention",
@@ -100,7 +100,7 @@ fn req_pass2_4_conflict_banner_is_silent_when_healthy_and_loud_when_violated() {
                     kinded_finding(
                         "API-VERSIONING-1",
                         "info",
-                        serde_json::json!({
+                        &serde_json::json!({
                             "kind": "convention_observed",
                             "convention_option_id": "opt",
                             "convention_label": "URI-versioned endpoints",
@@ -109,7 +109,7 @@ fn req_pass2_4_conflict_banner_is_silent_when_healthy_and_loud_when_violated() {
                     kinded_finding(
                         "API-VERSIONING-1",
                         "medium",
-                        serde_json::json!({
+                        &serde_json::json!({
                             "kind": "deviation",
                             "deviating_sites": 2,
                             "assessed_sites": 47,
@@ -157,7 +157,7 @@ fn req_pass2_6_conventions_panel_lists_labels_and_renders_no_severity() {
                 findings: vec![kinded_finding(
                     "API-VERSIONING-1",
                     "info",
-                    serde_json::json!({
+                    &serde_json::json!({
                         "kind": "convention_observed",
                         "convention_option_id": "versioned",
                         "convention_label": "URI-versioned endpoints",
@@ -193,7 +193,7 @@ fn req_pass2_6_no_convention_panel_lists_observed_options_and_never_fabricates_c
                 findings: vec![kinded_finding(
                     "ERROR-HANDLING-1",
                     "info",
-                    serde_json::json!({
+                    &serde_json::json!({
                         "kind": "no_convention",
                         "observed_options": [
                             { "option_id": "result", "label": "Result types", "sites": 9 },
@@ -234,7 +234,7 @@ fn req_pass2_6_not_assessed_panel_groups_by_reason_and_offers_no_actions() {
                     kinded_finding(
                         "ESLINT-1",
                         "info",
-                        serde_json::json!({
+                        &serde_json::json!({
                             "kind": "not_assessed",
                             "reason": "tool_failed",
                             "reason_detail": "eslint exited 2",
@@ -243,7 +243,7 @@ fn req_pass2_6_not_assessed_panel_groups_by_reason_and_offers_no_actions() {
                     kinded_finding(
                         "TSX-1",
                         "info",
-                        serde_json::json!({
+                        &serde_json::json!({
                             "kind": "not_assessed",
                             "reason": "no_files_matched",
                             "reason_detail": "no .tsx files in scan scope",
@@ -325,12 +325,12 @@ fn req_pass2_7_live_findings_table_drops_informational_rows_and_keeps_the_curate
                     kinded_finding(
                         "SQL-INJECTION-1",
                         "critical",
-                        serde_json::json!({ "kind": "defect" }),
+                        &serde_json::json!({ "kind": "defect" }),
                     ),
                     kinded_finding(
                         "API-VERSIONING-1",
                         "medium",
-                        serde_json::json!({
+                        &serde_json::json!({
                             "kind": "deviation",
                             "deviating_sites": 2,
                             "assessed_sites": 47,
@@ -338,11 +338,11 @@ fn req_pass2_7_live_findings_table_drops_informational_rows_and_keeps_the_curate
                             "convention_label": "URI-versioned endpoints",
                         }),
                     ),
-                    kinded_finding("LEGACY-UNMAPPED-1", "high", serde_json::json!({})),
+                    kinded_finding("LEGACY-UNMAPPED-1", "high", &serde_json::json!({})),
                     kinded_finding(
                         "ALREADY-GOOD-1",
                         "info",
-                        serde_json::json!({
+                        &serde_json::json!({
                             "kind": "convention_observed",
                             "convention_option_id": "versioned",
                             "convention_label": "URI-versioned endpoints",
@@ -572,22 +572,22 @@ fn sortable_queue_rows() -> Vec<FindingView> {
         kinded_finding(
             "B-LOW-DEFECT",
             "low",
-            serde_json::json!({ "kind": "defect" }),
+            &serde_json::json!({ "kind": "defect" }),
         ),
         kinded_finding(
             "A-MEDIUM-DEFECT",
             "medium",
-            serde_json::json!({ "kind": "defect" }),
+            &serde_json::json!({ "kind": "defect" }),
         ),
         kinded_finding(
             "C-CRITICAL-DEFECT",
             "critical",
-            serde_json::json!({ "kind": "defect" }),
+            &serde_json::json!({ "kind": "defect" }),
         ),
         kinded_finding(
             "D-HIGH-DEFECT",
             "high",
-            serde_json::json!({ "kind": "defect" }),
+            &serde_json::json!({ "kind": "defect" }),
         ),
     ];
     TriageModel::new().visible(&raw)
@@ -925,11 +925,11 @@ fn req_pass2_8_manual_sort_reorders_rule_groups_without_flattening_them() {
         kinded_finding(
             "RULE-B",
             "critical",
-            serde_json::json!({ "kind": "defect" }),
+            &serde_json::json!({ "kind": "defect" }),
         ),
-        kinded_finding("RULE-A", "high", serde_json::json!({ "kind": "defect" })),
-        kinded_finding("RULE-B", "low", serde_json::json!({ "kind": "defect" })),
-        kinded_finding("RULE-A", "medium", serde_json::json!({ "kind": "defect" })),
+        kinded_finding("RULE-A", "high", &serde_json::json!({ "kind": "defect" })),
+        kinded_finding("RULE-B", "low", &serde_json::json!({ "kind": "defect" })),
+        kinded_finding("RULE-A", "medium", &serde_json::json!({ "kind": "defect" })),
     ]);
     let mut state = queue_table_state(&findings);
     // Group by rule only (the real table adds a second File level; one level is enough to
@@ -1024,7 +1024,7 @@ fn req_pass2_8_manual_sort_preserves_the_deviation_ratio_order_within_ties() {
         kinded_finding(
             rule,
             "medium",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "deviation",
                 "deviating_sites": deviating,
                 "assessed_sites": assessed,
@@ -1040,7 +1040,7 @@ fn req_pass2_8_manual_sort_preserves_the_deviation_ratio_order_within_ties() {
         kinded_finding(
             "D-DEFECT",
             "medium",
-            serde_json::json!({ "kind": "defect" }),
+            &serde_json::json!({ "kind": "defect" }),
         ),
     ]);
     let state = queue_table_state(&findings);
@@ -1155,7 +1155,7 @@ fn req_pass2_8_severity_filter_vocabulary_matches_the_cell_it_filters() {
         other => panic!("Severity must keep its multi-select filter, got {other:?}"),
     };
     for s in ["critical", "high", "medium", "low"] {
-        let cell = (sev.accessor)(&kinded_finding("R", s, serde_json::json!({})));
+        let cell = (sev.accessor)(&kinded_finding("R", s, &serde_json::json!({})));
         let CellValue::Text(cell) = cell else {
             panic!("Severity cells are text");
         };
@@ -1197,7 +1197,7 @@ fn req_pass2_8_severity_cell_still_renders_the_authored_label() {
         ("low", "Low", "gray"),
     ] {
         let CellValue::Text(cell) =
-            (sev.accessor)(&kinded_finding("R", authored, serde_json::json!({})))
+            (sev.accessor)(&kinded_finding("R", authored, &serde_json::json!({})))
         else {
             panic!("Severity cells are text");
         };
@@ -1235,7 +1235,7 @@ fn req_pass2_8_kind_column_keeps_the_bare_wire_tag_as_its_cell_value() {
         .iter()
         .find(|c| c.id == ColumnId("kind"))
         .expect("Kind column");
-    let row = kinded_finding("R", "high", serde_json::json!({ "kind": "defect" }));
+    let row = kinded_finding("R", "high", &serde_json::json!({ "kind": "defect" }));
     assert_eq!(
         (kind.accessor)(&row),
         CellValue::Text("defect".to_string()),
@@ -1244,12 +1244,12 @@ fn req_pass2_8_kind_column_keeps_the_bare_wire_tag_as_its_cell_value() {
 
     // And the cut it produces is the actionability order, not an accident nobody checked.
     let findings = TriageModel::new().visible(&[
-        kinded_finding("A-UNMAPPED", "high", serde_json::json!({})),
-        kinded_finding("B-DEFECT", "high", serde_json::json!({ "kind": "defect" })),
+        kinded_finding("A-UNMAPPED", "high", &serde_json::json!({})),
+        kinded_finding("B-DEFECT", "high", &serde_json::json!({ "kind": "defect" })),
         kinded_finding(
             "C-DEVIATION",
             "high",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "deviation", "deviating_sites": 2, "assessed_sites": 47,
                 "convention_option_id": "v", "convention_label": "L",
             }),
@@ -1292,7 +1292,7 @@ pub(super) fn deviation_queue_rows() -> Vec<FindingView> {
     let mut dev_a = kinded_finding(
         "API-VERSIONING-1",
         "medium",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation",
             "deviating_sites": 2,
             "assessed_sites": 47,
@@ -1315,7 +1315,7 @@ pub(super) fn deviation_queue_rows() -> Vec<FindingView> {
     let mut defect = kinded_finding(
         "SQL-INJECTION-1",
         "critical",
-        serde_json::json!({ "kind": "defect" }),
+        &serde_json::json!({ "kind": "defect" }),
     );
     defect.path = "src/handlers.rs".to_string();
     defect.line = 88;
@@ -1521,7 +1521,7 @@ fn req_pass2_9_absent_denominator_renders_the_numerator_alone_on_the_header() {
                 findings: vec![kinded_finding(
                     "NAMING-1",
                     "medium",
-                    serde_json::json!({
+                    &serde_json::json!({
                         "kind": "deviation",
                         "deviating_sites": 3,
                         "assessed_sites": serde_json::Value::Null,
@@ -1684,7 +1684,7 @@ fn req_pass2_9_defect_only_queue_renders_no_bulk_bar() {
                 findings: vec![kinded_finding(
                     "SQL-INJECTION-1",
                     "critical",
-                    serde_json::json!({ "kind": "defect" }),
+                    &serde_json::json!({ "kind": "defect" }),
                 )],
                 repos: vec!["me/api".to_string()],
                 descriptions: std::collections::HashMap::new(),
@@ -1769,7 +1769,7 @@ fn the_not_assessed_panel_calls_an_unsure_answer_not_settled_never_model_decline
                     kinded_finding(
                         "ARCH-SINGLE-SOURCE-LOGIC-1",
                         "info",
-                        serde_json::json!({
+                        &serde_json::json!({
                             "kind": "not_assessed",
                             "reason": "model_declined",
                             "reason_detail": "the model was unsure about 1 of 3 candidates; 2 judged",

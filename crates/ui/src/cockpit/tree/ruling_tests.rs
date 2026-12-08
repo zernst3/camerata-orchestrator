@@ -32,12 +32,12 @@ fn app() -> Element {
     let refresh = use_signal(|| 0u32);
     use_context_provider(|| ShellRefresh(refresh));
     let wanted = DOOR.with(|d| d.borrow().clone());
-    let door = use_signal(move || wanted.clone());
+    let door = use_signal(move || wanted);
     use_context_provider(|| DoorRequest(door));
     let writes = WRITES.with(|w| w.borrow().clone().expect("a write side"));
     use_context_provider(move || ReviewApi {
         reads: Rc::new(FixtureReviewSource::base()),
-        writes: writes.clone(),
+        writes,
     });
     rsx! { TreeHost {} }
 }

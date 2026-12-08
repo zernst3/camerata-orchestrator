@@ -1029,7 +1029,7 @@ fn without_a_schema_or_a_model_that_takes_one_the_body_is_unchanged() {
             .is_none_or(|c| c.get("format").is_none()),
         "{body}"
     );
-    let req = plain.clone().with_response_schema(two_field_schema());
+    let req = plain.with_response_schema(two_field_schema());
     let body = messages_request_body(&req, "some-future-model", CacheTtl::FiveMinutes);
     assert!(
         body.get("output_config")
