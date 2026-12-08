@@ -713,13 +713,11 @@ fn names_with_underscores_and_dollars_are_read_whole() {
         let v = one(COMPONENT, &src);
         assert!(v.is_empty(), "{what}: {v:?}");
     }
-    let src = format!(
-        "\"use client\";\nimport * as $g_1 from \"@google/genai\";\n\
-         const opts = {{ httpOptions: {{ baseUrl: \"/api/gemini\" }} }};\n\
-         export const ai = new $g_1.GoogleGenAI(opts);\n"
-    );
+    let src = "\"use client\";\nimport * as $g_1 from \"@google/genai\";\n\
+         const opts = { httpOptions: { baseUrl: \"/api/gemini\" } };\n\
+         export const ai = new $g_1.GoogleGenAI(opts);\n";
     assert!(
-        one(COMPONENT, &src).is_empty(),
+        one(COMPONENT, src).is_empty(),
         "keyless through a namespace with $ and _"
     );
 }
