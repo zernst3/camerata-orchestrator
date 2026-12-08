@@ -673,7 +673,8 @@ mod tests {
         std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
         // not a Camerata binary: the stand-in model CLI, run once so the OS checks it before the
         // call that is timed.
-        let _ = std::process::Command::new(&claude)
+        let _ = std::process::Command::new("sh")
+            .arg(&claude)
             .env("CAMERATA_FAKE_WARM", "1")
             .status();
         let path = format!(
