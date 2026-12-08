@@ -194,6 +194,18 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "api."],
     ),
     (
+        "crates/llm/src/api_base.rs",
+        "builds the Anthropic URLs from the production host, and in test builds runs the test \
+         rig's local listener that refuses every request (#887); it sends nothing itself",
+        &["reqwest::", ".post(", "Command::new", ".output(", "x-api-key"],
+    ),
+    (
+        "crates/llm/src/api_base_tests.rs",
+        "the dead API address's tests: one model call through the transports, to the local \
+         listener that refuses it",
+        &["reqwest::", ".post(", "Command::new", ".spawn(", ".output("],
+    ),
+    (
         "crates/llm/src/claude_version.rs",
         "runs `<claude> --version` once, to read the installed Claude Code's version; its argv is \
          exactly `--version` with stdin closed (pinned by a test in the file), so no prompt or \

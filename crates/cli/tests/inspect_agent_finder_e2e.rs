@@ -527,6 +527,8 @@ fn the_run_builds_its_own_agent_from_the_setup_with_the_key_and_the_meter() {
         let llm = Scripted {
             calls: AtomicUsize::new(0),
         };
+        // The API is a local address that refuses every call at once, naming it (#887).
+        let _dead_api = camerata_server::api_base::DeadApiGuard::set();
         let creds = camerata_server::credentials::MemoryCredentialStore::new();
         camerata_server::credentials::CredentialStore::set(
             &creds,

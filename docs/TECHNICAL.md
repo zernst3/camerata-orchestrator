@@ -11048,6 +11048,26 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   refuses to start on a build with uncommitted changes, so the hook needs a committed build. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
+**The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
+models, the agent loop's Messages call) is built by `camerata_llm::api_base::anthropic_url`, which
+production resolves to `https://api.anthropic.com`. A test that sets the API backend with a test
+key, and so relies on a refusal before any model call, holds a `DeadApiGuard`
+(`camerata_llm::api_base::DeadApiGuard::set()`, re-exported as `camerata_server::api_base`).
+While one is alive, every Anthropic URL points at a local listener that answers each request at
+once with a 403 whose message names the call (`POST /v1/messages`) and prints that sentence to the
+test's stderr, so a regressed refusal fails in seconds instead of retrying a dead connection and
+waiting through the run's network wait for minutes, and no request leaves the machine. Guards
+nest; the last drop restores the production host. The shared rigs hold one (`app_rig` and the
+scan rigs in `cockpit_resume_tests.rs`, the rehearsal kit's `Rig`); a test outside them takes its
+own with `let _dead_api = crate::api_base::DeadApiGuard::set();`. A Camerata binary a test starts
+runs with `CAMERATA_OFFLINE` set (`camerata_test_env::offline_command`), and in a test build that
+switch alone selects the same address. An explicit mock URL (`Llm::with_messages_url`, the
+`*_from` fetchers) still wins. The guard, the listener and the offline switch's second meaning are
+compiled only under `cfg(test)` or the `test-support` feature, so no production build has them;
+`crates/llm/tests/test_support_feature_guard.rs` fails when a manifest turns `test-support` on
+outside `[dev-dependencies]` (where resolver 2 keeps it out of product builds) or a build script
+builds a product with it or with `--all-features`.
+
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
 

@@ -4019,6 +4019,8 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn run_inspect_with_store_uses_the_store_key_not_env() {
         let _env = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+        // The API is a local address that refuses every call at once, naming it (#887).
+        let _dead_api = camerata_server::api_base::DeadApiGuard::set();
         let dir = tempfile::tempdir().unwrap();
         // A --repo that does not exist: validation fails AFTER the key check passes.
         let mut args = base_args(dir.path().join("nope"), dir.path().to_path_buf());
