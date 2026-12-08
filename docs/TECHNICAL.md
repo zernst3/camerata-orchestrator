@@ -8293,7 +8293,11 @@ failed: registered git worktrees, the checkout (and its empty `<owner>` parent u
 root), the repo's slice of `scan-cache.json`, the CLI's cache and ledger for that checkout (the key
 function is shared with the CLI in `scan_cache/state_dir.rs`), the Claude Code session files for the
 exact session ids the inspection recorded (every model call is tagged `--session-id`), and the
-in-memory copies (transcripts, finished jobs). Kept on purpose: the review draft and the inspection,
+in-memory copies (transcripts, finished jobs). Both scan entry points (`start_audit_job` and `onboard_audit`) take the
+run's `SessionSink` snapshot again after stage 2, just before the run and the inspection are saved,
+so the sessions of the rule fit judge, the group reviewer and the possible-duplicate check are
+recorded too (#831; `client_source/stage2_sessions_tests.rs` drives both paths over a stand-in
+`claude` that writes session files, then deletes). Kept on purpose: the review draft and the inspection,
 both of which hold finding excerpts that are part of the delivered product. Everything checked and
 found to hold no client code is listed in `storage::DATA_DIR_ENTRIES`; a test proves it covers every
 store `AppState` opens.
