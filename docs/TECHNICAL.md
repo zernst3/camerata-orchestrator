@@ -7719,6 +7719,60 @@ The owner is asked to confirm this order on the pull request.
 
 **Planted cases.** In the sample app: `js-service/` (a literal, a constant, an environment default through the Vercel AI SDK, a parameter and an import) and `py-service/` (a literal, a constant, an environment default, an import and two SDKs in one file), each with its key file under `planted/` (issue 458), plus twins with no key file (`js-service/src/mentions-only.js`, the settings files and `py-service/tests/test_reply.py`). `acme-no-ai-sample/` is a made-up app with no AI library and look-alike calls, for the absent case. `model_calls/tests/` runs everything through the entry point: a positive case and a negative twin per SDK and language, the six acceptance criteria, the two-SDK case, the edges, the round 1 review findings (`review_clients.rs`, `review_values.rs`), the round 2 review findings (`review_round3.rs`), the mutation kills (`mutation_kills.rs`, `mutation_kills_round2.rs`, which also reads every table row by a call) and the planted cases (armed by the same `camerata-ai-detect` stack detection runs).
 
+## 6u2. Fix work counts (#412)
+
+**What it is.** `crates/server/src/fix_work_counts.rs`: `fix_work_counts(&FixWorkInput)` computes every number about the Fix work in one pure call, so the engagement strip, the Findings view, the pull request text and the fix record (#399, #410, #413) read the same numbers and cannot disagree. It reads no file, stores nothing and makes no model call. `FixWorkCounts` is the one counts object of the Fix work; the name `FixCounts` stays with the package's own Fix counts in `report_export/counts.rs`.
+
+**The unit.** A finding is a place with a problem in the sealed package: one of `problems.total` of the package's counts object, never a row. `FindingKey` holds the site key of the row that heads the place; an error names the finding by the Row id the package prints for that row (`FindingKey::printed_id`), and each `per_finding` entry carries that Row id (`row_id`) and never the raw site key, which is not serialised. A place beside a ruled-out row (`problems.beside_ruled_out`) has no row of its own and so no Row id: the function refuses a package with one, as the release gate already does.
+
+**Inputs.** The sealed package's own `ReportCounts` (the before counts are a copy of it, never a recount); every sealed finding with its severity and sealed class (`FixClass`); the engagement's Fixes, each with the findings it holds and its state from `fix_state` (#404, section 6s; an excluded Fix is Not requested, so scope enters through the state); the owner's Fix-time decisions per finding (#403): accepted by the client, ruled out or "Fix it" on a finding that needs a decision, with the client person when the owner recorded one. The sealed findings must match the sealed counts (the total, the four classes and the four severity tiers), or the function refuses: the list and the counts would describe two different packages. The adapter that builds the list (#399) builds it from the package's places with `review_tree::places_of`, one entry per place, never by hand from rows: a place with one held row and one row to act on at the same line is one finding that needs a decision.
+
+**Where each finding is counted.** Exactly once, in the first that applies: held by a Fix, under the Fix's state (a finding that needs a decision only once "Fix it" is recorded for it); accepted or ruled out at Fix time; otherwise by its sealed class.
+
+| Sealed class | In a Fix | Accepted or ruled out at Fix time | Neither |
+|---|---|---|---|
+| For action | the Fix's state | accepted or ruled out | error: missing |
+| Accepted | the Fix's state | accepted or ruled out (counted at Fix time, once) | accepted, decided in the sealed inspection |
+| Information only | the Fix's state | accepted or ruled out | not attempted: information only |
+| Needs a decision | the Fix's state with "Fix it" recorded, otherwise awaiting a decision | accepted or ruled out | not attempted: awaiting a decision |
+
+A place that needs a decision is one where any row is held; its other rows can sit in a Fix of the plan. Without the owner's "Fix it" choice the place stays awaiting a decision even when that Fix reaches Verified, so no place counts as fixed with a row nobody decided.
+
+**A place held by more than one Fix.** The package's Fix plan can list one place under two Fixes (`FixShare`). The caller passes each Fix's real membership; the function counts the place once, under the least advanced Fix that holds it, in the #404 order (`family_state`: Not requested never decides while a requested Fix holds the place, and among Fixes of the same rank the first listed decides). The place counts as fixed only when every Fix that holds it counts as fixed, so a place shared by a Verified Fix and a To do Fix is To do, and one shared by a Verified Fix and a Not requested Fix is under Verified but not fixed (`fixed: false` on its entry, not in `findings_fixed`). `per_fix` gives each Fix both numbers: `findings`, the places counted under it, and `held`, every place it lists, so a Fix that shares a place shows it in `held` only.
+
+**States.** Nine counts, over Fixes (`fixes`) and over the findings counted under them (`findings`):
+
+| Fix state (#404) | Counted as |
+|---|---|
+| Not requested | Not requested, on its own |
+| To do, Stopped | To do (a stopped Family is back to "Ready to run", #401) |
+| Building; Claimed fixed with evidence missing | Building |
+| Claimed fixed with a known failure (tests newly failing, review sent back, new problems) | Still open |
+| Still open | Still open |
+| Could not verify | Could not verify |
+| Approved not verified | Could not verify, never Verified (A3); also in `approved_not_verified` |
+| Awaiting approval | Awaiting approval |
+| Verified fixed | Verified |
+| Delivered, verified or not | Delivered; not verified also in `delivered_not_verified` |
+| Merged, verified or not | Merged; not verified also in `merged_not_verified` |
+
+Delivered and Merged keep a separate not-verified count (`delivered_not_verified`, `merged_not_verified`), and every screen that prints Delivered or Merged prints it as "<n> delivered, not verified yet" (or "<n> merged, not verified yet") (#399, #413; ruled by the PO on #412). The words come from one place, `StateCounts::not_verified_lines` on the constants `DELIVERED_NOT_VERIFIED` and `MERGED_NOT_VERIFIED`, so both screens print the same sentence. `findings_fixed` counts the findings every Fix of which counts as fixed (`FixState::counts_as_fixed`). Accepted carries when it was decided (`in_sealed_inspection`, `at_fix_time`); ruled out is a plain count, since a ruled-out row is never a problem of the sealed package and so every ruled-out finding was decided at Fix time; per finding, both carry the client person who decided when the owner recorded one; not attempted carries why (information only, awaiting a decision). `per_finding` lists every sealed finding in the package's order with its Row id and where it is counted; `per_fix` lists every Fix with its state, whether it counts as fixed, the findings counted under it, the findings it holds and the severity tiers of those counted. The strip's seven numbers come from `fixes.strip()`: To do, Building, Awaiting approval, Verified, Delivered, Merged, Not requested. The strip (#399) counts Fixes and also shows Could not verify and Still open whenever they are not zero, so it adds up to the number of Fixes.
+
+**The identity.** The nine finding states plus accepted, ruled out and not attempted equal the sealed `problems.total`, and the nine Fix states equal the number of Fixes. `FixWorkCounts::check` (`adds_up` is `check().is_ok()`) checks every part against `per_finding` and `per_fix`: every total and sub-count (accepted, ruled out, not attempted, findings fixed); each of the nine states over findings and over Fixes, one by one, so a count cannot move between two states; each `per_fix` row (its state, whether it counts as fixed, which only Verified, Delivered or Merged can and Verified always does, its finding count, its severities and that it holds at least the findings counted under it); each finding counted under a Fix (the Fix has a row, the finding has the Fix's state and is marked fixed only under a Fix that counts as fixed); the findings' severity tiers against the sealed tiers; Delivered and Merged not verified exactly and Approved not verified no larger than Could not verify. They hold by construction once the input is accepted, and the function checks them again before it returns, in every build: a broken part is a `CountsError` (`DoesNotAddUp` or `StateDoesNotAddUp` with the counted and the expected number, `MoreThanItsWhole`, `FixRowWrong` naming the Fix, `FindingWrong` naming the finding), never an `Ok` with numbers that do not add up. Every refusal returns nothing counted and its text starts with "Counts do not add up. Export is blocked." and names the finding:
+
+- missing: a finding for action in no Fix and with no decision;
+- counted twice, naming both places: a finding twice in one Fix; in a Fix and accepted or ruled out at Fix time; decided twice (including "Fix it" and another decision);
+- chosen to fix but in no Fix: a "Fix it" choice on a finding no Fix holds;
+- chosen to fix without a decision to make: a "Fix it" choice on a finding the sealed inspection does not list as needing a decision (only such a finding has the choice, so a stray one points to a #403 bug);
+- not in the sealed inspection: a finding a Fix or a decision names that the sealed package does not have;
+- a sealed finding or a Fix listed twice;
+- a sealed list that disagrees with the sealed counts (naming the count);
+- a sealed package with places beside a ruled-out row.
+
+**The caller's rule.** Each Fix is passed with the findings it holds now, shared places included. A finding the owner accepted or ruled out at Fix time (#403) leaves every Fix's list, and one the owner chose to fix joins one, with its "Fix it" choice passed as a decision. A Fix-time acceptance or ruling out of a finding a Fix still holds is refused as counted twice, never resolved silently in favour of either.
+
+**Tests.** `fix_work_counts_tests.rs`: the made-up `acme-shop` engagement gives the strip "To do 4, Building 2, Awaiting approval 1, Verified 6, Delivered 3, Merged 2, Not requested 1" from one call and every other count; every Fix state maps to its count, with a known failure as Still open; a shared place counts under its least advanced Fix and is fixed only when every holder is; a finding that needs a decision counts under its Fix only with "Fix it"; the identity over every mix of three Fixes in every state, with a shared place, a held undecided place and each of the three decisions (10,125 runs); a tampered counts object fails `check` for every part, including a count moved between two states, each `per_fix` field, a finding's severity and a fixed mark moved to a To do finding, and `finish` returns the error; a sealed accepted finding also accepted at Fix time counts once, at Fix time; the not-verified lines use the ruled words; each refusal and its text; the Row id in the JSON and no raw key; the before counts equal `report_counts` of a made-up sealed report exactly, through the existing counts path.
+
 ## 6v. Scheduled inspections: the schedule record (#491)
 
 **What it is.** One schedule per inspection project: when the project is re-inspected and whether that is paused. The record and its validation are pure (`crates/app-core/src/inspection_schedule.rs`); the store is `ScheduleStore` (`crates/server/src/schedules.rs`). Nothing is wired into the app yet: the Schedule panel (#500) and `camerata schedule set | show | pause | resume` sit on it later, once the spend limit setting (#673) and the key check (#505) exist to supply the live facts.
