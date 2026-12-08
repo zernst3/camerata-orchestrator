@@ -1642,7 +1642,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/projects/:id/custom", post(add_custom_rule))
         .route("/api/projects/:id/custom/delete", post(delete_custom_rule))
-        .route("/api/projects/:id/max-iterations", post(set_max_iterations))
         // Model-tiering: read/write the project's fast/balanced/strongest/vision model bindings (#63).
         .route("/api/projects/:id/tier-map", post(set_tier_map))
         // Designer (vision) band toggle: enable/disable the vision band for this project.

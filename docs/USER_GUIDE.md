@@ -2397,9 +2397,9 @@ The **Governed Development** view is built around two objects:
 All project-level configuration lives in the **Settings** nav item (§17), not on the Governed
 Development page. The settings that affect runs are:
 
-- **Loop guard**: the maximum number of revise iterations a governed run may take before it stops.
-  It is not **Review rounds** in Settings, This project, Limits, the rounds of review a piece of
-  work gets before it comes to you to decide (that setting takes effect when #659 lands).
+- **Loop guard**: how often one run's automatic checks send its work back before it stops. It is a
+  Run limits row in Settings, This project, Limits (§17), right after **Review rounds**, which
+  counts reviews and not this.
 - **Model configuration**: the full tier-map, suggested profile, helper-agent models, Designer band
   toggle, and L3 AI code review config (see §17).
 - **Stall thresholds**: two numeric fields (in seconds) that control how long a run can be idle
@@ -4326,7 +4326,7 @@ Under **This project**, in this order: **Backend** (CLI or API; "Backend set to 
 models are refused before anything is read."; off reads "Not a client engagement: your own
 development. Any backend and model may run, and so may the repository's own tooling."; with it on, a
 second checkbox **Run client tooling** opts in to steps that build or run the repository's own code),
-**Loop guard** (§6), **Suggested model levels**, **Fleet model bands**, **Helper-agent models**,
+**Suggested model levels**, **Fleet model bands**, **Helper-agent models**,
 **L3 AI code review**, **Stall thresholds**, **Limits** (next), **Commit / PR gate**, **Soft context**
 (product brief, operating principles, work hierarchy, project memory).
 
@@ -4344,9 +4344,10 @@ means no budget.
 
 | Limit | Default | What it bounds |
 |---|---|---|
-| Agents at once | 3 | The most governed runs that hold an agent at the same time, counted by run (the agents a run starts for its parts are not counted yet). A start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."), whether it comes from the Run button, the orchestrator chat, a routine or a resume. A run waiting on you does not count. |
+| Agents at once | 3 | Counts runs. A run that starts helper agents counts once. #664 will count every agent. The most governed runs that hold an agent at the same time. A start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."), whether it comes from the Run button, the orchestrator chat, a routine or a resume. A run waiting on you does not count. |
 | Compiling agents | 3 | The most agents that build or run tests at the same time. |
-| Review rounds | 3 | The review rounds a piece of work gets before it comes to you. Not the **Loop guard** (§6), which caps how often one run's checks send its work back. |
+| Review rounds | 3 | The review rounds a piece of work gets before it comes to you. Not the **Loop guard**, the next row. |
+| Loop guard | 1 | How often one run's automatic checks send its work back before it stops. Not Review rounds, which counts reviews. It is the same setting as the project's revise-iterations ceiling, kept in one place: this row. |
 | Messages per agent | 10 | The most messages one agent may send to other agents in a run. |
 | Open questions | 1 | The most questions one agent may have waiting on you at once. |
 | Agent turns | 40 | The most model turns one agent on the API takes before it stops and reports what it has. |
@@ -4360,7 +4361,7 @@ means no budget.
 | Work in progress | 5 | The most pieces of work started and not yet finished at once. |
 | Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
 
-Agents at once, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
+Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
 Camerata starts today. The others are saved now and say "Takes effect when #N lands." under the
 row: the console story that uses each one reads it when it lands.
 
@@ -4924,7 +4925,8 @@ above. A control not listed has its own heading in the section named for its scr
 | Settings (cross-project) | Background Animation: Animate, Preview | 17 |
 | Settings (project) | **Backend** CLI or API | 0, 17 |
 | Settings (project) | **Client engagement**, **Run client tooling** | 0, 3b, 17 |
-| Settings (project) | **Loop guard**, **Stall thresholds** | 6 |
+| Settings (project) | **Stall thresholds** | 6 |
+| Settings (project) | **Limits**: **Loop guard** and the other Run limits rows | 6, 17 |
 | Settings (project) | **Suggested model levels**, **Fleet model bands**, Designer band | 17 |
 | Settings (project) | **Helper-agent models** (Audit, Calibration, Fix, Story authoring, Decomposition, Escalation, Clarification) | 17 |
 | Settings (project) | **L3 AI code review** | 6a, 17 |

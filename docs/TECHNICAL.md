@@ -1170,7 +1170,11 @@ Every number the console uses as a limit has a default and is a setting (owner r
   in the projects file beside the other project settings (`#[serde(default)]`, so a project saved
   before limits existed loads with every default). Values are kept as raw JSON so a value that
   cannot be read never stops the project from loading; it is refused when the limits are
-  resolved. The per-unit budget is not in the map: it is the existing
+  resolved. The Loop guard is not in the map: it is the project's existing `max_iterations`
+  (`resolve_for_project` takes it, and the save writes it there), so one value has one place;
+  the older `POST /api/projects/:id/max-iterations` and the Loop guard control under Stall
+  thresholds are retired. `start_governed_run` reads it through `Limits::loop_guard()`. The
+  per-unit budget is not in the map: it is the existing
   `dev_run_spend_limit_cents`, so there is one source for it, and the limits route is the only
   way to set it (the older `POST /api/projects/:id/dev-run-spend-limit` is retired).
 - `Limits` is the checked set a run reads. Its fields are private (a named field per limit) and
@@ -1197,8 +1201,9 @@ keeps the value. A setting saved while a run is going applies from the next run 
   checks first so it can answer 409), `start_governed_run` (the orchestrator chat's
   `RealTurnExecutor` and the routines call it directly) and `resume_governed_run` (a resumed run
   takes an agent again; a refused resume leaves the checkpoint unconsumed). A refused start is a
-  run recorded as `Failed` with the sentence, which never reaches an agent. The count is by run:
-  the agents a run starts for its parts are not counted until #664.
+  run recorded as `Failed` with the sentence, which never reaches an agent. The count is by run
+  and the help line says so: "Counts runs. A run that starts helper agents counts once. #664 will
+  count every agent."
 - **Agent turns, CLI turns, CLI time.** The run's `DriverControls` carries `AgentLimits`;
   `DriverControls` has no `Default` and is built only by `DriverControls::for_run(&Limits)` or
   `without_a_run()`. `apply_controls` sets the API loop's turns from it; `build_claude_driver`
@@ -1220,7 +1225,11 @@ keeps the value. A setting saved while a run is going applies from the next run 
   group review caps and `regen_call_max_tokens_at`). The stage telemetry records each call's
   effort when the call returns, inside the run, so the report's Model stages names the effort it
   was sent at. Outside a run (the pre-flight estimate, `camerata inspect`, a recheck of a saved
-  run) each stage uses its default. The pre-flight estimate does not price effort today, so a
+  run) each stage uses its default: a recheck never reads the project's current efforts. What a
+  run records is the count of calls per sent effort in each stage's usage (`StageUsage::efforts`),
+  not the setting, and the one stage a recheck asks again (the clone check) has no effort setting,
+  so there is nothing to reuse (the PO ruling on rechecks). The Scan passes effort row says it
+  goes with that stage when #526 removes it. The pre-flight estimate does not price effort today, so a
   saved effort leaves the estimate unchanged.
 
 **Fail closed.** An unknown key, a value that is not a whole number or one outside its bounds is
@@ -1256,8 +1265,8 @@ is dropped from the save. A known level a tier does not offer is refused by the 
   fleet and app-core crates and the server's run-path files. Each must be on the inventory
   (`limits/inventory.rs`) as registered, as known debt with its story or as not a console limit
   with the reason, and every inventory entry must still be in its file. Known debt today: the
-  delegation depth (`DEFAULT_MAX_DEPTH` and the API child's `max_depth: 1`, #663/#664) and the
-  Loop guard's `max_iterations` (the PO call on #673 Q7).
+  delegation depth (`DEFAULT_MAX_DEPTH` and the API child's `max_depth: 1`, #664). The Loop
+  guard's default (`default_max_iterations`) is registered as the Loop guard limit.
 
 Limits not read by any code yet (saved and shown with "Takes effect when #N lands." under the row,
 so their stories read them): compiling agents (#664), review rounds (#659), messages per agent and

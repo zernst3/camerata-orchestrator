@@ -169,3 +169,27 @@ fn starts_at_the_same_moment_admit_exactly_the_free_slots() {
         "the refused runs are done"
     );
 }
+
+/// Round 3 must-fix 1: a governed run's loop-guard ceiling is the open project's Loop guard
+/// (`max_iterations`), read through its limits at the run start; one that cannot be read refuses
+/// the start with the sentence naming it.
+#[tokio::test]
+async fn a_governed_run_reads_the_projects_loop_guard_through_its_limits() {
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("Acme", vec!["acme/app".to_string()])
+        .expect("project");
+    state.projects.set_active(&project.id);
+    state
+        .projects
+        .update(&project.id, |p| p.set_max_iterations(5));
+    let limits = super::run_start_limits(&state).expect("readable");
+    assert_eq!(limits.loop_guard(), 5);
+
+    state
+        .projects
+        .update(&project.id, |p| p.max_iterations = 99);
+    let why = super::run_start_limits(&state).unwrap_err();
+    assert!(why.starts_with("The saved Loop guard setting"), "{why}");
+}

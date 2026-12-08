@@ -49,6 +49,15 @@ pub const RESET_QUESTION: &str = "Reset all limits on this project to their defa
 pub const RESET_BUDGETS_NOTE: &str = "The engagement and per-unit budgets are cleared. A client \
      engagement starts no development run until a per-unit budget is set again.";
 
+/// The Loop guard row's help line (PO ruling on #673): the Loop guard is a different count from
+/// Review rounds.
+pub const LOOP_GUARD_HELP: &str = "How often one run's automatic checks send its work back before \
+     it stops. Not Review rounds, which counts reviews.";
+
+/// The Agents at once row's help line (PO ruling on #673): what is counted until #664.
+pub const AGENTS_AT_ONCE_HELP: &str = "Counts runs. A run that starts helper agents counts once. \
+     #664 will count every agent.";
+
 /// The story that reads Automatic effort and the effort per model tier (the coordinator).
 pub const TIER_EFFORT_STORY: &str = "#661";
 
@@ -67,6 +76,7 @@ pub enum LimitKey {
     AgentsAtOnce,
     CompilingAgents,
     ReviewRounds,
+    LoopGuard,
     MessagesPerAgent,
     OpenQuestions,
     AgentTurns,
@@ -160,10 +170,11 @@ impl LimitSpec {
 
 impl LimitKey {
     /// Every run limit, in the order Settings lists them.
-    pub const ALL: [LimitKey; 15] = [
+    pub const ALL: [LimitKey; 16] = [
         LimitKey::AgentsAtOnce,
         LimitKey::CompilingAgents,
         LimitKey::ReviewRounds,
+        LimitKey::LoopGuard,
         LimitKey::MessagesPerAgent,
         LimitKey::OpenQuestions,
         LimitKey::AgentTurns,
@@ -184,6 +195,7 @@ impl LimitKey {
             LimitKey::AgentsAtOnce => "agents_at_once",
             LimitKey::CompilingAgents => "compiling_agents",
             LimitKey::ReviewRounds => "review_rounds",
+            LimitKey::LoopGuard => "loop_guard",
             LimitKey::MessagesPerAgent => "messages_per_agent",
             LimitKey::OpenQuestions => "open_questions",
             LimitKey::AgentTurns => "agent_turns",
@@ -220,9 +232,7 @@ impl LimitKey {
         match self {
             LimitKey::AgentsAtOnce => spec(
                 "Agents at once",
-                "The most governed runs that hold an agent at the same time, counted by run \
-                 (the agents a run starts for its parts are not counted until #664). A start \
-                 past it is refused with the reason.",
+                AGENTS_AT_ONCE_HELP,
                 "runs",
                 Some(3),
                 32,
@@ -245,6 +255,14 @@ impl LimitKey {
                 Some(3),
                 10,
                 ReadBy::NotYet("#659"),
+            ),
+            LimitKey::LoopGuard => spec(
+                "Loop guard",
+                LOOP_GUARD_HELP,
+                "passes",
+                Some(1),
+                20,
+                ReadBy::Code(&["crates/server/src/routes/runs.rs"]),
             ),
             LimitKey::MessagesPerAgent => spec(
                 "Messages per agent",
@@ -465,6 +483,17 @@ impl InspectionStage {
         }
     }
 
+    /// The line under this stage's row when the stage is going away, so the owner does not set up
+    /// an effort for a stage that will not run: the scan passes are the older finder's stage.
+    pub fn removal_note(self) -> Option<&'static str> {
+        match self {
+            InspectionStage::ScanPass => {
+                Some("This setting goes with the scan passes when #526 removes that stage.")
+            }
+            _ => None,
+        }
+    }
+
     pub fn from_id(id: &str) -> Option<InspectionStage> {
         InspectionStage::ALL.into_iter().find(|s| s.id() == id)
     }
@@ -611,8 +640,24 @@ impl SavedLimits {
     pub fn resolve_for_project(
         &self,
         per_unit_budget_cents: Option<u64>,
+        loop_guard: usize,
     ) -> Result<Limits, LimitError> {
         let mut limits = self.resolve()?;
+        // The Loop guard is kept where it was before limits existed: the project's
+        // `max_iterations`. A saved `loop_guard` in the map is ignored; that field is the one
+        // source.
+        let guard = LimitKey::LoopGuard.spec();
+        let guard_value = u64::try_from(loop_guard).unwrap_or(u64::MAX);
+        guard.check(Some(guard_value)).map_err(|_| {
+            LimitError::new(
+                guard.label,
+                format_args!(
+                    "is {loop_guard}, which is outside {} to {}",
+                    guard.min, guard.max
+                ),
+            )
+        })?;
+        limits.run.set(LimitKey::LoopGuard, Some(guard_value))?;
         let spec = LimitKey::PerUnitBudgetDollars.spec();
         let dollars = match per_unit_budget_cents {
             None | Some(0) => None,
@@ -653,6 +698,7 @@ struct RunValues {
     agents_at_once: u64,
     compiling_agents: u64,
     review_rounds: u64,
+    loop_guard: u64,
     messages_per_agent: u64,
     open_questions: u64,
     agent_turns: u64,
@@ -685,6 +731,7 @@ impl RunValues {
             agents_at_once: d(LimitKey::AgentsAtOnce),
             compiling_agents: d(LimitKey::CompilingAgents),
             review_rounds: d(LimitKey::ReviewRounds),
+            loop_guard: d(LimitKey::LoopGuard),
             messages_per_agent: d(LimitKey::MessagesPerAgent),
             open_questions: d(LimitKey::OpenQuestions),
             agent_turns: d(LimitKey::AgentTurns),
@@ -705,6 +752,7 @@ impl RunValues {
             LimitKey::AgentsAtOnce => Some(self.agents_at_once),
             LimitKey::CompilingAgents => Some(self.compiling_agents),
             LimitKey::ReviewRounds => Some(self.review_rounds),
+            LimitKey::LoopGuard => Some(self.loop_guard),
             LimitKey::MessagesPerAgent => Some(self.messages_per_agent),
             LimitKey::OpenQuestions => Some(self.open_questions),
             LimitKey::AgentTurns => Some(self.agent_turns),
@@ -730,6 +778,7 @@ impl RunValues {
             LimitKey::AgentsAtOnce => self.agents_at_once = need(value)?,
             LimitKey::CompilingAgents => self.compiling_agents = need(value)?,
             LimitKey::ReviewRounds => self.review_rounds = need(value)?,
+            LimitKey::LoopGuard => self.loop_guard = need(value)?,
             LimitKey::MessagesPerAgent => self.messages_per_agent = need(value)?,
             LimitKey::OpenQuestions => self.open_questions = need(value)?,
             LimitKey::AgentTurns => self.agent_turns = need(value)?,
@@ -871,6 +920,12 @@ impl Limits {
         }
     }
 
+    /// The Loop guard: how many revise passes one run's automatic checks may send its work back
+    /// for before it stops.
+    pub fn loop_guard(&self) -> usize {
+        as_count(self.run.loop_guard)
+    }
+
     /// The per-unit budget in whole US dollars, when set.
     pub fn per_unit_budget_dollars(&self) -> Option<u64> {
         self.run.per_unit_budget_dollars
@@ -955,6 +1010,7 @@ impl Limits {
                     default: DEFAULT_TIER_EFFORT.to_string(),
                     value: self.tier_effort(t).to_string(),
                     options: levels.clone(),
+                    note: None,
                 })
                 .collect(),
             stages: InspectionStage::ALL
@@ -965,6 +1021,7 @@ impl Limits {
                     default: s.default_effort().to_string(),
                     value: self.stage_effort(s).to_string(),
                     options: levels.clone(),
+                    note: s.removal_note().map(str::to_string),
                 })
                 .collect(),
             efforts: levels,
@@ -1023,6 +1080,9 @@ pub struct EffortRowView {
     /// accepts. Empty for a tier whose model takes no effort setting.
     #[serde(default)]
     pub options: Vec<String>,
+    /// A line shown under the row, when it has one (a stage that is going away).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// `POST /api/projects/:id/limits`: the whole set, as the Save limits button sends it.

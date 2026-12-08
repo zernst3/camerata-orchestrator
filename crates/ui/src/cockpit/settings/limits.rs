@@ -430,6 +430,7 @@ fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element 
                             default: tier.default.clone(),
                             value: d.tier_effort.get(&tier.id).cloned().unwrap_or(tier.value.clone()),
                             efforts: tier.options.clone(),
+                            note: tier.note.clone(),
                             on_pick: move |picked: String| {
                                 let mut next = draft.peek().clone();
                                 if let Some(d) = next.as_mut() {
@@ -454,6 +455,7 @@ fn EffortPanel(view: LimitsView, draft: Signal<Option<LimitsDraft>>) -> Element 
                         default: stage.default.clone(),
                         value: d.stage_effort.get(&stage.id).cloned().unwrap_or(stage.value.clone()),
                         efforts: stage.options.clone(),
+                        note: stage.note.clone(),
                         on_pick: move |picked: String| {
                             let mut next = draft.peek().clone();
                             if let Some(d) = next.as_mut() {
@@ -477,6 +479,7 @@ fn EffortSelect(
     default: String,
     value: String,
     efforts: Vec<String>,
+    note: Option<String>,
     on_pick: EventHandler<String>,
 ) -> Element {
     rsx! {
@@ -499,6 +502,9 @@ fn EffortSelect(
                     }
                     span { class: "limit-default", "Default: {default}" }
                 }
+            }
+            if let Some(note) = note {
+                p { class: "limit-help", "data-control": "{mark}-note", "{note}" }
             }
         }
     }

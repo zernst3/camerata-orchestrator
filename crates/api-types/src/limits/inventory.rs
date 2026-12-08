@@ -77,6 +77,13 @@ pub(super) const INVENTORY: &[Entry] = &[
         // CLI agent started with no run (and the CLI time default, kept equal by a test).
         class: Class::Registered(LimitKey::CliTimeMinutes),
     },
+    Entry {
+        file: "crates/app-core/src/project.rs",
+        name: "pub fn default_max_iterations",
+        // The Loop guard's default (1), stored as the project's `max_iterations` and read through
+        // the Loop guard row of Limits (PO ruling on #673).
+        class: Class::Registered(LimitKey::LoopGuard),
+    },
     // ── Known debt: numbers the console uses as limits, with no setting yet ──
     Entry {
         file: "crates/gateway/src/delegate.rs",
@@ -95,16 +102,6 @@ pub(super) const INVENTORY: &[Entry] = &[
                    same 1 as the gateway's default).",
         },
     },
-    Entry {
-        file: "crates/app-core/src/project.rs",
-        name: "pub fn default_max_iterations",
-        class: Class::KnownDebt {
-            story: "#673",
-            what: "The Loop guard's revise passes per run (default 1), set in the Loop guard \
-                   control, not in Limits. Whether it is the Review rounds setting is the PO's \
-                   call on #673.",
-        },
-    },
     // ── Not console limits ──
     Entry {
         file: "crates/gateway/src/delegate.rs",
@@ -120,6 +117,23 @@ pub(super) const INVENTORY: &[Entry] = &[
         file: "crates/fleet/src/orchestrator.rs",
         name: "DELEGATE_DEPTH_ENV",
         class: Class::NotConsoleLimit(ENV_NAME),
+    },
+    Entry {
+        file: "crates/app-core/src/launchd_entry.rs",
+        name: "MAX_CHECK_INTERVAL_MINUTES",
+        class: Class::NotConsoleLimit(
+            "The largest scheduled-check interval whose seconds still fit the number launchd \
+             takes, so a longer one is refused instead of wrapping; a representable bound, not \
+             a limit on work.",
+        ),
+    },
+    Entry {
+        file: "crates/app-core/src/schedule_history.rs",
+        name: "MAX_LEN",
+        class: Class::NotConsoleLimit(
+            "The longest release tag the schedule history accepts (255 bytes), a size bound on \
+             one text field; not a limit on work.",
+        ),
     },
     Entry {
         file: "crates/app-core/src/routine.rs",

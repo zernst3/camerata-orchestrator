@@ -194,9 +194,6 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
                             }
                         }
 
-                        // ── Loop guard ────────────────────────────────────────
-                        LoopGuardControl {}
-
                         // ── Suggested model levels ────────────────────────────
                         p { class: "section-label settings-label", "Suggested model levels" }
                         rules::ModelProfileEditor { project: p_owned.clone(), refresh }

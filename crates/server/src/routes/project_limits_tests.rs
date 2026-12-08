@@ -360,3 +360,60 @@ async fn a_tier_effort_that_is_no_level_is_refused_and_nothing_is_saved() {
     );
     assert_eq!(state.projects.get(&id).unwrap().limits, Default::default());
 }
+
+/// Round 3 must-fix 1: the Loop guard is a Limits row stored as the project's `max_iterations`,
+/// there is one way to set it, and the run start reads it through the project's limits.
+#[tokio::test]
+async fn the_loop_guard_is_saved_as_max_iterations_and_the_older_route_is_retired() {
+    let (state, app, id) = app_with_project();
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{id}/max-iterations"),
+        Some(json!({ "max_iterations": 7 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the older route is retired");
+    assert_eq!(state.projects.get(&id).unwrap().max_iterations, 1);
+
+    let (status, view) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{id}/limits"),
+        Some(save_with(LimitKey::LoopGuard, Some(4))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(row(&view, "loop_guard")["value"], 4);
+    let project = state.projects.get(&id).unwrap();
+    assert_eq!(project.max_iterations, 4, "the one stored value");
+    assert!(
+        !project.limits.run.contains_key("loop_guard"),
+        "not kept a second time in the map"
+    );
+    assert_eq!(project.limits().unwrap().loop_guard(), 4);
+
+    // Out of its bounds: refused by name, nothing saved.
+    let (status, why) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{id}/limits"),
+        Some(save_with(LimitKey::LoopGuard, Some(21))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(why["setting"], "Loop guard");
+    assert_eq!(state.projects.get(&id).unwrap().max_iterations, 4);
+}
+
+/// A project saved with a ceiling the Limits row cannot hold refuses the run start by name.
+#[tokio::test]
+async fn a_saved_loop_guard_outside_its_bounds_is_refused_by_name() {
+    let (state, _app, id) = app_with_project();
+    state.projects.update(&id, |p| p.max_iterations = 50);
+    let why = state.projects.get(&id).unwrap().limits().unwrap_err();
+    assert!(
+        why.sentence.starts_with("The saved Loop guard setting"),
+        "{why}"
+    );
+}

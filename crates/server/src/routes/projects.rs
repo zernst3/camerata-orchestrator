@@ -418,30 +418,6 @@ pub(crate) async fn add_custom_rule(
     }
 }
 
-/// Update a project's loop-guard ceiling (#29): the max developer→checker
-/// bounce-and-revise iterations a stage may take before the fleet stops and
-/// raises the outstanding violations for human review. Clamped to at least `1`
-/// (a found violation always earns one bounce; the guard caps the loop, it never
-/// disables it).
-#[derive(serde::Deserialize)]
-pub(crate) struct MaxIterationsReq {
-    pub(crate) max_iterations: usize,
-}
-
-pub(crate) async fn set_max_iterations(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<MaxIterationsReq>,
-) -> Json<serde_json::Value> {
-    match state
-        .projects
-        .update(&id, |p| p.set_max_iterations(req.max_iterations))
-    {
-        Some(p) => Json(serde_json::json!({ "ok": true, "project": p })),
-        None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
-    }
-}
-
 /// Explicitly delete a custom rule by name (the ONLY way a custom rule leaves a
 /// project).
 #[derive(serde::Deserialize)]

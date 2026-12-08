@@ -652,7 +652,7 @@ impl Project {
         &self,
     ) -> Result<camerata_api_types::limits::Limits, camerata_api_types::limits::LimitError> {
         self.limits
-            .resolve_for_project(self.dev_run_spend_limit_cents)
+            .resolve_for_project(self.dev_run_spend_limit_cents, self.max_iterations)
     }
 
     /// The dev run spend limit in dollars, or `None` when it is not set or is zero.

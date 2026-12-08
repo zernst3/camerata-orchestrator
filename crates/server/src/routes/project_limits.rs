@@ -133,9 +133,13 @@ pub(crate) async fn save_project_limits(
     let per_unit_cents = limits.per_unit_budget_dollars().map(|d| d * 100);
     let mut saved = req.to_saved();
     saved.run.remove(LimitKey::PerUnitBudgetDollars.id());
+    // The Loop guard is the project's `max_iterations`: one stored value, one place to set it.
+    saved.run.remove(LimitKey::LoopGuard.id());
+    let loop_guard = limits.loop_guard();
     match state.projects.update(&id, |p| {
         p.limits = saved;
         p.dev_run_spend_limit_cents = per_unit_cents;
+        p.set_max_iterations(loop_guard);
     }) {
         Some(p) => Json(view_of(&p)).into_response(),
         None => no_such_project(&id),
@@ -167,7 +171,7 @@ pub(crate) fn agents_at_once_refusal(limits: &Limits, running: usize) -> Option<
 /// governed run runs under the open project. A saved limit that cannot be read is the refusal
 /// sentence naming it.
 #[allow(clippy::disallowed_methods)] // Reviewed: with no open project there are no saved limits (#673).
-fn run_start_limits(state: &AppState) -> Result<Limits, String> {
+pub(crate) fn run_start_limits(state: &AppState) -> Result<Limits, String> {
     match state.projects.active() {
         Some(project) => project.limits().map_err(|why| why.sentence),
         None => Ok(Limits::defaults()),

@@ -756,11 +756,15 @@ pub(crate) async fn start_governed_run(
 
         // The active project's loop-guard ceiling (#29) governs how many times a dirty
         // stage may bounce-and-revise before its residual violations are surfaced.
-        let max_iterations = state
-            .projects
-            .active()
-            .map(|p| p.max_iterations)
-            .unwrap_or(1);
+        // Read through the project's limits (the Loop guard row of Settings, This project,
+        // Limits), the same read that admitted the run.
+        let max_iterations = match super::run_start_limits(state) {
+            Ok(limits) => limits.loop_guard(),
+            Err(sentence) => {
+                state.runs.fail_with_reason(&rid, sentence);
+                return (run_id, mode);
+            }
+        };
 
         // ── Brownfield vs. greenfield dispatch ────────────────────────────────
         //

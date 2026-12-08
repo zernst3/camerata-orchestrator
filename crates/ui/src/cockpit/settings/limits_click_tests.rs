@@ -620,21 +620,81 @@ async fn reset_says_the_budgets_are_cleared() {
     assert!(html.contains(RESET_BUDGETS_NOTE), "{html}");
 }
 
-/// Review rounds and the Loop guard are two counts: the Loop guard on the same page says which
-/// is which (the PO ruling on #673 Q7 is still open; until then they stay separate).
+/// The Loop guard is a Run limits row (PO ruling on #673): right after Review rounds, with its
+/// exact help line, and a real save sends its value, which the server stores as the project's
+/// `max_iterations`. The control that used to sit under Stall thresholds is gone.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_loop_guard_says_it_is_not_review_rounds() {
-    let (server, _held) =
+    let (server, held) =
         stub(json!({ "id": PROJECT, "name": "Acme Portal", "max_iterations": 1 })).await;
     let (mut m, _env) = open_limits(&server).await;
     let html = m
-        .until("the Loop guard", |h| {
-            h.contains(crate::cockpit::app::LOOP_GUARD_VS_REVIEW_ROUNDS)
-        })
+        .until("the Loop guard", |h| h.contains("Loop guard"))
         .await;
     assert!(
-        html.contains("Review rounds"),
-        "the Review rounds row is on the page"
+        html.contains(
+            "How often one run&#39;s automatic checks send its work back before it stops. Not \
+             Review rounds, which counts reviews."
+        ) || html.contains(
+            "How often one run's automatic checks send its work back before it stops. Not \
+             Review rounds, which counts reviews."
+        ),
+        "the exact help line: {html}"
+    );
+    let rounds = html.find("Review rounds").expect("Review rounds row");
+    let guard = html[rounds..].find(">Loop guard<").expect("Loop guard row") + rounds;
+    let next = html[rounds..]
+        .find(">Messages per agent<")
+        .expect("the next row")
+        + rounds;
+    assert!(
+        rounds < guard && guard < next,
+        "Loop guard follows Review rounds"
+    );
+    assert!(
+        !html.contains("Loop guard \u{2014} max revise iterations"),
+        "the old control is gone from Settings"
+    );
+    m.type_into("limit-input-loop_guard", "4").await;
+    m.click("limits-save").await;
+    m.until("the save answered", |_| !posts(&held).is_empty())
+        .await;
+    assert_eq!(posts(&held)[0]["run"]["loop_guard"], 4);
+}
+
+/// The Agents at once help line is the PO's, word for word.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn agents_at_once_says_it_counts_runs_not_agents() {
+    let (server, _held) = stub(project()).await;
+    let (m, _env) = open_limits(&server).await;
+    assert!(
+        m.html().contains(
+            "Counts runs. A run that starts helper agents counts once. #664 will count every \
+             agent."
+        ),
+        "{}",
+        m.html()
+    );
+}
+
+/// The Scan passes effort row says it goes with that stage when #526 removes it (and no other
+/// stage row carries a removal line).
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_scan_passes_effort_row_says_it_goes_with_that_stage() {
+    let (server, _held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    m.click("limits-view-effort").await;
+    let html = m.html();
+    assert!(
+        html.contains("This setting goes with the scan passes when #526 removes that stage."),
+        "{html}"
+    );
+    assert!(tag_of(&html, "limits-stage-scan_pass-note").contains("limit-help"));
+    assert!(
+        !html.contains("limits-stage-calibration-note"),
+        "only the scan passes row says it"
     );
 }

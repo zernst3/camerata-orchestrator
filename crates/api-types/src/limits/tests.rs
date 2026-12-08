@@ -69,6 +69,7 @@ fn the_settings_rows_follow_the_po_flow_order() {
             "Agents at once",
             "Compiling agents",
             "Review rounds",
+            "Loop guard",
             "Messages per agent",
             "Open questions",
             "Agent turns",
@@ -218,30 +219,30 @@ fn the_per_unit_budget_is_the_projects_development_run_spend_limit() {
     let saved = SavedLimits::default();
     assert_eq!(
         saved
-            .resolve_for_project(None)
+            .resolve_for_project(None, 1)
             .unwrap()
             .per_unit_budget_dollars(),
         None
     );
     assert_eq!(
         saved
-            .resolve_for_project(Some(500))
+            .resolve_for_project(Some(500), 1)
             .unwrap()
             .per_unit_budget_dollars(),
         Some(5)
     );
-    let err = saved.resolve_for_project(Some(250)).unwrap_err();
+    let err = saved.resolve_for_project(Some(250), 1).unwrap_err();
     assert_eq!(err.setting, "Per-unit budget");
     assert!(err.sentence.contains("2.50 dollars"), "{}", err.sentence);
     // Zero cents has always meant not set.
     assert_eq!(
         saved
-            .resolve_for_project(Some(0))
+            .resolve_for_project(Some(0), 1)
             .unwrap()
             .per_unit_budget_dollars(),
         None
     );
-    assert!(saved.resolve_for_project(Some(100_000_100)).is_err());
+    assert!(saved.resolve_for_project(Some(100_000_100), 1).is_err());
 }
 
 #[test]
