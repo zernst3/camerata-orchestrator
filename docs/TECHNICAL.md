@@ -135,6 +135,10 @@ through `scripts/cargo-runner.sh` (set in `.cargo/config.toml`); after `cargo bu
 `scripts/sign-dev.sh target/release/camerata target/release/camerata-ui` yourself. It is a no-op
 off macOS, on CI or without the certificate, and it is not release signing.
 
+The same `.cargo/config.toml` turns off the incremental compile cache (`[build] incremental = false`).
+That cache was about half of a build folder, once per checkout and worktree. Rebuilds after a small
+edit are a little slower; `CARGO_INCREMENTAL=1` turns it back on for one command.
+
 When you run `cargo run -p camerata-ui`:
 
 1. The Dioxus desktop process starts. As of the 2026-07-08 adapter-ladder batch,
