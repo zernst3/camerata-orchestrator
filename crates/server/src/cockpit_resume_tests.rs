@@ -2586,11 +2586,16 @@ pub(crate) const NETWORK_WAIT_ONLY_STEP: std::time::Duration =
     crate::network_wait::NETWORK_WAIT_STEPS[1];
 
 /// A sleeper for the long network wait that, at the wait's one minute step, cancels the app's job
-/// the way the cockpit's Stop does (the job's cancel flag), lets a second pass, and records how
-/// many model calls had gone out by then. Every other wait is instant.
+/// the way the cockpit's Stop does (the job's cancel flag) and, once a second and a half has let a
+/// call already on its way land, records how many model calls had gone out. Every other wait is
+/// instant.
+///
+/// The count is taken in a task of its own: the Stop wakes the network wait mid-step and drops this
+/// sleep, as it must, so a count taken inside the sleep would never be recorded (#830).
 struct CancelAtOneMinuteStep {
     job: std::sync::OnceLock<(crate::jobs::JobStore, String)>,
-    sent_at_cancel: std::sync::Mutex<Option<usize>>,
+    canceled: std::sync::atomic::AtomicBool,
+    sent_at_cancel: Arc<std::sync::Mutex<Option<usize>>>,
 }
 
 impl crate::network_wait::Sleeper for CancelAtOneMinuteStep {
@@ -2599,8 +2604,10 @@ impl crate::network_wait::Sleeper for CancelAtOneMinuteStep {
         d: std::time::Duration,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let at_step =
-                d == NETWORK_WAIT_ONLY_STEP && self.sent_at_cancel.lock().unwrap().is_none();
+            let at_step = d == NETWORK_WAIT_ONLY_STEP
+                && !self
+                    .canceled
+                    .swap(true, std::sync::atomic::Ordering::SeqCst);
             if !at_step {
                 tokio::task::yield_now().await;
                 return;
@@ -2609,15 +2616,20 @@ impl crate::network_wait::Sleeper for CancelAtOneMinuteStep {
                 tokio::task::yield_now().await;
             }
             let (jobs, id) = self.job.get().unwrap();
+            let log = std::env::var("FAKE_LOG").unwrap_or_default();
+            let sent_at_cancel = self.sent_at_cancel.clone();
             // What the cockpit's Stop does (`routes::onboarding`): the job is canceled.
             jobs.cancel(id);
-            // A call already on its way when the Stop came lands in the log meanwhile.
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-            let sent = std::fs::read_to_string(std::env::var("FAKE_LOG").unwrap_or_default())
-                .unwrap_or_default()
-                .lines()
-                .count();
-            *self.sent_at_cancel.lock().unwrap() = Some(sent);
+            tokio::spawn(async move {
+                // A call already on its way when the Stop came lands in the log meanwhile.
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                let sent = std::fs::read_to_string(log)
+                    .unwrap_or_default()
+                    .lines()
+                    .count();
+                *sent_at_cancel.lock().unwrap() = Some(sent);
+            });
+            tokio::task::yield_now().await;
         })
     }
 }
@@ -2632,7 +2644,8 @@ async fn the_cockpit_stop_during_a_network_wait_sends_nothing_more() {
     }
     let sleeper = Arc::new(CancelAtOneMinuteStep {
         job: std::sync::OnceLock::new(),
-        sent_at_cancel: std::sync::Mutex::new(None),
+        canceled: std::sync::atomic::AtomicBool::new(false),
+        sent_at_cancel: Arc::default(),
     });
     crate::network_wait::set_process_sleeper(Some(sleeper.clone()));
     let hook = |state: &AppState, id: &str| {
