@@ -130,7 +130,7 @@ fn an_internal_project_is_never_locked() {
 #[test]
 fn the_runs_controls_carry_one_meter_one_read_log_and_the_governance_trail() {
     let project = client_project(Some(500));
-    let controls = greenfield_run_controls(Some(&project), None, "run-1");
+    let controls = greenfield_run_controls(Some(&project), None, "run-1").expect("controls");
     let meter = controls.spend.expect("one shared meter");
     assert_eq!(meter.limit_usd(), Some(5.0), "the project's dev run limit");
     assert!(controls.read_log.is_some(), "a read log the run keeps");
@@ -148,7 +148,7 @@ async fn the_governance_trail_is_tagged_with_the_run_id_when_a_log_is_wired() {
             .await
             .unwrap(),
     );
-    let controls = greenfield_run_controls(Some(&project), Some(log), "run-9");
+    let controls = greenfield_run_controls(Some(&project), Some(log), "run-9").expect("controls");
     let (_, run_id) = controls.governance.expect("governance wired");
     assert_eq!(run_id, "run-9");
 }
@@ -162,7 +162,7 @@ fn a_project_with_no_limit_still_gets_a_shared_counting_meter() {
         .set_client_engagement(&p.id, false, false)
         .unwrap();
     let project = state.projects.get(&p.id).unwrap();
-    let controls = greenfield_run_controls(Some(&project), None, "run-1");
+    let controls = greenfield_run_controls(Some(&project), None, "run-1").expect("controls");
     let meter = controls.spend.expect("a meter even with no limit");
     assert_eq!(meter.limit_usd(), None);
 }

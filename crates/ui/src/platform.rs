@@ -428,7 +428,7 @@ mod tests {
         let platform = RecordingPlatform::new();
         platform.script(Script {
             folders: VecDeque::from([Some(PathBuf::from("/Users/auditor/clones")), None]),
-            files: VecDeque::from([Some(import.clone())]),
+            files: VecDeque::from([Some(import)]),
             paths: VecDeque::new(),
             saves: VecDeque::from([Some(save_to.clone()), None]),
             clipboard: VecDeque::from([false]),

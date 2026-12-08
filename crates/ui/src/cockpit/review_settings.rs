@@ -473,7 +473,7 @@ fn apply(
             Ok((outcome, reloaded)) => {
                 // The typed sample size stays as typed; the formula comes back as saved.
                 let mut next = SettingsDraft::from_view(&reloaded);
-                next.sample = current.sample.clone();
+                next.sample.clone_from(&current.sample);
                 draft.set(Some(next));
                 view.set(Some(reloaded));
                 preview.set(None);

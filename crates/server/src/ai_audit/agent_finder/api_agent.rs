@@ -1204,7 +1204,7 @@ pub(crate) fn request_sizes(
         messages.push(json!({"role": "assistant", "content": [
             {"type": "tool_use", "id": id, "name": "Read", "input": {"file_path": path}}
         ]}));
-        let is_checklist = super::room::is_checklist_path(path);
+        let is_checklist = super::room::is_engine_text_path(path);
         let mut shown = String::new();
         let mut next = 1usize;
         loop {
@@ -1282,8 +1282,9 @@ fn serve(
             let line_count = count_arg(input, "limit").unwrap_or(MAX_READ_LINES);
             // The room's own checklist is the harness's instructions (the brief says to open it
             // and follow it), not client text: it is served as it is stored, with no line
-            // numbers and no byte limit, and never framed. Every other file is numbered.
-            let is_checklist = super::room::is_checklist_path(path);
+            // numbers and no byte limit, and never framed. So is a rule file of the rule index
+            // (#787): engine text from the rule corpus. Every other file is numbered.
+            let is_checklist = super::room::is_engine_text_path(path);
             let read = if is_checklist {
                 room.read_plain(path, first_line, line_count)
             } else {

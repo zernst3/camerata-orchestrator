@@ -80,7 +80,7 @@ pub fn doubt_for_severity(f: &Finding) -> Option<Doubt> {
 /// see [`crate::severity_bounds::record_adjustment`]) and the operator-only `detail`. Does not
 /// set `needs_review`; the caller does, so the hold stays visible where it is decided.
 pub(crate) fn record_hold(f: &mut Finding, detail: &str) {
-    crate::severity_bounds::record_adjustment(f, held_note(&f.severity));
+    crate::severity_bounds::record_adjustment(f, &held_note(&f.severity));
     let entry = f
         .captures
         .entry(SEVERITY_HOLD_DETAIL_CAPTURE.to_string())
@@ -265,7 +265,7 @@ fn security_deviation_becomes_defect(f: &mut Finding) {
         }
         _ => crate::severity_bounds::record_adjustment(
             f,
-            format!("kind changed from deviation to defect: {why}"),
+            &format!("kind changed from deviation to defect: {why}"),
         ),
     }
 }
@@ -324,12 +324,12 @@ fn return_doubted_row_to_reviewed_severity(
             {
                 return;
             }
-            f.severity = reviewed.clone();
+            f.severity.clone_from(&reviewed);
             f.needs_review = true;
             // The client reads one sentence. The raise notes that put the row at `shown` go to
             // the operator-only detail, and the held note is not written twice.
             let raises = take_raise_notes(f, &shown);
-            crate::severity_bounds::record_adjustment(f, returned_note(&reviewed));
+            crate::severity_bounds::record_adjustment(f, &returned_note(&reviewed));
             let raised = if raises.is_empty() {
                 String::new()
             } else {

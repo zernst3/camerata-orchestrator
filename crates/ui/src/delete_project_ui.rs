@@ -149,7 +149,7 @@ pub fn DeleteProjectModalView(
                         }
                     }
                 }
-                if let Some(done) = result.clone() {
+                if let Some(done) = result {
                     if let Some(note) = done.partial_message.clone() {
                         p { class: "rule-modal-detail",
                             "Some items could not be removed; the project is kept so you can retry. This record lists what was and was not removed."
@@ -176,7 +176,7 @@ pub fn DeleteProjectModalView(
                     p { class: "src-method",
                         "To remove only the code and keep the findings, use \u{201c}Delete source code from this machine\u{201d} instead."
                     }
-                    match plan.clone() {
+                    match plan {
                         None => rsx! {
                             if refusal.is_none() {
                                 p { class: "rule-modal-detail", "Checking what will be removed\u{2026}" }
@@ -217,7 +217,7 @@ pub fn DeleteProjectModalView(
                             }
                         },
                     }
-                    if let Some(message) = refusal.clone() {
+                    if let Some(message) = refusal {
                         p { class: "src-refusal", "{message}" }
                     }
                     div { class: "src-modal-foot",
@@ -275,7 +275,7 @@ pub fn ProjectDangerZone(
         }
     };
     let confirm = {
-        let (pid, name) = (project_id.clone(), project_name.clone());
+        let (pid, name) = (project_id, project_name.clone());
         move |()| {
             // The button is disabled until the name matches; the handler holds the same line.
             if !confirm_enabled(&typed(), &name, false, false) {
@@ -305,7 +305,7 @@ pub fn ProjectDangerZone(
         }
         if open() {
             DeleteProjectModalView {
-                project_name: project_name.clone(),
+                project_name,
                 plan: plan(),
                 typed: typed(),
                 busy: busy(),
@@ -353,6 +353,8 @@ mod tests {
     }
 
     fn render(case: Case) -> String {
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: Case) -> Element {
             rsx! {
                 DeleteProjectModalView {
@@ -366,7 +368,7 @@ mod tests {
                         total_summary: "1 files, 1 B".into(),
                         ..DeleteAllPlan::default()
                     }),
-                    typed: case.typed.clone(),
+                    typed: case.typed,
                     busy: false,
                     refusal: None,
                     result: None,

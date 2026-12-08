@@ -47,7 +47,7 @@ pub(in crate::cockpit) fn UowStepRunControls(
 ) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
-    let sid_begin = story_id.clone();
+    let sid_begin = story_id;
 
     // Busy flag for "Begin investigation": disables the button + shows the Bombe while the
     // begin request is in flight, so a double-click can't fire a SECOND begin (the first
@@ -131,7 +131,7 @@ pub(in crate::cockpit) fn UowStepRunControls(
                                 "\u{25b6} Begin investigation"
                             }
                         }
-                        ModelSelect { models: models.clone(), selected: invest_model }
+                        ModelSelect { models, selected: invest_model }
                     }
                     p { class: "section-hint", "Runs an investigation pass, then advances the stage to Investigating." }
                 }

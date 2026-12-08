@@ -522,15 +522,14 @@ async fn the_viewer_and_the_pane_name_the_same_finding_as_the_queues_cursor() {
             .iter()
             .map(|f| (chorale_core::RowId::new(), f.clone()))
             .collect();
-        let handle = chorale_dioxus::use_table({
-            let table_rows = table_rows.clone();
-            move || finding_table_state(table_rows.clone(), vec!["me/api".to_string()], false)
+        let handle = chorale_dioxus::use_table(move || {
+            finding_table_state(table_rows.clone(), vec!["me/api".to_string()], false)
         });
         let dispositions = use_signal(HashMap::<String, Disposition>::new);
         // The cursor is on the SECOND row, not the first.
         let cursor = use_signal({
             let second = finding_key(&all[1]);
-            move || RowCursor::focused_on(second.clone())
+            move || RowCursor::focused_on(second)
         });
         let table = handle.signal();
         let visible_keys = use_memo(move || {
@@ -667,7 +666,7 @@ fn the_undo_bar_shows_a_live_undo_and_nothing_otherwise() {
         }))
         .expect("fixture");
         let entry = TriageModel::new().dispose_with_undo(&[f], TriageState::Confirmed, "", 0);
-        let undo_entry = use_signal(move || entry.clone());
+        let undo_entry = use_signal(move || entry);
         let now_ms = use_signal(|| 1_000);
         rsx! { ViewerUndoBar { undo_entry, now_ms, on_undo: Callback::default() } }
     }

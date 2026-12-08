@@ -23,7 +23,7 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
         .read()
         .clone()
         .flatten()
-        .map(|p| p.repos.clone())
+        .map(|p| p.repos)
         .unwrap_or_default();
 
     // The authoring state, re-fetched whenever this tick bumps (after each chat turn).
@@ -55,7 +55,7 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
             .read()
             .clone()
             .flatten()
-            .map(|p| p.tier_map.strongest.clone())
+            .map(|p| p.tier_map.strongest)
             .unwrap_or_default();
         use_effect(use_reactive(&strongest, move |strongest| {
             if send_model.peek().is_empty() && !strongest.is_empty() {
@@ -80,7 +80,7 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
     // unresolved default would latch `parent_seeded` before the real parent loads,
     // permanently dropping it (and letting a keystroke overwrite the stored parent).
     if !parent_seeded() && state_res.read().is_some() {
-        if let Some(pid) = full.parent_id.clone() {
+        if let Some(pid) = full.parent_id {
             parent_id.set(pid);
         }
         parent_seeded.set(true);
@@ -97,7 +97,7 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
     let draft_title = st.draft_title.clone();
     let draft_body = st.draft_body.clone();
     let body_html = crate::md::md_to_html(&draft_body);
-    let chat = st.chat.clone();
+    let chat = st.chat;
     let has_draft = !draft_title.trim().is_empty();
 
     // Open structured clarifications for this draft story. These are resumable pause
@@ -232,7 +232,7 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
                     if sending() { "Drafting…" } else { "Send" }
                 }
                 // Model selector — mirrors the investigation "Begin investigation" control.
-                ModelSelect { models: run_models_snap.clone(), selected: send_model }
+                ModelSelect { models: run_models_snap, selected: send_model }
                 // In-progress: the background Bombe machine activates via the global
                 // loading guard held by the spawn task above — no inline spinner needed.
                 // Stop button — shown only while a send is in flight. The author send is not
@@ -284,7 +284,7 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
                         oninput: move |e| parent_id.set(e.value()),
                         // Persist on blur so the draft carries the parent into publish.
                         onblur: {
-                            let id = uow_id.clone();
+                            let id = uow_id;
                             move |_| {
                                 let id = id.clone();
                                 let val = parent_id();

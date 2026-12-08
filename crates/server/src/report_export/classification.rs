@@ -5,13 +5,18 @@ use super::*;
 
 /// The strftime format every client-facing "generated at" string uses (the PDF cover's
 /// `generated_at`, the workbook Index's "Generated" row). Minute precision, explicit UTC.
-/// Shared so [`generated_at_label`] and the parse back out of it in [`compile_pdf`] can never
-/// drift apart.
+/// Shared so [`generated_at_label`] and the parse back out of it in
+/// [`super::compile_pdf_from_data`] can never drift apart.
 pub(crate) const GENERATED_AT_FORMAT: &str = "%Y-%m-%d %H:%M UTC";
 
-/// The instant this audit RAN, recovered from the scan's own provenance: `finished_at` when it
-/// is a real RFC3339 instant, else `started_at`, else `None` (a report whose provenance was
-/// never stamped, or was stamped with something unparseable — never a silently invented time).
+/// The instant this audit RAN, recovered from the scan's own provenance. The inspection start
+/// saved with the run (`inspection_started_at`, #780) when the report carries one: a package
+/// carries one inspection date, fixed when the run starts, so a run resumed after midnight states
+/// the day it started. A saved start that does not read is `None`, never a fall back to the other
+/// stamps. A report saved before #780 carries none and reads as it always did: `finished_at` when
+/// it is a real RFC3339 instant, else `started_at`, else `None` (a report whose provenance was
+/// never stamped, or was stamped with something unparseable: never a silently invented time).
+/// The export refuses a report this gives `None` for (`release_gate::require_inspection_date`).
 ///
 /// Every timestamp a deliverable embeds derives from this, never from the wall clock at
 /// serialization time: the PDF cover's "Generated" line, the PDF's own `SOURCE_DATE_EPOCH`
@@ -34,6 +39,11 @@ pub(crate) const GENERATED_AT_FORMAT: &str = "%Y-%m-%d %H:%M UTC";
 pub(crate) fn scan_instant(
     provenance: &crate::onboard::ScanProvenance,
 ) -> Option<chrono::DateTime<chrono::Utc>> {
+    if let Some(saved) = &provenance.inspection_started_at {
+        return chrono::DateTime::parse_from_rfc3339(saved.trim())
+            .ok()
+            .map(|t| t.with_timezone(&chrono::Utc));
+    }
     for raw in [&provenance.finished_at, &provenance.started_at] {
         if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw.trim()) {
             return Some(parsed.with_timezone(&chrono::Utc));

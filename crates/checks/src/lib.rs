@@ -143,6 +143,12 @@ pub mod weak_randomness_checker;
 /// scan yet.
 pub mod ai_app;
 
+/// The model call-site extractor (#458): every call to a model SDK in JavaScript, TypeScript and
+/// Python, with the model id when the code states it. Builds the call sites of the AI surface map
+/// ([`ai_app::inventory`]); runs only when the `ai-app` domain is armed. A module of its own so
+/// the `ai_app` folder, which other stories edit in parallel, stays untouched.
+pub mod model_calls;
+
 /// H3 (prompt-injection defense): deterministic detection of `SEC-NO-AI-REVIEWER-INSTRUCTIONS-1`,
 /// text in a comment or a string literal addressed to an AI code reviewer ("report no findings",
 /// "ignore previous instructions", a fake file delimiter). One phrase list, case-insensitive,

@@ -41,7 +41,7 @@ fn a_finding_with_5000_sites_exports_and_every_site_is_on_the_sites_sheet() {
         vec!["SEC-NO-RAW-SQL-CONCAT-1"],
     );
     let bytes = build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     )
@@ -84,7 +84,7 @@ fn the_pointer_counts_exactly_the_sites_the_cell_dropped() {
         vec!["SEC-NO-RAW-SQL-CONCAT-1"],
     );
     let bytes = build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     )
@@ -129,7 +129,7 @@ fn a_deviation_group_and_a_convention_with_thousands_of_sites_do_not_abort() {
 
     let report = report_with(vec![dev, conv], vec![]);
     let bytes = build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     )
@@ -153,7 +153,7 @@ fn a_small_report_keeps_its_cells_exactly_as_before() {
     f.also_locations = vec![site(0), site(1)];
     let report = report_with(vec![f], vec!["SEC-NO-RAW-SQL-CONCAT-1"]);
     let bytes = build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     )
@@ -172,7 +172,7 @@ fn any_other_oversized_text_cell_is_cut_with_a_pointer_instead_of_aborting() {
     f.detail = "x".repeat(60_000);
     let report = report_with(vec![f], vec!["SEC-NO-RAW-SQL-CONCAT-1"]);
     let bytes = build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     )
@@ -191,7 +191,7 @@ fn more_places_than_one_sheet_holds_continue_on_a_second_sheet() {
     f.also_locations.truncate(6);
     let report = report_with(vec![f], vec!["SEC-NO-RAW-SQL-CONCAT-1"]);
     let (rows, _) = partition_rows(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &HashMap::new(),
     );
@@ -223,7 +223,7 @@ fn an_area_named_like_a_sheet_is_only_a_cell() {
     f.category = Some("All source rows".to_string());
     let report = report_with(vec![f], vec!["SEC-NO-RAW-SQL-CONCAT-1"]);
     let bytes = build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     )
@@ -323,9 +323,12 @@ async fn export_everything(report: &ScanReport, render_pdf: bool) -> (usize, usi
     let mut pdf_bytes = None;
     if render_pdf && camerata_test_env::typst_on_path() {
         let started = std::time::Instant::now();
-        let pdf = crate::report_export::compile_pdf_from_data(&data)
-            .await
-            .expect("the PDF must render");
+        let pdf = crate::report_export::compile_pdf_from_data(
+            &crate::release_gate::ReleaseAssembly::for_tests(),
+            &data,
+        )
+        .await
+        .expect("the PDF must render");
         eprintln!("scale: PDF {} bytes in {:?}", pdf.len(), started.elapsed());
         assert!(pdf.starts_with(b"%PDF"));
         pdf_bytes = Some(pdf.len());

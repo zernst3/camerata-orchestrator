@@ -611,7 +611,7 @@ pub(super) fn apply_alternative_decision(
             .iter_mut()
             .find(|r| r.id.eq_ignore_ascii_case(rule_id))
         {
-            entry.directive = option.directive.clone();
+            entry.directive.clone_from(&option.directive);
         }
         return None;
     }

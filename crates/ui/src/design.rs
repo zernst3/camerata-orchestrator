@@ -644,7 +644,7 @@ pub fn DesignCanvasView() -> Element {
                                     "design-node-row"
                                 };
                                 let nid_click = nid.clone();
-                                let nid_del = nid.clone();
+                                let nid_del = nid;
                                 rsx! {
                                     div {
                                         class: "{row_cls}",
@@ -730,7 +730,7 @@ pub fn DesignCanvasView() -> Element {
 
             // ── Right: authoring pane ─────────────────────────────────────────
             div { class: "design-author-pane",
-                match selected.clone() {
+                match selected {
                     None => rsx! {
                         div { class: "design-author-empty",
                             p { class: "ws-hint",
@@ -773,7 +773,7 @@ fn DesignNodeAuthorPanel(
     let authoring = node.authoring.clone().unwrap_or_default();
     let chat = authoring.chat.clone();
     let draft_title = authoring.draft_title.clone();
-    let draft_body = authoring.draft_body.clone();
+    let draft_body = authoring.draft_body;
     let proposed = node.proposed_children.clone();
     let dropped = node.dropped_children.clone();
     let node_publish_repos = node.publish_repos.clone();
@@ -819,7 +819,7 @@ fn DesignNodeAuthorPanel(
     let selected_repos: Vec<String> = if node_publish_repos.is_empty() {
         project_repos.clone()
     } else {
-        node_publish_repos.clone()
+        node_publish_repos
     };
 
     // Clones needed because node_id is moved into two separate closures.
@@ -1128,7 +1128,7 @@ fn DesignNodeAuthorPanel(
                     format!("Publishes {node_count} node(s) across: {parts}")
                 };
                 let can_publish = !counts.is_empty();
-                let root = root_id.clone();
+                let root = root_id;
                 rsx! {
                     div { class: "design-publish-section",
                         p { class: "section-label", "Publish tree to GitHub" }
@@ -1166,7 +1166,7 @@ fn DesignNodeAuthorPanel(
             }
 
             // Mockup window
-            MockupPanel { uow_id: node.story_id.clone() }
+            MockupPanel { uow_id: node.story_id }
         }
     }
 }

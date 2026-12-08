@@ -234,9 +234,7 @@ mod tests {
         let intake = Intake::RecommendArchitect {
             reason: reason.clone(),
             response: LeadEngineerResponse {
-                verdict: HonestyVerdict::RecommendArchitect {
-                    reason: reason.clone(),
-                },
+                verdict: HonestyVerdict::RecommendArchitect { reason },
                 ..minimal_response()
             },
         };
@@ -251,9 +249,7 @@ mod tests {
         let intake = Intake::TooComplex {
             reason: reason.clone(),
             response: LeadEngineerResponse {
-                verdict: HonestyVerdict::TooComplex {
-                    reason: reason.clone(),
-                },
+                verdict: HonestyVerdict::TooComplex { reason },
                 ..minimal_response()
             },
         };
@@ -279,7 +275,7 @@ mod tests {
             },
             Intake::TooComplex {
                 reason: "x".into(),
-                response: r.clone(),
+                response: r,
             },
         ];
         for intake in &variants {

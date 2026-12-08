@@ -165,7 +165,7 @@ fn pem_block_is_one_match_spanning_header_to_footer() {
     let m = only_match(&p.text);
     assert_eq!(m.start, 0);
     assert_eq!(m.end, p.text.len());
-    assert_eq!(p.text[m.value.clone()].trim(), p.value);
+    assert_eq!(p.text[m.value].trim(), p.value);
 }
 
 #[test]

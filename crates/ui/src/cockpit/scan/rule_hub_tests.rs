@@ -3,7 +3,7 @@
 use super::*;
 use camerata_ui_core::triage::rule_hub;
 
-fn row(repo: &str, rule_id: &str, path: &str, kind: serde_json::Value) -> FindingView {
+fn row(repo: &str, rule_id: &str, path: &str, kind: &serde_json::Value) -> FindingView {
     let mut v = serde_json::json!({
         "repo": repo, "path": path, "line": 4, "rule_id": rule_id,
         "severity": "medium", "snippet": "s", "detail": "d", "status": "active"
@@ -20,7 +20,7 @@ fn deviation_rows() -> Vec<FindingView> {
             "me/api",
             "API-VERSIONING-1",
             "src/routes.rs",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "deviation", "deviating_sites": 2, "assessed_sites": 47,
                 "convention_option_id": "uri", "convention_label": "URI-versioned endpoints",
                 "evaluated_option_id": "uri"
@@ -30,7 +30,7 @@ fn deviation_rows() -> Vec<FindingView> {
             "me/api",
             "API-VERSIONING-1",
             "src/admin.rs",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "deviation", "deviating_sites": 2, "assessed_sites": 47,
                 "convention_option_id": "uri", "convention_label": "URI-versioned endpoints",
                 "evaluated_option_id": "uri"
@@ -128,7 +128,7 @@ fn req_pass2_12_the_hub_is_silent_about_conformance_without_a_denominator() {
         "me/api",
         "API-VERSIONING-1",
         "src/routes.rs",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "deviation", "deviating_sites": 3, "assessed_sites": null,
             "convention_label": "URI-versioned endpoints"
         }),
@@ -153,7 +153,7 @@ fn req_pass2_12_the_hub_names_the_panel_for_an_informational_rule() {
         "me/api",
         "SQL-PARAM-1",
         "-",
-        serde_json::json!({
+        &serde_json::json!({
             "kind": "convention_observed", "convention_option_id": "p",
             "convention_label": "Parameterized queries"
         }),
@@ -184,13 +184,13 @@ fn req_pass2_12_the_hub_surfaces_a_cross_surface_conflict_and_is_quiet_otherwise
             "me/api",
             "DUP-1",
             "src/a.rs",
-            serde_json::json!({"kind": "defect"}),
+            &serde_json::json!({"kind": "defect"}),
         ),
         row(
             "me/api",
             "DUP-1",
             "-",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "convention_observed", "convention_option_id": "o",
                 "convention_label": "L"
             }),
@@ -211,7 +211,7 @@ fn req_pass2_12_the_hub_surfaces_a_cross_surface_conflict_and_is_quiet_otherwise
         "me/api",
         "OK-1",
         "src/a.rs",
-        serde_json::json!({"kind": "defect"}),
+        &serde_json::json!({"kind": "defect"}),
     )];
     let html = strip_html(rule_hub(&clean, "me/api", "OK-1").expect("present"));
     assert!(
@@ -225,7 +225,12 @@ fn req_pass2_12_the_hub_surfaces_a_cross_surface_conflict_and_is_quiet_otherwise
 /// unmapped emission path should be quietly described as a defect.
 #[test]
 fn req_pass2_12_the_hub_keeps_an_unmapped_row_an_alarm() {
-    let rows = vec![row("me/api", "LEGACY-1", "src/a.rs", serde_json::json!({}))];
+    let rows = vec![row(
+        "me/api",
+        "LEGACY-1",
+        "src/a.rs",
+        &serde_json::json!({}),
+    )];
     let html = strip_html(rule_hub(&rows, "me/api", "LEGACY-1").expect("present"));
     assert!(
         html.contains("Unspecified"),
@@ -272,7 +277,7 @@ fn req_pass2_12_every_informational_panel_makes_its_rule_ids_the_door_to_the_hub
             "me/api",
             "SQL-PARAM-1",
             "-",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "convention_observed", "convention_option_id": "p",
                 "convention_label": "Parameterized queries"
             }),
@@ -284,7 +289,7 @@ fn req_pass2_12_every_informational_panel_makes_its_rule_ids_the_door_to_the_hub
             "me/api",
             "SPLIT-1",
             "-",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "no_convention",
                 "observed_options": [{"option_id": "a", "label": "A", "sites": 2}]
             }),
@@ -296,7 +301,7 @@ fn req_pass2_12_every_informational_panel_makes_its_rule_ids_the_door_to_the_hub
             "me/api",
             "NA-1",
             "-",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "not_assessed", "reason": "tool_failed",
                 "reason_detail": "eslint exited 2"
             }),
@@ -328,7 +333,7 @@ fn req_pass2_12_the_detail_pane_is_how_a_queue_row_reaches_the_hub() {
         "me/api",
         "SQL-INJECTION-1",
         "src/a.rs",
-        serde_json::json!({"kind": "defect"}),
+        &serde_json::json!({"kind": "defect"}),
     );
     let pane_row = DetailPaneRow::from_finding(&f, None, None, 0, 1);
     #[component]
@@ -408,13 +413,13 @@ fn req_pass2_12_the_hub_builds_exactly_one_navigation_and_no_link_graph() {
             "me/api",
             "D-1",
             "src/a.rs",
-            serde_json::json!({"kind": "defect"}),
+            &serde_json::json!({"kind": "defect"}),
         )],
         vec![row(
             "me/api",
             "C-1",
             "-",
-            serde_json::json!({
+            &serde_json::json!({
                 "kind": "convention_observed", "convention_option_id": "o",
                 "convention_label": "L"
             }),
@@ -423,7 +428,7 @@ fn req_pass2_12_the_hub_builds_exactly_one_navigation_and_no_link_graph() {
             "me/api",
             "N-1",
             "-",
-            serde_json::json!({"kind": "not_assessed", "reason": "no_files_matched", "reason_detail": ""}),
+            &serde_json::json!({"kind": "not_assessed", "reason": "no_files_matched", "reason_detail": ""}),
         )],
     ] {
         let rule_id = rows[0].rule_id.clone();
@@ -498,7 +503,7 @@ fn convention_record(places_recorded: bool) -> camerata_api_types::audit::RuleCo
     }
 }
 
-fn model_html(record: camerata_api_types::audit::RuleConvention, rulings: bool) -> String {
+fn model_html(record: &camerata_api_types::audit::RuleConvention, rulings: bool) -> String {
     #[component]
     fn Harness(hub: RuleHubView, rulings: bool) -> Element {
         let on_ruling: Option<Callback<RulingAction>> =
@@ -509,7 +514,7 @@ fn model_html(record: camerata_api_types::audit::RuleConvention, rulings: bool) 
     }
     let hub = camerata_ui_core::triage::rule_hub_with_conventions(
         &[],
-        std::slice::from_ref(&record),
+        std::slice::from_ref(record),
         "me/api",
         "ARCH-PAR-1",
     )
@@ -523,7 +528,7 @@ fn model_html(record: camerata_api_types::audit::RuleConvention, rulings: bool) 
 /// finder's note is shown; the standard's origin is never "AI recommended" (test 25).
 #[test]
 fn the_hub_lists_conforming_places_and_each_is_an_open_control() {
-    let html = model_html(convention_record(true), false);
+    let html = model_html(&convention_record(true), false);
     assert!(html.contains("Observed: 4 of 5 places follow"), "{html}");
     assert!(html.contains("Standard: observed in the code"), "{html}");
     assert!(
@@ -550,7 +555,7 @@ fn the_hub_lists_conforming_places_and_each_is_an_open_control() {
 /// its effect text, and Withdraw once a ruling is live.
 #[test]
 fn the_hub_offers_accept_the_other_options_and_leave_it_to_the_client() {
-    let html = model_html(convention_record(true), true);
+    let html = model_html(&convention_record(true), true);
     assert!(html.contains("Accept: Sequential"), "{html}");
     assert!(
         html.contains("Choose another option") && html.contains("Run in parallel"),
@@ -575,7 +580,7 @@ fn the_hub_offers_accept_the_other_options_and_leave_it_to_the_client() {
     let mut live = convention_record(true);
     live.standard.source = camerata_api_types::audit::StandardSource::Reviewer;
     live.standard.ruling_id = Some("std-000001".into());
-    let html = model_html(live, true);
+    let html = model_html(&live, true);
     assert!(html.contains("Withdraw"), "{html}");
     assert!(html.contains("Standard: set by you"), "{html}");
     assert!(!html.contains("Accept: Sequential"), "{html}");
@@ -584,7 +589,7 @@ fn the_hub_offers_accept_the_other_options_and_leave_it_to_the_client() {
 /// Test 28: a report with no recorded places says so.
 #[test]
 fn the_hub_of_an_old_report_says_the_places_were_not_recorded() {
-    let html = model_html(convention_record(false), false);
+    let html = model_html(&convention_record(false), false);
     assert!(
         html.contains("The places were not recorded for this scan."),
         "{html}"

@@ -256,9 +256,12 @@ async fn a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_c
         .unwrap_or("")
         .to_string();
     data["confidentiality"]["line"] = serde_json::json!(format!("{line} {value}"));
-    let pdf = crate::report_export::compile_pdf_from_data(&data.to_string())
-        .await
-        .expect("compiles");
+    let pdf = crate::report_export::compile_pdf_from_data(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
+        &data.to_string(),
+    )
+    .await
+    .expect("compiles");
     // The extractor hands the key back whole, with no inserted space.
     let pages = match text_style::pdf_text(&pdf) {
         text_style::PdfText::Pages(pages) => pages,
