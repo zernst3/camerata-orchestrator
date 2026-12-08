@@ -1,0 +1,670 @@
+{
+  "sample_inspection": {
+    "pdf": {
+      "counts": {
+        "rows": {
+          "total": 10,
+          "dependency": 1,
+          "ruled_out": 3,
+          "problem": 6,
+          "folded": 0,
+          "convention": 0,
+          "not_checked": 0,
+          "tool_preview": 0
+        },
+        "problems": {
+          "total": 6,
+          "by_severity": {
+            "critical": 2,
+            "high": 3,
+            "medium": 1,
+            "low": 0
+          },
+          "needs_decision": 0,
+          "for_action": 5,
+          "first": 3,
+          "next": 1,
+          "later": 1,
+          "accepted": 1,
+          "information_only": 0,
+          "escalated": 0,
+          "needs_decision_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "information_only_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "beside_ruled_out": 0
+        },
+        "fixes": {
+          "total": 10,
+          "to_do": 6,
+          "by_severity": {
+            "critical": 2,
+            "high": 2,
+            "medium": 2,
+            "low": 0
+          },
+          "accepted": 1
+        },
+        "tasks": {
+          "total": 6,
+          "by_severity": {
+            "critical": 2,
+            "high": 2,
+            "medium": 2,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
+        },
+        "other": {
+          "files_scanned": 214,
+          "repositories": 2,
+          "rules_checked": 22,
+          "rules_with_problems": 6,
+          "client_suppressions_found": 0
+        },
+        "review": {
+          "reviewed_in_person": 4,
+          "review_budget": 20,
+          "every_critical_and_unsure_decided": true
+        }
+      },
+      "entries": 358,
+      "sha256": "90231832b36adf2ed7dad9d1227a8d322fa2cd13cdc62a8550c41387ab9cd66a"
+    },
+    "inspection": {
+      "counts": {
+        "rows": {
+          "total": 10,
+          "dependency": 1,
+          "ruled_out": 3,
+          "problem": 6,
+          "folded": 0,
+          "convention": 0,
+          "not_checked": 0,
+          "tool_preview": 0
+        },
+        "problems": {
+          "total": 6,
+          "by_severity": {
+            "critical": 2,
+            "high": 3,
+            "medium": 1,
+            "low": 0
+          },
+          "needs_decision": 0,
+          "for_action": 5,
+          "first": 3,
+          "next": 1,
+          "later": 1,
+          "accepted": 1,
+          "information_only": 0,
+          "escalated": 0,
+          "needs_decision_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "information_only_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "beside_ruled_out": 0
+        },
+        "fixes": {
+          "total": 10,
+          "to_do": 6,
+          "by_severity": {
+            "critical": 2,
+            "high": 2,
+            "medium": 2,
+            "low": 0
+          },
+          "accepted": 1
+        },
+        "tasks": {
+          "total": 6,
+          "by_severity": {
+            "critical": 2,
+            "high": 2,
+            "medium": 2,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
+        },
+        "other": {
+          "files_scanned": 214,
+          "repositories": 2,
+          "rules_checked": 22,
+          "rules_with_problems": 6,
+          "client_suppressions_found": 0
+        },
+        "review": {
+          "reviewed_in_person": 4,
+          "review_budget": 20,
+          "every_critical_and_unsure_decided": true
+        }
+      },
+      "entries": 387,
+      "sha256": "59f3b9deb0bff35bf2a3185e639fded5f3476b4b9dc50bc1d08c95c1258769ec"
+    },
+    "workbook": {
+      "counts": null,
+      "entries": 670,
+      "sha256": "143630ef3ba1167e8f248d41076d7caf237d131035ffd72f1cd8f1a2214d5a50"
+    }
+  },
+  "rehearsal_full": {
+    "pdf": {
+      "counts": {
+        "rows": {
+          "total": 117,
+          "dependency": 0,
+          "ruled_out": 0,
+          "problem": 85,
+          "folded": 3,
+          "convention": 0,
+          "not_checked": 32,
+          "tool_preview": 45
+        },
+        "problems": {
+          "total": 82,
+          "by_severity": {
+            "critical": 0,
+            "high": 42,
+            "medium": 0,
+            "low": 40
+          },
+          "needs_decision": 0,
+          "for_action": 82,
+          "first": 42,
+          "next": 0,
+          "later": 40,
+          "accepted": 0,
+          "information_only": 0,
+          "escalated": 0,
+          "needs_decision_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "information_only_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "beside_ruled_out": 0
+        },
+        "fixes": {
+          "total": 53,
+          "to_do": 21,
+          "by_severity": {
+            "critical": 0,
+            "high": 13,
+            "medium": 0,
+            "low": 8
+          },
+          "accepted": 0
+        },
+        "tasks": {
+          "total": 3,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 2
+          },
+          "of_several_fixes": 3,
+          "fixes_in_those": 21
+        },
+        "other": {
+          "files_scanned": 1000,
+          "repositories": 13,
+          "rules_checked": 202,
+          "rules_with_problems": 3,
+          "client_suppressions_found": 0
+        },
+        "review": {
+          "reviewed_in_person": 0,
+          "review_budget": 200,
+          "every_critical_and_unsure_decided": true
+        }
+      },
+      "entries": 1106,
+      "sha256": "d5d50d64fe6492f1ee0afc03c0c052157263079f9dc16662a30a9fd80f39f057"
+    },
+    "inspection": {
+      "counts": {
+        "rows": {
+          "total": 117,
+          "dependency": 0,
+          "ruled_out": 0,
+          "problem": 85,
+          "folded": 3,
+          "convention": 0,
+          "not_checked": 32,
+          "tool_preview": 45
+        },
+        "problems": {
+          "total": 82,
+          "by_severity": {
+            "critical": 0,
+            "high": 42,
+            "medium": 0,
+            "low": 40
+          },
+          "needs_decision": 0,
+          "for_action": 82,
+          "first": 42,
+          "next": 0,
+          "later": 40,
+          "accepted": 0,
+          "information_only": 0,
+          "escalated": 0,
+          "needs_decision_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "information_only_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "beside_ruled_out": 0
+        },
+        "fixes": {
+          "total": 53,
+          "to_do": 21,
+          "by_severity": {
+            "critical": 0,
+            "high": 13,
+            "medium": 0,
+            "low": 8
+          },
+          "accepted": 0
+        },
+        "tasks": {
+          "total": 3,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 2
+          },
+          "of_several_fixes": 3,
+          "fixes_in_those": 21
+        },
+        "other": {
+          "files_scanned": 1000,
+          "repositories": 13,
+          "rules_checked": 202,
+          "rules_with_problems": 3,
+          "client_suppressions_found": 0
+        },
+        "review": {
+          "reviewed_in_person": 0,
+          "review_budget": 200,
+          "every_critical_and_unsure_decided": true
+        }
+      },
+      "entries": 3321,
+      "sha256": "a43fbfa6177bdfda1effc41f2beb015f5adb1b2b606b841790db84ef0f86c447"
+    },
+    "workbook": {
+      "counts": null,
+      "entries": 3612,
+      "sha256": "181a2a5de4758cf40af2aaec197c414c58aae1b663df1e6d2eef54ae8f24058c"
+    }
+  },
+  "saved_older_run": {
+    "pdf": {
+      "counts": {
+        "rows": {
+          "total": 1,
+          "dependency": 0,
+          "ruled_out": 0,
+          "problem": 1,
+          "folded": 0,
+          "convention": 0,
+          "not_checked": 0,
+          "tool_preview": 0
+        },
+        "problems": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "needs_decision": 0,
+          "for_action": 1,
+          "first": 1,
+          "next": 0,
+          "later": 0,
+          "accepted": 0,
+          "information_only": 0,
+          "escalated": 0,
+          "needs_decision_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "information_only_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "beside_ruled_out": 0
+        },
+        "fixes": {
+          "total": 1,
+          "to_do": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "accepted": 0
+        },
+        "tasks": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
+        },
+        "other": {
+          "files_scanned": 10,
+          "repositories": 1,
+          "rules_checked": 1,
+          "rules_with_problems": 1,
+          "client_suppressions_found": 0
+        },
+        "review": {
+          "reviewed_in_person": 0,
+          "review_budget": 20,
+          "every_critical_and_unsure_decided": true
+        }
+      },
+      "entries": 141,
+      "sha256": "29473f382c197186414f8ec750d149a3f1c909b6b4520dc3a9ad78a7ebe04017"
+    },
+    "inspection": {
+      "counts": {
+        "rows": {
+          "total": 1,
+          "dependency": 0,
+          "ruled_out": 0,
+          "problem": 1,
+          "folded": 0,
+          "convention": 0,
+          "not_checked": 0,
+          "tool_preview": 0
+        },
+        "problems": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "needs_decision": 0,
+          "for_action": 1,
+          "first": 1,
+          "next": 0,
+          "later": 0,
+          "accepted": 0,
+          "information_only": 0,
+          "escalated": 0,
+          "needs_decision_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "information_only_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "beside_ruled_out": 0
+        },
+        "fixes": {
+          "total": 1,
+          "to_do": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "accepted": 0
+        },
+        "tasks": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
+        },
+        "other": {
+          "files_scanned": 10,
+          "repositories": 1,
+          "rules_checked": 1,
+          "rules_with_problems": 1,
+          "client_suppressions_found": 0
+        },
+        "review": {
+          "reviewed_in_person": 0,
+          "review_budget": 20,
+          "every_critical_and_unsure_decided": true
+        }
+      },
+      "entries": 114,
+      "sha256": "532abeb73812f003a3c73f7e14a96ed718ddaeebadee43f1f4bba3e2863d162a"
+    },
+    "workbook": {
+      "counts": null,
+      "entries": 124,
+      "sha256": "66f9293c3b97040f0eb587e9b9279204b757f3eb147d927bcf66519a0f3a6124"
+    }
+  },
+  "saved_recorded_run": {
+    "pdf": {
+      "counts": {
+        "rows": {
+          "total": 1,
+          "dependency": 0,
+          "ruled_out": 0,
+          "problem": 1,
+          "folded": 0,
+          "convention": 0,
+          "not_checked": 0,
+          "tool_preview": 0
+        },
+        "problems": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "needs_decision": 0,
+          "for_action": 1,
+          "first": 1,
+          "next": 0,
+          "later": 0,
+          "accepted": 0,
+          "information_only": 0,
+          "escalated": 0,
+          "needs_decision_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "information_only_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "beside_ruled_out": 0
+        },
+        "fixes": {
+          "total": 1,
+          "to_do": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "accepted": 0
+        },
+        "tasks": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
+        },
+        "other": {
+          "files_scanned": 10,
+          "repositories": 1,
+          "rules_checked": 1,
+          "rules_with_problems": 1,
+          "client_suppressions_found": 0
+        },
+        "review": {
+          "reviewed_in_person": 0,
+          "review_budget": 20,
+          "every_critical_and_unsure_decided": true
+        }
+      },
+      "entries": 144,
+      "sha256": "c8560aa19b59d0fc54f6f82e09b0f696c276be694f81021431869dfa3789c9cf"
+    },
+    "inspection": {
+      "counts": {
+        "rows": {
+          "total": 1,
+          "dependency": 0,
+          "ruled_out": 0,
+          "problem": 1,
+          "folded": 0,
+          "convention": 0,
+          "not_checked": 0,
+          "tool_preview": 0
+        },
+        "problems": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "needs_decision": 0,
+          "for_action": 1,
+          "first": 1,
+          "next": 0,
+          "later": 0,
+          "accepted": 0,
+          "information_only": 0,
+          "escalated": 0,
+          "needs_decision_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "information_only_by_severity": {
+            "critical": 0,
+            "high": 0,
+            "medium": 0,
+            "low": 0
+          },
+          "beside_ruled_out": 0
+        },
+        "fixes": {
+          "total": 1,
+          "to_do": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "accepted": 0
+        },
+        "tasks": {
+          "total": 1,
+          "by_severity": {
+            "critical": 0,
+            "high": 1,
+            "medium": 0,
+            "low": 0
+          },
+          "of_several_fixes": 0,
+          "fixes_in_those": 0
+        },
+        "other": {
+          "files_scanned": 10,
+          "repositories": 1,
+          "rules_checked": 1,
+          "rules_with_problems": 1,
+          "client_suppressions_found": 0
+        },
+        "review": {
+          "reviewed_in_person": 0,
+          "review_budget": 20,
+          "every_critical_and_unsure_decided": true
+        }
+      },
+      "entries": 117,
+      "sha256": "976c19ff447c25f934eece9ab23dc8a59296c2d18fb221b807873840b6db30a9"
+    },
+    "workbook": {
+      "counts": null,
+      "entries": 125,
+      "sha256": "91b2380f7229ed22bf5159339071e76284ddeadd8c223326f0463ef06d123763"
+    }
+  }
+}

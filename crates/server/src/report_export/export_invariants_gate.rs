@@ -204,6 +204,7 @@ fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -> ScanRepor
             finished_at: "2026-10-02T00:05:00Z".to_string(),
             model_sessions: Vec::new(),
             scanned_with: None,
+            inspection_started_at: None,
         },
         recommendations: std::collections::HashMap::new(),
         failed_passes: Vec::new(),
@@ -389,7 +390,7 @@ async fn build_fixture() -> Fixture {
         &HashMap::new(),
     );
     let workbook = xlsx_export::build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     )
@@ -611,7 +612,7 @@ async fn zero_width_and_bom_codepoints_never_survive_into_any_export_field() {
         &HashMap::new(),
     );
     let workbook = xlsx_export::build_workbook(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     )
@@ -1184,7 +1185,7 @@ async fn same_construct_injection_and_pagination_pair_export_as_two_distinct_gro
 
     let report = report_with(merged, vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         Some(&corpus),
         &empty_opts(),
     );
@@ -1489,7 +1490,7 @@ async fn many_no_wired_detector_exclusions_collapse_to_one_plain_sentence() {
     report.ledger = ledger;
 
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1560,7 +1561,7 @@ async fn one_no_wired_detector_exclusion_still_renders_the_plain_sentence() {
     );
     report.ledger = ledger;
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );

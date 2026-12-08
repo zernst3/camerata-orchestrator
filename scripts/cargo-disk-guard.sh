@@ -14,7 +14,8 @@
 # touches a worktree with uncommitted changes, deletes a branch only with plain `git branch -d`
 # right after its merged worktree was removed (git refuses unmerged ones; main, feat/audit-report-export,
 # backup/*, scan-build/* and the main checkout's branch are never deleted), never removes
-# a worktree with no commits of its own, and
+# a worktree with no commits of its own, never touches a kept build (camerata-scan-*,
+# camerata-triage-build, or a folder holding a .cargo-guard-keep file; see is_kept_path), and
 # never touches anything a running cargo/rustc uses, whose branch committed in the last
 # ACTIVE_MINUTES, or that has modified tracked files.
 #
@@ -178,18 +179,31 @@ still_idle() {
     return 0
 }
 
-# True when path $1 has a component named camerata-scan-*: a kept scan build (see
-# scripts/keep-scan-build.sh). Its target/release is the binary that finishes a multi-day
-# inspection, so no tier, sweep or worktree step may ever act on it, active or idle.
-is_scan_path() {
-    case "$1/" in */camerata-scan-*/*) return 0 ;; esac
+# True when path $1 is a kept build that no tier, sweep or worktree step may ever act on, active
+# or idle; KEPT_WHY then says which kind:
+#   - a component named camerata-scan-*: a kept scan build (see scripts/keep-scan-build.sh). Its
+#     target/release is the binary that finishes a multi-day inspection.
+#   - a component named exactly camerata-triage-build: the owner's triage build. Its release
+#     binary is what the owner runs to triage findings; tier 2 once deleted it while idle.
+#   - a folder on the path that holds a .cargo-guard-keep file: anything else the owner keeps
+#     (touch the file in the repo folder; delete it to let the guard clean there again).
+is_kept_path() {
+    case "$1/" in
+        */camerata-scan-*/*) KEPT_WHY="kept scan build"; return 0 ;;
+        */camerata-triage-build/*) KEPT_WHY="owner triage build"; return 0 ;;
+    esac
+    local d="$1"
+    while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do
+        if [ -e "$d/.cargo-guard-keep" ]; then KEPT_WHY="kept by $d/.cargo-guard-keep"; return 0; fi
+        d="$(dirname "$d")"
+    done
     return 1
 }
 
 # Only regenerable build output goes through here: a target/ dir or something under one, never a
 # symlink.
 remove_path() {
-    if is_scan_path "$1"; then log "REFUSED to remove $1: kept scan build"; return; fi
+    if is_kept_path "$1"; then log "REFUSED to remove $1: $KEPT_WHY"; return; fi
     case "$1" in
         */target|*/target/*) ;;
         *) log "REFUSED to remove $1: not a target/ path"; return ;;
@@ -248,7 +262,7 @@ log "start; free=$(free_gib) GiB"
 if [ -d "$ORCH_REPO/.git" ] || [ -f "$ORCH_REPO/.git" ]; then
     for wt in "$ORCH_REPO"/.claude/worktrees/*; do
         [ -e "$wt" ] || continue
-        if is_scan_path "$wt"; then log "keep $wt (kept scan build, never swept)"; continue; fi
+        if is_kept_path "$wt"; then log "keep $wt ($KEPT_WHY, never swept)"; continue; fi
         if [ -L "$wt" ]; then log "keep $wt: symlink, ignored"; continue; fi
         [ -d "$wt" ] || continue
         [ -e "$wt/.git" ] || continue
@@ -319,7 +333,7 @@ list_targets() {
 # above, before cargo-sweep runs), a recent commit, or modified tracked files in the owning
 # checkout; never file mtimes, which APFS clones and cargo-sweep itself rewrite.
 IDLE_TARGETS="$(list_targets | while read -r t; do
-    if is_scan_path "$t"; then log "keep ${t#"${t%%camerata-scan-*}"} (kept scan build, never swept)" >&2; continue; fi
+    if is_kept_path "$t"; then log "keep $t ($KEPT_WHY, never swept)" >&2; continue; fi
     if is_active "$(dirname "$t")"; then log "skip active $t ($ACTIVE_WHY)" >&2; else echo "$t"; fi
 done)"
 

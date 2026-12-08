@@ -33,9 +33,11 @@
 //! cockpit. The workspace forbids `unsafe`, so signals go through `/bin/kill`, not libc.
 //! On non-Unix there is no watchdog (Drop-only); a leaked healthy server is then found
 //! and REUSED by the next launch, so the failure mode is a stray process, not a broken app.
+//! The guard owns the child from the moment it spawns (a start given up on mid health wait
+//! still terminates it) and reaps the watchdog once the server is gone (#82).
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -213,9 +215,13 @@ enum WaitOutcome {
     TimedOut,
 }
 
-/// Poll `{base}/api/health` until it answers healthy, the child exits, or `timeout`
+/// Poll `{base}/api/health` until it answers healthy, the guard's child exits or `timeout`
 /// elapses. ~150ms cadence — fast enough that startup feels instant once the server binds.
-async fn wait_for_health(base_url: &str, child: &mut Child, timeout: Duration) -> WaitOutcome {
+async fn wait_for_health(
+    base_url: &str,
+    guard: &mut ServerGuard,
+    timeout: Duration,
+) -> WaitOutcome {
     let client = probe_client();
     let deadline = Instant::now() + timeout;
     loop {
@@ -223,7 +229,7 @@ async fn wait_for_health(base_url: &str, child: &mut Child, timeout: Duration) -
             return WaitOutcome::Ready;
         }
         // Child died (e.g. bind failed) — no point polling out the full deadline.
-        if let Ok(Some(_status)) = child.try_wait() {
+        if guard.child_exited() {
             return WaitOutcome::ChildExited;
         }
         if Instant::now() >= deadline {
@@ -241,19 +247,44 @@ async fn wait_for_health(base_url: &str, child: &mut Child, timeout: Duration) -
 /// Termination order: SIGTERM first (the server installs a shutdown hook that reaps
 /// in-flight `claude` audit subprocesses on SIGTERM — a straight SIGKILL would orphan
 /// them), a short grace poll, then SIGKILL. On non-Unix only `Child::kill` is available.
+///
+/// The guard also owns the exit watchdog started with the child ([`spawn_watchdog`]): once
+/// the server is gone the watchdog has nothing left to watch, so Drop waits for it to notice
+/// and exit (killing it past [`WATCHDOG_EXIT_GRACE`]) instead of leaving it running (#82).
+/// [`ensure_server_running`] wraps the child in a guard the moment it spawns, so a start that
+/// is given up on (its future dropped mid health wait) terminates the child too.
 #[derive(Debug)]
 pub struct ServerGuard {
     child: Option<Child>,
+    watchdog: Option<Child>,
 }
+
+/// How long [`ServerGuard`]'s Drop waits for the watchdog to exit on its own after the server
+/// is gone. The watchdog re-checks every half second, so it normally exits well inside this.
+const WATCHDOG_EXIT_GRACE: Duration = Duration::from_millis(1500);
 
 impl ServerGuard {
     /// Guard for the reuse case: nothing to own, Drop is a no-op.
     pub fn reused() -> Self {
-        Self { child: None }
+        Self {
+            child: None,
+            watchdog: None,
+        }
     }
 
-    fn spawned(child: Child) -> Self {
-        Self { child: Some(child) }
+    fn spawned(child: Child, watchdog: Option<Child>) -> Self {
+        Self {
+            child: Some(child),
+            watchdog,
+        }
+    }
+
+    /// True when the owned child has exited (or there is none to wait on).
+    fn child_exited(&mut self) -> bool {
+        match self.child.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+            None => true,
+        }
     }
 
     /// True when this guard owns a spawned child (false = reused an existing server).
@@ -273,33 +304,77 @@ impl ServerGuard {
 
 impl Drop for ServerGuard {
     fn drop(&mut self) {
-        let Some(mut child) = self.child.take() else {
-            return;
-        };
+        if let Some(child) = self.child.take() {
+            terminate(child);
+        }
+        if let Some(watchdog) = self.watchdog.take() {
+            reap_watchdog(watchdog);
+        }
+    }
+}
 
-        #[cfg(unix)]
-        {
-            // Graceful first: SIGTERM triggers the server's shutdown hook (reaps its own
-            // `claude` children), then poll briefly before escalating to SIGKILL. The
-            // workspace forbids `unsafe`, so the signal goes through `/bin/kill`.
-            // `.output()` (not `.status()`) so a "no such process" gripe from `kill`
-            // is captured instead of splattering the app console.
-            let _ = Command::new("kill")
-                .arg("-TERM")
-                .arg(child.id().to_string())
-                .output();
-            let deadline = Instant::now() + Duration::from_millis(2000);
-            while Instant::now() < deadline {
-                match child.try_wait() {
-                    Ok(Some(_)) => return, // exited and reaped
-                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                    Err(_) => break, // try_wait errored — escalate
-                }
+/// SIGTERM, a short grace poll, then SIGKILL; always reaped.
+fn terminate(child: Child) {
+    terminate_with(child, send_term);
+}
+
+/// SIGTERM to `pid` through `/bin/kill`. The workspace forbids `unsafe`, so the signal does not
+/// go through libc. `.output()` (not `.status()`) so a "no such process" gripe from `kill` is
+/// captured instead of splattering the app console.
+#[cfg(unix)]
+fn send_term(pid: u32) {
+    let _ = Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .output();
+}
+
+#[cfg(not(unix))]
+fn send_term(_pid: u32) {}
+
+/// [`terminate`], with the SIGTERM sender passed in so a test can see what is signalled.
+///
+/// A child already reaped (the health wait's `try_wait` saw it exit) is never signalled: its pid
+/// is free once reaped, and the OS may already have handed it to an unrelated process. `Child`
+/// keeps the status it reaped, so `try_wait` answers from it without asking the OS. A child that
+/// exits after this check is a zombie until it is reaped below, so its pid is still ours.
+fn terminate_with(mut child: Child, send_term: impl FnOnce(u32)) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        // Graceful first: SIGTERM triggers the server's shutdown hook (reaps its own
+        // `claude` children), then poll briefly before escalating to SIGKILL.
+        send_term(child.id());
+        let deadline = Instant::now() + Duration::from_millis(2000);
+        while Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(Some(_)) => return, // exited and reaped
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(_) => break, // try_wait errored: escalate
             }
         }
-        let _ = child.kill();
-        let _ = child.wait();
     }
+    #[cfg(not(unix))]
+    let _ = send_term;
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Wait for a watchdog whose server is gone to exit on its own (it checks every half second, so
+/// its `sleep` finishes rather than being orphaned), then kill it if it has not; always reaped.
+fn reap_watchdog(mut watchdog: Child) {
+    let deadline = Instant::now() + WATCHDOG_EXIT_GRACE;
+    while Instant::now() < deadline {
+        match watchdog.try_wait() {
+            Ok(Some(_)) => return,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => break,
+        }
+    }
+    let _ = watchdog.kill();
+    let _ = watchdog.wait();
 }
 
 // ── the exit watchdog (Unix) ────────────────────────────────────────────────
@@ -316,8 +391,13 @@ impl Drop for ServerGuard {
 ///
 /// Best-effort by design: if the watchdog can't spawn, the next cockpit launch still
 /// reuses/reclaims whatever is on the port.
+///
+/// Its standard streams are closed: it prints nothing, and an inherited stdout or stderr would
+/// keep the app's (or a test harness's) output pipe open after the app has gone. The handle is
+/// returned for the [`ServerGuard`] to reap; on `process::exit` it is simply never waited on,
+/// and the watchdog outlives the app as designed.
 #[cfg(unix)]
-fn spawn_watchdog(server_pid: u32) {
+fn spawn_watchdog(server_pid: u32) -> Option<Child> {
     let parent_pid = std::process::id();
     let script = format!(
         "while kill -0 {parent_pid} 2>/dev/null && kill -0 {server_pid} 2>/dev/null; do \
@@ -325,20 +405,31 @@ fn spawn_watchdog(server_pid: u32) {
          done; \
          kill -0 {parent_pid} 2>/dev/null || kill -TERM {server_pid} 2>/dev/null"
     );
-    match Command::new("sh").arg("-c").arg(script).spawn() {
-        // Detach: the watchdog is meant to outlive us; never wait on it.
-        Ok(_) => {}
-        Err(e) => eprintln!(
-            "[camerata-ui] could not start the server watchdog (pid {server_pid} may \
-             outlive the app if it is quit via process::exit): {e}"
-        ),
+    let spawned = Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match spawned {
+        Ok(watchdog) => Some(watchdog),
+        Err(e) => {
+            eprintln!(
+                "[camerata-ui] could not start the server watchdog (pid {server_pid} may \
+                 outlive the app if it is quit via process::exit): {e}"
+            );
+            None
+        }
     }
 }
 
 /// Non-Unix: no watchdog. Drop still kills the child; a child leaked through
 /// `process::exit` is reused (if healthy) or reclaimed by the next launch.
 #[cfg(not(unix))]
-fn spawn_watchdog(_server_pid: u32) {}
+fn spawn_watchdog(_server_pid: u32) -> Option<Child> {
+    None
+}
 
 // ── port takeover (moved verbatim from main.rs) ─────────────────────────────
 
@@ -390,6 +481,8 @@ pub struct ServerLaunchConfig {
     pub addr: String,
     /// The server binary to spawn when nothing healthy is on the port.
     pub bin: PathBuf,
+    /// Arguments for `bin` (none in production; a test runs a fake server as `/bin/sh <script>`).
+    pub args: Vec<String>,
     /// Extra env vars set on the child (tests: redirect `HOME` so the spawned server's
     /// persistence lands in a temp dir instead of the real per-user data dir).
     pub extra_env: Vec<(String, String)>,
@@ -406,6 +499,7 @@ impl ServerLaunchConfig {
         Self {
             addr: addr.to_string(),
             bin: resolve_server_bin(),
+            args: Vec::new(),
             extra_env: Vec::new(),
             health_timeout: Duration::from_secs(10),
             expected: ExpectedServer::for_this_app(),
@@ -446,7 +540,7 @@ pub async fn ensure_server_running(cfg: &ServerLaunchConfig) -> anyhow::Result<S
     for attempt in 1..=MAX_ATTEMPTS {
         // stdout/stderr inherit by default — server logs land in the app console,
         // exactly where the embedded BFF's logs used to go.
-        let mut child = server_command(cfg).spawn().map_err(|e| {
+        let child = server_command(cfg).spawn().map_err(|e| {
             anyhow::anyhow!(
                 "could not spawn camerata-server at {}: {e}\n\
                  (set CAMERATA_SERVER_BIN to the server binary, or `cargo build -p camerata-server`)",
@@ -459,13 +553,16 @@ pub async fn ensure_server_running(cfg: &ServerLaunchConfig) -> anyhow::Result<S
             cfg.bin.display(),
             cfg.addr
         );
-        spawn_watchdog(child.id());
+        let watchdog = spawn_watchdog(child.id());
+        // Owned from the first instant: if this future is dropped during the health wait (the
+        // app gives up on the start), the guard's Drop terminates the child and its watchdog.
+        let mut guard = ServerGuard::spawned(child, watchdog);
 
-        match wait_for_health(&base, &mut child, cfg.health_timeout).await {
-            WaitOutcome::Ready => return Ok(ServerGuard::spawned(child)),
+        match wait_for_health(&base, &mut guard, cfg.health_timeout).await {
+            WaitOutcome::Ready => return Ok(guard),
             outcome @ (WaitOutcome::ChildExited | WaitOutcome::TimedOut) => {
                 // Reap/terminate our failed child before touching the port.
-                drop(ServerGuard::spawned(child));
+                drop(guard);
 
                 // Startup race: another cockpit instance may have spawned a server that
                 // just became healthy (our child then died with AddrInUse). Reuse it
@@ -522,7 +619,7 @@ pub async fn ensure_server_running(cfg: &ServerLaunchConfig) -> anyhow::Result<S
 /// folders the app expects (pinned by `the_spawned_server_inherits_the_data_and_state_folders`).
 fn server_command(cfg: &ServerLaunchConfig) -> Command {
     let mut command = Command::new(&cfg.bin);
-    command.env(SERVER_ADDR_ENV, &cfg.addr);
+    command.args(&cfg.args).env(SERVER_ADDR_ENV, &cfg.addr);
     for (k, v) in &cfg.extra_env {
         command.env(k, v);
     }
@@ -712,6 +809,7 @@ mod tests {
         let cfg = ServerLaunchConfig {
             addr: server.uri().trim_start_matches("http://").to_string(),
             bin: PathBuf::from("/nonexistent/never-spawned"),
+            args: Vec::new(),
             extra_env: Vec::new(),
             health_timeout: Duration::from_secs(1),
             expected: expected(),
@@ -751,6 +849,7 @@ mod tests {
         let cfg = ServerLaunchConfig {
             addr: "127.0.0.1:8790".to_string(),
             bin: script,
+            args: Vec::new(),
             extra_env: vec![("CAMERATA_ENV_DUMP".to_string(), dump.display().to_string())],
             health_timeout: Duration::from_secs(1),
             expected: expected(),
@@ -831,6 +930,7 @@ mod tests {
         let cfg = ServerLaunchConfig {
             addr,
             bin: PathBuf::from("/nonexistent/never-spawned"),
+            args: Vec::new(),
             extra_env: Vec::new(),
             health_timeout: Duration::from_secs(1),
             expected: expected(),
@@ -839,16 +939,151 @@ mod tests {
         assert!(!guard.owns_child());
     }
 
-    // ── the real thing: spawn the built camerata-server binary ──────────────
+    // ── no child is left behind (#82) ───────────────────────────────────────
+
+    /// An ephemeral free address (bind :0, read it back, release it).
+    fn free_addr() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr").to_string();
+        drop(listener);
+        addr
+    }
+
+    /// Whether `pid` is still in the process table. A zombie counts: a child that exited but was
+    /// never waited on is still ours to reap.
+    #[cfg(unix)]
+    fn present(pid: &str) -> bool {
+        Command::new("kill")
+            .args(["-0", pid])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    /// The pids of the exit watchdogs ([`spawn_watchdog`]) that watch `server_pid`. A watchdog's
+    /// command line names the server pid it watches.
+    #[cfg(unix)]
+    fn watchdogs_of(server_pid: &str) -> Vec<String> {
+        let out = Command::new("pgrep")
+            .args(["-f", &format!("kill -0 {server_pid} ")])
+            .output()
+            .expect("pgrep runs");
+        String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Wait (bounded) for every pid in `pids` to leave the process table. Whatever is still
+    /// there at the deadline is killed (so a failing test leaves nothing running) and returned.
+    #[cfg(unix)]
+    async fn left_behind(pids: &[String]) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while pids.iter().any(|p| present(p)) && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let left: Vec<String> = pids.iter().filter(|p| present(p)).cloned().collect();
+        for pid in &left {
+            let _ = Command::new("kill").args(["-9", pid]).output();
+        }
+        left
+    }
+
+    /// A child the guard has already reaped (the health wait's `try_wait` saw it exit) is not
+    /// signalled again: its pid is free, and the OS may have handed it to another process.
+    #[cfg(unix)]
+    #[test]
+    fn terminate_never_signals_a_child_already_reaped() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("sh runs");
+        // Reaped: the status is kept, so `try_wait` answers from it from now on.
+        child.wait().expect("sh exits");
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+        let mut signalled = Vec::new();
+        terminate_with(child, |pid| signalled.push(pid));
+        assert_eq!(signalled, Vec::<u32>::new(), "a reaped pid was signalled");
+
+        // A live child is still sent SIGTERM first, and is gone afterwards.
+        let child = Command::new("sleep").arg("30").spawn().expect("sleep runs");
+        let pid = child.id();
+        let mut signalled = Vec::new();
+        terminate_with(child, |pid| {
+            signalled.push(pid);
+            send_term(pid);
+        });
+        assert_eq!(signalled, vec![pid]);
+        assert!(
+            !present(&pid.to_string()),
+            "pid {pid} still in the process table"
+        );
+    }
+
+    /// The app may give up on a start while the server is still coming up (the window closes,
+    /// the launcher's own deadline passes): the start future is dropped mid health wait. The
+    /// child it spawned, and the watchdog started with it, must not outlive that.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_start_given_up_on_during_the_health_wait_leaves_no_child() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let pid_file = scratch.path().join("pid");
+        // A fake server that records its pid and never answers health.
+        let script = scratch.path().join("fake-server.sh");
+        std::fs::write(
+            &script,
+            format!("echo $$ > '{}'\nexec sleep 30\n", pid_file.display()),
+        )
+        .expect("script");
+        let cfg = ServerLaunchConfig {
+            addr: free_addr(),
+            bin: PathBuf::from("/bin/sh"),
+            args: vec![script.display().to_string()],
+            extra_env: Vec::new(),
+            health_timeout: Duration::from_secs(30),
+            expected: expected(),
+        };
+
+        // Boxed, so `drop(start)` below drops the future itself.
+        let mut start = Box::pin(ensure_server_running(&cfg));
+        let began = Instant::now();
+        let server_pid = loop {
+            tokio::select! {
+                result = &mut start => panic!("the start ended before it was given up on: {result:?}"),
+                () = tokio::time::sleep(Duration::from_millis(20)) => {}
+            }
+            if let Ok(text) = std::fs::read_to_string(&pid_file) {
+                if !text.trim().is_empty() {
+                    break text.trim().to_string();
+                }
+            }
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "the fake server never started"
+            );
+        };
+        let mut pids = watchdogs_of(&server_pid);
+        assert_eq!(pids.len(), 1, "one watchdog per spawn: {pids:?}");
+        pids.push(server_pid.clone());
+
+        drop(start);
+
+        let left = left_behind(&pids).await;
+        assert!(
+            left.is_empty(),
+            "still running after the start was dropped: {left:?} (server {server_pid})"
+        );
+    }
 
     /// Integration proof for the whole ladder: resolve the REAL built server binary,
     /// spawn it on a scratch port, wait for health, hit an endpoint, drop the guard,
-    /// and assert the process is gone. Skips (loudly) if the binary hasn't been built
-    /// (`cargo build -p camerata-server` first).
+    /// and assert the process AND its exit watchdog are gone. Skips (loudly) if the binary
+    /// hasn't been built (`cargo build -p camerata-server` first).
     ///
-    /// The child's HOME is redirected to a temp dir so the server's persistence
-    /// (`dirs::data_dir()` → `$HOME/Library/Application Support` on macOS) never
-    /// touches the real per-user camerata data.
+    /// Nothing is left behind on success or on failure: the scratch HOME is a `TempDir`, the
+    /// guard terminates the server and reaps the watchdog when it drops (also while a failed
+    /// assertion unwinds) and the final check kills anything it finds still running before it
+    /// fails. The server runs offline and off the keychain, like every Camerata binary a test
+    /// starts (`camerata_test_env::offline_command`).
     #[tokio::test]
     async fn spawns_real_server_waits_healthy_and_kills_on_drop() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -862,23 +1097,16 @@ mod tests {
         };
 
         // A scratch HOME so the child's persistence never touches real user data.
-        let scratch = std::env::temp_dir().join(format!(
-            "camerata-ui-server-proc-test-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&scratch).expect("scratch HOME");
-
-        // An ephemeral free port (bind :0, read it back, release it).
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        let addr = listener.local_addr().expect("addr").to_string();
-        drop(listener);
+        let scratch = tempfile::tempdir().expect("scratch HOME");
+        let scratch = scratch.path();
 
         // The inspection's own folders (#566): the child is told them, and its health names them.
         let data = scratch.join("data");
         let state = scratch.join("state");
         let cfg = ServerLaunchConfig {
-            addr,
+            addr: free_addr(),
             bin,
+            args: Vec::new(),
             extra_env: vec![
                 ("HOME".to_string(), scratch.display().to_string()),
                 ("CAMERATA_DATA_DIR".to_string(), data.display().to_string()),
@@ -886,8 +1114,14 @@ mod tests {
                     "CAMERATA_STATE_DIR".to_string(),
                     state.display().to_string(),
                 ),
-                // Keep the child fully offline/inert: no GitHub polling from a test.
+                // Keep the child fully offline/inert: no GitHub polling, no download, no
+                // keychain prompt from a test.
                 ("CAMERATA_GITHUB_TOKEN".to_string(), String::new()),
+                (camerata_test_env::OFFLINE_ENV.to_string(), "1".to_string()),
+                (
+                    camerata_test_env::NO_KEYCHAIN_ENV.to_string(),
+                    "1".to_string(),
+                ),
             ],
             health_timeout: Duration::from_secs(15),
             expected: ExpectedServer {
@@ -907,6 +1141,8 @@ mod tests {
             "nothing was on the scratch port; must have spawned"
         );
         let pid = guard.pid().expect("spawned guard has a pid");
+        #[cfg(unix)]
+        let watchdogs = watchdogs_of(&pid.to_string());
 
         // The server answers a real endpoint, not just /api/health.
         let rules: serde_json::Value = probe_client()
@@ -925,21 +1161,21 @@ mod tests {
             "the spawned server runs on the inspection's own folders"
         );
 
-        // Drop the guard → the child must be terminated (SIGTERM path) and reaped.
+        // Drop the guard → the child must be terminated (SIGTERM path) and reaped, and the
+        // watchdog started with it reaped too.
         drop(guard);
-        // Guard::drop reaps the child itself, so by now the PID must be gone (modulo
-        // PID reuse, which a fresh scratch machine won't hit in milliseconds).
         #[cfg(unix)]
         {
-            let alive = Command::new("kill")
-                .arg("-0")
-                .arg(pid.to_string())
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false);
+            assert_eq!(watchdogs.len(), 1, "one watchdog per spawn: {watchdogs:?}");
+            // Guard::drop reaps both itself, so by now neither pid may be in the process table
+            // (modulo PID reuse, which a fresh scratch machine won't hit in milliseconds).
+            let mut pids = watchdogs;
+            pids.push(pid.to_string());
+            let alive: Vec<String> = pids.iter().filter(|p| present(p)).cloned().collect();
+            let _ = left_behind(&alive).await;
             assert!(
-                !alive,
-                "spawned server pid {pid} still alive after guard drop"
+                alive.is_empty(),
+                "still in the process table after the guard dropped: {alive:?} (server {pid})"
             );
         }
         // And the port must answer nothing.
@@ -947,7 +1183,5 @@ mod tests {
             decide_reuse_or_spawn(&cfg.base_url(), &cfg.expected).await,
             LaunchDecision::SpawnNew
         );
-
-        let _ = std::fs::remove_dir_all(&scratch);
     }
 }

@@ -9,7 +9,7 @@ use crate::*;
 pub(crate) async fn get_feature_flags(
     State(state): State<AppState>,
 ) -> Json<crate::feature_flags::FeatureFlags> {
-    Json(state.feature_flags.clone())
+    Json(state.feature_flags)
 }
 
 // ── Development context ──────────────────────────────────────────────────────
@@ -110,7 +110,7 @@ pub(crate) async fn development_context(State(state): State<AppState>) -> Json<s
                 decision_count: uow.decisions.len(),
                 sign_off: uow.sign_off.clone(),
                 updated: uow.updated.clone(),
-                gate_provenance: uow.gate_provenance.clone(),
+                gate_provenance: uow.gate_provenance,
             }
         })
         .collect();

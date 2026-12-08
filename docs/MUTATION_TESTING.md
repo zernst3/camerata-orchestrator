@@ -19,9 +19,17 @@ tests would not catch a real bug.
 | run store lock order (#644) | 2026-12-06 | `run_store.rs`, the changed functions only (`--re` on `liveness_of`, `lock_file_is_empty`, `RunLock`, `lock_saved_run`, `load_record`, `load_record_bytes`, `no_saved_run`, `dir_of`, `RunStore::open_with`, `open_locked`, `restore_run_json_as_opened_on_drop`, `record_as_opened`, `record_release_from_app`, `check_resume_as`, `open_for_resume`, `open_for_rerun`, `prune_runs_in`): 52 mutants, 32 caught, 2 missed, 0 timeouts, 18 unviable. After the fix for the two misses, a rerun of `liveness_of` and the new `liveness_from_content`: 8 mutants, 4 caught, 0 missed, 4 unviable. Nothing left missed | cargo-mutants 27.1.0, `--in-place --test-tool nextest --cargo-arg=--lib`, the run store, run import and cockpit resume tests of `camerata-server`, about 90 minutes. Both misses were in the fallback for a lock that cannot be probed (heartbeat age and process check), which no test reached; it is now `liveness_from_content` and `run_store/tests/lock_order.rs` kills both. Unviable: a `Default::default()` for a type with none and `+` or `/` between two times |
 | run store lock order, review round 2 (#644) | 2026-12-07 | `run_store.rs` and `run_store/recheck.rs`, the functions round 2 changed (`--re` on `RunLock::acquire`, `RunLock::take`, `lock_saved_run`, `restore_run_json_as_opened_on_drop`, `open_for_resume`, `open_for_rerun`, `prune_runs_in`, `opened_as_checked`): 28 mutants, 19 caught, 2 missed, 7 unviable. After two new tests, a rerun of `lock_saved_run` and `prune_runs_in`: 17 mutants, 16 caught, 0 missed, 1 unviable. Nothing left missed | cargo-mutants 27.1.0, `--in-place --test-tool nextest --cargo-arg=--lib`, the run store, run import and resume tests of `camerata-server` less the two 30k-site calibration tests (about 25 minutes each in a debug build, and no run store code of theirs changed) and the two root-only recheck tests, about 85 minutes in all. The recheck's comparison is now `opened_as_checked`, and all four of its mutants are caught (review nit 7). The name filter also matched two mutants outside these functions, neither in code this PR changes: a field of `ReportVersion` in `recheck_saved_run` (caught) and the `cost_complete` field of `ActualUsage` in `add_spend` (missed). Unviable: `Default::default()` for types with none |
 | long network wait test keys (#830) | 2026-12-08 | one hand-made mutant, the long network wait removed (`NETWORK_WAIT_STEPS[..0]` in `NetworkWait::run`, so a dropped call ends at once as if its wait ran out): the three test sleepers keyed on the wait's one minute step all fail (`the_cockpit_stop_during_a_network_wait_sends_nothing_more`, `the_synchronous_route_waits_out_a_brief_drop_and_finishes_like_an_uninterrupted_run`, `a_stop_during_the_synchronous_routes_network_wait_sends_nothing_more`). The base's job path test, keyed on the 30 second step, passed under the same mutant | by hand, not cargo-mutants: the mutant is one line in `crates/llm/src/network_wait.rs`, applied, the three `camerata-server` tests run, then reverted. The waits the mutant run recorded were 2, 8 and 30 seconds: the transport's quick retries pass through the same test sleeper, which is why a sleeper keyed on 30 seconds proves nothing about the long wait |
+| due decision and slot claim (#492) | 2026-12-07 | Round 1: app-core `schedule_due.rs`: 53 mutants, 34 caught, 8 timeouts, 9 unviable, 2 missed. The 8 timeouts each make the month walk loop forever (a month that never moves, or a slot time that never counts), so the hang is the catch. The misses: the `Debug` form of `DueFacts` (`the_facts_print_what_they_hold_but_the_liveness_function` kills it) and one equivalent, ledgered below. Server, the claim and the locked write (`for_due`, `ClaimError`, `claim`, `claim_text`, `locked_append`, `append_text`): 8 mutants, 3 caught, 5 unviable, 0 missed. Round 2 (review fixes): app-core `DueFacts`, `Due::lines`, `Due::missed_lines`: 5 mutants, 3 caught, 2 unviable, 0 missed; server `claim_text` (the superseded month): 6 mutants, 4 caught, 1 unviable, 1 missed, equivalent and ledgered below. Review round 2 (the all-or-nothing claim, torn lines anywhere, the stopped run): server `check_one_decision`, `month_of`, `claim_text`, `is_cut_off`, `parse_history`, `append`, `claim` and the two error `Display` forms: 31 mutants, 27 caught, 3 unviable, 1 missed (the superseded check again, equivalent and ledgered below); app-core `stopped_run`, `standing`, `slot_states`: 13 mutants, 10 caught, 3 unviable, 0 missed. A hand mutant cargo-mutants does not make, the `file.lock()` call taken out, fails six claim tests (the three thread races, the two-process race and both held-lock tests) | cargo-mutants 27.1.0, `--in-place`, nextest; app-core with the crate's own tests (7 minutes; review round 2 under 2 minutes), the server with `--cargo-arg=--lib` and the library tests named `schedule_history` (about 10 and 8 minutes; review round 2 about 50 minutes over two runs, the second with `--iterate`). Every unviable mutant is a `Default::default()` for a type with none |
+| Fix work counts (#412) | 2026-12-07 to 08 | `crates/server/src/fix_work_counts.rs`, the whole file on the round 3 code: 192 mutants, 185 caught, 2 missed, 0 timeouts, 5 unviable; catch rate 98.9% (185 caught over 187 caught and missed). The 2 missed were `StateCounts::fixed` with `-` turned to `+` in `delivered - delivered_not_verified` and in `merged - merged_not_verified`: `check` still refused the tampered counts, but by a later check, not as more fixed findings than findings in a fixed state. `a_delivered_or_merged_not_verified_finding_marked_fixed_is_more_than_the_fixed_states` kills both, and the rerun of `StateCounts::fixed` caught 10 of 10. Nothing left missed | cargo-mutants 27.1.0, `--in-place --cap-lints false --cargo-arg=--lib`, nextest with `-E 'test(/fix_work_counts/)'` (the library tests only, as before), one job, about 3 hours 20 minutes (about 65 seconds a mutant). This replaces the partial round 2 run (30 of 148) and the round 1 run (98 mutants, 0 missed). The unviable ones replace a return value with a default the type does not have (`WorkState::of`, `fix_work_counts`, `finish`, `sealed_by_key` and `holding_of`) |
+| release gate PDF guard (#281, PR 846 round 2) | 2026-12-07 to 08 | `crates/server/src/release_gate.rs`, the whole file: 50 mutants. First run: 44 tested (27 caught, 3 missed, 14 unviable) before its two hour limit; the 3 misses were the no-tree README sentence's insert point (`+` to `-` and `+` to `*`) and `ReleasedZip::package_record` returning a default. Rerun with `--iterate` after the new test (the 3 misses and the 6 untested): 7 caught, 1 missed, 1 unviable. Final: 34 caught, 15 unviable, 1 missed, 0 timeouts; the one missed is killed by an existing test outside the run's filter (below) | cargo-mutants 27.1.0, `--in-place --cap-lints false --test-tool nextest --cargo-arg=--lib`, the server's `release_gate::` tests plus `report_export::tests::whole_file` and `report_export::addition_tests` (which compile through the test wrapper), less the root-only `operator_path_tests::the_gate_refuses_the_operators_home_directory_on_every_surface` (it fails in the baseline when the tests run as root); the rerun added `client_source::e2e_tests::export_product_works_after_restart_and_records_package`. About 2 hours and 35 minutes. Every unviable mutant is a `Default::default()` for a type with no default |
+| inspection date fixed at run start (#780) | 2026-12-07 | scoped to the changed functions (`--re` on `scan_instant`, `require_inspection_date`, `stamp_inspection_date`, the run clock and the two refusal types' `Display`, in `run_clock.rs`, `run_store/inspection_date.rs`, `report_export/classification.rs` and `release_gate.rs`): 31 mutants, 14 caught, 1 missed, 16 unviable. The miss was `honoured -> true`, which the crate's own unit tests cannot see (they always honour the fixed clock); `crates/server/tests/run_clock_offline_gate.rs` links the library as the binary does and kills it, and a rerun of `honoured` caught 3 of 3. Final: 15 caught, 0 missed, 16 unviable | cargo-mutants 27.1.0, `--in-place --cap-lints false --test-tool nextest --cargo-arg=--lib`, tests filtered to the inspection date, run clock, scan instant, report version, marking, scorecard and export context tests, 42 minutes; the rerun used `--cargo-arg=--test=run_clock_offline_gate`. The file filter also took 11 field deletions in `apply_zero_finding_evidence_check` (the same file, code this change does not touch and these tests do not drive); all 11 were missed and are outside this scope. Not mutated: the stamping calls in `inspect_cmd.rs` and `lib.rs` and the field set in `RunStore::create`, which the kill and resume tests, the cockpit "Run what remains" test and `the_run_record_saves_the_start_and_a_resume_after_midnight_keeps_it` hold. Unviable: a `DateTime` built from a default the type does not have |
 | report export | not yet run | | open item in the repo hardening work order |
+| one place grouping and one class (#285) | 2026-12-07 | 41 mutants: 34 caught, 0 missed, 0 timeouts, 7 unviable; catch rate 100% (caught over caught and missed) | cargo-mutants 27.1.0, `--in-place`, about three hours over two sittings (the first stopped after 24 mutants and `--iterate` ran the other 17). Targeted with `--file` on `review_tree/places.rs` and `report_export/marking.rs` and `--re` on the grouping and the class mapping (`group_by_place`, `places_of`, `merge_places_where`, `PlaceMergeBlock::of`, `place_key`, `class_of_bucket`, `place_precedence`, `class_of_place`, `class_of_fix`, `FixClass::is_for_action`, `fix_order_word`), the server's library tests filtered to `review_tree report_export xlsx_export`. No survivor, so no new test; the seven unviable mutants do not compile (a `Decision` built without its `revoked_at` field, and default values for types that have none: `PlaceNode`, `Place` and a generic row) |
 | integrity gate | not yet run | | open item in the repo hardening work order |
+| child process reaping (#82) | 2026-12-07 | `sweep_leftover_empty_cwds_in` and `sweep_leftover_empty_cwds`: 10 mutants, 10 caught (3 missed before the symlink and start-up tests). `cargo_check_command`: 3 mutants, all unviable. `server_process.rs` not run | see "Child process reaping" below |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
+| camerata-checks `model_calls` (model call sites, #458) | 2026-12-07 | Round 2 run over every file of the module: 774 mutants: 527 caught, 55 missed, 0 timeouts, 192 unviable in the first run. After `model_calls/tests/mutation_kills_round2.rs` and the new review tests, reruns of the misses caught 41 of the 55. Final: 568 caught, 14 missed, 192 unviable; catch rate 97.6% (caught over caught and missed). The 14 are ledgered as equivalent below. Round 1 (2026-12-06, six files): 526 mutants, final 388 caught, 9 missed, 129 unviable | cargo-mutants 27.1.0 on all eleven files, `mod.rs` and `table.rs` included, in two shards of about 41 and 34 minutes, then reruns of the misses of 8 and 9 minutes. In `table.rs` the rows are mutated too: each row fills its fields over `sdk(...)` defaults, so a mutant can delete a field, and a test reads every row by a call. Round 3 (2026-12-07: scope of a reassigned client, duplicate keys and spreads, the other cloud clients, the shared-variable reason, class-body and wildcard writes) has not been mutation-run yet; the counts above are round 2's |
+| agent finder rule index (#787) | 2026-12-07 | 43 mutants: 41 caught, 1 missed, 1 timeout; catch rate 97.6% (caught over caught and missed, the timeout left out). Rerun of the missed one after the fix: caught | cargo-mutants 27.1.0 with `--in-diff` on the change, narrowed to the read check and the rule files (`check_with_shown`, `rule_file_paths`, `rule_file_stem`, `Checklist::rule_files`, `is_rule_file_path`, `is_engine_text_path`, `rules_message`), the agent finder's own tests only (`--lib -- agent_finder::`). About 68 minutes with two jobs. The miss was the guard that renames an id of only dots (`.` or `..`) to `rule_...`; `an_id_of_only_dots_gets_a_named_file_never_a_dot_file` now kills it. The timeout is `delete !` in `rule_file_paths`, which makes the loop that keeps file names unique never end. The run used `TMPDIR` outside `/tmp`, because a CLI agent test refuses a room folder under `/tmp` and cargo-mutants otherwise copies the tree there |
 | schedule history (#493) | 2026-12-06, round 2 2026-12-07 | Round 1: app-core `schedule_history.rs`: 84 mutants, 65 caught, 0 missed, 19 unviable. Server `schedule_history.rs` (the run mapping and the store): 38 mutants, 31 caught, 0 missed, 7 unviable. Round 2 (the #271 transitions, the folder sync): app-core `schedule_history.rs` again: 82 mutants, 63 caught, 0 missed, 19 unviable. Server, the changed store functions (`append_text`, `open_to_append`, `missing_folders`, `folders_to_sync`): 25 mutants, 19 caught, 4 missed, 2 unviable; the 4 were in the untested branch for a file created by another writer between two opens, so `open_to_append` now tries `create_new` first and opens the existing file only on AlreadyExists. Its rerun: 5 mutants, 2 caught, 1 missed, 2 unviable. The one left is ledgered as equivalent below | cargo-mutants 27.1.0, `--in-place`, nextest; the app-core runs used the crate's own tests, the server runs the server library tests named `schedule_history` (round 1 about 68 minutes; round 2 55 and 9 minutes). The run mapping did not change in round 2 (docs only), so its round 1 result stands. The first app-core run missed 6 (Display forms and two accessors); `the_plain_forms_are_the_values_themselves` kills them |
 | AI pattern rules (#371: `crates/checks/src/ai_app/patterns/`) | 2026-12-06 | 230 mutants: 141 caught, 53 missed, 36 unviable, 0 timeouts. Rerun of the 53 after the kill tests: 49 caught, 4 missed, all four ledgered as equivalent below (190 caught over 194 caught and missed, 97.9%) 2026-12-06 rerun after the round 2 and 3 changes (server data bodies, the call destination, the `apiKey` value, the runtime fact): 386 mutants in `browser_provider.rs`, `code.rs` and `runtime.rs`, each tested. 11 missed, all ledgered as equivalent below; 5 timeouts, each a mutant that makes a scan loop forever; the rest caught or unviable | cargo-mutants 27.1.0, about 22 minutes, `--in-place` on `runtime.rs`, `browser_provider.rs`, `code.rs` and `mod.rs`, the `ai_app::patterns` tests only. Every `runtime.rs` mutant was caught in the first run. The rerun took about three hours on a loaded machine in three passes (a first run stopped before its deadline, then two `--iterate` runs that test only what is missed or untested). Every `runtime.rs` mutant was caught again |
 | cross-run pairing (#534) | 2026-12-07 | `repeatability::pair_runs` and the agent finder note's `run_diff::diff_runs`: 18 mutants, 18 caught, 0 missed, 0 timeouts, 0 unviable | cargo-mutants 27.1.0 with `--file` on `repeatability.rs` and `run_diff.rs`, `-F 'pair_runs|run_diff.rs.*diff_runs'` and the server lib tests filtered to `run_diff`, `repeatability` and `match_runs`. Finding identity is the risk class: every operator of the site pass (same repo, path and rule, the window bound) and the note's pair bookkeeping is killed by a named test |
@@ -86,6 +94,24 @@ were left out of the run's test filter: they make the run folder read-only to fo
 write, which a root user (the container the run was made in) is not refused, so they fail there
 on the base branch too and cargo-mutants refuses a failing baseline.
 
+## Release gate PDF guard (#281)
+
+The run on `release_gate.rs` (PR 846, review round 2) missed three mutants at first. Two were the
+place of the README's sentence for a report with no review tree: `at + len` becoming `at - len`
+or `at * len` in `assemble_package`. No test reached the branch, because sealing a report always
+builds its tree, so the sentence is written only for a report whose tree was taken away after
+sealing. `a_report_with_no_review_tree_adds_its_sentence_right_after_the_tickets_paragraph`
+(`release_gate/readme_tests.rs`) does that and checks the sentence follows the tickets paragraph
+directly; both mutants now fail it. The third, `ReleasedZip::package_record` returning a default
+record, is held by `client_source::e2e_tests::export_product_works_after_restart_and_records_package`
+(the delivered zip's SHA-256 and manifest), which the first run's filter left out; the rerun
+included it and caught it.
+
+One mutant is left missed in the run's own terms: `cover_version_problems` returning no problems.
+It is killed by `report_export::report_version_tests::the_version_check_refuses_when_the_manifest_cannot_be_read`,
+which the filter did not include; applied by hand, that test fails and the other eight version
+tests pass.
+
 ## How to run
 
 ```
@@ -102,6 +128,26 @@ are on for this run only.
 ```
 CARGO_INCREMENTAL=1 cargo mutants -p camerata-ai-detect --in-place
 ```
+
+The model call-site extractor (#458) is a module of `camerata-checks`, so its run is limited to its
+files and to its own tests by name; `--iterate` then retests only the mutants the last run missed.
+
+```
+CARGO_INCREMENTAL=1 cargo mutants -p camerata-checks --in-place \
+  -f crates/checks/src/model_calls/ecma.rs -f crates/checks/src/model_calls/ecma_values.rs \
+  -f crates/checks/src/model_calls/ecma_writes.rs -f crates/checks/src/model_calls/python.rs \
+  -f crates/checks/src/model_calls/python_values.rs \
+  -f crates/checks/src/model_calls/python_writes.rs -f crates/checks/src/model_calls/receiver.rs \
+  -f crates/checks/src/model_calls/resolve.rs -f crates/checks/src/model_calls/scoped.rs \
+  -f crates/checks/src/model_calls/mod.rs -f crates/checks/src/model_calls/table.rs \
+  -- --lib -- model_calls
+```
+
+Since round 2 of its review the run covers every file of the module: `mod.rs` (which files are read,
+and what a stopped reader reports) and the functions in `table.rs` (`hints`, a prefilter, and
+`methods_named`) can drop a call too. The table's rows are mutated as well: each row sets its
+fields over the defaults of `sdk(...)`, and cargo-mutants deletes one field at a time, so a row
+no call reads shows up as a survivor. `mutation_kills_round2.rs` reads each such row by a call.
 
 The new branch in the server that sets the `AI app` label (`detect_frameworks` and
 `detect_stack_with_ai_manifests` in `onboard/propose.rs`) is not mutated, since each mutant would
@@ -139,6 +185,59 @@ starts, so a review found that bug by hand: starting at `+ 2` let `'\''` close o
 escapes, and a `'"'` after it then hid the next host. `edge.rs` has a Rust and a C case for it,
 each failing before the fix.
 
+## camerata-checks `model_calls`
+
+The first run missed 111 mutants. `model_calls/tests/mutation_kills.rs` kills 102 of them: renamed
+and member `require` bindings, which constructions are SDK clients, where a client stored on `this`
+or `self` is visible, options objects held in constants or spread, shorthand options, the Vercel AI
+SDK model value through constants, the constant-hop limit on every path in both languages, shadowing
+by parameters and locals, scopes through objects, assignments, fields and lambdas, Python import
+aliases, dict entries, class attributes and `os.environ`. They also pin the exact length and key-shape limits.
+Writing them settled one behaviour: a chain of constants is named by the constant that holds the
+value in the code (`C0` in `const C1 = C0`), which is where a reader would change it.
+
+Nine survivors of the first run are equivalent and are ledgered here; all nine survive the round 2
+run too:
+
+- `worth_parsing` returning `true`. It is a speed filter only: a file with none of the table's
+  names has no import, client or call the extractor could match, so parsing it gives nothing.
+- The guard `v.kind() == "identifier"` in `Imports::add_require` returning `true`. The other value
+  kinds of a `{ key: value }` pattern (a nested pattern or a default) insert a key no code looks up,
+  so the names the file uses are bound the same way.
+- The three guards in the JavaScript `assigned_key` (`is("value")` twice and `is("right")`)
+  returning `true`, and the guard on `right` in the Python `assigned_key`. A construction can only be
+  the value of a declarator or field, and a construction on the left of an assignment has a member
+  or subscript as its parent, never the assignment, so the guard never sees a false case.
+- The guard `object.kind() == "object"` in `option` returning `true`. The only extra case it lets
+  through is a constant that aliases another constant object (`const A = B`), which it then reads
+  correctly; every other kind still ends as "built outside".
+- The guard `expr.kind() == "assignment"` in Python `record_assignment` returning `true`. It differs
+  only for an augmented assignment to a name the module never assigned, which fails at runtime.
+- `&&` becoming `||` in `shared_operation`. The shape rule matches method paths of two segments or
+  more, and every such path in the table has one known operation, so the shapes never disagree and
+  never lack one. `every_method_path_the_shape_rule_can_match_has_one_known_operation` fails if a
+  table change ever breaks that.
+
+Round 2 (2026-12-07) ran every file of the module, and new tests kill 41 of its 55 misses. In
+`review_values.rs`: the JavaScript write tracking (`++`, `delete`, a write to another key and a loop
+with no declaration). In `mutation_kills_round2.rs`: each Python member write on its own, an aliased
+import, a walrus in a lambda, a `global` in a nested function, the table rows no other test read
+(the Vercel factories and provider functions, the LangChain and LlamaIndex wrappers and Google's
+`GenerativeModel`), which rows cite a second page and the shape rule across the three Anthropic
+packages. Nine of the 14 left are the ledger above; five more are equivalent:
+
+- `at + 1` becoming `at * 1` in `option`, the start of the spread check after the matched key.
+  `members[at]` is the matched pair or shorthand, never a spread, so starting one member earlier
+  finds the same spreads.
+- Deleting the arm `"identifier" => Vec::new()` in Python `member_targets`. The default arm returns
+  the targets among an identifier's named children, and it has none.
+- Deleting `provider` from the `@anthropic-ai/bedrock-sdk` and `@anthropic-ai/vertex-sdk` rows.
+  Every client in those rows is hosted, so a call through one always takes the hosted reason, and a
+  call the shape rule finds takes the "made in another file" reason. The row's provider is never
+  read; it states the model maker for a reader.
+- `hints` returning `vec![""]`. Every file contains the empty string, so every file is parsed: the
+  same as `worth_parsing` returning `true` above, a speed filter only.
+
 ## Schedule history (#493)
 
 One survivor is equivalent and is ledgered here:
@@ -148,6 +247,39 @@ One survivor is equivalent and is ledgered here:
   any other error from that create (a missing folder, no permission to create) means the file is
   not there, so the mutant's open of an existing file fails too and the append still returns an
   error. Only the error's wording can differ, and no caller reads it beyond showing it.
+
+## Child process reaping
+
+The first run over the new empty working folder sweep (`api-types/src/claude_cli.rs`) missed
+three mutants. Two replaced the start-up entry point's result with `0` or `1`, which no test
+called: `the_start_up_sweep_reads_the_system_temp_folder` now plants a gone process's folder in the
+system temp folder and checks it is removed. The third turned `!is_dir || pid == own` into
+`!is_dir && pid == own`, which only a link can tell apart (removing a plain file as a folder fails
+anyway): the sweep test now plants a link with a gone process's name and checks it is left alone.
+
+cargo-mutants does not delete a method call, so it never drops `.kill_on_drop(true)` from
+`cargo_check_command` (`preview/src/verify.rs`); its three mutants replace a return value with
+`Default::default()`, which does not compile for those types. The flag is covered by
+`a_dropped_cargo_check_future_kills_the_child`, which fails without it.
+
+`ServerGuard`'s drop, `reap_watchdog` and the ownership change in `ensure_server_running`
+(`ui/src/server_process.rs`) were not mutated: each mutant rebuilds the desktop binary. Their tests
+are `spawns_real_server_waits_healthy_and_kills_on_drop` and
+`a_start_given_up_on_during_the_health_wait_leaves_no_child`, each shown failing before the change.
+
+## Due decision and slot claim (#492)
+
+Two survivors are equivalent and are ledgered here:
+
+- In `next_slot_time` (`crates/app-core/src/schedule_due.rs`), `at > now` replaced with `at >=
+  now`. The function is called only when no slot is pending. A month whose slot time is at or
+  before `now` and that counts would be pending, so every month that counts there already has its
+  slot time after `now`, and the two comparisons give the same answer. The check stays so the
+  function is right on its own.
+- In `claim_text` (`crates/server/src/schedule_history.rs`), `newest > month` replaced with
+  `newest >= month` in the superseded check. A decision with a line for the newest month has
+  already returned "already claimed" earlier in the function, so no line of that month reaches
+  the comparison. (Round 1 wrote the check as `m > month` per line; the same reasoning held.)
 
 ## AI pattern rules (#371)
 

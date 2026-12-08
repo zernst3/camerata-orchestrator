@@ -120,15 +120,15 @@ fn report_with(not_judged: bool) -> ScanReport {
     report
 }
 
-fn package_of(report: ScanReport, options: ReportOptions) -> ProductPackage {
+fn package_of(report: ScanReport, options: &ReportOptions) -> ProductPackage {
     let sealed = report.seal();
     let reviewed = || crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
-    let json = build_report_json(&reviewed(), None, &options);
+    let json = build_report_json(&reviewed(), None, options);
     let data = render_data_json(&json).expect("data.json renders");
     assemble_package(
         &reviewed(),
         None,
-        &options,
+        options,
         STEM,
         (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
     )
@@ -165,7 +165,7 @@ fn the_fixture_has_a_fit_a_no_fit_and_a_not_judged_id() {
 /// Done-when 4: the counts check balances, and the gate releases the package.
 #[test]
 fn the_counts_check_balances_on_a_package_with_fitted_and_unfitted_rows() {
-    let package = package_of(judged_report_with_rule_fits(), client_options());
+    let package = package_of(judged_report_with_rule_fits(), &client_options());
     let report_json = package.report_json.clone();
     assert_eq!(
         report_json.counts.problems.total, 3,
@@ -249,7 +249,7 @@ fn nothing_of_the_rule_candidate_list_is_in_a_released_package() {
         } else {
             judged_report_with_rule_fits()
         };
-        let package = package_of(report, options);
+        let package = package_of(report, &options);
         let data_json = package.data_json.clone();
         let stem = package.stem.clone();
         let released = if internal {
@@ -321,7 +321,7 @@ fn a_checklist_rule_with_a_fitted_finding_never_reads_clean() {
             ));
             crate::rule_fit::finish(&mut report, block);
         }
-        package_of(report, client_options())
+        package_of(report, &client_options())
     };
     let result_of = |package: ProductPackage| -> (String, bool) {
         let healthy = package
@@ -372,7 +372,7 @@ fn a_client_package_with_an_id_not_judged_is_refused_and_an_internal_one_is_mark
     let report = report_with_rule_fits();
     let hold = crate::rule_fit::hold_reason(1).unwrap();
     assert!(report.incomplete_reasons().contains(&hold));
-    let Err(refused) = release(package_of(report.clone(), client_options())) else {
+    let Err(refused) = release(package_of(report.clone(), &client_options())) else {
         panic!("a client package of a run with an id not judged is refused");
     };
     let why = refused.to_string();
@@ -382,7 +382,7 @@ fn a_client_package_with_an_id_not_judged_is_refused_and_an_internal_one_is_mark
         internal: true,
         ..client_options()
     };
-    let released = release_internal(package_of(report, internal)).expect("internal is released");
+    let released = release_internal(package_of(report, &internal)).expect("internal is released");
     let entries = read_zip_entries(&released.bytes).unwrap();
     let readme = String::from_utf8_lossy(&entries[README_TXT]).to_string();
     let manifest = String::from_utf8_lossy(&entries[MANIFEST_JSON]).to_string();
@@ -409,7 +409,7 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
     use camerata_api_types::decisions::{Decision, DecisionState, Scope};
     const RULE: &str = "ARCH-UNBOUNDED-QUERY-1";
     const MADE_UP: &str = "AI-PAGINATION-ABSENT";
-    let base_rules = package_of(scan_report(), client_options())
+    let base_rules = package_of(scan_report(), &client_options())
         .report_json
         .counts
         .other
@@ -541,7 +541,7 @@ fn a_fitted_finding_counts_under_its_library_rule_on_every_surface() {
         let own = sealed.findings.iter().find(|f| f.line == 61).unwrap();
         let confirmed = Decision {
             key: own.site_key.clone(),
-            ..confirmed.clone()
+            ..confirmed
         };
         build_report_json(
             &apply_overlay(&sealed, &[confirmed], &[], &[]),

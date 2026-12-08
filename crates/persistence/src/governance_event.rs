@@ -257,7 +257,7 @@ impl GovernanceLog {
         .bind(run_id)
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter().map(row_to_event).collect()
+        rows.iter().map(row_to_event).collect()
     }
 
     /// Read the `limit` most recently recorded events, ordered by `id DESC` (newest
@@ -272,12 +272,12 @@ impl GovernanceLog {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter().map(row_to_event).collect()
+        rows.iter().map(row_to_event).collect()
     }
 }
 
 /// Map one SQLite row to a [`GovernanceEvent`]. Shared by `by_run` and `recent`.
-fn row_to_event(row: sqlx::sqlite::SqliteRow) -> Result<GovernanceEvent, PersistenceError> {
+fn row_to_event(row: &sqlx::sqlite::SqliteRow) -> Result<GovernanceEvent, PersistenceError> {
     Ok(GovernanceEvent {
         id: Some(row.try_get("id")?),
         run_id: row.try_get("run_id")?,

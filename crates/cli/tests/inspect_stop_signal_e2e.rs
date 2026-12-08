@@ -5,6 +5,8 @@
 //! signal (130 for Ctrl+C, 143 for SIGTERM) even while the pipeline's own thread is blocked.
 //!
 //! The child is this test binary, run again with an environment variable naming the role it plays.
+//! "At once" holds because the child hands no run to the listener: with a run attached, a second
+//! Ctrl+C first cancels its live batches within the window (#697, `operator_stop/listener.rs`).
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};

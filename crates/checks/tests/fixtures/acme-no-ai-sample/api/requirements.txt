@@ -1,0 +1,3 @@
+# Made-up API of the acme-no-ai-sample app (#458). No AI library.
+flask==3.0.0
+twilio==9.0.0

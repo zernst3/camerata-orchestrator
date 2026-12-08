@@ -74,7 +74,7 @@ impl LlmPort for ConfirmsEverything {
             cli_cost_usd: None,
             elapsed_ms: None,
             text: serde_json::json!({ "verdicts": items }).to_string(),
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(0.0),
             input_tokens: Some(100),

@@ -494,9 +494,11 @@ pub fn build_agent_finder(
 /// The cost checkpoint's plan for an agent finder run: the cost of one piece, from the finder's
 /// own estimate, and the joints calls that follow the pieces. The estimate prices the finder stage
 /// only, so the later stages (group review, fix) have no figure yet. `None` when no piece is
-/// planned. A real run and `--plan-only` both build their plan here, so the plan's spend-limit
-/// check runs on the real run's own figures.
-pub fn agent_finder_checkpoint_plan(
+/// planned. Only the one producer, [`crate::preflight::checkpoint_plan_for_run`], calls it (#635):
+/// `camerata inspect`, `--plan-only` and the app's fresh run all get their plan there, so the
+/// plan's spend-limit check runs on the real run's own figures. Crate-private so nothing new builds
+/// the plan inline.
+pub(crate) fn agent_finder_checkpoint_plan(
     repos: &[RepoScanFacts],
     force_pieces: Option<usize>,
     finder_model: &str,

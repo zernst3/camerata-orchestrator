@@ -132,7 +132,7 @@ pub(crate) fn ReviewShellHost(
     /// The existing Queue, shown in the Flat view lane.
     children: Element,
 ) -> Element {
-    let api = use_context_provider(|| ReviewApi::http(crate::bff_base(), project_id.clone()));
+    let api = use_context_provider(|| ReviewApi::http(&crate::bff_base(), project_id.clone()));
     use_context_provider(|| camerata_ui::review_io::ReviewProject(project_id.clone()));
     // One counter for everything that reads the shell: the results screen provides it so the
     // export panel's gate re-reads after a decision too; a shell mounted alone makes its own.
@@ -161,7 +161,7 @@ pub(crate) fn ReviewShellHost(
     });
 
     let load = use_callback({
-        let api = api.clone();
+        let api = api;
         move |()| {
             let api = api.clone();
             spawn(async move {
@@ -363,6 +363,8 @@ mod tests {
         api: ReviewApi,
     }
 
+    // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+    #[allow(clippy::needless_pass_by_value)]
     fn harness(case: Case) -> Element {
         use_context_provider(|| case.api.clone());
         let refresh = use_signal(|| 0u32);

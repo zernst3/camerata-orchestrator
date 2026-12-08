@@ -377,6 +377,12 @@ pub struct Project {
     /// autonomous auto-cancel default, LIFECYCLE-6).
     #[serde(default)]
     pub stall_thresholds: StallThresholds,
+    /// Every limit the console uses (#673), saved raw: read them through [`Project::limits`],
+    /// which checks them. Absent from a project saved before limits existed (every limit at its
+    /// default). The per-unit budget is not kept here: it is
+    /// [`Self::dev_run_spend_limit_cents`].
+    #[serde(default)]
+    pub limits: camerata_api_types::limits::SavedLimits,
     /// Layer-3 agentic code-review gate (R7). Opt-in per project. When off, the human
     /// is the reviewer. Serde default fills in [`L3ReviewConfig::default()`] (disabled)
     /// for projects persisted before this field existed — no migration required.
@@ -639,6 +645,16 @@ pub fn default_max_iterations() -> usize {
 }
 
 impl Project {
+    /// This project's limits, checked, as a run reads them at its start (#673). Refused with a
+    /// sentence naming the setting when a saved value cannot be read or is out of range: the
+    /// caller starts nothing then, and never falls back to a default.
+    pub fn limits(
+        &self,
+    ) -> Result<camerata_api_types::limits::Limits, camerata_api_types::limits::LimitError> {
+        self.limits
+            .resolve_for_project(self.dev_run_spend_limit_cents, self.max_iterations)
+    }
+
     /// The dev run spend limit in dollars, or `None` when it is not set or is zero.
     pub fn dev_run_spend_limit(&self) -> Option<f64> {
         self.dev_run_spend_limit_cents
@@ -1021,6 +1037,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1067,6 +1084,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1168,6 +1186,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::Balanced,
             vision_enabled: false,
@@ -1279,6 +1298,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1327,6 +1347,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1368,6 +1389,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1541,6 +1563,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1614,6 +1637,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,
@@ -1709,6 +1733,7 @@ mod tests {
             process_rule_config: ProcessRuleConfig::default(),
             step_models: StepModels::default(),
             stall_thresholds: StallThresholds::default(),
+            limits: Default::default(),
             l3_review: L3ReviewConfig::default(),
             model_profile: ModelProfile::default(),
             vision_enabled: false,

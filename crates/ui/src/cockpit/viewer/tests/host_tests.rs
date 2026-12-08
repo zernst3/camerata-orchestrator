@@ -50,20 +50,17 @@ fn app() -> Element {
         .iter()
         .map(|f| (chorale_core::RowId::new(), f.clone()))
         .collect();
-    let handle = chorale_dioxus::use_table({
-        let table_rows = table_rows.clone();
-        move || {
-            super::super::scan::finding_table_state(
-                table_rows.clone(),
-                vec!["me/api".to_string()],
-                false,
-            )
-        }
+    let handle = chorale_dioxus::use_table(move || {
+        super::super::scan::finding_table_state(
+            table_rows.clone(),
+            vec!["me/api".to_string()],
+            false,
+        )
     });
     let dispositions = use_signal(HashMap::<String, Disposition>::new);
     let cursor = use_signal({
         let first = finding_key(&all[0]);
-        move || RowCursor::focused_on(first.clone())
+        move || RowCursor::focused_on(first)
     });
     let table = handle.signal();
     let visible_keys = use_memo(move || {
@@ -84,7 +81,7 @@ fn app() -> Element {
         cursor,
         visible_keys,
         dispositions,
-        all_findings: Arc::new(all.clone()),
+        all_findings: Arc::new(all),
         shas: Arc::new({
             let sha = SHA.with(|s| s.borrow().clone());
             if sha.is_empty() {

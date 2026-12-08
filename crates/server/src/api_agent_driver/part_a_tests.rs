@@ -443,7 +443,7 @@ async fn gated_write_into_a_vanished_worktree_writes_and_creates_nothing() {
         .join(".camerata-worktrees")
         .join("wt");
     let role = all_rules_role();
-    let driver = driver_with(Arc::new(StubCompleter("x".into())), &role, Some(wt.clone()));
+    let driver = driver_with(Arc::new(StubCompleter("x".into())), &role, Some(wt));
     let inv = ToolInvocation {
         id: "call-gone".to_string(),
         name: "gated_write".to_string(),

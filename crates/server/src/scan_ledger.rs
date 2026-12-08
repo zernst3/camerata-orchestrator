@@ -2521,18 +2521,18 @@ impl ScanLedger {
                 if e.ran {
                     e.skip_reason = None;
                 } else if e.skip_reason.is_none() {
-                    e.skip_reason = skip_reason.clone();
+                    e.skip_reason.clone_from(&skip_reason);
                 }
                 e.files_evaluated += files_evaluated;
                 e.findings_emitted += findings_emitted;
                 if coverage_note.is_some() {
-                    e.coverage_note = coverage_note.clone();
+                    e.coverage_note.clone_from(&coverage_note);
                 }
                 e.not_applicable = e.not_applicable || not_applicable;
                 e.judged_not_a_problem = e.judged_not_a_problem || judged_not_a_problem;
             })
             .or_insert(RuleLedgerEntry {
-                rule_id: rule_id.clone(),
+                rule_id,
                 repo: repo.to_string(),
                 tier,
                 ran,
@@ -2889,7 +2889,7 @@ impl ScanLedger {
         self.rules.insert(
             key.clone(),
             RuleLedgerEntry {
-                rule_id: rule_id.clone(),
+                rule_id,
                 repo: repo.to_string(),
                 tier,
                 ran,

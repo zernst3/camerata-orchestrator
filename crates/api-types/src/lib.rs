@@ -75,6 +75,7 @@ pub mod feedback;
 pub mod fingerprint;
 pub mod governance;
 pub mod lifecycle;
+pub mod limits;
 pub mod llm;
 pub mod model_registry;
 pub mod package_paths;

@@ -213,7 +213,7 @@ fn an_unread_manifest_adds_ai_app_and_its_signals_only_when_it_names_an_ai_libra
     assert_eq!(plain, base);
     let ai = detect_stack_with_ai_manifests("acme/app", &files, &manifest("gem 'ruby-openai'\n"));
     assert_eq!(ai.languages, base.languages);
-    let mut frameworks = base.frameworks.clone();
+    let mut frameworks = base.frameworks;
     frameworks.push("AI app".to_string());
     frameworks.sort();
     assert_eq!(ai.frameworks, frameworks);
