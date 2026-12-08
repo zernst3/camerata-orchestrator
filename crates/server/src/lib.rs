@@ -129,6 +129,7 @@ pub mod remediation;
 pub mod remediation_plan;
 /// H5: compare two runs of the same scan (`camerata repeatability`, the consensus option).
 pub mod repeatability;
+pub mod repo_path_rule;
 pub mod report_export;
 pub mod review_agent;
 /// The review tree's cross-run site matching (`match_runs`); the stable site key it matches on is
