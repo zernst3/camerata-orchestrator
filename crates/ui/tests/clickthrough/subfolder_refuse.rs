@@ -103,6 +103,13 @@ fn another_clone_of_a_repository_another_project_uses_asks_first_and_cancel_chan
     let stack = Stack::open_app(Seed::Base);
     stack.open_project("Acme Portal", &INSPECTION);
     second_project(&stack.server);
+    // Making a project opens it on the server. The page is still on Acme Portal, and the server
+    // refuses a pick for a project that is not the open one, so open Acme Portal again.
+    let (status, body) = post_json(
+        &format!("{}/api/projects/active", stack.server),
+        &json!({ "id": stack.project }),
+    );
+    assert_eq!(status, 200, "Acme Portal is made the open project: {body}");
     let before = saved_folder(&stack);
     let other = stack.data.path().join("elsewhere/acme-portal");
     copy_clone(&stack.clone, &other);
