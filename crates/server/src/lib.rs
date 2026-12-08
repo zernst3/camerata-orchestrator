@@ -114,6 +114,7 @@ pub mod project;
 pub mod prompt_frame;
 pub mod provider;
 pub mod reconcile;
+pub mod reinspection;
 /// Inspection findings become units of work (roadmap 2c): the plan and create routes, the
 /// implementer's findings grounding and the delta retest evidence.
 pub mod remediation;

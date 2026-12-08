@@ -8577,6 +8577,51 @@ while a repo is deleted.
 `export_product_works_after_restart_and_records_package` (need `typst`; each prints SKIPPED when it is
 missing), `exports_never_touch_resolve_repo_dir_or_read_the_repo`), `client_source/resurrection_tests.rs`, the SSR tests in `crates/ui`.
 
+### Re-inspection: where lines and files went between two commits (#427)
+
+The delta rescan above needs only which files changed. Re-inspection (epic #264) needs more: a
+problem's line moves when code is added above it, and its file can be renamed or removed, so
+before #428 can say "the same problem" or #429 "this place did not change", the engine maps the
+inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs` does that.
+
+- **Input.** Two texts git prints for the same pair of commits: `git diff -M --unified=0` (each
+  file's runs of changed lines, renames paired) and `git diff --name-status -z -M` (every path
+  touched). The second is read by the rescan's `parse_name_status_z` and must name exactly the
+  paths the first names, so a diff cut short between two files is caught.
+- **The map** (`DiffMap::from_git_text`, pure). `path_fate(old_path)` is the same path, renamed to
+  a new one or removed; `is_added(new_path)` names new files. `map_line(old_path, old_line)` is
+  the line's new path and number, deleted with the span of new lines that replaced it
+  (possibly empty) or file removed. A file the diff does not name maps every line to itself. A
+  binary file that changed cannot be followed (`LineError::BinaryChanged`); a type change (a link
+  that became a file) removes the old file. `place_changed(old_path, old_line, radius)` is the
+  "code did not change" guard: true when a line within the radius was deleted or rewritten, when
+  lines were inserted inside the window or right at its edge, for a removed file and for a
+  changed binary file; false for an unnamed file, a pure rename and a mode-only change.
+- **Odd input.** Names quoted by git (quotes, backslashes, control characters, bytes outside
+  ASCII, octal escapes), the tab git adds after a `---` / `+++` name with a space, names that are
+  not UTF-8 (read lossily, as the rest of the engine reads paths), CRLF content, a whole diff with
+  CRLF line ends, "No newline at end of file" markers and hunks fused with context lines.
+- **Fail closed.** Malformed or truncated text is an error with a plain sentence, never an empty
+  map: text cut in a line or a hunk, a hunk with more or fewer lines than its header, hunks out of
+  order or whose numbers disagree, unknown header lines, the same path twice, two files ending at
+  one path, a copy (not asked for), a name list cut short or naming other paths. Only both texts
+  empty means nothing changed.
+- **The git call.** `diff_map_between(dir, from, to)` is the one function that runs git (through
+  `workspace::git_command`, killed on drop), for two full shas only. It fixes the output whatever
+  the repository's settings say (no colour, external diff or text conversion, `a/` and `b/`
+  prefixes, quoted names, no relative paths, no fused hunks) and refuses when git skipped rename
+  detection because too many files changed, since a moved file would then look removed. No run
+  calls it yet; #428 and #429 will. It uses the system git, so it joins the readers listed under
+  "Other shell-outs, still on the system git" in section 8; whether it moves to gitoxide before a
+  run calls it is open on the PR.
+- **Tests.** `reinspection/diff_map_tests.rs` (every case above on literal diff text),
+  `diff_map/parse.rs` (quoting, header splitting, hunk numbering),
+  `diff_map_property_tests.rs` (3,000 seeded random edit scripts: every surviving line maps to
+  the line with identical content, every deletion is reported and absent, a place reported
+  unchanged is a contiguous window of kept lines) and `diff_map_git_tests.rs` (the real git on a
+  repository built in the test, under settings that change how git prints a diff). The
+  integration test on the #426 sample repository follows once #426 lands.
+
 ### SQLite (`camerata-persistence`)
 
 `crates/persistence` uses `sqlx` with the `sqlite` feature. It provides
@@ -8878,7 +8923,9 @@ in `client_source/git.rs`, the deletion guard's and the status card's reads of u
 stashes, unpushed commits and linked worktrees (`dirty_file_count`, `stash_count`, `unpushed`,
 `common_dir`, `linked_worktrees`). They are development controls or deletion. Without git the
 status card shows a re-fetched clone as clean (it is) and deleting a source is refused at the
-worktree check, with nothing removed (tested).
+worktree check, with nothing removed (tested). `reinspection/diff_map.rs` (`diff_map_between`,
+#427) runs `git diff` for the re-inspection's line map; no run calls it yet, and without git it
+refuses in a plain sentence rather than return an empty map.
 
 Three readers of an inspected repository still use the system git and degrade without it (#587
 follow-ups #733, #734 and #735): the finding code view at the inspected commit (`onboard/finding_context.rs`, `git
