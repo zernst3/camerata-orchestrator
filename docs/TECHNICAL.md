@@ -5073,7 +5073,15 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   synchronous route saves no run, so its seam has no journal, and it never runs a batch
   (`synchronous_scan_mode`), so there is no batch to cancel. It has no job, so no cockpit Stop: the
   caller ending the request is its stop, and the request's work, a call waiting out the network
-  included, ends with it and sends nothing more (`audit_endpoint_seam_tests.rs`).
+  included, ends with it and sends nothing more (`audit_endpoint_seam_tests.rs`). A test sleeper
+  that stands for the network wait keys on its one minute step (`NETWORK_WAIT_ONLY_STEP` in
+  `cockpit_resume_tests.rs`), never on its first: 30 seconds is also the transport's last quick
+  retry of a dropped connection, so a test keyed on it passes with the long wait removed (#830).
+  The agent finder's Stop test keys on the same step: its quick retries are jittered, so a 30
+  second retry can match a key on the first step, and no quick retry reaches a minute. A sleeper
+  for a Stop test holds that step past the count taken at the Stop and asserts the Stop woke it
+  (a guard records the step dropped before its hold ended), so a call the Stop does not wake sends
+  again only after the count and the test fails.
 * An outage stops the run (`run_health.rs`): a call whose whole network wait ran out while no real
   call of the run got through (a reply replayed from the run's journal never counts as one), three
   transport failures in a row that together span at least 120 seconds, or one `auth_or_billing`
@@ -11168,7 +11176,10 @@ wrote it ran. The tests that compare a resumed export with an uninterrupted one 
 the tool set fixed: `inspect_resume_e2e` turns semgrep off in every run
 (`scan_tools::DISABLE_SEMGREP_ENV_VAR`), because the shared per-user tooling folder can be
 provisioned by another process while a test runs. That is how the two exports came to differ in
-CI: a spawned binary of a build before #587 installed semgrep there mid-suite.
+CI: a spawned binary of a build before #587 installed semgrep there mid-suite. The rerun tests
+(`inspect_rerun_e2e`) read the same folder and hold semgrep off with the same switch in their one
+environment helper (#848); `inspect_rerun_e2e/semgrep_held_off.rs` installs semgrep in the
+tooling folder first and proves neither the saved run nor its rerun starts it.
 
 Prompt delimiter tokens are drawn from the run's own random seed and the framed text
 (`prompt_frame::with_seed`), so a prompt is the same text on a resume and a stored answer matches
