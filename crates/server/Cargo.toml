@@ -134,9 +134,6 @@ camerata-persistence = { path = "../persistence" }
 camerata-orchestrator-core = { path = "../orchestrator" }
 # RAII temp-dir cleanup for per-run scaffold dirs and session dirs (ARCH-RESOURCE-LIFECYCLE-1).
 tempfile = "3"
-# Only with the `test-support` feature (never in a product build): the re-inspection sample
-# repository in `test_support` spawns git through `offline_command`, like every test spawn.
-camerata-test-env = { path = "../test-env", optional = true }
 # Glob pattern matching for the ApiAgentDriver's in-process Glob tool executor.
 glob = "0.3"
 # Regex for the ApiAgentDriver's in-process Grep tool executor (same version as gateway).
@@ -152,10 +149,10 @@ sha2 = { workspace = true }
 
 [features]
 # Test seams (the outage-span override, the process sleeper the network wait sleeps through) and
-# the shared fixtures in `test_support` (the re-inspection sample repository, which spawns git
-# through `camerata_test_env::offline_command`). Enabled only from dev-dependencies; never in
-# production.
-test-support = ["camerata-llm/test-support", "dep:camerata-test-env"]
+# the shared fixtures in `test_support` (the re-inspection sample repository). Enabled only from
+# dev-dependencies; never in production. It adds no dependency: camerata-test-env stays a
+# dev-dependency only, so the crate graph has no arrow from the server into it.
+test-support = ["camerata-llm/test-support"]
 
 [dev-dependencies]
 # The crate's own integration tests (tests/*.rs) build it with its test seams, as the CLI's and the

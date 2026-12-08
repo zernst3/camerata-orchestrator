@@ -8,8 +8,7 @@ publish = false
 
 # TEST SUPPORT ONLY. A leaf crate with zero dependencies, consumed as a `[dev-dependencies]`
 # entry by crates whose tests mutate process-global environment variables or start programs.
-# The one other use is an OPTIONAL dependency of camerata-server that only its `test-support`
-# feature turns on (the shared fixtures in `test_support`); a product build never has it.
+# It is never a regular dependency of any crate, optional or not, so no product build links it.
 # Its own integration tests also hold two workspace-wide source checks: the env discipline
 # (tests/env_discipline.rs) and the test-ignore allowlist (tests/ignore_allowlist, #361).
 [lints]

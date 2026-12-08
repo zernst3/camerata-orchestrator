@@ -9,8 +9,8 @@
 //! Alongside the repository, [`build_acme_shop`] returns the manifest the tests read: one
 //! [`FixtureProblem`] per problem. Each is tagged with the [`CaseKind`] it exemplifies and says
 //! where the stand-in finder reports it at each commit. It also holds the status a re-inspection is
-//! expected to give it ([`Expected`]). Every case of the issue exists exactly once; "two identical lines" is one
-//! case with two problems. The markers are the manifest's own: the repository's code carries no
+//! expected to give it ([`Expected`]). Every case of the issue exists exactly once; "two identical
+//! lines" is one case with two problems. The markers are the manifest's own: the repository's code carries no
 //! comment that names a case, so nothing in the code under test can key on one.
 //!
 //! The scripted stand-in replies are here too. [`AcmeShop::finder_reply`] is the scan reply (in
@@ -24,10 +24,13 @@
 //! critical or high problem). #428 and #429 own those rules; when one of them settles a case
 //! differently, it corrects the manifest here in the same change.
 //!
-//! Every git command runs through `camerata_test_env::offline_command`, with the ambient variables
-//! that redirect git removed and no system or global git configuration read, so a developer's own
-//! settings (`diff.renames`, `core.autocrlf`, commit signing) cannot change what is committed or
-//! what a diff of it reports. The commits carry fixed dates a month apart.
+//! Every git command runs with the ambient variables that redirect git removed and no system or
+//! global git configuration read, so a developer's own settings (`diff.renames`, `core.autocrlf`,
+//! commit signing) cannot change what is committed or what a diff of it reports. The commits carry
+//! fixed dates a month apart. git is not a Camerata binary, so the spawn is a plain
+//! `std::process::Command`: the offline switches of `camerata_test_env::offline_command` are read
+//! only by Camerata's own binaries, and the server's product dependencies stay free of the test
+//! crate.
 
 use std::path::Path;
 
@@ -441,7 +444,8 @@ fn place_of(at: FixtureCommit, spot: acme_shop::Spot) -> Place {
 /// `date` as the author and committer date when given. Panics with git's stderr on failure;
 /// returns trimmed stdout.
 pub(crate) fn git(repo: &Path, date: Option<&str>, args: &[&str]) -> String {
-    let mut cmd = camerata_test_env::offline_command("git");
+    // not a Camerata binary
+    let mut cmd = std::process::Command::new("git");
     let ambient = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok());
     for var in crate::workspace::git_vars_to_remove(crate::workspace::GitEnv::Isolated, ambient) {
         cmd.env_remove(var);

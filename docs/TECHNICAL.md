@@ -10861,7 +10861,10 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   builds the made-up `acme-shop` in a temp folder with three commits (inspected, fixed, a month
   later). It returns their ids and a manifest with one example of every status and hard matching
   case, each with its expected status after each re-inspection and its scripted finder reply and
-  direct answer.
+  direct answer. The feature adds no dependency: the fixture starts git with a plain `Command`
+  (git is not a Camerata binary, so `camerata_test_env::offline_command` has nothing to switch
+  off), with the ambient git variables removed and no system or global configuration read.
+  `camerata-test-env` stays a dev-dependency only.
 - **Full-flow E2E integration tests**: hermetic whole-pipeline walks that thread ONE scenario
   through the seams the other suites prove in isolation, in order, together. These are NOT browser
   tests; they drive the in-process native `AppState`, never a real model:
