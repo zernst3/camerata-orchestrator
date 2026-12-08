@@ -160,6 +160,9 @@ pub mod stage_telemetry;
 pub mod stall_sweep;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_defects;
+/// Fixtures other crates' tests share: the re-inspection sample repository (#426).
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 /// Excel workbook export (product-export, Pass C): `build_workbook`, the Excel sibling of
 /// `report_export::build_report_json`. See the module doc comment and
 /// `docs/design/2026-07-27_product-export.md`.
