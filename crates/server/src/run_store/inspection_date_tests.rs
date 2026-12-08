@@ -65,6 +65,7 @@ fn new_run(repo: &tempfile::TempDir) -> Result<Arc<RunStore>, crate::run_store::
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         ai_scan_key: AiScanKey::default(),
         args: serde_json::json!({"client": "Example Client Ltd"}),

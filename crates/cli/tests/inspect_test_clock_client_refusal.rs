@@ -139,6 +139,7 @@ async fn a_saved_client_run_resumed_while_the_test_clock_is_set_is_refused() {
                 finder: String::new(),
                 finder_model: String::new(),
                 scan_exclusions: Vec::new(),
+                finder_rule_index: false,
             },
             ai_scan_key: Default::default(),
             args: serde_json::to_value(&args).unwrap(),
