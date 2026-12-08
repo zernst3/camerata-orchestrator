@@ -10856,6 +10856,54 @@ submit returned, its results once fetched). `lock.json` is the lock (below) and 
 `prior_manifest.json` is the incremental baseline the run started from.
 `rules/sha256-<hex>.json` is the rule snapshot (below).
 
+**The inspection date (#780).** A package carries one inspection date, fixed when the run starts
+and saved with the run (PO ruling, 2026-12-05). `RunStore::create` reads the run clock once
+(`run_clock::now`) and saves the instant in `run.json` as `inspection_started_at` (RFC 3339, UTC,
+whole seconds), before any part runs. Nothing changes it after that: a resume (`camerata inspect
+--resume`, the app's "Run what remains"), a rerun and a recheck all keep it, so a run started before
+midnight UTC and resumed after it prints the day it started. Each caller that finishes a scan
+(`camerata inspect`, the cockpit's scan job, the synchronous audit route) copies it onto the report's
+provenance with `run_store::stamp_inspection_date`, beside the build it was scanned with; a scan that
+saves no run (the synchronous route, an internal `camerata inspect` with no run folder) cannot be
+resumed and is dated by its own start. Every surface reads it through one function,
+`report_export::scan_instant`: the PDF cover's "Inspection started" row and page footers
+("Confidential, prepared for <client> on <date>"), the PDF's creation time, the workbook's sheet
+footers, its Index row "Inspection started" and its document properties and the manifest's
+`generated_at` and `inspection_date`. None of them reads the clock at export time.
+
+The report version date (#720) is separate: it is when the version was sealed, and the cover prints
+it as "Report version N, sealed <date>". Version 1 is sealed when its inspection finishes, so it is
+dated by the report's `finished_at` (a finish that does not read falls back to the inspection date,
+never to the clock); a later version by the recheck that sealed it (round 2 ruling on #780). A run
+started before midnight and finished after it therefore states both days, each under a label that
+says which date it is. The file timestamps inside the zip are the time of the export, by design: they
+record when each file was written, and no reader takes the inspection date from them.
+
+A run saved before this field (no `inspection_started_at` in `run.json`) gets one the first time it
+is opened again (`RunStore::open`, which a resume, `--rerun-deterministic` and a recheck all go
+through), in the same write that marks it running: the date its saved `report.json` states (the
+date every package sealed before #780 printed: its finish time, else its start time), else the
+record's own `created_at`. If neither reads, the run is refused in plain words and `run.json` is left
+as it was; it is never dated by the day it was opened. So an old run rerun on a later build after
+midnight keeps its original date (`inspect_rerun_e2e`,
+`an_old_run_rerun_after_midnight_keeps_its_original_inspection_date`). A report saved before this
+field that is only exported again, never reopened, reads as before: its finish time, else its start
+time, so a package sealed then is exported again with the same date. The package assembly fails
+closed (`release_gate::require_inspection_date`): a saved start that does not read, or a report with
+no time at all, refuses the export with a sentence naming the problem (`InspectionDateUnreadable`;
+the app's export routes answer 422 with `gate: "inspection_date"`), and never falls back to the
+other stamps or to today.
+
+Tests fix the clock with `CAMERATA_TEST_CLOCK` (an RFC 3339 instant), which the server crate's own
+unit tests honour and the `camerata` binary honours only with `CAMERATA_OFFLINE=1`, as every test
+that starts it sets; a value that does not read refuses the run before anything is saved. The test
+clock stays in the shipped binary (round 2 ruling on #780), but a client inspection refuses while it
+is set at all, readable or not: `run_clock::client_refusal`, checked inside
+`engine_pin::client_start_refusal` (so every place that refuses a client run on a build it cannot
+name refuses this too: a start from the command line or the app, a rerun and a recheck) and at both
+resumes. Internal runs are not refused. The two `inspect_kill_resume_e2e` tests are internal, start
+every run at 23:59:30 UTC and resume it at 00:00:30 UTC, so they cross midnight on every run.
+
 **The rules a run ran with (#560).** Only the inspection is pinned to an engine build; triage and
 export can run on any newer build, but the rules a client package carries must be exactly the
 rules the inspection ran with. So `RunStore::create`, which the command line and the cockpit both

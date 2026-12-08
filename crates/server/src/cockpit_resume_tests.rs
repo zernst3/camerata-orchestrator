@@ -1179,8 +1179,11 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
     assert!(baseline_audit_calls > 0);
 
     // ── The job that is killed: its calibration call hangs, then its runtime goes away ────
+    // It starts just before midnight UTC on a fixed run clock (#780); the resume runs after it.
     std::fs::write(&hang_flag, "hang").unwrap();
     let _log = camerata_test_env::EnvGuard::set("FAKE_LOG", &log);
+    let mut clock =
+        camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, "2026-12-04T23:59:30Z");
     let job_runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -1271,6 +1274,9 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
 
     // ── Run what remains ──────────────────────────────────────────────────────────────────
     std::fs::remove_file(&hang_flag).unwrap();
+    drop(clock);
+    clock =
+        camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, "2026-12-05T00:00:30Z");
     let resume = run_resume_start(
         State(state.clone()),
         Path(run_id.clone()),
@@ -1313,6 +1319,21 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
     );
     let record = crate::run_store::read_record(&run_id).unwrap();
     assert_eq!(record.status, crate::run_store::RunStatus::Complete);
+    // The inspection date (#780): the run's start, saved with it and kept by the resume after
+    // midnight, is the one the report states.
+    assert_eq!(
+        record.inspection_started_at.as_deref(),
+        Some("2026-12-04T23:59:30Z")
+    );
+    assert_eq!(
+        resumed.provenance.inspection_started_at,
+        record.inspection_started_at
+    );
+    assert_eq!(
+        crate::report_export::generated_at_label(&resumed.provenance),
+        "2026-12-04 23:59 UTC"
+    );
+    drop(clock);
     let (_, listed) = get_json(app, "/api/inspections").await;
     let row = listed["inspections"]
         .as_array()
@@ -1628,6 +1649,62 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
         crate::run_store::read_record(&rig.run_id).unwrap().segments,
         segments_before,
         "a refused resume leaves no segment of its own"
+    );
+}
+
+/// A client engagement run resumed from the cockpit while the test clock is set is refused: the
+/// finish (the date version 1 is sealed by) would read the test clock, not this computer's
+/// clock (#780). The job fails with the plain sentence and the saved run is not touched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_of_a_client_run_is_refused_while_the_test_clock_is_set() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_of_a_client_run_is_refused") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["models"]["backend"] = serde_json::json!("api");
+    });
+    // A client engagement on the API with a key (a test value that never leaves the machine),
+    // so the only thing left to refuse is the test clock.
+    rig.state
+        .credential_store
+        .set(crate::credentials::ANTHROPIC_API_KEY, "sk-ant-test-value")
+        .unwrap();
+    rig.state
+        .projects
+        .set_backend(&rig.project_id, crate::project::ProjectBackend::Api)
+        .unwrap();
+    rig.state
+        .projects
+        .set_client_engagement(&rig.project_id, true, false)
+        .unwrap();
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    let record_path = crate::run_store::runs_dir()
+        .join(&rig.run_id)
+        .join("run.json");
+    let before = std::fs::read(&record_path).unwrap();
+    let calls_before = stage_calls(&rig.log).len();
+
+    let _clock =
+        camerata_test_env::EnvGuard::set(crate::run_clock::TEST_CLOCK_ENV, "2026-12-05T00:00:30Z");
+    let job = resume_job(&rig).await;
+    assert_eq!(
+        job.status, "failed",
+        "a client run must not resume on a test clock: {:?}",
+        job.message
+    );
+    let why = job.message.clone().unwrap_or_default();
+    assert!(why.contains("CAMERATA_TEST_CLOCK is set"), "{why}");
+    assert_eq!(
+        std::fs::read(&record_path).unwrap(),
+        before,
+        "a refused resume leaves run.json byte for byte as it was"
+    );
+    assert_eq!(
+        stage_calls(&rig.log).len(),
+        calls_before,
+        "no model call was made"
     );
 }
 

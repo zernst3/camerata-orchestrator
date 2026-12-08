@@ -3319,6 +3319,13 @@ line. Exporting on another build changes no finding row and calls no model.
 **Confidentiality marking.** Every PDF page footer and every workbook sheet footer reads
 "Confidential, prepared for <client> on <date>" and the first page of the PDF carries a short
 handling note (who the report is for, and not to forward it outside that company without consent).
+The date is the inspection date: the day the inspection started, in UTC, saved with the run. A run
+that is stopped and resumed on a later day keeps the day it started, and so does every later export
+of it. A run saved by an older Camerata, which did not record that date, gets it the first time it is
+resumed or rerun: the date its saved report states, else the day its run was created; if neither can
+be read, the resume or rerun is refused with a message saying so, and the run is left unchanged. The
+PDF cover and the workbook's Index label the date "Inspection started". The file timestamps inside the
+zip are the time of the export, by design.
 The client name is part of the inspection setup: the **Client name** field above the cost estimate
 on the scan screen, saved with the project as the operator leaves the field. An export with no client name is
 refused with a message saying where to enter it. On the command line, `--client` is required and is
@@ -3740,7 +3747,11 @@ scope or upgrade grouping). It runs the deterministic checks only and asks no mo
   folder under its seal (`report-<seal>.json`), and the run records both builds and the seal of the
   version it replaces. If nothing changed, nothing is written and the command says so.
 - Every package's cover states its report version and the date it was sealed ("Report version 2,
-  dated <date>") and, on its own line, the inspection date. A new version adds "Replaces the report
+  sealed <date>") and, on its own line, "Inspection started <date>" (when the inspection started,
+  which never changes). Version 1 is sealed when the inspection finishes, so an inspection that
+  started before midnight UTC and finished after it shows the next day on the version line and the
+  start day on the inspection line. The README and the manifest call the same version date
+  "dated". A new version adds "Replaces the report
   dated <date>." with the date the replaced version was sealed. The manifest carries the same version
   and dates, and an internal package also states the replaced version's seal in its README and
   manifest.
@@ -4799,6 +4810,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "--finder agent cannot be combined with --consensus" | The two options contradict (command line). | Drop `--consensus`. |
 | "--finder agent needs a full inspection ... Pass --full" | An earlier inspection of the same code exists (command line). | Add `--full`. |
 | "--finder-force-pieces is for internal runs only" or "...needs --finder agent" | Misused internal flag. | Add `--internal` and `--finder agent`, or drop it. |
+| "CAMERATA_TEST_CLOCK is set, so this run would be dated by a test clock..." | A test's fixed clock is set in the environment, and a client inspection is never dated by it. | Unset `CAMERATA_TEST_CLOCK`, or add `--internal`. |
+| "...was saved before Camerata recorded when an inspection started... cannot be dated" | A run saved by an older Camerata has no inspection date, and neither its saved report nor its record gives one. | Start the inspection again. |
 | "Select at least one rule (tick its checkbox) to audit against." | No rule is ticked. | Tick a rule. |
 | "Source for <repo> was deleted. Re-fetch source from the Workspace tab to rescan." | The client's source was deleted from this machine (§5a). | Re-fetch it, then rescan. |
 | "Paused" (a dash on screen) "link this project's repo before you can run it." or "...N repos still need a local clone before this project can run." | A repo has no local folder. | Use **Link repo** or clone it (§5). |

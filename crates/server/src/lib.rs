@@ -138,6 +138,7 @@ pub mod review_tree;
 pub mod review_view;
 pub mod routine;
 pub mod run;
+pub mod run_clock;
 pub mod run_health;
 pub mod run_import;
 pub mod run_plan;
@@ -2951,6 +2952,8 @@ async fn onboard_audit(
             corpus.as_ref(),
         );
         report.provenance.scanned_with = Some(scanned_with);
+        // This route saves no run, so the inspection date is this scan's own start (#780).
+        crate::run_store::stamp_inspection_date(&mut report, None);
         // Persist the fresh manifest (even after a forced full scan) so the NEXT scan can be
         // incremental. Only when there's an active project to key it to.
         if let Some(id) = &project_id {
@@ -3547,16 +3550,21 @@ pub(crate) async fn start_audit_job(
             // The scanning build as the package will state it, from this pin (a resume keeps the
             // saved run's own, see below).
             let pin_scanned_with = rs::engine_pin::ScanBuild::from_pin(&engine_pin);
+            let client_engagement = engagement_project
+                .as_ref()
+                .is_none_or(|p| p.client_engagement);
             if resume_run.is_none() {
-                let client_engagement = engagement_project
-                    .as_ref()
-                    .is_none_or(|p| p.client_engagement);
                 if let Some(why) =
                     rs::engine_pin::client_start_refusal(client_engagement, &engine_pin.build)
                 {
                     body_jobs.fail(&body_jid, why);
                     return;
                 }
+            } else if let Some(why) = crate::run_clock::client_refusal(client_engagement) {
+                // A resume keeps its build, but its finish (the date version 1 is sealed by)
+                // would read the test clock (#780).
+                body_jobs.fail(&body_jid, why);
+                return;
             }
             // A new run projects from the cost checkpoint's pre-flight plan, built by the one
             // producer the command line uses (#635), before the run is saved. A plan that cannot be
@@ -4124,6 +4132,11 @@ pub(crate) async fn start_audit_job(
                     .map_or(pin_scanned_with, |pin| {
                         rs::engine_pin::ScanBuild::from_pin(&pin)
                     }),
+            );
+            // The inspection date (#780): the saved run's start, which "Run what remains" keeps.
+            crate::run_store::stamp_inspection_date(
+                &mut report,
+                run_store.as_ref().map(|store| store.record()).as_ref(),
             );
             if let Some(store) = &run_store {
                 report.run_id = Some(store.run_id());
@@ -4693,6 +4706,10 @@ async fn gated_release(
             if let Some(incomplete) = e.downcast_ref::<crate::report_export::RunIncomplete>() {
                 return Err(run_incomplete_response(incomplete));
             }
+            if let Some(undated) = e.downcast_ref::<crate::release_gate::InspectionDateUnreadable>()
+            {
+                return Err(inspection_date_unreadable_response(undated));
+            }
             if let Some(refusal) =
                 e.downcast_ref::<crate::run_store::rule_snapshot::SnapshotRefusal>()
             {
@@ -5010,6 +5027,24 @@ fn run_incomplete_response(incomplete: &crate::report_export::RunIncomplete) -> 
         .into_response()
 }
 
+/// The 422 the export routes return when the package cannot be dated (#780):
+/// `{ ok: false, gate: "inspection_date", message }`.
+fn inspection_date_unreadable_response(
+    undated: &crate::release_gate::InspectionDateUnreadable,
+) -> Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({
+            "ok": false,
+            "gate": "inspection_date",
+            "message": undated.to_string(),
+        })),
+    )
+        .into_response()
+}
+
 /// The 422 the export routes return when the report covers fewer repos than the project holds:
 /// `{ ok: false, gate: "repositories", message, repos }`.
 fn repositories_missing_response(missing: &crate::report_export::RepositoriesMissing) -> Response {
@@ -5210,6 +5245,10 @@ pub fn product_export_readme(
 
 /// The current wall-clock time as a `zip::DateTime`, for stamping every entry's
 /// last-modified field with the actual build time.
+///
+/// By design these are the time of the export, not the inspection date (#780): they say when each
+/// file was written. Every date the package states about the inspection is read from the report
+/// (`report_export::scan_instant`), never from these.
 ///
 /// The `zip` crate's `SimpleFileOptions::default()` leaves `last_modified_time` at its own
 /// `Default` — the DOS epoch, 1980-01-01 — unless a caller sets one explicitly. `zip`'s own
@@ -5554,7 +5593,7 @@ impl ManifestProvenance {
             out.push_str(&format!("Prepared for: {client}\n"));
         }
         out.push_str(&format!(
-            "Repos inspected: {}\nGenerated: {}\n",
+            "Repos inspected: {}\nInspection started: {}\n",
             names.join(", "),
             self.generated_at
         ));

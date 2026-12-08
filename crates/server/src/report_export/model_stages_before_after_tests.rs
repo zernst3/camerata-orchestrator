@@ -242,6 +242,20 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             .parse()
             .expect("a number");
         count[2][1] = Value::String((n - applied.len()).to_string());
+        // #780 round 2: Start here's inspection date row is labelled "Inspection started" (it was
+        // "Generated"), the label the PDF cover uses; its value is unchanged. Exactly one row.
+        let renamed: Vec<&mut Value> = sheets
+            .iter_mut()
+            .filter_map(|s| s["rows"].as_array_mut())
+            .flatten()
+            .filter(|r| {
+                r[0] == serde_json::json!(["A", crate::xlsx_export::vocabulary::P_GENERATED])
+            })
+            .collect();
+        assert_eq!(renamed.len(), 1, "{name}: one Inspection started row");
+        for row in renamed {
+            row[0] = serde_json::json!(["A", "Generated"]);
+        }
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

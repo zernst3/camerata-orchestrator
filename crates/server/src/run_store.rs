@@ -72,10 +72,13 @@
 
 pub mod engine_pin;
 pub mod figures;
+pub mod inspection_date;
 pub mod journal;
 pub mod recheck;
 pub mod rule_snapshot;
 pub mod store_only;
+
+pub use inspection_date::stamp_inspection_date;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -557,6 +560,14 @@ pub struct RunRecord {
     /// for a run started from scratch and for runs saved before this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restarted_from: Option<String>,
+    /// When the inspection started, RFC 3339 in UTC (#780): the inspection date every surface of
+    /// the package prints (the PDF cover and page footers, the workbook footers and Index, the
+    /// manifest and README). Read once from the run clock ([`crate::run_clock`]) when the run is
+    /// created and never changed: a resume, a rerun and a recheck keep it, so a run resumed on a
+    /// later day still prints the day it started. `None` for a run saved before it was recorded;
+    /// that run keeps the date its saved report already carries ([`stamp_inspection_date`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_started_at: Option<String>,
     /// Names the project (the repos together) so the cleanup and `latest` can find its runs.
     pub project_key: String,
     pub repos: Vec<RepoRecord>,
@@ -1465,6 +1476,10 @@ impl RunStore {
     /// alike: a run whose rules cannot be kept is not created, because it could never be
     /// exported.
     pub fn create(new: NewRun<'_>) -> Result<Arc<Self>, RunStoreError> {
+        // The inspection date (#780), read once, before anything is saved: a fixed test clock that
+        // cannot be read refuses the run rather than dating it by the system clock.
+        crate::run_clock::check().map_err(|e| RunStoreError::Refused(e.to_string()))?;
+        let inspection_started_at = crate::run_clock::now_rfc3339();
         let session = Session::begin();
         let run_id = new_run_id();
         let dir = runs_dir().join(&run_id);
@@ -1521,6 +1536,7 @@ impl RunStore {
             reruns: Vec::new(),
             released_seal: None,
             restarted_from: new.restarted_from,
+            inspection_started_at: Some(inspection_started_at),
             project_key: new.project_key,
             repos,
             rules_fingerprint: new.ai_scan_key.directives_fingerprint.clone(),
@@ -1586,6 +1602,9 @@ impl RunStore {
         bytes: Vec<u8>,
         rerun_misses: Option<store_only::StoreOnlyMisses>,
     ) -> Result<Arc<Self>, RunStoreError> {
+        // A run saved before #780 gets its inspection date now, in the same write that marks it
+        // running, from what it already states; refused in plain words when nothing reads.
+        inspection_date::fill_for_old_run(&mut record, &dir)?;
         // Remember what the run was, in the same write that marks it running.
         // A complete run's report is the one its released package was made from (#646): its seal
         // is recorded in this same write, so it outlives a recheck that ends held.
