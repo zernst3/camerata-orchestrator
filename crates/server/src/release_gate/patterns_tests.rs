@@ -144,7 +144,7 @@ fn the_gate_flags_a_severity_inside_the_section_and_a_missing_or_extra_key() {
     );
 
     // The key present although the report has none.
-    let mut one_repo = report.clone();
+    let mut one_repo = report;
     one_repo.patterns_across_services = None;
     entries.insert(
         "json/inspection.json".to_string(),
@@ -161,7 +161,7 @@ fn the_gate_flags_a_severity_inside_the_section_and_a_missing_or_extra_key() {
 #[test]
 fn the_gate_flags_a_workbook_sheet_the_report_does_not_have() {
     let (entries, report) = entries_of(package_for(two_repo_report()));
-    let mut one_repo = report.clone();
+    let mut one_repo = report;
     one_repo.patterns_across_services = None;
     let problems = patterns_section_problems(&entries, &one_repo);
     assert!(
@@ -222,7 +222,7 @@ fn the_gate_refuses_a_patterns_cell_that_says_clean_beside_an_open_problem() {
 #[test]
 fn the_gate_refuses_the_pdf_data_saying_clean_beside_an_open_problem() {
     let (entries, report) = entries_of(package_for(two_repo_report()));
-    let mut planted = report.clone();
+    let mut planted = report;
     let section = planted.patterns_across_services.as_mut().unwrap();
     let cell = section.rows[0]
         .cells
@@ -530,7 +530,7 @@ fn gate_problems_with_rows(rows: Value, title: Option<&str>) -> Vec<Problem> {
         serde_json::to_vec(&findings).unwrap(),
     );
     // The PDF side is not under test: it keeps the section as built.
-    let mut no_pdf_section = report.clone();
+    let mut no_pdf_section = report;
     no_pdf_section.patterns_across_services = None;
     patterns_clean_cell_problems(&entries, &no_pdf_section)
 }

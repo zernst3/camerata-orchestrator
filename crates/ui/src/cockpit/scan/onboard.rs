@@ -21,8 +21,6 @@ pub(in crate::cockpit) enum OnboardPath {
 /// explains exactly what each step will do.
 /// The outcome of trying to derive a repo from a navigated-to folder.
 pub(in crate::cockpit) enum RepoDetect {
-    /// The user cancelled the dialog.
-    Cancelled,
     /// Derived `owner/repo` AND the local folder it lives in (recorded as the repo's path).
     /// `onboarded_in` names the project that already onboarded this repo, if any (#50): onboarding
     /// is one-time, so the caller blocks a re-onboard and routes the user to the workspace.
@@ -34,20 +32,31 @@ pub(in crate::cockpit) enum RepoDetect {
         /// pull requests are GitHub-only). `None` for a GitHub repo.
         note: Option<String>,
     },
+    /// The folder is inside the repository `name`, whose own folder is `root` (#788): refused,
+    /// with the server's notice and the root that **Use <name> instead** picks.
+    Inside {
+        name: String,
+        root: String,
+        message: String,
+    },
+    /// The server could not check the folder against the repo path rule (#788, fail closed):
+    /// refused under the picker, in the server's own sentence.
+    Refused(String),
     /// Couldn't derive one — carries a human reason for a toast.
     Failed(String),
 }
 
-/// Let the user NAVIGATE to a local repo folder; derive its `owner/repo` from the git
-/// origin remote (server-side).
-pub(in crate::cockpit) async fn detect_local_repo() -> RepoDetect {
-    let Some(folder) = camerata_ui::platform::current()
+/// Let the user NAVIGATE to a local repo folder. `None` when they cancelled.
+pub(in crate::cockpit) async fn pick_local_folder() -> Option<String> {
+    camerata_ui::platform::current()
         .pick_folder("Choose a local repo folder")
         .await
-    else {
-        return RepoDetect::Cancelled;
-    };
-    let path = folder.to_string_lossy().to_string();
+        .map(|folder| folder.to_string_lossy().to_string())
+}
+
+/// Derive the `owner/repo` of the local folder `path` from its git origin remote (server-side).
+pub(in crate::cockpit) async fn detect_repo_at(path: &str) -> RepoDetect {
+    let path = path.to_string();
     let resp = match reqwest::Client::new()
         .post(format!("{}/api/git/detect-repo", crate::bff_base()))
         .json(&serde_json::json!({ "path": path }))
@@ -77,6 +86,25 @@ pub(in crate::cockpit) async fn detect_local_repo() -> RepoDetect {
             },
             None => RepoDetect::Failed("no repo in the response".to_string()),
         }
+    } else if v.get("code").and_then(|c| c.as_str()) == Some("inside_repository") {
+        let text = |k: &str| {
+            v.get(k)
+                .and_then(|s| s.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        RepoDetect::Inside {
+            name: text("repo"),
+            root: text("root"),
+            message: text("message"),
+        }
+    } else if v.get("code").and_then(|c| c.as_str()) == Some("repo_path_unchecked") {
+        RepoDetect::Refused(
+            v.get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("This folder can't be used: the repository check could not run.")
+                .to_string(),
+        )
     } else {
         RepoDetect::Failed(
             v.get("message")
@@ -456,44 +484,11 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                             }
                         }
                     }
-                    button {
-                        class: "btn-edit-sm onboard-browse",
-                        "data-tour": camerata_ui_core::walkthrough::target::REPO_ADD,
-                        onclick: move |_| {
-                            spawn(async move {
-                                match detect_local_repo().await {
-                                    RepoDetect::Cancelled => {}
-                                    // #50: block re-onboarding a repo that's already onboarded.
-                                    RepoDetect::Found { repo: found, onboarded_in: Some(project), .. } => {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, format!("{found} is already onboarded (project \u{201c}{project}\u{201d}). Onboarding is one-time, so add it to your workspace to work on it, instead of re-onboarding."));
-                                    }
-                                    RepoDetect::Found { repo: found, path: folder, note, .. } => {
-                                        let saved = set_repo_path(&found, &folder).await;
-                                        let mut cur = repo();
-                                        let exists = cur.split([',', '\n']).any(|s| s.trim() == found);
-                                        if exists {
-                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("{found} is already in the list."));
-                                        } else {
-                                            if !cur.trim().is_empty() && !cur.ends_with('\n') {
-                                                cur.push('\n');
-                                            }
-                                            cur.push_str(&found);
-                                            repo.set(cur);
-                                            if saved {
-                                                let limit = note.map(|n| format!(" {n}")).unwrap_or_default();
-                                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("Added {found} ({folder}).{limit}"));
-                                            } else {
-                                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, format!("Added {found}, but couldn't record its local path."));
-                                            }
-                                        }
-                                    }
-                                    RepoDetect::Failed(msg) => {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, format!("Couldn't read that folder: {msg}. It must be a local git repository."));
-                                    }
-                                }
-                            });
-                        },
-                        "Browse for a local repo folder\u{2026}"
+                    // #788: a folder inside a repository is refused with a notice under the
+                    // picker, and a change to a folder another project uses asks first.
+                    super::repo_picker::RepoPicker {
+                        repo,
+                        project: active_project.as_ref().map(|p| p.id.clone()),
                     }
                     p { class: "scan-section-sub", "Only the currently checked-out branch of each repo is read. Switch branches first if you want a different branch." }
                     ScanReposButton {

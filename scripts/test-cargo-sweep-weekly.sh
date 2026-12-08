@@ -9,7 +9,8 @@ T="$(mktemp -d)"; T="$(cd -P "$T" && pwd)"
 mkdir -p "$T/root/.claude/worktrees/x/target" "$T/root/.hidden/proj/target"
 for d in .claude/worktrees/x .hidden/proj; do echo "Signature: 8a477f597d28d172789f06886806bc55" > "$T/root/$d/target/CACHEDIR.TAG"; done
 mkdir -p "$T/bin" "$T/root/camerata-scan-t1/target/release" "$T/root/ordinary/target" "$T/root/my-camerata-scan-x/target"
-for d in camerata-scan-t1 ordinary my-camerata-scan-x; do echo "Signature: 8a477f597d28d172789f06886806bc55" > "$T/root/$d/target/CACHEDIR.TAG"; done
+mkdir -p "$T/root/camerata-triage-build/target" "$T/root/marked/target"; touch "$T/root/marked/.cargo-guard-keep"
+for d in camerata-scan-t1 ordinary my-camerata-scan-x camerata-triage-build marked; do echo "Signature: 8a477f597d28d172789f06886806bc55" > "$T/root/$d/target/CACHEDIR.TAG"; done
 cat > "$T/bin/cargo-sweep" <<F
 #!/bin/bash
 # fake: record each swept project dir; with --recursive, every project dir under the last argument
@@ -31,7 +32,10 @@ run "$T/root" > "$T/out"
 ok "scan build never passed to cargo-sweep" not "$(swept "$T/root/camerata-scan-t1")"
 ok "ordinary repo swept" swept "$(swept "$T/root/ordinary")"
 ok "my-camerata-scan-x is not protected" swept "$(swept "$T/root/my-camerata-scan-x")"
-grep -qF "keep camerata-scan-t1/target (kept scan build, never swept)" "$T/out" && r=logged || r=silent; ok "kept scan build logged" logged "$r"
+grep -qF "camerata-scan-t1/target (kept scan build, never swept)" "$T/out" && r=logged || r=silent; ok "kept scan build logged" logged "$r"
+ok "owner triage build never passed to cargo-sweep" not "$(swept "$T/root/camerata-triage-build")"
+ok "folder with .cargo-guard-keep never passed to cargo-sweep" not "$(swept "$T/root/marked")"
+grep -qF "camerata-triage-build/target (owner triage build, never swept)" "$T/out" && r=logged || r=silent; ok "triage build logged" logged "$r"
 
 ok "dot-folder .claude/worktrees target not swept" not "$(swept "$T/root/.claude/worktrees/x")"
 ok "dot-folder .hidden target not swept" not "$(swept "$T/root/.hidden/proj")"

@@ -257,7 +257,7 @@ impl RunHealth {
                 if streak >= OUTAGE_STREAK && span >= outage_span() {
                     self.trip(
                         FailureClass::Transport,
-                        format!(
+                        &format!(
                             "{streak} model calls in a row, over {} s, could not reach the \
                              provider (last: {detail})",
                             span.as_secs()
@@ -267,7 +267,7 @@ impl RunHealth {
             }
             FailureClass::AuthOrBilling => self.trip(
                 FailureClass::AuthOrBilling,
-                format!("the provider refused the credentials or the account (last: {detail})"),
+                &format!("the provider refused the credentials or the account (last: {detail})"),
             ),
             // The provider answered: not an outage, and not proof of health either. A rate limit
             // is the provider asking for a slower pace, so a streak of them is a pause that the
@@ -297,7 +297,7 @@ impl RunHealth {
             }
             self.trip(
                 FailureClass::Transport,
-                format!(
+                &format!(
                     "a model call waited {} minutes for the network and no other call got through \
                      (last: {error})",
                     camerata_llm::network_wait::NETWORK_WAIT_TOTAL.as_secs() / 60
@@ -325,7 +325,7 @@ impl RunHealth {
         }
         self.trip(
             FailureClass::RateLimited,
-            format!("a rate limit or overload did not clear in time (last: {detail})"),
+            &format!("a rate limit or overload did not clear in time (last: {detail})"),
         );
         true
     }
@@ -341,7 +341,7 @@ impl RunHealth {
         }
         self.trip(
             FailureClass::Transport,
-            format!(
+            &format!(
                 "a model call waited {} minutes for the network and no other call got through \
                  (last: {detail})",
                 camerata_llm::network_wait::NETWORK_WAIT_TOTAL.as_secs() / 60
@@ -350,7 +350,7 @@ impl RunHealth {
         true
     }
 
-    fn trip(&self, class: FailureClass, detail: String) {
+    fn trip(&self, class: FailureClass, detail: &str) {
         {
             // Released before the hooks run: a hook reads the trigger ([`Self::stop_phrase`]).
             let mut trigger = self
@@ -360,7 +360,7 @@ impl RunHealth {
             if trigger.is_none() {
                 *trigger = Some(OutageTrigger {
                     class,
-                    detail: camerata_llm::failure::scrub_message(&detail, 400),
+                    detail: camerata_llm::failure::scrub_message(detail, 400),
                     at: crate::client_source::records::now_rfc3339(),
                 });
             }

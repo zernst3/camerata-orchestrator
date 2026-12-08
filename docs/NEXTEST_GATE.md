@@ -11,7 +11,9 @@ or filtered out. Only the runner and the scheduling change.
   profile also writes JUnit to `target/nextest/ci/junit.xml`.
 - **Doctests.** nextest does not run them, so every gate also runs `cargo test --doc`.
 - **When CI runs.** On every push to `main`, `feat/**`, `fix/**`, `test/**`, `chore/**`,
-  `docs/**` and `integrate/**`, and on pull requests into `main`. A pull request into the
+  `docs/**`, `integrate/**`, `refactor/**`, `perf/**`, `release/**`, `cloud/**` and
+  `claude/**`, and on pull requests into `main`. A branch outside these prefixes gets no run,
+  so `batch_ready.sh` reports it NOT_READY and it cannot join a batch. A pull request into the
   integration branch gets its run from the branch push on the same commit, not a second one. A
   new push cancels the same branch's older run. Gate branches (`feat/gate-*`), the integration
   branch and `main` keep every run, because the push gate waits on that exact run.
@@ -35,10 +37,24 @@ cannot do (macOS signing, the visual and click checks, deny) plus fmt, and, on t
 since the last push, clippy, nextest and `cargo test --doc`. Every change is pushed to a
 throwaway branch first, and the gate pushes the real branch only when CI is green for that exact
 commit. The full size rehearsal (an `#[ignore]`d wall time harness) stays in the local gate: run on a
-GitHub runner from the test archive it failed (its spend limit assertion), so it is not a CI job yet.
-There are two full size rehearsals, the command line's (`scan_rehearsal_e2e`) and the app's routes
-(`app_rehearsal_e2e`, which also checks its export against the command line's); each runs alone as
-`RUSTFLAGS="-D warnings" cargo test -p camerata --locked --test <file> -- --ignored --exact <test name>`.
+GitHub runner from the test archive it failed (its spend limit assertion, #631), so it is not a CI
+job yet. There are two full size rehearsals, the command line's (`scan_rehearsal_e2e`) and the
+app's routes (`app_rehearsal_e2e`, which also checks its export against the command line's); each
+runs alone.
+
+Every wall time ignore is run by a named step of the local gate, and the step's commands are the
+`gate step` lines of [`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):
+`full-size-rehearsal` (the two rehearsals), `30000-row-export` (the 30,000-row workbook and PDF
+export, which stays local for its several GB of memory) and `compiled-pdf-key-check` (a key
+printed only in a compiled PDF is refused). The compiled-PDF test is not slow: it needs the PDF
+compiler on the path and moves to CI by being un-ignored under #832; until then it is a
+local step. The gate runs each command as a plain word list with no shell and with
+`RUSTFLAGS="-D warnings"` as it runs its other cargo steps; it requires `1 passed` in its
+result line (a test compiled out by a `cfg` would make cargo report 0 tests and pass). The
+allowlist check (`cargo test -p camerata-test-env --test ignore_allowlist`, also the CI job
+`ignores`) refuses a wall time row whose step is missing or does not run the test with
+`--ignored`, and a step command with a variable, wildcard, quote or escape in it; see
+[CONTRIBUTING.md](../CONTRIBUTING.md#ignored-tests).
 
 For the crates you touched, locally:
 `CARGO_BUILD_JOBS=3 CAMERATA_NO_KEYCHAIN=1 cargo nextest run -p <crate> --locked --no-fail-fast -j 4`,

@@ -88,7 +88,7 @@ pub fn node_decision(
     id: &str,
     node_id: &str,
     keys: &[String],
-    state: DecisionState,
+    state: &DecisionState,
     reason: &str,
 ) -> Vec<Decision> {
     let mut out = vec![Decision {
@@ -205,7 +205,7 @@ pub fn mixed_review(sealed: &SealedReport) -> (Vec<Decision>, Vec<Edit>) {
         "dec-000001",
         "rule:SEC-NO-RAW-SQL-CONCAT-1",
         &[key_at(sealed, "src/a.rs"), key_at(sealed, "src/b.rs")],
-        DecisionState::Confirmed,
+        &DecisionState::Confirmed,
         "the same query helper",
     );
     records.push(decision(

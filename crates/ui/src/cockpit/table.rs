@@ -131,7 +131,7 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     // groups currently on the page (see module docs). Ungrouped tables (`group_by`
     // empty) skip this entirely and keep chorale's default pagination, unless `load_all`.
     {
-        let group_by = group_by.clone();
+        let group_by = group_by;
         use_hook(move || {
             if !group_by.is_empty() || load_all {
                 apply_grouping(handle, &group_by);

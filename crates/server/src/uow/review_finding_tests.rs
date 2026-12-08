@@ -21,7 +21,7 @@ fn review_findings_are_recorded_open_and_only_a_confirmed_fix_marks_one_fixed() 
     let high = finding(ReviewSeverity::High, "Token never expires");
     let low = finding(ReviewSeverity::Low, "nit");
     // Pass 0 reports a HIGH and a LOW.
-    store.record_review_findings("S-1", "run-1", 0, &[high.clone(), low.clone()], &[]);
+    store.record_review_findings("S-1", "run-1", 0, &[high, low.clone()], &[]);
     let u = store.get_or_create("S-1");
     assert_eq!(u.review_findings.len(), 2);
     assert!(u
@@ -33,7 +33,7 @@ fn review_findings_are_recorded_open_and_only_a_confirmed_fix_marks_one_fixed() 
     // Pass 1 reports only the LOW again plus a new MEDIUM and says nothing about the HIGH:
     // the HIGH stays open (silence is not evidence), the LOW is not added twice.
     let medium = finding(ReviewSeverity::Medium, "No error path");
-    let fixed = store.record_review_findings("S-1", "run-1", 1, &[low.clone(), medium], &[]);
+    let fixed = store.record_review_findings("S-1", "run-1", 1, &[low, medium], &[]);
     assert_eq!(fixed, 0);
     let u = store.get_or_create("S-1");
     assert_eq!(u.review_findings.len(), 3);

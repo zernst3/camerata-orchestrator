@@ -2101,6 +2101,12 @@ pub async fn rehearse(scale: Scale, faults: Faults) -> CliRehearsal {
         "{names:?}"
     );
 
+    // #285: the count surfaces drift test (`report_export/count_surfaces_drift_tests.rs`) reads
+    // a finished run's saved report as its fixture. Set the variable to a folder to keep it.
+    if let Some(keep) = std::env::var_os("CAMERATA_REHEARSAL_KEEP_REPORT") {
+        keep_saved_reports(state.path(), std::path::Path::new(&keep), scale.name);
+    }
+
     // Printed, not asserted.
     let peak = memory.finish();
     let by_stage: BTreeMap<String, usize> = {
@@ -2137,5 +2143,29 @@ pub async fn rehearse(scale: Scale, faults: Faults) -> CliRehearsal {
             rig.export_root().to_path_buf(),
         ],
         spent_usd: spend.usd(),
+    }
+}
+
+/// Copy every saved `report.json` under `state` into `into`, named for the scale and the run
+/// folder, for the count surfaces drift test's fixture (#285).
+fn keep_saved_reports(state: &Path, into: &Path, scale: &str) {
+    std::fs::create_dir_all(into).unwrap();
+    let mut stack = vec![state.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().is_some_and(|n| n == "report.json") {
+                let run = dir.file_name().unwrap_or_default().to_string_lossy();
+                let to = into.join(format!("{scale}-{run}-report.json"));
+                std::fs::copy(&path, &to).unwrap();
+                eprintln!(
+                    "[rehearsal:{scale}] kept {} as {}",
+                    path.display(),
+                    to.display()
+                );
+            }
+        }
     }
 }

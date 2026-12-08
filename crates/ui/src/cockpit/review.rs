@@ -372,7 +372,7 @@ pub(super) fn LiveProgressStrip(
         .flatten()
         .map(eta_text);
     let toggle = {
-        let review = review.clone();
+        let review = review;
         Callback::new(move |()| {
             review.toggle();
             on_toggled.call(());
@@ -600,7 +600,7 @@ pub(super) fn ReviewStatsModal(
                 }
                 StatsTable { title: "Per repo", lines: stats.by_repo.clone(), by_group: true }
                 StatsTable { title: "Per group type", lines: stats.by_group_type.clone(), by_group: true }
-                StatsTable { title: "Per severity", lines: stats.by_severity.clone(), by_group: false }
+                StatsTable { title: "Per severity", lines: stats.by_severity, by_group: false }
                 if let Some(state) = advisory {
                     RewriteAdvisoryPanel { state }
                 }

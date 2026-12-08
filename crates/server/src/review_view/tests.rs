@@ -296,7 +296,7 @@ fn a_decision_from_an_earlier_run_shows_stale_and_moved_and_applies_nothing() {
     assert_eq!(links.len(), 1, "the engine finds the move");
     let mut stores = Stores::default();
     stores.moved.insert(
-        new.site_key.clone(),
+        new.site_key,
         MovedFromView {
             key: old.site_key.clone(),
             line: Some(old.line),
@@ -386,7 +386,7 @@ fn a_cursor_names_a_row_and_survives_a_round_trip() {
     assert!(c.bytes().all(|b| b.is_ascii_hexdigit()), "{c}");
     assert_eq!(
         decode_cursor(&c),
-        Some((0, "src/a b/c.rs".to_string(), 42, f.site_key.clone()))
+        Some((0, "src/a b/c.rs".to_string(), 42, f.site_key))
     );
     for bad in ["", "zz", "abc", "00"] {
         assert_eq!(decode_cursor(bad), None, "{bad}");
@@ -1484,7 +1484,7 @@ fn an_uncorrected_no_on_a_second_look_card_holds_the_row_and_a_later_decision_fr
         at: "2026-11-04T10:00:00Z".to_string(),
         carried_from: None,
     };
-    stores.verdicts = vec![no.clone()];
+    stores.verdicts = vec![no];
     let held = compose(&reviewed, &stores, |c| c.engine_check());
     let card = held.cards.iter().find(|c| c.site.site_key == key).unwrap();
     assert_eq!(card.stratum, RuledOutFlagged);
@@ -1518,7 +1518,7 @@ fn an_uncorrected_no_on_a_second_look_card_holds_the_row_and_a_later_decision_fr
     // Keeping the row as a problem, later than the No, is the correction.
     let mut again = decision("dec-000099", &key, DecisionState::Confirmed, RUN);
     again.decided_at = "2026-11-04T11:00:00Z".to_string();
-    let mut all = decisions.clone();
+    let mut all = decisions;
     all.push(again);
     let freed = apply_overlay(&report, &all, &[], &[]);
     let lane = compose(&freed, &stores, |c| c.engine_check());
@@ -1600,7 +1600,7 @@ fn a_drawn_card_stays_when_another_ruling_is_undone_or_a_row_is_ruled_out_again(
     assert_all_still_carded(&lane, &drawn, "another ruling undone");
 
     // A drawn row ruled out again (its record moves to the end of the order).
-    let mut again = decisions.clone();
+    let mut again = decisions;
     again.push(ruling(99, &drawn[0]));
     let reviewed = apply_overlay(&report, &again, &[], &[]);
     let lane = lane_persisting(&reviewed, &mut stores);

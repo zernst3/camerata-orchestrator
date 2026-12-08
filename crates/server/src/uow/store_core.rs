@@ -507,7 +507,7 @@ impl UowStore {
                 updated: now,
                 ..Default::default()
             };
-            map.insert(id.clone(), uow.clone());
+            map.insert(id, uow.clone());
             uow
         };
         self.flush();
@@ -548,7 +548,7 @@ impl UowStore {
                 updated: now,
                 ..Default::default()
             };
-            map.insert(id.clone(), uow.clone());
+            map.insert(id, uow.clone());
             uow
         };
         self.flush();

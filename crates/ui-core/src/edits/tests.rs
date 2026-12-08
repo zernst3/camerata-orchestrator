@@ -976,7 +976,7 @@ fn stale_reapply_posts_a_new_record_and_discard_revokes() {
     assert!(!stale.id.is_empty());
     assert!(row.decision.is_none());
     // A stale merge is not carried over: its target belongs to the old run.
-    let mut merge = row.clone();
+    let mut merge = row;
     if let Some(d) = merge.stale_decision.as_mut() {
         d.state = DecisionState::MergedInto("old-target".into());
     }
@@ -1011,7 +1011,7 @@ fn new_since_decision_says_when_and_how_many_others_and_applies_nothing() {
         .text
         .contains("you ignored this group"));
     // One other reads singular.
-    let mut one = row.clone();
+    let mut one = row;
     one.new_since_decision = Some(NewSinceDecisionView { covered: 1, ..n });
     assert!(decision_line(&one, &ctx()).text.ends_with("(1 other)"));
 }
@@ -1082,7 +1082,7 @@ fn the_stage_lines_write_a_disagreement_beside_stage_1_and_never_over_it() {
     assert_eq!(
         stage1_line(&SiteRow {
             stage1: Default::default(),
-            ..row.clone()
+            ..row
         }),
         None
     );
@@ -1435,7 +1435,7 @@ fn the_context_names_the_crumbs_the_rules_the_other_sub_groups_and_the_loaded_si
         .iter()
         .find(|n| n.decision.is_some())
         .expect("a decided node");
-    let mut new_row = row.clone();
+    let mut new_row = row;
     new_row.new_since_decision = Some(NewSinceDecisionView {
         decision_id: "dec-1".into(),
         node_id: decided.id.clone(),

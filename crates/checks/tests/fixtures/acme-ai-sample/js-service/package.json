@@ -1,0 +1,13 @@
+{
+  "name": "acme-js-service",
+  "private": true,
+  "description": "Made-up JavaScript and TypeScript service of the acme-ai-sample app (#458).",
+  "dependencies": {
+    "@ai-sdk/openai": "^1.0.0",
+    "@anthropic-ai/sdk": "^0.30.0",
+    "@google/genai": "^1.0.0",
+    "@mistralai/mistralai": "^1.0.0",
+    "ai": "^4.0.0",
+    "openai": "^4.0.0"
+  }
+}

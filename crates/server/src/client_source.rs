@@ -75,6 +75,8 @@ mod resurrection_tests;
 #[cfg(test)]
 mod source_file_tests;
 #[cfg(test)]
+mod stage2_sessions_tests;
+#[cfg(test)]
 mod status_tests;
 #[cfg(test)]
 mod symbol_refs_tests;

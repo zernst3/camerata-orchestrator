@@ -489,11 +489,11 @@ pub fn DeleteSourceModalView(
                         }
                     }
                 }
-                if let Some(text) = result.clone() {
+                if let Some(text) = result {
                     p { class: "rule-modal-detail",
                         "The source code was removed from this machine. Keep this record as your proof."
                     }
-                    if let Some(note) = result_note.clone() {
+                    if let Some(note) = result_note {
                         p { class: "src-refusal", "{note}" }
                     }
                     RecordBlock { text, on_copy, on_save }
@@ -501,7 +501,7 @@ pub fn DeleteSourceModalView(
                         button { class: "btn-run", onclick: move |_| on_done.call(()), "Done" }
                     }
                 } else {
-                    match plan.clone() {
+                    match plan {
                         None => rsx! {
                             if refusal.is_none() {
                                 p { class: "rule-modal-detail", "Checking what will be removed\u{2026}" }
@@ -552,7 +552,7 @@ pub fn DeleteSourceModalView(
                             }
                         },
                     }
-                    if let Some(message) = refusal.clone() {
+                    if let Some(message) = refusal {
                         p { class: "src-refusal", "{message}" }
                     }
                     div { class: "src-modal-foot",
@@ -609,7 +609,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
     };
 
     let confirm = {
-        let (pid, rp) = (project_id.clone(), repo.clone());
+        let (pid, rp) = (project_id, repo.clone());
         move |()| {
             let (pid, rp, text, include) = (pid.clone(), rp.clone(), typed(), ticked());
             busy.set(true);
@@ -649,7 +649,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
         }
         if open() {
             DeleteSourceModalView {
-                repo: repo.clone(),
+                repo,
                 plan: plan(),
                 typed: typed(),
                 ticked: ticked(),
@@ -717,7 +717,7 @@ pub fn RefetchDialogView(
                         "\u{2715}"
                     }
                 }
-                match probe.clone() {
+                match probe {
                     ProbeState::Loading => rsx! {
                         p { class: "rule-modal-detail", "Checking GitHub\u{2026}" }
                     },
@@ -765,7 +765,7 @@ pub fn RefetchDialogView(
                     }
                 }
                 p { class: "src-destination", "Into {destination}" }
-                if let Some(message) = error.clone() {
+                if let Some(message) = error {
                     p { class: "src-refusal", "{message}" }
                 }
                 div { class: "src-modal-foot",
@@ -829,7 +829,7 @@ pub fn RefetchFlow(
     };
 
     let confirm = {
-        let (pid, rp, sha) = (project_id.clone(), repo.clone(), inspected_sha.clone());
+        let (pid, rp, sha) = (project_id, repo.clone(), inspected_sha.clone());
         move |()| {
             let (pid, rp, sha, picked) = (pid.clone(), rp.clone(), sha.clone(), choice());
             busy.set(true);
@@ -851,11 +851,11 @@ pub fn RefetchFlow(
         button { class: "btn-run", onclick: open_dialog, "Re-fetch source" }
         if open() {
             RefetchDialogView {
-                repo: repo.clone(),
-                destination: destination.clone(),
+                repo,
+                destination,
                 probe: probe(),
-                inspected_sha: inspected_sha.clone(),
-                inspected_at: inspected_at.clone(),
+                inspected_sha,
+                inspected_at,
                 choice: choice(),
                 busy: busy(),
                 error: error(),
@@ -883,7 +883,7 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
     let mut failed = use_signal(|| false);
 
     let show = {
-        let (pid, rid) = (project_id.clone(), record_id.clone());
+        let (pid, rid) = (project_id, record_id.clone());
         move |_| {
             let (pid, rid) = (pid.clone(), rid.clone());
             open.set(true);
@@ -897,7 +897,7 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
         }
     };
     let shown = text().unwrap_or_default();
-    let (copy, save) = record_actions(toasts, record_id.clone(), shown.clone());
+    let (copy, save) = record_actions(toasts, record_id, shown.clone());
 
     rsx! {
         button { class: "btn-edit-sm", onclick: show, "View deletion record" }
@@ -1306,6 +1306,8 @@ mod tests {
     }
 
     fn render_modal(case: ModalCase) -> String {
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: ModalCase) -> Element {
             let warnings: Vec<&str> = case.warnings.iter().map(String::as_str).collect();
             rsx! {
@@ -1462,13 +1464,15 @@ mod tests {
             probe: ProbeState,
             inspected: Option<String>,
         }
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: Case) -> Element {
             rsx! {
                 RefetchDialogView {
                     repo: "acme/app".to_string(),
                     destination: "/w/acme/app".to_string(),
                     probe: case.probe.clone(),
-                    inspected_sha: case.inspected.clone(),
+                    inspected_sha: case.inspected,
                     inspected_at: Some("2026-10-24T10:05:00Z".to_string()),
                     choice: RefetchChoice::Latest,
                     busy: false,

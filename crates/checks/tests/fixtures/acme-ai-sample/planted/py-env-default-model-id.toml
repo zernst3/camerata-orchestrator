@@ -1,0 +1,6 @@
+# #458: the map holds an entry for this call, with its model id determined.
+id = "py-env-default-model-id"
+issue = 458
+file = "py-service/app/env_default.py"
+marker = "planted: py-env-default-model-id"
+expect = "entry"

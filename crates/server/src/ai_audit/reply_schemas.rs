@@ -67,7 +67,7 @@ fn object(properties: &[(&str, Value)], required: &[&str]) -> Value {
 }
 
 /// An array of `items`.
-fn array(items: Value) -> Value {
+fn array(items: &Value) -> Value {
     json!({ "type": "array", "items": items })
 }
 
@@ -126,9 +126,9 @@ pub(crate) fn scan_reply_schema() -> Value {
     );
     object(
         &[
-            ("findings", array(finding)),
-            ("proposed_rules", array(proposed)),
-            ("needs_files", array(string())),
+            ("findings", array(&finding)),
+            ("proposed_rules", array(&proposed)),
+            ("needs_files", array(&string())),
         ],
         &["findings", "needs_files"],
     )
@@ -153,12 +153,12 @@ pub(crate) fn alternatives_reply_schema() -> Value {
             ("sites_total", integer()),
             ("currently_followed", boolean()),
             ("no_convention", boolean()),
-            ("observed_options", array(observed)),
+            ("observed_options", array(&observed)),
         ],
         &["rule_id", "applicable", "recommendation_reasoning"],
     );
     object(
-        &[("recommendations", array(recommendation))],
+        &[("recommendations", array(&recommendation))],
         &["recommendations"],
     )
 }
@@ -203,7 +203,7 @@ pub(crate) fn stage2_reply_schema() -> Value {
             ("summary", string()),
             ("why_business", string()),
             ("why_technical", string()),
-            ("members", array(integer())),
+            ("members", array(&integer())),
         ],
         // The two client reasons are optional: a reply without them is read, with none.
         &["label", "cause", "summary", "members"],
@@ -238,10 +238,10 @@ pub(crate) fn stage2_reply_schema() -> Value {
     object(
         &[
             ("summary", string()),
-            ("subgroups", array(subgroup)),
-            ("outliers", array(outlier)),
-            ("escalations", array(escalation)),
-            ("disagreements", array(disagreement)),
+            ("subgroups", array(&subgroup)),
+            ("outliers", array(&outlier)),
+            ("escalations", array(&escalation)),
+            ("disagreements", array(&disagreement)),
         ],
         &[
             "summary",
@@ -289,7 +289,7 @@ pub(crate) fn fix_reply_schema(ids: &[String]) -> Value {
         ],
         &["id", "fix"],
     );
-    object(&[("fixes", array(entry))], &["fixes"])
+    object(&[("fixes", array(&entry))], &["fixes"])
 }
 
 #[cfg(test)]

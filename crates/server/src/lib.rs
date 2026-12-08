@@ -31,6 +31,11 @@
 //! router, which is the property the first paragraph above describes and which has
 //! not changed.
 
+// Forging a `release_gate::ReleaseAssembly` without its private field takes `unsafe`
+// (`mem::zeroed`, `transmute`). The workspace lint table forbids it too; saying it here keeps the
+// rule in the crate's own source (#281).
+#![forbid(unsafe_code)]
+
 pub mod ai_audit;
 pub mod api_agent_driver;
 pub mod app_dirs;
@@ -71,6 +76,7 @@ pub(crate) mod export_rules;
 pub mod feature_flags;
 pub mod finding_status;
 pub mod fix;
+pub mod fix_work_counts;
 pub mod follow_reviewers;
 pub mod github_issues;
 mod governed_push;
@@ -123,6 +129,7 @@ pub mod remediation;
 pub mod remediation_plan;
 /// H5: compare two runs of the same scan (`camerata repeatability`, the consensus option).
 pub mod repeatability;
+pub mod repo_path_rule;
 pub mod report_export;
 pub mod review_agent;
 /// The review tree's cross-run site matching (`match_runs`); the stable site key it matches on is
@@ -131,6 +138,7 @@ pub mod review_tree;
 pub mod review_view;
 pub mod routine;
 pub mod run;
+pub mod run_clock;
 pub mod run_health;
 pub mod run_import;
 pub mod run_plan;
@@ -1642,7 +1650,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/projects/:id/custom", post(add_custom_rule))
         .route("/api/projects/:id/custom/delete", post(delete_custom_rule))
-        .route("/api/projects/:id/max-iterations", post(set_max_iterations))
         // Model-tiering: read/write the project's fast/balanced/strongest/vision model bindings (#63).
         .route("/api/projects/:id/tier-map", post(set_tier_map))
         // Designer (vision) band toggle: enable/disable the vision band for this project.
@@ -1667,10 +1674,6 @@ pub fn router(state: AppState) -> Router {
             post(set_client_engagement_handler),
         )
         .route(
-            "/api/projects/:id/dev-run-spend-limit",
-            post(set_dev_run_spend_limit_handler),
-        )
-        .route(
             "/api/projects/:id/scan-exclusions",
             post(set_scan_exclusions_handler),
         )
@@ -1681,6 +1684,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/projects/:id/scan-exclusions/remove",
             post(remove_scan_exclusion_handler),
+        )
+        // Every limit the console uses (#673): read and saved per project.
+        .route(
+            "/api/projects/:id/limits",
+            get(get_project_limits).post(save_project_limits),
         )
         // Stall-detection thresholds: per-project idle timeout config.
         .route(
@@ -2365,6 +2373,12 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     if swept > 0 {
         println!("removed {swept} leftover system prompt folder(s) from an earlier run");
     }
+    // Each process's empty working folder for `claude` calls outlives it (#82): remove the ones
+    // a gone process left.
+    let swept = camerata_api_types::claude_cli::sweep_leftover_empty_cwds();
+    if swept > 0 {
+        println!("removed {swept} leftover empty working folder(s) from an earlier run");
+    }
     let state = AppState::from_env();
 
     // OpenRouter model-registry refresh, trigger 1 of 3 (startup). The other two are the
@@ -2581,6 +2595,26 @@ async fn onboard_audit(
     State(state): State<AppState>,
     Json(req): Json<AuditReq>,
 ) -> Json<crate::onboard::ScanReport> {
+    // The project's limits (#673), read at the inspection start: a saved stage effort that cannot
+    // be read refuses the inspection with the sentence naming it, before anything is read or
+    // sent. Every request of the inspection asks for the saved stage efforts.
+    let stage_efforts = match inspection_stage_efforts(state.projects.active().as_ref()) {
+        Ok(efforts) => efforts,
+        Err(why) => {
+            let repos: Vec<String> = req
+                .repos
+                .iter()
+                .filter(|r| !r.trim().is_empty())
+                .cloned()
+                .collect();
+            return Json(client_lock_blocked_report(&repos, why));
+        }
+    };
+    crate::ai_audit::with_run_stage_efforts(stage_efforts, onboard_audit_in_run(state, req)).await
+}
+
+/// The body of [`onboard_audit`], run inside the inspection's stage efforts.
+async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onboard::ScanReport> {
     // The spend checks of a start (#564) need the whole request; they run after the client lock
     // and the build check below, before any repository is located.
     let spend_req = req.clone();
@@ -2916,6 +2950,7 @@ async fn onboard_audit(
         let (mut report, mut manifest) =
             crate::ai_audit::agent_finder::run::with_optional_finder_setup(finder_setup, audit)
                 .await;
+        // Stage 1's sessions, on any report this route returns early; stage 2's are added below.
         report.provenance.model_sessions = sessions.snapshot();
         // A repo that could not be read is on the report as not inspected, never just absent,
         // and the manifest is corrected for it before it is stored.
@@ -2927,6 +2962,8 @@ async fn onboard_audit(
             corpus.as_ref(),
         );
         report.provenance.scanned_with = Some(scanned_with);
+        // This route saves no run, so the inspection date is this scan's own start (#780).
+        crate::run_store::stamp_inspection_date(&mut report, None);
         // Persist the fresh manifest (even after a forced full scan) so the NEXT scan can be
         // incremental. Only when there's an active project to key it to.
         if let Some(id) = &project_id {
@@ -3118,6 +3155,12 @@ async fn onboard_audit(
             });
         }
 
+        // Every Claude Code session the run created, stage 2's included (#831): the snapshot after
+        // stage 1 misses the rule fit judge, the group reviewer and the duplicate check, whose
+        // prompts carry the client's paths, findings and code excerpts. Taken again here, after
+        // the last model call and before the report is stored, so source deletion finds them all.
+        report.provenance.model_sessions = sessions.snapshot();
+
         // ── Write last_scan (synchronous path) ───────────────────────────────────────
         // Store the completed report immediately so chat grounding can read it regardless
         // of whether the UI has round-tripped the draft back yet (timing race fixed).
@@ -3152,6 +3195,19 @@ async fn onboard_audit(
 /// the call in [`start_audit_job`]).
 pub(crate) fn captures_enforcement_catches(is_resume: bool, is_delta_retest: bool) -> bool {
     !is_resume && !is_delta_retest
+}
+
+/// The stage efforts an inspection of `project` runs at (#673): the project's saved ones, read at
+/// the start; the built-in ones with no project. `Err` is the sentence naming a saved value that
+/// cannot be read: the inspection is refused with it and nothing is read or sent.
+pub(crate) fn inspection_stage_efforts(
+    project: Option<&crate::project::Project>,
+) -> Result<camerata_api_types::limits::StageEfforts, String> {
+    match project.map(crate::project::Project::limits) {
+        Some(Ok(limits)) => Ok(limits.stage_efforts()),
+        Some(Err(why)) => Err(why.sentence),
+        None => Ok(camerata_api_types::limits::StageEfforts::default()),
+    }
 }
 
 /// Start the audit job for `req` and return its id. The asynchronous body of
@@ -3243,6 +3299,17 @@ pub(crate) async fn start_audit_job(
         state.jobs.fail(&job_id, why);
         return job_id;
     }
+    // The project's limits (#673), read at the inspection start: a saved stage effort that
+    // cannot be read fails the job with the sentence naming it, before anything is read or sent.
+    // Every request of the job asks for the saved stage efforts.
+    let stage_efforts = match inspection_stage_efforts(active_project.as_ref()) {
+        Ok(efforts) => efforts,
+        Err(why) => {
+            let job_id = state.jobs.create("audit", project_id);
+            state.jobs.fail(&job_id, why);
+            return job_id;
+        }
+    };
     // The client-engagement lock, before any repository is located or read: the job fails at
     // once with the reason, and nothing is spawned.
     if let Some(why) = client_lock_refusal_for_scan(
@@ -3524,15 +3591,47 @@ pub(crate) async fn start_audit_job(
             // The scanning build as the package will state it, from this pin (a resume keeps the
             // saved run's own, see below).
             let pin_scanned_with = rs::engine_pin::ScanBuild::from_pin(&engine_pin);
+            let client_engagement = engagement_project
+                .as_ref()
+                .is_none_or(|p| p.client_engagement);
             if resume_run.is_none() {
-                let client_engagement = engagement_project
-                    .as_ref()
-                    .is_none_or(|p| p.client_engagement);
                 if let Some(why) =
                     rs::engine_pin::client_start_refusal(client_engagement, &engine_pin.build)
                 {
                     body_jobs.fail(&body_jid, why);
                     return;
+                }
+            } else if let Some(why) = crate::run_clock::client_refusal(client_engagement) {
+                // A resume keeps its build, but its finish (the date version 1 is sealed by)
+                // would read the test clock (#780).
+                body_jobs.fail(&body_jid, why);
+                return;
+            }
+            // A new run projects from the cost checkpoint's pre-flight plan, built by the one
+            // producer the command line uses (#635), before the run is saved. A plan that cannot be
+            // built stops the start, so the run never goes without the spend checkpoints the
+            // command line's has. A resume starts from the checkpoint its earlier attempt left
+            // (`arm_checkpoint` below), as on the command line. No model call, no plan.
+            if resume_run.is_none()
+                && run_ai_review
+                && !matches!(
+                    &backend_resolution,
+                    crate::llm::BackendResolution::Blocked { .. }
+                )
+            {
+                match Box::pin(crate::preflight::new_run_checkpoint_plan(
+                    &run_controls,
+                    &sources,
+                    &selected,
+                    corpus.as_ref(),
+                ))
+                .await
+                {
+                    Ok(plan) => run_controls.checkpoint.plan = plan,
+                    Err(why) => {
+                        body_jobs.fail(&body_jid, why);
+                        return;
+                    }
                 }
             }
             let run_store = match &resume_run {
@@ -3551,6 +3650,11 @@ pub(crate) async fn start_audit_job(
                         // The run keeps the finder it started with, whatever the project's
                         // setting is now (a mid-run switch would mix two finders' work).
                         if let Some(notice) = store.hold_finder(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
+                        // So does the agent finder's rule index (#787): the stored pieces are
+                        // checked the way they were answered.
+                        if let Some(notice) = store.hold_finder_rule_index(&mut run_controls) {
                             store.add_note(&notice);
                         }
                         // The clone judge stays on the model the run started with, whatever the
@@ -3827,6 +3931,7 @@ pub(crate) async fn start_audit_job(
             let (mut report, mut manifest) =
                 crate::ai_audit::agent_finder::run::with_optional_finder_setup(finder_setup, audit)
                     .await;
+            // Stage 1's sessions; taken again after stage 2, before the run is saved (#831).
             report.provenance.model_sessions = sessions.snapshot();
             // A repo that could not be read is on the report as not inspected, never just
             // absent, and the manifest is corrected for it before it is stored.
@@ -4056,6 +4161,16 @@ pub(crate) async fn start_audit_job(
                         rs::engine_pin::ScanBuild::from_pin(&pin)
                     }),
             );
+            // The inspection date (#780): the saved run's start, which "Run what remains" keeps.
+            crate::run_store::stamp_inspection_date(
+                &mut report,
+                run_store.as_ref().map(|store| store.record()).as_ref(),
+            );
+            // Every Claude Code session the run created, stage 2's included (#831): taken again
+            // after the last model call and before the run and the inspection are saved, so
+            // source deletion finds the rule fit judge's, the group reviewer's and the duplicate
+            // check's session files too. See the synchronous route's identical call.
+            report.provenance.model_sessions = sessions.snapshot();
             if let Some(store) = &run_store {
                 report.run_id = Some(store.run_id());
                 if let Err(e) = crate::run_store::finish_run(
@@ -4149,9 +4264,10 @@ pub(crate) async fn start_audit_job(
         })
         .await;
         };
-    tokio::spawn(
+    tokio::spawn(crate::ai_audit::with_run_stage_efforts(
+        stage_efforts,
         crate::ai_audit::agent_finder::run::with_carried_agent_override(agent_override, job_body),
-    );
+    ));
 
     job_id
 }
@@ -4624,6 +4740,10 @@ async fn gated_release(
             if let Some(incomplete) = e.downcast_ref::<crate::report_export::RunIncomplete>() {
                 return Err(run_incomplete_response(incomplete));
             }
+            if let Some(undated) = e.downcast_ref::<crate::release_gate::InspectionDateUnreadable>()
+            {
+                return Err(inspection_date_unreadable_response(undated));
+            }
             if let Some(refusal) =
                 e.downcast_ref::<crate::run_store::rule_snapshot::SnapshotRefusal>()
             {
@@ -4941,6 +5061,24 @@ fn run_incomplete_response(incomplete: &crate::report_export::RunIncomplete) -> 
         .into_response()
 }
 
+/// The 422 the export routes return when the package cannot be dated (#780):
+/// `{ ok: false, gate: "inspection_date", message }`.
+fn inspection_date_unreadable_response(
+    undated: &crate::release_gate::InspectionDateUnreadable,
+) -> Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({
+            "ok": false,
+            "gate": "inspection_date",
+            "message": undated.to_string(),
+        })),
+    )
+        .into_response()
+}
+
 /// The 422 the export routes return when the report covers fewer repos than the project holds:
 /// `{ ok: false, gate: "repositories", message, repos }`.
 fn repositories_missing_response(missing: &crate::report_export::RepositoriesMissing) -> Response {
@@ -5141,6 +5279,10 @@ pub fn product_export_readme(
 
 /// The current wall-clock time as a `zip::DateTime`, for stamping every entry's
 /// last-modified field with the actual build time.
+///
+/// By design these are the time of the export, not the inspection date (#780): they say when each
+/// file was written. Every date the package states about the inspection is read from the report
+/// (`report_export::scan_instant`), never from these.
 ///
 /// The `zip` crate's `SimpleFileOptions::default()` leaves `last_modified_time` at its own
 /// `Default` — the DOS epoch, 1980-01-01 — unless a caller sets one explicitly. `zip`'s own
@@ -5485,7 +5627,7 @@ impl ManifestProvenance {
             out.push_str(&format!("Prepared for: {client}\n"));
         }
         out.push_str(&format!(
-            "Repos inspected: {}\nGenerated: {}\n",
+            "Repos inspected: {}\nInspection started: {}\n",
             names.join(", "),
             self.generated_at
         ));
@@ -5948,6 +6090,9 @@ mod cockpit_resume_tests;
 
 #[cfg(test)]
 mod cockpit_stop_resume_tests;
+
+#[cfg(test)]
+mod app_preflight_plan_tests;
 
 #[cfg(test)]
 mod greenfield_lock_tests;

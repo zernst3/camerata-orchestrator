@@ -44,7 +44,7 @@ pub(super) fn ExportPage(props: PageProps) -> Element {
                 // The held work is listed under the line by Fix, from the dataset's tree (#613).
                 ExportGate {
                     gate: body.gate.clone(),
-                    tree: Some(camerata_ui_core::test_support::review_fixtures::dataset_base().tree.clone()),
+                    tree: Some(camerata_ui_core::test_support::review_fixtures::dataset_base().tree),
                     // Drawn open, so the gallery shows every level.
                     tree_open: true,
                     table_keys: Some(table_keys),

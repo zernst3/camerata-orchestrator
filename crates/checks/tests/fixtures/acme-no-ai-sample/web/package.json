@@ -1,0 +1,9 @@
+{
+  "name": "acme-no-ai-web",
+  "private": true,
+  "description": "Made-up web app with no AI library (#458). The keyword openai here is only a description.",
+  "dependencies": {
+    "react": "^18.0.0",
+    "twilio": "^5.0.0"
+  }
+}

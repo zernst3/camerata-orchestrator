@@ -8,7 +8,7 @@ fn whats_healthy_is_audited_rules_minus_rules_with_findings() {
     let f = finding("SEC-1", "a.rs", 1, "high");
     let report = report_with(vec![f], vec!["SEC-1", "SEC-2", "SEC-3"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -33,7 +33,7 @@ fn whats_healthy_recovers_a_rule_whose_only_finding_was_a_false_positive() {
     );
     let report = report_with(vec![f], vec!["SEC-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -55,7 +55,7 @@ fn dep_audit_findings_are_carved_out_of_code_sections_into_dependency_snapshot()
     f.detail = "RUSTSEC-2023-0001: potential segfault (affects time@0.3.20)".to_string();
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -80,7 +80,7 @@ fn dep_audit_findings_are_carved_out_of_code_sections_into_dependency_snapshot()
 fn dependency_snapshot_clean_when_no_dep_findings() {
     let report = report_with(vec![], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -106,7 +106,7 @@ fn dependency_coverage_note_surfaces_osv_scanner_failures_only() {
         },
     ];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -146,7 +146,7 @@ fn req_g1_non_osv_tool_coverage_gap_is_disclosed_in_summary_and_methodology() {
         },
     ];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -213,7 +213,7 @@ fn req_w13_a_corpus_load_note_gets_no_client_line() {
         },
     ];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -250,7 +250,7 @@ fn the_firebase_scope_sentence_reaches_the_summary_and_methodology_verbatim() {
         message: "operator note".to_string(),
     }];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -284,7 +284,7 @@ fn executive_summary_override_is_used_verbatim() {
     let mut opts = empty_opts();
     opts.executive_summary_override = Some("Custom hand-written summary.".to_string());
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &opts,
     );
@@ -301,7 +301,7 @@ fn executive_summary_default_narrative_when_no_override() {
     // "0 candidate finding(s) were reviewed... 0 do now, 0 do next..." run-on.
     let report = report_with(vec![], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -318,7 +318,7 @@ fn executive_summary_default_narrative_pluralizes_correctly() {
     let f = finding("SEC-1", "a.rs", 1, "critical");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -677,6 +677,7 @@ async fn the_bundled_fonts_alone_render_the_report_in_inter_and_jetbrains_mono()
     assert!(json.brand_mark, "the kit's own brand renders the mark");
 
     let (pdf, warnings) = run_typst(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
         &render_data_json(&json).expect("serialize"),
         FontSources::BundledOnly,
     )
@@ -1083,7 +1084,7 @@ async fn curated_findings_are_severity_ordered_and_informational_rows_are_held_f
 
     let report = report_with(vec![low, critical, info], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1387,7 +1388,7 @@ async fn every_bucket_severity_combination_emits_a_rendered_block() {
 
     let report = report_with(findings, vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1806,7 +1807,7 @@ fn build_report_json_routes_info_to_appendix_and_preserves_the_invariant() {
         vec!["SEC-NO-HARDCODED-SECRETS-1", "SOME-RULE-1"],
     );
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1866,7 +1867,7 @@ fn build_report_json_downgrades_an_unlocated_above_informational_finding_but_nev
         ],
     );
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1947,7 +1948,7 @@ fn structural_needs_review_occurrences_all_stay_rows_held_and_in_one_rule_node()
         vec!["ARCH-SOME-PREFERENCE-1", "SEC-NO-HARDCODED-SECRETS-1"],
     );
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -2010,7 +2011,7 @@ fn matrix_and_curated_site_bucket_fields_agree_and_a_hedged_finding_is_never_an_
     hedged.preview_tool = Some("clippy".to_string());
     let report = report_with(vec![hedged], vec!["SOME-HEDGED-RULE-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );

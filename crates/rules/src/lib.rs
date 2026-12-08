@@ -1259,6 +1259,19 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 }
 
 impl Rule {
+    /// The rule's `qualifies` text (when the rule applies), or `None` when it has none.
+    /// [`Rule::summary`] falls back to the decision's `why` and then to the title, and neither of
+    /// those says when the rule applies, so a summary equal to either is not a `qualifies` line.
+    /// A `qualifies` text that happens to equal one of them reads as none too, which only leaves
+    /// the line out.
+    pub fn qualifies(&self) -> Option<&str> {
+        let summary = self.summary.trim();
+        let is_fallback = summary.is_empty()
+            || summary == self.title.trim()
+            || self.decision_why.as_deref().map(str::trim) == Some(summary);
+        (!is_fallback).then_some(self.summary.as_str())
+    }
+
     /// The option this rule resolves to given the project's `chosen_option` (or its default when
     /// none is chosen). `None` when neither is present (the architect must choose and hasn't).
     pub fn resolved_option(&self, chosen_option: Option<&str>) -> Option<&RuleOption> {
@@ -3384,6 +3397,58 @@ fn domain_to_glob(domain: &str) -> String {
 // ────────────────────────────────────────────────────────────────────────────
 // Tests (ORCH-NEW-PATH-TESTS-1)
 // ────────────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod qualifies_tests {
+    use super::*;
+
+    /// #787 round 2, question 3: only a real `qualifies` line says when a rule applies. The
+    /// fallbacks (the decision's `why`, the title) read as none.
+    #[test]
+    fn only_a_real_qualifies_line_is_the_rules_qualifies() {
+        let mut rule = bare_rule("ACME-ONE-1", "rust");
+        rule.title = "Money is never a float".into();
+        rule.decision_why = Some("Floats lose cents.".into());
+        rule.summary = "Code that stores amounts of money.".into();
+        assert_eq!(rule.qualifies(), Some("Code that stores amounts of money."));
+        rule.summary = "Floats lose cents.".into();
+        assert_eq!(rule.qualifies(), None, "the decision's why is a fallback");
+        rule.summary = "Money is never a float".into();
+        assert_eq!(rule.qualifies(), None, "the title is a fallback");
+        rule.summary = "  ".into();
+        assert_eq!(rule.qualifies(), None);
+    }
+
+    /// The same through the loader: a rule with `qualifies` keeps it, a rule with only a
+    /// `[decision].why` has none.
+    #[tokio::test]
+    async fn a_loaded_rule_without_qualifies_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let with = r#"id = "ACME-TWO-1"
+title = "Errors carry their cause"
+enforcement = "prose"
+qualifies = "Code that returns errors."
+[decision]
+why = "A bare error hides the cause."
+"#;
+        let without = r#"id = "ACME-TWO-2"
+title = "Errors carry their cause too"
+enforcement = "prose"
+[decision]
+why = "A bare error hides the cause."
+"#;
+        let rust = dir.path().join("rust");
+        std::fs::create_dir_all(&rust).unwrap();
+        std::fs::write(rust.join("acme-two-1.toml"), with).unwrap();
+        std::fs::write(rust.join("acme-two-2.toml"), without).unwrap();
+        let set = load_corpus(dir.path()).await.expect("the rules load");
+        let one = set.get_by_id("ACME-TWO-1").expect("loaded");
+        assert_eq!(one.qualifies(), Some("Code that returns errors."));
+        let two = set.get_by_id("ACME-TWO-2").expect("loaded");
+        assert_eq!(two.summary, "A bare error hides the cause.");
+        assert_eq!(two.qualifies(), None);
+    }
+}
 
 #[cfg(test)]
 mod tests {

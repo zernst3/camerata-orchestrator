@@ -342,7 +342,7 @@ async fn stub_for_a_scan_run(server: &MockServer) {
     super::preflight_start_tests::mount_open_plan(server).await;
 }
 
-fn job_poll(status: &str, report: serde_json::Value, message: Option<&str>) -> serde_json::Value {
+fn job_poll(status: &str, report: &serde_json::Value, message: Option<&str>) -> serde_json::Value {
     serde_json::json!({
         "job": {
             "status": status, "done": 1, "total": 1, "findings": [],
@@ -382,7 +382,7 @@ async fn the_audit_button_in_default_mode_starts_a_saved_job_and_run_what_remain
         .and(path("/api/onboard/audit/job/job-9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
             "done",
-            incomplete_scan(Some("20261118T101500Z-ab12cd")),
+            &incomplete_scan(Some("20261118T101500Z-ab12cd")),
             None,
         )))
         .mount(&server)
@@ -439,7 +439,7 @@ async fn a_client_lock_refusal_is_shown_as_the_servers_own_refusal_not_a_backend
         .and(path("/api/onboard/audit/job/job-9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
             "failed",
-            serde_json::Value::Null,
+            &serde_json::Value::Null,
             Some(lock),
         )))
         .mount(&server)
@@ -711,7 +711,7 @@ async fn a_partial_run_refusal_shows_the_servers_text_and_no_backend_setup_hint(
         .and(path("/api/onboard/audit/job/job-9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
             "failed",
-            serde_json::Value::Null,
+            &serde_json::Value::Null,
             Some(refusal),
         )))
         .mount(&server)

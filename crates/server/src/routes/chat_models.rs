@@ -577,6 +577,9 @@ pub(crate) fn client_lock_refusal_for_scan(
         crate::client_lock::models_a_scan_may_use(model, calibration_model, deep, controls);
     crate::client_lock::refusal(project.client_engagement, project.backend, &models)
         .map(|why| format!("{why} {APP_CLIENT_LOCK_FIX}"))
+        // The agent finder's rule index (#787) stays on internal runs until it is graded; its
+        // text names its own fix.
+        .or_else(|| crate::client_lock::rule_index_refusal(project.client_engagement, controls))
 }
 
 /// The client-engagement lock for a run that has only the `claude -p` CLI driver (the

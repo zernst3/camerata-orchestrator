@@ -1,0 +1,6 @@
+# #458: the map holds an entry for this call, with its model id determined.
+id = "py-literal-model-id"
+issue = 458
+file = "py-service/app/literal.py"
+marker = "planted: py-literal-model-id"
+expect = "entry"

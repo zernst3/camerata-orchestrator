@@ -282,7 +282,7 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 if let Some(why) = run.refused {
-                    steps.push(refused_step(PurgedKind::ScanMirror, run.path, why));
+                    steps.push(refused_step(PurgedKind::ScanMirror, &run.path, why));
                 } else if owner_is_alive(&name) {
                     let totals = walk_totals(&run.path, &[]);
                     steps.push(PurgeStep {
@@ -399,7 +399,7 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
 /// fails the check becomes a refused step, recorded as failed with nothing removed.
 fn file_step(kind: PurgedKind, path: PathBuf, root: &Path) -> PurgeStep {
     if let Some(why) = outside_state_folder(&path, root) {
-        return refused_step(kind, path, why);
+        return refused_step(kind, &path, why);
     }
     let totals = walk_totals(&path, &[]);
     PurgeStep {
@@ -438,7 +438,7 @@ fn checked_state_dirs(dirs: Vec<PathBuf>, steps: &mut Vec<PurgeStep>) -> Vec<Pat
                 } else {
                     "resolves outside the state folder: not removed"
                 };
-                steps.push(refused_step(PurgedKind::ScanMirror, dir, why.to_string()));
+                steps.push(refused_step(PurgedKind::ScanMirror, &dir, why.to_string()));
                 continue;
             }
         }
@@ -447,7 +447,7 @@ fn checked_state_dirs(dirs: Vec<PathBuf>, steps: &mut Vec<PurgeStep>) -> Vec<Pat
     kept
 }
 
-fn refused_step(kind: PurgedKind, path: PathBuf, why: String) -> PurgeStep {
+fn refused_step(kind: PurgedKind, path: &Path, why: String) -> PurgeStep {
     PurgeStep {
         item: PurgedItem {
             kind,
