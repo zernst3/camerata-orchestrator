@@ -6264,13 +6264,50 @@ the end is named too. Then the pipeline is dropped where it stood (the journal a
 reply), and the command exits 130 or 143. Any stop wakes a call asleep in a network-wait step at
 once, the agent finder's included. A part refused after the run's own stop names its reason (the
 provider not reached, a rate limit that would not clear, billing). The process is gone within
-`STOP_EXIT_WINDOW` (10 seconds) of the first signal: past it, the listener's thread exits with the
-same code. A second Ctrl+C exits at once with 130 (a second SIGTERM with 143). A run that
-finishes inside the drain window exports nothing: the pipeline reads `RunControl::is_stopped`
-before the export phase and saves the run as incomplete ("the operator stopped the run, so nothing
-was exported"), internal and client runs alike. The control keeps the id of the run it last held
-(`RunControl::last_run_id`), and the recheck sets the run's ledger file on it, so a stop that lands
-after a recheck let go of its folder still names the run and writes its failure report.
+`STOP_EXIT_WINDOW` (10 seconds) of the first signal. The listener's thread ends it itself on a second
+signal (130 for Ctrl+C, 143 for SIGTERM), or when the stop is still at work at the start of the
+window's last `FORCED_EXIT_SHARE` (2 seconds) with the first signal's code. That forced exit
+(`operator_stop/listener.rs`, #697) does not leave batches behind: `run_stoppable` hands its
+`RunControl` to the listener (`StopSource`, held weakly), and before exiting the listener calls
+`RunControl::cancel_reachable` from its own thread and runtime, so it works while the pipeline's
+thread is blocked and `RunControl::stop` never ran or never heard back. It refuses further dispatch
+and cancels every live batch and every batch whose cancel `stop` asked and never heard back on (the
+control moves batches from its live list to a canceling list in one step), each within the time
+left before the window's last `NOTE_SHARE` (half a second) and never longer than `CANCEL_TIMEOUT`.
+One more signal cuts those cancels short. Its report is the whole stop: the control keeps every
+cancel outcome that ever answered (the stop's own and the late submits'), so a refusal `stop` heard
+before the forced exit is listed too, and each batch whose cancel did not answer is listed by id. It
+then writes the stop note into the failure report (`StopReport::forced_exit`: the signal and why
+the exit was forced) and prints the same stop summary as a normal stop. Exactly one path records the
+stop (`RunReach`): the run's own path once its stop ended (`settle`), or the forced exit once it took
+the stop over first (`claim`). A run whose stop the forced exit claimed records nothing and returns
+the forced exit's record (`forced_done`) instead, even if its pipeline comes back meanwhile, so the
+run's path never ends the process while the forced exit is still canceling. `write_operator_stop`
+and `failure_report::write` write through a temporary file of their own per write (the process id
+and a counter) and a rename, so a process that ends mid-write never leaves a torn `failures.json`,
+and the forced exit's note and a pipeline that comes back and writes its own end-of-run report at
+the same moment never share a temporary file; the note is also given up at the window's end, so a
+hung disk cannot hold the process. The forced exit does not touch the run folder, which the blocked
+pipeline may hold. When the run's own path already settled, the forced exit leaves it alone and
+waits out the full window, as before. A run that finishes after the forced exit took over is still
+reported as stopped, with the code the listener exits with (the second signal's, when one forced the
+exit). Should the listener's thread panic after a signal, it still exits the process with that code,
+so a run waiting on the forced exit is never left waiting. The listener prints from a blocking
+thread and waits for the line no later than the window's end, so a pipeline thread blocked while it
+holds the stderr lock loses the line, never the exit. A cancel given no time at all (a second signal
+in the window's last instant) is listed as "no time was left before the exit to wait for the
+cancel". The forced exit reaches the run only when the listener itself is handed to `run_stoppable`:
+a caller that wraps it in another future (`async { listener.await }`, a `select!`) passes only the
+signal, and its forced exit then cancels nothing. One narrow loss remains: if a pipeline that came
+back writes its own end-of-run report after the forced note and before the exit, and nothing in that
+run is unresolved, `merge_history` drops the earlier stop (a complete run clears it) and the note is
+gone; the window is microseconds and the stop summary on stderr normally lists every batch. The window
+itself is never widened. A run that finishes inside the drain window exports nothing: the pipeline
+reads `RunControl::is_stopped` before the export phase and saves the run as incomplete ("the
+operator stopped the run, so nothing was exported"), internal and client runs alike. The control
+keeps the id of the run it last held (`RunControl::last_run_id`), and the recheck sets the run's
+ledger file on it, so a stop that lands after a recheck let go of its folder still names the run and
+writes its failure report.
 
 **What it prints.** `camerata inspect: wrote <path> (<bytes> bytes), backend: <api|cli>, findings:
 <n>`; `release gate: passed (<n> checks)`; `integrity ledger: <path>`; the token and cost report; the
