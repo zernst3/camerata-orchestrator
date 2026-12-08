@@ -24,8 +24,9 @@
 //!
 //! # The gate is preserved, universally — AND ask_clarification does not weaken it
 //!
-//! The investigation agent is built from the SAME [`camerata_fleet::governed_role`] +
-//! [`camerata_agent::prepare_session`] machinery the fleet uses, so it carries the
+//! The investigation agent is built by the SAME shared prepare step
+//! ([`crate::run_engine::prepare`], #658: `camerata_fleet` governed role + gated session) the
+//! other governed runs use, so it carries the
 //! identical `--allowedTools` = gated tools only and the identical `--disallowedTools`
 //! denylist (`Task`, `Write`, `Bash`, …). The agent's only mutation path is the
 //! governance gate; it cannot spawn sub-agents (`Task` is disallowed). Spawning is the
@@ -71,9 +72,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use camerata_agent::{prepare_session, HeartbeatFn};
 use camerata_core::AgentDriver;
-use camerata_fleet::{governed_role, locate_gateway_bin};
 use camerata_worktracker::investigation::{
     recommended_rationale, slugify_decision_label, DecisionOutcome, DecisionRecord,
     InvestigationArtifact,
@@ -83,6 +82,7 @@ use serde::Deserialize;
 use crate::clarify::{ClarificationStore, ClarifyOption};
 use crate::clarify_resume::{ClarifyResumeContext, ClarifyResumeStore, PausedPhase};
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
+use crate::run_engine::{GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope};
 use crate::uow::UowStore;
 
 /// The wire shape of one clarification request the gateway's `ask_clarification` tool
@@ -689,6 +689,46 @@ pub(crate) fn clarify_request_for_test(
     }
 }
 
+/// The investigation run's [`RunContext`] (#658): the `Investigator` role on the corpus rule
+/// subset, the primary clone `repo_dir` (when local) as its working directory and write jail with
+/// every clone of the project readable, one pass, the command line transport and no parent run.
+/// A resume after a clarification builds a new one with the resume brief.
+pub(crate) fn investigation_context(
+    run_id: &str,
+    story_id: &str,
+    brief: String,
+    model: &str,
+    repo_dir: Option<std::path::PathBuf>,
+    read_dirs: Vec<std::path::PathBuf>,
+) -> RunContext {
+    RunContext::new(
+        GovernedRunKind::Investigation,
+        run_id,
+        story_id,
+        RunRole {
+            name: "Investigator",
+            rules: RoleRules::Corpus,
+        },
+        brief,
+        model,
+        WriteScope::as_given(repo_dir, read_dirs),
+    )
+}
+
+/// The sentence an investigation run fails with when the shared prepare step stops.
+fn prepare_failure(error: &PrepareError) -> String {
+    match error {
+        PrepareError::Gateway(e) => format!(
+            "Investigation needs the gateway binary: {e}. Build it with \
+             `cargo build -p camerata-gateway`, then retry."
+        ),
+        PrepareError::Role(e) => format!("Could not build the governed investigator role: {e}"),
+        PrepareError::Session { error, .. } => {
+            format!("Could not prepare the investigation session: {error}")
+        }
+    }
+}
+
 /// One spawn-and-handle pass shared by the fresh run and the resume. Spawns ONE gated
 /// investigation agent on `task`, then either pauses on a raised clarification (Phase 3b)
 /// or records the note and completes. `next_seq` is the run's event sequencer.
@@ -708,82 +748,31 @@ async fn run_one_investigation_pass(
     read_dirs: Vec<std::path::PathBuf>,
     next_seq: impl Fn() -> usize,
 ) {
-    let gateway_bin = match locate_gateway_bin() {
-        Ok(bin) => bin,
+    // Build the SAME governed role the fleet uses (every enforced gate rule in force) and
+    // prepare ONE gated session through the shared prepare step (#658). This is what makes the
+    // investigation agent carry the identical universal tool gate: allowedTools = gated tools
+    // only, Task disallowed.
+    //
+    // ON-DEMAND REPO READ (the core invariant): the agent is bound to the active project's local
+    // clone. The session sets the driver's cwd + `--add-dir` to `repo_dir` so the read-only
+    // built-ins (Read/Grep/Glob/LS) can open ANY file in the repo being investigated, not just
+    // the digest in the prompt. It ALSO sets the gateway write-jail to that dir; that is
+    // independent and does not loosen anything. The agent's only write path is still
+    // `gated_write` (Task/Write/Bash disallowed by the driver), now confined to the project repo.
+    // When the repo isn't local (`None`), the agent inherits the orchestrator cwd and works from
+    // the digest only: degraded, but still gated.
+    // MULTI-REPO READ: cwd/write-jail stay the primary repo (`repo_dir`); ALL the project's repo
+    // clones are added as read-only `--add-dir` so the investigation agent can read across every
+    // repo. The write jail is NOT widened (still `repo_dir`); the primary is deduped against the
+    // cwd inside the driver. A unique session dir is created per prepare call so a resume's sink
+    // never collides.
+    let ctx = investigation_context(&run_id, &story_id, task, &model, repo_dir, read_dirs);
+    let prepared = match crate::run_engine::prepare(&ctx, &runs).await {
+        Ok(p) => p,
         Err(e) => {
             // BUG B: a setup failure is a genuine Failed terminal (with the reason attached
             // to the run AND the UoW history), not a silent AwaitingQa with no note recorded.
-            let reason = format!(
-                "Investigation needs the gateway binary: {e}. Build it with \
-                 `cargo build -p camerata-gateway`, then retry."
-            );
-            runs.push_event(
-                &run_id,
-                GateEvent {
-                    seq: next_seq(),
-                    layer: "setup".to_string(),
-                    verdict: "error".to_string(),
-                    rule: None,
-                    detail: reason.clone(),
-                    content_hash: None,
-                },
-            );
-            uow.append_history(
-                &story_id,
-                "note",
-                &format!("Investigation run failed: {reason}"),
-            );
-            runs.fail_with_reason(&run_id, reason);
-            return;
-        }
-    };
-
-    // Build the SAME governed role the fleet uses (every enforced gate rule in force),
-    // and prepare ONE gated session. This is what makes the investigation agent carry
-    // the identical universal tool gate: allowedTools = gated tools only, Task disallowed.
-    let role = match governed_role("Investigator").await {
-        Ok(r) => r,
-        Err(e) => {
-            let reason = format!("Could not build the governed investigator role: {e}");
-            runs.push_event(
-                &run_id,
-                GateEvent {
-                    seq: next_seq(),
-                    layer: "setup".to_string(),
-                    verdict: "error".to_string(),
-                    rule: None,
-                    detail: reason.clone(),
-                    content_hash: None,
-                },
-            );
-            uow.append_history(
-                &story_id,
-                "note",
-                &format!("Investigation run failed: {reason}"),
-            );
-            runs.fail_with_reason(&run_id, reason);
-            return;
-        }
-    };
-
-    // ON-DEMAND REPO READ (the core invariant): bind the agent to the active project's
-    // local clone. `prepare_session(..., Some(dir))` sets the driver's cwd + `--add-dir`
-    // so the read-only built-ins (Read/Grep/Glob/LS) can open ANY file in the repo being
-    // investigated — not just the digest in the prompt. It ALSO sets the gateway write-jail
-    // to that dir; that is independent and does not loosen anything. The agent's only write
-    // path is still `gated_write` (Task/Write/Bash disallowed by the driver), now confined
-    // to the project repo. When the repo isn't local (`None`), the agent inherits the
-    // orchestrator cwd and works from the digest only — degraded, but still gated.
-    // The session temp dir is RAII-managed inside SessionSpawn._dir (ARCH-RESOURCE-LIFECYCLE-1);
-    // a unique dir is created per prepare_session call so a resume's sink never collides.
-    // MULTI-REPO READ: cwd/write-jail stay the primary repo (`repo_dir`); ALL the project's
-    // repo clones are added as read-only `--add-dir` so the investigation agent can read
-    // across every repo. The write jail is NOT widened (still `repo_dir`); the primary is
-    // deduped against the cwd inside the driver.
-    let spawn = match prepare_session(&gateway_bin, &role, repo_dir.as_deref(), &read_dirs, None) {
-        Ok(s) => s,
-        Err(e) => {
-            let reason = format!("Could not prepare the investigation session: {e}");
+            let reason = prepare_failure(&e);
             runs.push_event(
                 &run_id,
                 GateEvent {
@@ -809,16 +798,20 @@ async fn run_one_investigation_pass(
     // This adds NO write path: the gate (gated_write only) and the disallowed-builtins
     // denylist (Task/Write/Bash/…) are unchanged.
     // Wire the activity heartbeat so streamed agent output keeps last_activity_ms fresh.
-    // Destructure spawn so the _dir (TempDir RAII guard) is held independently while
-    // the driver is consumed. The dir stays alive until `_session_dir` is dropped.
+    // Destructure the session so the _dir (TempDir RAII guard, ARCH-RESOURCE-LIFECYCLE-1) is
+    // held independently while the driver is consumed. The dir stays alive until
+    // `_session_dir` is dropped.
+    let crate::run_engine::Prepared {
+        role,
+        session,
+        on_activity,
+        ..
+    } = prepared;
     let camerata_agent::SessionSpawn {
         driver: raw_driver,
         _dir: _session_dir,
         ..
-    } = spawn;
-    let store_hb = runs.clone();
-    let rid_hb = run_id.clone();
-    let on_activity: HeartbeatFn = Arc::new(move || store_hb.touch_activity(&rid_hb, None));
+    } = session;
     let driver = raw_driver
         .with_model(&model)
         .with_clarification(true)
@@ -851,7 +844,7 @@ async fn run_one_investigation_pass(
         return;
     }
 
-    let agent_result = driver.run(&role, &task).await;
+    let agent_result = driver.run(&role, &ctx.brief).await;
 
     // If a cancel landed while the agent was running (and somehow the task wasn't aborted),
     // do not record a note or advance to AwaitingQa — leave the terminal Cancelled state.
@@ -870,7 +863,7 @@ async fn run_one_investigation_pass(
         &story_title,
         &story_desc,
         &model,
-        &task,
+        &ctx.brief,
         _session_dir.path(),
         agent_result,
         &next_seq,

@@ -22,8 +22,9 @@
 //!
 //! # The gate is preserved (identical to investigation_run.rs)
 //!
-//! The conflict-resolution agent is built from the SAME [`camerata_fleet::governed_role`]
-//! and [`camerata_agent::prepare_session`] machinery the fleet uses, so it carries the
+//! The conflict-resolution agent is built by the SAME shared prepare step
+//! ([`crate::run_engine::prepare`], #658: `camerata_fleet` governed role + gated session) the
+//! other governed runs use, so it carries the
 //! identical `--allowedTools` = gated tools only and the identical denylist (`Task`,
 //! `Write`, `Bash`, …). Its ONLY mutation path is the governance gate (`gated_write`,
 //! layer-1); it cannot spawn sub-agents (`Task` is disallowed). The repo dir is passed as
@@ -38,13 +39,11 @@
 //! reports an honest "conflicts need live mode" failure — never a faked resolution.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
 
-use camerata_agent::{prepare_session, HeartbeatFn};
 use camerata_core::AgentDriver;
-use camerata_fleet::{governed_role, locate_gateway_bin};
 
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
+use crate::run_engine::{GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope};
 use crate::uow::UowStore;
 use crate::workspace::{self, MergeOutcome};
 
@@ -317,6 +316,43 @@ pub async fn execute_update_branch_run(
     }
 }
 
+/// The update-branch run's [`RunContext`] (#658): the `ConflictResolver` role on the corpus rule
+/// subset, writes jailed to the repository being merged (`dir`) with the project's other
+/// repositories readable, one pass, the command line transport and no parent run.
+pub(crate) fn conflict_context(
+    run_id: &str,
+    story_id: &str,
+    brief: String,
+    model: &str,
+    dir: &std::path::Path,
+    read_dirs: &[std::path::PathBuf],
+) -> RunContext {
+    RunContext::new(
+        GovernedRunKind::UpdateBranch,
+        run_id,
+        story_id,
+        RunRole {
+            name: "ConflictResolver",
+            rules: RoleRules::Corpus,
+        },
+        brief,
+        model,
+        WriteScope::jailed_to(dir, read_dirs),
+    )
+}
+
+/// The sentence an update-branch run fails with (before the merge is aborted) when the shared
+/// prepare step stops.
+fn prepare_failure(error: &PrepareError) -> String {
+    match error {
+        PrepareError::Gateway(e) => format!("gateway binary missing: {e}"),
+        PrepareError::Role(e) => format!("could not build the governed resolver role: {e}"),
+        PrepareError::Session { error, .. } => {
+            format!("could not prepare the resolver session: {error}")
+        }
+    }
+}
+
 /// Spawn the single gated agent to resolve the conflicts, then have the SERVER complete the
 /// merge commit. Fail-closed: any failure aborts the merge and reports an error.
 #[allow(clippy::too_many_arguments)]
@@ -375,45 +411,27 @@ async fn resolve_conflicts_and_commit(
         return;
     }
 
-    // ── Spawn ONE gated conflict-resolution agent (mirrors investigation_run.rs) ──
-    let gateway_bin = match locate_gateway_bin() {
-        Ok(bin) => bin,
+    // ── Spawn ONE gated conflict-resolution agent through the shared prepare step (#658) ──
+    // The SAME governed role the fleet uses (allowedTools = gated tools only, Task disallowed),
+    // its writes jailed to the repo being merged (gated_write, layer-1, is its only mutation
+    // path) and the other project repos added READ-ONLY. The session temp dir is RAII-managed
+    // inside `Prepared::session` (ARCH-RESOURCE-LIFECYCLE-1). The run's heartbeat keeps
+    // last_activity_ms fresh while the agent streams output.
+    let task = conflict_prompt(story_id, target_branch, merge_ref, conflicts, grounding);
+    let ctx = conflict_context(run_id, story_id, task, model, dir, read_dirs);
+    let prepared = match crate::run_engine::prepare(&ctx, runs).await {
+        Ok(p) => p,
         Err(e) => {
-            abort_and_fail(format!("gateway binary missing: {e}")).await;
+            abort_and_fail(prepare_failure(&e)).await;
             return;
         }
     };
-    // The SAME governed role the fleet uses: allowedTools = gated tools only, Task disallowed.
-    let role = match governed_role("ConflictResolver").await {
-        Ok(r) => r,
-        Err(e) => {
-            abort_and_fail(format!("could not build the governed resolver role: {e}")).await;
-            return;
-        }
-    };
-    // Jail the agent's writes to the repo dir via the session worktree: gated_write (layer-1)
-    // is its only mutation path, and it is confined to the repo being merged.
-    // The session temp dir is RAII-managed inside SessionSpawn._dir (ARCH-RESOURCE-LIFECYCLE-1).
-    // MULTI-REPO READ: sibling project-repo clones are added READ-ONLY; they don't widen the
-    // write jail (still `dir`). Drop `dir` to avoid a dup `--add-dir`.
-    let sibling_read_dirs: Vec<std::path::PathBuf> = read_dirs
-        .iter()
-        .filter(|d| d.as_path() != dir)
-        .cloned()
-        .collect();
-    let spawn = match prepare_session(&gateway_bin, &role, Some(dir), &sibling_read_dirs, None) {
-        Ok(s) => s,
-        Err(e) => {
-            abort_and_fail(format!("could not prepare the resolver session: {e}")).await;
-            return;
-        }
-    };
-    // Wire the run's activity heartbeat so the conflict-resolution agent's
-    // streamed output keeps last_activity_ms fresh throughout its execution.
-    let store_hb = runs.clone();
-    let rid_hb = run_id.to_owned();
-    let on_activity: HeartbeatFn = Arc::new(move || store_hb.touch_activity(&rid_hb, None));
-    let driver = spawn.driver.with_model(model).with_on_activity(on_activity);
+    let role = prepared.role;
+    let driver = prepared
+        .session
+        .driver
+        .with_model(model)
+        .with_on_activity(prepared.on_activity);
 
     runs.push_event(
         run_id,
@@ -434,8 +452,7 @@ async fn resolve_conflicts_and_commit(
         },
     );
 
-    let task = conflict_prompt(story_id, target_branch, merge_ref, conflicts, grounding);
-    if let Err(e) = driver.run(&role, &task).await {
+    if let Err(e) = driver.run(&role, &ctx.brief).await {
         abort_and_fail(format!("conflict-resolution agent failed: {e}")).await;
         return;
     }
