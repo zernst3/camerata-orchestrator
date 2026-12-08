@@ -13,6 +13,10 @@ use super::*;
 
 /// The html id of the panel, of its Start button and of its Back button.
 pub(in crate::cockpit) const PREFLIGHT_ID: &str = "inspection-preflight";
+/// The html id of the refusal on a rule library that did not load in full (#816).
+pub(in crate::cockpit) const PREFLIGHT_REFUSAL_ID: &str = "preflight-rule-library-refusal";
+/// The `data-control` mark of the pre-flight's Start, for the click tests.
+pub(in crate::cockpit) const CTRL_PREFLIGHT_START: &str = "preflight-start";
 pub(in crate::cockpit) const PREFLIGHT_START_ID: &str = "preflight-start";
 pub(in crate::cockpit) const PREFLIGHT_BACK_ID: &str = "preflight-back";
 
@@ -106,6 +110,12 @@ pub(in crate::cockpit) enum PreflightState {
     },
     /// The plan could not be made; the reason.
     Failed(String),
+    /// The plan was refused because the rule library did not load in full (#816): the server's
+    /// sentence and the rule file it names. Start is off: it could only lead to the same refusal.
+    Refused {
+        message: String,
+        rule_file: Option<RuleFileProblemView>,
+    },
 }
 
 impl PreflightState {
@@ -117,6 +127,7 @@ impl PreflightState {
             Self::Loading => false,
             Self::Ready { start_refusal, .. } => start_refusal.is_none(),
             Self::Failed(_) => true,
+            Self::Refused { .. } => false,
         }
     }
 }
@@ -140,12 +151,17 @@ pub(in crate::cockpit) async fn fetch_plan(pending: &PendingStart) -> PreflightS
         }
     };
     if value["ok"] != serde_json::Value::Bool(true) {
-        return PreflightState::Failed(
-            value["error"]
-                .as_str()
-                .unwrap_or("the server gave no reason")
-                .to_string(),
-        );
+        let why = value["error"]
+            .as_str()
+            .unwrap_or("the server gave no reason")
+            .to_string();
+        if why.starts_with(RULE_LIBRARY_REFUSAL_PREFIX) {
+            return PreflightState::Refused {
+                message: why,
+                rule_file: serde_json::from_value(value["rule_file"].clone()).ok(),
+            };
+        }
+        return PreflightState::Failed(why);
     }
     match serde_json::from_value::<PlanView>(value["plan"].clone()) {
         Ok(plan) => PreflightState::Ready {
@@ -169,13 +185,9 @@ fn count(v: usize) -> String {
     out
 }
 
-/// The line the panel shows when the plan could not be made. A refused start (#816, a rule library
-/// that did not load in full) is already a whole sentence that says what to do, so it stands as it
-/// is; any other reason is named and Start is said to make its own checks.
+/// The line the panel shows when the plan could not be made. A refusal on the rule library has
+/// its own state ([`PreflightState::Refused`]).
 fn failed_line(why: &str) -> String {
-    if why.starts_with("Not started:") {
-        return why.to_string();
-    }
     let why = why.trim_end_matches('.');
     format!(
         "The pre-flight could not be made: {why}. Start makes its own checks and says why if it does not start."
@@ -190,6 +202,10 @@ pub(in crate::cockpit) fn PreflightPanel(
     on_back: EventHandler<()>,
 ) -> Element {
     let allowed = state.start_allowed();
+    let refusal_text = match &state {
+        PreflightState::Refused { message, .. } => Some(message.clone()),
+        _ => None,
+    };
     rsx! {
         div { id: "{PREFLIGHT_ID}", class: "preflight-panel",
             p { class: "scan-section-h", "Pre-flight" }
@@ -206,6 +222,13 @@ pub(in crate::cockpit) fn PreflightPanel(
                         p { class: "preflight-failed", role: "alert", "{line}" }
                     }
                 }
+                PreflightState::Refused { message, rule_file } => rsx! {
+                    RuleLibraryRefusalNote {
+                        id: PREFLIGHT_REFUSAL_ID,
+                        message: message.clone(),
+                        rule_file: rule_file.clone(),
+                    }
+                },
                 PreflightState::Ready { plan, start_refusal } => rsx! {
                     ul { class: "preflight-figures",
                         li { "Lines: {count(plan.total_lines)}" }
@@ -257,10 +280,17 @@ pub(in crate::cockpit) fn PreflightPanel(
                 },
             }
             div { class: "preflight-actions",
+                // A refused plan switches Start off with `aria-disabled`, not `disabled`, so the
+                // button still takes focus and hover: its title and its description are the
+                // refusal, in the same words as the note above it.
                 button {
                     id: "{PREFLIGHT_START_ID}",
                     class: "btn-run",
-                    disabled: !allowed,
+                    "data-control": CTRL_PREFLIGHT_START,
+                    disabled: !allowed && refusal_text.is_none(),
+                    "aria-disabled": if refusal_text.is_some() { "true" },
+                    "aria-describedby": if refusal_text.is_some() { "preflight-rule-library-refusal-text" },
+                    title: refusal_text.clone().unwrap_or_default(),
                     onclick: move |_| {
                         if allowed {
                             on_start.call(());
@@ -282,12 +312,6 @@ pub(in crate::cockpit) fn PreflightPanel(
 #[cfg(test)]
 mod failed_line_tests {
     use super::failed_line;
-
-    #[test]
-    fn a_refused_start_stands_as_its_own_sentence() {
-        let refusal = "Not started: the rule library could not be fully loaded. /r/a.toml: it is not valid TOML. Fix it and start again.";
-        assert_eq!(failed_line(refusal), refusal);
-    }
 
     #[test]
     fn any_other_reason_is_named_with_one_period() {

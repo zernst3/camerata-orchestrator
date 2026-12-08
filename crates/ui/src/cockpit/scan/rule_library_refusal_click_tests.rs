@@ -182,3 +182,151 @@ async fn a_later_start_clears_the_rules_band_with_the_banner() {
         .await;
     assert!(html.contains("start-again"), "{html}");
 }
+
+// ── the pre-flight and Rescan changes (the PO's ruling on #816) ──────────────────────────────────
+
+thread_local! {
+    /// How many times the pre-flight's Start sent the inspection.
+    static STARTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The cockpit contexts the refusal's Show needs.
+fn cockpit_contexts() -> (Signal<CockpitView>, RuleFileFocus) {
+    let view = use_signal(|| CockpitView::Onboard);
+    use_context_provider(|| view);
+    let focus = RuleFileFocus(use_signal(|| Option::<RuleFileProblemView>::None));
+    use_context_provider(|| focus);
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    (view, focus)
+}
+
+#[component]
+fn RefusedPreflight() -> Element {
+    let (view, _) = cockpit_contexts();
+    rsx! {
+        if view() == CockpitView::Rules {
+            RulesView {}
+        } else {
+            PreflightPanel {
+                state: PreflightState::Refused { message: refusal(), rule_file: Some(problem()) },
+                on_start: move |()| STARTS.with(|s| s.set(s.get() + 1)),
+                on_back: move |()| {},
+            }
+        }
+    }
+}
+
+/// Start is off while the library is broken, says why on hover and on focus (its title and its
+/// description are the refusal), sends nothing when pressed, and the refusal's Show opens the
+/// Rules screen at the file.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_preflight_turns_start_off_with_the_reason_and_show_opens_the_file() {
+    let server = wiremock::MockServer::start().await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    STARTS.with(|s| s.set(0));
+    let mut page = Mounted::mount(RefusedPreflight);
+    let html = page
+        .until("the refusal with Show", |h| {
+            h.contains(PREFLIGHT_REFUSAL_ID)
+                && h.contains("preflight-rule-library-refusal-show-rule-file")
+        })
+        .await;
+    assert!(html.contains(&escaped(&refusal())), "{html}");
+    assert!(
+        html.contains("aria-disabled=\"true\""),
+        "Start is off: {html}"
+    );
+    assert!(
+        html.contains(&format!("title=\"{}\"", escaped(&refusal()))),
+        "the hover text is the refusal: {html}"
+    );
+    assert!(
+        html.contains(&format!("aria-describedby=\"{PREFLIGHT_REFUSAL_ID}-text\"")),
+        "the focus description is the refusal: {html}"
+    );
+    assert!(!html.contains("could not be made"), "{html}");
+
+    page.click(CTRL_PREFLIGHT_START);
+    page.pump(50).await;
+    assert_eq!(
+        STARTS.with(|s| s.get()),
+        0,
+        "a disabled Start sends nothing"
+    );
+
+    page.click(CTRL_SHOW_RULE_FILE_INLINE);
+    let html = page
+        .until("the Rules screen at the file", |h| {
+            h.contains(RULE_FILE_BAND_ID)
+        })
+        .await;
+    assert!(html.contains(FILE), "{html}");
+    assert!(html.contains(&escaped(PROBLEM)), "{html}");
+}
+
+/// A pre-flight that failed for another reason keeps Start on, as before.
+#[test]
+fn a_pre_flight_that_failed_for_another_reason_keeps_start_on() {
+    assert!(PreflightState::Failed("the server could not be reached".to_string()).start_allowed());
+    assert!(!PreflightState::Refused {
+        message: refusal(),
+        rule_file: None
+    }
+    .start_allowed());
+}
+
+#[component]
+fn RescanRefused() -> Element {
+    let (view, _) = cockpit_contexts();
+    rsx! {
+        if view() == CockpitView::Rules {
+            RulesView {}
+        } else {
+            crate::source_ui::RescanChangesButton {
+                project_id: "p1".to_string(),
+                repo: "acme/app".to_string(),
+            }
+        }
+    }
+}
+
+/// Rescan changes refuses with the pre-flight's sentence and the same Show, inline (a toast has no
+/// link), and Show opens the Rules screen at the file.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn rescan_changes_refuses_with_the_same_sentence_and_show() {
+    use wiremock::matchers::{method, path};
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(method("POST"))
+        .and(path("/api/projects/p1/repos/acme%2Fapp/rescan-changes"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "ok": false,
+                "code": crate::source_ui::RULE_LIBRARY_REFUSAL_CODE,
+                "message": refusal(),
+                "rule_file": { "path": FILE, "problem": PROBLEM },
+            })),
+        )
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut page = Mounted::mount(RescanRefused);
+    page.until("the button", |h| h.contains("Rescan changes"))
+        .await;
+    page.click(crate::source_ui::CTRL_RESCAN_CHANGES);
+    let html = page
+        .until("the refusal with Show", |h| {
+            h.contains("rescan-rule-library-refusal-show-rule-file")
+        })
+        .await;
+    assert!(html.contains(&escaped(&refusal())), "{html}");
+
+    page.click(CTRL_SHOW_RULE_FILE_INLINE);
+    let html = page
+        .until("the Rules screen at the file", |h| {
+            h.contains(RULE_FILE_BAND_ID)
+        })
+        .await;
+    assert!(html.contains(FILE), "{html}");
+}

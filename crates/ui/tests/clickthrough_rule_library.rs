@@ -70,6 +70,12 @@ fn library_with_a_broken_file(root: &Path) -> (PathBuf, PathBuf) {
 fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_it() {
     let root = tempfile::tempdir().unwrap();
     let (corpus, broken) = library_with_a_broken_file(root.path());
+    // The file as the bundled library has it: what fixing the file puts back.
+    let good_text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../rules/principles/universal/arch-dead-code-1.toml"),
+    )
+    .unwrap();
     let broken = broken.display().to_string();
 
     // The seed command and the other programs the stack spawns read the bundled library and must
@@ -77,11 +83,12 @@ fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_
     let stack = Stack::open_app(Seed::Inspect);
     stack.open_project("Acme Portal", &INSPECTION);
     // For the rest of the process (this binary holds this one test): the server in this process
-    // reads it at every start.
+    // reads it at every start. The env lock covers Rust readers; a C-level reader would not be
+    // covered, and there is none.
     let _library = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &corpus);
 
-    // Start an inspection as a person does: browse to the seeded repository, propose rules,
-    // inspect, and press Start in the pre-flight.
+    // Ask for an inspection as a person does: browse to the seeded repository, propose rules and
+    // inspect. The pre-flight opens.
     stack.script_platform(&json!({ "folders": [stack.clone] }));
     stack.click("[data-tour='repo-add']", "");
     stack.wait_text(".onboard-repo-chip-name", "acme/portal");
@@ -90,38 +97,80 @@ fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_
         "[data-tour='run-inspection']",
         "Inspect code against selected rules",
     );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
-    let before_start = stack.mark();
-    stack.click("#preflight-start", "Start inspection");
 
-    // The Start inspection error band: the refusal, naming the file, and Show.
+    // The pre-flight says why nothing can start, with the same sentence the server refuses with,
+    // and Show.
     stack.wait_text(
-        ".scan-job-failed-banner .onboard-gate-h",
-        "Inspection not started",
+        "#preflight-rule-library-refusal .preflight-refusal-text",
+        REFUSAL,
     );
-    let said = stack.text(".scan-job-failed-banner .onboard-gate-b");
-    assert!(said.starts_with(REFUSAL), "{said}");
+    let said = stack.text("#preflight-rule-library-refusal .preflight-refusal-text");
     assert!(
         said.contains(&format!("{broken}: it is not valid TOML")),
         "{said}"
     );
     assert!(said.ends_with("Fix it and start again."), "{said}");
-    let started: Vec<_> = stack
-        .requests_since(before_start)
-        .into_iter()
-        .filter(|r| r.method == "POST" && r.path() == "/api/onboard/audit/start")
-        .collect();
-    assert_eq!(started.len(), 1, "one start was asked for, and refused");
+    assert_eq!(
+        stack.js_string("document.querySelector('.preflight-failed') ? 'failed' : 'none'"),
+        "none",
+        "the refusal is not worded as a failed pre-flight"
+    );
 
-    // Show: the Rules screen, at that file.
-    stack.click("#job-failed-show-rule-file", "Show");
+    // Start is disabled and says why on hover and on focus: its title and its description are
+    // the refusal sentence. Pressing it sends nothing.
+    stack.wait_for(
+        "Start to be disabled",
+        "!!document.querySelector('#preflight-start[aria-disabled=\"true\"]')",
+    );
+    assert_eq!(
+        stack.js_string("document.querySelector('#preflight-start').title"),
+        said,
+        "the hover text is the refusal"
+    );
+    assert_eq!(
+        stack.js_string(
+            "document.getElementById(document.querySelector('#preflight-start')\
+             .getAttribute('aria-describedby')).innerText.trim()"
+        ),
+        said,
+        "the focus description is the refusal"
+    );
+    let before_start = stack.mark();
+    stack.click("#preflight-start", "Start inspection");
+    assert!(
+        stack
+            .requests_since(before_start)
+            .into_iter()
+            .all(|r| !(r.method == "POST" && r.path() == "/api/onboard/audit/start")),
+        "a disabled Start sends nothing"
+    );
+
+    // Show, in the pre-flight: the Rules screen, at that file.
+    stack.click("#preflight-rule-library-refusal-show-rule-file", "Show");
     stack.wait_text("#rules-file-problem .rules-file-path", &broken);
     assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), "Rules");
     let why = stack.text("#rules-file-problem .rules-file-why");
     assert!(why.starts_with("it is not valid TOML"), "{why}");
+
+    // Fix the file, go back and ask again: the pre-flight lets Start on and the Rules screen's
+    // band for the old problem is gone.
+    std::fs::write(&broken, &good_text).unwrap();
+    stack.click(".cockpit-nav-tab", "Inspection");
+    stack.wait_text(".onboard-title", "Inspection");
+    stack.click(
+        "[data-tour='run-inspection']",
+        "Inspect code against selected rules",
+    );
+    stack.wait_for(
+        "the pre-flight's Start to be on",
+        "!!document.querySelector('#preflight-start:not([aria-disabled]):not([disabled])')",
+    );
+    stack.click(".cockpit-nav-tab", "Rules");
+    stack.wait_text(".h1", "Rules");
+    assert!(
+        !stack.js_bool("!!document.querySelector('#rules-file-problem')"),
+        "the band for the fixed file is gone"
+    );
 
     // Nothing ran: the runs list is empty and no model was asked.
     let listed = get_json(&format!("{}/api/inspections", stack.server));

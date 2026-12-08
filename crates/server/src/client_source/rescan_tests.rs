@@ -934,6 +934,16 @@ async fn rescan_changes_refuses_a_short_rule_library_and_changes_nothing() {
         refused.message
     );
     assert!(refused.message.contains("made-up-raised-1.toml"));
+    // The refusal names the file for the app's Show, in the body the route sends.
+    let file = broken
+        .join("made-up/made-up-raised-1.toml")
+        .display()
+        .to_string();
+    assert_eq!(
+        refused.rule_file.as_ref().map(|f| f.path.clone()),
+        Some(file.clone())
+    );
+    assert_eq!(refused.body()["rule_file"]["path"], file);
     assert!(
         !fx.state.jobs.has_running_for_project(&fx.project_id),
         "no job was started"

@@ -75,6 +75,9 @@ pub struct DeletePlanView {
 pub struct ApiError {
     pub code: String,
     pub message: String,
+    /// The rule file a refusal on a rule library that did not load in full (#816) stopped on, for
+    /// **Show**.
+    pub rule_file: Option<crate::cockpit::RuleFileProblemView>,
 }
 
 impl ApiError {
@@ -82,6 +85,7 @@ impl ApiError {
         Self {
             code: "network".to_string(),
             message: "Could not reach the Camerata server.".to_string(),
+            rule_file: None,
         }
     }
 
@@ -89,6 +93,7 @@ impl ApiError {
         Self {
             code: "unreadable".to_string(),
             message: "The server returned an unreadable response.".to_string(),
+            rule_file: None,
         }
     }
 
@@ -106,6 +111,9 @@ impl ApiError {
                 .and_then(|m| m.as_str())
                 .unwrap_or(fallback)
                 .to_string(),
+            rule_file: body
+                .get("rule_file")
+                .and_then(|f| serde_json::from_value(f.clone()).ok()),
         }
     }
 }
@@ -311,6 +319,12 @@ pub async fn refetch_source(
     }
     Err(ApiError::from_body(&body, "The re-fetch failed."))
 }
+
+/// The `data-control` mark of the **Rescan changes** button, for the click tests.
+pub const CTRL_RESCAN_CHANGES: &str = "rescan-changes";
+
+/// The `code` a refusal on a rule library that did not load in full carries (#816).
+pub const RULE_LIBRARY_REFUSAL_CODE: &str = "rule_library_not_loaded";
 
 /// Start the delta retest of everything that changed since the inspection.
 pub async fn rescan_changes(project_id: &str, repo: &str) -> Result<RescanStarted, ApiError> {
@@ -918,14 +932,19 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     let nav = try_consume_context::<Signal<CockpitView>>();
     let job = try_consume_context::<Signal<Option<String>>>();
     let mut busy = use_signal(|| false);
+    // The refusal of the last press when the rule library did not load in full (#816): the same
+    // sentence and the same Show as the pre-flight, inline (a toast cannot hold a link).
+    let mut refused = use_signal(|| Option::<ApiError>::None);
     rsx! {
         button {
             class: "btn-run",
+            "data-control": CTRL_RESCAN_CHANGES,
             disabled: busy(),
             title: "Retest only the files that changed since the inspection",
             onclick: move |_| {
                 let (pid, rp) = (project_id.clone(), repo.clone());
                 busy.set(true);
+                refused.set(None);
                 spawn(async move {
                     // The rescan starts an audit job (model work): hold the Bombe while it starts.
                     // The job itself is polled by the scan screen, which holds its own guard.
@@ -943,12 +962,20 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                             push_toast(toasts, ToastKind::Info, header);
                             go_to(nav, CockpitView::Onboard);
                         }
+                        Err(e) if e.code == RULE_LIBRARY_REFUSAL_CODE => refused.set(Some(e)),
                         Err(e) => push_toast(toasts, ToastKind::Error, e.message),
                     }
                     busy.set(false);
                 });
             },
             if busy() { "Starting\u{2026}" } else { "Rescan changes" }
+        }
+        if let Some(e) = refused() {
+            crate::cockpit::RuleLibraryRefusalNote {
+                id: "rescan-rule-library-refusal",
+                message: e.message,
+                rule_file: e.rule_file,
+            }
         }
     }
 }
@@ -1496,6 +1523,7 @@ mod tests {
             ProbeState::Failed(ApiError {
                 code: "no_token".to_string(),
                 message: "No GitHub token is set. Add one under Credentials.".to_string(),
+                rule_file: None,
             }),
             None,
         );
@@ -1507,6 +1535,7 @@ mod tests {
             ProbeState::Failed(ApiError {
                 code: "network".to_string(),
                 message: "could not resolve host".to_string(),
+                rule_file: None,
             }),
             None,
         );

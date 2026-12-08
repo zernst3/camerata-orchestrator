@@ -598,6 +598,15 @@ pub fn refuse_short_rule_library(failures: &[CorpusLoadFailure]) -> Result<(), R
     })
 }
 
+/// The rule file the library on disk now stops a start on (#816), `None` when it loads in full or
+/// only the folder is the problem. A refusal that did not carry the file asks for it here.
+pub async fn current_rule_file_problem() -> Option<RuleFileProblem> {
+    let (_set, failures) = load_corpus_for_scan(&camerata_rules::corpus_path()).await;
+    refuse_short_rule_library(&failures)
+        .err()
+        .and_then(|refusal| refusal.rule_file)
+}
+
 /// The loader's reason for `failure`, in one line with no trailing period and without the path the
 /// refusal already names. A TOML parse error keeps its position and its last line (what the
 /// parser expected), not the source excerpt it draws between them.

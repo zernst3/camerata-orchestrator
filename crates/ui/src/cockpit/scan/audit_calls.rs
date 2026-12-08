@@ -900,7 +900,7 @@ pub(in crate::cockpit) struct JobStateView {
 /// One rule file that did not load, as a refused start names it (`camerata_server::RuleFileProblem`):
 /// what the Start inspection error band's **Show** opens the Rules screen at.
 #[derive(Clone, PartialEq, Eq, Debug, Default, serde::Deserialize, serde::Serialize)]
-pub(in crate::cockpit) struct RuleFileProblemView {
+pub(crate) struct RuleFileProblemView {
     /// The file's full path.
     #[serde(default)]
     pub path: String,
@@ -913,12 +913,12 @@ pub(in crate::cockpit) struct RuleFileProblemView {
 /// **Show**, read by the Rules screen, which shows the file and its problem at its top. Provided
 /// by the cockpit; `None` when nothing was shown.
 #[derive(Clone, Copy)]
-pub(in crate::cockpit) struct RuleFileFocus(pub Signal<Option<RuleFileProblemView>>);
+pub(crate) struct RuleFileFocus(pub Signal<Option<RuleFileProblemView>>);
 
 /// Forget the last start's failure when a new start (or a resume) begins: the failure banner's
 /// message and file, and the Rules screen's band for that file, so no band outlives the start
 /// that showed it.
-pub(in crate::cockpit) fn forget_job_failure(
+pub(crate) fn forget_job_failure(
     mut message: Signal<Option<String>>,
     mut file: Signal<Option<RuleFileProblemView>>,
     focus: Option<RuleFileFocus>,

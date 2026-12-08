@@ -10572,9 +10572,17 @@ inspect --recheck-saved` and `camerata repeatability` (`InspectError::Failed`, e
 is): the app's Start inspection error band shows the sentence under "Inspection not started"
 (`JobFailureKind::RuleLibrary`, matched on `RULE_LIBRARY_REFUSAL_PREFIX`) with **Show**, which
 sets the cockpit's `RuleFileFocus` and switches to Rules, where `RuleFileProblemBand` names the
-file and its problem. A later start or resume clears the band
-(`forget_job_failure`). The pre-flight panel shows the refusal as its own sentence, not inside "The
-pre-flight could not be made". The agent finder's own check (`refuse_unloadable_rules`, which let an engine
+file and its problem. A later start, resume or request for an inspection clears the band
+(`forget_job_failure`). The pre-flight (`PreflightState::Refused`, from `fetch_plan` when the plan
+route's error starts with the prefix; the route adds `rule_file` from `current_rule_file_problem`)
+shows the refusal in `RuleLibraryRefusalNote`, in place of the figures, with **Show** when a file is
+named. Its Start is off with `aria-disabled`, not `disabled`, so it keeps focus and hover: its title
+and its `aria-describedby` are the refusal. The server still refuses a start (`start_audit_job`,
+`onboard_audit`), so a stale page or an API call gets nowhere. **Rescan changes** (the repository
+card's `RescanChangesButton` and a unit's retest) takes the refusal body `{ code:
+"rule_library_not_loaded", message, rule_file }` (`Refusal::with_rule_file`) and shows the same
+note inline, since a toast cannot hold a link. The agent finder's own check
+(`refuse_unloadable_rules`, which let an engine
 run go on) is gone, and so is the client line a corpus load note used to get in the report's
 coverage lines: no client can read a report short of a rule. `record_corpus_load_failures` has no
 production caller now; it stays as the one writer of the record older reports carry. An internal

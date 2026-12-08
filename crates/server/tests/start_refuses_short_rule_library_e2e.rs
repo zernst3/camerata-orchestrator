@@ -422,7 +422,7 @@ async fn a_full_library_is_not_refused_on_either_route() {
 /// finder, which the old check (agent finder only) let through. The exact sentence, no figures.
 #[tokio::test]
 async fn the_plan_refuses_a_short_rule_library_for_the_engine_finder_too() {
-    let rule_file = PathBuf::from("/Users/auditor/principles/made-up/made-up-raised-1.toml");
+    let rule_file = PathBuf::from("/library/principles/made-up/made-up-raised-1.toml");
     let controls = camerata_server::cost_cap::RunControls {
         finder: camerata_server::ai_audit::agent_finder::FinderChoice::Engine,
         ..camerata_server::cost_cap::RunControls::default()
@@ -460,25 +460,51 @@ async fn the_plan_refuses_a_short_rule_library_for_the_engine_finder_too() {
     );
 }
 
+/// The plan route sends the rule file with a refusal on a rule library that did not load in full,
+/// so the pre-flight can offer Show; a folder problem names no file. Read from the same loader as
+/// the refusal.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_rule_file_a_refusal_names_is_the_first_broken_one() {
+    let (_root, dir, file) = library(Library::OneFileBroken);
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &dir);
+    let found = camerata_server::current_rule_file_problem().await.unwrap();
+    assert_eq!(found.path, file.unwrap().display().to_string());
+    assert!(
+        found.problem.starts_with("it is not valid TOML"),
+        "{}",
+        found.problem
+    );
+    drop(_env);
+
+    let (_root, dir, _) = library(Library::Missing);
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &dir);
+    assert_eq!(camerata_server::current_rule_file_problem().await, None);
+    drop(_env);
+
+    let (_root, dir, _) = library(Library::Full);
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &dir);
+    assert_eq!(camerata_server::current_rule_file_problem().await, None);
+}
+
 /// An unreadable subfolder is recorded on the library folder with the loader's own words. The
 /// refusal says "rule library", never "corpus", and names the subfolder once.
 #[test]
 fn an_unreadable_subfolder_is_named_as_part_of_the_rule_library() {
-    let library = PathBuf::from("/Users/auditor/principles");
+    let library = PathBuf::from("/library/principles");
     let refusal =
         camerata_server::refuse_short_rule_library(&[camerata_server::CorpusLoadFailure {
             rule_id: "RULE-CORPUS".to_string(),
             path: library.clone(),
-            error:
-                "I/O error reading corpus at /Users/auditor/principles/made-up: Permission denied"
-                    .to_string(),
+            error: "I/O error reading corpus at /library/principles/made-up: Permission denied"
+                .to_string(),
         }])
         .unwrap_err();
     assert_eq!(
         refusal.message,
         format!(
             "{PREFIX} {}: the rule library could not be read at \
-             /Users/auditor/principles/made-up: Permission denied.{SUFFIX}",
+             /library/principles/made-up: Permission denied.{SUFFIX}",
             library.display()
         )
     );
@@ -488,7 +514,11 @@ fn an_unreadable_subfolder_is_named_as_part_of_the_rule_library() {
 /// The user guide quotes the refusal and says what to do, in its troubleshooting table too.
 #[test]
 fn the_user_guide_states_the_start_refusal_and_what_to_do() {
-    let guide = include_str!("../../../docs/USER_GUIDE.md");
+    // Paragraphs are hard-wrapped, so compare with the line breaks folded to single spaces.
+    let guide = include_str!("../../../docs/USER_GUIDE.md")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     for text in [PREFIX, SUFFIX.trim(), "Inspection not started", "**Show**"] {
         assert!(guide.contains(text), "USER_GUIDE.md must say {text:?}");
     }

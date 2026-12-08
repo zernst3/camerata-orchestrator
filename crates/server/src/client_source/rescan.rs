@@ -374,8 +374,10 @@ pub async fn rescan_changes(
     // changes nothing. `start_audit_job` checks again at the start itself.
     let (_corpus, load_failures) =
         crate::load_corpus_for_scan(&camerata_rules::corpus_path()).await;
-    crate::refuse_short_rule_library(&load_failures)
-        .map_err(|refusal| Refusal::conflict("rule_library_not_loaded", refusal.message))?;
+    crate::refuse_short_rule_library(&load_failures).map_err(|refusal| {
+        Refusal::conflict("rule_library_not_loaded", refusal.message)
+            .with_rule_file(refusal.rule_file)
+    })?;
     let Some(_claim) = state.source_ops.try_begin(&project.id, &repo) else {
         return Err(Refusal::conflict(
             "scan_in_progress",

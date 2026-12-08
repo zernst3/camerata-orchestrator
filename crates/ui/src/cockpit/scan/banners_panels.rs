@@ -66,6 +66,46 @@ pub(in crate::cockpit) fn ScanJobFailedBanner(
     }
 }
 
+/// A refusal on a rule library that did not load in full (#816), shown where a start or a rescan
+/// was asked for: the server's sentence, and **Show** when it names a rule file, which opens the
+/// Rules screen at that file. One way to report a broken library everywhere it can stop work: the
+/// pre-flight and **Rescan changes** use it (the start's failure banner is the same words under
+/// its own heading). `id` is the element's id, so each place keeps its own.
+#[component]
+pub(crate) fn RuleLibraryRefusalNote(
+    id: String,
+    message: String,
+    #[props(default)] rule_file: Option<RuleFileProblemView>,
+) -> Element {
+    let nav = try_consume_context::<Signal<CockpitView>>();
+    let focus = try_consume_context::<RuleFileFocus>();
+    let show_id = format!("{id}-show-rule-file");
+    rsx! {
+        div { id: "{id}", class: "rule-library-refusal", role: "alert",
+            p { id: "{id}-text", class: "preflight-refusal-text", "{message}" }
+            if let Some(file) = rule_file {
+                button {
+                    id: "{show_id}",
+                    class: "btn-secondary",
+                    "data-control": CTRL_SHOW_RULE_FILE_INLINE,
+                    onclick: move |_| {
+                        if let Some(RuleFileFocus(mut focus)) = focus {
+                            focus.set(Some(file.clone()));
+                        }
+                        if let Some(mut nav) = nav {
+                            nav.set(CockpitView::Rules);
+                        }
+                    },
+                    "Show"
+                }
+            }
+        }
+    }
+}
+
+/// The `data-control` mark of [`RuleLibraryRefusalNote`]'s **Show**.
+pub(crate) const CTRL_SHOW_RULE_FILE_INLINE: &str = "show-rule-file-inline";
+
 /// The html id of the failure banner's **Show** (#816).
 pub(in crate::cockpit) const RULE_FILE_SHOW_ID: &str = "job-failed-show-rule-file";
 

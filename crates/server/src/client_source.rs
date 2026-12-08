@@ -92,6 +92,9 @@ pub struct Refusal {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: String,
+    /// The rule file a refusal on a rule library that did not load in full stopped on (#816), for
+    /// the app's **Show**. `None` for every other refusal and when only the folder is the problem.
+    pub rule_file: Option<crate::RuleFileProblem>,
 }
 
 impl Refusal {
@@ -101,6 +104,7 @@ impl Refusal {
             status: StatusCode::CONFLICT,
             code,
             message: message.into(),
+            rule_file: None,
         }
     }
 
@@ -110,6 +114,7 @@ impl Refusal {
             status: StatusCode::NOT_FOUND,
             code,
             message: message.into(),
+            rule_file: None,
         }
     }
 
@@ -119,12 +124,25 @@ impl Refusal {
             status: StatusCode::BAD_REQUEST,
             code,
             message: message.into(),
+            rule_file: None,
         }
+    }
+
+    /// The refusal names `file` as the one to show (#816).
+    #[must_use]
+    pub fn with_rule_file(mut self, file: Option<crate::RuleFileProblem>) -> Self {
+        self.rule_file = file;
+        self
     }
 
     /// The JSON body every error response carries.
     pub fn body(&self) -> serde_json::Value {
-        serde_json::json!({ "ok": false, "code": self.code, "message": self.message })
+        let mut body =
+            serde_json::json!({ "ok": false, "code": self.code, "message": self.message });
+        if let Some(file) = &self.rule_file {
+            body["rule_file"] = serde_json::json!(file);
+        }
+        body
     }
 }
 

@@ -3230,18 +3230,23 @@ export, and the refusal names the command that saves one: `camerata run snapshot
 **An inspection does not start when the rule library did not load in full.** That is a rule file
 that is not valid TOML, lacks a required field or cannot be read, or a library folder that does not
 exist, holds no rule files or cannot be read. Start inspection (and `camerata inspect`,
-`camerata inspect --recheck-saved`, `camerata repeatability`, Run what remains, Restart and the
-rescan after a source update) refuses before anything is sent to a model and before a run is saved:
+`camerata inspect --recheck-saved`, `camerata repeatability`, Run what remains, Restart and
+**Rescan changes**) refuses before anything is sent to a model and before a run is saved:
 
 > Not started: the rule library could not be fully loaded. <file or folder>: <problem>. Fix it and start again.
 
-Every file that did not load is named, each with its problem. In the app the sentence shows in the
-Start inspection error band under "Inspection not started". When the problem is a rule file, **Show**
-opens the Rules screen at that file: a band at the top names the file and what is wrong with it
-(**Close** dismisses it). When the problem is the folder itself there is no Show: point the library
-path at the rule library folder. The pre-flight says the same, and `camerata inspect --plan-only`
-refuses with it. On the command line the sentence goes to stderr and the exit code is 1. Fix the
-file (or the folder) and start again; the runs list stays as it was.
+Every file that did not load is named, each with its problem. In the app the pre-flight shows the
+sentence in place of the figures, **Start inspection** in the pre-flight is switched off (hover it or
+tab to it to read the same sentence) and a refusal that names a rule file has **Show**, which opens
+the Rules screen at that file: a band at the top names the file and what is wrong with it. **Close**
+dismisses the band, and so does asking for an inspection again. **Rescan changes** refuses with the
+same sentence and the same **Show**, under its button (on a repository card and on a unit's retest).
+Run what remains and Restart show it in the Start inspection error band under "Inspection not
+started", also with **Show**. When the problem is the folder itself there is no Show: point the
+library path at the rule library folder. The server refuses a start on a broken library even if a
+page was left open before the library broke, and `camerata inspect --plan-only` refuses with the
+sentence. On the command line the sentence goes to stderr and the exit code is 1. Fix the file (or
+the folder) and start again; the runs list stays as it was.
 
 **An inspection saved before that change whose rule library did not load in full cannot be exported
 or decided in groups.** Such an inspection started with a rule file that did not parse, with no
