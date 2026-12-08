@@ -2365,6 +2365,12 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     if swept > 0 {
         println!("removed {swept} leftover system prompt folder(s) from an earlier run");
     }
+    // Each process's empty working folder for `claude` calls outlives it (#82): remove the ones
+    // a gone process left.
+    let swept = camerata_api_types::claude_cli::sweep_leftover_empty_cwds();
+    if swept > 0 {
+        println!("removed {swept} leftover empty working folder(s) from an earlier run");
+    }
     let state = AppState::from_env();
 
     // OpenRouter model-registry refresh, trigger 1 of 3 (startup). The other two are the

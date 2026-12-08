@@ -21,6 +21,7 @@ tests would not catch a real bug.
 | report export | not yet run | | open item in the repo hardening work order |
 | one place grouping and one class (#285) | 2026-12-07 | 41 mutants: 34 caught, 0 missed, 0 timeouts, 7 unviable; catch rate 100% (caught over caught and missed) | cargo-mutants 27.1.0, `--in-place`, about three hours over two sittings (the first stopped after 24 mutants and `--iterate` ran the other 17). Targeted with `--file` on `review_tree/places.rs` and `report_export/marking.rs` and `--re` on the grouping and the class mapping (`group_by_place`, `places_of`, `merge_places_where`, `PlaceMergeBlock::of`, `place_key`, `class_of_bucket`, `place_precedence`, `class_of_place`, `class_of_fix`, `FixClass::is_for_action`, `fix_order_word`), the server's library tests filtered to `review_tree report_export xlsx_export`. No survivor, so no new test; the seven unviable mutants do not compile (a `Decision` built without its `revoked_at` field, and default values for types that have none: `PlaceNode`, `Place` and a generic row) |
 | integrity gate | not yet run | | open item in the repo hardening work order |
+| child process reaping (#82) | 2026-12-07 | `sweep_leftover_empty_cwds_in` and `sweep_leftover_empty_cwds`: 10 mutants, 10 caught (3 missed before the symlink and start-up tests). `cargo_check_command`: 3 mutants, all unviable. `server_process.rs` not run | see "Child process reaping" below |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
 | camerata-checks `model_calls` (model call sites, #458) | 2026-12-07 | Round 2 run over every file of the module: 774 mutants: 527 caught, 55 missed, 0 timeouts, 192 unviable in the first run. After `model_calls/tests/mutation_kills_round2.rs` and the new review tests, reruns of the misses caught 41 of the 55. Final: 568 caught, 14 missed, 192 unviable; catch rate 97.6% (caught over caught and missed). The 14 are ledgered as equivalent below. Round 1 (2026-12-06, six files): 526 mutants, final 388 caught, 9 missed, 129 unviable | cargo-mutants 27.1.0 on all eleven files, `mod.rs` and `table.rs` included, in two shards of about 41 and 34 minutes, then reruns of the misses of 8 and 9 minutes. In `table.rs` the rows are mutated too: each row fills its fields over `sdk(...)` defaults, so a mutant can delete a field, and a test reads every row by a call. Round 3 (2026-12-07: scope of a reassigned client, duplicate keys and spreads, the other cloud clients, the shared-variable reason, class-body and wildcard writes) has not been mutation-run yet; the counts above are round 2's |
 | schedule history (#493) | 2026-12-06, round 2 2026-12-07 | Round 1: app-core `schedule_history.rs`: 84 mutants, 65 caught, 0 missed, 19 unviable. Server `schedule_history.rs` (the run mapping and the store): 38 mutants, 31 caught, 0 missed, 7 unviable. Round 2 (the #271 transitions, the folder sync): app-core `schedule_history.rs` again: 82 mutants, 63 caught, 0 missed, 19 unviable. Server, the changed store functions (`append_text`, `open_to_append`, `missing_folders`, `folders_to_sync`): 25 mutants, 19 caught, 4 missed, 2 unviable; the 4 were in the untested branch for a file created by another writer between two opens, so `open_to_append` now tries `create_new` first and opens the existing file only on AlreadyExists. Its rerun: 5 mutants, 2 caught, 1 missed, 2 unviable. The one left is ledgered as equivalent below | cargo-mutants 27.1.0, `--in-place`, nextest; the app-core runs used the crate's own tests, the server runs the server library tests named `schedule_history` (round 1 about 68 minutes; round 2 55 and 9 minutes). The run mapping did not change in round 2 (docs only), so its round 1 result stands. The first app-core run missed 6 (Display forms and two accessors); `the_plain_forms_are_the_values_themselves` kills them |
@@ -222,6 +223,25 @@ One survivor is equivalent and is ledgered here:
   any other error from that create (a missing folder, no permission to create) means the file is
   not there, so the mutant's open of an existing file fails too and the append still returns an
   error. Only the error's wording can differ, and no caller reads it beyond showing it.
+
+## Child process reaping
+
+The first run over the new empty working folder sweep (`api-types/src/claude_cli.rs`) missed
+three mutants. Two replaced the start-up entry point's result with `0` or `1`, which no test
+called: `the_start_up_sweep_reads_the_system_temp_folder` now plants a gone process's folder in the
+system temp folder and checks it is removed. The third turned `!is_dir || pid == own` into
+`!is_dir && pid == own`, which only a link can tell apart (removing a plain file as a folder fails
+anyway): the sweep test now plants a link with a gone process's name and checks it is left alone.
+
+cargo-mutants does not delete a method call, so it never drops `.kill_on_drop(true)` from
+`cargo_check_command` (`preview/src/verify.rs`); its three mutants replace a return value with
+`Default::default()`, which does not compile for those types. The flag is covered by
+`a_dropped_cargo_check_future_kills_the_child`, which fails without it.
+
+`ServerGuard`'s drop, `reap_watchdog` and the ownership change in `ensure_server_running`
+(`ui/src/server_process.rs`) were not mutated: each mutant rebuilds the desktop binary. Their tests
+are `spawns_real_server_waits_healthy_and_kills_on_drop` and
+`a_start_given_up_on_during_the_health_wait_leaves_no_child`, each shown failing before the change.
 
 ## AI pattern rules (#371)
 
