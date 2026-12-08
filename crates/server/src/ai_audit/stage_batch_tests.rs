@@ -2779,7 +2779,7 @@ async fn a_batch_of_cache_marked_items_sends_one_warm_call_first_and_absorbs_eve
     let out = run_stage(STAGE, &mut stage, StageMode::Batch, &c).await;
 
     assert!(out.failed.is_empty(), "{:?}", out.failed);
-    assert_eq!(sorted(out.absorbed.clone()), ids(&FIVE));
+    assert_eq!(sorted(out.absorbed), ids(&FIVE));
     assert_eq!(stage.got.len(), 5, "all five replies reached the stage");
     // One real-time call, for the first item, and it went out before the batch was submitted.
     assert_eq!(api.realtime.call_count(), 1);
@@ -3261,7 +3261,7 @@ async fn a_warm_call_refused_for_billing_submits_no_batch_stops_the_stage_and_lo
     c.checkpoint = Some(&cp);
     let out = run_stage(STAGE, &mut stage, StageMode::Batch, &c).await;
     assert!(out.failed.is_empty(), "{:?}", out.failed);
-    assert_eq!(sorted(out.absorbed.clone()), ids(&FIVE));
+    assert_eq!(sorted(out.absorbed), ids(&FIVE));
     assert_eq!(stage.got.len(), 5);
 }
 

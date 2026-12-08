@@ -215,7 +215,7 @@ pub(super) fn UowReviewPanel(
     // Optional so isolated render tests (no app root) don't panic on a missing provider.
     let toasts = try_consume_context::<Signal<Vec<crate::toast::Toast>>>();
     // Local copy so a chat reply updates the displayed thread immediately (the prop is immutable).
-    let esc0 = esc.clone();
+    let esc0 = esc;
     let mut esc_view = use_signal(move || esc0);
     let mut decision = use_signal(String::new);
     let submitting = use_signal(|| false);
@@ -414,7 +414,6 @@ pub(super) fn ClarifyQuestion(clar: ClarificationView, on_answered: EventHandler
                                     // answer can't be changed mid-submit (matches the button lock).
                                     disabled: submitting(),
                                     onchange: {
-                                        let label = label.clone();
                                         move |_| {
                                             let mut cur = selected();
                                             if multi {
@@ -460,8 +459,6 @@ pub(super) fn ClarifyQuestion(clar: ClarificationView, on_answered: EventHandler
                     class: "btn-run",
                     disabled: submitting() || !can_submit,
                     onclick: {
-                        let cid = cid.clone();
-                        let run_id = run_id.clone();
                         move |_| {
                             // Lock IMMEDIATELY on click (synchronous, before the await) so a
                             // double-click can't fire a second submit and the inputs lock at once.
@@ -713,7 +710,7 @@ pub(super) fn LiveRunPanel(run: RunView, uow_refresh: Signal<u32>) -> Element {
 /// governance log open this session) — a quiet diagnostic, not a headline feature.
 #[component]
 pub(super) fn GovernanceEventsPanel(run_id: String) -> Element {
-    let rid = run_id.clone();
+    let rid = run_id;
     let events_res = use_resource(move || {
         let rid = rid.clone();
         async move { fetch_governance_events(&rid).await }
@@ -759,7 +756,7 @@ pub(super) fn GovernanceEventsPanel(run_id: String) -> Element {
 #[component]
 pub(super) fn RunClarificationPrompt(story_id: String, uow_refresh: Signal<u32>) -> Element {
     let mut local_refresh = use_signal(|| 0u32);
-    let sid = story_id.clone();
+    let sid = story_id;
     let open = use_resource(move || {
         let sid = sid.clone();
         let _dep = local_refresh();

@@ -58,7 +58,7 @@ impl LlmPort for Counting {
             cli_cost_usd: None,
             elapsed_ms: None,
             text: r#"{"findings":[],"real":"yes","reason":"ok"}"#.to_string(),
-            model: req.model.clone(),
+            model: req.model,
             backend: "api".to_string(),
             cost_usd: Some(cost),
             input_tokens: Some(1_000),

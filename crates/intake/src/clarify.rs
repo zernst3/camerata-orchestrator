@@ -398,7 +398,7 @@ mod tests {
         }
     }
 
-    fn clarify_response(questions: Vec<String>) -> LeadEngineerResponse {
+    fn clarify_response(questions: &[String]) -> LeadEngineerResponse {
         LeadEngineerResponse {
             checklist: questions
                 .iter()
@@ -408,7 +408,7 @@ mod tests {
             confidence: ConfidenceScore::new(40),
             suggestions: vec![],
             verdict: HonestyVerdict::Proceed,
-            questions: questions.clone(),
+            questions: questions.to_vec(),
         }
     }
 
@@ -445,8 +445,8 @@ mod tests {
             if remaining > 0 {
                 let qs = self.questions_each_turn.clone();
                 Ok(Intake::NeedsClarification {
-                    questions: qs.clone(),
-                    response: clarify_response(qs),
+                    response: clarify_response(&qs),
+                    questions: qs,
                 })
             } else {
                 Ok(Intake::Ready {
@@ -580,7 +580,7 @@ mod tests {
                     // First call: ask a question.
                     Ok(Intake::NeedsClarification {
                         questions: vec!["Currency?".to_string()],
-                        response: clarify_response(vec!["Currency?".to_string()]),
+                        response: clarify_response(&["Currency?".to_string()]),
                     })
                 } else {
                     // Second call: verify the clarification was folded in.

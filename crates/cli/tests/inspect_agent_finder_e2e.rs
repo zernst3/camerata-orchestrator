@@ -125,7 +125,7 @@ impl Reviewer {
         } else {
             Vec::new()
         };
-        *self.cited_seen.lock().unwrap() = cited.clone();
+        (*self.cited_seen.lock().unwrap()).clone_from(&cited);
         let citations: Vec<Value> = cited.iter().map(|r| json!({"n": 1, "rule": r})).collect();
         let answers: Vec<Value> = checklist
             .lines()

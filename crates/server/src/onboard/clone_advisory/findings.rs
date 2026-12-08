@@ -400,7 +400,7 @@ pub fn unsure_findings(repo: &str, c: &Candidate, files: &[(String, String)]) ->
     );
     let mut rows = confirmed_findings(repo, c, "", files);
     for row in &mut rows {
-        row.detail = detail.clone();
+        row.detail.clone_from(&detail);
         row.needs_review = true;
         row.confidence = Some("needs-review".to_string());
         row.captures

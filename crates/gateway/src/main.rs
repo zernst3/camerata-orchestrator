@@ -1136,7 +1136,7 @@ impl Gateway {
             },
             target: format!("{} repos", entry_count),
             rule: None,
-            reason: summary.clone(),
+            reason: summary,
             ts_ms: now_ms(),
             content_hash: None,
         });

@@ -602,7 +602,7 @@ fn an_engine_check_severity_correction_to_critical_releases_the_row() {
     let (sealed, _, edit) = base_row_edited(EditField::Severity, "high", "critical");
     let row = sealed_row(&sealed, "src/db.rs");
     let verdict = EngineCheckVerdict {
-        key: row.site_key.clone(),
+        key: row.site_key,
         run_id: CHECK_RUN.to_string(),
         right: false,
         wrong: Some(EngineCheckError::WrongSeverity),

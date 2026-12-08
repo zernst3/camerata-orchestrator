@@ -190,7 +190,7 @@ pub(super) fn UsageMeter() -> Element {
     let tokens = fmt_tokens(u.total_tokens());
     let cost = format!("${:.2}", u.total_cost_usd);
     let calls = u.calls;
-    let by_model = u.by_model.clone();
+    let by_model = u.by_model;
     let is_expanded = expanded();
 
     rsx! {
@@ -366,7 +366,7 @@ pub(super) fn LoopGuardControl() -> Element {
             }
         };
     };
-    let pid = project.id.clone();
+    let pid = project.id;
 
     rsx! {
         div { class: "loop-guard",
@@ -557,18 +557,17 @@ pub fn CockpitApp() -> Element {
     // The shared paused banner (renders nothing when Ready) + resolve modal, injected into
     // every in-project surface's chrome so the gate is inescapable while paused.
     let gate_chrome = {
-        let readiness = readiness.clone();
-        let pid = active_pid.clone();
+        let pid = active_pid;
         rsx! {
-            if let Some(r) = readiness.clone() {
+            if let Some(r) = readiness {
                 crate::readiness_gate::PausedBanner {
                     readiness: r.clone(),
                     open_modal: move |_| modal_open.set(true),
                 }
                 if modal_open() {
                     crate::readiness_gate::ResolveModal {
-                        project_id: pid.clone(),
-                        readiness: r.clone(),
+                        project_id: pid,
+                        readiness: r,
                         on_resolved: move |_| {
                             readiness_refresh += 1;
                             // Close the modal state eagerly so it can't linger open after the
@@ -603,9 +602,9 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     // Onboarding runs the brownfield SCAN — a repo-dependent action. Gated while paused.
-                    if gated { {gated_notice.clone()} } else { OnboardView { connection: conn } }
+                    if gated { {gated_notice} } else { OnboardView { connection: conn } }
                 }
             }
         };
@@ -616,9 +615,9 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     // Rules hosts APPLY (install rules into the local checkout) — repo-dependent. Gated.
-                    if gated { {gated_notice.clone()} } else { RulesView {} }
+                    if gated { {gated_notice} } else { RulesView {} }
                 }
             }
         };
@@ -629,7 +628,7 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     crate::routines::RoutineDashboard {}
                 }
             }
@@ -641,9 +640,9 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll cockpit-scroll-full",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     // The Design Canvas hosts design-PUBLISH (push nodes to GitHub) — repo-dependent. Gated.
-                    if gated { {gated_notice.clone()} } else { crate::design::DesignCanvasView {} }
+                    if gated { {gated_notice} } else { crate::design::DesignCanvasView {} }
                 }
             }
         };
@@ -656,7 +655,7 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     crate::workspace::WorkspaceView {}
                 }
             }
@@ -668,7 +667,7 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     DocsView {}
                 }
             }
@@ -680,7 +679,7 @@ pub fn CockpitApp() -> Element {
                 AppUpdateBanner {}
                 CockpitNav { view }
                 div { class: "cockpit-scroll",
-                    {gate_chrome.clone()}
+                    {gate_chrome}
                     SettingsView { global_only: false }
                 }
             }
@@ -694,8 +693,8 @@ pub fn CockpitApp() -> Element {
             AppUpdateBanner {}
             CockpitNav { view }
             div { class: "cockpit-scroll",
-                {gate_chrome.clone()}
-                if gated { {gated_notice.clone()} } else { GovernedDevPage {} }
+                {gate_chrome}
+                if gated { {gated_notice} } else { GovernedDevPage {} }
             }
         }
     }

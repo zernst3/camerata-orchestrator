@@ -235,7 +235,7 @@ impl LlmPort for OneShotRead {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
         // The fallback path squashes history into a text prompt, so a tool result is visible
         // in `prompt` only when it has string content.
-        self.seen.lock().unwrap().push(req.prompt.clone());
+        self.seen.lock().unwrap().push(req.prompt);
         let n = self.seen.lock().unwrap().len();
         let text = if n == 1 {
             json!({"message": {"role": "assistant", "content": null, "tool_calls": [{

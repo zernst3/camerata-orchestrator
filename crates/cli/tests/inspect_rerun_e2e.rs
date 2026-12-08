@@ -62,7 +62,7 @@ impl LlmPort for Scripted {
                 camerata_server::ai_audit::group_review::stand_in_reply(req.system.as_deref(), &req.prompt)
                 .unwrap_or_else(|| r#"{"findings":[],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#.to_string())
             },
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(0.01),
             input_tokens: Some(1_000),
@@ -140,7 +140,7 @@ impl Reviewer {
         } else {
             Vec::new()
         };
-        *self.cited_seen.lock().unwrap() = cited.clone();
+        (*self.cited_seen.lock().unwrap()).clone_from(&cited);
         let citations: Vec<Value> = cited.iter().map(|r| json!({"n": 1, "rule": r})).collect();
         let answers: Vec<Value> = checklist
             .lines()
@@ -414,7 +414,7 @@ async fn saved_run_full(accepted_fixes: bool, clones: bool) -> Saved {
         _state: state,
         _guards: guards,
         first_run_agent_calls: first_calls.load(Ordering::SeqCst),
-        ledger_path: outcome.ledger_path.clone(),
+        ledger_path: outcome.ledger_path,
     }
 }
 
@@ -1611,7 +1611,7 @@ impl LlmPort for ReaskModel {
             cli_cost_usd: None,
             elapsed_ms: None,
             text: verdict_objects(&ids),
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(0.01),
             input_tokens: Some(1_000),
@@ -1764,7 +1764,7 @@ async fn saved_run_three_batches() -> ThreeBatchRun {
             _state: state,
             _guards: guards,
             first_run_agent_calls: first_calls.load(Ordering::SeqCst),
-            ledger_path: outcome.ledger_path.clone(),
+            ledger_path: outcome.ledger_path,
         },
         batches,
     }

@@ -5,7 +5,7 @@ use std::time::Duration;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-fn scan_with(findings: serde_json::Value) -> serde_json::Value {
+fn scan_with(findings: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "repos": ["me/api"], "files_scanned": 1, "findings": findings,
         "proposed_rules": [], "gated": false
@@ -29,7 +29,7 @@ fn results() -> Element {
     use_context_provider(|| Signal::new(CockpitView::Stories));
     use_context_provider(|| Signal::new(None::<String>));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
-    let report: ScanReportView = serde_json::from_value(scan_with(serde_json::json!([])))
+    let report: ScanReportView = serde_json::from_value(scan_with(&serde_json::json!([])))
         .expect("the scan the draft belongs to");
     rsx! { ScanResults { report } }
 }
@@ -49,8 +49,8 @@ async fn a_draft_that_names_a_preset_brings_the_queue_back_cut_that_way_and_save
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "scan": scan_with(serde_json::json!([])),
-            "audit": scan_with(findings()),
+            "scan": scan_with(&serde_json::json!([])),
+            "audit": scan_with(&findings()),
             "order_preset": "by_file",
         })))
         .mount(&server)
@@ -118,8 +118,8 @@ async fn an_unreachable_decision_store_hides_the_queue_and_shows_the_banner() {
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "scan": scan_with(serde_json::json!([])),
-            "audit": scan_with(findings()),
+            "scan": scan_with(&serde_json::json!([])),
+            "audit": scan_with(&findings()),
         })))
         .mount(&server)
         .await;
@@ -178,8 +178,8 @@ async fn screen_with_migration_answer(migrate: ResponseTemplate) -> String {
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "scan": scan_with(serde_json::json!([])),
-            "audit": scan_with(findings()),
+            "scan": scan_with(&serde_json::json!([])),
+            "audit": scan_with(&findings()),
         })))
         .mount(&server)
         .await;
@@ -279,7 +279,7 @@ async fn queued_saves_reach_the_server_in_order_and_the_newest_wins() {
 
     let draft = |mark: &str| -> OnboardingDraft {
         let mut d: OnboardingDraft = serde_json::from_value(serde_json::json!({
-            "scan": scan_with(serde_json::json!([])),
+            "scan": scan_with(&serde_json::json!([])),
             "viewed_repo": mark,
         }))
         .expect("draft");
@@ -336,8 +336,8 @@ async fn a_draft_with_an_unreadable_review_entry_keeps_the_original_and_saves_it
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "scan": scan_with(serde_json::json!([])),
-            "audit": scan_with(findings()),
+            "scan": scan_with(&serde_json::json!([])),
+            "audit": scan_with(&findings()),
             "review_log": log,
         })))
         .mount(&server)
@@ -384,8 +384,8 @@ async fn a_draft_brings_its_review_log_back_and_saves_it_with_fresh_group_flags(
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "scan": scan_with(serde_json::json!([])),
-            "audit": scan_with(findings()),
+            "scan": scan_with(&serde_json::json!([])),
+            "audit": scan_with(&findings()),
             "review_log": {
                 "review_groups": {
                     group: { "opened_at_ms": 5, "active_ms": 90_000, "group_reviewed": true }

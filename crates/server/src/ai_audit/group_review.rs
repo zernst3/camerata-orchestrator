@@ -2241,7 +2241,7 @@ pub async fn review_groups(
     let mut rebuilt = crate::review_tree::build_tree(
         &mut report.findings,
         &mut report.discarded,
-        prev,
+        prev.as_ref(),
         &crate::review_tree::ToolMap::builtin(),
         &run_id,
     );

@@ -255,7 +255,7 @@ fn the_place_id_is_the_same_when_a_worse_row_appears_and_takes_the_carrier() {
         row("SEC-B-1", "low", "src/a.ts", 3),
     ];
     let before = places_of(&first);
-    let mut second = first.clone();
+    let mut second = first;
     second.push(row("SEC-C-1", "critical", "src/a.ts", 3));
     let after = places_of(&second);
     assert_eq!(before[0].id, after[0].id);

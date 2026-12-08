@@ -108,29 +108,29 @@ pub(super) fn client_options() -> ReportOptions {
 
 /// A clean package, built by the production assembly around a stand-in PDF.
 pub(super) fn package() -> ProductPackage {
-    package_with(client_options())
+    package_with(&client_options())
 }
 
 /// A clean INTERNAL package (the operator's own review): its README carries the provenance lines.
 pub(super) fn internal_package() -> ProductPackage {
-    package_with(ReportOptions {
+    package_with(&ReportOptions {
         internal: true,
         ..client_options()
     })
 }
 
-fn package_with(options: ReportOptions) -> ProductPackage {
+fn package_with(options: &ReportOptions) -> ProductPackage {
     let sealed = sealed_report();
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
         None,
-        &options,
+        options,
     );
     let data = render_data_json(&json).expect("data.json renders");
     assemble_package(
         &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
         None,
-        &options,
+        options,
         STEM,
         (json, data, STAND_IN_PDF.to_vec()),
     )

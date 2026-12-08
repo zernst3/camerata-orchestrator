@@ -244,7 +244,7 @@ fn the_preset_is_saved_in_the_draft_and_an_old_draft_reads_as_curated() {
         serde_json::from_value(serde_json::json!({ "scan": scan })).expect("old draft");
     assert_eq!(old.order_preset, OrderPreset::Curated);
 
-    let mut draft = old.clone();
+    let mut draft = old;
     draft.order_preset = OrderPreset::ByFile;
     let wire = serde_json::to_value(&draft).unwrap();
     assert_eq!(wire["order_preset"], "by_file");
@@ -266,7 +266,7 @@ fn the_review_log_is_saved_in_the_draft_and_an_old_or_unknown_one_reads_as_empty
     assert_eq!(old.review_log.log, ReviewLog::default());
     assert!(old.review_log.unreadable.is_none() && !old.review_log.just_failed);
 
-    let mut draft = old.clone();
+    let mut draft = old;
     draft.review_log.log.review_groups.insert(
         "me/api\u{1f}R-A".to_string(),
         GroupTiming {

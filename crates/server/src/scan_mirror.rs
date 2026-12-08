@@ -776,7 +776,7 @@ impl Mirror {
         let target = run_root.join("mirror-target").join(&label);
         // From here on the guard removes whatever was made, on every exit.
         let mirror = Self {
-            run_root: run_root.to_path_buf(),
+            run_root: run_root.clone(),
             root: root.clone(),
             target,
             removed: false,

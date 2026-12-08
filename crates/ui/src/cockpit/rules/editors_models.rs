@@ -56,7 +56,6 @@ pub(in crate::cockpit) fn ModelProfileEditor(
                                     value: "{value}",
                                     checked: is_selected,
                                     onchange: {
-                                        let v = v.clone();
                                         let mut selected_profile = selected_profile;
                                         move |_| selected_profile.set(v.clone())
                                     },
@@ -103,7 +102,7 @@ pub(in crate::cockpit) fn ModelProfileEditor(
                 {
                     let sel = selected_profile();
                     let pid2 = project.id.clone();
-                    let preview = preview_data().clone();
+                    let preview = preview_data();
                     let mut confirm_open = confirm_open;
                     let refresh = refresh;
 

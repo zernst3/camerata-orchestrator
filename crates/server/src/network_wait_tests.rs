@@ -50,7 +50,7 @@ struct Flaky {
 #[async_trait::async_trait]
 impl LlmPort for Flaky {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
-        self.prompts.lock().unwrap().push(req.prompt.clone());
+        self.prompts.lock().unwrap().push(req.prompt);
         if self.sends.fetch_add(1, Ordering::SeqCst) < self.down {
             return Err(transport());
         }

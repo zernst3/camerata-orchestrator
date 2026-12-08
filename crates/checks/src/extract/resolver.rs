@@ -243,12 +243,12 @@ fn resolve_rust(importer: &str, specifier: &str, path_set: &HashSet<&str>) -> Op
     let target_segments: Vec<String> = if let Some(rest) = specifier.strip_prefix("crate::") {
         rest.split("::").map(|s| s.to_string()).collect()
     } else if let Some(rest) = specifier.strip_prefix("self::") {
-        let mut v = importer_module.clone();
+        let mut v = importer_module;
         v.extend(rest.split("::").map(|s| s.to_string()));
         v
     } else if specifier.starts_with("super::") {
         let mut rest = specifier;
-        let mut base = importer_module.clone();
+        let mut base = importer_module;
         while let Some(r) = rest.strip_prefix("super::") {
             base.pop();
             rest = r;

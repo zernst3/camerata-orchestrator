@@ -88,7 +88,7 @@ impl RunStore {
             // LivenessTracker::new() initialises to the current wall clock (not stalled).
             tracker: LivenessTracker::new(),
             last_progress_label: "created".to_string(),
-            kind: kind.clone(),
+            kind,
             stall_policy,
             failure_reason: None,
         };

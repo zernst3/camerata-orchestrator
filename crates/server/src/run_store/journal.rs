@@ -803,7 +803,7 @@ fn record_entry(store: &RunStore, call: &FreshCall, entry: CallEntry) {
     }
 }
 
-fn after_call(store: &RunStore, call: FreshCall, result: &anyhow::Result<LlmResponse>) {
+fn after_call(store: &RunStore, call: &FreshCall, result: &anyhow::Result<LlmResponse>) {
     if result.is_ok() {
         // The provider itself answered this one (a replay never comes here).
         store.note_provider_answer();
@@ -853,7 +853,7 @@ fn after_call(store: &RunStore, call: FreshCall, result: &anyhow::Result<LlmResp
             }
         }
     };
-    record_entry(store, &call, entry);
+    record_entry(store, call, entry);
 }
 
 /// Why a reply that came back is not a good one, or `None` for a good one: cut off at the output
@@ -940,7 +940,7 @@ impl LlmPort for JournalLlm<'_> {
             Planned::Missing => Err(missing_reply_error()),
             Planned::Fresh(call) => {
                 let result = self.inner.complete(req).await;
-                after_call(&self.store, call, &result);
+                after_call(&self.store, &call, &result);
                 result
             }
         }
@@ -961,7 +961,7 @@ impl LlmPort for JournalLlm<'_> {
             Planned::Missing => Err(missing_reply_error()),
             Planned::Fresh(call) => {
                 let result = self.inner.complete_streaming(req, on_delta).await;
-                after_call(&self.store, call, &result);
+                after_call(&self.store, &call, &result);
                 result
             }
         }
@@ -998,7 +998,7 @@ impl LlmPort for JournalRealtime {
             Planned::Missing => Err(missing_reply_error()),
             Planned::Fresh(call) => {
                 let result = self.inner.realtime().complete(req).await;
-                after_call(&self.store, call, &result);
+                after_call(&self.store, &call, &result);
                 result
             }
         }
@@ -1023,7 +1023,7 @@ impl LlmPort for JournalRealtime {
                     .realtime()
                     .complete_streaming(req, on_delta)
                     .await;
-                after_call(&self.store, call, &result);
+                after_call(&self.store, &call, &result);
                 result
             }
         }
@@ -1209,7 +1209,11 @@ fn batch_chain(dir: &Path, key: &str, n: usize) -> Vec<(String, usize, BatchFile
         if chain.len() >= 1_000 {
             break;
         }
-        next = file.follow.clone();
+        // The loop's `while let` moves `next`, so `clone_from` has no buffer to reuse.
+        #[allow(clippy::assigning_clones)]
+        {
+            next = file.follow.clone();
+        }
         chain.push((k, i, file));
     }
     chain
@@ -1517,7 +1521,7 @@ impl BatchApi for JournalBatchApi {
                     && !chain.iter().any(|(k, i, _)| *k == key2 && *i == n2)
                     && !linked_from_elsewhere.contains(&(key2.clone(), n2))
                 {
-                    link_to = Some(file.batch_id.clone());
+                    link_to = Some(file.batch_id);
                     break;
                 }
                 n2 += 1;

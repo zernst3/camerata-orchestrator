@@ -230,7 +230,7 @@ impl BookkeepingCaptures {
                     }
                     *slot = lines.join("\n");
                 } else if slot.is_empty() {
-                    *slot = value.clone();
+                    slot.clone_from(value);
                 }
             }
         }
@@ -1699,7 +1699,7 @@ impl ScanReport {
         self.tree = Some(crate::review_tree::build_tree(
             &mut self.findings,
             &mut self.discarded,
-            prev,
+            prev.as_ref(),
             &crate::review_tree::ToolMap::builtin(),
             &run_id,
         ));
@@ -3311,7 +3311,7 @@ pub async fn audit_repos_with_llm_controlled(
                         .await;
                         clone_advisory::record_in_ledger(&mut pipeline_ledger, spec, &outcome);
                         if outcome.judge_model.is_some() {
-                            clone_judge_model_used = outcome.judge_model.clone();
+                            clone_judge_model_used.clone_from(&outcome.judge_model);
                         }
                         all_failed_passes.extend(outcome.failed.iter().cloned());
                         let mut produced = outcome.findings.clone();
@@ -5457,7 +5457,7 @@ mod tests {
             adjusted("deploy/b.py", "B = read_config()"),
         ];
 
-        let mut guarded = findings.clone();
+        let mut guarded = findings;
         let mut held = BookkeepingCaptures::default();
         held.take(&mut guarded);
         assert!(guarded.iter().all(|f| f.captures.is_empty()), "{guarded:?}");

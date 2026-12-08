@@ -325,7 +325,7 @@ async fn a_later_version_of_a_problem_at_the_same_place_is_a_correction_and_wins
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].line, 2);
     assert_eq!(
-        rows[0].severity.to_string().to_lowercase(),
+        rows[0].severity.to_lowercase(),
         "low",
         "the later version is the one kept"
     );

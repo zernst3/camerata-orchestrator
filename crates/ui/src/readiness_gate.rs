@@ -232,7 +232,7 @@ pub fn ResolveModal(
                                         onclick: move |_| {
                                             let pid = pid_clone.clone();
                                             let rp = repo_clone.clone();
-                                            busy_repo.set(Some(rp.clone()));
+                                            busy_repo.set(Some(rp));
                                             link_error.set(None);
                                             spawn(async move {
                                                 // The native folder picker (destination parent). If the

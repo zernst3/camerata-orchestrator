@@ -671,7 +671,7 @@ impl MergedSeverity {
             if self.kept {
                 crate::severity_bounds::record_adjustment(
                     row,
-                    format!("severity kept at {}: {why}", self.severity),
+                    &format!("severity kept at {}: {why}", self.severity),
                 );
             } else {
                 crate::ai_audit::record_severity_adjustment(row, &self.from, &self.severity, &why);
