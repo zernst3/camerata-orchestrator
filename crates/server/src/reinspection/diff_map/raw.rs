@@ -185,6 +185,9 @@ mod tests {
             format!(":100644 100644 {A} {B} U\0a\0"),
             format!(":100644 100644 {A} {B} Rx\0a\0b\0"),
             format!(":100644 100644 {A} {B} MM\0a\0"),
+            format!(":000000 100644 {Z} {B} A1\0a\0"),
+            format!(":100644 000000 {A} {Z} D1\0a\0"),
+            format!(":120000 100644 {A} {B} T1\0a\0"),
         ] {
             assert!(expected_blocks(bad.as_bytes()).is_err(), "{bad:?}");
         }
