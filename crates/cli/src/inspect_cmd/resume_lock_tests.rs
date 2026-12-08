@@ -33,7 +33,7 @@ fn a_rule_index_refusal_on_resume_carries_only_its_own_fix() {
 /// A kept model the lock refuses: the reason, then the command line's model fix, once.
 #[test]
 fn a_model_refusal_on_resume_still_carries_the_model_fix() {
-    let mut c = controls(FinderChoice::Engine, false);
+    let mut c = controls(FinderChoice::Agent, false);
     c.review.group_review_model = "vendor/x".to_string();
     let why = resume_client_lock_refusal(
         true,
