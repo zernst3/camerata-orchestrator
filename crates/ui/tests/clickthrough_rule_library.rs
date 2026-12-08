@@ -66,6 +66,7 @@ fn library_with_a_broken_file(root: &Path) -> (PathBuf, PathBuf) {
 }
 
 #[test]
+#[serial_test::serial(process_env)]
 fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_it() {
     let root = tempfile::tempdir().unwrap();
     let (corpus, broken) = library_with_a_broken_file(root.path());
