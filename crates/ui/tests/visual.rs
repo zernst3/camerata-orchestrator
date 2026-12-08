@@ -20,6 +20,14 @@
 //! (`--host-resolver-rules`); `file://` pages are unaffected and the pages draw with the CSS
 //! font stack's local fallbacks. The baselines are therefore the local-font rendering on the
 //! platform recorded in `CHROME_VERSION`, not the Inter rendering an agent sees by hand.
+//!
+//! # Parallel launches
+//!
+//! Chrome on macOS copies its own app bundle into a temporary folder at every start
+//! (`MacAppCodeSignClone`). With `WORKERS` launches at once those copies race, and a launch that
+//! loses dies at load time with a missing framework and a "quit unexpectedly" dialog on the
+//! desktop. Every screenshot launch therefore turns the copy off
+//! (`--disable-features=MacAppCodeSignClone`); headless screenshots of local files do not need it.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -215,6 +223,8 @@ fn run_chrome(
             // Pages must not depend on the network (see the module comment).
             "--host-resolver-rules=MAP * ~NOTFOUND",
             "--force-device-scale-factor=1",
+            // No startup copy of the app bundle: parallel launches race on it (module comment).
+            "--disable-features=MacAppCodeSignClone",
         ])
         .arg(format!("--user-data-dir={}", profile.display()))
         .arg(format!("--window-size={width},{window}"))
