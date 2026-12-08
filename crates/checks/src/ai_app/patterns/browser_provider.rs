@@ -28,12 +28,12 @@
 //!    is not determined.
 //! 3. **A Gemini SDK client built with a key** (#810, [`gemini`]). The Gemini SDKs run in a
 //!    browser with no switch, so the client itself is read: a Defect in browser code, nothing in
-//!    server code, `NotAssessed` where the runtime is not determined, and nothing for a client
+//!    server code, `NotAssessed` where the runtime is not determined and nothing for a client
 //!    with no key. See that module for the import forms and the key.
 //!
-//! A file worth reading (it names the switch, a provider host or a Gemini SDK) that the highlighter cannot
-//! read within its limits (time, line length and nesting depth) is one `NotAssessed` row at
-//! line 1, unless it is server code.
+//! A file worth reading (it names the switch, a provider host or a Gemini SDK) that the
+//! highlighter cannot read within its limits (time, line length and nesting depth) is one
+//! `NotAssessed` row at line 1, unless it is server code.
 //!
 //! # Not reported here
 //!

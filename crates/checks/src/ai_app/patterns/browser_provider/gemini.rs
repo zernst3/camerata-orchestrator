@@ -13,17 +13,22 @@
 //! # What is read
 //!
 //! - **The client.** `new GoogleGenAI(..)` (`@google/genai`) and `new GoogleGenerativeAI(..)`
-//!   (`@google/generative-ai`), by their class names, by a local name a named import or a
-//!   destructuring `require` or `import()` gives them (`{ GoogleGenAI as Gemini }`,
-//!   `{ GoogleGenAI: Gemini }`), or through a namespace, default or whole-module binding of
+//!   (`@google/generative-ai`), found three ways: by their class names; by a local name a named
+//!   import or a destructuring `require` or `import()` gives them (`{ GoogleGenAI as Gemini }`,
+//!   `{ GoogleGenAI: Gemini }`); or through a namespace, default or whole-module binding of
 //!   either package (`import * as genai`, `import genai from`, `const genai = require(..)`,
-//!   then `new genai.GoogleGenAI(..)`). Code tokens only ([`CodeView`]): a comment or a string
-//!   that mentions the client is never read.
+//!   then `new genai.GoogleGenAI(..)`). The `.then` callback of an `import()` binds the same
+//!   way, by its namespace parameter or a destructured one. Code tokens only ([`CodeView`]): a
+//!   comment or a string that mentions the client is never read. In a file that names a Gemini
+//!   package, `new x.GoogleGenAI(..)` through a receiver bound to no import may be a Gemini
+//!   namespace the file does not show, so it is read as options not shown.
 //! - **The key.** `GoogleGenAI` takes an options object: an `apiKey` option (bare, quoted or
 //!   shorthand) in the call or a same-file binding it names, one step, is a key. With no
 //!   `apiKey`, an empty call, an object literal without a spread or a same-file binding to one
-//!   is settled as no key; anything else (a parameter, a spread, a call, an import) is options
-//!   the file does not show. `GoogleGenerativeAI` takes the key as its first argument, so any
+//!   is settled as no key; anything else (a parameter, a spread, a computed key, an
+//!   `x-goog-api-key` header, a call, an import) is options the file does not show. A binding
+//!   settles only when it is declared once and never written or shadowed (a parameter of the
+//!   same name, `name.x =`, `Object.assign(name, ..)`). `GoogleGenerativeAI` takes the key as its first argument, so any
 //!   argument but an empty string is a key.
 //!
 //! # The grades, with exactly the rule's runtime decisions ([`runtime`](super::super::runtime))
@@ -135,6 +140,8 @@ pub(super) fn rows(
 /// Every Gemini client constructed in the file, outside a `pages/` server data function.
 fn clients(view: &CodeView<'_>) -> Vec<Client> {
     let bindings = import_bindings(view);
+    let foreign = foreign_names(view);
+    let names_a_package = view.strings.iter().any(|s| is_gemini_specifier(&s.text));
     let server_bodies = server_data_bodies(view);
     let code = view.code.as_str();
     let mut out = Vec::new();
@@ -147,8 +154,14 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
             .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$' || c == '.'))
             .unwrap_or(rest.len());
         let path = &rest[..path_len];
-        let Some(class) = bindings.class_of(path) else {
-            continue;
+        let unbound = bindings.class_of(path).is_none();
+        let class = match bindings.class_of(path) {
+            Some(class) => class,
+            None if names_a_package => match unbound_receiver_class(path, &bindings, &foreign) {
+                Some(class) => class,
+                None => continue,
+            },
+            None => continue,
         };
         let after = rest[path_len..].trim_start();
         if !after.starts_with('(') {
@@ -157,7 +170,9 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
         let open = code.len() - after.len();
         let close = view.closing_paren(open).unwrap_or(code.len() - 1);
         let args = open..close + 1;
-        let key = if class == GENAI_CLIENT {
+        let key = if unbound {
+            Key::NotShown
+        } else if class == GENAI_CLIENT {
             options_key(view, args)
         } else {
             positional_key(view, args)
@@ -169,6 +184,20 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
         });
     }
     out
+}
+
+/// The client class of `receiver.Class` when the file binds the receiver to no import at all: it
+/// may be a Gemini namespace the file does not show, so it fails closed. A receiver bound to a
+/// Gemini import is read as a namespace, and one bound to another package's import is decidable.
+fn unbound_receiver_class(
+    path: &str,
+    bindings: &Bindings,
+    foreign: &BTreeSet<String>,
+) -> Option<&'static str> {
+    let (receiver, member) = path.split_once('.')?;
+    let class = CLIENTS.iter().copied().find(|c| *c == member)?;
+    let bound = bindings.namespaces.iter().any(|n| n == receiver) || foreign.contains(receiver);
+    (!bound && is_identifier(receiver)).then_some(class)
 }
 
 // ── The key ─────────────────────────────────────────────────────────────────────────────────
@@ -201,8 +230,13 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
     }
     let code = view.code.as_str();
     let plain_object = |r: Range<usize>| {
-        let text = code[r].trim();
-        text.starts_with('{') && !text.contains("...")
+        let text = code[r.clone()].trim();
+        text.starts_with('{')
+            && !text.contains("...")
+            && !has_computed_key(text)
+            && !view
+                .strings_in(r)
+                .any(|s| s.text.eq_ignore_ascii_case("x-goog-api-key"))
     };
     let text = code[first.clone()].trim();
     let single_identifier = !text.is_empty()
@@ -210,7 +244,7 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
             .chars()
             .all(|c| c.is_alphanumeric() || c == '_' || c == '$');
     let settled = if single_identifier {
-        view.initializer_of(text).is_some_and(plain_object)
+        binding_is_settled(view, text) && view.initializer_of(text).is_some_and(plain_object)
     } else {
         plain_object(first)
     };
@@ -219,6 +253,50 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
     } else {
         Key::NotShown
     }
+}
+
+/// Whether an object literal's code has a computed key (`{ [name]: v }`), which may be `apiKey`.
+fn has_computed_key(text: &str) -> bool {
+    let mut previous = ' ';
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        if c == '[' && matches!(previous, '{' | ',') {
+            return true;
+        }
+        previous = c;
+    }
+    false
+}
+
+/// Whether a same-file options name is one binding that nothing else touches: declared once with
+/// `const`, `let` or `var`, and every other use is the only argument of a `new` call. A second
+/// binding of the name (a parameter, a destructuring) or any write after it (`name.x =`,
+/// `name[..] =`, `name =`, `Object.assign(name, ..)`) is another use, so it is not settled: the
+/// object the constructor gets may not be the one declared.
+fn binding_is_settled(view: &CodeView<'_>, name: &str) -> bool {
+    let code = view.code.as_str();
+    let mut declared = 0;
+    for at in view.word_offsets(name) {
+        let before = code[..at].trim_end();
+        let after = code[at + name.len()..].trim_start();
+        if ["const", "let", "var"]
+            .iter()
+            .any(|kw| ends_with_word(before, kw))
+        {
+            declared += 1;
+            continue;
+        }
+        let sole_argument = before.strip_suffix('(').is_some_and(|callee| {
+            let callee = callee.trim_end();
+            let path_at = callee
+                .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$' || c == '.'))
+                .map_or(0, |i| i + 1);
+            path_at < callee.len() && ends_with_word(callee[..path_at].trim_end(), "new")
+        }) && (after.is_empty() || after.starts_with(')'));
+        if !sole_argument {
+            return false;
+        }
+    }
+    declared == 1
 }
 
 /// `GoogleGenerativeAI`: the first argument is the key.
@@ -313,6 +391,9 @@ fn import_bindings(view: &CodeView<'_>) -> Bindings {
                 .into_iter()
                 .find(|kw| ends_with_word(before_paren, kw));
             if let Some(kw) = loader {
+                if kw == "import" && read_then_callback(&code[spec.range.end..], &mut out) {
+                    continue;
+                }
                 let mut target = before_paren[..before_paren.len() - kw.len()].trim_end();
                 if ends_with_word(target, "await") {
                     target = target[..target.len() - "await".len()].trim_end();
@@ -322,6 +403,111 @@ fn import_bindings(view: &CodeView<'_>) -> Bindings {
         }
     }
     out
+}
+
+/// The names that every import of any other package binds, so a receiver among them is known
+/// not to be a Gemini namespace.
+fn foreign_names(view: &CodeView<'_>) -> BTreeSet<String> {
+    let code = view.code.as_str();
+    let words = |text: &str, out: &mut BTreeSet<String>| {
+        for word in text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
+            if is_identifier(word) {
+                out.insert(word.to_string());
+            }
+        }
+    };
+    let mut out = BTreeSet::new();
+    for spec in view
+        .strings
+        .iter()
+        .filter(|s| !is_gemini_specifier(&s.text))
+    {
+        let before = code[..spec.range.start].trim_end();
+        if ends_with_word(before, "from") {
+            if let Some(clause) = import_clause(code, before.len() - "from".len()) {
+                words(clause, &mut out);
+            }
+        } else if let Some(before_paren) = before.strip_suffix('(') {
+            let before_paren = before_paren.trim_end();
+            let Some(kw) = ["require", "import"]
+                .into_iter()
+                .find(|kw| ends_with_word(before_paren, kw))
+            else {
+                continue;
+            };
+            let mut target = before_paren[..before_paren.len() - kw.len()].trim_end();
+            if ends_with_word(target, "await") {
+                target = target[..target.len() - "await".len()].trim_end();
+            }
+            let Some(target) = target.strip_suffix('=') else {
+                continue;
+            };
+            let target = target.trim_end();
+            if target.ends_with('}') {
+                if let Some(open) = target.rfind('{') {
+                    words(&target[open..], &mut out);
+                }
+            } else {
+                let start = target
+                    .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                    .map_or(0, |i| i + 1);
+                words(&target[start..], &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// The callback of `import("..").then(..)`, given the code after the specifier: its first
+/// parameter is the module (a namespace name) or a destructuring of it. `true` when a `.then`
+/// follows, so the statement's own target holds the promise and not the module.
+fn read_then_callback(after: &str, out: &mut Bindings) -> bool {
+    let Some(rest) = after.trim_start().strip_prefix(')') else {
+        return false;
+    };
+    let Some(rest) = rest.trim_start().strip_prefix(".then") else {
+        return false;
+    };
+    let Some(mut rest) = rest.trim_start().strip_prefix('(').map(str::trim_start) else {
+        return true;
+    };
+    if let Some(r) = strip_word(rest, "async") {
+        rest = r;
+    }
+    if let Some(r) = strip_word(rest, "function") {
+        rest = r.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
+        rest = rest.trim_start();
+    }
+    let params = rest.strip_prefix('(').unwrap_or(rest).trim_start();
+    if let Some(pattern) = params.strip_prefix('{') {
+        if let Some(close) = pattern.find('}') {
+            read_pattern_entries(&pattern[..close], out);
+        }
+    } else {
+        let end = params
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .unwrap_or(params.len());
+        out.add_namespace(&params[..end]);
+    }
+    true
+}
+
+/// `text` without a leading whole word `word`, and the space after it.
+fn strip_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    text.strip_prefix(word)
+        .filter(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$'))
+        .map(str::trim_start)
+}
+
+/// The entries of a destructuring pattern (`A, B: C, D = 1`).
+fn read_pattern_entries(inner: &str, out: &mut Bindings) {
+    for entry in inner.split(',') {
+        let entry = entry.split('=').next().unwrap_or_default();
+        match entry.split_once(':') {
+            Some((name, local)) => out.add_named(name.trim(), local.trim()),
+            None => out.add_named(entry.trim(), entry.trim()),
+        }
+    }
 }
 
 /// Whether `text` ends with the whole word `word`.
@@ -395,13 +581,7 @@ fn read_binding_target(before: &str, out: &mut Bindings) {
         let Some(open) = pattern.rfind('{') else {
             return;
         };
-        for entry in pattern[open + 1..].split(',') {
-            let entry = entry.split('=').next().unwrap_or_default();
-            match entry.split_once(':') {
-                Some((name, local)) => out.add_named(name.trim(), local.trim()),
-                None => out.add_named(entry.trim(), entry.trim()),
-            }
-        }
+        read_pattern_entries(&pattern[open + 1..], out);
     } else {
         let start = target
             .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))

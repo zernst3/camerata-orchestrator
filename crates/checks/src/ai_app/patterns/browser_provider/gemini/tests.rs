@@ -128,6 +128,15 @@ fn every_common_import_form_of_both_packages_is_read() {
          const ai = new $genai.GoogleGenAI({ apiKey: k });\n",
         "const { GoogleGenAI: Gemini } = await import(\"@google/genai\");\n\n\
          const ai = new Gemini({ apiKey: k });\n",
+        "const p = import(\"@google/genai\").then(\n  (genai) =>\n    new genai.GoogleGenAI({ apiKey: k }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  genai =>\n    new genai.GoogleGenAI({ apiKey: k }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  async (genai) =>\n    new genai.GoogleGenAI({ apiKey: k }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  function (genai) {\n    return new genai.GoogleGenAI({ apiKey: k }); },\n);\n",
+        "const p = import(\"@google/genai\").then(\n  ({ GoogleGenAI }) =>\n    new GoogleGenAI({ apiKey: k }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  ({ GoogleGenAI: G }) =>\n    new G({ apiKey: k }),\n);\n",
+        "const p = import(\"@google/genai\").then(\n  ({ GoogleGenAI: G, Modality }) =>\n    new G({ apiKey: k }),\n);\n",
+        "const p = import(\"@google/generative-ai\").then(\n  (legacy) =>\n    new legacy.GoogleGenerativeAI(k),\n);\n",
+        "const p = import(\"@google/generative-ai\").then(\n  ({ GoogleGenerativeAI: L }) =>\n    new L(k),\n);\n",
     ];
     for src in forms {
         let src = format!("\"use client\";\n{src}");
@@ -363,10 +372,40 @@ fn another_class_with_an_api_key_option_is_not_a_gemini_client() {
     let src = "\"use client\";\n\
 import { GoogleGenAI } from \"@google/genai\";\n\
 import { AcmeSearch } from \"acme-search\";\n\
-const search = new AcmeSearch({ apiKey: k });\n\
-const other = new acme.GoogleGenAI({ apiKey: k });\n";
+const search = new AcmeSearch({ apiKey: k });\n";
     let v = one(COMPONENT, src);
     assert!(v.is_empty(), "{v:?}");
+}
+
+/// A `new x.GoogleGenAI(..)` through a receiver the file binds to no import cannot be told from
+/// a Gemini namespace the file does not show: not assessed in browser or undetermined code,
+/// silent in server code. A receiver bound to another package's import is decidable and silent.
+#[test]
+fn a_gemini_class_through_a_receiver_bound_to_no_import_is_not_assessed() {
+    for class in ["GoogleGenAI", "GoogleGenerativeAI"] {
+        let src = format!(
+            "\"use client\";\n\
+             import {{ GoogleGenAI }} from \"@google/genai\";\n\
+             const other = new acme.{class}({{ apiKey: k }});\n"
+        );
+        let v = one(COMPONENT, &src);
+        assert_eq!(v.len(), 1, "{class}: {v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::NotAssessed, "{class}");
+        assert_eq!(v[0].line, 3, "{class}");
+        assert!(v[0].message.contains(class), "{}", v[0].message);
+        let body = src.trim_start_matches("\"use client\";\n");
+        let v = one("src/lib/acme-gemini.ts", body);
+        assert_eq!(v.len(), 1, "{class} undetermined: {v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::NotAssessed, "{class}");
+        assert!(one("web/app/api/help/route.ts", body).is_empty(), "{class}");
+        let bound = format!(
+            "\"use client\";\n\
+             import {{ GoogleGenAI }} from \"@google/genai\";\n\
+             import * as acme from \"acme-sdk\";\n\
+             const other = new acme.{class}({{ apiKey: k }});\n"
+        );
+        assert!(one(COMPONENT, &bound).is_empty(), "{class} bound elsewhere");
+    }
 }
 
 #[test]
@@ -408,6 +447,76 @@ fn a_keyless_binding_named_with_dollar_or_underscore_is_settled() {
         );
         let v = one(COMPONENT, &src);
         assert!(v.is_empty(), "{name}: {v:?}");
+    }
+}
+
+/// A same-file options binding settles "no key" only when it is declared once and never written
+/// after: a later write, or a second binding of the name (a parameter), may be the one used.
+#[test]
+fn an_options_binding_that_may_hold_a_key_is_not_assessed() {
+    for (what, body) in [
+        (
+            "a property written later",
+            "const config = {};\nif (k) config.apiKey = k;\n",
+        ),
+        (
+            "an index written later",
+            "const config = {};\nconfig[\"apiKey\"] = k;\n",
+        ),
+        (
+            "a name assigned later",
+            "let config = {};\nconfig = { apiKey: k };\n",
+        ),
+        (
+            "Object.assign",
+            "const config = {};\nObject.assign(config, { apiKey: k });\n",
+        ),
+    ] {
+        let src = format!(
+            "\"use client\";\n\
+             import {{ GoogleGenAI }} from \"@google/genai\";\n\
+             {body}export const ai = new GoogleGenAI(config);\n"
+        );
+        let line = src.lines().count();
+        let v = one(COMPONENT, &src);
+        assert_eq!(v.len(), 1, "{what}: {v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::NotAssessed, "{what}");
+        assert_eq!(v[0].line, line, "{what}");
+    }
+}
+
+#[test]
+fn an_options_binding_shadowed_by_a_parameter_is_not_assessed() {
+    let src = "\"use client\";\n\
+import { GoogleGenAI } from \"@google/genai\";\n\
+const opts = { httpOptions: { baseUrl: \"/api/gemini\" } };\n\
+export function make(opts) {\n\
+  return new GoogleGenAI(opts);\n\
+}\n";
+    let v = one(COMPONENT, src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::NotAssessed);
+    assert_eq!(v[0].line, 5);
+}
+
+/// A computed key or an `x-goog-api-key` header may carry a key: not settled as none.
+#[test]
+fn a_computed_key_or_a_key_header_is_not_settled_as_no_key() {
+    for (what, ctor) in [
+        ("a computed key", "new GoogleGenAI({ [name]: k })"),
+        (
+            "a key header",
+            "new GoogleGenAI({ httpOptions: { headers: { \"x-goog-api-key\": k } } })",
+        ),
+    ] {
+        let src = format!(
+            "\"use client\";\n\
+             import {{ GoogleGenAI }} from \"@google/genai\";\n\
+             export const ai = {ctor};\n"
+        );
+        let v = one(COMPONENT, &src);
+        assert_eq!(v.len(), 1, "{what}: {v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::NotAssessed, "{what}");
     }
 }
 
