@@ -1958,6 +1958,11 @@ html, body {
 }
 .btn-run:hover { background: var(--accent-ink); }
 .btn-run:disabled { background: var(--line); color: var(--ink-faint); cursor: not-allowed; }
+/* A button switched off with aria-disabled (it keeps focus and hover so it can say why) looks
+   exactly like a disabled one: same colours, not-allowed cursor, no hover or press change. */
+.btn-run[aria-disabled="true"], .btn-run[aria-disabled="true"]:hover {
+  background: var(--line); color: var(--ink-faint); cursor: not-allowed;
+}
 /* In a button row, drop btn-run's standalone bottom margin so it aligns with the
    secondary buttons beside it (the margin is for standalone primary buttons). */
 .findings-toolbar { align-items: center; }
@@ -3559,13 +3564,6 @@ html, body {
 .gate-selfcheck-verdict.go .gate-selfcheck-badge { color: #2f7d3f; }
 .gate-selfcheck-verdict.nogo .gate-selfcheck-badge { color: #c0392b; }
 .gate-selfcheck-lines { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--ink-soft); }
-.loop-guard { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.loop-guard-head { display: flex; flex-direction: column; gap: 2px; }
-.loop-guard-title { font-weight: 700; font-size: 13px; color: var(--ink); }
-.loop-guard-sub { font-size: 12px; color: var(--ink-soft); }
-.loop-guard-row { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
-.loop-guard-input { width: 64px; text-align: center; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #11100f; color: var(--ink); font-size: 13px; }
-.loop-guard-save { margin-left: 4px; }
 
 /* ── Governed-development lifecycle strip (Pillar 2) ─────────────────────── */
 .uow-lifecycle {
@@ -5214,11 +5212,11 @@ html, body {
   box-shadow: 0 3px 8px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.12);
   text-shadow: 0 1px 2px rgba(0,0,0,0.5);
 }
-.btn-run:hover:not(:disabled) {
+.btn-run:hover:not(:disabled):not([aria-disabled="true"]) {
   background: linear-gradient(180deg, #dba012 0%, var(--accent-ink) 100%);
   box-shadow: 0 5px 14px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.14);
 }
-.btn-run:active:not(:disabled) {
+.btn-run:active:not(:disabled):not([aria-disabled="true"]) {
   background: linear-gradient(180deg, #a16207 0%, #7a5200 100%);
   border-top-color: #7a5200;
   border-bottom-color: var(--accent-ink);
@@ -7549,4 +7547,22 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-candidate-rule { color: var(--ink-soft); }
 .site-detail-candidate-none { color: var(--ink-faint); cursor: default; }
 .site-detail-candidate-more { margin: 0 0 6px; color: var(--ink-faint); }
+/* Settings, This project, Limits (#673): four view buttons, then one panel of rows. */
+.limits-views { display: flex; gap: 18px; margin: 4px 0 14px; border-bottom: 1px solid var(--line, rgba(0,0,0,.12)); }
+.limits-view-btn { background: none; border: none; padding: 6px 0; font: inherit; color: var(--ink-soft, inherit); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.limits-view-btn.selected { color: var(--ink, inherit); border-bottom-color: var(--accent); }
+.limits-rows { display: flex; flex-direction: column; gap: 10px; }
+.limit-row { display: flex; flex-direction: column; gap: 2px; }
+.limit-line { display: flex; align-items: center; gap: 10px; }
+.limit-name { min-width: 170px; font-size: 13px; }
+.limit-input { width: 120px; }
+.limit-input.invalid { border-color: #c0392b; }
+.limit-unit, .limit-default { font-size: 12px; color: var(--ink-soft, inherit); }
+.limit-help { margin: 0 0 0 180px; font-size: 12px; color: var(--ink-soft, inherit); }
+.limit-error { margin: 0 0 0 180px; font-size: 12px; color: #c0392b; }
+.limits-subhead { margin-top: 14px; font-weight: 600; }
+.limits-refused { color: #c0392b; font-size: 13px; }
+.limits-actions { display: flex; gap: 10px; margin-top: 14px; }
+.limits-confirm { margin-top: 10px; display: flex; align-items: center; gap: 10px; }
+.limits-confirm p { margin: 0; }
 "#;

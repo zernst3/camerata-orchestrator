@@ -321,7 +321,7 @@ async fn cross_file_config_handler_defect_survives_the_semantic_tier_to_the_expo
     };
     let json = report_export::build_report_json(
         &camerata_server::report_export::ReviewedReport::unreviewed(
-            &report.clone().seal(),
+            &report.seal(),
             &HashMap::new(),
         ),
         Some(&corpus),

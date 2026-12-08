@@ -40,7 +40,7 @@ fn layer_rules() -> Vec<AuditRule> {
 }
 
 /// A good review of both files whose answer for the layering rule carries `options`.
-fn script_with(options: Value, problems: Vec<Value>, citations: Vec<Value>) -> Vec<ScriptStep> {
+fn script_with(options: &Value, problems: Vec<Value>, citations: Vec<Value>) -> Vec<ScriptStep> {
     full_script(
         &[("src/a.rs", 6), ("src/b.rs", 4)],
         problems,
@@ -71,7 +71,7 @@ async fn run_layer(script: Vec<ScriptStep>) -> FinderResult {
 #[tokio::test]
 async fn every_place_following_one_good_option_gives_a_convention_followed_row() {
     let (rows, _, recs, failed, samples, _) = run_layer(script_with(
-        json!([{"id": "repo", "count": 5, "places": ["src/a.rs:1", "src/b.rs:2"]}]),
+        &json!([{"id": "repo", "count": 5, "places": ["src/a.rs:1", "src/b.rs:2"]}]),
         vec![],
         vec![],
     ))
@@ -97,7 +97,7 @@ async fn every_place_following_one_good_option_gives_a_convention_followed_row()
 async fn a_split_with_no_two_thirds_majority_gives_one_no_convention_row_and_no_departures() {
     // Two and two: no option holds two thirds. An agent problem under the rule is kept, re-keyed to its label.
     let (rows, _, recs, failed, _, _) = run_layer(script_with(
-        json!([
+        &json!([
             {"id": "repo", "count": 2, "places": ["src/a.rs:1"]},
             {"id": "direct", "count": 2, "places": ["src/a.rs:2", "src/b.rs:3"]}
         ]),
@@ -137,7 +137,7 @@ async fn a_split_with_no_two_thirds_majority_gives_one_no_convention_row_and_no_
 #[tokio::test]
 async fn a_majority_good_option_with_two_listed_places_of_another_gives_two_departures() {
     let (rows, _, recs, failed, _, _) = run_layer(script_with(
-        json!([
+        &json!([
             {"id": "repo", "count": 8, "places": ["src/a.rs:1"]},
             {"id": "direct", "count": 2, "places": ["src/a.rs:2", "src/b.rs:3"]}
         ]),
@@ -179,7 +179,7 @@ async fn a_majority_good_option_with_two_listed_places_of_another_gives_two_depa
 #[tokio::test]
 async fn a_listed_place_that_does_not_exist_is_not_a_departure_and_is_noted() {
     let (rows, _, _, _, _, extras) = run_layer(script_with(
-        json!([
+        &json!([
             {"id": "repo", "count": 8, "places": ["src/a.rs:1"]},
             {"id": "direct", "count": 2, "places": ["src/a.rs:2", "src/missing.rs:3"]}
         ]),
@@ -198,7 +198,7 @@ async fn a_listed_place_that_does_not_exist_is_not_a_departure_and_is_noted() {
 #[tokio::test]
 async fn a_listed_place_that_cannot_be_checked_becomes_a_problem_needing_a_decision() {
     let (rows, _, _, _, _, _) = run_layer(script_with(
-        json!([
+        &json!([
             {"id": "repo", "count": 8, "places": ["src/a.rs:1"]},
             {"id": "direct", "count": 2, "places": ["src/a.rs:2", "src/missing.rs:3"]}
         ]),
@@ -218,7 +218,7 @@ async fn a_listed_place_that_cannot_be_checked_becomes_a_problem_needing_a_decis
 #[tokio::test]
 async fn a_majority_option_marked_violates_gives_its_defect() {
     let agent = ScriptedAgent::new(script_with(
-        json!([
+        &json!([
             {"id": "repo", "count": 1, "places": ["src/a.rs:1"]},
             {"id": "direct", "count": 9, "places": ["src/b.rs:3"]}
         ]),

@@ -545,7 +545,6 @@ pub(in crate::cockpit) fn CodeViewerHost(
     // Prefetch the next finding's file in this group, once, in the background.
     use_effect({
         let finding = finding.clone();
-        let shas = shas.clone();
         let project_id = project_id.clone();
         move || {
             let ordered = ordered_rows(handle);
@@ -834,7 +833,7 @@ pub(in crate::cockpit) fn CodeViewerHost(
         }
     });
     let run_symbols = Callback::new({
-        let (repo, project_id, sha) = (finding.repo.clone(), project_id.clone(), sha.clone());
+        let (repo, project_id, sha) = (finding.repo.clone(), project_id, sha.clone());
         move |()| {
             let text = symbol_prompt
                 .peek()
@@ -894,7 +893,6 @@ pub(in crate::cockpit) fn CodeViewerHost(
     // The permalink of the place on screen.
     let copy_permalink = Callback::new({
         let (repo, own_path, sha) = (finding.repo.clone(), finding.path.clone(), sha.clone());
-        let origins = origins.clone();
         let loaded_view = loaded_view.clone();
         move |()| {
             let path = reference_path(&own_path, (*viewing.peek()).as_ref())
@@ -1326,7 +1324,7 @@ pub(in crate::cockpit) fn CodeViewerHost(
     rsx! {
         CodeViewer {
             finding: ViewerFinding::from_finding(&finding, &sha, sha_conflict),
-            finding_key: key.clone(),
+            finding_key: key,
             file: file_state,
             block: if in_reference { None } else { block().flatten() },
             marks: marks(),

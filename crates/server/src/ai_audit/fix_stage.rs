@@ -68,8 +68,11 @@ pub fn resolve_fix_model<'a>(
 /// them). The request carries it only to a model that accepts an effort setting
 /// (`camerata_llm::model_registry::accepts_effort`), so an explicit pick of an older model keeps
 /// the request it always had.
+///
+/// The stage's effort is a project setting (#673): within a run, the run's saved Fix writing
+/// effort; [`FIX_STAGE_EFFORT`] is its default.
 pub fn fix_effort() -> &'static str {
-    FIX_STAGE_EFFORT
+    super::run_stage_effort(camerata_api_types::limits::InspectionStage::FixGeneration)
 }
 
 /// SYSTEM PROMPT for the fix-specific generation pass. Deliberately narrow: this pass does

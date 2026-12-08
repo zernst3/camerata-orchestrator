@@ -418,7 +418,7 @@ impl UowStore {
                     let mut map = self.mem.lock().expect("uow mutex poisoned");
                     if let Some(uow) = map.get_mut(story_id) {
                         if uow.decisions != from_store {
-                            uow.decisions = from_store.clone();
+                            uow.decisions.clone_from(&from_store);
                         }
                     }
                 }

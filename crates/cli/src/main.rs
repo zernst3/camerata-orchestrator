@@ -281,6 +281,12 @@ enum Command {
         /// joints step runs on small code too. Needs `--internal` and `--finder agent`.
         #[arg(long = "finder-force-pieces", value_name = "K")]
         finder_force_pieces: Option<usize>,
+        /// Experimental, off by default: the agent finder's checklist becomes an index (one line
+        /// per rule) and each rule's full text is a file the agent opens when the rule is
+        /// relevant. An answer that needs a rule's text counts only once its file was read. The
+        /// same switch as the Rule index row of a project's Inspection settings.
+        #[arg(long = "finder-rule-index")]
+        finder_rule_index: bool,
         /// After the run, compare its problems with the ones an earlier agent finder run left in
         /// this state folder (the folder `CAMERATA_STATE_DIR` named for that run) and write the
         /// difference as an operator note beside the ledger. Never in the export.
@@ -879,6 +885,7 @@ async fn main() -> anyhow::Result<()> {
             finder,
             finder_model,
             finder_force_pieces,
+            finder_rule_index,
             compare_with,
             resume,
             rerun_deterministic,
@@ -958,6 +965,7 @@ async fn main() -> anyhow::Result<()> {
                     model: finder_model,
                     force_pieces: finder_force_pieces,
                     compare_with,
+                    rule_index: finder_rule_index,
                 },
                 exclude,
             };
@@ -1944,6 +1952,7 @@ mod cli_parse_tests {
                 finder,
                 finder_model,
                 finder_force_pieces,
+                finder_rule_index,
                 compare_with,
                 resume,
                 rerun_deterministic,
@@ -1965,6 +1974,7 @@ mod cli_parse_tests {
                     "the agent finder unless the engine is asked for"
                 );
                 assert!(finder_model.is_none() && finder_force_pieces.is_none());
+                assert!(!finder_rule_index, "the rule index is off unless asked for");
                 assert!(compare_with.is_none());
                 assert!(
                     group_review_model.is_none(),
@@ -2079,6 +2089,7 @@ mod cli_parse_tests {
             "4",
             "--compare-with",
             "/tmp/earlier",
+            "--finder-rule-index",
         ])
         .expect("must parse");
         match cli.command {
@@ -2086,6 +2097,7 @@ mod cli_parse_tests {
                 finder,
                 finder_model,
                 finder_force_pieces,
+                finder_rule_index,
                 compare_with,
                 ..
             } => {
@@ -2096,6 +2108,10 @@ mod cli_parse_tests {
                 assert_eq!(finder_model.as_deref(), Some("claude-fable-5-2"));
                 assert_eq!(finder_force_pieces, Some(4));
                 assert_eq!(compare_with, Some(PathBuf::from("/tmp/earlier")));
+                assert!(
+                    finder_rule_index,
+                    "--finder-rule-index turns the rule index on"
+                );
             }
             other => panic!("expected Command::Inspect: {other:?}"),
         }

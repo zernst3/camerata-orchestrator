@@ -533,6 +533,13 @@ fn production_part(source: &str) -> &str {
 /// Exports are rendered from the stored report alone: they must not know where a repository
 /// lives, and must not read a file from one. This is what lets a project be packaged, again and
 /// again, after the source is deleted, so a new dependency on the checkout fails here.
+///
+/// A source scan, not a visibility rule (#281): the crate root itself calls
+/// `workspace::resolve_repo_dir` (and `Settings::repo_path`, `onboard::read_local_repo_files`
+/// are reached from many modules and from other crates), so every module of this crate, the
+/// exporters included, can name them; Rust privacy cannot hide an item from one sibling module,
+/// and a plain file read is not an item at all. The scan can become a compiler rule only once
+/// the exporters live in their own crate (#279).
 #[test]
 fn exports_never_touch_resolve_repo_dir_or_read_the_repo() {
     const FORBIDDEN: [&str; 5] = [

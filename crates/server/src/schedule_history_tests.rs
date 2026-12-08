@@ -77,6 +77,7 @@ fn record(status: RunStatus) -> RunRecord {
             finder: String::new(),
             finder_model: String::new(),
             scan_exclusions: Vec::new(),
+            finder_rule_index: false,
         },
         rules_fingerprint: String::new(),
         ai_scan_key: Default::default(),
@@ -89,6 +90,7 @@ fn record(status: RunStatus) -> RunRecord {
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        inspection_started_at: None,
     }
 }
 

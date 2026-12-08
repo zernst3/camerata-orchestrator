@@ -577,7 +577,7 @@ fn merge_targets_lead_with_the_engines_link_and_leave_the_row_itself_out() {
     let mut card = card0();
     let own = card.site.site_key.clone();
     let siblings = vec![
-        (own.clone(), "me".to_string()),
+        (own, "me".to_string()),
         ("b".to_string(), "b.rs:2".to_string()),
         ("c".to_string(), "c.rs:3".to_string()),
     ];

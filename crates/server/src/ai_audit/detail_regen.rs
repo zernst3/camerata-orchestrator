@@ -1553,7 +1553,12 @@ async fn run_detail_round(
         let req = super::with_stage_effort(
             LlmRequest::new(prompt)
                 .with_system(system.to_string())
-                .with_max_tokens(camerata_ui_core::scan::regen_call_max_tokens(batch.len()))
+                .with_max_tokens(camerata_ui_core::scan::regen_call_max_tokens_at(
+                    batch.len(),
+                    super::run_stage_effort(
+                        camerata_api_types::limits::InspectionStage::DetailRegeneration,
+                    ),
+                ))
                 .with_response_schema(super::reply_schemas::detail_reply_schema(&ids))
                 .with_model(super::stage_model(model)),
             Stage::DetailRegeneration,

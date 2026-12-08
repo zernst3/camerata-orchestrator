@@ -71,7 +71,10 @@ pub(super) enum ImportResult {
     /// A project with the same name already exists; the user must confirm before we overwrite.
     /// Holds the name for display and the raw JSON body to re-POST with `overwrite: true`.
     Conflict { name: String, payload: String },
-    /// Something went wrong (network, parse, etc.).
+    /// The server read the file and refused it. Holds the server's own sentence (for example
+    /// the Loop guard outside 1 to 20), which the toast shows as it is.
+    Refused(String),
+    /// Something went wrong before the server could answer (unreadable file, network, parse).
     Failed,
     /// The user dismissed the file picker; no error, nothing to report.
     Cancelled,
@@ -171,7 +174,10 @@ pub(super) async fn import_project_payload(payload: &str, overwrite: bool) -> Im
             Err(_) => ImportResult::Failed,
         }
     } else {
-        ImportResult::Failed
+        match v.get("message").and_then(|m| m.as_str()) {
+            Some(m) if !m.trim().is_empty() => ImportResult::Refused(m.to_string()),
+            _ => ImportResult::Failed,
+        }
     }
 }
 
@@ -254,6 +260,8 @@ pub(super) fn ProjectsHome() -> Element {
     // An import that hit a name collision: holds (project name, raw JSON payload).
     // While set, a confirm modal is visible.
     let mut pending_import_overwrite = use_signal(|| Option::<(String, String)>::None);
+    // A variable, not a literal, so the attribute is set at run time (tests find it).
+    let import_mark = "import-project";
     // True when the just-opened project has an in-progress onboarding draft: show the
     // "continue or start over" prompt before entering (the project is already active on
     // the server, so the draft endpoints are scoped to it).
@@ -306,6 +314,9 @@ pub(super) fn ProjectsHome() -> Element {
                                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Imported. Resolve the repo paths in the Rules view.");
                                                     refresh += 1;
                                                     screen.set(CockpitScreen::InProject);
+                                                }
+                                                ImportResult::Refused(why) => {
+                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
                                                 }
                                                 _ => {
                                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Import failed.");
@@ -551,6 +562,7 @@ pub(super) fn ProjectsHome() -> Element {
                     }
                     button {
                         class: "btn-edit-sm pg-import",
+                        "data-test": import_mark,
                         onclick: move |_| {
                             spawn(async move {
                                 match import_project_json().await {
@@ -564,6 +576,9 @@ pub(super) fn ProjectsHome() -> Element {
                                     }
                                     ImportResult::Conflict { name, payload } => {
                                         pending_import_overwrite.set(Some((name, payload)));
+                                    }
+                                    ImportResult::Refused(why) => {
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
                                     }
                                     ImportResult::Failed => {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Import failed.");

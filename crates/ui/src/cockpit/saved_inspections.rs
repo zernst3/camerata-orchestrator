@@ -227,7 +227,7 @@ pub(super) fn SavedInspectionsPanel(
                                 disabled: busy,
                                 title: "Show what would run again and what it should cost. Nothing is sent until you confirm.",
                                 onclick: {
-                                    let id = offered.id.clone();
+                                    let id = offered.id;
                                     move |_| {
                                         if let Some(handler) = on_plan {
                                             handler.call(id.clone());
@@ -238,7 +238,7 @@ pub(super) fn SavedInspectionsPanel(
                             }
                             {plan_block(&offered.id)}
                         }
-                        if let Some(why) = error.clone() {
+                        if let Some(why) = error {
                             p { class: "onboard-gate-b scan-resume-refusal", "{why}" }
                         }
                     }

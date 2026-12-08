@@ -135,6 +135,10 @@ through `scripts/cargo-runner.sh` (set in `.cargo/config.toml`); after `cargo bu
 `scripts/sign-dev.sh target/release/camerata target/release/camerata-ui` yourself. It is a no-op
 off macOS, on CI or without the certificate, and it is not release signing.
 
+The same `.cargo/config.toml` turns off the incremental compile cache (`[build] incremental = false`).
+That cache was about half of a build folder, once per checkout and worktree. Rebuilds after a small
+edit are a little slower; `CARGO_INCREMENTAL=1` turns it back on for one command.
+
 When you run `cargo run -p camerata-ui`:
 
 1. The Dioxus desktop process starts. As of the 2026-07-08 adapter-ladder batch,
@@ -1182,6 +1186,124 @@ fails rather than alerting (there is no human to alert to).
 `POST /api/projects/:id/stall-thresholds` (`SetStallThresholdsReq { watched_secs: u64,
 routine_secs: u64 }`) updates both values. Zero is rejected server-side (a zero
 threshold would immediately mark every run stalled).
+
+### Per-project limits (#673)
+
+Every number the console uses as a limit has a default and is a setting (owner rule
+2026-11-30). The one registry is `camerata_api_types::limits` (`crates/api-types/src/limits.rs`):
+
+- `LimitKey` names each run limit and `LimitKey::spec()` gives its label, one sentence of help,
+  unit, default, bounds and `ReadBy` (the files that read it, or the story that will).
+- `SavedLimits` is what a project stores: `Project::limits` in `crates/app-core/src/project.rs`,
+  in the projects file beside the other project settings (`#[serde(default)]`, so a project saved
+  before limits existed loads with every default). Values are kept as raw JSON so a value that
+  cannot be read never stops the project from loading; it is refused when the limits are
+  resolved. The Loop guard is not in the map: it is the project's existing `max_iterations`
+  (`resolve_for_project` takes it, and the save writes it there), so one value has one place;
+  the older `POST /api/projects/:id/max-iterations` and the Loop guard control under Stall
+  thresholds are retired. `start_governed_run` reads it through `Limits::loop_guard()`. It
+  travels in a project export and an import checks its bounds (see the `projects.json` row);
+  the other limits do not travel yet. The per-unit budget is not in the map: it is the existing
+  `dev_run_spend_limit_cents`, so there is one source for it, and the limits route is the only
+  way to set it (the older `POST /api/projects/:id/dev-run-spend-limit` is retired).
+- `Limits` is the checked set a run reads. Its fields are private (a named field per limit) and
+  it is built only by `SavedLimits::resolve` / `resolve_for_project` (through
+  `Project::limits()`) or `Limits::defaults()`. `Limits::defaults` is a disallowed method in
+  `clippy.toml`, `crates/server/clippy.toml` and `crates/llm/clippy.toml`; each call carries an
+  `#[allow(clippy::disallowed_methods)]` at a reviewed site where there is no project
+  (`DriverControls::without_a_run`, `live_fleet::no_project_limits`,
+  `dev_implement_run::no_project_limits`, `project_limits::run_start_limits` with no open
+  project, and the Settings view beside a refusal). Code that needs a limit takes a `&Limits` or
+  a value only a `&Limits` builds: `AgentLimits` (Agent turns, CLI turns, CLI time) and
+  `StageEfforts`.
+- The effort settings (Automatic effort, effort per model tier, each inspection stage's effort)
+  are saved in the same `SavedLimits`. The stage defaults equal the `scan::*_EFFORT` constants (a
+  ui-core test keeps them equal).
+
+**Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
+keeps the value. A setting saved while a run is going applies from the next run start.
+
+- **Agents at once.** Every path that starts a governed run creates it through
+  `project_limits::create_run_within_limits`, which counts the runs holding an agent and creates
+  the run under the one `RunStore` lock (`RunStore::create_unless`), so two starts at the same
+  moment cannot both take the last slot. The paths: the run start route (`start_run`, which also
+  checks first so it can answer 409), `start_governed_run` (the orchestrator chat's
+  `RealTurnExecutor` and the routines call it directly) and `resume_governed_run` (a resumed run
+  takes an agent again; a refused resume leaves the checkpoint unconsumed). A refused start is a
+  run recorded as `Failed` with the sentence, which never reaches an agent. The count is by run
+  and the help line says so: "Counts runs. A run that starts helper agents counts once. #664 will
+  count every agent."
+- **Agent turns, CLI turns, CLI time.** The run's `DriverControls` carries `AgentLimits`;
+  `DriverControls` has no `Default` and is built only by `DriverControls::for_run(&Limits)` or
+  `without_a_run()`. `apply_controls` sets the API loop's turns from it; `build_claude_driver`
+  and the orchestrator factory's CLI lead call `ClaudeCliDriver::with_agent_limits`, which passes
+  the CLI turns as `--max-turns` and the CLI time as the subprocess's hard ceiling (in place of
+  `agent_total_timeout`). The brownfield dev run reads its limits first, before any branch,
+  session or agent is made; the greenfield tiered run reads them in
+  `live_fleet::greenfield_run_controls`. Every child driver shares the run's controls. A child
+  the gateway binary builds with no injected factory (not the server path) keeps the CLI's own
+  defaults.
+- **Per-unit budget.** The dev run and the greenfield run read it through
+  `Limits::per_unit_budget_dollars()` into the run's one spend meter.
+- **Inspection stage effort.** Both inspection starts (`start_audit_job` and the synchronous
+  `onboard_audit`) read the project's stage efforts with `inspection_stage_efforts` and run the
+  inspection inside `ai_audit::with_run_stage_efforts` (a tokio task-local around the job's
+  task). `ai_audit::run_stage_effort` reads it for every stage request (`stage_effort`,
+  `with_stage_effort`, `fix_effort`, the rule fit judge) and every cap sized from the effort
+  (`scan_max_tokens`, `alternatives_max_tokens`, `fix_max_tokens`, `calibration_max_tokens`, the
+  group review caps and `regen_call_max_tokens_at`). The stage telemetry records each call's
+  effort when the call returns, inside the run, so the report's Model stages names the effort it
+  was sent at. Outside a run (the pre-flight estimate, `camerata inspect`, a recheck of a saved
+  run) each stage uses its default: a recheck never reads the project's current efforts. What a
+  run records is the count of calls per sent effort in each stage's usage (`StageUsage::efforts`),
+  not the setting, and the one stage a recheck asks again (the clone check) has no effort setting,
+  so there is nothing to reuse (the PO ruling on rechecks). The Scan passes effort row says it
+  goes with that stage when #526 removes it. The pre-flight estimate does not price effort today, so a
+  saved effort leaves the estimate unchanged.
+
+**Fail closed.** An unknown key, a value that is not a whole number or one outside its bounds is
+refused with a `LimitError` whose sentence names the setting and says where to fix it. The run
+start answers 409 with it, a governed run started any other way fails with it, a dev run fails
+with it before anything is made, an inspection is refused with it before anything is read or
+sent and `GET /api/projects/:id/limits` returns the defaults with `refused` set to it. Nothing
+falls back to a default silently.
+
+**Agents at once** counts every run that holds an agent (`Planned`, `Executing`, `Gating`); a run
+waiting on the owner does not count. The **Agent turns** limit replaced
+`api_agent_driver::MAX_ITERATIONS` (the default keeps its 40); **CLI time**'s default is
+`DEFAULT_AGENT_TOTAL_TIMEOUT_SECS` (60 minutes; an agent crate test keeps them equal).
+
+Routes: `GET /api/projects/:id/limits` (`LimitsView`: every row with its default, help, bounds,
+value and `takes_effect` for a limit nothing reads yet; the effort rows, each tier's `options`
+and `tier_effort_takes_effect`; and `refused`) and `POST /api/projects/:id/limits`
+(`SaveLimitsReq`, the whole set; 400 with `{ error, setting }` for a value out of its bounds, and
+nothing is saved). A tier offers the effort levels its model accepts: every level when the
+newest catalog model of the family accepts an effort setting
+(`camerata_llm::model_registry::accepts_effort`), none when it does not, in which case its entry
+is dropped from the save. A known level a tier does not offer is refused by the save.
+
+**The guard.** `crates/api-types/src/limits/guard_tests.rs`:
+
+- fails if a constant or static is declared anywhere in the workspace for a registered limit (its
+  own name such as `AGENTS_AT_ONCE`, `DEFAULT_` / `MAX_` forms or a name it replaced such as
+  `MAX_ITERATIONS`);
+- checks every `ReadBy::Code` file really reads its limit (names `LimitKey::X`, its id or its
+  accessor);
+- inventories every limit-like constant (a name with MAX, LIMIT, CAP, TIMEOUT, TURNS, ROUNDS,
+  DEPTH, BUDGET, SLOTS, PARALLEL or CONCURREN) in the console's run code: the agent, gateway,
+  fleet and app-core crates and the server's run-path files. Each must be on the inventory
+  (`limits/inventory.rs`) as registered, as known debt with its story or as not a console limit
+  with the reason, and every inventory entry must still be in its file. Known debt today: the
+  delegation depth (`DEFAULT_MAX_DEPTH` and the API child's `max_depth: 1`, #664). The Loop
+  guard's default (`default_max_iterations`) is registered as the Loop guard limit.
+
+Limits not read by any code yet (saved and shown with "Takes effect when #N lands." under the row,
+so their stories read them): compiling agents (#664), review rounds (#659), messages per agent and
+open questions (#666), CLI daily tokens (#663), escalation steps (#661), engagement budget (#659),
+container timeout (#658), work in progress and usage line (#664). The rename limit waits on #428:
+the re-inspection diff map's git call takes it from `Limits::rename_limit`, and no run calls that
+yet. Automatic effort and the effort per model tier are read by the coordinator (#661). Context
+per role is #710 and the review table is #711.
 
 ### Cancellation
 
@@ -2957,9 +3079,9 @@ current defaults.
   unpaired ("acme-a and acme-b, low and high reasoning effort"): which model ran at which effort is
   in the operator telemetry only. The Glossary's "Model stages" entry, the last Key term, explains
   the list and names every stage; the before and after test allows exactly that one added term.
-  The effort is derived from the stage's fixed effort and the served model, which is true only while
-  `stage_effort` is fixed in code: before #673 makes it editable per project, the response must
-  carry the effort it was sent at and the meter must record that (a blocker on #673). Tests:
+  The effort is derived from the stage's effort and the served model when the call returns, inside
+  the run, so with a stage effort saved on the project (#673) it is the effort the call was sent at
+  (`ai_audit/stage_effort_setting_tests.rs`). Tests:
   `report_export/model_stages_effort_tests.rs`,
   `stage_telemetry/tests.rs` (`each_stage_counts_its_calls_by_the_effort_they_were_sent_at`,
   `the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it`), `stage_models/tests.rs`,
@@ -3943,7 +4065,7 @@ thing:
 
 - **The PDF** is the SUMMARY. It does not need every row, and omitting rows is not
   a PDF fault. `report_export::build_report_json` produces `AuditReportJson`;
-  `compile_pdf` runs `typst compile` over
+  `compile_pdf_from_data` (only the release assembly can call it, #281) runs `typst compile` over
   `crates/server/templates/audit_report.typ`, with the pinned Typst 0.15.0 from the
   tooling folder by its absolute path and the child `PATH` (#587,
   `pinned_tools::typst_for_report`), provisioned on first use; never a `typst` on the
@@ -4427,8 +4549,24 @@ The deterministic floor and checkers still read RAW code (they must find the sec
 
 **The gate** (`server/src/release_gate.rs`). `build_product_package` is the one assembly of a
 product export and `release` is the ONLY function that returns zip bytes (HTTP `export_product`,
-`camerata inspect --export` and the sample generator all use it; source-grep tests pin
-`build_product_zip(` and `compile_pdf_from_data(`). `release` zips, then runs **21 checks** (`CheckId::ALL` in `crates/server/src/release_gate/report.rs`,
+`camerata inspect --export` and the sample generator all use it; a source-grep test pins
+`build_product_zip(`). Only the release module can compile the client's PDF (#281). The compiler
+holds it: `compile_pdf_from_data`, and below it `run_typst` and `run_typst_within` (the one place
+Typst starts), ask for a `release_gate::ReleaseAssembly`, whose one field is private to the release
+module, so no route, exporter or submodule of `report_export` can compile the PDF (the
+`compile_fail` examples on `ReleaseAssembly` show the errors; the first passes the proof it asks
+for, so privacy is the only error it can hit). Forging the proof needs `unsafe`, which the crate
+forbids (`#![forbid(unsafe_code)]` in `lib.rs` as well as the workspace lint table). The ungated
+test wrapper `report_export::compile_pdf` and the `release_gate::compile_without_the_gate` behind
+it exist only in test builds (`cfg(test)` or the `test-support` feature); a unit test that compiles
+a hand-built `data.json` takes `ReleaseAssembly::for_tests()`, which is `cfg(test)`. The guards
+that stay source scans (`release_gate/pdf_guard_tests.rs`), each filtering test files on the path
+inside the crate and checking that it read production files: the release module's submodules
+neither build the proof nor compile, and `release_gate.rs` builds it only in the assembly and the
+test wrapper (privacy cannot tell a module from its submodules); no production code outside
+`report_export.rs` calls `compile_pdf(` or `compile_without_the_gate(` (CI builds with
+`--all-targets`, where `test-support` is on, so the feature alone would not catch it); no production
+file under `report_export/` resolves Typst or embeds the template itself. `release` zips, then runs **21 checks** (`CheckId::ALL` in `crates/server/src/release_gate/report.rs`,
 updated 2026-11-28; the first version had nine) over the archive it built and over the package's own
 rows. The label is what the operator reads in `[brackets]` and in the "Release checks" line:
 
@@ -4579,7 +4717,7 @@ key). Row parity does not re-run `req_d2`'s count reconciliation at runtime.
 | 4 | Resolve the backend (`resolve_backend`) and the mode (`resolve_scan_mode`: Message Batch on the API backend unless forced or `batch_default` is off, real time on the CLI backend with a printed notice) | `inspect_cmd.rs` | none | nothing |
 | 5 | Only for `--resume`: open the saved run (`open_for_resume`, the checks of section 14). It keeps the group reviewer model the run started on and re-checks the client lock on every model the run will call. A new run is created at step 7b. | `run_store.rs` | none | nothing yet |
 | 6 | With a spend limit, check that every model the run will call has a list price. On the `cli` backend, check each model against the installed Claude Code version. | `RunControls::refuse_if_cap_unenforceable`, `cli_version_refusal` | none | nothing |
-| 7 | Print the pre-flight estimate before the first call (section 6j). With the agent finder, also work out the plan the cost checkpoint projects from. | `preflight::build` | one free token count on the API backend | nothing |
+| 7 | Print the pre-flight estimate before the first call (section 6j). With the agent finder, also work out the plan the cost checkpoint projects from (`preflight::checkpoint_plan_for_run`, the producer the app's scan job also calls). | `preflight::build` | one free token count on the API backend | nothing |
 | 7b | A new run is saved from here on (`RunStore::create`): the plan of parts, every part pending, is written before any work starts, and every model reply is stored as it returns. The cost checkpoint starts recording into the run folder. | `run_store.rs` | none | `<state>/runs/<run-id>/run.json`, `lock.json`, `calls/`, `batches/`, `prior_manifest.json` |
 | 8 | Per repo: read the files, then the deterministic floor, the architectural checkers, the clone candidates and their judge, the finder, the merge stages, the corpus severity bounds, the fix stage and the evidence check (next table). | `onboard::audit_repos_with_llm_controlled` | the finder, the clone judge and the fix stage | stage checkpoints under the run folder |
 | 9 | The mechanical preview tools: `ruff`, `eslint` and `semgrep` read the code as data. `cargo clippy` builds the crate, so on a client engagement it runs only with `--run-client-tooling` (`ScanTool::executes_repo_code`, `crates/server/src/scan_tools.rs`). The ledger and the report say which ran. | `merge_scan_preview` | none | nothing |
@@ -4936,7 +5074,15 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   synchronous route saves no run, so its seam has no journal, and it never runs a batch
   (`synchronous_scan_mode`), so there is no batch to cancel. It has no job, so no cockpit Stop: the
   caller ending the request is its stop, and the request's work, a call waiting out the network
-  included, ends with it and sends nothing more (`audit_endpoint_seam_tests.rs`).
+  included, ends with it and sends nothing more (`audit_endpoint_seam_tests.rs`). A test sleeper
+  that stands for the network wait keys on its one minute step (`NETWORK_WAIT_ONLY_STEP` in
+  `cockpit_resume_tests.rs`), never on its first: 30 seconds is also the transport's last quick
+  retry of a dropped connection, so a test keyed on it passes with the long wait removed (#830).
+  The agent finder's Stop test keys on the same step: its quick retries are jittered, so a 30
+  second retry can match a key on the first step, and no quick retry reaches a minute. A sleeper
+  for a Stop test holds that step past the count taken at the Stop and asserts the Stop woke it
+  (a guard records the step dropped before its hold ended), so a call the Stop does not wake sends
+  again only after the count and the test fails.
 * An outage stops the run (`run_health.rs`): a call whose whole network wait ran out while no real
   call of the run got through (a reply replayed from the run's journal never counts as one), three
   transport failures in a row that together span at least 120 seconds, or one `auth_or_billing`
@@ -4966,7 +5112,13 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   export gate reads it. The
   scan's deterministic merges do not run after the stop either (`ScanReport::scan_merges_refusal`,
   asked by `merge_scan_preview`, `run_runtime_audit` and `dep_audit::sources_to_audit` on every
-  surface); each leaves one run note. The stderr stop line (`inspect_cmd::outage_stop_line`)
+  surface); each leaves one run note. The preview merge still reconciles the external-tool rows
+  on its way out, with nothing attempted (`reconcile_external_tool_ledger`, issue #849): the
+  scan's CI-tier rule loop records each such rule as "ran, 0 findings" before the preview pass
+  runs any tool, so without it the saved report, the integrity gate and the internal export of
+  the stopped attempt said a tool ran that never started. Each row now reads "did not run" with
+  its reason, disclosed once however often the stopped pass is reached
+  (`tests/outage_tool_rows.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
   and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
   (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
   billing refusal.
@@ -5071,7 +5223,8 @@ redacted. A path that is not in the room does not exist.
 | `_camerata/context/tree.txt` | every file of the whole repository, grouped by folder (below the table) |
 | `_camerata/context/neighbours.md` | an outline of what the piece imports and what imports it (at most 400 lines each side) |
 | `_camerata/context/context-files.txt` | the context files that were included |
-| `_camerata/checklist.md` | the rules checklist (below) |
+| `_camerata/checklist.md` | the rules checklist (below), or the rule index when that setting is on |
+| `_camerata/rules/<rule id>.md` | with the rule index on only: one rule's full text (see "The rule index" below) |
 | `_camerata/out/` | the only place the agent may write |
 
 The tree file starts with one line that says how to read it. After it comes one line for each
@@ -5090,9 +5243,10 @@ most 200 hits; a written file is at most 1,000,000 bytes; at most 200 distinct f
 a write or an edit is accepted only under `_camerata/out/`. Edit changes a file the agent already
 wrote: `old_string` must occur exactly once, the result may not pass the size limit, and an edit to
 a `.json` file that would leave invalid JSON is refused and changes nothing. A successful Edit is
-recorded in the trace as a Write. The checklist is the one exception to the numbered, framed Read:
-it is returned as stored, with no line numbers, and a page that stops at the 2,000 line cap ends
-with a line giving the offset to read next. Any other tool name is answered with a refusal.
+recorded in the trace as a Write. The checklist (and, with the rule index on, each
+rule file) is the one exception to the numbered, framed Read: it is the engine's own text, returned
+as stored, with no line numbers, and a page that stops at the 2,000 line cap ends with a line giving
+the offset to read next. Any other tool name is answered with a refusal.
 
 ### Isolation: what the model can and cannot reach
 
@@ -5275,6 +5429,112 @@ A `NotCompleted` or missing rule is recorded as partial for that unit (`note_par
 never recorded as verified clean, and the piece fails with the reason "rules not answered" or "rules
 not completed". The fail is a failed part (class `content`), so the run is incomplete and a resume
 asks again.
+
+### The rule index (experimental, off by default, #787)
+
+Rules load the way skills load: the agent sees a short index and opens a rule's full text only when
+the rule is relevant to code it has read. The aim is fewer tokens per piece and a finder that stays
+on the code. It is behind a per project setting that is **off by default**; graded fixture runs
+decide later whether it replaces the whole checklist.
+
+**The setting.** `ReviewSettings::finder_rule_index` in `crates/api-types/src/project.rs`, a bool
+with a serde default of `false` that is not written while off (so a project file is unchanged until
+it is turned on). It is edited in the Inspection settings ("Finder and models", the **Rule index**
+row, Agent finder only, choices Off and On) through the step-models route with step
+`finder_rule_index` and the word `on` or `off`; any other word is refused ("the rule index must be
+on or off") and changes nothing. `camerata inspect --finder-rule-index` turns it on for one command
+line run, and the flag is saved with the run so a resume reviews the rest the same way. The run reads
+it from `RunControls::review` into `FinderOptions::rule_index`. Never the environment.
+
+**Internal runs only until it is graded.** A client engagement refuses it, before anything is read
+or any model is called. On the command line `--finder-rule-index` is refused without `--internal`
+("--finder-rule-index is for internal runs only ...", `FinderArgs::checked_rule_index`, called from
+`InspectArgs::run_controls`), the way `--finder-force-pieces` is, and without `--finder agent`
+("--finder-rule-index needs --finder agent."). In the app the client lock refuses it:
+`client_lock::rule_index_refusal` (agent finder and setting on and client engagement) runs in
+`client_lock_refusal_for_scan` on both audit routes and in `refusal_for_run_models` on every resume,
+and the step-models route refuses turning it on for a client engagement (turning it off is always
+allowed). The text is `client_lock::RULE_INDEX_REFUSAL`; it starts with the prefix the desktop
+matches and names the fix on both surfaces.
+
+**The run holds the setting it started with.** `ModelsRecord::finder_rule_index` (`run_store.rs`,
+serde default `false`) records it for an agent finder run, and a cockpit resume holds the controls to
+it with `hold_finder_rule_index`, beside `hold_finder`, and notes "The rule index stays off (on), the
+setting this run started with." when the project now says otherwise. A run saved before the field
+existed reads as off, which every such run ran with. The command line holds it through the saved
+arguments. So a stored piece is always replayed under the check it was answered under: a piece
+answered from the whole checklist read no rule file, and checking it with the index on would leave
+every rule of it not completed on every resume, since a replayed piece is never asked again.
+
+**Off.** Nothing differs: `checklist.md` is byte for byte what it was (a golden test pins the text for
+a made-up piece: `checklist_index_tests.rs`), the room has no `_camerata/rules/` folder and the
+checks are unchanged.
+
+**On.** `Checklist::with_rule_index(true)`:
+
+* `checklist.md` keeps the same three instructions and the same answer contract, adds one paragraph
+  on opening a rule's file and ends with a `# Rule index` of one line per routed rule:
+  `- ID | Title | When it applies: ... | Stacks: ... | Text: _camerata/rules/ID.md`. "When it applies"
+  is the corpus rule's `qualifies` text on one line (`camerata_rules::Rule::qualifies`). It is left
+  out when the rule has no `qualifies` line (its summary is then the decision's rationale or the
+  title, which say why the rule exists, not when it applies), when it only repeats the title, and
+  when the corpus does not hold the rule. That line is all the agent sees before a `not_applicable`
+  answer from the index, so a rationale never stands in for it. "Stacks" are the rule's
+  corpus domain and extra domains. Routing is unchanged: only rules with a file of the piece in
+  scope are listed.
+* Each rule's directive (with severity turned into guidance), severity bounds and options move to
+  its own file, `_camerata/rules/<id>.md`. The file is exactly the block the whole checklist holds
+  for the rule (one function, `rule_block`, writes both). A character of an id outside letters,
+  digits, `-`, `_` and `.` becomes `_`, and two ids that would be one file on a disk that ignores
+  letter case get `-2`, `-3`.
+* The room adds the files with `Room::with_rule_files`, which accepts only a `.md` file directly
+  under `_camerata/rules/` and never replaces a room file (`with_extra_files` may not use that
+  folder). A client file under `_camerata/` is never served, so the text there is always the
+  engine's. The rule files are not piece files and are never owed in coverage. Both transports serve
+  them plain, like the checklist (`room::is_engine_text_path`); on the command line transport they
+  sit beside the checklist at the room's root.
+
+**The read check** (`Checklist::check_with_shown`). With the index on, a `clean`, `problems` or
+`not_a_problem_here` answer for a rule whose file the Reads in the trace did not cover whole (every
+line of it, from one read or several that meet) is `NotCompleted` ("the answer was given without
+reading the rule's file"), and the rule is listed in `CheckOutcome::unread_rule_files`. A read of
+the heading alone did not show the directive, so it does not count: partial input is never good, as
+for the piece's own files. The file's name is matched ignoring letter case (names are unique
+ignoring case, and on a disk that ignores case a read of `rust-money-1.md` read `RUST-MONEY-1.md`).
+Both transports reach the same answer: the API transport records the room path it read, and the
+command line parser maps the absolute path on disk to the room's name (`cli_agent.rs::room_path`);
+`with_the_rule_index_on_both_transports_agree_on_which_rule_files_were_read` pins it for a whole
+read, a heading-only read and no read. It fails closed: an empty trace, a trace with no such read, a
+read that returned no lines and the reads of a step that did not end `Finished` (they are left out of
+the trace, as for coverage) all leave the answer unusable, never accepted. A `not_applicable` answer
+may come from the index line alone and is accepted with its one sentence, as before. The existing
+rules follow-up asks once for every rule left this way, naming each file to open
+(`run/piece.rs::rules_message`); a rule still unread after it stays partial for the unit like any
+other not completed rule. Citations are not checked against the reads: severity bounds come from
+the engine's own copy of the rule, so a citation without a read cannot move a finding past them.
+
+**If the room refuses the rule files.** The paths come from the checklist, so this should not
+happen. If `Room::with_rule_files` ever refuses them, that one piece is reviewed the old way: the
+room and the check are both built from `list.with_rule_index(false)`, so the piece is neither left
+partial nor checked against files it was never given. The run records a note naming the part (or
+logs it when the run has no meter).
+
+**What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
+as `not_applicable` while their file was not read whole: answered from the index line alone. The
+piece report carries the same list, `FinderExtras::rule_index_answers` adds them up for the
+repository (rules asked, `not_applicable` answers and those from the index alone), and
+`FinderExtras::note_after_rules` writes one operator line to the ledger's runner notes:
+"<repo>: rule index: N of M rule answers were not applicable from the index line alone, without
+reading the rule's file (K not applicable in all)." Nothing is recorded with the index off.
+
+**Not changed by it.** The plan only figures (`run/plan.rs`) still size the room with the whole
+checklist, so the estimate stays on the safe side while the setting is experimental; it is re-priced
+when the default flips.
+
+**How it is judged.** Graded fixtures, at least twice per arm: recall and precision against the answer
+keys, tokens per piece and the share of `not_applicable` answers given from the index alone. It
+stays off unless recall does not drop beyond run-to-run noise on any fixture and tokens fall
+clearly.
 
 ### Coverage
 
@@ -6264,13 +6524,50 @@ the end is named too. Then the pipeline is dropped where it stood (the journal a
 reply), and the command exits 130 or 143. Any stop wakes a call asleep in a network-wait step at
 once, the agent finder's included. A part refused after the run's own stop names its reason (the
 provider not reached, a rate limit that would not clear, billing). The process is gone within
-`STOP_EXIT_WINDOW` (10 seconds) of the first signal: past it, the listener's thread exits with the
-same code. A second Ctrl+C exits at once with 130 (a second SIGTERM with 143). A run that
-finishes inside the drain window exports nothing: the pipeline reads `RunControl::is_stopped`
-before the export phase and saves the run as incomplete ("the operator stopped the run, so nothing
-was exported"), internal and client runs alike. The control keeps the id of the run it last held
-(`RunControl::last_run_id`), and the recheck sets the run's ledger file on it, so a stop that lands
-after a recheck let go of its folder still names the run and writes its failure report.
+`STOP_EXIT_WINDOW` (10 seconds) of the first signal. The listener's thread ends it itself on a second
+signal (130 for Ctrl+C, 143 for SIGTERM), or when the stop is still at work at the start of the
+window's last `FORCED_EXIT_SHARE` (2 seconds) with the first signal's code. That forced exit
+(`operator_stop/listener.rs`, #697) does not leave batches behind: `run_stoppable` hands its
+`RunControl` to the listener (`StopSource`, held weakly), and before exiting the listener calls
+`RunControl::cancel_reachable` from its own thread and runtime, so it works while the pipeline's
+thread is blocked and `RunControl::stop` never ran or never heard back. It refuses further dispatch
+and cancels every live batch and every batch whose cancel `stop` asked and never heard back on (the
+control moves batches from its live list to a canceling list in one step), each within the time
+left before the window's last `NOTE_SHARE` (half a second) and never longer than `CANCEL_TIMEOUT`.
+One more signal cuts those cancels short. Its report is the whole stop: the control keeps every
+cancel outcome that ever answered (the stop's own and the late submits'), so a refusal `stop` heard
+before the forced exit is listed too, and each batch whose cancel did not answer is listed by id. It
+then writes the stop note into the failure report (`StopReport::forced_exit`: the signal and why
+the exit was forced) and prints the same stop summary as a normal stop. Exactly one path records the
+stop (`RunReach`): the run's own path once its stop ended (`settle`), or the forced exit once it took
+the stop over first (`claim`). A run whose stop the forced exit claimed records nothing and returns
+the forced exit's record (`forced_done`) instead, even if its pipeline comes back meanwhile, so the
+run's path never ends the process while the forced exit is still canceling. `write_operator_stop`
+and `failure_report::write` write through a temporary file of their own per write (the process id
+and a counter) and a rename, so a process that ends mid-write never leaves a torn `failures.json`,
+and the forced exit's note and a pipeline that comes back and writes its own end-of-run report at
+the same moment never share a temporary file; the note is also given up at the window's end, so a
+hung disk cannot hold the process. The forced exit does not touch the run folder, which the blocked
+pipeline may hold. When the run's own path already settled, the forced exit leaves it alone and
+waits out the full window, as before. A run that finishes after the forced exit took over is still
+reported as stopped, with the code the listener exits with (the second signal's, when one forced the
+exit). Should the listener's thread panic after a signal, it still exits the process with that code,
+so a run waiting on the forced exit is never left waiting. The listener prints from a blocking
+thread and waits for the line no later than the window's end, so a pipeline thread blocked while it
+holds the stderr lock loses the line, never the exit. A cancel given no time at all (a second signal
+in the window's last instant) is listed as "no time was left before the exit to wait for the
+cancel". The forced exit reaches the run only when the listener itself is handed to `run_stoppable`:
+a caller that wraps it in another future (`async { listener.await }`, a `select!`) passes only the
+signal, and its forced exit then cancels nothing. One narrow loss remains: if a pipeline that came
+back writes its own end-of-run report after the forced note and before the exit, and nothing in that
+run is unresolved, `merge_history` drops the earlier stop (a complete run clears it) and the note is
+gone; the window is microseconds and the stop summary on stderr normally lists every batch. The window
+itself is never widened. A run that finishes inside the drain window exports nothing: the pipeline
+reads `RunControl::is_stopped` before the export phase and saves the run as incomplete ("the
+operator stopped the run, so nothing was exported"), internal and client runs alike. The control
+keeps the id of the run it last held (`RunControl::last_run_id`), and the recheck sets the run's
+ledger file on it, so a stop that lands after a recheck let go of its folder still names the run and
+writes its failure report.
 
 **What it prints.** `camerata inspect: wrote <path> (<bytes> bytes), backend: <api|cli>, findings:
 <n>`; `release gate: passed (<n> checks)`; `integrity ledger: <path>`; the token and cost report; the
@@ -6562,6 +6859,17 @@ spend limit has no checkpoint.
   (`CheckpointPlan::from_stored`). So the app's resume route can tell a checkpoint pause from the
   folder (`checkpoint_stopped`), and a resume at a raised limit still under the projection pauses
   before its first fresh piece on both paths (#567).
+* **The pre-flight plan of a new run** (pieces, cost per piece, joints calls) has one producer,
+  `preflight::checkpoint_plan_for_run`, and both paths set it before the run is saved (#635). The
+  command line builds it from the facts its pre-flight priced. The app's scan job, on a fresh start
+  (a start from the scan screen, a restart of a saved run and a client source rescan, all through
+  `start_audit_job`), gathers the same facts and builds it through
+  `preflight::new_run_checkpoint_plan` before `RunStore::create`, whenever the AI review will run on
+  the agent finder. A plan that cannot be built (a repository folder that cannot be read) fails the
+  job with a plain sentence that names the repository: nothing is saved and no model is called. The
+  engine finder has no plan on either path. The plan's builder in `preflight::wording` is
+  crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
+  handler does not set it; that route has no caller and is filed for deletion (#829).
 * **The cost panel** (`crates/ui/src/cockpit/scan/cost_panel.rs`): a "Cost" heading with "Spent $X of
   $Y approved", a bar, "Projected $Z for the finder stage" (or "with the group review" or "with the
   <name> stage"), and "N pieces done, M left". It shows while a run goes and after it ends, and says
@@ -6665,8 +6973,8 @@ In order, it: validates the arguments (`validate_args`) and refuses a client run
 uncommitted changes or no commit (`refuse_unfit_build_for_client`); builds the scope and refuses a
 pattern that matches nothing; walks the repos exactly as a run does (`scan_repos`,
 `curated_rule_selection`, `split_scannable_rules`); resolves the backend and mode; makes the refusals a
-real run makes before its estimate, from the same functions (`refuse_unsupported_finder_settings`,
-`refuse_unloadable_rules`, `RunControls::refuse_if_cap_unenforceable`, the Claude Code version check
+real run makes before its estimate, from the same functions (`refuse_short_rule_library`, #816,
+`refuse_unsupported_finder_settings`, `RunControls::refuse_if_cap_unenforceable`, the Claude Code version check
 for the `cli` backend); then prints three blocks.
 
 1. **ADMISSION.** Per repo, the files, lines and bytes a real run would read, and the files left out
@@ -6681,7 +6989,8 @@ for the `cli` backend); then prints three blocks.
 3. **PRE-FLIGHT.** The text a real run prints (`preflight::build_agent_finder`, or `build` for the
    engine finder), every figure labelled "projected, API prices", and the spend limit check: the
    checkpoint plan (pieces, cost per piece, joints calls) is built by
-   `preflight::agent_finder_checkpoint_plan`, the one function the real run also calls, and is handed
+   `preflight::checkpoint_plan_for_run`, the one function the real run also calls on the command line
+   and in the app, and is handed
    to a meter under the same controls, and the meter's
    `projection_stops_piece` decides, exactly as it does before a real run's first piece. A batch run
    goes through `batch_refusal_reason`.
@@ -8049,7 +8358,7 @@ JSON files in `dirs::data_dir()/camerata/`:
 
 | File | Store type | Contents |
 |---|---|---|
-| `projects.json` | `ProjectStore` (`crates/server/src/project.rs`) | All projects: id, name, repos list, `ProjectRuleset` (selections/cross-repo/process/custom), onboarded repo set, `TierMap` (fleet bands + fallback chains), `DesignerBand` (enabled + model), `StepModels` (per-step helper models), `ModelProfile` (Balanced/MaxEfficiency/MaxQuality/Custom), `L3ReviewConfig` (enabled + model), stall thresholds, loop guard, the soft-context layers (product brief, operating principles, curated memory; see 5b), and the work `HierarchySchema` (work-item `WorkType`s + `TypeRelation` nesting rules, the design-page work-type graph; `GET`/`POST /api/projects/:id/hierarchy`). All of these travel with the project export. |
+| `projects.json` | `ProjectStore` (`crates/server/src/project.rs`) | All projects: id, name, repos list, `ProjectRuleset` (selections/cross-repo/process/custom), onboarded repo set, `TierMap` (fleet bands + fallback chains), `DesignerBand` (enabled + model), `StepModels` (per-step helper models), `ModelProfile` (Balanced/MaxEfficiency/MaxQuality/Custom), `L3ReviewConfig` (enabled + model), stall thresholds, loop guard, the soft-context layers (product brief, operating principles, curated memory; see 5b), and the work `HierarchySchema` (work-item `WorkType`s + `TypeRelation` nesting rules, the design-page work-type graph; `GET`/`POST /api/projects/:id/hierarchy`). All of these travel with the project export. Of the Limits settings (#673) only the loop guard travels, as `max_iterations`; the other Run limits and the effort settings start at their defaults on import. `POST /api/projects/import` checks the loop guard against `LimitKey::LoopGuard` (1 to 20) before anything is created or overwritten and refuses a value outside it, naming the field, the value and the range (`import_loop_guard_refusal`); it is never clamped. The Projects page shows that sentence in its error toast. A `max_iterations` that is not a whole number, or is past `i64::MAX`, is refused earlier by the JSON parser (422, no sentence), which is accepted because an export always writes a whole number. |
 | `settings.json` | `SettingsStore` (`crates/server/src/settings.rs`) | `workspace_root` (the dir under which repos are cloned) + `repo_paths` (machine-local per-repo path overrides; never travels in export) + `bombe_enabled` (global animation on/off). Credentials (OpenRouter key, GitHub token) are stored in the system keychain, not in this file. |
 | `onboarding-draft-<project>.json` (one file per project, each with its own `.bak` and set-aside copies; the old shared `onboarding-draft.json` is split on first start and kept as `onboarding-draft.json.shared-backup`) | `DraftStore` (`crates/server/src/draft.rs`) | In-flight brownfield onboarding state, a `{ project_id: draft }` map in each project's file (one draft PER PROJECT, opaque JSON the UI owns) — opening a project with a draft prompts continue/start-over. Survives a restart; lost only if the scan hasn't produced output yet. |
 | `uow.json` | `UowStore` (`crates/server/src/uow.rs`, methods under `crates/server/src/uow/`) | `HashMap<story_id, UnitOfWork>`. Each UoW holds `branch`, `DevStatus`, the precise `UowStage` lifecycle, `history`, `gate_provenance`, `sign_off`, `evidence`, and a `decisions` read-cache (durable home is the `ArtifactStore`). See §10. |
@@ -8122,10 +8431,14 @@ failed: registered git worktrees, the checkout (and its empty `<owner>` parent u
 root), the repo's slice of `scan-cache.json`, the CLI's cache and ledger for that checkout (the key
 function is shared with the CLI in `scan_cache/state_dir.rs`), the Claude Code session files for the
 exact session ids the inspection recorded (every model call is tagged `--session-id`), and the
-in-memory copies (transcripts, finished jobs). Kept on purpose: the review draft and the inspection,
-both of which hold finding excerpts that are part of the delivered product. Everything checked and
-found to hold no client code is listed in `storage::DATA_DIR_ENTRIES`; a test proves it covers every
-store `AppState` opens.
+in-memory copies (transcripts, finished jobs). Both scan entry points (`start_audit_job` and
+`onboard_audit`) take the run's `SessionSink` snapshot again after stage 2, just before the run and
+the inspection are saved, so the sessions of the rule fit judge, the group reviewer and the
+possible-duplicate check are recorded too (#831; `client_source/stage2_sessions_tests.rs` drives
+both paths over a stand-in `claude` that writes session files, then deletes). Kept on purpose: the
+review draft and the inspection, both of which hold finding excerpts that are part of the delivered
+product. Everything checked and found to hold no client code is listed in
+`storage::DATA_DIR_ENTRIES`; a test proves it covers every store `AppState` opens.
 
 **Stays deleted.** No route may bring a deleted repo's folder back as a side effect. Beyond the scope
 gate: `resolution::clone_root_for` refuses (as a per-repo `source_deleted` result) to let `apply_local`
@@ -8695,7 +9008,9 @@ payload exists to be put in front of a model (tested). (4) By construction: the 
 `options` only (a test asserts the body's keys), and `FindingView` and the Queue CSV carry no such
 field (tested). The PDF is checked through its data (the template's only input) and, when Typst is
 installed, through its rendered text (`tests/release_gate_pdf_text.rs`: a clean package's extracted
-text names none of it, and a name put into a rendered string is found, so the check can fail).
+text names none of it; `release_gate/pdf_text_bypass_tests.rs`, inside the release module because only
+it can compile a hand-built `data.json`: a name put into a rendered string is found, so the check can
+fail).
 
 **Order presets** (work order B.4; `camerata_ui_core::order_preset`, `recut_table` and
 `group_columns` in `scan.rs`, `table::apply_grouping`). `OrderPreset` is `Curated` (default),
@@ -8749,6 +9064,97 @@ while a repo is deleted.
 `exports_regenerate_from_the_stored_report_after_source_deletion_e2e` and
 `export_product_works_after_restart_and_records_package` (need `typst`; each prints SKIPPED when it is
 missing), `exports_never_touch_resolve_repo_dir_or_read_the_repo`), `client_source/resurrection_tests.rs`, the SSR tests in `crates/ui`.
+`exports_never_touch_resolve_repo_dir_or_read_the_repo` stays a source scan (#281): the crate root
+itself calls `workspace::resolve_repo_dir`, so every module of `camerata-server`, the exporters
+included, can name it, and Rust privacy cannot hide an item from one sibling module. It can become a
+compiler rule only once the exporters live in their own crate; the item moved to #279 (its
+visibility step).
+
+### Re-inspection: where lines and files went between two commits (#427)
+
+The delta rescan above needs only which files changed. Re-inspection (epic #264) needs more: a
+problem's line moves when code is added above it, and its file can be renamed or removed, so
+before #428 can say "the same problem" or #429 "this place did not change", the engine maps the
+inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs` does that.
+
+- **Input.** Four texts git prints for the same pair of commits (`GitTexts`), all with `-M`:
+  `git diff --unified=0` (each file's runs of changed lines, renames paired),
+  `git diff --name-status -z` (every path touched), `git diff --raw -z --no-abbrev` (each file's
+  old and new blob ids) and `git diff --numstat -z` (each file's lines gained and lost). The name
+  list is read by the rescan's `parse_name_status_z` and must name exactly the paths the diff
+  names, so a diff cut short between two files is caught. The blob list says which blocks must
+  exist and which must show changes: a block shows hunks or "Binary files" exactly when its blob
+  ids differ (or an added or removed file is not empty). So a diff cut inside the last file's
+  header, which would read as a pure rename or a mode change only with every line kept, is
+  caught, binary files included, and so is a type change whose added block was cut away. Each
+  file's hunks must add up to the line counts, so a cut between two hunks of the last file is
+  caught too; a binary file whose content did not change (moved or made executable) is counted
+  `-` by git and shows no body, which the blob list has already vouched for.
+- **The map** (`DiffMap::from_git_text`, pure). `path_fate(old_path)` is the same path, renamed to
+  a new one or removed; `is_added(new_path)` names new files. `map_line(old_path, old_line)` is
+  the line's new path and number, deleted with the span of new lines that replaced it
+  (possibly empty) or file removed. A file the diff does not name maps every line to itself. A
+  binary file that changed cannot be followed (`LineError::BinaryChanged`); a type change (a link
+  that became a file) removes the old file. `place_changed(old_path, old_line, radius)` is the
+  "code did not change" guard: true when a line within the radius was deleted or rewritten, when
+  lines were inserted inside the window or right at its edge, for a removed file and for a
+  changed binary file; false for an unnamed file, a pure rename and a mode-only change.
+- **Paths.** Every question takes a path written from the top of the repository, as git and the
+  inspection's file list write it. A path the diff does not name and that is not written so
+  (absolute, a drive letter, climbing out with `..`, a `.` part, `./` in front, a doubled or
+  trailing `/`) is refused (`LineError::NotARepositoryPath`) rather than read as an unchanged
+  file, which would map every line to itself and report every problem in it as still open and
+  unchanged. A path written from the top that the diff does not name is an unchanged file.
+- **Moved code.** The map follows lines, not content. A block moved within a file or to another
+  file reads as deleted at its old place (`Deleted`, with no new lines or unrelated ones in its
+  place) and as added lines at its new place. A file renamed with more than half of it rewritten
+  is below git's 50% similarity, so it reads as removed and a new file added. "Deleted" and
+  "removed" therefore do not mean "gone": #428 matches moved code by its content and must not
+  report those problems as fixed. Both are pinned by tests: the moved blocks in
+  `diff_map_path_tests.rs` and the rewritten rename in `diff_map_git_tests.rs`.
+- **Odd input.** Names quoted by git (quotes, backslashes, control characters, bytes outside
+  ASCII, octal escapes), the tab git adds after a `---` / `+++` name with a space, names that are
+  not UTF-8 (read lossily, as the rest of the engine reads paths), CRLF content, a whole diff with
+  CRLF line ends, "No newline at end of file" markers and hunks fused with context lines.
+- **Fail closed.** Malformed or truncated text is an error with a plain sentence, never an empty
+  map: text cut in a line, a hunk or a file's header, a block with nothing after `diff --git`, a
+  hunk with more or fewer lines than its header, hunks out of order or whose numbers disagree, a
+  line number above 2^32 - 1, unknown header lines, the same path twice, two files ending at one
+  path, two different names that read the same once decoded, a copy (not asked for), a name list,
+  blob list or line counts cut short or disagreeing with the diff. Only all four texts empty means
+  nothing changed. The `diff --git` line is read for paths only when no rename lines name them
+  (an unquoted rename can split into two equal but wrong halves).
+- **The git call.** `diff_map_between(dir, from, to, limits)` (`diff_map/git.rs`) is the one
+  function that runs git (through `workspace::git_command`, killed on drop) four times, for two
+  full shas only. It fixes the output whatever the repository's settings say (no colour,
+  external diff or text conversion, `a/` and `b/` prefixes, quoted names, no relative paths, no
+  fused hunks, a submodule as its one pointer line under any `diff.submodule` setting) and runs
+  git in the C locale so its warnings are in English. How many files git searches for renames
+  is the **Rename limit** setting (`LimitKey::RenameLimit`, default 1000, git's own default;
+  Settings, This project, Limits), passed as `-c diff.renameLimit=<setting>` beside the other
+  pinned settings, so the repository's own `diff.renameLimit` cannot change it. When more files
+  were removed and added than the setting allows, git skips the search and a moved file would
+  look removed with every problem in it fixed. The call then refuses
+  (`DiffMapError::RenamesSkipped`) with a sentence that names the setting and its value and says
+  to compare closer commits (or raise the setting). It never falls back to "removed". No run
+  calls it yet; #428 and #429 will, and the setting says "Takes effect when #428 lands." until
+  then. It uses the system git, so it joins the readers listed under "Other shell-outs, still on
+  the system git" in section 8. The PO ruled that moving it to gitoxide (#896) is a blocking
+  prerequisite of #428, so the "no git required" claim holds when a run first calls it.
+- **Tests.** `reinspection/diff_map_tests.rs` (every case above on literal diff text),
+  `diff_map_cut_tests.rs` (a cut at every line break of a rename's header, a binary rename cut
+  before its binary line, a type change with a block cut away), `diff_map/parse.rs` (quoting, header
+  splitting, hunk numbering, bounds), `diff_map/numstat.rs` and `diff_map/raw.rs` (records,
+  renames, binaries, empty files, type changes, cuts),
+  `diff_map_property_tests.rs` (3,000 seeded random edit scripts: every surviving line maps to
+  the line with identical content, every deletion is reported and absent, a place reported
+  unchanged is a contiguous window of kept lines), `diff_map_path_tests.rs` (paths outside the
+  repository root refused, unnamed paths unchanged, blocks moved within and between files) and
+  `diff_map_git_tests.rs` (the real git on a repository built in the test, with a binary file
+  moved and one made executable, an empty file added and a type change, under settings that
+  change how git prints a diff, the repository's `diff.renameLimit` among them; the refusal when
+  git skips rename detection under a Rename limit of 1; a heavily rewritten rename). The
+  integration test on the #426 sample repository follows once #426 lands.
 
 ### SQLite (`camerata-persistence`)
 
@@ -9051,7 +9457,10 @@ in `client_source/git.rs`, the deletion guard's and the status card's reads of u
 stashes, unpushed commits and linked worktrees (`dirty_file_count`, `stash_count`, `unpushed`,
 `common_dir`, `linked_worktrees`). They are development controls or deletion. Without git the
 status card shows a re-fetched clone as clean (it is) and deleting a source is refused at the
-worktree check, with nothing removed (tested).
+worktree check, with nothing removed (tested). `reinspection/diff_map/git.rs`
+(`diff_map_between`, #427) runs `git diff` for the re-inspection's line map; no run calls it yet,
+and without git it refuses in a plain sentence rather than return an empty map. Moving it to
+gitoxide (#896) blocks #428, the first run that would call it (PO ruling).
 
 Three readers of an inspected repository still use the system git and degrade without it (#587
 follow-ups #733, #734 and #735): the finding code view at the inspected commit (`onboard/finding_context.rs`, `git
@@ -9080,6 +9489,8 @@ Repo health (`GET /api/projects/:id/repo-health`) checks which repos are cloned
 and reachable on the current machine, so path issues are surfaced immediately.
 
 **Override-aware resolution and the link endpoint.** `workspace::resolve_repo_dir(override, root, repo)` is the one resolution primitive: the per-repo path override wins, else `<workspace_root>/<owner>/<repo>`, else `None`. Both the Workspace status path (`checkout_status_resolved`) and the readiness/health path (`repo_resolution`) build on it, and both count a folder as the repo's clone only when it is a git checkout whose `origin` matches `owner/repo`, compared with `eq_ignore_ascii_case` on the parsed `owner/repo` (the same invariant `validate_link_target` enforces; a mismatch there was the stuck-paused bug). `checkout_status_resolved` never hard-fails on a missing workspace root: a repo can resolve via its override alone. `POST /api/projects/:id/repos/:repo/link` (handler `link_repo`) is the "link an existing clone" path: it calls `validate_link_target` (folder is a git clone AND its `origin` matches the repo) and records the folder as a per-repo override via `settings.set_repo_path` ONLY on success, returning the freshly derived readiness; on any failure it returns 400 with the reason and records nothing. It never clones.
+
+**The repo path rule (#788).** `crates/server/src/repo_path_rule.rs` decides which local folder may be saved for a repository, following the PO ruling of 2026-12-05. (1) A folder inside a repository is refused: `enclosing_root_blocking` runs `gix::discover` from the picked folder and compares the repository's working folder (its git dir for a bare repository) with the pick, both canonicalized; when they differ the pick is inside a repository. `POST /api/git/detect-repo` and `POST /api/repo-path` answer `{ ok: false, code: "inside_repository", repo, root, message }`, where `repo` is the name the root itself would get and `message` is the PO's notice. A repository nested in another (its own `.git`) is its own root and is accepted. When a repository is there but cannot be read, the pick is refused with `code: "repo_path_unchecked"` and the reason (fail closed). (2) `settings.repo_paths` holds one folder per repository for every project on the machine, so a save never silently changes the folder another project reads. `projects_affected` takes the folder the repository resolves to now: the saved folder, or, with nothing saved, the workspace default `<workspace_root>/<owner>/<repo>` when `repo_resolution` finds it a checkout of the repository (with nothing resolving, a first save asks nothing; clearing when nothing is saved changes nothing). When the new path names a different folder (or clears a saved one) and a project other than the request's `project` lists the repository (in `repos` or `onboarded`), `check_save` answers `{ ok: false, code: "confirm_change", repo, projects, message }` and nothing is saved. The request's `confirm: true` (the app's **Change for all**) saves it. Rule 2 holds on every route that saves a folder: `POST /api/repo-path` (onboarding browse, **Resolve…**), `POST /api/onboard/greenfield` (below) and `POST /api/projects/:id/repos/:repo/link` (the readiness gate's **Select existing clone...**, the Workspace's **Link to this folder...**). The link route runs `validate_link_target` first, then `check_link` (the same `check_save` with the route's project left out of the list); its refusals carry `error` too, with 409 for `confirm_change` and 400 for the others, and its body takes an optional `confirm`. In the app, `RepoPicker` (onboarding, sent the open project) and `RepoHealthPanel` (**Resolve…**, sent its project) show either answer under the picker through `PathNoticeView`, and the readiness gate's `ResolveModal` and the Workspace's `RepoCard` show the link's `LinkOutcome::Confirm` through it too: **Use <name> instead** re-runs the pick on the root through the normal rules (the already-onboarded guard included), **Change for all** re-sends with `confirm`, **Cancel** sends nothing. A `repo_path_unchecked` answer on the onboarding browse is shown as a refusal under the picker (`RepoDetect::Refused`). While a pick's round trip runs its buttons are disabled and a second click is dropped, so a double click sends one save. In **Resolve…** the button is offered only when the enclosing repository is the one being resolved, so another repository's root is never saved as this one's folder. A `project` the request names must be the open project (`state.projects.active()`): any other id is refused with `code: "project_not_active"` before anything is read, since it would hide that project from the confirm. `RepoPicker` drops its notice when the open project changes, so a confirm shown for one project is never sent for another. A saved folder that is broken (unreadable) counts as a folder, so it asks; an unreadable workspace default checkout counts as nothing resolving (`default_checkout` returns `None`), so a first save then asks nothing. The greenfield scaffold (`onboard_greenfield`) takes a free-text name, so before it writes anything `greenfield_name_in_use` refuses (`ok: false`, a plain sentence, fail closed) a name that already has a saved folder or that a project other than the open one lists in `repos` or `onboarded` (compared without case); a fresh name scaffolds as before and sets its folder. The link route needs the folder's own `.git` (`validate_link_target`), so it never saves a subfolder. The edges are pinned by route tests (`repo_path_rule/tests/edges.rs`): a `.git` file whose `gitdir:` target is missing answers `repo_path_unchecked` and saves nothing; a symlink to a subfolder is refused naming the real root and a symlink to the root is accepted (discovery is physical and both sides are canonicalized); a folder whose `.git` is a file (a submodule or a linked worktree) is its own root. Round 3 pins: a greenfield name in use is refused with nothing written (`a_greenfield_name_with_a_saved_folder_is_refused_before_anything_is_written`, `a_greenfield_name_another_project_lists_is_refused_and_a_fresh_name_is_not`) and a save naming a project that is not the open one is refused (`a_save_naming_a_project_that_is_not_the_open_one_is_refused`). Settings keys for saved folders are case sensitive while the project match is not: a save under another casing makes a second key and asks nothing (no folder another project reads changes).
 
 ---
 
@@ -10549,6 +10960,15 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   public surface (for example `onboarding_flow_e2e.rs` and `uow_lifecycle_e2e.rs` cover the
   onboarding pieces and the per-transition UoW state machine in isolation; `vcs_action_gate_e2e.rs`
   covers the VCS-action gate's config→rules→decision pipeline).
+  The re-inspection sample repository (#426) is shared test support for these tiers:
+  `camerata_server::test_support::reinspection_fixture::build_acme_shop` (feature `test-support`)
+  builds the made-up `acme-shop` in a temp folder with three commits (inspected, fixed, a month
+  later). It returns their ids and a manifest with one example of every status and hard matching
+  case, each with its expected status after each re-inspection and its scripted finder reply and
+  direct answer. The feature adds no dependency: the fixture starts git with a plain `Command`
+  (git is not a Camerata binary, so `camerata_test_env::offline_command` has nothing to switch
+  off), with the ambient git variables removed and no system or global configuration read.
+  `camerata-test-env` stays a dev-dependency only.
 - **Full-flow E2E integration tests**: hermetic whole-pipeline walks that thread ONE scenario
   through the seams the other suites prove in isolation, in order, together. These are NOT browser
   tests; they drive the in-process native `AppState`, never a real model:
@@ -10676,6 +11096,54 @@ submit returned, its results once fetched). `lock.json` is the lock (below) and 
 `prior_manifest.json` is the incremental baseline the run started from.
 `rules/sha256-<hex>.json` is the rule snapshot (below).
 
+**The inspection date (#780).** A package carries one inspection date, fixed when the run starts
+and saved with the run (PO ruling, 2026-12-05). `RunStore::create` reads the run clock once
+(`run_clock::now`) and saves the instant in `run.json` as `inspection_started_at` (RFC 3339, UTC,
+whole seconds), before any part runs. Nothing changes it after that: a resume (`camerata inspect
+--resume`, the app's "Run what remains"), a rerun and a recheck all keep it, so a run started before
+midnight UTC and resumed after it prints the day it started. Each caller that finishes a scan
+(`camerata inspect`, the cockpit's scan job, the synchronous audit route) copies it onto the report's
+provenance with `run_store::stamp_inspection_date`, beside the build it was scanned with; a scan that
+saves no run (the synchronous route, an internal `camerata inspect` with no run folder) cannot be
+resumed and is dated by its own start. Every surface reads it through one function,
+`report_export::scan_instant`: the PDF cover's "Inspection started" row and page footers
+("Confidential, prepared for <client> on <date>"), the PDF's creation time, the workbook's sheet
+footers, its Index row "Inspection started" and its document properties and the manifest's
+`generated_at` and `inspection_date`. None of them reads the clock at export time.
+
+The report version date (#720) is separate: it is when the version was sealed, and the cover prints
+it as "Report version N, sealed <date>". Version 1 is sealed when its inspection finishes, so it is
+dated by the report's `finished_at` (a finish that does not read falls back to the inspection date,
+never to the clock); a later version by the recheck that sealed it (round 2 ruling on #780). A run
+started before midnight and finished after it therefore states both days, each under a label that
+says which date it is. The file timestamps inside the zip are the time of the export, by design: they
+record when each file was written, and no reader takes the inspection date from them.
+
+A run saved before this field (no `inspection_started_at` in `run.json`) gets one the first time it
+is opened again (`RunStore::open`, which a resume, `--rerun-deterministic` and a recheck all go
+through), in the same write that marks it running: the date its saved `report.json` states (the
+date every package sealed before #780 printed: its finish time, else its start time), else the
+record's own `created_at`. If neither reads, the run is refused in plain words and `run.json` is left
+as it was; it is never dated by the day it was opened. So an old run rerun on a later build after
+midnight keeps its original date (`inspect_rerun_e2e`,
+`an_old_run_rerun_after_midnight_keeps_its_original_inspection_date`). A report saved before this
+field that is only exported again, never reopened, reads as before: its finish time, else its start
+time, so a package sealed then is exported again with the same date. The package assembly fails
+closed (`release_gate::require_inspection_date`): a saved start that does not read, or a report with
+no time at all, refuses the export with a sentence naming the problem (`InspectionDateUnreadable`;
+the app's export routes answer 422 with `gate: "inspection_date"`), and never falls back to the
+other stamps or to today.
+
+Tests fix the clock with `CAMERATA_TEST_CLOCK` (an RFC 3339 instant), which the server crate's own
+unit tests honour and the `camerata` binary honours only with `CAMERATA_OFFLINE=1`, as every test
+that starts it sets; a value that does not read refuses the run before anything is saved. The test
+clock stays in the shipped binary (round 2 ruling on #780), but a client inspection refuses while it
+is set at all, readable or not: `run_clock::client_refusal`, checked inside
+`engine_pin::client_start_refusal` (so every place that refuses a client run on a build it cannot
+name refuses this too: a start from the command line or the app, a rerun and a recheck) and at both
+resumes. Internal runs are not refused. The two `inspect_kill_resume_e2e` tests are internal, start
+every run at 23:59:30 UTC and resume it at 00:00:30 UTC, so they cross midnight on every run.
+
 **The rules a run ran with (#560).** Only the inspection is pinned to an engine build; triage and
 export can run on any newer build, but the rules a client package carries must be exactly the
 rules the inspection ran with. So `RunStore::create`, which the command line and the cockpit both
@@ -10699,9 +11167,10 @@ reason, message }`, and a missing one names the backfill command (`camerata run 
 --run <id> --from <rule library folder>`). There is no fallback to "AI-advisory, model-inferred"
 citations any more.
 
-*A corpus that did not load in full (#628).* An inspection loads its corpus leniently
-(`load_corpus_for_scan`): a rule file that does not parse is left out and recorded on the report
-(`record_corpus_load_failures`: the ledger, the integrity gate, one coverage note per file), and a
+*A corpus that did not load in full (#628).* An inspection saved before #816 loaded its corpus
+leniently (`load_corpus_for_scan`) and went on: a rule file that did not parse was left out and
+recorded on the report (`record_corpus_load_failures`: the ledger, the integrity gate, one coverage
+note per file), and a
 missing corpus folder is recorded the same way, as one failure naming the folder under the
 `RULE-CORPUS` sentinel. So is a folder that exists but holds no `.toml` file (a corpus path set to
 the wrong folder) and a folder whose walk fails (the path names a file, even one whose name ends
@@ -10718,10 +11187,46 @@ short, so there is nothing to restore, and deciding rows one at a time cannot ma
 exportable (`CorpusProblem` in `routes/review_routes.rs`). The release gate's assembly makes the same
 check (section 6c), so `camerata inspect` and a recheck refuse too; `camerata inspect` asks the
 report before it reads the snapshot, so a run with no corpus folder names the folder rather than
-saying it loaded no rule library. The inspection itself still runs on the rules that loaded: an
-engine run is not stopped at its start (the agent finder is, `refuse_unloadable_rules`), so its
-ledger and integrity gate say what did not run, and its export waits for a new inspection on a
-fixed corpus. Whether an engine run should stop at its start too is #816. A review screen without a verified snapshot shows no rule data. An internal
+saying it loaded no rule library. Since #816 no new inspection gets this far: every start refuses
+on a library that did not load in full (below), so this record is only on an inspection saved
+before that change, and its export waits for a new inspection on a fixed library. A review screen without a verified snapshot shows no rule data.
+
+*A start on a library that did not load in full (#816).* Every start path refuses before any model
+call and before a run record exists, with `refuse_short_rule_library` (`routes/scan.rs`) over the
+failures `load_corpus_for_scan` returned: the one check, reading the loader's own record, so a
+check that itself failed (a folder that could not be walked) refuses too. The message is
+`RuleLibraryRefusal::message`: "Not started: the rule library could not be fully loaded.
+<file or folder>: <problem>. Fix it and start again.", one "<path>: <problem>." per failure, the
+problem in one line (`plain_problem`: a TOML error keeps its position and its last line, an I/O
+error says the file could not be read, a folder failure says "the folder ...", an unreadable
+subfolder says "the rule library could not be read at <subfolder>"). The start paths:
+the app's synchronous `POST /api/onboard/audit` (a blocked report, before every other refusal
+after the mode check) and `start_audit_job` (the job fails at once, before every other refusal,
+with `JobStore::fail_on_rule_library`), which serves `POST /api/onboard/audit/start`, the resume,
+the restart and the delta rescan (`rescan_changes` checks the library first of all, before it
+claims the repository or reads a file, and refuses with the code `rule_library_not_loaded`, so a
+refused rescan changes nothing); `camerata inspect` (and `--resume`, `--rerun`; a multi-repo run records its folder list only after
+the check passes), `camerata
+inspect --recheck-saved` and `camerata repeatability` (`InspectError::Failed`, exit 1); the plan
+(`run_plan::plan`, so the pre-flight and `--plan-only`) says the same. The failed job carries
+`JobState::rule_file` (`RuleFileProblem`: the first rule file named, `None` when only the folder
+is): the app's Start inspection error band shows the sentence under "Inspection not started"
+(`JobFailureKind::RuleLibrary`, matched on `RULE_LIBRARY_REFUSAL_PREFIX`) with **Show**, which
+sets the cockpit's `RuleFileFocus` and switches to Rules, where `RuleFileProblemBand` names the
+file and its problem. A later start, resume or request for an inspection clears the band
+(`forget_job_failure`). The pre-flight (`PreflightState::Refused`, from `fetch_plan` when the plan
+route's error starts with the prefix; the route adds `rule_file` from `current_rule_file_problem`)
+shows the refusal in `RuleLibraryRefusalNote`, in place of the figures, with **Show** when a file is
+named. Its Start is off with `aria-disabled`, not `disabled`, so it keeps focus and hover: its title
+and its `aria-describedby` are the refusal. The server still refuses a start (`start_audit_job`,
+`onboard_audit`), so a stale page or an API call gets nowhere. **Rescan changes** (the repository
+card's `RescanChangesButton` and a unit's retest) takes the refusal body `{ code:
+"rule_library_not_loaded", message, rule_file }` (`Refusal::with_rule_file`) and shows the same
+note inline, since a toast cannot hold a link. The agent finder's own check
+(`refuse_unloadable_rules`, which let an engine
+run go on) is gone, and so is the client line a corpus load note used to get in the report's
+coverage lines: no client can read a report short of a rule. `record_corpus_load_failures` has no
+production caller now; it stays as the one writer of the record older reports carry. An internal
 `camerata inspect` whose run folder could not be created goes on and keeps its sealed report beside
 its ledger (#561); it keeps its snapshot there too (`<state>/rules/sha256-<hex>.json`, written from
 the rules it loaded, `snapshot_beside_ledger`) and its export reads that back with the same verified
@@ -10763,7 +11268,10 @@ wrote it ran. The tests that compare a resumed export with an uninterrupted one 
 the tool set fixed: `inspect_resume_e2e` turns semgrep off in every run
 (`scan_tools::DISABLE_SEMGREP_ENV_VAR`), because the shared per-user tooling folder can be
 provisioned by another process while a test runs. That is how the two exports came to differ in
-CI: a spawned binary of a build before #587 installed semgrep there mid-suite.
+CI: a spawned binary of a build before #587 installed semgrep there mid-suite. The rerun tests
+(`inspect_rerun_e2e`) read the same folder and hold semgrep off with the same switch in their one
+environment helper (#848); `inspect_rerun_e2e/semgrep_held_off.rs` installs semgrep in the
+tooling folder first and proves neither the saved run nor its rerun starts it.
 
 Prompt delimiter tokens are drawn from the run's own random seed and the framed text
 (`prompt_frame::with_seed`), so a prompt is the same text on a resume and a stored answer matches

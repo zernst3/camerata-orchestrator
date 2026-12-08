@@ -195,9 +195,14 @@ pub fn output_cap_tokens(text_tokens: u32, effort: &str) -> u32 {
 /// budget with headroom plus the thinking allowance of the stage's effort ([`DETAIL_EFFORT`]),
 /// within the aggregate floor and the runaway ceiling, exactly as the server sizes the request.
 pub fn regen_call_max_tokens(findings: usize) -> u32 {
+    regen_call_max_tokens_at(findings, DETAIL_EFFORT)
+}
+
+/// [`regen_call_max_tokens`] at `effort`: the project's saved Detail writing effort (#673).
+pub fn regen_call_max_tokens_at(findings: usize, effort: &str) -> u32 {
     output_cap_tokens(
         (findings as u32).saturating_mul(REGEN_TOKENS_PER_FINDING),
-        DETAIL_EFFORT,
+        effort,
     )
 }
 

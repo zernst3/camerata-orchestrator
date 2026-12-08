@@ -55,22 +55,48 @@ pub(crate) fn staged_max_tokens(n_items: usize, per_item_tokens: u32, effort: &s
     )
 }
 
+tokio::task_local! {
+    /// The effort each inspection stage of THIS run asks for: the project's saved stage efforts,
+    /// read once at the run start (#673). Set by [`with_run_stage_efforts`] around the run.
+    static RUN_STAGE_EFFORTS: camerata_api_types::limits::StageEfforts;
+}
+
+/// Run `work` with `efforts` as the stage efforts of every request it sends and every cap it
+/// sizes. The inspection and the rule fit judge set them from the run's controls; the start
+/// paths refuse first when a saved effort cannot be read, so a run never starts on a guess.
+pub(crate) async fn with_run_stage_efforts<F: std::future::Future>(
+    efforts: camerata_api_types::limits::StageEfforts,
+    work: F,
+) -> F::Output {
+    RUN_STAGE_EFFORTS.scope(efforts, work).await
+}
+
+/// The effort `stage` asks for in the current run: the project's saved effort, or the stage's
+/// default for work outside a run (the pre-flight estimate, a test).
+pub(crate) fn run_stage_effort(stage: camerata_api_types::limits::InspectionStage) -> &'static str {
+    RUN_STAGE_EFFORTS
+        .try_with(|efforts| efforts.get(stage))
+        .unwrap_or_else(|_| stage.default_effort())
+}
+
 /// The effort each stage asks for (`output_config.effort`), or `None` for a stage that keeps the
 /// model's own default (the deep tier and the clone judge). Per STAGE, never per model: the
 /// registry's per-model default (Opus 5.5 and Haiku 5.5 default to `medium` and were forced to
-/// `high` for every call) is only the fallback for a request that names none.
+/// `high` for every call) is only the fallback for a request that names none. Each stage's
+/// effort is a project setting (#673): see [`run_stage_effort`].
 pub(crate) fn stage_effort(stage: Stage) -> Option<&'static str> {
-    use camerata_ui_core::scan as s;
-    match stage {
-        Stage::ScanPass => Some(s::SCAN_EFFORT),
-        Stage::DetailRegeneration => Some(s::DETAIL_EFFORT),
-        Stage::Calibration => Some(s::CALIBRATION_EFFORT),
-        Stage::GroupReview => Some(s::GROUP_REVIEW_EFFORT),
-        Stage::Alternatives => Some(s::ALTERNATIVES_EFFORT),
-        Stage::FixGeneration => Some(s::FIX_EFFORT),
-        Stage::RuleFit => Some(s::RULE_FIT_EFFORT),
-        Stage::DeepTier | Stage::CloneJudge | Stage::Finder | Stage::DuplicateCheck => None,
-    }
+    use camerata_api_types::limits::InspectionStage as S;
+    let setting = match stage {
+        Stage::ScanPass => S::ScanPass,
+        Stage::DetailRegeneration => S::DetailRegeneration,
+        Stage::Calibration => S::Calibration,
+        Stage::GroupReview => S::GroupReview,
+        Stage::Alternatives => S::Alternatives,
+        Stage::FixGeneration => S::FixGeneration,
+        Stage::RuleFit => S::RuleFit,
+        Stage::DeepTier | Stage::CloneJudge | Stage::Finder | Stage::DuplicateCheck => return None,
+    };
+    Some(run_stage_effort(setting))
 }
 
 /// `req` with `stage`'s effort set ([`stage_effort`]).
@@ -91,7 +117,7 @@ pub(crate) fn scan_max_tokens(n_rules: usize) -> u32 {
     staged_max_tokens(
         n_rules,
         camerata_ui_core::scan::SCAN_OUTPUT_TOKENS_PER_RULE,
-        camerata_ui_core::scan::SCAN_EFFORT,
+        run_stage_effort(camerata_api_types::limits::InspectionStage::ScanPass),
     )
     .max(camerata_ui_core::scan::SCAN_MAX_TOKENS_FLOOR)
 }
@@ -104,7 +130,7 @@ pub(crate) fn alternatives_max_tokens(n_rules: usize) -> u32 {
     staged_max_tokens(
         n_rules,
         camerata_ui_core::scan::ALTERNATIVES_OUTPUT_TOKENS_PER_RULE,
-        camerata_ui_core::scan::ALTERNATIVES_EFFORT,
+        run_stage_effort(camerata_api_types::limits::InspectionStage::Alternatives),
     )
 }
 
@@ -119,7 +145,7 @@ pub(crate) fn fix_max_tokens(n_findings: usize) -> u32 {
     staged_max_tokens(
         n_findings,
         FIX_TOKENS_PER_FINDING,
-        camerata_ui_core::scan::FIX_EFFORT,
+        run_stage_effort(camerata_api_types::limits::InspectionStage::FixGeneration),
     )
 }
 

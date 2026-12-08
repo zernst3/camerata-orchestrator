@@ -8,7 +8,7 @@ fn whats_healthy_is_audited_rules_minus_rules_with_findings() {
     let f = finding("SEC-1", "a.rs", 1, "high");
     let report = report_with(vec![f], vec!["SEC-1", "SEC-2", "SEC-3"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -33,7 +33,7 @@ fn whats_healthy_recovers_a_rule_whose_only_finding_was_a_false_positive() {
     );
     let report = report_with(vec![f], vec!["SEC-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &dispositions),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &dispositions),
         None,
         &empty_opts(),
     );
@@ -55,7 +55,7 @@ fn dep_audit_findings_are_carved_out_of_code_sections_into_dependency_snapshot()
     f.detail = "RUSTSEC-2023-0001: potential segfault (affects time@0.3.20)".to_string();
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -80,7 +80,7 @@ fn dep_audit_findings_are_carved_out_of_code_sections_into_dependency_snapshot()
 fn dependency_snapshot_clean_when_no_dep_findings() {
     let report = report_with(vec![], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -106,7 +106,7 @@ fn dependency_coverage_note_surfaces_osv_scanner_failures_only() {
         },
     ];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -146,7 +146,7 @@ fn req_g1_non_osv_tool_coverage_gap_is_disclosed_in_summary_and_methodology() {
         },
     ];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -186,19 +186,14 @@ fn req_g1_non_osv_tool_coverage_gap_is_disclosed_in_summary_and_methodology() {
     );
 }
 
-/// req_w13 (G3): a rule whose own corpus file would not parse gets ONE concise,
-/// client-facing line — with a count, because "how much of the rule library was missing"
-/// is the only quantity a client can act on — and NEVER the file path or the `RulesError`
-/// text, both of which name the reviewer's filesystem and TOML internals.
-///
-/// FAILS BEFORE THE FIX: `tool_coverage_disclosures` had no arm for
-/// `RULE_CORPUS_COVERAGE_TOOL`, so two such notes rendered as "The rule-corpus
-/// static-analysis checks did not fully run this scan" — a sentence that names a tool the
-/// client does not have, says nothing about how many rules were missing, and reads as a
-/// tool failure rather than a rule-library gap. (And upstream of that, nothing produced
-/// the notes at all: the whole channel is W13's.)
+/// req_w13, reversed by #816: a rule whose own corpus file would not parse gets NO client line.
+/// No run starts on a short rule library and the export refuses a report saved before that
+/// change (#628), so the line (one sentence with a count) could only ever reach a report no
+/// client is shown. It is gone, and the notes' operator detail (the file path and the
+/// `RulesError` text) still never reaches a client artifact, nor does a generic "The
+/// rule-corpus static-analysis checks" line in its place.
 #[test]
-fn req_w13_the_client_facing_corpus_load_line_is_one_concise_line_with_a_count() {
+fn req_w13_a_corpus_load_note_gets_no_client_line() {
     let mut report = report_with(vec![], vec![]);
     report.coverage_notes = vec![
         CoverageNote {
@@ -214,60 +209,33 @@ fn req_w13_the_client_facing_corpus_load_line_is_one_concise_line_with_a_count()
             tool_failed: false,
             repo: None,
             tool: crate::RULE_CORPUS_COVERAGE_TOOL.to_string(),
-            message: "/Users/auditor/corpus/universal/b.toml did not parse, so rule \
-                          SEC-NO-RAW-SQL-CONCAT-1 was not loaded and did not run: TOML parse \
-                          error in b.toml: expected a value"
-                .to_string(),
+            message: "x.toml did not parse".to_string(),
         },
     ];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
-
-    let lines: Vec<&String> = json
-        .executive_summary
-        .failed_passes
-        .iter()
-        .filter(|n| n.contains("rule library"))
-        .collect();
-    assert_eq!(
-        lines.len(),
-        1,
-        "G3: exactly ONE line for the whole scan, never one per broken file: {:?}",
-        json.executive_summary.failed_passes
-    );
-    let line = lines[0];
-    assert_eq!(
-        line,
-        "2 rules in the rule library could not be loaded this scan and did not run; \
-             anything they would have reported is not reflected in this report.",
-        "the exact client-facing wording is pinned: it ships in a client PDF"
-    );
-    // The same line, verbatim, in the methodology — a reader must hit the identical
-    // statement wherever they look, which is the W7 shape this reuses.
-    assert!(json.methodology.failed_passes.contains(line));
-
-    // G3's prohibition: never the raw diagnostics.
-    for leak in [
-        "/Users/auditor",
-        ".toml",
-        "TOML parse error",
-        "architectual",
-        "unknown variant",
-        "rule-corpus",
+    for lines in [
+        &json.executive_summary.failed_passes,
+        &json.methodology.failed_passes,
     ] {
-        assert!(
-            !line.contains(leak),
-            "the client line must not carry {leak:?}: {line}"
-        );
+        for line in lines {
+            for leak in [
+                "rule library",
+                "rule-corpus",
+                "static-analysis",
+                "/Users/auditor",
+                ".toml",
+                "TOML parse error",
+                "architectual",
+                "unknown variant",
+            ] {
+                assert!(!line.contains(leak), "{leak:?} in {line:?}");
+            }
+        }
     }
-    // No em/en dash (house style for this deliverable — see `AUDIT_REPORT_DISCLAIMER`).
-    assert!(
-        !line.contains('\u{2014}') && !line.contains('\u{2013}'),
-        "{line}"
-    );
 }
 
 /// Item 24: a Firebase repository's report states what Firebase coverage means, in the one
@@ -282,7 +250,7 @@ fn the_firebase_scope_sentence_reaches_the_summary_and_methodology_verbatim() {
         message: "operator note".to_string(),
     }];
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -308,32 +276,6 @@ fn the_firebase_scope_sentence_reaches_the_summary_and_methodology_verbatim() {
     );
 }
 
-/// req_w13: the line pluralizes honestly. One broken rule file is "1 rule", not
-/// "1 rule(s)" — the same real-pluralization bar the rest of this report holds (S8).
-#[test]
-fn req_w13_the_client_facing_corpus_load_line_pluralizes_correctly() {
-    let mut report = report_with(vec![], vec![]);
-    report.coverage_notes = vec![CoverageNote {
-        tool_failed: false,
-        repo: None,
-        tool: crate::RULE_CORPUS_COVERAGE_TOOL.to_string(),
-        message: "x.toml did not parse".to_string(),
-    }];
-    let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
-        None,
-        &empty_opts(),
-    );
-    assert!(
-        json.executive_summary
-            .failed_passes
-            .iter()
-            .any(|n| n.starts_with("1 rule in the rule library")),
-        "expected singular '1 rule', got: {:?}",
-        json.executive_summary.failed_passes
-    );
-}
-
 // ── Executive summary override ─────────────────────────────────────────────
 
 #[test]
@@ -342,7 +284,7 @@ fn executive_summary_override_is_used_verbatim() {
     let mut opts = empty_opts();
     opts.executive_summary_override = Some("Custom hand-written summary.".to_string());
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &opts,
     );
@@ -359,7 +301,7 @@ fn executive_summary_default_narrative_when_no_override() {
     // "0 candidate finding(s) were reviewed... 0 do now, 0 do next..." run-on.
     let report = report_with(vec![], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -376,7 +318,7 @@ fn executive_summary_default_narrative_pluralizes_correctly() {
     let f = finding("SEC-1", "a.rs", 1, "critical");
     let report = report_with(vec![f], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -735,6 +677,7 @@ async fn the_bundled_fonts_alone_render_the_report_in_inter_and_jetbrains_mono()
     assert!(json.brand_mark, "the kit's own brand renders the mark");
 
     let (pdf, warnings) = run_typst(
+        &crate::release_gate::ReleaseAssembly::for_tests(),
         &render_data_json(&json).expect("serialize"),
         FontSources::BundledOnly,
     )
@@ -1141,7 +1084,7 @@ async fn curated_findings_are_severity_ordered_and_informational_rows_are_held_f
 
     let report = report_with(vec![low, critical, info], vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1445,7 +1388,7 @@ async fn every_bucket_severity_combination_emits_a_rendered_block() {
 
     let report = report_with(findings, vec![]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1864,7 +1807,7 @@ fn build_report_json_routes_info_to_appendix_and_preserves_the_invariant() {
         vec!["SEC-NO-HARDCODED-SECRETS-1", "SOME-RULE-1"],
     );
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -1924,7 +1867,7 @@ fn build_report_json_downgrades_an_unlocated_above_informational_finding_but_nev
         ],
     );
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -2005,7 +1948,7 @@ fn structural_needs_review_occurrences_all_stay_rows_held_and_in_one_rule_node()
         vec!["ARCH-SOME-PREFERENCE-1", "SEC-NO-HARDCODED-SECRETS-1"],
     );
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );
@@ -2068,7 +2011,7 @@ fn matrix_and_curated_site_bucket_fields_agree_and_a_hedged_finding_is_never_an_
     hedged.preview_tool = Some("clippy".to_string());
     let report = report_with(vec![hedged], vec!["SOME-HEDGED-RULE-1"]);
     let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&report.clone().seal(), &HashMap::new()),
+        &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
         None,
         &empty_opts(),
     );

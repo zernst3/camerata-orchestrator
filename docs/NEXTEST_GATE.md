@@ -11,7 +11,9 @@ or filtered out. Only the runner and the scheduling change.
   profile also writes JUnit to `target/nextest/ci/junit.xml`.
 - **Doctests.** nextest does not run them, so every gate also runs `cargo test --doc`.
 - **When CI runs.** On every push to `main`, `feat/**`, `fix/**`, `test/**`, `chore/**`,
-  `docs/**` and `integrate/**`, and on pull requests into `main`. A pull request into the
+  `docs/**`, `integrate/**`, `refactor/**`, `perf/**`, `release/**`, `cloud/**` and
+  `claude/**`, and on pull requests into `main`. A branch outside these prefixes gets no run,
+  so `batch_ready.sh` reports it NOT_READY and it cannot join a batch. A pull request into the
   integration branch gets its run from the branch push on the same commit, not a second one. A
   new push cancels the same branch's older run. Gate branches (`feat/gate-*`), the integration
   branch and `main` keep every run, because the push gate waits on that exact run.

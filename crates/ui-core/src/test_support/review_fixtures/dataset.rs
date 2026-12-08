@@ -587,7 +587,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
     };
     let stage1 = Stage1View {
         severity: severity.to_string(),
-        real: real.clone(),
+        real,
         effort: (!unread).then(|| ["low", "medium", "high"][rng.below(3)].to_string()),
         confidence: (!unread).then(|| ["high", "medium", "low"][rng.below(3)].to_string()),
         reason: if unread {
@@ -1008,7 +1008,7 @@ pub fn build(p: &Params) -> ReviewDataSet {
             }
         }
     }
-    let mut ranked: Vec<usize> = cand_rows.clone();
+    let mut ranked: Vec<usize> = cand_rows;
     ranked.sort_by(|&a, &b| {
         let key = |i: usize| {
             let reason = rows[i].stage2.as_ref().and_then(|s| s.reason);

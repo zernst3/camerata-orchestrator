@@ -110,6 +110,7 @@ mod onboard;
 mod preflight_panel;
 mod queue_table;
 mod repo_health;
+pub(crate) mod repo_picker;
 mod rescan;
 mod run_figures_panel;
 mod scan_results;
@@ -173,7 +174,12 @@ mod convention_click_tests;
 #[cfg(test)]
 mod delivery_triage_click_tests;
 #[cfg(test)]
+mod repo_picker_tests;
+#[cfg(test)]
 mod rule_hub_tests;
+// #816: a start refused on a short rule library, its Show and the Rules screen it opens.
+#[cfg(test)]
+mod rule_library_refusal_click_tests;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // req_pass2_14 — THE GATED CONVENTION COMMIT, rendered (design §3; Q3 + Q4)

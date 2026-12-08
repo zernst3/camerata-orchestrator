@@ -283,7 +283,8 @@ pub fn plan_calls(
     items: &[JudgeItem],
     nonce: &crate::prompt_frame::FrameNonce,
 ) -> Vec<(String, Vec<JudgeItem>, LlmRequest)> {
-    let effort = camerata_ui_core::scan::RULE_FIT_EFFORT;
+    let effort =
+        crate::ai_audit::run_stage_effort(camerata_api_types::limits::InspectionStage::RuleFit);
     let system = crate::prompt_frame::with_untrusted_clause(system_prompt(), nonce);
     items
         .chunks(IDS_PER_CALL)
@@ -406,7 +407,9 @@ pub async fn fit_invented_rules(
         return FitSummary::of(report, 0, None);
     }
     let model = controls.rule_fit_model_for();
-    let effort = camerata_ui_core::scan::RULE_FIT_EFFORT.to_string();
+    let effort =
+        crate::ai_audit::run_stage_effort(camerata_api_types::limits::InspectionStage::RuleFit)
+            .to_string();
     let prior = report.actual_usage.clone().unwrap_or_default();
     let meter = UsageMeter::continuing(controls.clone(), &prior);
     if let Some((jobs, id)) = job {
@@ -635,7 +638,8 @@ pub(crate) async fn run_judge(
             }),
         };
     }
-    let effort = camerata_ui_core::scan::RULE_FIT_EFFORT;
+    let effort =
+        crate::ai_audit::run_stage_effort(camerata_api_types::limits::InspectionStage::RuleFit);
     let texts: Vec<String> = items
         .iter()
         .flat_map(|i| {

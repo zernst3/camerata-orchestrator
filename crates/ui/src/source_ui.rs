@@ -75,6 +75,9 @@ pub struct DeletePlanView {
 pub struct ApiError {
     pub code: String,
     pub message: String,
+    /// The rule file a refusal on a rule library that did not load in full (#816) stopped on, for
+    /// **Show**.
+    pub rule_file: Option<crate::cockpit::RuleFileProblemView>,
 }
 
 impl ApiError {
@@ -82,6 +85,7 @@ impl ApiError {
         Self {
             code: "network".to_string(),
             message: "Could not reach the Camerata server.".to_string(),
+            rule_file: None,
         }
     }
 
@@ -89,6 +93,7 @@ impl ApiError {
         Self {
             code: "unreadable".to_string(),
             message: "The server returned an unreadable response.".to_string(),
+            rule_file: None,
         }
     }
 
@@ -106,6 +111,9 @@ impl ApiError {
                 .and_then(|m| m.as_str())
                 .unwrap_or(fallback)
                 .to_string(),
+            rule_file: body
+                .get("rule_file")
+                .and_then(|f| serde_json::from_value(f.clone()).ok()),
         }
     }
 }
@@ -312,6 +320,12 @@ pub async fn refetch_source(
     Err(ApiError::from_body(&body, "The re-fetch failed."))
 }
 
+/// The `data-control` mark of the **Rescan changes** button, for the click tests.
+pub const CTRL_RESCAN_CHANGES: &str = "rescan-changes";
+
+/// The `code` a refusal on a rule library that did not load in full carries (#816).
+pub const RULE_LIBRARY_REFUSAL_CODE: &str = "rule_library_not_loaded";
+
 /// Start the delta retest of everything that changed since the inspection.
 pub async fn rescan_changes(project_id: &str, repo: &str) -> Result<RescanStarted, ApiError> {
     let body = call(
@@ -475,11 +489,11 @@ pub fn DeleteSourceModalView(
                         }
                     }
                 }
-                if let Some(text) = result.clone() {
+                if let Some(text) = result {
                     p { class: "rule-modal-detail",
                         "The source code was removed from this machine. Keep this record as your proof."
                     }
-                    if let Some(note) = result_note.clone() {
+                    if let Some(note) = result_note {
                         p { class: "src-refusal", "{note}" }
                     }
                     RecordBlock { text, on_copy, on_save }
@@ -487,7 +501,7 @@ pub fn DeleteSourceModalView(
                         button { class: "btn-run", onclick: move |_| on_done.call(()), "Done" }
                     }
                 } else {
-                    match plan.clone() {
+                    match plan {
                         None => rsx! {
                             if refusal.is_none() {
                                 p { class: "rule-modal-detail", "Checking what will be removed\u{2026}" }
@@ -538,7 +552,7 @@ pub fn DeleteSourceModalView(
                             }
                         },
                     }
-                    if let Some(message) = refusal.clone() {
+                    if let Some(message) = refusal {
                         p { class: "src-refusal", "{message}" }
                     }
                     div { class: "src-modal-foot",
@@ -595,7 +609,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
     };
 
     let confirm = {
-        let (pid, rp) = (project_id.clone(), repo.clone());
+        let (pid, rp) = (project_id, repo.clone());
         move |()| {
             let (pid, rp, text, include) = (pid.clone(), rp.clone(), typed(), ticked());
             busy.set(true);
@@ -635,7 +649,7 @@ pub fn DangerZone(project_id: String, repo: String, on_changed: EventHandler<()>
         }
         if open() {
             DeleteSourceModalView {
-                repo: repo.clone(),
+                repo,
                 plan: plan(),
                 typed: typed(),
                 ticked: ticked(),
@@ -703,7 +717,7 @@ pub fn RefetchDialogView(
                         "\u{2715}"
                     }
                 }
-                match probe.clone() {
+                match probe {
                     ProbeState::Loading => rsx! {
                         p { class: "rule-modal-detail", "Checking GitHub\u{2026}" }
                     },
@@ -751,7 +765,7 @@ pub fn RefetchDialogView(
                     }
                 }
                 p { class: "src-destination", "Into {destination}" }
-                if let Some(message) = error.clone() {
+                if let Some(message) = error {
                     p { class: "src-refusal", "{message}" }
                 }
                 div { class: "src-modal-foot",
@@ -815,7 +829,7 @@ pub fn RefetchFlow(
     };
 
     let confirm = {
-        let (pid, rp, sha) = (project_id.clone(), repo.clone(), inspected_sha.clone());
+        let (pid, rp, sha) = (project_id, repo.clone(), inspected_sha.clone());
         move |()| {
             let (pid, rp, sha, picked) = (pid.clone(), rp.clone(), sha.clone(), choice());
             busy.set(true);
@@ -837,11 +851,11 @@ pub fn RefetchFlow(
         button { class: "btn-run", onclick: open_dialog, "Re-fetch source" }
         if open() {
             RefetchDialogView {
-                repo: repo.clone(),
-                destination: destination.clone(),
+                repo,
+                destination,
                 probe: probe(),
-                inspected_sha: inspected_sha.clone(),
-                inspected_at: inspected_at.clone(),
+                inspected_sha,
+                inspected_at,
                 choice: choice(),
                 busy: busy(),
                 error: error(),
@@ -869,7 +883,7 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
     let mut failed = use_signal(|| false);
 
     let show = {
-        let (pid, rid) = (project_id.clone(), record_id.clone());
+        let (pid, rid) = (project_id, record_id.clone());
         move |_| {
             let (pid, rid) = (pid.clone(), rid.clone());
             open.set(true);
@@ -883,7 +897,7 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
         }
     };
     let shown = text().unwrap_or_default();
-    let (copy, save) = record_actions(toasts, record_id.clone(), shown.clone());
+    let (copy, save) = record_actions(toasts, record_id, shown.clone());
 
     rsx! {
         button { class: "btn-edit-sm", onclick: show, "View deletion record" }
@@ -918,14 +932,19 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     let nav = try_consume_context::<Signal<CockpitView>>();
     let job = try_consume_context::<Signal<Option<String>>>();
     let mut busy = use_signal(|| false);
+    // The refusal of the last press when the rule library did not load in full (#816): the same
+    // sentence and the same Show as the pre-flight, inline (a toast cannot hold a link).
+    let mut refused = use_signal(|| Option::<ApiError>::None);
     rsx! {
         button {
             class: "btn-run",
+            "data-control": CTRL_RESCAN_CHANGES,
             disabled: busy(),
             title: "Retest only the files that changed since the inspection",
             onclick: move |_| {
                 let (pid, rp) = (project_id.clone(), repo.clone());
                 busy.set(true);
+                refused.set(None);
                 spawn(async move {
                     // The rescan starts an audit job (model work): hold the Bombe while it starts.
                     // The job itself is polled by the scan screen, which holds its own guard.
@@ -943,12 +962,20 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                             push_toast(toasts, ToastKind::Info, header);
                             go_to(nav, CockpitView::Onboard);
                         }
+                        Err(e) if e.code == RULE_LIBRARY_REFUSAL_CODE => refused.set(Some(e)),
                         Err(e) => push_toast(toasts, ToastKind::Error, e.message),
                     }
                     busy.set(false);
                 });
             },
             if busy() { "Starting\u{2026}" } else { "Rescan changes" }
+        }
+        if let Some(e) = refused() {
+            crate::cockpit::RuleLibraryRefusalNote {
+                id: "rescan-rule-library-refusal",
+                message: e.message,
+                rule_file: e.rule_file,
+            }
         }
     }
 }
@@ -1279,6 +1306,8 @@ mod tests {
     }
 
     fn render_modal(case: ModalCase) -> String {
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: ModalCase) -> Element {
             let warnings: Vec<&str> = case.warnings.iter().map(String::as_str).collect();
             rsx! {
@@ -1435,13 +1464,15 @@ mod tests {
             probe: ProbeState,
             inspected: Option<String>,
         }
+        // A Dioxus root component: the runtime calls it as `fn(Props) -> Element`.
+        #[allow(clippy::needless_pass_by_value)]
         fn harness(case: Case) -> Element {
             rsx! {
                 RefetchDialogView {
                     repo: "acme/app".to_string(),
                     destination: "/w/acme/app".to_string(),
                     probe: case.probe.clone(),
-                    inspected_sha: case.inspected.clone(),
+                    inspected_sha: case.inspected,
                     inspected_at: Some("2026-10-24T10:05:00Z".to_string()),
                     choice: RefetchChoice::Latest,
                     busy: false,
@@ -1496,6 +1527,7 @@ mod tests {
             ProbeState::Failed(ApiError {
                 code: "no_token".to_string(),
                 message: "No GitHub token is set. Add one under Credentials.".to_string(),
+                rule_file: None,
             }),
             None,
         );
@@ -1507,6 +1539,7 @@ mod tests {
             ProbeState::Failed(ApiError {
                 code: "network".to_string(),
                 message: "could not resolve host".to_string(),
+                rule_file: None,
             }),
             None,
         );

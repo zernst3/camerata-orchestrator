@@ -90,7 +90,6 @@ pub(crate) fn use_code_bridge(
     let ids =
         use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(HashMap::<String, RowId>::new())));
     let rows_now = {
-        let ids = ids.clone();
         move |views: &[FindingView]| -> Vec<(RowId, FindingView)> {
             let mut ids = ids.borrow_mut();
             views
@@ -346,7 +345,7 @@ pub(crate) fn InspectedViewer(row: SiteRow, audited_shas: BTreeMap<String, Strin
     rsx! {
         CodeViewer {
             finding,
-            finding_key: row.site_key.clone(),
+            finding_key: row.site_key,
             file: FileStateView::Loading,
             position: (1usize, 12usize),
             {rsx! {}}

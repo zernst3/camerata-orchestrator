@@ -24,7 +24,7 @@ fn a_real_lead_and_a_real_child_share_the_runs_read_log_and_meter() {
     let controls = DriverControls {
         read_log: Some(log.clone()),
         spend: Some(meter.clone()),
-        ..DriverControls::default()
+        ..DriverControls::without_a_run()
     };
     let factory = ServerOrchestratorDriverFactory::new(
         crate::model_registry::ModelRegistry::new(),

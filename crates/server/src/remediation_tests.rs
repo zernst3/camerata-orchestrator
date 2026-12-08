@@ -376,7 +376,7 @@ async fn units_that_edit_the_same_file_record_the_earlier_unit_as_a_dependency()
     assert!(first.findings_source().unwrap().depends_on.is_empty());
     assert_eq!(
         second.findings_source().unwrap().depends_on,
-        vec![first.story_id.clone()],
+        vec![first.story_id],
         "the later unit names the earlier one by its story id"
     );
 }
@@ -662,14 +662,14 @@ fn decide(
     state: &AppState,
     project_id: &str,
     key: &str,
-    decision: crate::decisions::NewDecisionReq,
+    decision: &crate::decisions::NewDecisionReq,
 ) {
     let _ = key;
     state
         .decisions
         .record_site(
             project_id,
-            &decision,
+            decision,
             crate::decisions::DecisionCtx {
                 run_id: "insp-1",
                 engine_version: "0.0.0-test",
@@ -752,13 +752,13 @@ async fn a_row_the_reviewer_restored_and_ruled_on_becomes_a_unit_of_work() {
         &state,
         &project_id,
         &key,
-        site_decision(&key, DecisionState::EngineRestored, "a real problem"),
+        &site_decision(&key, DecisionState::EngineRestored, "a real problem"),
     );
     decide(
         &state,
         &project_id,
         &key,
-        site_decision(&key, DecisionState::Confirmed, ""),
+        &site_decision(&key, DecisionState::Confirmed, ""),
     );
     let body = plan_of(&state, &project_id, both(&[&kept])).await;
     let mut files: Vec<String> = body["units"]

@@ -37,6 +37,7 @@
     "group_review": "model-review-1",
     "finder": "agent",
     "finder_model": "model-finder-1",
+    "finder_rule_index": true,
     "scan_exclusions": ["vendor/**", "acmelegacy"]
   },
   "rules_fingerprint": "f00dfeed0123",

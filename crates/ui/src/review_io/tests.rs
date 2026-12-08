@@ -12,7 +12,7 @@ use super::*;
 use crate::review_source::FixtureReviewSource;
 
 fn http(server: &MockServer) -> HttpReviewSource {
-    HttpReviewSource::new(server.uri(), "p1".to_string())
+    HttpReviewSource::new(&server.uri(), "p1".to_string())
 }
 
 #[tokio::test]
@@ -101,7 +101,7 @@ async fn a_body_that_is_not_a_refusal_gets_the_status() {
 
 #[tokio::test]
 async fn a_server_that_is_not_there_is_named() {
-    let src = HttpReviewSource::new("http://127.0.0.1:1".to_string(), "p1".to_string());
+    let src = HttpReviewSource::new("http://127.0.0.1:1", "p1".to_string());
     let err = src.tree().await.unwrap_err();
     assert!(
         err.message.contains("did not answer at http://127.0.0.1:1"),
@@ -330,9 +330,9 @@ async fn the_recording_writes_keep_what_they_were_asked_and_can_refuse() {
 
 #[test]
 fn the_api_handle_compares_by_the_source_it_shares() {
-    let a = ReviewApi::http("http://x".to_string(), "p".to_string());
+    let a = ReviewApi::http("http://x", "p".to_string());
     let b = a.clone();
-    let c = ReviewApi::http("http://x".to_string(), "p".to_string());
+    let c = ReviewApi::http("http://x", "p".to_string());
     assert!(a == b);
     assert!(a != c);
 }

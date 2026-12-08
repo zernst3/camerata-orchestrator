@@ -144,6 +144,12 @@ pub struct JobState {
     /// piece finishes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_checkpoint: Option<crate::cost_checkpoint::CostCheckpoint>,
+    /// The rule file a start refused on (#816): the job failed before it began because the rule
+    /// library did not load in full, and this is the first rule file the refusal names, for the
+    /// app's Show button. `None` for every other failure, and when the refusal names only the
+    /// library folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_file: Option<crate::RuleFileProblem>,
 }
 
 /// In-memory job store, shared into handlers + the background worker.
@@ -540,6 +546,18 @@ impl JobStore {
             j.message = Some(message.into());
         });
         self.release_preview_corpus(id);
+    }
+
+    /// Fail the job because its start was refused on a rule library that did not load in full
+    /// (#816): the refusal's sentence is the job's message, and the rule file it names (if any) is
+    /// kept for the app's Show button.
+    pub fn fail_on_rule_library(&self, id: &str, refusal: crate::RuleLibraryRefusal) {
+        self.fail(id, refusal.message);
+        self.with(id, |j| {
+            if j.status == "failed" {
+                j.rule_file = refusal.rule_file;
+            }
+        });
     }
 
     /// Snapshot a job's state (None for an unknown id).

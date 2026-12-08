@@ -3046,7 +3046,7 @@ mod tests {
         assert_eq!(extracted.files.len(), 3);
         assert_eq!(extracted.skipped_beyond_cap.len(), 2);
         let mut all: Vec<String> = extracted.files.iter().map(|(p, _)| p.clone()).collect();
-        all.extend(extracted.skipped_beyond_cap.clone());
+        all.extend(extracted.skipped_beyond_cap);
         assert_eq!(
             sorted(all),
             [
@@ -3075,7 +3075,7 @@ mod tests {
         assert!(extracted.truncated);
         assert_eq!(extracted.files.len(), 3);
         let mut all: Vec<String> = extracted.files.iter().map(|(p, _)| p.clone()).collect();
-        all.extend(extracted.skipped_beyond_cap.clone());
+        all.extend(extracted.skipped_beyond_cap);
         assert_eq!(
             sorted(all),
             [
