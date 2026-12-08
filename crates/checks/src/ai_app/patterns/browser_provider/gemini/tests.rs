@@ -664,7 +664,7 @@ fn an_import_clause_binds_its_names() {
 
 /// A name with `_` and `$` in it is one name wherever the reading splits identifiers: a
 /// namespace through `.then`, a `function` name, a whole-module `require` or an import of another
-/// package, and the callee of a keyless options binding.
+/// package and the callee of a keyless options binding.
 #[test]
 fn names_with_underscores_and_dollars_are_read_whole() {
     let gem = "import { GoogleGenAI } from \"@google/genai\";\n";
@@ -732,4 +732,123 @@ fn an_unbound_receiver_is_read_only_in_a_file_naming_a_package_and_for_a_gemini_
     let src = "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
                const s = new acme.AcmeSearch({ apiKey: k });\n";
     assert!(one(COMPONENT, src).is_empty());
+}
+
+// ── Round 4: survivors that were not equivalent, unseen headers, no-break space ─────────────
+
+fn not_assessed_at(src: &str, line: usize, what: &str) {
+    let v = one(COMPONENT, src);
+    assert_eq!(v.len(), 1, "{what}: {v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::NotAssessed, "{what}");
+    assert_eq!(v[0].line, line, "{what}");
+}
+
+/// A receiver bound to no import is not assessed even when the file also holds a Gemini
+/// namespace (`==` to `!=` on the namespace test), when it is named `from` (the `from` word of
+/// another package's import clause is not a foreign name) and when it is one letter that ends
+/// the keyword before a whole-module `require` (`t` of `const`).
+#[test]
+fn an_unbound_receiver_is_not_assessed_beside_other_bindings() {
+    not_assessed_at(
+        "\"use client\";\nimport * as genai from \"@google/genai\";\n\
+         const o = new acme.GoogleGenAI({ apiKey: k });\n",
+        3,
+        "a Gemini namespace in the file",
+    );
+    not_assessed_at(
+        "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
+         import x from \"acme-sdk\";\n\
+         const o = new from.GoogleGenAI({ apiKey: k });\n",
+        4,
+        "a receiver named from",
+    );
+    not_assessed_at(
+        "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
+         const acme = require(\"acme-sdk\");\n\
+         const o = new t.GoogleGenAI({ apiKey: k });\n",
+        4,
+        "a receiver named t",
+    );
+}
+
+/// Header values the file does not show may carry the key: not assessed in a component. The
+/// keyless twins stay silent.
+#[test]
+fn header_values_the_file_does_not_show_are_not_assessed() {
+    for (what, body) in [
+        (
+            "an import",
+            "import { authHeaders } from \"./auth\";\n\
+             export const ai = new GoogleGenAI({ httpOptions: { headers: authHeaders } });\n",
+        ),
+        (
+            "a call",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: buildHeaders() } });\n",
+        ),
+        (
+            "a parameter",
+            "export function Chat({ headers }) {\n\
+             const ai = new GoogleGenAI({ httpOptions: { headers } });\n}\n",
+        ),
+        (
+            "a nested option",
+            "export const ai = new GoogleGenAI({ httpOptions: opts.http });\n",
+        ),
+        (
+            "a two-step alias",
+            "const base = { \"x-goog-api-key\": k };\nconst headers = base;\n\
+             export const ai = new GoogleGenAI({ httpOptions: { headers } });\n",
+        ),
+    ] {
+        let src =
+            format!("\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{body}");
+        let line = src
+            .lines()
+            .position(|l| l.contains("new GoogleGenAI"))
+            .unwrap()
+            + 1;
+        not_assessed_at(&src, line, what);
+    }
+    for (what, body) in [
+        (
+            "a base url",
+            "export const ai = new GoogleGenAI({ httpOptions: { baseUrl: \"/api/gemini\" } });\n",
+        ),
+        (
+            "a literal header",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: { \"X-Trace\": id } } });\n",
+        ),
+        (
+            "a bound literal header",
+            "const headers = { \"X-Trace\": id };\n\
+             export const ai = new GoogleGenAI({ httpOptions: { headers } });\n",
+        ),
+    ] {
+        let src = format!(
+            "\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{body}"
+        );
+        let v = one(COMPONENT, &src);
+        assert!(v.is_empty(), "{what}: {v:?}");
+    }
+}
+
+/// A no-break space between a keyword and a name is whitespace to JavaScript and a two-byte
+/// character to the reading. Each site that cuts a name out of the code gives the same result as
+/// with an ordinary space, and none panics.
+#[test]
+fn a_no_break_space_reads_as_a_space_at_each_slice_site() {
+    // read_binding_target: a whole-module require.
+    let src = "\"use client\";\nconst\u{a0}genai = require(\"@google/genai\");\n\
+               const ai = new genai.GoogleGenAI({ apiKey: k });\n";
+    assert_one_defect(&one(COMPONENT, src), 3, "whole-module require");
+    // binding_is_settled: a keyless options binding named after `new`.
+    let src = "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
+               const opts = { httpOptions: { baseUrl: \"/api/gemini\" } };\n\
+               export const ai = new\u{a0}GoogleGenAI(opts);\n";
+    assert!(one(COMPONENT, src).is_empty(), "keyless binding");
+    // foreign_names: another package's whole-module require.
+    let src = "\"use client\";\nimport { GoogleGenAI } from \"@google/genai\";\n\
+               const\u{a0}acme = require(\"acme-sdk\");\n\
+               const o = new acme.GoogleGenAI({ apiKey: k });\n";
+    assert!(one(COMPONENT, src).is_empty(), "another package");
 }

@@ -28,8 +28,10 @@
 //!   is settled as no key; anything else (a parameter, a spread, a computed key, an
 //!   `x-goog-api-key` header, a call, an import) is options the file does not show. A binding
 //!   settles only when it is declared once and never written or shadowed (a parameter of the
-//!   same name, `name.x =`, `Object.assign(name, ..)`). `GoogleGenerativeAI` takes the key as its first argument, so any
-//!   argument but an empty string is a key.
+//!   same name, `name.x =`, `Object.assign(name, ..)`). A `httpOptions` or `headers` value must
+//!   be an object literal or a name bound to one in the file; any other value (an import, a call,
+//!   a parameter, a member) is options the file does not show. `GoogleGenerativeAI` takes the key
+//!   as its first argument, so any argument but an empty string is a key.
 //!
 //! # The grades, with exactly the rule's runtime decisions ([`runtime`](super::super::runtime))
 //!
@@ -246,11 +248,24 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
             scopes.extend(with_bindings(view, init));
         }
     }
+    // An `httpOptions` or `headers` value is shown when it is an object literal or a name the
+    // file binds to one; anything else (an import, a call, a parameter, a member) is not.
+    let shown_object = |value: Range<usize>| {
+        let text = code[value].trim();
+        text.starts_with('{')
+            || (is_identifier(text)
+                && view
+                    .initializer_of(text)
+                    .is_some_and(|init| code[init].trim().starts_with('{')))
+    };
     let may_hold_key = scopes.iter().any(|scope| {
         has_computed_key(code[scope.clone()].trim())
             || view
                 .strings_in(scope.clone())
                 .any(|s| s.text.eq_ignore_ascii_case("x-goog-api-key"))
+            || option_values(view, scope.clone(), &["httpOptions", "headers"])
+                .into_iter()
+                .any(|value| !shown_object(value))
     });
     let settled = !may_hold_key
         && if single_identifier {
@@ -298,8 +313,10 @@ fn binding_is_settled(view: &CodeView<'_>, name: &str) -> bool {
         let sole_argument = before.strip_suffix('(').is_some_and(|callee| {
             let callee = callee.trim_end();
             let path_at = callee
-                .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$' || c == '.'))
-                .map_or(0, |i| i + 1);
+                .char_indices()
+                .rev()
+                .find(|(_, c)| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.')))
+                .map_or(0, |(i, c)| i + c.len_utf8());
             path_at < callee.len() && ends_with_word(callee[..path_at].trim_end(), "new")
         }) && (after.is_empty() || after.starts_with(')'));
         if !sole_argument {
@@ -362,6 +379,15 @@ impl Bindings {
             self.namespaces.push(local.to_string());
         }
     }
+}
+
+/// The byte offset where the name that ends `text` starts: after the last character that is not
+/// part of a name, whatever its width (a no-break space is two bytes).
+fn name_start(text: &str) -> usize {
+    text.char_indices()
+        .rev()
+        .find(|(_, c)| !(c.is_alphanumeric() || matches!(c, '_' | '$')))
+        .map_or(0, |(i, c)| i + c.len_utf8())
 }
 
 fn is_identifier(text: &str) -> bool {
@@ -458,10 +484,7 @@ fn foreign_names(view: &CodeView<'_>) -> BTreeSet<String> {
                     words(&target[open..], &mut out);
                 }
             } else {
-                let start = target
-                    .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-                    .map_or(0, |i| i + 1);
-                words(&target[start..], &mut out);
+                words(&target[name_start(target)..], &mut out);
             }
         }
     }
@@ -593,10 +616,7 @@ fn read_binding_target(before: &str, out: &mut Bindings) {
         };
         read_pattern_entries(&pattern[open + 1..], out);
     } else {
-        let start = target
-            .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-            .map_or(0, |i| i + 1);
-        out.add_namespace(&target[start..]);
+        out.add_namespace(&target[name_start(target)..]);
     }
 }
 
