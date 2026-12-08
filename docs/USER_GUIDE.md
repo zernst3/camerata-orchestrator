@@ -1766,10 +1766,16 @@ and `--finder agent`.
 
 An inspection keeps the setting it started with: if you change the row while an inspection is
 unfinished, **Run what remains** still reviews the rest the way it started and notes "The rule index
-stays off, the setting this run started with." (or on).
+stays off, the setting this run started with." (or on). An inspection on the Engine finder gets no
+such note, since the engine never reads a checklist.
 
-With it on, the run's ledger holds one line for each repository counting the rules answered not
-applicable from the index line alone, the figure graded runs judge the index on.
+If a resume is refused because the inspection is now a client engagement and it would run with the
+rule index on, the message names only that fix (turn Rule index off, or turn off Client engagement).
+The advice about the backend and the models is shown only when a model is what was refused.
+
+With it on, the run's ledger holds a rule index entry for each repository, beside the finder's
+coverage: the rules asked, the not applicable answers and how many of those came from the index
+line alone, the figure graded runs judge the index on.
 
 ### The estimate with the agent finder
 

@@ -81,10 +81,35 @@ pub fn refusal(
     ))
 }
 
+/// Why [`refusal_for_run_models`] refused, so each caller adds its own fix only where it fits
+/// (#885): a refused backend or model, or the rule index, whose text names its own fix on both
+/// surfaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunModelsRefusal {
+    /// The backend or a model is not allowed for client work. The text says which; the caller
+    /// adds what to change on its surface.
+    Models(String),
+    /// The agent finder's rule index is on ([`RULE_INDEX_REFUSAL`]). Complete as it stands.
+    RuleIndex,
+}
+
+impl RunModelsRefusal {
+    /// The refusal as the operator reads it: a model refusal followed by `model_fix` (what to
+    /// change on the caller's surface), the rule index refusal alone, since it names its own fix
+    /// and the model fix would be the wrong advice.
+    pub fn with_model_fix(&self, model_fix: &str) -> String {
+        match self {
+            Self::Models(why) => format!("{why} {model_fix}"),
+            Self::RuleIndex => RULE_INDEX_REFUSAL.to_string(),
+        }
+    }
+}
+
 /// The reason a client engagement must not run with `backend` and the models `controls` hold
 /// RIGHT NOW, or `None`. [`models_a_scan_may_use`] checks the picks before the run opens; a
 /// resume swaps in the models the saved run started on after that check, so it asks this
-/// once more on the controls it will actually run with, before any model call.
+/// once more on the controls it will actually run with, before any model call. Models are
+/// checked first; the rule index only when every model is allowed.
 pub fn refusal_for_run_models(
     client_engagement: bool,
     backend: ProjectBackend,
@@ -93,7 +118,7 @@ pub fn refusal_for_run_models(
     deep: bool,
     selected_rule_ids: &[&str],
     controls: &crate::cost_cap::RunControls,
-) -> Option<String> {
+) -> Option<RunModelsRefusal> {
     let models = crate::cost_cap::models_the_run_will_use(
         model,
         calibration_model,
@@ -101,8 +126,10 @@ pub fn refusal_for_run_models(
         selected_rule_ids,
         controls,
     );
-    refusal(client_engagement, backend, &models)
-        .or_else(|| rule_index_refusal(client_engagement, controls))
+    if let Some(why) = refusal(client_engagement, backend, &models) {
+        return Some(RunModelsRefusal::Models(why));
+    }
+    rule_index_refusal(client_engagement, controls).map(|_| RunModelsRefusal::RuleIndex)
 }
 
 /// The refusal of the agent finder's rule index (#787) on a client engagement, or `None`. The
@@ -415,6 +442,37 @@ mod rule_index_tests {
             &[],
             &controls(FinderChoice::Agent, true),
         );
-        assert_eq!(why.as_deref(), Some(RULE_INDEX_REFUSAL));
+        assert_eq!(why, Some(RunModelsRefusal::RuleIndex));
+        assert_eq!(
+            why.unwrap().with_model_fix("Change the models."),
+            RULE_INDEX_REFUSAL,
+            "the rule index refusal names its own fix: nothing is appended"
+        );
+    }
+
+    /// #885: a refused model is a model refusal even with the rule index on (models are checked
+    /// first), and only a model refusal takes the caller's model fix.
+    #[test]
+    fn a_refused_model_is_a_model_refusal_and_takes_the_model_fix() {
+        let mut c = controls(FinderChoice::Agent, true);
+        c.review.group_review_model = "vendor/x".to_string();
+        let why = refusal_for_run_models(
+            true,
+            ProjectBackend::Api,
+            Some("claude-a"),
+            Some("claude-a"),
+            false,
+            &[],
+            &c,
+        )
+        .expect("the group review model is refused");
+        let RunModelsRefusal::Models(text) = &why else {
+            panic!("a model refusal: {why:?}");
+        };
+        assert!(text.contains("vendor/x"), "{text}");
+        assert_eq!(
+            why.with_model_fix("Change the models."),
+            format!("{text} Change the models.")
+        );
     }
 }

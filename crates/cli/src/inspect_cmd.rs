@@ -1330,20 +1330,15 @@ async fn run_inspect_pipeline_as(
         // The kept model was not part of the pick the client lock checked at the top of this
         // run, so it is checked here, on every model the resumed run will call, before any call.
         let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
-        if let Some(why) = camerata_server::client_lock::refusal_for_run_models(
+        if let Some(why) = resume_client_lock_refusal(
             args.client_engagement,
             args.backend,
             model,
             calibration_model,
-            false,
             &ids,
             &controls,
         ) {
-            return Err(InspectError::Failed(format!(
-                "{why} The run being resumed keeps the group review model it started on. Start \
-                 a new run with `--backend api` and Anthropic models, or pass `--internal` if \
-                 this is your own development and not client work."
-            )));
+            return Err(InspectError::Failed(why));
         }
     }
     let incremental_prior = match &resumed {
@@ -2587,6 +2582,36 @@ pub async fn resume_inspect_controlled(
     .await
 }
 
+/// The client lock on every model a resumed run will call, checked on the controls it will run
+/// with (the kept models included), before any call: the refusal as the command line words it,
+/// or `None` when the resume may run. Only a model refusal gets [`RESUME_MODEL_LOCK_FIX`]; the
+/// rule index refusal names its own fix (#885).
+pub(crate) fn resume_client_lock_refusal(
+    client_engagement: bool,
+    backend: ProjectBackend,
+    model: Option<&str>,
+    calibration_model: Option<&str>,
+    selected_rule_ids: &[&str],
+    controls: &camerata_server::cost_cap::RunControls,
+) -> Option<String> {
+    camerata_server::client_lock::refusal_for_run_models(
+        client_engagement,
+        backend,
+        model,
+        calibration_model,
+        false,
+        selected_rule_ids,
+        controls,
+    )
+    .map(|why| why.with_model_fix(RESUME_MODEL_LOCK_FIX))
+}
+
+/// What the command line tells the operator to change when the client lock refuses a model a
+/// resumed run keeps.
+pub(crate) const RESUME_MODEL_LOCK_FIX: &str = "The run being resumed keeps the group review \
+     model it started on. Start a new run with `--backend api` and Anthropic models, or pass \
+     `--internal` if this is your own development and not client work.";
+
 /// Production entry point for `camerata inspect --rerun-deterministic <RUN>` (#588): rerun the
 /// deterministic stages of a saved run on this build with no model calls. No key is read and none
 /// is needed. Everything a stored reply depends on must be unchanged; a reply the run does not
@@ -3183,6 +3208,9 @@ pub(crate) fn cli_version_refusal(
 
 #[cfg(test)]
 mod finder_tests;
+
+#[cfg(test)]
+mod resume_lock_tests;
 
 #[cfg(test)]
 mod tests {

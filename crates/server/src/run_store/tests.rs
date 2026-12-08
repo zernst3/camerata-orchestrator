@@ -3321,6 +3321,33 @@ fn the_rule_index_hold_keeps_the_setting_the_run_started_with() {
     assert!(c.review.finder_rule_index);
 }
 
+/// #885: a run held to the engine finder reads no checklist, so a rule index setting that
+/// differs from the record is no news to the operator: no note. The value is still held, so the
+/// controls the run carries are the ones it started with.
+#[test]
+fn an_engine_run_holds_the_rule_index_without_a_note() {
+    use crate::ai_audit::agent_finder::FinderChoice;
+    // An engine run records off; the project has since turned the index on.
+    let engine = ModelsRecord {
+        finder: "engine".to_string(),
+        finder_rule_index: false,
+        ..models()
+    };
+    let mut c = controls_with_rule_index(FinderChoice::Agent, true);
+    assert!(engine.hold_finder(&mut c).is_some(), "the finder is held");
+    assert_eq!(c.finder, FinderChoice::Engine);
+    assert_eq!(engine.hold_finder_rule_index(&mut c), None);
+    assert!(!c.review.finder_rule_index, "the value is still held");
+    // The same with the record on (hand made: an engine run never records on).
+    let mut c = controls_with_rule_index(FinderChoice::Engine, false);
+    let odd = ModelsRecord {
+        finder_rule_index: true,
+        ..engine
+    };
+    assert_eq!(odd.hold_finder_rule_index(&mut c), None);
+    assert!(c.review.finder_rule_index, "the value is still held");
+}
+
 // ---- a resumed agent run keeps its finder model ----
 
 /// Outside review round 1: a run started on one finder model finishes on it after the built-in

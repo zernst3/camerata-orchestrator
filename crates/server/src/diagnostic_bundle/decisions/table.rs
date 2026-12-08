@@ -418,6 +418,15 @@ pub(super) fn build_standard() -> DecisionTable {
         "ledger.finder_coverage[].pieces[].not_reviewed_files[]",
         Node::Leaf(Path),
     );
+    t.insert("ledger.finder_rule_index[].repo", Node::Leaf(Repo));
+    t.leaves(
+        "ledger.finder_rule_index[]",
+        &[
+            ("rules_asked", Number),
+            ("not_applicable", Number),
+            ("not_applicable_from_index", Number),
+        ],
+    );
     t.leaves(
         "ledger.duplicate_checks.pairs[]",
         &[

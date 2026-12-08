@@ -5455,12 +5455,24 @@ or any model is called. On the command line `--finder-rule-index` is refused wit
 `client_lock_refusal_for_scan` on both audit routes and in `refusal_for_run_models` on every resume,
 and the step-models route refuses turning it on for a client engagement (turning it off is always
 allowed). The text is `client_lock::RULE_INDEX_REFUSAL`; it starts with the prefix the desktop
-matches and names the fix on both surfaces.
+matches and names the fix on both surfaces. So on a resume `refusal_for_run_models` says which
+kind it refused (`RunModelsRefusal::Models` with its reason, or `RunModelsRefusal::RuleIndex`), and
+both resume callers word it with `RunModelsRefusal::with_model_fix`: the cockpit's
+`APP_CLIENT_LOCK_FIX` and the command line's `RESUME_MODEL_LOCK_FIX` follow a model refusal only,
+and the rule index refusal is shown as it stands, with its own fix and no model advice (#885).
+Models are checked first, so a resume with a refused model and the index on gets the model refusal
+and its fix. On the command line the rule index refusal cannot reach the resume today (the saved
+`--finder-rule-index` of a client run is refused by `checked_rule_index` before it), so
+`inspect_cmd::resume_client_lock_refusal` is tested directly
+(`inspect_cmd::resume_lock_tests`); the cockpit is tested through a whole resume
+(`a_cockpit_resume_refused_for_the_rule_index_shows_only_that_refusals_fix`).
 
 **The run holds the setting it started with.** `ModelsRecord::finder_rule_index` (`run_store.rs`,
 serde default `false`) records it for an agent finder run, and a cockpit resume holds the controls to
 it with `hold_finder_rule_index`, beside `hold_finder`, and notes "The rule index stays off (on), the
-setting this run started with." when the project now says otherwise. A run saved before the field
+setting this run started with." when the project now says otherwise. A run held to the engine
+finder (by `hold_finder`, which runs first) gets no such note: the engine reads no checklist, so
+the setting changes nothing it does. The value is still held (#885). A run saved before the field
 existed reads as off, which every such run ran with. The command line holds it through the saved
 arguments. So a stored piece is always replayed under the check it was answered under: a piece
 answered from the whole checklist read no rule file, and checking it with the index on would leave
@@ -5522,10 +5534,15 @@ logs it when the run has no meter).
 **What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
 as `not_applicable` while their file was not read whole: answered from the index line alone. The
 piece report carries the same list, `FinderExtras::rule_index_answers` adds them up for the
-repository (rules asked, `not_applicable` answers and those from the index alone), and
-`FinderExtras::note_after_rules` writes one operator line to the ledger's runner notes:
-"<repo>: rule index: N of M rule answers were not applicable from the index line alone, without
-reading the rule's file (K not applicable in all)." Nothing is recorded with the index off.
+repository (rules asked, `not_applicable` answers and those from the index alone) and
+`FinderExtras::note_after_rules` records them in the scan ledger's own field for it,
+`finder_rule_index` (`ScanLedger::record_finder_rule_index`, one `FinderRuleIndexRecord` for each
+repository with `repo`, `rules_asked`, `not_applicable` and `not_applicable_from_index`), beside the
+finder's coverage block. It is operator only, like the coverage block: the diagnostic bundle
+carries it with the repository as a label and the counts as numbers, and no client package reads
+it. It no longer rides in the runner notes, a section for spend the ledger cannot count (#885).
+Nothing is recorded with the index off, and a ledger saved before the field existed reads as
+having none.
 
 **Not changed by it.** The plan only figures (`run/plan.rs`) still size the room with the whole
 checklist, so the estimate stays on the safe side while the setting is experimental; it is re-priced

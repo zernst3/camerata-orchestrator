@@ -1640,6 +1640,59 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
     let why = job.message.clone().unwrap_or_default();
     assert!(why.contains("client engagement"), "{why}");
     assert!(why.contains("vendor/x"), "{why}");
+    // #885: a model refusal still carries the app's model fix, once, at the end.
+    assert!(why.ends_with(&format!(" {APP_CLIENT_LOCK_FIX}")), "{why}");
+    assert_eq!(why.matches(APP_CLIENT_LOCK_FIX).count(), 1, "{why}");
+    assert_eq!(
+        stage_calls(&rig.log).len(),
+        calls_before,
+        "no model call was made"
+    );
+    assert_eq!(
+        crate::run_store::read_record(&rig.run_id).unwrap().segments,
+        segments_before,
+        "a refused resume leaves no segment of its own"
+    );
+}
+
+/// #885: an agent finder run started internal with the rule index on, resumed in a project that
+/// is now a client engagement, is refused with the rule index refusal and only its own fix. The
+/// models are all Anthropic API models, so the app's model fix ("set the backend to API and the
+/// audit and calibration models to Claude models") would be the wrong advice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_refused_for_the_rule_index_shows_only_that_refusals_fix() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_refused_for_the_rule_index") {
+        return;
+    }
+    let rig = interrupted_scan_with_finder().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["models"]["finder_rule_index"] = serde_json::json!(true);
+        v["models"]["backend"] = serde_json::json!("api");
+    });
+    rig.state
+        .credential_store
+        .set(crate::credentials::ANTHROPIC_API_KEY, "sk-ant-test-value")
+        .unwrap();
+    rig.state
+        .projects
+        .set_backend(&rig.project_id, crate::project::ProjectBackend::Api)
+        .unwrap();
+    rig.state
+        .projects
+        .set_client_engagement(&rig.project_id, true, false)
+        .unwrap();
+    std::fs::remove_file(&rig.outage_flag).unwrap();
+    let calls_before = stage_calls(&rig.log).len();
+    let segments_before = crate::run_store::read_record(&rig.run_id).unwrap().segments;
+
+    let job = resume_job(&rig).await;
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    assert_eq!(
+        job.message.as_deref(),
+        Some(crate::client_lock::RULE_INDEX_REFUSAL),
+        "the refusal names its own fix and nothing is appended"
+    );
     assert_eq!(
         stage_calls(&rig.log).len(),
         calls_before,

@@ -672,6 +672,13 @@ pub struct ScanLedger {
     /// tool trace, never from what it said). Empty for a run of the other finder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     finder_coverage: Vec<FinderRepoCoverage>,
+    /// The agent finder's rule index figures (#787, #885), one record for each repository: the
+    /// rules asked, the answers that stood as not applicable and those given from the index line
+    /// alone.
+    /// Operator only, like the coverage block. Empty with the rule index off, for a run of the
+    /// other finder and for a ledger written before the field existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    finder_rule_index: Vec<FinderRuleIndexRecord>,
     /// What the possible-duplicate check's model said about each candidate pair of rows at one
     /// place, and why there is none when the check did not run. Operator-only: the review view and
     /// the internal exports read it, no client package carries it, and no gate reads it. Empty for
@@ -695,6 +702,20 @@ pub struct ScanLedger {
 pub struct FinderRepoCoverage {
     pub repo: String,
     pub pieces: Vec<FinderPieceCoverage>,
+}
+
+/// How one repository's pieces answered their rules with the agent finder's rule index on
+/// (#787). The share of `not_applicable` answers given from the index line alone is what graded
+/// runs judge the index on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FinderRuleIndexRecord {
+    pub repo: String,
+    /// Rules on the pieces' checklists, one for each piece that owed the rule an answer.
+    pub rules_asked: usize,
+    /// Of those, the answers that stood as `not_applicable`.
+    pub not_applicable: usize,
+    /// Of those, the ones given without a whole read of the rule's file.
+    pub not_applicable_from_index: usize,
 }
 
 /// One piece's coverage, taken from the tool trace only.
@@ -2113,6 +2134,19 @@ impl ScanLedger {
         &self.finder_coverage
     }
 
+    /// Record the agent finder's rule index figures for one repository (replacing an earlier
+    /// record of the same repository).
+    pub fn record_finder_rule_index(&mut self, record: FinderRuleIndexRecord) {
+        self.finder_rule_index.retain(|r| r.repo != record.repo);
+        self.finder_rule_index.push(record);
+    }
+
+    /// The agent finder's rule index figures, one entry for each repository. Empty with the
+    /// rule index off.
+    pub fn finder_rule_index(&self) -> &[FinderRuleIndexRecord] {
+        &self.finder_rule_index
+    }
+
     /// Record that the run stopped on an outage. Overwrites: one scan, one record.
     pub fn record_outage(&mut self, record: crate::run_health::OutageRecord) {
         self.outage = Some(record);
@@ -3522,6 +3556,9 @@ fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
 
 #[cfg(test)]
 mod scope_tests;
+
+#[cfg(test)]
+mod finder_rule_index_tests;
 
 #[cfg(test)]
 mod tests {
