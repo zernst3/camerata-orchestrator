@@ -71,6 +71,7 @@ pub(crate) mod export_rules;
 pub mod feature_flags;
 pub mod finding_status;
 pub mod fix;
+pub mod fix_work_counts;
 pub mod follow_reviewers;
 pub mod github_issues;
 mod governed_push;
@@ -2364,6 +2365,12 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     let swept = camerata_api_types::claude_cli::sweep_leftover_system_prompts();
     if swept > 0 {
         println!("removed {swept} leftover system prompt folder(s) from an earlier run");
+    }
+    // Each process's empty working folder for `claude` calls outlives it (#82): remove the ones
+    // a gone process left.
+    let swept = camerata_api_types::claude_cli::sweep_leftover_empty_cwds();
+    if swept > 0 {
+        println!("removed {swept} leftover empty working folder(s) from an earlier run");
     }
     let state = AppState::from_env();
 

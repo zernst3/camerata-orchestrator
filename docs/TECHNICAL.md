@@ -143,8 +143,9 @@ When you run `cargo run -p camerata-ui`:
    it resolves the binary (`CAMERATA_SERVER_BIN` env var, then a binary next to
    the running `camerata-ui` executable, then a `target/debug` dev fallback),
    health-polls `/api/health` for readiness, reuses an already-healthy server
-   already on the port instead of spawning a duplicate, and runs a detached
-   watchdog that kills the child process when the desktop app exits.
+   already on the port instead of spawning a duplicate and runs a watchdog that
+   kills the child process when the desktop app exits (the guard that owns the
+   child reaps the watchdog when it stops the server itself, #82).
    `camerata-ui` no longer has a crate dependency on `camerata-server` at all.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
@@ -701,6 +702,29 @@ One `statvfs` syscall; no shell-out to `df`.
   this decision). Pass 2 — `git worktree prune` across all repo clones (unchanged).
   Both passes are best-effort + non-fatal; the preflight guard (Decision 2) is the
   hard backstop.
+
+### Child processes are reaped (cross-cutting, #82)
+
+`tokio::process::Command` leaves its child running when the future waiting on it is dropped (a
+timeout, a cancelled request, a closed window) unless `kill_on_drop(true)` is set. Every production
+function that builds one sets the flag, hands the command to a helper that does
+(`stream_subprocess_with_stdin` in `crates/agent/src/lib.rs`, `run_with_heartbeat` in
+`crates/checks/src/subprocess.rs`, `run_version_probe` in `crates/checks/src/version_probe.rs`) or
+owns the child through a type whose `Drop` stops it (`PreviewServer`). The spawn reap guard
+(`crates/test-env/tests/spawn_reap_guard/`) holds this mechanically: it reads every crate's source
+and fails on a production construction (a call, or the constructor passed as a function) that is
+neither flagged nor on its reviewed list, on any `Command` it cannot place as tokio's or std's, on
+a re-export or public alias of tokio's `Command` at any visibility and on a reviewed entry whose
+helper or owner no longer reaps the child. Test code is out of its scope: a crate's own `tests/`
+and `benches/` folders, a file whose first lines hold `#![cfg(test)]` and `#[cfg(test)]` items
+with the files they declare. Two limits: it counts flags rather than pairing them with commands
+(two flags on one command cover a second command in the same function), and it does not see a
+qualified-path construction (`<T>::new`). The decision record lists every limit.
+
+The app's own server is a `std::process` child. `ServerGuard` (`crates/ui/src/server_process.rs`)
+owns it from the moment it spawns, so a start given up on during the health wait stops it too, and
+reaps the exit watchdog once the server is gone. The decision record is
+`docs/decisions/2026-06-24_runtime_resource_hygiene.md`.
 
 ---
 
@@ -1941,13 +1965,59 @@ notebook, YAML or `.env` file.
 framework text, and under it the line "Found in:" with up to three signals and "and N more"
 (`camerata_ui_core::scan::ai_app`): "package.json (openai)", "package.json (openai, dev
 dependency)", "npm:openai in supabase/functions/chat/index.ts" or "calls api.openai.com in
-src/ai.ts". A repo with no signal shows neither. The `ai-app` group in the rule table follows when
-the corpus has its first `ai-app` rule (#371).
+src/ai.ts". A repo with no signal shows neither. The corpus's `ai-app` group holds its rules (the
+first landed with #371).
 
-Until the first `ai-app` rule lands, the corpus has no `ai-app` folder. The `DOMAIN_WITNESSES`
-row for `ai-app` is in place, and `DOMAINS_AWAITING_FIRST_RULE` in `propose.rs` exempts it from
-the "no witness names a missing domain" gate; a test fails when the folder appears, which is the
-reminder to delete the exemption.
+`DOMAINS_AWAITING_FIRST_RULE` in `propose.rs` lists the domains that have a `DOMAIN_WITNESSES`
+row but no corpus folder yet, because their first rule has not landed. A listed domain is exempt
+from the "no witness names a missing domain" gate; a test fails when its folder appears, which is
+the reminder to delete the exemption. It is empty now: `ai-app` left it with #371.
+
+### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
+
+Stack detection (`onboard/propose.rs`) adds two labels with no rules of their own. `CHAIN_CLIENT_LIBRARIES`
+is the one table of chain client libraries: each row pairs the dependency file names it is read
+from with the package and the name shown. `ethers`, `viem`, `web3`, `wagmi`, `@solana/web3.js`,
+`@solana/kit` and `@coral-xyz/anchor` count in `package.json` (a quoted key followed by a colon,
+so a package named only like one does not count), `web3` in a requirements file or
+`pyproject.toml` (a whole word, shown as `web3.py`) and `go-ethereum` in `go.mod`. A match adds
+the framework `Blockchain client` and the library to `RepoStack::chain_libraries`, from the
+admitted files and from the dependency files opened for detection only (`go.mod` is one). A
+`Cargo.toml` naming `anchor-lang` adds `Anchor program`. The labels live in
+`camerata_ui_core::scan::chain_stack`, whose `framework_display` gives the stack row its
+"Blockchain client (ethers)" form. No chain domain, rules or secret search exist yet.
+
+`general_rules_only_lines(stack)` derives the general rules line from the stack to domain map
+(`LANGUAGE_DOMAINS`, `FRAMEWORK_DOMAINS`), never from a list of stack names. A detected language or
+framework has rules of its own when its row names a domain outside the defaults
+(`DEFAULT_LANGUAGE_DOMAINS`), the API surface, the always on domains and the cross framework
+domains (`ui`, `fullstack`) that also has rules: a domain in `DOMAINS_AWAITING_FIRST_RULE` (empty
+now) does not count, so such a stack gets the line until its first rule lands. Shared groups such as `sql`, `iac` and `ci-cd` count; otherwise it gets "<Name>: read under the general rules only; no
+rules written for <Name> yet.". Build markers (`Go modules`, `.NET`) are not stacks and get no
+line. A label with no row at all gets the line too, and `GENERAL_RULES_ONLY_WORDING`, next to the
+detection, holds the wording overrides: "Blockchain client (<libraries>): read under the
+general rules only; no blockchain rules yet." and "Anchor program: read under the general Rust
+rules only; smart contract checks are outside this inspection.". A repo whose every stack has a
+group gets no line. The lines reach `camerata count` (`general_rules_only`, text `rules:` lines),
+the preflight wire (`RepoSizeWire::general_rules_only`) and the desktop's pre-start check
+(`OverLimitBlock::general_rules_only`, under "Read under the general rules only"), and Coverage
+(`report_export::coverage_gaps::general_rules_only`, the PDF card and the Not checked sheet).
+
+Coverage's "Rules applied" line per repo (`coverage_gaps::rules_applied`, filled at both export
+sites because it needs the corpus) names the corpus domains of the rules that ran on the repo,
+through `category_display_label`. A repo where none ran says "Rules applied: none ran on this
+repository."; an export without the rule library says the line is not stated rather than guess.
+It is a statement, not a gap: `CoverageGapsJson::is_empty` ignores it, the PDF prints it as
+plain lines under "Checked against:" above the "Coverage, not reviewed this scan" card (which it
+never opens), and the workbook writes it as a row of Rules checked (Area "Rules applied", the repo,
+the areas), never on Not checked, so a clean run keeps "Everything in scope was checked.". A run
+with no rule rows says "No rules were recorded as checked for this inspection." above its Rules
+applied rows, and Start here's Rows count for the sheet includes both. The three new
+`CoverageGapsJson` fields are skipped when empty, so an export with nothing to state keeps its
+shape. `SkippedFileList::finish` moves every `UnrecognizedType` row after every other repo's rows,
+so one repo's images never push another repo's skipped files out of the PDF's capped list. A
+tracked name that is not UTF-8 and of no recognized type is named under the name-not-text
+reason, never silent.
 
 ### `ai_audit.rs` — LLM architectural audit
 
@@ -4252,7 +4322,7 @@ never be the flaky thing that blocks a run.
 
 ```
 ./scripts/self-measurement.sh                      # the gate: ~2 seconds
-./scripts/self-measurement.sh --include-known-red  # also run deliberately-red measurements
+./scripts/self-measurement.sh --include-known-red  # also run the known-red parity tests (none today)
 ./scripts/self-measurement.sh --help
 ```
 
@@ -4289,9 +4359,11 @@ an exporter should be able to ask the one question that matters in two seconds. 
 runs in CI as its own named job, in parallel with the test gate
 (`.github/workflows/ci.yml`).
 
-`--include-known-red` exists for the next deliberately-`#[ignore]`d measurement.
-There are none today: the one it was created for (an absorbed merge site
-observable in no artifact) was fixed, and its assertion now runs green by default.
+`--include-known-red` is not a home for an ignored measurement: a deliberately red
+measurement is never ignored (#361, see CONTRIBUTING "Ignored tests"). It stays red,
+and so does the branch, until the fix lands. The one the flag was created for (an
+absorbed merge site observable in no artifact) was fixed, and its assertion now runs
+green by default, so the flag adds nothing today; retiring it is a follow-up.
 
 ### The requirement-traceability gate
 
@@ -6043,6 +6115,59 @@ node.
 
 ---
 
+### The detail's undo bar and Reapply (#779)
+
+`crates/ui/src/cockpit/site_detail.rs`. **Reapply** on a stale decision posts a new decision with the
+stale record's state and reason (`reapply_decision_request` in `crates/ui-core/src/edits.rs`). The
+stale record reaches the row whole from the server (`stale_decision`, built by `decision_by_id` in
+`crates/server/src/review_view/rows.rs`), and the button is drawn only when the row carries it, so
+the reason the request carries is always the record's own. The undo bar after an edit, a merge or a
+Reapply is the first thing in the pane, above the head: the head's chips come and go with an edit or
+a decision (the "edited" chip leaves when an edit is undone, and the head can wrap onto one line
+less), and anything below it moves with them, but the bar must stay where a second click lands.
+When its five second window closes it is drawn spent (`undo_banner`: its words stay, its button is
+disabled and hidden) instead of being removed, and it is dropped only when the cursor moves to
+another site (`keeps_undo_on_site_change`, called from `DetailCtl::reset`). Removing it moved
+everything under it up by its height: a press aimed at a stale decision's Reapply could land on
+**Confirmed** and record the row as Confirmed with no reason. The click-through
+`the_undo_window_closing_does_not_move_the_pane_under_the_pointer` pins the decision buttons'
+position across the close.
+
+The words of the bar (not its countdown, which is `aria-hidden`) are a `role="status"` region;
+spent by the window closing, the words stay and a visually hidden "Undo no longer available"
+follows. Pressing the undo (`undo_now`) calls `DetailUndo::spend`, which only marks the entry used
+(button disabled at once, so a double click is safe) and leaves the bar spent instead of removing
+it. The words become "Undone." (`mark_undone`, with no hidden text, since the words already say it)
+only in the `Ok` arm of the write, and only if the bar is still that entry (`armed_at_ms`); on
+failure the words stay and the notice carries the error, so the bar never claims a success that did
+not happen.
+
+The same rule covers the undo docks above the columns: `tree-undo-dock` in the Tree
+(`crates/ui/src/cockpit/tree.rs`) and in the Escalations lane (`queue.rs`; both draw `TreeUndoBar`
+from `dock_banner`). The dock sits above the detail column, and the detail's Confirmed and Tech debt
+buttons arm it through `decide_site`, so a dock that vanished with its window moved the whole pane
+up about 50 px. The dock now stays, drawn spent (`.pane-undo.spent`, button disabled and hidden),
+until the next decision replaces it or the lane is left. It is not dropped on a cursor move: that
+would move the pane under the pointer again. `TreeUndo::spend` and `TreeUndo::mark_undone` work as
+for the detail, and the undo clock ticks only while a window is open. Click-throughs:
+`the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer` and
+`the_escalations_undo_dock_closing_does_not_move_the_lane` for a closing window,
+`pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere` for the detail's
+Undo edit and `pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move` for the
+dock's own Undo.
+
+The review lanes' three undo bars (the detail's, the Tree dock and the Escalations dock) read their
+time through one seam, `crates/ui/src/cockpit/undo_clock.rs` (`now_ms`). In the product it is the
+real time since the pane started: the window is the real five seconds. The manual clock is compiled
+in only with the `liveview-review` feature, the click-through build; there, when
+`CAMERATA_UNDO_CLOCK_FILE` names a file, the clock reads its milliseconds from that file instead,
+and a missing, unreadable or garbled file falls back to the real clock. Without the feature the
+variable is never read, so it has no effect on the shipped binary. The click-through harness gives
+every stack such a file holding 0, so no window closes by itself; a test closes the open windows
+with an explicit step, `Stack::close_undo_windows` (the clock jumps 10 s), and waits on the state
+change a click causes, never on time. A test that races a five second clock is a test that depends
+on the machine. The scan findings table's undo keeps its own clock.
+
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
 > Added 2026-11-18. Source: `crates/cli/src/main.rs` (the clap definitions and their help text) and
@@ -6108,7 +6233,7 @@ What a run reads is what it bills, from one list. A project's Excluded by agreem
 
 **Secret search over files the inspection prunes (#619, `onboard/secret_only.rs`).** Files `is_noise_path` prunes (build output, dependencies, lockfiles, minified bundles, source maps, codegen) are still opened by the secret-shaped floor rules (`audit::SECRET_SHAPED_RULES`: `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`), with no model call. `WalkSink::classify` names each one after the exclusion check (an agreed exclusion wins, so none is named) and before the noise return: `secret_only::class_of` gives its class (`SecretOnlyClass`: `Lockfile` by `NOISE_FILES`, `Vendored` by `VENDORED_DIRS` such as `node_modules`, `vendor`, `Pods`, `.venv`, else `Generated` by name or folder) or `None` for version control's data (`.git`, `.svn`, `.hg`), the engine's own output, a folder named in `CAMERATA_SCAN_EXCLUDE_DIRS` and a binary extension (`BINARY_EXTS`). The list is `ExtractedRepo::secret_only` (path, class, size; never content) and is not part of `files`, the counted lines, the billed count or `excluded_noise_paths`. Limits: a file over `MAX_SECRET_SCAN_BYTES` (20 MB) is counted and never opened (not searched, and its name is not checked either: it never reaches `audit_unread_paths`); one run opens at most `MAX_SECRET_ONLY_TOTAL_BYTES` (256 MB, a budget of its own so a vendored tree cannot use up the over-limit files' 200 MB) in path order, every read is charged, whether or not the file decodes (a file that does not fit is not searched); a repository names at most `MAX_SECRET_ONLY_FILES` (100,000), the rest are counted in `ExtractedRepo::secret_only_unnamed` (tests set a small limit with `files::with_secret_only_limit`). Untracked files that are not ignored are walked and searched as well as tracked ones; ignored and never committed ones are not walked. Binary extensions, `.git`/`.svn`/`.hg`, the engine's own output and folders in `CAMERATA_SCAN_EXCLUDE_DIRS` are in no count. A search task that panics keeps the run's byte budget, is not recorded as having run, and records a failed pass (`secret_only::settle_join`, `FAILED_PASS_NAME`). `enrich_secret_context` builds the `.gitignore` matcher once per call and `attach_secret_history_capture` asks git once per distinct path. **Measured (not a gate):** on a synthetic vendored tree built in a temp dir (20,000 package folders of about 10 KB each, 195 MB, ignored harness `secret_only_perf_on_a_large_synthetic_vendored_tree`), a debug build on a loaded laptop took 1.8 s to walk and name the files and 37.9 s to search them, which is the worst case the 256 MB budget allows; a release build is faster. `secret_only::search` opens one file at a time (blocking IO, one `spawn_blocking` per repo) and returns the rows (the same `secret_findings_in` and `enrich_secret_context` steps as the over-limit files) and the counts per class. The counts are `SkippedTotals::secret_only` (`SecretOnlyTotals`: `files` met and `searched` per class), outside `SkippedTotals::total` because these files are in the excluded-noise figure, not in the files-not-read list; `coverage_gaps::skipped_summary_sentence` states them with `secret_only::coverage_sentence`, which names the limits and, when a file the architectural check may be given as reference text was met (`SecretOnlyTotals::reference_files`, counted in the walk from `is_generated_only_noise`; not for `dist/`, minified bundles or source maps), that generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still reach the architectural check as reference text (`ReferenceFiles`, unchanged). The method text (`inspected_types_sentence(pruned_searched)`) claims the search only when `skipped_totals.secret_only.ran` is true and says "were not searched for secrets in this run" otherwise, and "the secret search met none of them in this run" when it ran and met none (`inspected_types_sentence(Option<bool>)`). A link or a path that is no longer a regular file is never opened and is not charged to the budget. The list-limit test hook (`with_secret_only_limit`) is `cfg(test)` and resets itself when the test panics. The non-git walk (`read_local_repo_files_noise_denylist`) still does not descend into noise folders (it cannot tell committed from installed), so there only lockfiles and files named as generated are searched; the git walk sees exactly the tracked files (`git ls-files` union) plus untracked, non-ignored ones. The label of a file that declares itself generated is `GENERATED_FILES_LABEL` ("generated: searched for secrets and by the linters, not billed"): the linters run over the folder as they do over any file, so "secrets only" was wrong.
 
-Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed dependency file that AI detection parses (`Pipfile`, `Gemfile`, `Directory.Packages.props` and the .NET project files) is also opened by stack detection for AI detection alone (`ExtractedRepo::ai_detection_only`, see the AI detection section); it is still not inspected, billed or counted. It keeps its listing. A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
+Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed dependency file that AI detection parses (`Pipfile`, `Gemfile`, `Directory.Packages.props` and the .NET project files) is also opened by stack detection for AI detection alone (`ExtractedRepo::ai_detection_only`, see the AI detection section); it is still not inspected, billed or counted. It keeps its listing. A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. Smart contract code (`SMART_CONTRACT_TYPES`: `.sol`, `.vy`, `.move`, `.cairo`) is in `NOT_INSPECTED_TYPES` and is split off by `files::is_smart_contract_type` into its own reason (`SkipReason::SmartContract`, "Smart contract code (outside this inspection)", preflight `smart_contract_paths`). Every other file nothing claims is no longer only tallied: the walk lists its path in `ExtractedRepo::unrecognized` (never opened), and it reaches every surface as `SkipReason::UnrecognizedType` ("File type not recognized"), with one line per type, "File type not recognized (.zzz, 2 files)" (`files::unrecognized_type_line`), from `ScanInputFacts::unrecognized_types` in Coverage and the Not checked sheet, from `scope::not_read_rows` in the start warning, and from `RepoSizeWire::unrecognized_types` in the pre-start check, where each group is a row that expands to its paths (`source_ui::NotReadRowView`, ids `not-read-row-N`, 100 paths shown then "and N more"). The pre-start rows are information only and never hold Start. The operator tally `unclassified_types` is unchanged. The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
 
 * `CAMERATA_DISABLE_DEP_AUDIT` (turns the dependency audit off; a test seam, never for production), `dep_audit.rs`;
 * `CAMERATA_NO_KEYCHAIN` (do not read the OS keychain; a test seam that adds no credential source), `crates/llm/src/credentials.rs`;
@@ -6165,7 +6290,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
 | `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|pack] [--force]` | Write a demo review project into a data directory through the server's own stores. `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
-| `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A cut-off last line or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
+| `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A line cut off part way (wherever it sits) or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
@@ -6993,6 +7118,41 @@ one line is six rows under six rule nodes. `merge_places` makes the place the ke
   carried. No row is removed, hidden or re-rated, and no `merged_into` decision is written: the
   reviewer's place decision is `place:<id>`.
 
+### One grouping, one class, open and to do (#285)
+
+Each of these is computed in one place on the producer side; the release gate keeps its own copy
+on purpose, because a check that calls the code it checks proves nothing.
+
+- **The grouping.** `review_tree/places.rs::group_by_place` is the one function that groups rows
+  into places, by `place_key` (repo, path and line; for a whole-file row its rule as well and, for a
+  dependency advisory, its package), in the order places first appear, each with its rows in the
+  order they arrive. `places_of` (the counts, the PDF's grid, All problems and the place classes of
+  every Fix), `merge_places_where` (the stored places and the export's carriers: the groups of two
+  or more rows, in key order), `PlaceMergeBlock::of` (the places out of the ledger block) and the
+  "three things" box (the class of each place of the matrix) all go through it. The gate's recount
+  (`release_gate/counts_check.rs`) keys and tallies the package's JSON rows itself.
+- **The class.** `FixClass` is the one class of a place and of a Fix: `Order(First | Next | Later)`,
+  `NeedsDecision`, `InformationOnly`, `AcceptedRisk`. A place takes it from its rows by the fail
+  closed precedence of `class_of_place` (a held row first, then the earliest order, then
+  information only, then accepted risk; an unknown bucket or no row needs a decision). A Fix takes
+  it from its places by `class_of_fix` (the earliest order among its places for action, else needs
+  a decision, information only, accepted risk, in that order). A place's class is the class of a
+  Fix of that one place. The PDF data's pattern carries the class typed as `fix_order` and writes it
+  as the Fix plan's word (empty for accepted risk); no producer compares a class word, and
+  `order_rule_tests.rs` scans the source for one.
+- **Open and to do.** A row is open while no closing ruling (False positive or Ignored) stands on
+  it; open decides which row heads a place (`PlaceNode::head`). A row is to do while its change is
+  still to make: a problem that no reviewer's acceptance, baseline record or waiver covers
+  (`xlsx_export/sheets.rs::row_is_to_do`, which the Fix facts also read); to do decides what the Fix
+  plan, the tickets and the Fix counts list. The places of a Fix that are still to do are its
+  `to_do` sites and `to_do_places` (the PDF data's `to_do_places`). The Fix plan's decision word
+  Open (a rule with a place nobody has decided) is a client word and is unchanged.
+- **Drift.** `report_export/count_surfaces_drift_tests.rs` exports the sample inspection, the
+  full-size rehearsal's saved report and the two model stages saved runs, takes every number, every
+  text holding a digit and every Fix order or class word from the PDF data, `json/inspection.json`
+  and the workbook, and holds them to `tests/fixtures/count_surfaces/before.json`, written on the
+  commit before #285.
+
 ### Rulings at a place (#333)
 
 A closing ruling (False positive or Ignored) closes only the rule it names. The record says what it is
@@ -7539,6 +7699,80 @@ The owner is asked to confirm this order on the pull request.
 
 **What comes later.** The coordinator (#670) improves the prediction, joins Families whose real diffs overlap and splits a Family into a "lands after" pair. The pair check (#669) proves every pair of pull requests merges in either order. The write jail (acceptance criterion 3 of #668, on the governed run engine #658 and the admission check #664) refuses a write outside the Family's write scope and sends the Fix back to the coordinator to re-plan. Branch names, storage and the Family rows in the Fixes view (#399) are later stories too.
 
+## 6u. Model call sites and model ids (#458)
+
+**What it is.** The deterministic extractor that answers "which models does this product call" from the code alone: every call to a model SDK in JavaScript, TypeScript and Python, with its library, provider, operation and model id. It builds the call sites of the AI surface map (6r) and leaves every other section "not extracted" for the stories that fill it. It lives in `crates/checks/src/model_calls/`, a module of its own so the `ai_app/` folder that other AI stories edit stays untouched. `model_call_inventory(repo, domain)` is the entry point, and with `AiAppDomain`, `ModelCallInventory`, `UnreadFile` and `MAX_MODEL_ID_CHARS` the whole public surface; the SDK table is crate-private. `ModelCallExtractor` implements the registry's `AiExtractor` and is crate-private (no registry-shaped API ships before the wire-up), and the wire-up must not use it yet: `Found` has no channel for unread files, so a file too deeply nested to read would disappear with no trace. Until `Found` carries unread files (#725), the wire-up (#835) goes through `model_call_inventory`. Not wired into the inspection yet.
+
+**The gate and absence.** It runs only when the `ai-app` domain is armed: the caller passes `AiAppDomain::Armed` or `NotArmed`, the decision stack detection made (#370), rather than the extractor deciding again. Not armed returns `None`: a repository with no AI library has no inventory, not an empty section. Armed with no call site gives an empty map.
+
+**What counts as a call.** It reads syntax trees (the tree-sitter grammars the highlighter and the extractor layer use), so a comment or a string that names an SDK is never a call, and it skips test code (`extract::paths::is_test_path`), vendored and built code (`node_modules/`, `dist/`, `build/`, `.next/`, `vendor/`, `site-packages/`, virtual environments, `*.min.js`, `*.d.ts`). Imports are resolved first (ES imports, `require`, dynamic `import()`, `npm:`, `jsr:` and CDN specifiers with versions dropped; Python `import` and `from ... import`). A call is then one of: a method on a client the file constructs (`new OpenAI()`, `anthropic.Anthropic()`, a class field, `self.client`, `with Mistral() as m`), on an inline construction or on a module that is itself a client (Python `openai.chat.completions.create`); a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`, `generateText(...)`, `GenerativeModel(...)`, `init_chat_model(...)`); or a table method of two segments or more whose client is made in another file, when the call names a model. That last kind names the library by the call's shape (every library that has it, sorted: `@mistralai/mistralai or openai`; a JavaScript `messages.create` names every `@anthropic-ai/` package that carries it, the main SDK and the cloud packages, since the cloud clients carry the same resources) and says the provider is not determined. A client stored in a local variable is that client only inside its function, so two functions that each make a `client` of a different SDK do not hide each other's calls. An assignment with no declaration (`client = new Anthropic()` after `let client = new OpenAI()`) belongs to the nearest function that declares the name, else to the whole file; a Python name a function declares `global` is the module's variable, visible in the whole file. When one variable holds clients of more than one SDK at the same scope (`if a: client = OpenAI() else: client = Anthropic()`, or `let client` set in two branches), every one of them is kept: the call is listed when any of them has the method, the entry names each library that has it and the provider is not determined ("the variable holds clients of more than one SDK"). In Python, `with_raw_response` and `with_streaming_response` between a resource and its method (`client.chat.completions.with_raw_response.create(...)`) are read through, since they return the same call's raw or streamed response. When the variable holds an SDK client in one branch and an imported class that is not one in another, the provider is not determined ("the variable may hold an SDK client or another object"). A receiver constructed from an imported class that is not an SDK client (a messaging client's `messages.create`) is never read as a model call. A class imported from a module a table row lists, or in JavaScript from the npm scope of a listed package (`@anthropic-ai/`), is not known to be a non-client: the next cloud class an SDK adds stays open to the shape rule, with the provider not determined.
+
+**The table.** `model_calls/table.rs` is the one list of SDK shapes: OpenAI, Anthropic (with its clients for Amazon Bedrock, Google Vertex AI and the other cloud classes the Python package exports, and the JavaScript `@anthropic-ai/bedrock-sdk` (with its `AnthropicBedrockMantle`), `vertex-sdk`, `aws-sdk`, `foundry-sdk` and `google-cloud-sdk` packages), Mistral, Google Gen AI and the older Generative AI SDK, the Vercel AI SDK with its provider packages, LlamaIndex and the LangChain model wrappers with `init_chat_model` and LangChain's provider keys, each in each language it ships. Each row names its client classes, the methods that call a model, the constructors and functions that name one, where the model id sits and how it was checked: the public reference read and the date (2026-12-06; the rows the round 1 review named were read again on 2026-12-07, each from its own package page), with any further page read for a name the main page does not show (`also`), or, for the few rows whose page could not be read (the deprecated Google JavaScript SDK, LlamaIndex.TS, some LangChain and LlamaIndex partner packages), the reason. Not in it: image, audio and moderation endpoints (the map's operations are generation, embedding and agent runs; #836 adds them), Anthropic's `messages.batches.create` (the model sits in each request's `params`), OpenAI's older `beta.chat.completions.runTools` (the current helpers page names only `chat.completions.runTools`, which is in it) and plain HTTP calls with no SDK (#723). The older Google SDKs make a model object first, so `getGenerativeModel` is the call site with the operation not determined.
+
+**The provider.** The SDK's own, lowercase. For the Vercel AI SDK it comes from the provider function in the model value (`anthropic("...")`, `openai.embedding("...")`, a `createOpenAI` provider); a gateway string (`"anthropic/..."`) leaves it not determined. For a Vercel provider package outside the table (`@ai-sdk/azure`, a `createAmazonBedrock` provider) the provider and the model id are not determined, and the reason names the package. For `init_chat_model` it is the `model_provider` keyword (read as LangChain reads it: `-` as `_`, lowercase) or else the `key:` prefix of the model id, each only when it is a key of LangChain's provider list, a table row with its check date: `openai`, `anthropic`, `google_genai` and `mistralai` map to the table's `openai`, `anthropic`, `google` and `mistral`. Any other listed key (`groq`, `azure_openai`, `bedrock`) leaves the provider not determined with the key named, and a prefix outside the list (`ft:...`, `llama3:8b`) is not a provider at all. A hosted client (`AzureOpenAI`, `AnthropicBedrock`, `AnthropicVertex` and the other Anthropic cloud classes) or a client with its own base URL (`baseURL`, `base_url`) leaves it not determined with the reason.
+
+**The model id.** Exactly one of the four `ModelId` cases: a string literal (a template string without substitutions counts); a module-level constant in the same file, or a property of a module-level constant object, dict or class, with its name (`SUMMARY_MODEL`, `CONFIG.models.chat`, `SETTINGS["chat_model"]`; when one constant refers to another, the one that holds the value), up to 8 constants deep (a key written twice in a constant object or dict gives the last one, as the language does, and a spread or `**` after it makes the value not determined, since it can replace it); the default of an environment lookup with the variable's name (`process.env.X ?? "..."`, `process.env["X"] || "..."`, `import.meta.env`, `Bun.env`, `Deno.env.get("X") ?? "..."`, `os.getenv("X", "...")`, `os.environ.get("X") or "..."`), also through a constant; or not determined, with a plain reason: a parameter (naming the function), an import (naming the module, not followed), an environment variable with no default, a variable set inside the function, a module variable that is not a constant or a Python name written twice, a constant object or dict the file writes into at the model's key, a template string with substitutions, a value computed at runtime, a request built outside the call (an options identifier that is not a module constant, including a parameter that shadows one, a spread with no model key or a spread after it, which can replace it) or no model named at all, where the library's default applies. A Python name counts every write at module scope, a `from x import *` (which can rebind any name), inside `if`, `try`, `with`, `for` and `while` blocks too, through `global` in a function, as a tuple, `for` or `with` target and as an import of the same name. A write into a constant's keys counts anywhere in the file unless a parameter or local shadows the name there: `CONFIG.model = ...`, `CONFIG["models"] = ...`, `delete`, `Object.assign` and `Reflect.set` in JavaScript, `SETTINGS["k"] = ...`, `Config.MODEL = ...`, `del`, `update`, `setdefault`, `pop`, `setattr` and `delattr` in Python, each also when it writes a key that holds the model id or one inside it. A class attribute also written inside a block of the class body or through `cls.MODEL = ...` in a method is not settled. A literal longer than 128 characters or shaped like a key or token is never copied.
+
+**Fail closed.** A file nested deeper than the walkers accept (400 levels) is not silently dropped: `ModelCallInventory::unread` names it with the reason, for the coverage statement (#725). Files are read in parallel; a reader that stops unexpectedly names every file in its group as unread. The registry's `AiExtractor` has no channel for unread files, which is why the wire-up goes through `model_call_inventory` (above).
+
+**Out of scope.** Following imports into other files (the default on #458's open question: "not determined" is shown, because following imports is where deterministic extraction turns into guessing), plain HTTP calls to a provider with no SDK (#723 owns them; the sample test names its key `edge-function-provider-fetch` as a known gap, so it cannot pass silently), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter notebook cells, other languages and the runtime a call runs in (`context.runtime`, which the browser rule's runtime decision fills once #371 lands).
+
+**Planted cases.** In the sample app: `js-service/` (a literal, a constant, an environment default through the Vercel AI SDK, a parameter and an import) and `py-service/` (a literal, a constant, an environment default, an import and two SDKs in one file), each with its key file under `planted/` (issue 458), plus twins with no key file (`js-service/src/mentions-only.js`, the settings files and `py-service/tests/test_reply.py`). `acme-no-ai-sample/` is a made-up app with no AI library and look-alike calls, for the absent case. `model_calls/tests/` runs everything through the entry point: a positive case and a negative twin per SDK and language, the six acceptance criteria, the two-SDK case, the edges, the round 1 review findings (`review_clients.rs`, `review_values.rs`), the round 2 review findings (`review_round3.rs`), the mutation kills (`mutation_kills.rs`, `mutation_kills_round2.rs`, which also reads every table row by a call) and the planted cases (armed by the same `camerata-ai-detect` stack detection runs).
+
+## 6u2. Fix work counts (#412)
+
+**What it is.** `crates/server/src/fix_work_counts.rs`: `fix_work_counts(&FixWorkInput)` computes every number about the Fix work in one pure call, so the engagement strip, the Findings view, the pull request text and the fix record (#399, #410, #413) read the same numbers and cannot disagree. It reads no file, stores nothing and makes no model call. `FixWorkCounts` is the one counts object of the Fix work; the name `FixCounts` stays with the package's own Fix counts in `report_export/counts.rs`.
+
+**The unit.** A finding is a place with a problem in the sealed package: one of `problems.total` of the package's counts object, never a row. `FindingKey` holds the site key of the row that heads the place; an error names the finding by the Row id the package prints for that row (`FindingKey::printed_id`), and each `per_finding` entry carries that Row id (`row_id`) and never the raw site key, which is not serialised. A place beside a ruled-out row (`problems.beside_ruled_out`) has no row of its own and so no Row id: the function refuses a package with one, as the release gate already does.
+
+**Inputs.** The sealed package's own `ReportCounts` (the before counts are a copy of it, never a recount); every sealed finding with its severity and sealed class (`FixClass`); the engagement's Fixes, each with the findings it holds and its state from `fix_state` (#404, section 6s; an excluded Fix is Not requested, so scope enters through the state); the owner's Fix-time decisions per finding (#403): accepted by the client, ruled out or "Fix it" on a finding that needs a decision, with the client person when the owner recorded one. The sealed findings must match the sealed counts (the total, the four classes and the four severity tiers), or the function refuses: the list and the counts would describe two different packages. The adapter that builds the list (#399) builds it from the package's places with `review_tree::places_of`, one entry per place, never by hand from rows: a place with one held row and one row to act on at the same line is one finding that needs a decision.
+
+**Where each finding is counted.** Exactly once, in the first that applies: held by a Fix, under the Fix's state (a finding that needs a decision only once "Fix it" is recorded for it); accepted or ruled out at Fix time; otherwise by its sealed class.
+
+| Sealed class | In a Fix | Accepted or ruled out at Fix time | Neither |
+|---|---|---|---|
+| For action | the Fix's state | accepted or ruled out | error: missing |
+| Accepted | the Fix's state | accepted or ruled out (counted at Fix time, once) | accepted, decided in the sealed inspection |
+| Information only | the Fix's state | accepted or ruled out | not attempted: information only |
+| Needs a decision | the Fix's state with "Fix it" recorded, otherwise awaiting a decision | accepted or ruled out | not attempted: awaiting a decision |
+
+A place that needs a decision is one where any row is held; its other rows can sit in a Fix of the plan. Without the owner's "Fix it" choice the place stays awaiting a decision even when that Fix reaches Verified, so no place counts as fixed with a row nobody decided.
+
+**A place held by more than one Fix.** The package's Fix plan can list one place under two Fixes (`FixShare`). The caller passes each Fix's real membership; the function counts the place once, under the least advanced Fix that holds it, in the #404 order (`family_state`: Not requested never decides while a requested Fix holds the place, and among Fixes of the same rank the first listed decides). The place counts as fixed only when every Fix that holds it counts as fixed, so a place shared by a Verified Fix and a To do Fix is To do, and one shared by a Verified Fix and a Not requested Fix is under Verified but not fixed (`fixed: false` on its entry, not in `findings_fixed`). `per_fix` gives each Fix both numbers: `findings`, the places counted under it, and `held`, every place it lists, so a Fix that shares a place shows it in `held` only.
+
+**States.** Nine counts, over Fixes (`fixes`) and over the findings counted under them (`findings`):
+
+| Fix state (#404) | Counted as |
+|---|---|
+| Not requested | Not requested, on its own |
+| To do, Stopped | To do (a stopped Family is back to "Ready to run", #401) |
+| Building; Claimed fixed with evidence missing | Building |
+| Claimed fixed with a known failure (tests newly failing, review sent back, new problems) | Still open |
+| Still open | Still open |
+| Could not verify | Could not verify |
+| Approved not verified | Could not verify, never Verified (A3); also in `approved_not_verified` |
+| Awaiting approval | Awaiting approval |
+| Verified fixed | Verified |
+| Delivered, verified or not | Delivered; not verified also in `delivered_not_verified` |
+| Merged, verified or not | Merged; not verified also in `merged_not_verified` |
+
+Delivered and Merged keep a separate not-verified count (`delivered_not_verified`, `merged_not_verified`), and every screen that prints Delivered or Merged prints it as "<n> delivered, not verified yet" (or "<n> merged, not verified yet") (#399, #413; ruled by the PO on #412). The words come from one place, `StateCounts::not_verified_lines` on the constants `DELIVERED_NOT_VERIFIED` and `MERGED_NOT_VERIFIED`, so both screens print the same sentence. `findings_fixed` counts the findings every Fix of which counts as fixed (`FixState::counts_as_fixed`). Accepted carries when it was decided (`in_sealed_inspection`, `at_fix_time`); ruled out is a plain count, since a ruled-out row is never a problem of the sealed package and so every ruled-out finding was decided at Fix time; per finding, both carry the client person who decided when the owner recorded one; not attempted carries why (information only, awaiting a decision). `per_finding` lists every sealed finding in the package's order with its Row id and where it is counted; `per_fix` lists every Fix with its state, whether it counts as fixed, the findings counted under it, the findings it holds and the severity tiers of those counted. The strip's seven numbers come from `fixes.strip()`: To do, Building, Awaiting approval, Verified, Delivered, Merged, Not requested. The strip (#399) counts Fixes and also shows Could not verify and Still open whenever they are not zero, so it adds up to the number of Fixes.
+
+**The identity.** The nine finding states plus accepted, ruled out and not attempted equal the sealed `problems.total`, and the nine Fix states equal the number of Fixes. `FixWorkCounts::check` (`adds_up` is `check().is_ok()`) checks every part against `per_finding` and `per_fix`: every total and sub-count (accepted, ruled out, not attempted, findings fixed); each of the nine states over findings and over Fixes, one by one, so a count cannot move between two states; each `per_fix` row (its state, whether it counts as fixed, which only Verified, Delivered or Merged can and Verified always does, its finding count, its severities and that it holds at least the findings counted under it); each finding counted under a Fix (the Fix has a row, the finding has the Fix's state and is marked fixed only under a Fix that counts as fixed); the findings' severity tiers against the sealed tiers; Delivered and Merged not verified exactly and Approved not verified no larger than Could not verify. They hold by construction once the input is accepted, and the function checks them again before it returns, in every build: a broken part is a `CountsError` (`DoesNotAddUp` or `StateDoesNotAddUp` with the counted and the expected number, `MoreThanItsWhole`, `FixRowWrong` naming the Fix, `FindingWrong` naming the finding), never an `Ok` with numbers that do not add up. Every refusal returns nothing counted and its text starts with "Counts do not add up. Export is blocked." and names the finding:
+
+- missing: a finding for action in no Fix and with no decision;
+- counted twice, naming both places: a finding twice in one Fix; in a Fix and accepted or ruled out at Fix time; decided twice (including "Fix it" and another decision);
+- chosen to fix but in no Fix: a "Fix it" choice on a finding no Fix holds;
+- chosen to fix without a decision to make: a "Fix it" choice on a finding the sealed inspection does not list as needing a decision (only such a finding has the choice, so a stray one points to a #403 bug);
+- not in the sealed inspection: a finding a Fix or a decision names that the sealed package does not have;
+- a sealed finding or a Fix listed twice;
+- a sealed list that disagrees with the sealed counts (naming the count);
+- a sealed package with places beside a ruled-out row.
+
+**The caller's rule.** Each Fix is passed with the findings it holds now, shared places included. A finding the owner accepted or ruled out at Fix time (#403) leaves every Fix's list, and one the owner chose to fix joins one, with its "Fix it" choice passed as a decision. A Fix-time acceptance or ruling out of a finding a Fix still holds is refused as counted twice, never resolved silently in favour of either.
+
+**Tests.** `fix_work_counts_tests.rs`: the made-up `acme-shop` engagement gives the strip "To do 4, Building 2, Awaiting approval 1, Verified 6, Delivered 3, Merged 2, Not requested 1" from one call and every other count; every Fix state maps to its count, with a known failure as Still open; a shared place counts under its least advanced Fix and is fixed only when every holder is; a finding that needs a decision counts under its Fix only with "Fix it"; the identity over every mix of three Fixes in every state, with a shared place, a held undecided place and each of the three decisions (10,125 runs); a tampered counts object fails `check` for every part, including a count moved between two states, each `per_fix` field, a finding's severity and a fixed mark moved to a To do finding, and `finish` returns the error; a sealed accepted finding also accepted at Fix time counts once, at Fix time; the not-verified lines use the ruled words; each refusal and its text; the Row id in the JSON and no raw key; the before counts equal `report_counts` of a made-up sealed report exactly, through the existing counts path.
+
 ## 6v. Scheduled inspections: the schedule record (#491)
 
 **What it is.** One schedule per inspection project: when the project is re-inspected and whether that is paused. The record and its validation are pure (`crates/app-core/src/inspection_schedule.rs`); the store is `ScheduleStore` (`crates/server/src/schedules.rs`). Nothing is wired into the app yet: the Schedule panel (#500) and `camerata schedule set | show | pause | resume` sit on it later, once the spend limit setting (#673) and the key check (#505) exist to supply the live facts.
@@ -7578,7 +7812,7 @@ Resuming a paused schedule runs the same key check (`validate_resume`, through `
 {"slot":{"month":"2026-11"},"trigger":"catch_up","at":"2026-11-03T10:40:00Z","run_id":"run-acme-shop-1103","event":"failed","reason":"Stopped by a provider outage. Not complete: 1 part did not run."}
 ```
 
-`event` is `claimed` or an outcome. `run_id` is left out until a run exists. Times are UTC to the second and always passed in. Lines are only ever added: the file is opened to append, a line is written in one write and synced before the append returns. When the append created the file, the folder that holds it is synced too, and when it created the folder, so is the folder above it, so the first claim of a project survives a crash as well. When the file ends part way through a line (a write cut off by a crash), the next line starts on a line of its own, so it is not glued to the cut one. Reading keeps every line that reads; a cut-off last line is reported as torn and any other unreadable line as unreadable; blank lines are skipped. A caller that decides from the history (the due decision, #492) must refuse on an unreadable line, because it may have been a claim. A project with no file has an empty history; any other read failure is an error, never an empty history.
+`event` is `claimed` or an outcome. `run_id` is left out until a run exists. Times are UTC to the second and always passed in. Lines are only ever added: the file is opened to append, a line is written in one write and synced before the append returns. When the append created the file, the folder that holds it is synced too, and when it created the folder, so is the folder above it, so the first claim of a project survives a crash as well. When the file ends part way through a line (a write cut off by a crash), the next line starts on a line of its own, so it is not glued to the cut one. Reading keeps every line that reads; a line cut off part way is reported as torn wherever it sits (#492 round 2 ruling) and any other unreadable line as unreadable; blank lines are skipped. A cut line is a write that never finished: the last line with no line end that does not read, or a line whose JSON runs out before it closes, also when the rest of it is the zero bytes a crash can leave. A cut write never returned, so no run started from it. A caller that decides from the history (the due decision, #492) must refuse on an unreadable line, because it may have been a claim. A project with no file has an empty history; any other read failure is an error, never an empty history.
 
 **Outcomes.** Running, Waiting for review, Signed off, Released, Nothing changed, Not run, Paused, Failed, Stopped at the spend limit, Stalled, Interrupted, Missed, Skipped and Dismissed (the words of the flow on #271). Every outcome but Running ends the run ("final for the run"). Four close the slot and nothing may follow them: Released, Nothing changed, Skipped and Dismissed. Not run and Missed do not close it: the flow on #271 offers **Run again** and **Skip this slot** on a Not run row (#496, #502) and **Dismiss** on a Missed item, whose reason goes to the history (#502). Four are complete (the run did all its work): Waiting for review, Signed off, Released and Nothing changed.
 
@@ -7617,7 +7851,43 @@ Partial means the run store's state is incomplete or the check refuses the repor
 
 **Smoke test.** Set `CAMERATA_DATA_DIR` to an empty temporary folder, copy the made-up fixture `crates/cli/tests/schedule_history/acme-shop.jsonl` (three slots) into `<dir>/camerata/schedule-history/`, run `camerata schedule history acme-shop`, expect three rows newest first: 2026-11 Catch-up Failed, 2026-10 Monthly Missed, 2026-09 Monthly Released on 2026-09-05, each with its reason. "Claimed at" is UTC and says so; "Released on" is the local date (the fixture's release, 15:10 UTC, is 5 September in every zone from UTC-12 to UTC+8).
 
-**Later.** The claim under a file lock and the due decision (#492, which extends this store), the run-due command that writes the lines (#499), the Schedule history view (#419, #500) and the failure report (#504).
+**Later.** The run-due command that writes the lines (#499), the Schedule history view (#419, #500) and the failure report (#504).
+
+## 6x. When a schedule is due (#492)
+
+**What it is.** One pure function decides whether a project's schedule is due, and a slot can start at most one paid run, ever: a trigger that fires twice is a doubled bill, and one that never fires is a missed month. The decision is `due(now, schedule, history, facts)` in `crates/app-core/src/schedule_due.rs`; the claim is `ScheduleHistoryStore::claim` in `crates/server/src/schedule_history.rs`. Nothing calls them yet: the run-due command and **Check now** (#499) do, and "Next:" in the Schedule panel (#500), the Trigger and Outcome columns of Schedule history (section 6w) and the not-due reasons of `camerata schedule show` read what they return.
+
+**Slots are dates.** A monthly slot is the calendar month (`MonthSlot`, section 6w), never an instant. Its slot time is the record's day and local time in that month (`slot_time`); days are 1 to 28, so it exists in every month. `now` is the local wall-clock time, passed in; nothing here reads the clock or converts a zone. A daylight saving change or a clock correction can move `now` but cannot make a second slot: a month that has any line in the history is never due again, and neither is any month before the newest month in the history. When 01:30 happens twice in a night the second check finds the claim; when 02:30 never happens the first check after it finds the slot due, once.
+
+**Inputs.** The schedule record (#491), the history (the lines that read, and the first unreadable line before the last one, from `ReadHistory::for_due`) and three facts the caller gathers: `counting_from` (when the schedule was saved or last resumed, local time), `reinspection_unreleased` (any re-inspection of the project running or a draft waiting for review, scheduled or started by hand) and the run store's liveness of a run id.
+
+**The checks, in order.**
+
+| Check | Result |
+|---|---|
+| The history has an unreadable line (not a torn one) | Refused: "Not decided: line N of the schedule history <file> cannot be read. It may have been a claim, so nothing is claimed for this project until that line is fixed." |
+| The record is not well formed | Refused, with the schedule store's unreadable sentence |
+| Paused | Not due: "Not due: the schedule is paused." Nothing is recorded as missed |
+| No monthly part (after each release only) | Not due: "Not due: this schedule runs after each release, and the release trigger is not available yet." |
+| No pending slot, and the newest recorded month's run stopped without finishing (not a bare claim) | Not due, that run offered for resume: "Not due: the scheduled run for <month> did not finish. It is offered for resume." |
+| No pending slot, and the newest passed slot is in the history | Not due: "Not due: the <month> slot is already claimed.", with the next slot time |
+| No pending slot otherwise | Not due: "Not due yet.", with the next slot time |
+| Any re-inspection unreleased (the fact), or a scheduled slot whose latest line is Waiting for review or Signed off (or the claim or Running with a live run) | Not due: "Waiting: an earlier re-inspection is not released yet." |
+| A scheduled slot whose run stopped without finishing: the claim or Running with no live run, or Interrupted, Failed, Stopped at the spend limit, Stalled or Paused | Not due, the newest such slot and its run offered for resume: "Not due: the scheduled run for <slot> did not finish. It is offered for resume." |
+| One pending slot | Due, trigger Monthly |
+| Several pending slots | Due, trigger Catch-up, for the newest; the older ones are returned as missed |
+
+A pending slot is a month whose slot time is at or before `now`, after `counting_from` and after the newest month in the history. Waiting and unfinished only hold a slot that has come: before the slot time the reason is the earlier claim or the time. When the claimed month's own run stopped (Failed on 5 December, say), a check on 20 December reports that run for resume rather than "already claimed" (round 1 ruling); nothing is due either way. A bare claim with no run id stays "already claimed": another process may be starting its run right now, and the decision cannot tell. #499's resume re-checks under the lock before it offers one. Not run and Missed leave nothing to resume, so they do not hold the next slot; Released, Nothing changed, Skipped and Dismissed close theirs. A new schedule never runs or misses a slot from before it was saved, and a resumed one never records its paused months as missed, because only slot times after `counting_from` count.
+
+**Catch-up and missed.** After several missed months (the Mac was off), one catch-up is due for the newest and the older ones are returned to be recorded as Missed, never run (#271 Part F). The one catch-up reads every change since the last released inspection, so nothing is skipped. `Due::lines` builds them with their reason sentences, in the order to write them: the Missed lines first, the claim last. The caller passes all of them to one claim below, then starts the run. The order matters even in one write: a crash can cut the write, and what reaches the disk is its start. Cut after the Missed lines, the claim is torn, so it is no claim and the next check finds the slot due again, as Monthly. With the claim first, a cut could leave the claim and lose the missed months for good, because no month before the newest is due again.
+
+**The lock and the claim.** Every write to a history file, the plain append included, takes an exclusive lock on the file first (std `File::lock`, an advisory `flock` on macOS and Linux) and holds it until the write is synced. `claim` takes every line of one decision and claims them all or none (round 1 must-fix). Under that lock it reads the history again and writes the lines, in one write, only when none of their slots has a line and none of their months is older than the newest month in the history. Otherwise it writes nothing and returns the first taken slot's latest line ("already claimed") or the newest month ("superseded"). Two checks that both found a slot due, in one process or two, cannot both claim it, and two decisions that share a slot cannot both start a run: when A decides December due and pauses, B decides the January catch-up with December missed and A then claims December, B's Missed line for December finds A's claim, so B writes nothing and January is not claimed. A stale decision cannot claim a second month, and Missed lines written after their catch-up are refused rather than written late. The lines must be one decision in write order (at least one line, each slot once, the months oldest first and the claim last) and each must be the claim or Missed, the only lines that may open a slot; anything else is refused before the file is touched. The plain append refuses the claim and Missed, so a slot is opened only through the claim. An unreadable line refuses the claim too and nothing is written. A torn line is no claim wherever it sits (the crash came before any run started); the claim is written on a line of its own after it. The lines are synced before `claim` returns, so a run starts only after its claim is on disk.
+
+**Rulings on the round 1 open questions.** First, a line cut off mid-write is torn wherever it sits and never started a run, so a line written after it no longer turns it into an unreadable line that blocks the schedule (section 6w, the reader). Second, the claimed month's stopped run shows as unfinished rather than "already claimed" (above). Third, a month held by Waiting or Unfinished until the next one came is still recorded as Missed with the catch-up, though checks did run; its sentence ("this slot passed without a run") stays true either way. Fourth, a schedule saved after this month's slot time waits for next month: only slot times after `counting_from` count, and saving needs a released inspection, so a run right after the save would repeat it.
+
+**Tests.** The due decision's tests are split by topic, all with fixed clocks. `crates/app-core/src/schedule_due_tests.rs` holds the shared made-up data and the acceptance tables: due exactly once; any line keeps a slot from being due again; the write order; three missed months give one catch-up and two Missed; paused gives nothing. `schedule_due_clock_tests.rs`: the clock set back an hour, both daylight saving changes and a clock corrected back a month give no second run. `schedule_due_held_tests.rs`: the unreleased draft, the outcome table for an earlier slot, the claimed month's stopped run shown as unfinished and a bare claim left as claimed. `schedule_due_refusal_tests.rs`: the refusals, the kinds, the sentences and the slot time. `schedule_due_sweep_tests.rs`: a sweep over 200 generated lists of check times (set back, long gaps, runs ending four ways) asserting each slot gets exactly one first line and no month after the schedule began counting is left without a line. `crates/server/src/schedule_history_claim_tests.rs`: the claim once, a new store on the same folder, missed months in one claim, a superseded month, the first-line rule, the review's interleaving both ways round, any taken or superseded line refusing the whole decision, the write order rule, the plain append refusing the lines that open a slot, the unreadable line and a torn line wherever it sits. `crates/server/src/schedule_history_claim_race_tests.rs`: two and eight handles racing the claim through a barrier, two decisions for two months racing it, two processes (the test binary started twice through `camerata_test_env::offline_command`) racing it through a lock gate. Two more show that a claim and an append cannot finish while another handle holds the lock. No test reads the clock or sleeps; taking the lock out fails six of them. Both are mutation tested (docs/MUTATION_TESTING.md).
+
+**Later.** The release trigger's tag lookup (#498), starting the run and the run-due command (#499), "Next:" in the panel (#500) and the health view (#505). Where #499 reads `counting_from` from is its choice; the schedule file's last change (save, pause or resume) is one candidate.
 
 ## 6y. The scheduler entry text (#794)
 
@@ -7788,7 +8058,7 @@ JSON files in `dirs::data_dir()/camerata/`:
 | `inspections/<project_id>.json` | `InspectionStore` (`crates/server/src/inspections.rs`) | One file per project: every completed inspection as an `InspectionEntry` (id, `InspectionKind` Full or DeltaRetest, the audited refs with commit, branch, origin and default branch, the sealed report with its finding excerpts, the Claude Code sessions its model calls created, the `PackageRecord` of the client package generated from it, and `rule_digest`, the rules it ran with). The durable twin of the in-memory last scan: `AppState::get_last_scan` falls back to the latest entry after a restart, so exports and the review screen never need the source. Written atomically (temp file and rename). |
 | `inspections/rule-snapshots/sha256-<hex>.json` | `InspectionStore::keep_rule_snapshot` (`crates/server/src/inspections/rule_snapshots.rs`) | The rule snapshot of each inspection's run, copied when the inspection is recorded, one file per distinct rule library. Every export and review screen reads its rules from here (section 14). |
 | `schedules/<project_id>.json` | `ScheduleStore` (`crates/server/src/schedules.rs`) | One file per project: the project's inspection schedule (`version` and the record: run kind, day, local time, release tag pattern, paused flag). No model, rule, spend figure or secret, and the keys are a closed set. A malformed file is treated as no schedule. Written atomically (temp file and rename). Not wired into the app state yet. See 6v. |
-| `schedule-history/<project_id>.jsonl` | `ScheduleHistoryStore` (`crates/server/src/schedule_history.rs`) | One append-only JSON lines file per project (the name through `inspections::file_stem`): one line per event of a scheduled slot (the slot, the trigger, the time, the run id once a run exists, the claim or the outcome and one reason sentence). Lines are only added, each in one write and synced (with the folder when the file is new). No in-memory mirror. Operator only, never in a client file (section 6w). Not opened by `AppState` yet: #492 and #499 wire it in. |
+| `schedule-history/<project_id>.jsonl` | `ScheduleHistoryStore` (`crates/server/src/schedule_history.rs`) | One append-only JSON lines file per project (the name through `inspections::file_stem`): one line per event of a scheduled slot (the slot, the trigger, the time, the run id once a run exists, the claim or the outcome and one reason sentence). Lines are only added, each in one write under an exclusive file lock and synced (with the folder when the file is new). A slot's first line (the claim or Missed) is written only through the claim, which writes every line of one decision or none of them, only when none of their slots has a line, checked under that lock (section 6x); the plain append refuses those two. No in-memory mirror. Operator only, never in a client file (section 6w). Not opened by `AppState` yet: #499 wires it in. |
 | `source-records.json` | `SourceRecordStore` (`crates/server/src/client_source/records.rs`) | Machine-local proof of source deletion (`DeletionRecord`: what was removed from where and when, byte and file counts, outcome per location, the method sentence, residuals) and re-fetch records. Per-project strictly increasing `seq` decides whether a repo is deleted or fetched back; timestamps are never compared. Never exported with a project. |
 | `scan-cache.json` | `ScanCacheStore` (`crates/server/src/scan_cache.rs`) | Per-project incremental-scan manifest (file fingerprints and the last AI findings). Holds finding excerpts, so source deletion purges the repo's slice (`remove_repo`). |
 

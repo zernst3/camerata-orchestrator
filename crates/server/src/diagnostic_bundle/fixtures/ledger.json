@@ -84,6 +84,8 @@
       "not_inspected_versions_only": 2,
       "symlink": 1,
       "name_not_text": 0,
+      "smart_contract": 0,
+      "unrecognized_type": 0,
       "secret_over_budget": 1,
       "secret_only": {
         "ran": true,
@@ -93,7 +95,8 @@
         "lockfile": {"files": 1, "searched": 1}
       }
     },
-    "file_cap_hits": [{"repo": "acme-web", "not_scanned": 0, "limit": 2000}]
+    "file_cap_hits": [{"repo": "acme-web", "not_scanned": 0, "limit": 2000}],
+    "unrecognized_types": [{"repo": "acme-web", "extension": ".zzz", "files": 2}]
   },
   "path_hygiene": {
     "rows_total": 30,

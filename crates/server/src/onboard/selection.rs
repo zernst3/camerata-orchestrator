@@ -244,6 +244,7 @@ mod tests {
             languages: vec!["Rust".to_string()],
             frameworks: Vec::new(),
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         }
     }
 

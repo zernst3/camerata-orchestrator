@@ -346,6 +346,26 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
    inspected, billed or counted. What Coverage says about them is unchanged.
 
+   **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
+   client library shows **Blockchain client** in the detected stack list with the library, for
+   example "Blockchain client (ethers)". The libraries are `ethers`, `viem`, `web3`, `wagmi`,
+   `@solana/web3.js`, `@solana/kit` and `@coral-xyz/anchor` in `package.json`, `web3` in a
+   requirements file or `pyproject.toml` (shown as web3.py) and `go-ethereum` in `go.mod`. A
+   `Cargo.toml` naming `anchor-lang` shows **Anchor program**. Neither has rules of its own yet,
+   and Coverage says so on its general rules line (below).
+
+   **Read under the general rules only.** Each language or framework the scan detects that has no
+   rules of its own gets one line, in the pre-start check, in `camerata count` and in the
+   package's Coverage section: "Kotlin: read under the general rules only; no rules written for
+   Kotlin yet." The files are read and billed like any other; the line says which rules they were
+   held to. A Blockchain client reads "Blockchain client (ethers): read under the general rules
+   only; no blockchain rules yet." and an Anchor program reads "Anchor program: read under the
+   general Rust rules only; smart contract checks are outside this inspection." Coverage also
+   names, per repo, the areas whose rules ran on it ("Rules applied: Javascript, Universal."): a
+   line under "Checked against:" in the PDF's Coverage and a row of the workbook's Rules checked
+   sheet. It is not a gap, so a
+   run with nothing left out still says "Everything in scope was checked."
+
    **The scan is current-branch-only.** It reads whatever is checked out on disk right now; it does
    not check out or select a branch for the operator. Switch branches first if the operator wants a different branch
    scanned.
@@ -530,7 +550,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    beside the first 10 paths. A project file or `Gemfile` is still opened for its declared runtime and package
    versions, so it is listed as "this file type is not inspected yet; only its declared runtime and package versions
    are checked", never plainly not read. The report's method text says the same in one sentence. `camerata count
-   --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. Coverage says what each class of file gets. A file that declares itself generated in a header is
+   --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. Smart
+   contract code (`.sol`, `.vy`, `.move` and `.cairo`) is not read, billed or searched for secrets and is listed as
+   "Smart contract code (outside this inspection)": checking contracts is not part of this inspection. Every other
+   file of a type nothing reads or lists (an image, a `.zzz` file) is listed too, never dropped: as "File type not
+   recognized (.zzz, 2 files)" under Not read in Coverage, and in `camerata count` and the start warning. In the
+   desktop's pre-start check both groups are rows that expand to their file paths when you click them; they are
+   information only and Start stays on. Coverage says what each class of file gets. A file that declares itself generated in a header is
    "generated: searched for secrets and by the linters, not billed" (the linters run over the folder
    as they do over any file); a generated file the secret checks could not open is "generated: not
    billed, not searched for secrets, run through the linters". Build output, vendored code and
@@ -1289,7 +1315,8 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   are left as they are").
 
 If nothing is left to write, the prompt says "Nothing to write: every site here is held, an outlier
-you did not tick, already recorded or kept its own decision." After a batch the Undo bar shows for five seconds.
+you did not tick, already recorded or kept its own decision." After a batch the Undo bar works for five
+seconds, then stays, greyed.
 
 **Deciding one place.** Press **C** (Confirm), **I** (Ignore), **F** (False positive) or **T** (Tech
 debt) while the cursor is on a place. Confirm and Tech debt apply at once with a five-second **Undo**.
@@ -1348,6 +1375,19 @@ server refuses a blank reason either way.
 12. **Buttons**: the four decisions, **Merge into** (key M), **Add finding** (key A) and, on a row the
     engine threw out, the line "It is in no package. Put it back into review to rule on it, or
     confirm it was rightly thrown out."
+
+**The undo bar.** After an edit, a merge or a **Reapply**, a bar at the very top of the pane, above
+the site's header line, says what was done, with an undo button for five seconds. When the five
+seconds are up the bar stays where it is, greyed and without its button, until you open another
+site, so nothing in the pane moves under the pointer. Pressing **Undo edit** (or **Undo**) leaves the
+bar in place the same way, greyed, so a double click cannot land on whatever moved up; once the undo
+has gone through, its words become "Undone.". If the undo fails, the words stay as they were and the
+message says what went wrong. The bar above the Tree and the Escalations lanes, which says "1 row
+confirmed." after a decision on the row, behaves the same: when its five seconds are up it stays
+greyed in place with its words, and after you press its **Undo** it reads "Undone." once the undo has
+gone through, until the next decision replaces it. Screen readers read the words of the bars as
+status messages, not the countdown, and add "Undo no longer available" once the window has closed.
+**Reapply** on a stale decision records the earlier decision again with its state and its reason.
 
 **Merge into (key M).** Opens "Merge this site into another (the row stays in the tree)". Search by
 `path:line` or rule, pick the target, give a reason ("Why these are one problem (required)").

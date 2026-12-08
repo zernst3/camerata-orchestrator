@@ -81,7 +81,8 @@ fn panel_of(id: &str, mode: DetailMode, row: &SiteRow) -> DetailPanel {
             |e| camerata_ui_core::edits::edit_done_message(e.field),
         ),
         button: "Undo edit",
-        seconds_left: 4,
+        seconds_left: Some(4),
+        undone: false,
     });
     let notice = (id == "detail/added").then(|| DetailNotice {
         warn: false,

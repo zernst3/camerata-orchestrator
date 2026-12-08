@@ -1352,6 +1352,13 @@ html, body {
 .pane-undo-msg { flex: 1 1 auto; min-width: 0; }
 .pane-undo-btn { flex: none; }
 .pane-undo-left { flex: none; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+/* A closed or used undo bar (#779): it keeps its place and words, quietly, with no live button. */
+.pane-undo.spent { border-color: var(--line); background: transparent; color: var(--ink-faint); }
+.pane-undo.spent .pane-undo-btn, .pane-undo.spent .pane-undo-left { visibility: hidden; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
 .pane-reason-prompt {
   display: flex; flex-direction: column; gap: 4px;
   margin: 8px 0; padding: 8px; border-radius: 3px;

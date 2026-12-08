@@ -1286,7 +1286,7 @@ pub fn pdf_count_reconciliation_problems(
         let left_out = heads
             .iter()
             .filter(|p| severity_bucket(&p.head.severity) == severity)
-            .filter(|p| !matches!(p.class, crate::review_tree::PlaceClass::ForAction(_)))
+            .filter(|p| !p.class.is_for_action())
             .count();
         let grid: usize = report
             .priority_grid

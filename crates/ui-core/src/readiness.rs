@@ -226,6 +226,73 @@ pub struct OverLimitBlock {
     /// Files of a type not inspected yet that the engine still opens for their declared runtime
     /// and package versions: not billed or searched for secrets. Never called plainly not read.
     pub not_inspected_versions_only_paths: Vec<String>,
+    /// The not-read groups of #855, one row each, every row expanding to its files: smart
+    /// contract code, then each type nothing reads or lists. A statement, never a hold.
+    pub not_read_rows: Vec<NotReadRow>,
+    /// One line per detected language or framework with no rule group of its own (#855),
+    /// repo-qualified when several repos are read. A statement, never a hold.
+    pub general_rules_only: Vec<String>,
+}
+
+/// One row of the pre-start check's not-read groups (#855): its line ("File type not recognized
+/// (.zzz, 2 files)") and the files it expands to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NotReadRow {
+    pub line: String,
+    pub paths: Vec<String>,
+}
+
+/// How many paths an expanded not-read row names before it says how many more there are.
+pub const NOT_READ_ROW_PATHS_SHOWN: usize = 100;
+
+/// The heading over the rows for stacks with no rule group of their own.
+pub const GENERAL_RULES_ONLY_HEADING: &str = "Read under the general rules only";
+
+/// The sentence over the not-read rows: what happens to the files, and that Start stays on.
+pub const NOT_READ_ROWS_NOTE: &str = "These files will not be read for the inspection, billed or \
+     searched for secrets, and Coverage lists them. Open a row to see its files. This does not \
+     hold the start.";
+
+/// The row for smart contract files, or `None` when there are none: "Smart contract code
+/// (outside this inspection): 2 files".
+pub fn smart_contract_row(paths: Vec<String>) -> Option<NotReadRow> {
+    if paths.is_empty() {
+        return None;
+    }
+    let n = paths.len();
+    Some(NotReadRow {
+        line: format!(
+            "{}: {n} {}",
+            camerata_api_types::audit::SMART_CONTRACT_LABEL,
+            if n == 1 { "file" } else { "files" }
+        ),
+        paths,
+    })
+}
+
+/// The files an expanded row lists: up to [`NOT_READ_ROW_PATHS_SHOWN`], then "and N more".
+pub fn not_read_row_paths(row: &NotReadRow) -> Vec<String> {
+    let mut shown: Vec<String> = row
+        .paths
+        .iter()
+        .take(NOT_READ_ROW_PATHS_SHOWN)
+        .cloned()
+        .collect();
+    let more = row.paths.len().saturating_sub(NOT_READ_ROW_PATHS_SHOWN);
+    if more > 0 {
+        shown.push(format!("and {more} more"));
+    }
+    shown
+}
+
+/// A not-read row as the command line's start warning states it: the line, then the files capped
+/// as every pre-start path list is.
+pub fn not_read_row_warning(row: &NotReadRow) -> String {
+    format!(
+        "{}. Not read for the inspection, billed or searched for secrets: {}.",
+        row.line,
+        capped_paths(&row.paths)
+    )
 }
 
 /// How many generated paths the pre-start check names before it says how many more there are.
@@ -242,6 +309,18 @@ impl OverLimitBlock {
     /// versions, as the server named them.
     pub fn with_not_inspected_versions_only_paths(mut self, paths: Vec<String>) -> Self {
         self.not_inspected_versions_only_paths = paths;
+        self
+    }
+
+    /// This block with the not-read rows of #855 (smart contract code, types not recognized).
+    pub fn with_not_read_rows(mut self, rows: Vec<NotReadRow>) -> Self {
+        self.not_read_rows = rows;
+        self
+    }
+
+    /// This block with the lines for stacks with no rule group of their own.
+    pub fn with_general_rules_only(mut self, lines: Vec<String>) -> Self {
+        self.general_rules_only = lines;
         self
     }
 
@@ -294,6 +373,8 @@ pub fn over_limit_block(
             generated_paths: Vec::new(),
             not_inspected_paths: Vec::new(),
             not_inspected_versions_only_paths: Vec::new(),
+            not_read_rows: Vec::new(),
+            general_rules_only: Vec::new(),
         })
 }
 
@@ -969,5 +1050,37 @@ mod tests {
         assert!(generated_text(&block, true).starts_with("4 files (1,234,567 lines)"));
         assert!(generated_text(&block, false).contains("not searched for secrets in this run"));
         assert!(generated_text(&OverLimitBlock::default(), true).is_empty());
+    }
+
+    /// #855: the smart contract row counts its files, an expanded row lists at most 100 paths
+    /// then "and N more", and the start warning states the row with its capped paths.
+    #[test]
+    fn a_not_read_row_counts_lists_and_warns() {
+        assert!(smart_contract_row(Vec::new()).is_none());
+        let one = smart_contract_row(vec!["contracts/Token.sol".to_string()]).unwrap();
+        assert_eq!(
+            one.line,
+            "Smart contract code (outside this inspection): 1 file"
+        );
+        assert_eq!(not_read_row_paths(&one), ["contracts/Token.sol"]);
+        let many = NotReadRow {
+            line: "File type not recognized (.zzz, 103 files)".to_string(),
+            paths: (0..103).map(|i| format!("n{i}.zzz")).collect(),
+        };
+        let shown = not_read_row_paths(&many);
+        assert_eq!(shown.len(), NOT_READ_ROW_PATHS_SHOWN + 1);
+        assert_eq!(shown.last().map(String::as_str), Some("and 3 more"));
+        assert!(not_read_row_warning(&one).starts_with(
+            "Smart contract code (outside this inspection): 1 file. Not read for the inspection, \
+             billed or searched for secrets: contracts/Token.sol"
+        ));
+        let block = OverLimitBlock::default()
+            .with_not_read_rows(vec![one])
+            .with_general_rules_only(vec![
+                "Kotlin: read under the general rules only; no rules written for Kotlin yet."
+                    .to_string(),
+            ]);
+        assert_eq!(block.not_read_rows.len(), 1);
+        assert_eq!(block.general_rules_only.len(), 1);
     }
 }

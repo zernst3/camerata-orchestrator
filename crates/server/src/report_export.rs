@@ -1774,32 +1774,38 @@ pub fn build_report_json_with_counts(
     // The box lists only places that are First by the one place rule: a do-now row at a place
     // another row holds for a decision is not First, so the box is empty exactly when no problem
     // is First.
-    let mut buckets_at: std::collections::HashMap<_, Vec<&str>> = std::collections::HashMap::new();
-    for f in matrix
-        .do_now
-        .iter()
-        .chain(&matrix.do_next)
-        .chain(&matrix.plan)
-        .chain(&matrix.accepted)
-        .chain(&matrix.informational)
-        .chain(&matrix.held)
-    {
-        buckets_at
-            .entry(crate::review_tree::place_key(
-                &f.repo,
-                &f.path,
-                f.line,
-                &f.rule_id,
-                &f.place_subject,
-            ))
-            .or_default()
-            .push(f.bucket.as_str());
-    }
+    // The places of every row of the matrix, by THE place rule (the box's own map of buckets
+    // by place is gone, #285): the class of each, by its key.
+    let class_at: std::collections::HashMap<_, crate::review_tree::FixClass> =
+        crate::review_tree::places_of(
+            matrix
+                .do_now
+                .iter()
+                .chain(&matrix.do_next)
+                .chain(&matrix.plan)
+                .chain(&matrix.accepted)
+                .chain(&matrix.informational)
+                .chain(&matrix.held),
+        )
+        .into_iter()
+        .map(|p| {
+            (
+                crate::review_tree::place_key(
+                    &p.head.repo,
+                    &p.head.path,
+                    p.head.line,
+                    &p.head.rule_id,
+                    &p.head.place_subject,
+                ),
+                p.class,
+            )
+        })
+        .collect();
     for f in &do_now_sorted {
         if top3_do_now.len() >= 3 {
             break;
         }
-        let first_place = buckets_at
+        let first_place = class_at
             .get(&crate::review_tree::place_key(
                 &f.repo,
                 &f.path,
@@ -1807,11 +1813,8 @@ pub fn build_report_json_with_counts(
                 &f.rule_id,
                 &f.place_subject,
             ))
-            .is_some_and(|b| {
-                crate::review_tree::class_of_place(b.iter().copied())
-                    == crate::review_tree::PlaceClass::ForAction(
-                        crate::review_tree::FixOrder::First,
-                    )
+            .is_some_and(|c| {
+                *c == crate::review_tree::FixClass::Order(crate::review_tree::FixOrder::First)
             });
         if !first_place {
             continue;
@@ -2008,8 +2011,9 @@ pub fn build_report_json_with_counts(
         .iter()
         .filter(|p| {
             p.is_dependency
-                && p.open_sites > 0
-                && p.sequence == crate::xlsx_export::vocabulary::FIX_ORDER_FIRST
+                && p.to_do_places > 0
+                && p.fix_order
+                    == crate::review_tree::FixClass::Order(crate::review_tree::FixOrder::First)
         })
         .count();
     let total_hours_label =
@@ -2269,7 +2273,10 @@ pub fn build_report_json_with_counts(
         rules_not_run,
         dependency_snapshot,
         methodology,
-        coverage_gaps: coverage_gaps::coverage_gaps(report),
+        coverage_gaps: coverage_gaps::CoverageGapsJson {
+            rules_applied: coverage_gaps::rules_applied(report, corpus),
+            ..coverage_gaps::coverage_gaps(report)
+        },
         disclaimer: audit_report_disclaimer(report.repos.len()).to_string(),
     }
 }
@@ -3067,6 +3074,8 @@ pub use row_facts::{internal_triage, site_id, InternalTriage, RowFacts, RowFacts
 
 #[cfg(test)]
 mod addition_tests;
+#[cfg(test)]
+mod count_surfaces_drift_tests;
 #[cfg(test)]
 mod counts_surfaces_tests;
 #[cfg(test)]

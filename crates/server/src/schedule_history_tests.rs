@@ -31,6 +31,24 @@ fn line(slot: &str, event: Event, day: u32, reason: &str) -> HistoryLine {
     }
 }
 
+/// Write `lines` the way production does: a line that opens a slot (the claim or Missed) through
+/// the claim, every other line through the plain append.
+async fn add(store: &ScheduleHistoryStore, project_id: &str, lines: &[HistoryLine]) {
+    for l in lines {
+        if transition(SlotState::Unclaimed, l.event).is_ok() {
+            assert_eq!(
+                store
+                    .claim(project_id, std::slice::from_ref(l))
+                    .await
+                    .unwrap(),
+                ClaimOutcome::Claimed
+            );
+        } else {
+            store.append(project_id, l).await.unwrap();
+        }
+    }
+}
+
 fn record(status: RunStatus) -> RunRecord {
     RunRecord {
         schema: STORE_SCHEMA_VERSION,
@@ -448,9 +466,7 @@ async fn appended_lines_read_back_and_show_newest_first() {
         ),
         line("2026-11", Event::Claimed, 3, "Claimed."),
     ];
-    for l in &written {
-        store.append("acme-shop", l).await.unwrap();
-    }
+    add(&store, "acme-shop", &written).await;
     let read = store.read("acme-shop").await.unwrap();
     assert!(read.is_clean(), "{read:?}");
     assert_eq!(read.lines, written, "file order is the order appended");
@@ -473,10 +489,12 @@ async fn appended_lines_read_back_and_show_newest_first() {
 async fn an_append_never_rewrites_what_is_there() {
     let dir = tempfile::tempdir().unwrap();
     let store = ScheduleHistoryStore::at(dir.path().to_path_buf());
-    store
-        .append("p", &line("2026-11", Event::Claimed, 3, "Claimed."))
-        .await
-        .unwrap();
+    add(
+        &store,
+        "p",
+        &[line("2026-11", Event::Claimed, 3, "Claimed.")],
+    )
+    .await;
     let before = std::fs::read(store.file_for("p")).unwrap();
     store
         .append(
@@ -498,8 +516,7 @@ async fn a_torn_last_line_is_reported_and_earlier_lines_kept() {
     let store = ScheduleHistoryStore::at(dir.path().to_path_buf());
     let first = line("2026-10", Event::Claimed, 1, "Claimed.");
     let second = line("2026-10", Event::Outcome(Outcome::NotRun), 1, "Refused.");
-    store.append("p", &first).await.unwrap();
-    store.append("p", &second).await.unwrap();
+    add(&store, "p", &[first.clone(), second.clone()]).await;
     let path = store.file_for("p");
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.extend_from_slice(br#"{"slot":{"month":"2026-11"},"trigger":"mon"#);
@@ -507,28 +524,26 @@ async fn a_torn_last_line_is_reported_and_earlier_lines_kept() {
 
     let read = store.read("p").await.unwrap();
     assert_eq!(read.lines, vec![first.clone(), second.clone()]);
-    let torn = read
-        .torn_last_line
-        .clone()
-        .expect("the cut line is reported");
-    assert_eq!(torn.line_number, 3);
+    assert_eq!(
+        read.torn.iter().map(|t| t.line_number).collect::<Vec<_>>(),
+        vec![3],
+        "the cut line is reported"
+    );
     assert!(read.unreadable.is_empty());
     assert!(!read.is_clean());
 
-    // The next append starts on a line of its own, so it is not glued to the cut one: it reads
-    // back, and the cut line is now an unreadable line in the middle, still reported.
+    // The next write starts on a line of its own, so it is not glued to the cut one: it reads
+    // back, and the cut line, now in the middle, is still torn and still reported (#492 round 2
+    // ruling: a line cut off part way is torn wherever it sits).
     let third = line("2026-11", Event::Claimed, 3, "Claimed.");
-    store.append("p", &third).await.unwrap();
+    add(&store, "p", std::slice::from_ref(&third)).await;
     let read = store.read("p").await.unwrap();
     assert_eq!(read.lines, vec![first, second, third]);
-    assert_eq!(read.torn_last_line, None);
     assert_eq!(
-        read.unreadable
-            .iter()
-            .map(|u| u.line_number)
-            .collect::<Vec<_>>(),
+        read.torn.iter().map(|t| t.line_number).collect::<Vec<_>>(),
         vec![3]
     );
+    assert!(read.unreadable.is_empty(), "{read:?}");
 }
 
 #[test]
@@ -553,11 +568,15 @@ fn parsing_keeps_every_line_that_reads_and_reports_the_rest() {
             .collect::<Vec<_>>(),
         vec![2]
     );
-    assert_eq!(read.torn_last_line.map(|t| t.line_number), Some(5));
+    assert_eq!(
+        read.torn.iter().map(|t| t.line_number).collect::<Vec<_>>(),
+        vec![5]
+    );
 
-    // A bad line that ends its line is unreadable, not torn.
-    let read = parse_history(format!("{good}\n{{\"slot\":\n").as_bytes());
-    assert_eq!(read.torn_last_line, None);
+    // A bad line that ends its line and is whole JSON (a wrong value, not a cut) is unreadable,
+    // not torn.
+    let read = parse_history(format!("{good}\n{{\"slot\":7}}\n").as_bytes());
+    assert!(read.torn.is_empty(), "{read:?}");
     assert_eq!(read.unreadable.len(), 1);
 
     assert_eq!(parse_history(b""), ReadHistory::default());
@@ -567,6 +586,53 @@ fn parsing_keeps_every_line_that_reads_and_reports_the_rest() {
         1,
         "bytes that are not text are one unreadable line"
     );
+}
+
+/// The #492 round 2 ruling: a line cut off part way by a write that never finished is torn
+/// wherever it sits, and never started a run. Only a cut write ends early: JSON that runs out
+/// before it closes, or that runs out into the zero bytes a crash can leave where the rest of the
+/// write was to go. Every other line that does not read stays unreadable, because it may have
+/// been a claim.
+#[test]
+fn a_line_cut_off_part_way_is_torn_wherever_it_sits() {
+    let good = serde_json::to_string(&line("2026-11", Event::Claimed, 3, "Claimed.")).unwrap();
+    let cut = &good[..good.len() / 2];
+    let zeros = format!("{cut}\0\0\0\0");
+    for (what, middle) in [
+        ("cut off part way", cut.to_string()),
+        ("cut off into zero bytes", zeros),
+        ("only zero bytes", "\0\0\0".to_string()),
+        ("cut before its first value", "{\"slot\":".to_string()),
+    ] {
+        let text = format!("{good}\n{middle}\n{good}\n");
+        let read = parse_history(text.as_bytes());
+        assert_eq!(read.lines.len(), 2, "{what}");
+        assert_eq!(
+            read.torn.iter().map(|t| t.line_number).collect::<Vec<_>>(),
+            vec![2],
+            "{what}: torn, though it is not the last line"
+        );
+        assert!(read.unreadable.is_empty(), "{what}: {read:?}");
+        assert_eq!(read.for_due(PathBuf::from("/d/p.jsonl")).unreadable, None);
+    }
+    for (what, middle) in [
+        ("not JSON", "not json"),
+        ("whole JSON with a wrong value", "{\"slot\":7}"),
+        ("a stray zero byte inside a value", "{\"slot\":\0}"),
+        ("text after the end", "{} x"),
+    ] {
+        let text = format!("{good}\n{middle}\n{good}\n");
+        let read = parse_history(text.as_bytes());
+        assert!(read.torn.is_empty(), "{what}: {read:?}");
+        assert_eq!(
+            read.unreadable
+                .iter()
+                .map(|u| u.line_number)
+                .collect::<Vec<_>>(),
+            vec![2],
+            "{what}: unreadable, it may have been a claim"
+        );
+    }
 }
 
 #[tokio::test]
@@ -599,7 +665,7 @@ fn a_new_file_syncs_its_folder_and_a_new_folder_syncs_the_one_above() {
 }
 
 #[tokio::test]
-async fn the_first_append_creates_and_syncs_the_folders_and_later_appends_reuse_the_file() {
+async fn the_first_write_creates_and_syncs_the_folders_and_later_appends_reuse_the_file() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("camerata").join("schedule-history");
     assert_eq!(
@@ -608,10 +674,12 @@ async fn the_first_append_creates_and_syncs_the_folders_and_later_appends_reuse_
         "the folders the first append makes, the history folder first"
     );
     let store = ScheduleHistoryStore::at(dir.clone());
-    store
-        .append("acme-shop", &line("2026-11", Event::Claimed, 3, "Claimed."))
-        .await
-        .unwrap();
+    add(
+        &store,
+        "acme-shop",
+        &[line("2026-11", Event::Claimed, 3, "Claimed.")],
+    )
+    .await;
     assert!(missing_folders(&dir).is_empty());
     let (_, created) = open_to_append(&store.file_for("acme-shop")).unwrap();
     assert!(!created, "the file is there now, so it is not new");

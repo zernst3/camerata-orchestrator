@@ -634,3 +634,84 @@ async fn a_pattern_for_an_unread_repo_has_no_remove_button_and_blocks_start() {
         start_button_tag(&html)
     );
 }
+
+/// #855: the pre-start check lists smart contract code and each type not recognized as rows, each
+/// expanding to its files on a click of the real toggle, and states every stack read under the
+/// general rules only. Information only: Start stays on. The rows come from the preflight wire
+/// exactly as the server sends them.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn not_read_groups_and_general_rules_lines_are_listed_rows_expand_and_start_stays_on() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let server = MockServer::start().await;
+    stub_screen(&server).await;
+    let mut body = sizes(serde_json::json!([]));
+    body[0]["smart_contract_paths"] = serde_json::json!(["api/contracts/Token.sol"]);
+    body[0]["unrecognized_types"] = serde_json::json!([
+        {"line": "File type not recognized (.zzz, 2 files)", "paths": ["api/a.zzz", "api/b.zzz"]}
+    ]);
+    body[0]["general_rules_only"] = serde_json::json!([
+        "Kotlin: read under the general rules only; no rules written for Kotlin yet."
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/preflight"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut vdom = VirtualDom::new(results);
+    let mut seen = Seen::default();
+    seen.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut seen, 1_200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("Smart contract code (outside this inspection): 1 file"),
+        "{html}"
+    );
+    assert!(
+        html.contains("File type not recognized (.zzz, 2 files)"),
+        "{html}"
+    );
+    assert!(html.contains("Read under the general rules only"), "{html}");
+    assert!(
+        html.contains(
+            "Kotlin: read under the general rules only; no rules written for Kotlin yet."
+        ),
+        "{html}"
+    );
+    // Collapsed: no file is listed until its row is opened.
+    assert!(!html.contains("api/contracts/Token.sol"), "{html}");
+    assert!(!html.contains("api/a.zzz"), "{html}");
+    assert!(
+        !start_button_tag(&html).contains("disabled"),
+        "{}",
+        start_button_tag(&html)
+    );
+
+    // Open the second row (the type not recognized): its files are listed, the first row's not.
+    let toggle = seen
+        .clickable("not-read-row-1")
+        .expect("the second row's toggle is on the page");
+    click(&mut vdom, toggle);
+    pump(&mut vdom, &mut seen, 200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("api/a.zzz") && html.contains("api/b.zzz"),
+        "{html}"
+    );
+    assert!(!html.contains("api/contracts/Token.sol"), "{html}");
+
+    // Open the first row: the smart contract file is listed.
+    let toggle = seen
+        .clickable("not-read-row-0")
+        .expect("the first row's toggle is on the page");
+    click(&mut vdom, toggle);
+    pump(&mut vdom, &mut seen, 200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("api/contracts/Token.sol"), "{html}");
+    assert!(
+        !start_button_tag(&html).contains("disabled"),
+        "{}",
+        start_button_tag(&html)
+    );
+}

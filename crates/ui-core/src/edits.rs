@@ -1942,12 +1942,19 @@ pub enum UndoAction {
     RevokeDecision(String),
 }
 
+/// The words of an undo bar once its undo was pressed (one short line, so the bar keeps its height).
+pub const UNDONE_MESSAGE: &str = "Undone.";
+
 /// The five second undo bar of the detail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DetailUndo {
     pub action: UndoAction,
     pub message: String,
     pub armed_at_ms: u64,
+    /// Set once the undo was pressed: the bar stays in place, spent (#779).
+    pub used: bool,
+    /// Set once the undo's write succeeded: only then do the words say "Undone.".
+    pub done: bool,
 }
 
 impl DetailUndo {
@@ -1956,7 +1963,22 @@ impl DetailUndo {
             action,
             message,
             armed_at_ms: now_ms,
+            used: false,
+            done: false,
         }
+    }
+
+    /// The bar after its undo was pressed: no live window, nothing left to press. The words stay
+    /// as they were until the write succeeds (`mark_undone`): a failed undo must not claim one.
+    pub fn spend(&mut self) {
+        self.used = true;
+    }
+
+    /// The undo's write succeeded: the words become "Undone." (one short line, so the height
+    /// holds).
+    pub fn mark_undone(&mut self) {
+        self.done = true;
+        self.message = UNDONE_MESSAGE.to_string();
     }
 
     /// The button's label.
@@ -1969,6 +1991,9 @@ impl DetailUndo {
 
     /// Whole seconds left in the window at `now_ms`, or `None` once it has closed.
     pub fn seconds_left(&self, now_ms: u64) -> Option<u64> {
+        if self.used {
+            return None;
+        }
         let spent = now_ms.saturating_sub(self.armed_at_ms);
         (spent < UNDO_WINDOW_MS).then(|| (UNDO_WINDOW_MS - spent).div_ceil(1000))
     }
