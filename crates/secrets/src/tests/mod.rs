@@ -10,6 +10,7 @@ mod false_alarms;
 mod firebase_spans;
 mod json_walk;
 mod key_material;
+mod key_material_round2;
 mod model_input;
 mod prose_credentials;
 mod redaction;

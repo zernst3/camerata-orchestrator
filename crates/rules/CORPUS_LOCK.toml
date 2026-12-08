@@ -387,7 +387,7 @@
 "SEC-NO-COMMAND-INJECTION-1" = { version = 4, hash = "sha256:9bd94a27d3fa25a96987be065ba48bb1eb5abbe4293767b7ecd40ce778f35287" }
 "SEC-NO-DISABLED-TLS-1" = { version = 3, hash = "sha256:f495a4be6aadb795480010bc39eb426a4ab6f52301f8b4ef7e7d6639ddf3fa32" }
 "SEC-NO-END-OF-LIFE-RUNTIME-1" = { version = 2, hash = "sha256:0d0e968335d46eccc45193210d943633a13ebdd002e1b522ba430d74436afbf5" }
-"SEC-NO-HARDCODED-SECRETS-1" = { version = 5, hash = "sha256:7b97c726fb6bc07dbb4fed878c07e0011810ed3dec5a74c912a044c566754e62" }
+"SEC-NO-HARDCODED-SECRETS-1" = { version = 5, hash = "sha256:929023e38496f3a29b6c54d3c3bcc1b2ec413aad5abc1691869ddcdfac2daad2" }
 "SEC-NO-KNOWN-VULNERABLE-RUNTIME-1" = { version = 3, hash = "sha256:bd25094eb8fb1e0b3d26deaf22fa7f16fd1fc1b9cb6d6df6f2c2941eea9ddaeb" }
 "SEC-NO-OPEN-REDIRECT-1" = { version = 3, hash = "sha256:277f3999b2ed4dbd06ba1d39bd70c2c714c00dae14e4a05e775ad3beca7be2ea" }
 "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1" = { version = 2, hash = "sha256:c7a590b655eb0d6a6a646fd7504038474b6df8a7ef5c67fc6babd2a7fa948789" }

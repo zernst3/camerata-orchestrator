@@ -1247,7 +1247,7 @@ then never engages.
 - **The secret kind (`<secret-kind>`).** The secret-shaped floor rules fill a `secret-kind`
   capture (`onboard::audit::enrich_secret_context`, a bare noun phrase with no article; use
   `<a:secret-kind>` for one). `SEC-NO-HARDCODED-SECRETS-1` (version 5) opens its
-  `finding_detail` with "The value found is <a:secret-kind>." Its kinds: `hardcoded credential`
+  `finding_detail` with "This value is <a:secret-kind>." Its kinds: `hardcoded credential`
   for every shape before #856, and for wallet key material (#856 story 3, set by
   `audit_content_with` from the shape on the row's line, with "Kind found: ..." on the raw
   `detail`): `wallet private key` (64 hex next to wallet vocabulary), `BIP-39 recovery phrase`,

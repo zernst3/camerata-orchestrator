@@ -305,10 +305,11 @@ pub(crate) fn audit_content_with(
     let in_test_path = is_test_or_fixture_path(path);
     let api_description = is_api_description(content);
     let test_ranges = test_scope_line_ranges(path, content);
-    // The file redacted AS A WHOLE, built the first time a secret-shaped row needs a snippet. A
-    // secret whose shape needs context is not recognisable in its line alone (a 64-hex wallet key
-    // whose wallet word is on the line above, one line of a pretty-printed keypair), so a snippet
-    // cut from the raw line and redacted alone would carry it (#856 story 3).
+    // The file redacted AS A WHOLE, built the first time a row needs a snippet. A secret whose
+    // shape needs context is not recognisable in its line alone (a 64-hex wallet key whose wallet
+    // word is on the line above, one line of a pretty-printed keypair), so a snippet cut from the
+    // raw line and redacted alone would carry it. That holds for the row of ANY rule on the key's
+    // line, not only a secret-shaped one (#856 story 3, review round 2).
     let redacted_text: std::cell::OnceCell<String> = std::cell::OnceCell::new();
     let redacted_lines: std::cell::OnceCell<Vec<&str>> = std::cell::OnceCell::new();
     // Whole-content matching (not line-by-line) so MULTI-LINE constructs are caught —
@@ -373,7 +374,6 @@ pub(crate) fn audit_content_with(
             }
             continue;
         }
-        let secret_shaped = SECRET_SHAPED_RULES.contains(rule_id);
         let key_kinds = if *rule_id == "SEC-NO-HARDCODED-SECRETS-1" {
             key_material_kinds(path, content)
         } else {
@@ -382,27 +382,19 @@ pub(crate) fn audit_content_with(
         for line_no in content_lines {
             // Trim, REDACT, then cap: the floor reads the RAW line (it must find the secret),
             // but the snippet it records is the client-visible text, so a secret value never
-            // lands in it (and a cap can never cut a secret in half). A secret-shaped row cuts
-            // its line from the file redacted as a whole (see `redacted_text`); the line is
-            // redacted again on its own, which changes nothing that is already masked.
-            let source_lines: &[&str] = if secret_shaped {
-                redacted_lines.get_or_init(|| {
-                    redacted_text
-                        .get_or_init(|| {
-                            super::redact::redact_visible_for_client(content).into_owned()
-                        })
-                        .lines()
-                        .collect()
-                })
-            } else {
-                &lines
-            };
+            // lands in it (and a cap can never cut a secret in half). Every row cuts its line
+            // from the file redacted as a whole (see `redacted_text`); the line is redacted
+            // again on its own, which changes nothing that is already masked.
+            let masked_lines: &[&str] = redacted_lines.get_or_init(|| {
+                redacted_text
+                    .get_or_init(|| super::redact::redact_visible_for_client(content).into_owned())
+                    .lines()
+                    .collect()
+            });
             let raw_line = lines.get(line_no.saturating_sub(1)).copied();
-            let snippet: String = match (source_lines.get(line_no.saturating_sub(1)), raw_line) {
-                (Some(masked), Some(raw)) if secret_shaped => {
-                    super::redact::snippet_around_masked(raw, masked, 160)
-                }
-                (Some(line), _) => super::redact::snippet_around_secret(line, 160),
+            let snippet: String = match (masked_lines.get(line_no.saturating_sub(1)), raw_line) {
+                (Some(masked), Some(raw)) => super::redact::snippet_around_masked(raw, masked, 160),
+                (Some(masked), None) => super::redact::snippet_around_secret(masked, 160),
                 (None, _) => String::new(),
             };
             // Wallet key material names its kind on the row (#856 story 3).
@@ -1411,11 +1403,41 @@ mod hold_scope_tests {
         assert!(
             hit.snippet
                 .contains("(64 hex chars, private signing material)"),
-            "snippet: {}",
-            hit.snippet
+            "the masked form is in the snippet"
         );
-        assert!(!hit.snippet.contains(&key[2..]), "snippet: {}", hit.snippet);
+        assert!(
+            !hit.snippet.contains(&key[2..]),
+            "the key is in the snippet"
+        );
         assert!(hit.snippet.chars().count() <= 160);
+    }
+
+    /// A row of a floor rule that is NOT secret-shaped, on the line of a wallet key whose wallet
+    /// word is on the line above (#856 story 3, review round 2): its snippet is cut from the file
+    /// redacted as a whole too, so the key never shows in it.
+    #[test]
+    fn a_non_secret_row_on_a_key_line_named_by_the_line_above_shows_no_key() {
+        let key = camerata_secrets::fixtures::wallet_hex_key(430);
+        let content = format!(
+            "// payout signer\nconst agent = {{ rejectUnauthorized: false, k: \"{key}\" }};\n"
+        );
+        let found = audit_content("o/r", "lib/payout.js", &content);
+        let tls = found
+            .iter()
+            .find(|f| f.rule_id == "SEC-NO-DISABLED-TLS-1")
+            .expect("the disabled TLS row");
+        assert_eq!(tls.line, 2);
+        assert!(
+            !tls.snippet.contains(&key[2..]),
+            "the key is in the snippet"
+        );
+        assert!(
+            tls.snippet.contains("rejectUnauthorized"),
+            "the head of the line is still shown"
+        );
+        for f in &found {
+            assert!(!f.snippet.contains(&key[2..]), "{}", f.rule_id);
+        }
     }
 }
 

@@ -243,8 +243,10 @@ pub fn build_l3_prompt(input: &L3ReviewInput<'_>) -> String {
          ## Diff\n\n```diff\n{diff}\n```",
         story = input.story,
         rules = input.rules_prose,
-        // The diff is client code going to a model: redact credential values first.
-        diff = camerata_secrets::redact_str(input.diff),
+        // The diff is client code going to a model: redact credential values first. A hunk holds
+        // only a few lines of context, so it is redacted as a fragment: a wallet key whose wallet
+        // word is outside the hunk is masked by its shape alone (#856 story 3).
+        diff = camerata_secrets::redact_fragment(input.diff),
     )
 }
 

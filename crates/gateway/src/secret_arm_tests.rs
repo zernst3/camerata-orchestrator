@@ -200,3 +200,44 @@ fn a_bare_e2e_folder_is_production_code_for_the_sql_arm() {
     let content = "const q = \"SELECT * FROM users WHERE name = '\" + name + \"'\";";
     assert!(arm_sec_no_raw_sql_concat_1("src/crypto/e2e/session.ts", content).is_err());
 }
+
+/// PO ruling on #856 story 3: a refused write of wallet key material names the kind found and
+/// the way on but never the value.
+#[test]
+fn a_key_material_refusal_names_the_kind_and_the_way_on() {
+    for (shape, opener) in [
+        (
+            SecretShape::WalletPrivateKeyHex,
+            "This value is a wallet private key.",
+        ),
+        (
+            SecretShape::Bip39RecoveryPhrase,
+            "This value is a BIP-39 recovery phrase.",
+        ),
+        (
+            SecretShape::SolanaKeypairBytes,
+            "This value is a Solana keypair.",
+        ),
+        (
+            SecretShape::EncryptedKeystore,
+            "This value is an encrypted wallet keystore.",
+        ),
+    ] {
+        let p = planted(shape);
+        let message = arm_sec_no_hardcoded_secrets_1("src/payout.ts", &p.text)
+            .expect_err("key material outside test scope is refused");
+        assert!(message.contains(opener), "{shape:?} opener");
+        assert!(
+            message.contains("Read it from the environment or a secret store"),
+            "{shape:?} way on"
+        );
+        assert!(message.contains("test scope"), "{shape:?} test scope");
+        assert!(!message.contains(&p.value), "{shape:?} value echoed");
+        // In a test file the write is refused too (the gate never waives a credential rule),
+        // and the message says so rather than sending the agent to test scope in a loop.
+        let in_test = arm_sec_no_hardcoded_secrets_1("tests/payout.test.ts", &p.text)
+            .expect_err("a literal is refused in a test file too");
+        assert!(in_test.contains("refused in a test file too"), "{shape:?}");
+        assert!(!in_test.contains(&p.value), "{shape:?} value echoed");
+    }
+}

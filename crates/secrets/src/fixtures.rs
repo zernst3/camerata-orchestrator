@@ -109,17 +109,24 @@ pub fn recovery_phrase(count: usize, seed: u64) -> String {
 }
 
 /// The 64 numbers of a made-up Solana keypair, each a byte, written the way `solana-keygen`
-/// writes `id.json`.
+/// writes `id.json`: a pseudo-random 32-byte seed followed by the Ed25519 public key it derives,
+/// so the pair is real (the detector checks it) but no seed here was ever anyone's key.
 pub fn solana_keypair_numbers(seed: u64) -> Vec<u32> {
     let mut state = seed.wrapping_add(0x51);
-    (0..64)
+    let secret: Vec<u8> = (0..32)
         .map(|_| {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1_442_695_040_888_963_407);
-            u32::try_from((state >> 33) % 256).unwrap_or(0)
+            u8::try_from((state >> 33) % 256).unwrap_or(0)
         })
-        .collect()
+        .collect();
+    let pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&secret)
+        .expect("any 32 bytes are an Ed25519 seed");
+    let public = ring::signature::KeyPair::public_key(&pair)
+        .as_ref()
+        .to_vec();
+    secret.into_iter().chain(public).map(u32::from).collect()
 }
 
 /// `numbers` as a compact JSON array (`[12,34,...]`).

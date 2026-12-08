@@ -1004,15 +1004,46 @@ fn deny_on_secret_shape(
     Err(message(&m))
 }
 
-/// SEC-NO-HARDCODED-SECRETS-1: deny content containing a credential literal.
+/// SEC-NO-HARDCODED-SECRETS-1: deny content containing a credential literal. A refusal of
+/// wallet key material names the kind found and the way on (PO ruling on #856 story 3).
 fn arm_sec_no_hardcoded_secrets_1(path: &str, content: &str) -> Result<(), String> {
     deny_on_secret_shape("SEC-NO-HARDCODED-SECRETS-1", path, content, |m| {
+        if m.shape.is_key_material() {
+            return key_material_refusal(m, content, path);
+        }
         format!(
             "SEC-NO-HARDCODED-SECRETS-1: content appears to contain a hardcoded credential \
              ({}); move secrets to env vars or a secrets manager",
             describe_secret_match(m, content)
         )
     })
+}
+
+/// The refusal of a write that carries wallet key material: "This value is <kind>.", the
+/// redacted form (never the value) and the way on. The gate refuses a credential literal in test
+/// scope as well (`TestScopePolicy::Downgrade`), so a test is told to build its key material at
+/// run time; the message never sends an agent to a test file that would be refused again.
+fn key_material_refusal(m: &camerata_secrets::SecretMatch, content: &str, path: &str) -> String {
+    let kind = m.shape.display_name();
+    let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    };
+    let form = m.redacted_form(content);
+    let in_test = is_test_or_fixture_path(path);
+    let test_scope = if in_test {
+        "A literal is refused in a test file too: a test keeps key material in test scope by \
+         building a made-up value at run time."
+    } else {
+        "Or keep it in test scope, where a test builds a made-up value at run time; a literal \
+         is refused in a test file too."
+    };
+    format!(
+        "SEC-NO-HARDCODED-SECRETS-1: This value is {article} {kind}. It was found as {}. Read \
+         it from the environment or a secret store at run time. {test_scope}",
+        form.trim()
+    )
 }
 
 // ── SEC-NO-RAW-SQL-CONCAT-1 ──────────────────────────────────────────────────

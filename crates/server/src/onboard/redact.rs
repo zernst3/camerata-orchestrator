@@ -329,6 +329,25 @@ pub(crate) fn files_for_model_with(
         .collect()
 }
 
+/// The model-side file set ([`files_for_model`]) for text a CLIENT is shown cut from it: the set
+/// itself while the switch is on (every file is already redacted as a whole), and the set
+/// redacted as a whole here when the operator switched model redaction off (the model set is raw
+/// then). A line cut from it is redacted again for the client; a key known only by its context
+/// (a wallet word on the line above) is masked only by the whole-file pass (#856 story 3).
+pub(crate) fn model_files_for_display(
+    model_files: &[(String, String)],
+) -> Cow<'_, [(String, String)]> {
+    if files_for_model_redaction_on() {
+        return Cow::Borrowed(model_files);
+    }
+    Cow::Owned(
+        model_files
+            .iter()
+            .map(|(path, content)| (path.clone(), redact_visible(content).into_owned()))
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod producers;
 #[cfg(test)]

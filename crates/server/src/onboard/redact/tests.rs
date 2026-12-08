@@ -705,3 +705,26 @@ fn a_short_masked_line_is_returned_whole() {
         "k: \"\u{2026} (64 hex chars, private signing material)\","
     );
 }
+
+// ── model_files_for_display (#856 story 3, review round 2) ───────────────────────────────────
+
+/// A client-visible line cut from the model-side file set carries no context-only key even when
+/// the operator switched model redaction off (the model set is raw then).
+#[test]
+fn the_display_set_is_redacted_whole_even_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(500);
+    let raw = vec![(
+        "src/payout.ts".to_string(),
+        format!("// payout wallet\nconst k = \"{key}\";\n"),
+    )];
+    let _off = RedactionOffOnThisThread::hold();
+    let model = files_for_model(&raw);
+    assert!(
+        model[0].1.contains(&key),
+        "precondition: the model set is raw"
+    );
+    let shown = model_files_for_display(&model);
+    let line = shown[0].1.lines().nth(1).expect("line 2");
+    assert!(!line.contains(&key[2..]), "the key is on the line");
+    assert!(line.contains("private signing material"));
+}

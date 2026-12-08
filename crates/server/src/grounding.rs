@@ -179,7 +179,12 @@ pub fn render_repo_digest(
     });
     for (p, content) in manifests.iter().take(4) {
         s.push_str(&format!("\nDependency manifest `{p}`:\n```\n"));
-        s.push_str(&truncate(content, MAX_MANIFEST_CHARS));
+        // Redacted whole, then cut: a cut through a key or a keypair leaves a part no redactor
+        // can recognise (#856 story 3).
+        s.push_str(&truncate(
+            &camerata_secrets::redact_str(content),
+            MAX_MANIFEST_CHARS,
+        ));
         s.push_str("\n```\n");
     }
 
@@ -194,7 +199,10 @@ pub fn render_repo_digest(
             seen_doc = true;
         }
         s.push_str(&format!("Doc `{name}`:\n"));
-        s.push_str(&truncate(content.trim(), MAX_DOC_CHARS));
+        s.push_str(&truncate(
+            camerata_secrets::redact_str(content).trim(),
+            MAX_DOC_CHARS,
+        ));
         s.push_str("\n\n");
     };
     // README* (case-insensitive, any extension) at the root, first match wins.

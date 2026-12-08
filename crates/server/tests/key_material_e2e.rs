@@ -103,6 +103,18 @@ fn repo() -> (tempfile::TempDir, Vec<Site>, Vec<&'static str>) {
     let numbers = solana_keypair_numbers(103);
     let array = json_number_array(&numbers);
     write(root, "keys/payer.json", &array);
+    // Pretty-printed, one number per line: recognisable only as a whole (review round 2).
+    let deployer_numbers = solana_keypair_numbers(111);
+    let deployer_inner = deployer_numbers
+        .iter()
+        .map(|n| format!("\n  {n}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    write(
+        root,
+        "keys/deployer.json",
+        format!("[{deployer_inner}\n]\n"),
+    );
     let (keystore, ciphertext) = keystore_json("crypto", "scrypt", 104);
     write(root, "keystore/treasury.json", &keystore);
     // #619: build output and installed dependencies are not read, only searched for secrets.
@@ -148,6 +160,45 @@ fn repo() -> (tempfile::TempDir, Vec<Site>, Vec<&'static str>) {
         "src/table.ts",
         format!("export const TABLE = {};\n", json_number_array(&not_bytes)),
     );
+    // A byte table that is not a keypair (the JPEG zigzag order), an all-zero placeholder key
+    // and a curve constant a wallet library ships beside its key code (review round 2).
+    let zigzag: Vec<u32> = (0..15u32)
+        .flat_map(|sum| {
+            let cells: Vec<u32> = (0..8u32)
+                .filter_map(|row| {
+                    sum.checked_sub(row)
+                        .filter(|col| *col < 8)
+                        .map(|col| row * 8 + col)
+                })
+                .collect();
+            if sum % 2 == 0 {
+                cells.into_iter().rev().collect::<Vec<_>>()
+            } else {
+                cells
+            }
+        })
+        .collect();
+    write(
+        root,
+        "src/jpeg.ts",
+        format!(
+            "// decode with the signer's keypair helpers\nexport const ZIGZAG = {};\n",
+            json_number_array(&zigzag)
+        ),
+    );
+    write(
+        root,
+        ".env.example",
+        format!("DEPLOYER_PRIVATE_KEY=0x{}\n", "0".repeat(64)),
+    );
+    write(
+        root,
+        "node_modules/acme-curves/secp256k1.js",
+        format!(
+            "// privateKey must be below the field prime\nconst P = BigInt('0x{}efffffc2f');\n",
+            "f".repeat(55)
+        ),
+    );
     write(
         root,
         "config/crypto.json",
@@ -174,6 +225,11 @@ fn repo() -> (tempfile::TempDir, Vec<Site>, Vec<&'static str>) {
             value: array[1..array.len() - 1].to_string(),
         },
         Site {
+            path: "keys/deployer.json",
+            kind: "Solana keypair",
+            value: deployer_inner,
+        },
+        Site {
             path: "keystore/treasury.json",
             kind: "encrypted wallet keystore",
             value: ciphertext,
@@ -195,6 +251,8 @@ fn repo() -> (tempfile::TempDir, Vec<Site>, Vec<&'static str>) {
         "README.md",
         "src/table.ts",
         "config/crypto.json",
+        "src/jpeg.ts",
+        "node_modules/acme-curves/secp256k1.js",
     ];
     (dir, sites, twins)
 }
@@ -316,9 +374,8 @@ async fn key_material_is_found_once_per_site_named_and_never_leaves_redaction() 
         );
         assert!(
             row.detail.contains(site.kind),
-            "{}: the detail names the kind: {}",
-            site.path,
-            row.detail
+            "{}: the detail names the kind",
+            site.path
         );
     }
     let signer = rows(&scan, "src/payout/signer.ts")[0];
@@ -327,8 +384,7 @@ async fn key_material_is_found_once_per_site_named_and_never_leaves_redaction() 
         signer
             .snippet
             .contains("(64 hex chars, private signing material)"),
-        "the snippet shows the redacted form: {}",
-        signer.snippet
+        "the snippet shows the redacted form"
     );
     for twin in &twins {
         let flagged: Vec<_> = scan
@@ -338,6 +394,17 @@ async fn key_material_is_found_once_per_site_named_and_never_leaves_redaction() 
             .map(|f| (&f.rule_id, f.line))
             .collect();
         assert!(flagged.is_empty(), "{twin} is a clean twin: {flagged:?}");
+    }
+
+    // An all-zero placeholder key is never wallet key material. The named-literal shape still
+    // reads a long literal on a `PRIVATE_KEY` name as a hardcoded credential, as it did before
+    // #856; that shape's precision is not this story's.
+    for row in rows(&scan, ".env.example") {
+        assert_eq!(
+            row.captures.get("secret-kind").map(String::as_str),
+            Some("hardcoded credential"),
+            "an all-zero key is not wallet key material"
+        );
     }
 
     let surfaces = surfaces(&scan).await;
@@ -356,13 +423,13 @@ async fn key_material_is_found_once_per_site_named_and_never_leaves_redaction() 
     let logged = String::from_utf8_lossy(&log.0.lock().unwrap()).into_owned();
     assert!(
         logged.contains("key material e2e: log capture control"),
-        "the log capture must see events: {logged}"
+        "the log capture must see events"
     );
     // The seal's belt-and-braces sweep finds nothing to mask: every row was redacted when it was
     // built, the snippets included.
     assert!(
         !logged.contains("reached seal unredacted"),
-        "a producer left key material for the seal sweep: {logged}"
+        "a producer left key material for the seal sweep"
     );
     for site in &sites {
         for (name, text) in surfaces

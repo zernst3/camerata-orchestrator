@@ -81,10 +81,12 @@ pub struct JudgeInput {
 }
 
 /// Redact any secret value in text that is about to be handed to a model. Idempotent, so a host
-/// that already redacted the file set (the server does) is unaffected; a host that did not
-/// (`camerata-check`, or any other caller) still never sends a credential to the judge.
+/// that already redacted the file set is unaffected; a host that did not (`camerata-check`, the
+/// server's clone advisory, any other caller) still never sends a credential to the judge. The
+/// text is a token cut from a file, so it is redacted as a fragment: a 64-hex key whose wallet
+/// word is elsewhere in the file is masked by its shape alone (#856 story 3).
 fn safe(text: &str) -> String {
-    camerata_secrets::redact_str(text).into_owned()
+    camerata_secrets::redact_fragment(text).into_owned()
 }
 
 fn disagreement(d: &NamedDisagreement) -> JudgeDisagreement {
@@ -249,4 +251,33 @@ pub fn judge_input(c: &Candidate, files: &[(String, String)]) -> JudgeInput {
         }
     }
     input
+}
+
+#[cfg(test)]
+mod key_context_tests {
+    //! A disagreement token is a fragment cut from a client file, so a wallet key whose wallet word
+    //! is elsewhere in the file is masked before the judge sees it (#856 story 3, review round 2).
+
+    use super::*;
+
+    #[test]
+    fn a_disagreement_token_that_is_a_key_is_masked_for_the_judge() {
+        let key = camerata_secrets::fixtures::wallet_hex_key(470);
+        let d = NamedDisagreement {
+            path_a: "src/a.ts".to_string(),
+            path_b: "src/b.ts".to_string(),
+            line_a: 3,
+            line_b: 3,
+            a: format!("\"{key}\""),
+            b: "\"plain\"".to_string(),
+            decision: false,
+        };
+        let sent = disagreement(&d);
+        assert!(!sent.a.contains(&key[2..]), "the key reached the judge");
+        assert!(
+            sent.a.contains("private signing material"),
+            "the masked form stands in"
+        );
+        assert_eq!(sent.b, "\"plain\"");
+    }
 }

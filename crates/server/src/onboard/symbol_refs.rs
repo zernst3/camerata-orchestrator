@@ -164,7 +164,10 @@ fn shown_text(raw: &str) -> String {
     if camerata_secrets::is_key_body_line(raw) {
         return "[redacted]".to_string();
     }
-    let redacted = redact_block(&[raw.to_string()]).concat();
+    // One line is a fragment: a wallet key whose wallet word is on the line above is masked by
+    // its shape alone (`redact_fragment`, #856 story 3).
+    let redacted =
+        camerata_secrets::redact_fragment(&redact_block(&[raw.to_string()]).concat()).into_owned();
     let trimmed = redacted.trim_start();
     if trimmed.chars().count() > MAX_HIT_TEXT_CHARS {
         let cut: String = trimmed.chars().take(MAX_HIT_TEXT_CHARS).collect();
@@ -496,6 +499,17 @@ pub async fn symbol_refs_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hit on the line of a wallet key whose wallet word is on the line above (#856 story 3,
+    /// review round 2): the hit is one line, so its text is redacted as a fragment and the key
+    /// never shows.
+    #[test]
+    fn a_hit_on_a_key_line_that_lost_its_wallet_word_shows_no_key() {
+        let key = camerata_secrets::fixtures::wallet_hex_key(450);
+        let shown = shown_text(&format!("  payout: \"{key}\","));
+        assert!(!shown.contains(&key[2..]), "the key is in the hit");
+        assert!(shown.contains("(64 hex chars, private signing material)"));
+    }
 
     #[test]
     fn parsing_drops_noise_caps_and_flags_more() {

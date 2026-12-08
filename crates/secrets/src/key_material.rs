@@ -20,8 +20,9 @@
 //! - **S33, a Solana CLI keypair** ([`solana_keypairs`]). `solana-keygen` writes the keypair
 //!   (`~/.config/solana/id.json` by default) as a JSON array of exactly 64 numbers, each a byte:
 //!   the 32-byte secret followed by the 32-byte public key (`write_keypair` and `read_keypair` in
-//!   <https://github.com/anza-xyz/solana-sdk/blob/master/keypair/src/lib.rs>). A 64-number array
-//!   with a number over 255 is not bytes and is not reported.
+//!   <https://github.com/anza-xyz/solana-sdk/blob/master/keypair/src/lib.rs>). An array is
+//!   reported only when its second half is the Ed25519 public key of its first (RFC 8032), so a
+//!   64-byte table that is not a keypair is never reported.
 //! - **S34, an encrypted keystore** ([`keystore_ciphertexts`]). The Web3 Secret Storage
 //!   Definition, version 3
 //!   (<https://ethereum.org/en/developers/docs/data-structures-and-encoding/web3-secret-storage/>),
@@ -38,6 +39,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+use crate::firebase::LINE_PREFIX_CAP;
 use crate::shapes::SecretShape;
 use crate::twins::ELLIPSIS;
 
@@ -130,12 +132,62 @@ pub(crate) fn floor_boundary(text: &str, index: usize) -> usize {
 
 // ── S31 ───────────────────────────────────────────────────────────────────────────────────────
 
-/// Name segments that say a 64-hex value is public or a digest, never a private key: a hash or
-/// checksum, a transaction or block id, a public key or address, an event topic, or a keystore's
-/// own parameters (salt, iv, mac, ciphertext).
+/// How many bytes of the value's line before it are read for its name and its wallet
+/// vocabulary: the same cap the named-literal shape uses ([`LINE_PREFIX_CAP`]). Without it, each
+/// 64-hex run of a minified bundle re-read the whole line before it, which is quadratic in the
+/// line's length (review round 2, must-fix 5).
+const KEY_LINE_PREFIX_CAP: usize = LINE_PREFIX_CAP;
+
+/// 64-hex constants that are public and never a key, lowercase and without `0x`: the curve
+/// parameters wallet libraries (ethers, viem, noble, the Solana SDK) ship right beside their
+/// private key code. Each was recomputed from its definition and checked (the generators lie on
+/// their curve and the order times the generator is the identity):
+/// secp256k1 (SEC 2): the field prime `2^256 - 2^32 - 977`, the order `n` and the generator
+/// coordinates; NIST P-256 (FIPS 186): the field prime, the order, `b` and the generator
+/// coordinates; Ed25519 (RFC 8032): the field prime `2^255 - 19`, the group order `L`, `d` and
+/// the square root of -1.
+pub(crate) const CURVE_CONSTANTS: &[&str] = &[
+    "fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f",
+    "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+    "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8",
+    "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+    "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+    "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
+    "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+    "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+    "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed",
+    "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+    "52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3",
+    "2b8324804fc1df0b2b4d00993dfbd7a72f431806ad2fe478c4ee1b274a0ea0b0",
+];
+
+/// Whether a 64-hex `value` (with or without `0x`) cannot be a key whatever its name: one repeated
+/// digit (`0x000...0`, a zero hash or a fallback account; `0xfff...f`, `MaxUint256`) or a
+/// published curve constant ([`CURVE_CONSTANTS`]).
+pub(crate) fn cannot_be_a_key(value: &str) -> bool {
+    let hex = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value)
+        .to_ascii_lowercase();
+    let mut digits = hex.bytes();
+    let first = digits.next();
+    if first.is_some_and(|first| digits.all(|d| d == first)) {
+        return true;
+    }
+    CURVE_CONSTANTS.contains(&hex.as_str())
+}
+
+/// Name segments that say a 64-hex value is public or a digest, never a private key, wherever
+/// they sit in the name: a hash or checksum, a transaction, receipt, block or proof, a public key
+/// or address, an event topic or selector, a role or storage slot id or a keystore's own
+/// parameters (salt, iv, ciphertext). A private word in the same name still wins
+/// ([`PRIVATE_SEGMENTS`]).
 const PUBLIC_SEGMENTS: &[&str] = &[
     "hash",
     "hashes",
+    "namehash",
     "digest",
     "sha",
     "keccak",
@@ -143,17 +195,26 @@ const PUBLIC_SEGMENTS: &[&str] = &[
     "checksum",
     "checksums",
     "integrity",
+    "tx",
+    "txs",
     "txid",
+    "transaction",
+    "transactions",
+    "receipt",
+    "receipts",
+    "block",
+    "blocks",
+    "proof",
+    "proofs",
+    "leaf",
+    "leaves",
     "merkle",
-    "root",
     "nonce",
     "salt",
     "iv",
-    "mac",
     "cipher",
     "ciphertext",
     "signature",
-    "sig",
     "public",
     "pub",
     "pubkey",
@@ -161,12 +222,44 @@ const PUBLIC_SEGMENTS: &[&str] = &[
     "addr",
     "topic",
     "topics",
+    "event",
+    "events",
+    "selector",
+    "role",
+    "roles",
+    "slot",
     "commit",
     "etag",
     "fingerprint",
-    "uuid",
-    "guid",
-    "id",
+];
+
+/// Name segments that say a value is public only when the name holds no key word
+/// ([`KEY_SEGMENTS`]): `merkleRoot`, `stateRoot`, `requestId` and `sig` are not keys, but
+/// `rootSigner`, `masterRootKey`, `SIGNER_KEY_ID` and `sigKey` are.
+const NAME_ONLY_SEGMENTS: &[&str] = &["root", "id", "uuid", "guid", "sig", "mac"];
+
+/// Name segments that make a name about a key, so a [`NAME_ONLY_SEGMENTS`] word in it does not
+/// veto.
+const KEY_SEGMENTS: &[&str] = &[
+    "key", "keys", "signer", "signers", "signing", "wallet", "wallets", "keypair", "deployer",
+    "account", "accounts",
+];
+
+/// Name segments that say the value is private. One beats every public segment in the same name
+/// (`NEXT_PUBLIC_DEPLOYER_PRIVATE_KEY`, `ROOT_PRIVATE_KEY`, `walletIdPrivateKey`).
+const PRIVATE_SEGMENTS: &[&str] = &[
+    "private", "privkey", "priv", "pk", "secret", "mnemonic", "seed",
+];
+
+/// Prefixes a frontend build tool puts on every variable it ships to the browser. They say
+/// nothing about the value (a private key behind one is the worst leak there is), so they are
+/// dropped before the name is read.
+const PUBLIC_ENV_PREFIXES: &[&str] = &[
+    "NEXT_PUBLIC_",
+    "NUXT_PUBLIC_",
+    "EXPO_PUBLIC_",
+    "REACT_APP_",
+    "VITE_",
 ];
 
 /// The lowercase segments of an identifier: split at `_`, `$` and case changes
@@ -205,29 +298,53 @@ fn segments(identifier: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether `identifier` names a public value or a digest ([`PUBLIC_SEGMENTS`]).
-fn is_named_public(identifier: &str) -> bool {
-    segments(identifier)
+/// `identifier` without a frontend public-env prefix ([`PUBLIC_ENV_PREFIXES`]).
+fn without_public_env_prefix(identifier: &str) -> &str {
+    PUBLIC_ENV_PREFIXES
         .iter()
-        .any(|s| PUBLIC_SEGMENTS.contains(&s.as_str()))
+        .find_map(|prefix| identifier.strip_prefix(prefix))
+        .unwrap_or(identifier)
+}
+
+/// Whether `identifier` names a public value or a digest. In order: a private word wins
+/// ([`PRIVATE_SEGMENTS`]); a public word vetoes ([`PUBLIC_SEGMENTS`]); a name-only word vetoes
+/// when the name holds no key word ([`NAME_ONLY_SEGMENTS`], [`KEY_SEGMENTS`]). A frontend
+/// public-env prefix is dropped first.
+fn is_named_public(identifier: &str) -> bool {
+    let segments = segments(without_public_env_prefix(identifier));
+    let has = |list: &[&str]| segments.iter().any(|s| list.contains(&s.as_str()));
+    if has(PRIVATE_SEGMENTS) {
+        return false;
+    }
+    if has(PUBLIC_SEGMENTS) {
+        return true;
+    }
+    has(NAME_ONLY_SEGMENTS) && !has(KEY_SEGMENTS)
 }
 
 fn has_wallet_vocabulary(text: &str) -> bool {
     re_wallet_vocabulary().is_match(text)
 }
 
-/// Whether the 64-hex run at `value` is a wallet private key. In order:
+/// Whether the 64-hex run at `value` is a wallet private key. A value that
+/// [`cannot_be_a_key`] never is. Then, in order:
 /// 1. the nearest identifier before it on its line names a public value or a digest: not a key;
 /// 2. its line, before it, carries wallet vocabulary: a key;
 /// 3. any identifier on its line before it names a public value or a digest: not a key
 ///    (`expect(tx.hash).toBe("0x...")`);
 /// 4. wallet vocabulary within [`VOCABULARY_BEFORE`] bytes before it (any lines) or
 ///    [`VOCABULARY_AFTER`] bytes after it on its own line: a key.
+///
+/// "Its line" is read at most [`KEY_LINE_PREFIX_CAP`] bytes back and [`VOCABULARY_AFTER`] bytes
+/// on, so the work per run is bounded however long the line is.
 fn is_wallet_key(text: &str, value: &Range<usize>) -> bool {
-    let line_start = text[..value.start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[value.end..]
-        .find('\n')
-        .map_or(text.len(), |i| value.end + i);
+    if cannot_be_a_key(&text[value.clone()]) {
+        return false;
+    }
+    let reach = floor_boundary(text, value.start.saturating_sub(KEY_LINE_PREFIX_CAP));
+    let line_start = text[reach..value.start]
+        .rfind('\n')
+        .map_or(reach, |i| reach + i + 1);
     let prefix = &text[line_start..value.start];
     let identifiers: Vec<&str> = re_identifier()
         .find_iter(prefix)
@@ -244,7 +361,8 @@ fn is_wallet_key(text: &str, value: &Range<usize>) -> bool {
     }
     let before =
         &text[floor_boundary(text, value.start.saturating_sub(VOCABULARY_BEFORE))..value.start];
-    let after = &text[value.end..floor_boundary(text, line_end.min(value.end + VOCABULARY_AFTER))];
+    let ahead = &text[value.end..floor_boundary(text, value.end + VOCABULARY_AFTER)];
+    let after = ahead.split('\n').next().unwrap_or("");
     has_wallet_vocabulary(before) || has_wallet_vocabulary(after)
 }
 
@@ -256,6 +374,31 @@ pub(crate) fn wallet_hex_keys(text: &str) -> Vec<Candidate> {
         .map(|m| m.range())
         .filter(|range| is_wallet_key(text, range))
         .map(|range| (range.clone(), range))
+        .collect()
+}
+
+/// Every 64-hex run in a text FRAGMENT (a grep hit, a diff hunk, a cut token) that could be a
+/// key: not one that [`cannot_be_a_key`] and not one whose nearest name on its line says it is
+/// public ([`is_named_public`]). No wallet vocabulary is needed, because a fragment may have lost
+/// the line that held it. For the redaction of fragments only ([`crate::redact_fragment`]), never
+/// for findings: it masks digests too, which costs a reader a hash and never leaks a key.
+pub(crate) fn fragment_hex_runs(text: &str) -> Vec<Range<usize>> {
+    re_hex64()
+        .find_iter(text)
+        .map(|m| m.range())
+        .filter(|value| {
+            if cannot_be_a_key(&text[value.clone()]) {
+                return false;
+            }
+            let reach = floor_boundary(text, value.start.saturating_sub(KEY_LINE_PREFIX_CAP));
+            let line_start = text[reach..value.start]
+                .rfind('\n')
+                .map_or(reach, |i| reach + i + 1);
+            !re_identifier()
+                .find_iter(&text[line_start..value.start])
+                .last()
+                .is_some_and(|name| is_named_public(name.as_str()))
+        })
         .collect()
 }
 
@@ -290,16 +433,27 @@ pub(crate) fn recovery_phrases(text: &str) -> Vec<Candidate> {
 
 // ── S33 ───────────────────────────────────────────────────────────────────────────────────────
 
-/// S33: every JSON array of exactly 64 numbers that are all bytes (0 to 255). The value is the
-/// inside of the brackets.
+/// Whether `bytes` are a Solana keypair: a 32-byte Ed25519 seed followed by the public key that
+/// seed derives. Only a real pair passes, so a byte table (a JPEG zigzag or quantisation table, a
+/// permutation, a base64 decode table) never does (review round 2, must-fix 3).
+fn is_ed25519_pair(bytes: &[u8]) -> bool {
+    bytes.len() == 64
+        && ring::signature::Ed25519KeyPair::from_seed_and_public_key(&bytes[..32], &bytes[32..])
+            .is_ok()
+}
+
+/// S33: every JSON array of exactly 64 numbers that are all bytes (0 to 255) and that
+/// [`is_ed25519_pair`]. The value is the inside of the brackets.
 pub(crate) fn solana_keypairs(text: &str) -> Vec<Candidate> {
     re_byte_array64()
         .find_iter(text)
         .filter(|m| {
             let inner = &m.as_str()[1..m.as_str().len() - 1];
-            inner
+            let bytes: Option<Vec<u8>> = inner
                 .split(',')
-                .all(|n| n.trim().parse::<u16>().is_ok_and(|n| n <= 255))
+                .map(|n| n.trim().parse::<u8>().ok())
+                .collect();
+            bytes.is_some_and(|bytes| is_ed25519_pair(&bytes))
         })
         .map(|m| (m.range(), m.start() + 1..m.end() - 1))
         .collect()
@@ -367,6 +521,7 @@ pub(crate) fn redacted_form(shape: SecretShape, value: &str) -> String {
             } else {
                 ""
             };
+            // The count is of the hex digits alone: a `0x` prefix is kept as is and not counted.
             let hex = value.len() - prefix.len();
             format!("{prefix}{ELLIPSIS} ({hex} hex chars, private signing material)")
         }

@@ -776,13 +776,16 @@ pub(crate) fn classify(
     if value.contains(ELLIPSIS) {
         return Some(Twin::RedactionMarker);
     }
-    if crate::published::is_published_example(&sha256_hex(value), before_value) {
-        return Some(Twin::PublishedExampleKey);
-    }
-    // Key material has no placeholder or template form: `example` and `sample` are BIP-39 words,
-    // and a byte array or a hex key carries no name to read.
+    // Key material has no twin at all. No placeholder or template form: `example` and `sample`
+    // are BIP-39 words, and a byte array or a hex key carries no name to read. No published
+    // example either: a well-known development key or phrase (a local chain's default accounts)
+    // signs for anyone who reads it, so it is reported and redacted like any other key (PO
+    // ruling on #856 story 3).
     if shape.is_key_material() {
         return None;
+    }
+    if crate::published::is_published_example(&sha256_hex(value), before_value) {
+        return Some(Twin::PublishedExampleKey);
     }
     if let Some(role) = role {
         if role == "anon" || role == "authenticated" {

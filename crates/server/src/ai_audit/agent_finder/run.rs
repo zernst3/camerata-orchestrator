@@ -1058,11 +1058,14 @@ pub async fn find_repo(
                 .map(move |n: u32| (at, n))
         })
         .collect();
+    // The census and the further places quote a client's lines: cut them from a set redacted as
+    // a whole even when the operator switched model redaction off (#856 story 3).
+    let shown_files = crate::onboard::redact::model_files_for_display(&model_files);
     let conv = conventions::conventions_from_answers(
         repo,
         &alternatives,
         &piece_answers,
-        &model_files,
+        &shown_files,
         &selected,
         corpus,
         &problem_rows,
@@ -1091,13 +1094,13 @@ pub async fn find_repo(
     // in the same sub-group, so the places share one fix.
     let mut siblings: Vec<Finding> = Vec::new();
     for r in &reports {
-        places_as_rows(repo, &r.findings, &r.problems, &model_files, &mut siblings);
+        places_as_rows(repo, &r.findings, &r.problems, &shown_files, &mut siblings);
     }
     places_as_rows(
         repo,
         &joints_findings,
         &joints_problems,
-        &model_files,
+        &shown_files,
         &mut siblings,
     );
 
