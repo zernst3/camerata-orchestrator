@@ -4,7 +4,7 @@
 //! [`super::ReleaseAssembly`], whose one field is private to `release_gate`, and the test
 //! wrapper `report_export::compile_pdf` does not exist in a production build. What privacy
 //! cannot express is held here, as source scans over the crate's own files: which items are
-//! test-only, which functions ask for the proof, and the remainders inside the two modules a
+//! test-only, which functions ask for the proof and the remainders inside the two modules a
 //! descendant module can see into (`release_gate/` and `report_export/`). Each scan filters test
 //! files on the path inside the crate and proves it read production files (anti-vacuity).
 

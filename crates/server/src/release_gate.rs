@@ -142,7 +142,7 @@ pub struct ProductPackage {
 /// [`crate::report_export::compile_pdf_from_data`] takes one, and so do the two functions below
 /// it that run Typst. Its one field is private, so only code inside `release_gate` can build it,
 /// and the compiler (not a list of files) refuses a PDF compiled anywhere else (#281). It is
-/// neither `Clone` nor `Default`, nothing hands one out, and it is built in exactly two places:
+/// neither `Clone` nor `Default` and nothing hands one out. It is built in exactly two places:
 /// the assembly, on its own stack after the gate's checks, and the test-build wrapper
 /// [`compile_without_the_gate`]. Unit tests use `ReleaseAssembly::for_tests`, which is
 /// `cfg(test)`.
