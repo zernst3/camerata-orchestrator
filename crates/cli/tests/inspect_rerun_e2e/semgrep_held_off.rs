@@ -45,6 +45,8 @@ fn a_rerun_holds_semgrep_off_when_the_tooling_folder_already_has_it() {
             "semgrep is in the tooling folder first: {}",
             semgrep.display()
         );
+        // Seeding checks the install, which starts semgrep: every start after this is a run's.
+        let seeded = camerata_server::pinned_tools::fixtures::FakeTools::runs_of(&semgrep);
 
         let saved = saved_run_with_a_bookkeeping_defect().await;
         let first = coverage_notes(&saved.run_id);
@@ -75,8 +77,8 @@ fn a_rerun_holds_semgrep_off_when_the_tooling_folder_already_has_it() {
         );
         assert_eq!(
             camerata_server::pinned_tools::fixtures::FakeTools::runs_of(&semgrep),
-            Vec::<String>::new(),
-            "semgrep was never started"
+            seeded,
+            "neither the saved run nor the rerun started semgrep"
         );
     })
 }
