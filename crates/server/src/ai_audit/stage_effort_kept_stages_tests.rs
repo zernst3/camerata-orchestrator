@@ -80,7 +80,7 @@ async fn the_stage_efforts_hold_inside_the_run_and_nowhere_else() {
         (
             stage_effort(Stage::FixGeneration),
             crate::ai_audit::fix_effort(),
-            stage_effort(Stage::Calibration),
+            stage_effort(Stage::GroupReview),
         )
     })
     .await;

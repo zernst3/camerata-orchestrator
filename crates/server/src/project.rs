@@ -404,8 +404,9 @@ impl ProjectStore {
                     process_rule_config: import.process_rule_config,
                     step_models: import.step_models,
                     stall_thresholds: import.stall_thresholds,
-                    // Limits are not part of the export: an imported project starts at the
-                    // defaults, like its development run spend limit.
+                    // The limits map is not part of the export (the Loop guard travels as
+                    // `max_iterations`): an imported project starts its limits at the defaults,
+                    // like its development run spend limit.
                     limits: Default::default(),
                     l3_review: import.l3_review,
                     model_profile: import.model_profile,
