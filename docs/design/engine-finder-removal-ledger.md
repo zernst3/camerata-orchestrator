@@ -288,6 +288,7 @@ The check does not read these rows. Change is what the file undergoes: edit, del
 | `crates/cli/tests/plain_postgres_arch_rules_e2e.rs` | 253 | 2 | edit | Runs `inspect` in process with `FinderArgs::default()`, which is Engine. It sets the Agent finder with a scripted agent or shows it does not reach the finder. | #524 |
 | `crates/cli/tests/inspect_clean_container_e2e.rs` | 297 | 1 | edit | Passes `--finder engine` to show a run in a clean container. It runs the Agent finder instead. | #524 |
 | `crates/cli/tests/inspect_kill_resume_e2e.rs` | 639 | 3 | edit | Passes `--finder engine` to kill and resume a run. A killed Agent run resumes the same way; the Engine case goes. | #524 |
+| `crates/cli/tests/inspect_session_list_e2e.rs` | 386 | 1 | edit | Passes `--finder engine` to show a killed and resumed run lists its sessions. It runs the Agent finder instead. | #524 |
 | `crates/cli/tests/repeatability_e2e.rs` | 412 | 7 | edit | Runs the repeatability command, which pins the Engine finder. It follows the command onto the Agent finder. | #527 |
 | `crates/cli/tests/inspect_plan_only.rs` | 728 | 9 | edit | The plan names the Engine finder's stages for an Engine run. The Engine plan case goes. | #527 |
 | `crates/server/src/cockpit_resume_tests.rs` | 2,741 | 36 | edit | Names `ProjectFinder::Engine` or `FinderChoice::Engine` (saved settings, resume, exports, the settings screens). The Engine cases are rewritten for an old project read as Agent or are deleted. | #527 |
