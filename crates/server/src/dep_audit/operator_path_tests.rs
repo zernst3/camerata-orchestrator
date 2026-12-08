@@ -275,3 +275,13 @@ fn a_note_without_its_repo_says_this_repo_alone_and_one_of_them_among_several() 
         );
     }
 }
+
+#[test]
+fn text_after_the_fixed_wording_stays_after_the_repo() {
+    let tail = ". Dependency files not copied: 2 files, so they may not have been checked.";
+    let stored = format!("{FIXED_WORDING}{tail}");
+    assert_eq!(
+        client_note_text(&osv_note_on(Some("acme/api"), &stored), 2),
+        format!("dependency audit (osv-scanner) did not run on acme/api{tail}")
+    );
+}
