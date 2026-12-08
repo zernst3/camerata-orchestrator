@@ -312,7 +312,7 @@ impl JsCheckRunner {
         #[cfg(test)]
         let program = self.install_program_override.as_deref().unwrap_or(program);
 
-        let out = run_command(worktree, program, &args.to_vec(), self.on_progress.as_ref())
+        let out = run_command(worktree, program, &args, self.on_progress.as_ref())
             .await
             .with_context(|| format!("running `{program} {}`", args.join(" ")))?;
 
@@ -1421,44 +1421,44 @@ impl PolyglotCheckRunner {
     /// calls `cb()`, keeping `last_activity_ms` fresh.
     pub fn from_detected_with_heartbeat(
         detected: Vec<(WorktreeLanguage, PathBuf)>,
-        cb: HeartbeatFn,
+        cb: &HeartbeatFn,
     ) -> Self {
         Self::from_detected_impl(detected, Some(cb))
     }
 
     fn from_detected_impl(
         detected: Vec<(WorktreeLanguage, PathBuf)>,
-        on_progress: Option<HeartbeatFn>,
+        on_progress: Option<&HeartbeatFn>,
     ) -> Self {
         let sub = detected
             .into_iter()
             .filter_map(|(lang, dir)| {
                 let runner: Box<dyn CheckRunner> = match lang {
-                    WorktreeLanguage::Rust => match &on_progress {
+                    WorktreeLanguage::Rust => match on_progress {
                         Some(cb) => Box::new(crate::RustCheckRunner::with_heartbeat(cb.clone())),
                         None => Box::new(crate::RustCheckRunner::new()),
                     },
-                    WorktreeLanguage::JavaScript => match &on_progress {
+                    WorktreeLanguage::JavaScript => match on_progress {
                         Some(cb) => Box::new(JsCheckRunner::with_heartbeat(cb.clone())),
                         None => Box::new(JsCheckRunner::new()),
                     },
-                    WorktreeLanguage::Python => match &on_progress {
+                    WorktreeLanguage::Python => match on_progress {
                         Some(cb) => Box::new(PythonCheckRunner::with_heartbeat(cb.clone())),
                         None => Box::new(PythonCheckRunner::new()),
                     },
-                    WorktreeLanguage::Go => match &on_progress {
+                    WorktreeLanguage::Go => match on_progress {
                         Some(cb) => Box::new(GoCheckRunner::with_heartbeat(cb.clone())),
                         None => Box::new(GoCheckRunner::new()),
                     },
-                    WorktreeLanguage::Ruby => match &on_progress {
+                    WorktreeLanguage::Ruby => match on_progress {
                         Some(cb) => Box::new(RubyCheckRunner::with_heartbeat(cb.clone())),
                         None => Box::new(RubyCheckRunner::new()),
                     },
-                    WorktreeLanguage::Java => match &on_progress {
+                    WorktreeLanguage::Java => match on_progress {
                         Some(cb) => Box::new(JavaCheckRunner::with_heartbeat(cb.clone())),
                         None => Box::new(JavaCheckRunner::new()),
                     },
-                    WorktreeLanguage::CSharp => match &on_progress {
+                    WorktreeLanguage::CSharp => match on_progress {
                         Some(cb) => Box::new(CSharpCheckRunner::with_heartbeat(cb.clone())),
                         None => Box::new(CSharpCheckRunner::new()),
                     },
@@ -1601,14 +1601,14 @@ pub fn runner_for_worktree(worktree: &Path) -> Box<dyn CheckRunner> {
 /// `_and_activity` fleet functions).
 pub fn runner_for_worktree_with_heartbeat(
     worktree: &Path,
-    cb: HeartbeatFn,
+    cb: &HeartbeatFn,
 ) -> Box<dyn CheckRunner> {
     runner_for_worktree_impl(worktree, Some(cb))
 }
 
 fn runner_for_worktree_impl(
     worktree: &Path,
-    on_progress: Option<HeartbeatFn>,
+    on_progress: Option<&HeartbeatFn>,
 ) -> Box<dyn CheckRunner> {
     let detected = detect_languages(worktree);
     let language: Box<dyn CheckRunner> = if detected.is_empty() {
@@ -2639,7 +2639,7 @@ mod tests {
         let detected = detect_languages(&dir);
         assert_eq!(detected.len(), 2, "{detected:?}");
         assert!(detected.contains(&(WorktreeLanguage::JavaScript, dir.clone())));
-        assert!(detected.contains(&(WorktreeLanguage::Go, dir.clone())));
+        assert!(detected.contains(&(WorktreeLanguage::Go, dir)));
     }
 
     #[test]
@@ -3087,7 +3087,7 @@ mod tests {
         assert_eq!(detected.len(), 1, "should detect JS: {detected:?}");
 
         let (count, cb) = make_heartbeat();
-        let composite = PolyglotCheckRunner::from_detected_with_heartbeat(detected, cb);
+        let composite = PolyglotCheckRunner::from_detected_with_heartbeat(detected, &cb);
 
         // Run — the JsCheckRunner inside should have Some(cb) and fire it.
         let _ = composite.check(&role(), &dir).await;

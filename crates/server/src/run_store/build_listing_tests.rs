@@ -46,7 +46,7 @@ fn a_run_started_on_another_build_is_listed_as_such_and_not_resumable_here() {
     assert!(!other.resumable_here, "{other:?}");
     assert_eq!(other.started_on_build.as_deref(), Some("1a2b3c4d5e6f"));
     assert_eq!(other.built_from.as_deref(), Some(KEPT_FOLDER));
-    let refusal = other.build_refusal.clone().expect("the refusal is listed");
+    let refusal = other.build_refusal.expect("the refusal is listed");
     assert!(
         refusal.contains("started on build 1a2b3c4d5e6f"),
         "{refusal}"

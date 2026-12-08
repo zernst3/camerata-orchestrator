@@ -121,7 +121,7 @@ async fn a_whole_place_ruling_from_the_promoted_row_is_accepted_by_the_route_and
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
     let done: DecisionRecorded = serde_json::from_value(value).unwrap();
-    let mut covered = done.decision.applies_to.clone();
+    let mut covered = done.decision.applies_to;
     covered.sort();
     let mut want = vec![medium.clone(), low.clone()];
     want.sort();

@@ -22,7 +22,7 @@ use camerata_api_types::project::{ProjectBackend, ProjectFinder};
 use camerata_ui_core::inspection_settings::{
     conflict_line, each_run_lines, engagement_model_conflicts, finder_moved_note, model_groups,
     rows, save_failure_line, unused_rows_button, InspectionValues, RowSpec, SaveFailure, Stage,
-    FINDER_CHOICES, MODELS_NOTE, RUN_IN_FLIGHT_NOTE,
+    MODELS_NOTE, RUN_IN_FLIGHT_NOTE,
 };
 use camerata_ui_core::models::ModelsResp;
 use dioxus::prelude::*;
@@ -176,7 +176,7 @@ pub(crate) struct InspectionSettingsViewProps {
     pub on_event: EventHandler<InspectionEvent>,
 }
 
-/// One model or finder row.
+/// One model row, or a row of fixed words (the finder, the rule index).
 #[component]
 fn InspectionRow(
     spec: RowSpec,
@@ -189,8 +189,9 @@ fn InspectionRow(
     let stage = spec.stage;
     let id = format!("is-model-{}", stage.step_key());
     let current = spec.current.clone();
-    let is_finder = stage == Stage::Finder;
-    let groups = if is_finder {
+    // The finder and the rule index offer fixed words; every other row offers models.
+    let choices = stage.choices();
+    let groups = if choices.is_some() {
         Vec::new()
     } else {
         let mut groups = model_groups(&models, &current, models_loading);
@@ -214,8 +215,8 @@ fn InspectionRow(
                 onchange: move |e: Event<FormData>| {
                     on_event.call(InspectionEvent::Pick(stage, e.value()));
                 },
-                if is_finder {
-                    for (word , text) in FINDER_CHOICES {
+                if let Some(choices) = choices {
+                    for (word , text) in choices.iter().copied() {
                         option { key: "{word}", value: "{word}", selected: current == word, "{text}" }
                     }
                 } else {

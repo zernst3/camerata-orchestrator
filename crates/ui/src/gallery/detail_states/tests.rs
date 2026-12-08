@@ -288,7 +288,7 @@ fn detail_add_refused_shows_the_gates_reason_in_the_form() {
 #[test]
 fn detail_possible_duplicate_shows_the_link_and_its_merge_door() {
     let row = site_of("detail/possible-duplicate");
-    let dup = row.possible_duplicate_of.clone().expect("a duplicate link");
+    let dup = row.possible_duplicate_of.expect("a duplicate link");
     let html = plain_text(&page("detail/possible-duplicate"));
     assert!(html.contains("Possible duplicate of"), "{html}");
     assert!(html.contains(&dup.rule_id), "{}", dup.rule_id);
@@ -299,7 +299,7 @@ fn detail_possible_duplicate_shows_the_link_and_its_merge_door() {
 #[test]
 fn detail_merge_picker_lists_the_possible_duplicate_first() {
     let row = site_of("detail/merge-picker-duplicate-first");
-    let dup = row.possible_duplicate_of.clone().expect("a duplicate link");
+    let dup = row.possible_duplicate_of.expect("a duplicate link");
     let html = plain_text(&page("detail/merge-picker-duplicate-first"));
     let first_item = html.find("site-detail-candidate").expect("a candidate");
     let list = &html[first_item..];

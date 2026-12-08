@@ -4,7 +4,7 @@
 
 use super::*;
 
-fn post_chat(body: serde_json::Value) -> Request<Body> {
+fn post_chat(body: &serde_json::Value) -> Request<Body> {
     Request::builder()
         .method("POST")
         .uri("/api/chat")
@@ -63,7 +63,7 @@ async fn the_chat_follows_the_projects_backend_like_the_inspection() {
     assert_eq!(chat, inspection, "one rule, one message");
     let resp = router(state.clone())
         .oneshot(post_chat(
-            serde_json::json!({ "prompt": "hi", "project_id": p.id }),
+            &serde_json::json!({ "prompt": "hi", "project_id": p.id }),
         ))
         .await
         .unwrap();
@@ -154,7 +154,7 @@ async fn the_chat_reads_its_model_from_the_projects_chat_model_role() {
         .set_chat_model(Some("claude-opus-5-5".to_string()));
     let resp = router(state.clone())
         .oneshot(post_chat(
-            serde_json::json!({ "prompt": "hi", "model": "", "project_id": p.id }),
+            &serde_json::json!({ "prompt": "hi", "model": "", "project_id": p.id }),
         ))
         .await
         .unwrap();
@@ -228,7 +228,7 @@ async fn a_question_over_the_input_limit_is_refused_before_the_model() {
         .unwrap();
     assert_eq!(body_json(resp).await["tokens"], serde_json::json!(100));
     let resp = router(state.clone())
-        .oneshot(post_chat(serde_json::json!({
+        .oneshot(post_chat(&serde_json::json!({
             "prompt": "x".repeat(1_000),
             "system": "=== LAYER 1: CAMERATA TECHNICAL REFERENCE ===\n",
         })))

@@ -1,10 +1,10 @@
 #!/bin/bash
-# Weekly cargo-sweep that never touches a kept scan build.
+# Weekly cargo-sweep that never touches a kept build (scan build, owner triage build, .cargo-guard-keep).
 #
 # Replaces the unguarded `cargo-sweep sweep --recursive --time 7 <repos folder>` job, which would
 # sweep an idle kept scan build (scripts/keep-scan-build.sh) once it is a week old. This wrapper
 # finds every cargo target dir under REPOS_ROOT the way cargo-disk-guard.sh does (a CACHEDIR.TAG
-# inside a dir named target), skips any path with a camerata-scan-* component, and sweeps the rest
+# inside a dir named target), skips every kept build (see is_kept_path), and sweeps the rest
 # one project at a time.
 #
 # Usage: scripts/cargo-sweep-weekly.sh [--dry-run]
@@ -29,14 +29,26 @@ DRY_RUN=0
 for a in "$@"; do [ "$a" = "--dry-run" ] && DRY_RUN=1; done
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') cargo-sweep-weekly: $*"; }
-# Twin of is_scan_path in cargo-disk-guard.sh: a path with a camerata-scan-* component.
-is_scan_path() { case "$1/" in */camerata-scan-*/*) return 0 ;; esac; return 1; }
+# Twin of is_kept_path in cargo-disk-guard.sh (see the kinds there): a camerata-scan-* or
+# camerata-triage-build component, or a folder on the path holding a .cargo-guard-keep file.
+is_kept_path() {
+    case "$1/" in
+        */camerata-scan-*/*) KEPT_WHY="kept scan build"; return 0 ;;
+        */camerata-triage-build/*) KEPT_WHY="owner triage build"; return 0 ;;
+    esac
+    local d="$1"
+    while [ -n "$d" ] && [ "$d" != "/" ] && [ "$d" != "." ]; do
+        if [ -e "$d/.cargo-guard-keep" ]; then KEPT_WHY="kept by $d/.cargo-guard-keep"; return 0; fi
+        d="$(dirname "$d")"
+    done
+    return 1
+}
 
 command -v cargo-sweep >/dev/null 2>&1 || { log "cargo-sweep not found"; exit 1; }
 log "start; root=$REPOS_ROOT, older than $DAYS days"
 find "$REPOS_ROOT" -maxdepth 6 -type f -name CACHEDIR.TAG -path '*/target/CACHEDIR.TAG' 2>/dev/null |
     sed 's|/CACHEDIR.TAG$||' | while read -r t; do
-    if is_scan_path "$t"; then log "keep ${t#"${t%%camerata-scan-*}"} (kept scan build, never swept)"; continue; fi
+    if is_kept_path "$t"; then log "keep $t ($KEPT_WHY, never swept)"; continue; fi
     # The old `cargo-sweep --recursive` skipped dot-folders (.claude/worktrees/*, where agents build).
     case "/${t#"$REPOS_ROOT"/}" in */.*) log "keep $t (dot-folder, left alone like the old job)"; continue ;; esac
     proj="$(dirname "$t")"

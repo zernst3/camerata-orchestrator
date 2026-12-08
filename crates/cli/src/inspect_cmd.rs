@@ -324,6 +324,7 @@ impl InspectArgs {
                 sample_size_per_run: defaults.sample_size_per_run,
                 finder: defaults.finder,
                 finder_moved_to_agent: false,
+                finder_rule_index: self.finder.checked_rule_index(self.client_engagement)?,
             },
             efficiency,
             max_cost_usd,
@@ -1176,20 +1177,6 @@ async fn run_inspect_pipeline_as(
     let (manifest_path, ledger_file) = args.state_paths();
     // The operator's stop records itself in the failure report beside this ledger.
     control.set_ledger_file(ledger_file.clone());
-    // A multi-repo run's one cache and one ledger cover several folders; record which, so that
-    // deleting any one of them can find and remove the files (see `project_files_covering`).
-    // Written before anything is spent: a cache that deletion could not find must not exist.
-    if args.repo_dirs().len() > 1 {
-        camerata_server::scan_cache::state_dir::write_project_repos(&args.repo_dirs()).map_err(
-            |e| {
-                InspectError::Failed(format!(
-                    "could not record which folders this run covers in {}: {e}",
-                    camerata_state_dir().display()
-                ))
-            },
-        )?;
-    }
-
     // ── Phase 1: stack detection + rule proposal ────────────────────────────────────────
     let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
     let selected = curated_rule_selection(&scan.proposed_rules);
@@ -1201,13 +1188,26 @@ async fn run_inspect_pipeline_as(
     // the FULL curated `selected` — it needs every id both to arm the deterministic
     // architectural engine (`repo_selected_ids`) and to build its own semantic/AI prompt,
     // which now includes every selected, code-auditable rule (CI-tier or not).
-    // W13: the fifth element is the corpus-load failure list this function used to discard.
-    // It MUST be consumed — see `record_corpus_load_failures` below. This matters most here
-    // of all three scan entry points, because `camerata inspect` is what WRITES the ledger
-    // `camerata integrity-gate` later evaluates: dropping it here would leave the gate
-    // evaluating a ledger from which the unloadable rules are absent.
     let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
         camerata_server::split_scannable_rules(selected.clone()).await;
+    // #816: a rule library that did not load in full starts nothing: no estimate, no model call
+    // and no run folder. The same sentence as the app's, naming each file or folder; exit 1.
+    camerata_server::refuse_short_rule_library(&corpus_load_failures)
+        .map_err(|refusal| InspectError::Failed(refusal.message))?;
+    // A multi-repo run's one cache and one ledger cover several folders; record which, so that
+    // deleting any one of them can find and remove the files (see `project_files_covering`).
+    // Written after the rule library check (a refused start saves nothing) and before anything
+    // is spent: a cache that deletion could not find must not exist.
+    if args.repo_dirs().len() > 1 {
+        camerata_server::scan_cache::state_dir::write_project_repos(&args.repo_dirs()).map_err(
+            |e| {
+                InspectError::Failed(format!(
+                    "could not record which folders this run covers in {}: {e}",
+                    camerata_state_dir().display()
+                ))
+            },
+        )?;
+    }
 
     // ── Backend resolution + the process-local usage ledger ────────────────────────────
     // A rerun asks no model, so it needs no key: the backend resolves as the run's own did.
@@ -1363,16 +1363,6 @@ async fn run_inspect_pipeline_as(
         &controls,
         incremental_prior.is_some(),
         !args.client_engagement,
-    )
-    .map_err(InspectError::Failed)?;
-
-    // A rule file that did not load is a rule the agent finder would silently not check. An agent
-    // finder run stops here, before the estimate and before anything is spent (an engine run
-    // goes on and records the failure, see `record_corpus_load_failures` below).
-    camerata_server::ai_audit::agent_finder::run::refuse_unloadable_rules(
-        &controls,
-        !matches!(backend_resolution, BackendResolution::Blocked { .. }),
-        &corpus_load_failures,
     )
     .map_err(InspectError::Failed)?;
 
@@ -1537,16 +1527,12 @@ async fn run_inspect_pipeline_as(
         };
         (seams.preflight_sink)(&pf.text);
         controls.estimate_hint_usd = pf.estimate_usd;
-        // The cost checkpoint's pre-flight figures for the agent finder (`--plan-only` builds the
-        // same plan with the same function).
-        if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent {
-            if let Some(plan) = preflight::agent_finder_checkpoint_plan(
-                &facts,
-                controls.finder_force_pieces,
-                &finder_model,
-            ) {
-                controls.checkpoint.plan = Some(plan);
-            }
+        // The cost checkpoint's pre-flight plan, from the one producer `--plan-only` and the app's
+        // scan job also call (#635). A repo that could not be read was refused above.
+        if let Some(plan) = camerata_server::preflight::checkpoint_plan_for_run(&controls, &facts)
+            .map_err(InspectError::Failed)?
+        {
+            controls.checkpoint.plan = Some(plan);
         }
         preflight_text = Some(pf.text);
     }
@@ -1741,12 +1727,6 @@ async fn run_inspect_pipeline_as(
         (report, manifest)
     };
     report.excluded_mechanical_rules = excluded_mechanical;
-    // W13: mirrors `onboard_audit`/`onboard_audit_start`'s own call site in
-    // `camerata_server::lib` exactly — every corpus file that would not parse is disclosed
-    // into `report.ledger` (and so into the ledger `save_ledger` persists below, which is
-    // what `camerata integrity-gate` reads), into one concise client-facing coverage line,
-    // and into the operator log with its full path and parser message.
-    camerata_server::record_corpus_load_failures(&mut report, &corpus_load_failures);
 
     // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes `onboard_audit` runs ──
     // A tool that could not be provisioned mid-run stops the run (#587, the run-integrity rule
@@ -1979,6 +1959,12 @@ async fn run_inspect_pipeline_as(
         || camerata_server::run_store::engine_pin::ScanBuild::from_pin(&engine_pin),
         |pin| camerata_server::run_store::engine_pin::ScanBuild::from_pin(&pin),
     ));
+    // The inspection date (#780): the saved run's start, which a resume keeps, so a run resumed
+    // after midnight still prints the day it started.
+    camerata_server::run_store::stamp_inspection_date(
+        &mut report,
+        store.as_ref().map(|s| s.record()).as_ref(),
+    );
     let report = report.seal();
 
     // The sealed report, saved in the run's own folder (never in the export) so the app can
@@ -2131,6 +2117,10 @@ async fn run_inspect_pipeline_as(
     // it back the same verified way; a client run never gets here without a run folder. A run
     // whose rule corpus did not load in full is refused first, naming the file (#628): its
     // snapshot is that short corpus, and a run with no corpus folder kept none at all.
+    // Since #816 no run starts on a short library, so a report here never carries the record
+    // (`unloaded_rule_files`); the check stays as defense for the one writer that still can
+    // (`record_corpus_load_failures`). The refusal itself is proven where an export meets such a
+    // saved report: `corpus_fail_closed_e2e` in the server crate.
     let rules = match camerata_server::run_store::rule_snapshot::refuse_unloaded_rules(&report)
         .and_then(|()| {
             store.as_ref().map_or_else(
@@ -2576,6 +2566,11 @@ pub async fn resume_inspect_controlled(
     if max_cost_usd.is_some() {
         args.max_cost_usd = max_cost_usd;
     }
+    // A resume keeps its build, but its finish (the date version 1 is sealed by) would read a
+    // test clock: a client run refuses while one is set (#780), before any key lookup.
+    if let Some(why) = camerata_server::run_clock::client_refusal(args.client_engagement) {
+        return Err(InspectError::Failed(why));
+    }
     if seams.llm.is_none() {
         require_api_key_for_client_inspection(args.backend, has_api_key)?;
     }
@@ -3003,6 +2998,10 @@ async fn run_inspect_with_store_controlled(
     store: &dyn camerata_server::credentials::CredentialStore,
     control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
+    // A test clock refuses a client run before anything else is looked up (#780).
+    if let Some(why) = camerata_server::run_clock::client_refusal(args.client_engagement) {
+        return Err(InspectError::Failed(why));
+    }
     let has_api_key = api_key_present(store);
     require_api_key_for_client_inspection(args.backend, has_api_key)?;
     refuse_unfit_build_for_client(

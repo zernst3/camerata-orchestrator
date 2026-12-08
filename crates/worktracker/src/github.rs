@@ -400,7 +400,7 @@ pub fn parse_issues(json: &str) -> anyhow::Result<Vec<InboundWorkItemEvent>> {
                 body: None,
                 delivery_id: format!("github-poll-{id_str}"),
                 is_echo: false,
-                occurred_at: issue.updated_at.clone(),
+                occurred_at: issue.updated_at,
             }
         })
         .collect();

@@ -678,7 +678,7 @@ pub(crate) fn calibration_max_tokens(n_findings: usize) -> u32 {
     staged_max_tokens(
         n_findings,
         VERIFY_TOKENS_PER_FINDING,
-        camerata_ui_core::scan::CALIBRATION_EFFORT,
+        super::run_stage_effort(camerata_api_types::limits::InspectionStage::Calibration),
     )
 }
 

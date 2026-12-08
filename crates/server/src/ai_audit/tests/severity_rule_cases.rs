@@ -826,7 +826,7 @@ fn severity_ceiling_non_hedged_twin_is_unchanged() {
         "This debug endpoint skips the auth middleware in production with no mitigating \
              control; it must be removed before release.",
     );
-    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f.clone()));
+    let out = apply_severity_ceiling_rule(apply_severity_calibration_rule(f));
     assert_eq!(out.severity, "high");
     assert_eq!(out.confidence, None);
 }

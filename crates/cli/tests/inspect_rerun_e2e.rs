@@ -62,7 +62,7 @@ impl LlmPort for Scripted {
                 camerata_server::ai_audit::group_review::stand_in_reply(req.system.as_deref(), &req.prompt)
                 .unwrap_or_else(|| r#"{"findings":[],"proposed_rules":[],"needs_files":[],"verdicts":[],"fixes":[],"recommendations":[]}"#.to_string())
             },
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(0.01),
             input_tokens: Some(1_000),
@@ -140,7 +140,7 @@ impl Reviewer {
         } else {
             Vec::new()
         };
-        *self.cited_seen.lock().unwrap() = cited.clone();
+        (*self.cited_seen.lock().unwrap()).clone_from(&cited);
         let citations: Vec<Value> = cited.iter().map(|r| json!({"n": 1, "rule": r})).collect();
         let answers: Vec<Value> = checklist
             .lines()
@@ -321,6 +321,19 @@ fn args(repo: &Path, export: &Path, client_engagement: bool) -> InspectArgs {
     }
 }
 
+/// The environment of every run in this file: its own state folder, the dependency audit off, and
+/// semgrep held off (#848). Every run passes `tools: None` and reads semgrep from the tooling
+/// folder, the shared per-user one unless a test names another, which another test or process can
+/// provision while these run. The switch keeps the real "did not run" disclosure the same in every
+/// order, as `inspect_resume_e2e`'s helper does (#637).
+fn env(state: &Path) -> Vec<camerata_test_env::EnvGuard> {
+    vec![
+        camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state),
+        camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
+        camerata_test_env::EnvGuard::set(camerata_server::scan_tools::DISABLE_SEMGREP_ENV_VAR, "1"),
+    ]
+}
+
 /// A saved run that failed its pipeline integrity check: the state folder, the fixture repo and
 /// the run's id. The run was made on this build with a lost-row defect injected, then its pin was
 /// rewritten to name another build, so "this build" is the newer, fixed one.
@@ -356,10 +369,7 @@ async fn saved_run_with(accepted_fixes: bool) -> Saved {
 
 async fn saved_run_full(accepted_fixes: bool, clones: bool) -> Saved {
     let state = tempfile::tempdir().unwrap();
-    let guards = vec![
-        camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path()),
-        camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
-    ];
+    let guards = env(state.path());
     let repo = tempfile::tempdir().unwrap();
     stage_fixture_with(repo.path(), clones);
     let out = tempfile::tempdir().unwrap();
@@ -414,7 +424,7 @@ async fn saved_run_full(accepted_fixes: bool, clones: bool) -> Saved {
         _state: state,
         _guards: guards,
         first_run_agent_calls: first_calls.load(Ordering::SeqCst),
-        ledger_path: outcome.ledger_path.clone(),
+        ledger_path: outcome.ledger_path,
     }
 }
 
@@ -1116,10 +1126,7 @@ fn a_normal_inspection_the_gate_blocks_for_a_key_or_whose_zip_is_not_written_is_
         }
         for case in ["key in a name", "zip not written"] {
             let state = tempfile::tempdir().unwrap();
-            let _guards = [
-                camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path()),
-                camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
-            ];
+            let _guards = env(state.path());
             let repo = tempfile::tempdir().unwrap();
             stage_fixture_with(repo.path(), false);
             if case == "key in a name" {
@@ -1201,6 +1208,39 @@ fn saved_files(saved: &Saved) -> Vec<Vec<u8>> {
     .iter()
     .map(|p| std::fs::read(p).unwrap())
     .collect()
+}
+
+/// #816: a recheck starts no run on a rule library that did not load in full either. It is
+/// refused with the app's sentence, names the file, asks no model and changes nothing the run saved.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_recheck_on_a_short_rule_library_refuses_before_changing_anything() {
+    on_a_big_stack(async {
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let before = saved_files(&saved);
+        let library = tempfile::tempdir().unwrap();
+        let folder = library.path().join("principles");
+        std::fs::create_dir_all(folder.join("made-up")).unwrap();
+        let broken = folder.join("made-up/made-up-raised-1.toml");
+        std::fs::write(
+            &broken,
+            "id = \"MADE-UP-RAISED-1\"\ntitle = \"T\nenforcement = \"prose\"\n",
+        )
+        .unwrap();
+        let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &folder);
+        let export = saved.out.path().join("recheck.zip");
+        let (result, calls) = recheck(&saved, &export).await;
+        let err = result.expect_err("refused").to_string();
+        let lead = format!(
+            "Not started: the rule library could not be fully loaded. {}: it is not valid TOML",
+            broken.display()
+        );
+        assert!(err.starts_with(&lead), "{err}");
+        assert!(err.ends_with(" Fix it and start again."), "{err}");
+        assert_eq!(calls, 0, "no model call");
+        assert!(!export.exists(), "no export is written");
+        assert_eq!(saved_files(&saved), before, "the saved run is unchanged");
+    })
 }
 
 /// An export in a folder that does not exist is refused up front: nothing the run saved is changed.
@@ -1611,7 +1651,7 @@ impl LlmPort for ReaskModel {
             cli_cost_usd: None,
             elapsed_ms: None,
             text: verdict_objects(&ids),
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(0.01),
             input_tokens: Some(1_000),
@@ -1651,10 +1691,7 @@ struct ThreeBatchRun {
 /// reader reads, the third with one nothing reads.
 async fn saved_run_three_batches() -> ThreeBatchRun {
     let state = tempfile::tempdir().unwrap();
-    let guards = vec![
-        camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path()),
-        camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
-    ];
+    let guards = env(state.path());
     let repo = tempfile::tempdir().unwrap();
     stage_fixture_with(repo.path(), false);
     for i in 0..22 {
@@ -1764,7 +1801,7 @@ async fn saved_run_three_batches() -> ThreeBatchRun {
             _state: state,
             _guards: guards,
             first_run_agent_calls: first_calls.load(Ordering::SeqCst),
-            ledger_path: outcome.ledger_path.clone(),
+            ledger_path: outcome.ledger_path,
         },
         batches,
     }
@@ -2261,5 +2298,120 @@ fn a_run_that_released_a_package_is_neither_resumed_nor_rerun_by_the_command() {
         let text = again.result.expect_err("refused").to_string();
         assert!(text.contains("--recheck-saved"), "{text}");
         assert_eq!(std::fs::read(&released).unwrap(), b"the released package");
+    })
+}
+
+/// The rerun tests hold semgrep off whatever the tooling folder holds (#848).
+#[path = "inspect_rerun_e2e/semgrep_held_off.rs"]
+mod semgrep_held_off;
+
+// ---- #780 round 2: a run saved before the inspection date was recorded --------------------
+
+/// Every text of the package at `path`, the workbooks' parts included, by name.
+fn package_texts(path: &Path) -> Vec<(String, String)> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut out = Vec::new();
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).unwrap();
+        let name = file.name().unwrap().to_string();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        if name.ends_with(".xlsx") {
+            let mut book = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+            for j in 0..book.len() {
+                let mut part = book.by_index(j).unwrap();
+                let inner = format!("{name}!{}", part.name().unwrap());
+                let mut text = String::new();
+                let _ = part.read_to_string(&mut text);
+                out.push((inner, text));
+            }
+        } else if !name.ends_with(".pdf") {
+            out.push((name, String::from_utf8_lossy(&bytes).into_owned()));
+        }
+    }
+    out
+}
+
+/// The round 2 ruling on #780: a run whose `run.json` has no inspection date (saved by a build
+/// before #780), rerun with `--rerun-deterministic` after midnight, takes its date from its saved
+/// report, saves it with the run and keeps it: the record, the manifest and every workbook
+/// marking line name the day it started, never the day of the rerun.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_old_run_rerun_after_midnight_keeps_its_original_inspection_date() {
+    use camerata_server::run_clock::TEST_CLOCK_ENV;
+    on_a_big_stack(async {
+        if !typst_available("an_old_run_rerun_after_midnight_keeps_its_original_inspection_date") {
+            return;
+        }
+        // The library honours the fixed run clock only offline, as every spawned test sets it.
+        // Offline nothing is downloaded, so the pinned tools are seeded as fakes under the real
+        // pins first (the machine's Typst stands in for the pinned one), as the spawned tests do.
+        let tooling = tempfile::tempdir().unwrap();
+        camerata_server::pinned_tools::fixtures::seed_fakes_under_the_real_pins(tooling.path())
+            .await;
+        let _tooling = camerata_test_env::EnvGuard::set("CAMERATA_TOOLING_DIR", tooling.path());
+        let _offline =
+            camerata_test_env::EnvGuard::set(camerata_server::pinned_tools::OFFLINE_ENV, "1");
+        let saved = {
+            let _clock = camerata_test_env::EnvGuard::set(TEST_CLOCK_ENV, "2026-12-04T23:59:30Z");
+            saved_run_with_a_bookkeeping_defect().await
+        };
+        // The run as a build before #780 saved it: no inspection date in run.json or the report.
+        patch_saved_run(&saved.run_id, |v| {
+            v.as_object_mut().unwrap().remove("inspection_started_at");
+        });
+        let report_path = runs_dir()
+            .join(&saved.run_id)
+            .join(camerata_server::run_store::REPORT_FILE);
+        let mut report: Value = serde_json::from_slice(&std::fs::read(&report_path).unwrap())
+            .expect("the first run saved its report");
+        report["provenance"]
+            .as_object_mut()
+            .unwrap()
+            .remove("inspection_started_at");
+        assert_eq!(
+            report["provenance"]["finished_at"],
+            "2026-12-04T23:59:30+00:00"
+        );
+        std::fs::write(&report_path, serde_json::to_vec(&report).unwrap()).unwrap();
+        assert_eq!(
+            read_record(&saved.run_id).unwrap().inspection_started_at,
+            None
+        );
+
+        // The rerun, on a later build, after midnight.
+        let _clock = camerata_test_env::EnvGuard::set(TEST_CLOCK_ENV, "2026-12-05T00:00:30Z");
+        let done = rerun(&saved).await;
+        done.result.expect("the rerun writes its package");
+
+        let mut manifest_dates = 0;
+        let mut marked = 0;
+        for (name, text) in package_texts(&done.export) {
+            assert!(
+                !text.contains("5 December 2026"),
+                "{name} names the day of the rerun"
+            );
+            if name.ends_with(camerata_api_types::package_paths::MANIFEST_JSON) {
+                let v: Value = serde_json::from_str(&text).unwrap();
+                let date = v["inspection"]["inspection_date"]
+                    .as_str()
+                    .unwrap_or_default();
+                assert!(date.starts_with("2026-12-04 "), "{name}: {date}");
+                manifest_dates += 1;
+            }
+            if text.contains("prepared for Example Client Ltd on 4 December 2026") {
+                marked += 1;
+            }
+        }
+        assert_eq!(manifest_dates, 1, "the package carries its manifest");
+        assert!(marked > 0, "the workbook carries the marking line");
+        let record = read_record(&saved.run_id).unwrap();
+        assert_eq!(
+            record.inspection_started_at.as_deref(),
+            Some("2026-12-04T23:59:30Z"),
+            "the date the saved report states, saved with the run"
+        );
     })
 }

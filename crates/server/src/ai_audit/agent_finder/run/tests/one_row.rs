@@ -44,7 +44,7 @@ fn layer_rules() -> Vec<AuditRule> {
 
 /// A review where the model reports one problem (src/a.rs:4) and answers the layering rule
 /// `problems: [1]` with `options`; the other rule is answered `other_answer`.
-fn cited_script(options: Value, other_answer: Value, citations: Vec<Value>) -> Vec<ScriptStep> {
+fn cited_script(options: &Value, other_answer: Value, citations: Vec<Value>) -> Vec<ScriptStep> {
     full_script(
         &[("src/a.rs", 6), ("src/b.rs", 4)],
         vec![problem(
@@ -113,7 +113,7 @@ async fn a_cited_rules_departing_option_places_make_a_row_each_beside_the_proble
     // finder row covers it. The old census-only rule for a cited rule is gone.
     let (rows, _, _, failed, _, _) = run_cited(
         cited_script(
-            json!([
+            &json!([
                 {"id": "repo", "count": 8, "places": ["src/a.rs:1"]},
                 {"id": "direct", "count": 2, "places": ["src/a.rs:2", "src/b.rs:3"]}
             ]),
@@ -173,7 +173,7 @@ async fn a_cited_problems_own_places_still_become_sibling_rows_beside_the_census
 async fn a_cited_problems_answer_on_a_violates_option_gives_no_judged_to_follow_row() {
     let (rows, _, recs, failed, _, _) = run_cited(
         cited_script(
-            json!([
+            &json!([
                 {"id": "repo", "count": 1, "places": ["src/a.rs:1"]},
                 {"id": "direct", "count": 9, "places": ["src/b.rs:3", "src/b.rs:4"]}
             ]),
@@ -278,7 +278,7 @@ async fn a_problem_listing_six_places_is_six_rows_in_one_fix() {
         "the problem and six places (its own place skipped, a repeat once): {rows:?}"
     );
     assert!(own.iter().all(|f| f.also_locations.is_empty()), "A11");
-    let ids = fix_ids_of(rows.clone(), |f| f.rule_id == "ARCH-ONE-1");
+    let ids = fix_ids_of(rows, |f| f.rule_id == "ARCH-ONE-1");
     assert_eq!(ids.len(), 1, "one Fix, never six: {ids:?}");
 }
 
@@ -288,7 +288,7 @@ async fn a_cited_rules_unchecked_option_place_is_held_as_a_question() {
     // problem needing a decision, as for a rule no problem cites.
     let (rows, _, _, failed, _, extras) = run_cited(
         cited_script(
-            json!([
+            &json!([
                 {"id": "repo", "count": 8, "places": ["src/a.rs:1"]},
                 {"id": "direct", "count": 2, "places": ["src/a.rs:2", "src/missing.rs:3"]}
             ]),
@@ -373,7 +373,7 @@ fn a_problems_answer_whose_cited_problem_has_no_row_keeps_its_places_as_engine_r
 async fn a_stored_report_of_sibling_rows_reloads_with_the_same_rows() {
     let (rows, _, _, failed, _, _) = run_cited(
         cited_script(
-            json!([
+            &json!([
                 {"id": "repo", "count": 8, "places": ["src/a.rs:1"]},
                 {"id": "direct", "count": 2, "places": ["src/a.rs:2", "src/b.rs:3"]}
             ]),

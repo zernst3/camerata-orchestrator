@@ -180,13 +180,13 @@ fn an_offline_load_renders_unknown_not_unresolved() {
 
     // Nothing earlier to show: the state is unknown, for a site that IS decided in the store
     // and for one that is not, and the banner says why.
-    let loaded = block_on(load_decisions(&store, &DraftQueue::default()));
+    let mut loaded = block_on(load_decisions(&store, &DraftQueue::default()));
     assert_eq!(loaded.bridge.availability(), Availability::Unknown);
     assert_eq!(loaded.state_of("k1"), StateView::Unknown);
     assert_eq!(loaded.state_of("k2"), StateView::Unknown);
     assert!(loaded.banner.unwrap().starts_with("Decisions not loaded"));
     // Nothing can be sent while it is unknown.
-    assert!(!loaded.bridge.clone().begin());
+    assert!(!loaded.bridge.begin());
 
     // With an earlier state, the screen shows that, labelled; an undecided site is Unresolved
     // only as of that state.
@@ -457,7 +457,7 @@ fn a_refused_key_does_not_block_the_next_key_and_the_error_is_shown() {
     sync(&bridge, &store, &screen);
     assert_eq!(store.posted.borrow().len(), before);
     store.refuse.clear();
-    let mut fixed = screen.clone();
+    let mut fixed = screen;
     fixed.insert("k1".to_string(), disp(TriageState::Ignored, "dead code"));
     let out = sync(&bridge, &store, &fixed);
     assert!(out.refused.is_empty());

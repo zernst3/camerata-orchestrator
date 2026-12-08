@@ -295,7 +295,7 @@ async fn second_inspection(f: &ReviewFixture) {
     row.line = 16;
     let new_key =
         camerata_api_types::site_key::site_key(&row.repo, &row.path, &row.rule_id, &row.snippet, 0);
-    row.site_key = new_key.clone();
+    row.site_key.clone_from(&new_key);
     assert_ne!(old_key, new_key);
     // The tree names the row by its key in its members, candidates and outliers.
     let json = |k: &str| {

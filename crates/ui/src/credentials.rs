@@ -919,7 +919,7 @@ fn CredentialRow(
                     class: "credentials-save-btn btn-primary",
                     disabled: saving() || input_val().trim().is_empty(),
                     onclick: {
-                        let name = name.clone();
+                        let name = name;
                         move |_| {
                             let value = input_val().trim().to_string();
                             if value.is_empty() {

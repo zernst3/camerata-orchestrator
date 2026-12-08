@@ -130,7 +130,7 @@ fn an_export_panel_door_to_an_engine_check_row_focuses_that_card() {
         p.engine_mode = EngineMode::NoWithoutCorrection;
         p
     });
-    let lane = ds.engine.clone();
+    let lane = ds.engine;
     let held = lane
         .cards
         .iter()

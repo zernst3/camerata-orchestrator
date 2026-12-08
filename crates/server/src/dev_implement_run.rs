@@ -169,7 +169,7 @@ pub(crate) fn dev_loop_client_lock_refusal(
         if project.dev_run_spend_limit().is_none() {
             return Some(
                 "This is a client engagement, and the dev loop calls the model directly, so it \
-                 needs a spend limit. Set a dev run spend limit in this project's Settings to \
+                 needs a spend limit. Set Per-unit budget in Settings, This project, Limits, to \
                  allow it. Nothing was run."
                     .to_string(),
             );
@@ -1199,6 +1199,12 @@ pub fn is_brownfield(worktree: Option<&std::path::Path>) -> bool {
     worktree.is_some()
 }
 
+/// The limits of a development run with no project: the registry's.
+#[allow(clippy::disallowed_methods)] // Reviewed: no project, so no saved limits (#673).
+fn no_project_limits() -> camerata_api_types::limits::Limits {
+    camerata_api_types::limits::Limits::defaults()
+}
+
 /// Run the gated brownfield story-implementation on an existing local repo.
 ///
 /// `dir` is the UoW's WORKTREE (resolved by the caller via `resolve_uow_worktree`);
@@ -1331,6 +1337,20 @@ pub async fn execute_dev_implement_run(
         // is what lets stamp_provenance_when_done withhold the stage advance + QA evidence
         // for work that never completed, while still freezing the honest gate provenance.
         runs.fail_with_reason(&run_id, detail);
+    };
+    // The project's limits (#673), read once, first, at the run start: a change saved while this
+    // run goes applies from the next start. A saved limit that cannot be read stops the run with
+    // the sentence naming it before any branch, session or agent is made; it never falls back
+    // to a default.
+    let run_limits = match project_id.as_deref().and_then(|id| projects.get(id)) {
+        Some(project) => match project.limits() {
+            Ok(limits) => limits,
+            Err(why) => {
+                fail(&runs, &uow, why.sentence);
+                return;
+            }
+        },
+        None => no_project_limits(),
     };
     // LIFECYCLE-1: honor a cancel mid-run. The terminal Cancelled state is already set by
     // RunStore::cancel; record it on the trail and stop BEFORE any git mutation (commit /
@@ -1546,14 +1566,16 @@ pub async fn execute_dev_implement_run(
         backend,
         // The sibling project repos are declared read folders: the read tools may read them
         // (beside the worktree) and nothing else; every read is logged under this run.
-        &crate::api_agent_driver::DriverControls {
-            read_roots: sibling_read_dirs.clone(),
-            // The project's dev run spend limit: the loop stops at it (children share it).
-            spend: run_project
-                .as_ref()
-                .and_then(|p| p.dev_run_spend_limit())
-                .and_then(|usd| crate::api_agent_driver::SpendMeter::with_limit(usd).ok()),
-            ..Default::default()
+        &{
+            // The run's limits, read at its start: each agent's loop stops after the Agent
+            // turns, a CLI agent after the CLI turns and the CLI time.
+            let mut controls = crate::api_agent_driver::DriverControls::for_run(&run_limits);
+            controls.read_roots = sibling_read_dirs.clone();
+            // The project's per-unit budget: the loop stops at it (children share it).
+            controls.spend = run_limits
+                .per_unit_budget_dollars()
+                .and_then(|usd| crate::api_agent_driver::SpendMeter::with_limit(usd as f64).ok());
+            controls
         },
     ) {
         Ok(d) => d,
@@ -4418,3 +4440,7 @@ mod tests {
         assert_eq!(uow.get_or_create("S-9").open_blocking_review_findings(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "dev_implement_run_limits_tests.rs"]
+mod limits_tests;

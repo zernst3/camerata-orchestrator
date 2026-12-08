@@ -225,7 +225,7 @@ impl CliPieceAgent {
         outside.dedup();
         if finished_ok {
             if let Some(Some(last)) = parsed.last() {
-                trace = last.trace.clone();
+                trace.clone_from(&last.trace);
             }
         } else {
             trace = parsed

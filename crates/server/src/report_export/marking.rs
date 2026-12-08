@@ -99,8 +99,9 @@ pub struct PatternJson {
     pub severity: String,
     /// Every site of the sub-group that is not a false positive.
     pub site_count: usize,
-    /// Of those, the sites still to fix, and the ones accepted as a risk.
-    pub open_sites: usize,
+    /// Of those, the places still to do (a row no acceptance, baseline record or waiver covers),
+    /// and the ones accepted as a risk.
+    pub to_do_places: usize,
     pub ignored_sites: usize,
     /// Sites by review level wire name.
     pub review_levels: std::collections::BTreeMap<String, usize>,
@@ -111,7 +112,12 @@ pub struct PatternJson {
     /// The primary site's own fix for its code.
     pub worked_example: String,
     pub folders: Vec<String>,
-    pub sequence: String,
+    /// The Fix's class ([`crate::review_tree::class_of_fix`]), carried typed (#285: once the word
+    /// it prints, under the name of a rule that no longer exists). The PDF data writes it as the
+    /// word the Fix plan prints, and as nothing for a Fix whose every place is accepted, which has
+    /// no order to print.
+    #[serde(serialize_with = "fix_order_word")]
+    pub fix_order: crate::review_tree::FixClass,
     /// "N sites, see Sites sheet, filter Group = <id>": the PDF names no individual site here.
     pub pointer: String,
     /// The repository the Fix is in (a Fix is in one repository).
@@ -120,6 +126,17 @@ pub struct PatternJson {
     /// The id of the Task the Fix belongs to (#690).
     #[serde(default)]
     pub task_id: String,
+}
+
+/// A pattern's class as the PDF data writes it: the Fix plan's word, empty for accepted risk.
+fn fix_order_word<S: serde::Serializer>(
+    class: &crate::review_tree::FixClass,
+    out: S,
+) -> Result<S::Ok, S::Error> {
+    match class {
+        crate::review_tree::FixClass::AcceptedRisk => out.serialize_str(""),
+        other => out.serialize_str(crate::xlsx_export::vocabulary::fix_class_label(*other)),
+    }
 }
 
 /// One Task as the PDF lists it (#690): one thing a developer needs to do.
@@ -721,12 +738,9 @@ pub const AUDIT_REPORT_DISCLAIMER: &str =
 /// Rendered via the existing `failed_passes` channel (executive summary + methodology in the
 /// PDF/JSON — no template change) and as the Coverage sheet's "Tool coverage notes" section.
 ///
-/// W13 adds a third arm for [`crate::RULE_CORPUS_COVERAGE_TOOL`] — a rule whose own `.toml`
-/// would not parse, so the rule never entered the scan. It gets ONE line for the whole scan
-/// (with a count, because "how much of the rule library was missing" is the only quantity a
-/// client can act on) and it deliberately carries NEITHER the file path NOR the `RulesError`
-/// text: both name the reviewer's filesystem and TOML internals, and both stay in the note's
-/// own `message` plus the `tracing::error!` line, which no client artifact reads.
+/// A [`crate::RULE_CORPUS_COVERAGE_TOOL`] note (a rule file that did not load) gets no line: the
+/// export refuses an inspection that carries one (#628) and no run starts on a short rule library
+/// (#816), so a client never reads a report short of a rule.
 /// The sentence a client reads for selected checks no preview tool was wired for. The release
 /// gate looks for it by this text, so the producer and the check cannot drift.
 pub(crate) const NO_PREVIEW_TOOL_LINE: &str =
@@ -761,15 +775,14 @@ pub(crate) fn tool_coverage_disclosures_for(
 }
 
 pub(crate) fn tool_coverage_disclosures(notes: &[crate::onboard::CoverageNote]) -> Vec<String> {
-    // Counted per tool, not merely collected: the W13 arm states HOW MANY rules were missing
-    // from the library, which one deduplicated tool name cannot express.
-    let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
-    for note in notes.iter().filter(|n| n.tool != "osv-scanner") {
-        *counts.entry(note.tool.as_str()).or_insert(0) += 1;
-    }
-    counts
+    let tools: std::collections::BTreeSet<&str> = notes
+        .iter()
+        .filter(|n| n.tool != "osv-scanner" && n.tool != crate::RULE_CORPUS_COVERAGE_TOOL)
+        .map(|n| n.tool.as_str())
+        .collect();
+    tools
         .into_iter()
-        .map(|(tool, count)| {
+        .map(|tool| {
             if tool == "unrouted" {
                 // Not a tool name a client would recognize: these notes mean "a selected
                 // check had no scan-time tool available at all".
@@ -796,14 +809,6 @@ pub(crate) fn tool_coverage_disclosures(notes: &[crate::onboard::CoverageNote]) 
                 // Not a tool either: the runtime end-of-life and runtime vulnerability pass. Its
                 // notes are already written for the reader and name what was not checked.
                 every_note_text(notes, tool)
-            } else if tool == crate::RULE_CORPUS_COVERAGE_TOOL {
-                // Also not a tool name: these notes mean "a rule file in the library could
-                // not be read, so that rule was never applied".
-                format!(
-                    "{} in the rule library could not be loaded this scan and did not run; \
-                     anything they would have reported is not reflected in this report.",
-                    noun(count, "rule", "rules"),
-                )
             } else {
                 format!(
                     "The {tool} static-analysis checks did not fully run this scan; \

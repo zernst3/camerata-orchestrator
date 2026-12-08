@@ -214,8 +214,11 @@ async fn derive(
     // derived them (the tree is unchanged, which the recheck verifies before it relies on this).
     let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
     let selected = super::curated_rule_selection(&scan.proposed_rules);
-    let (_ai_only, _excluded, _preview_rules, corpus, _load_failures) =
+    let (_ai_only, _excluded, _preview_rules, corpus, load_failures) =
         camerata_server::split_scannable_rules(selected.clone()).await;
+    // #816: a recheck starts no run on a rule library that did not load in full either.
+    camerata_server::refuse_short_rule_library(&load_failures)
+        .map_err(|refusal| InspectError::Failed(refusal.message))?;
     let pin = rs::engine_pin::EnginePin::for_run(corpus.as_ref(), &controls);
     let (_manifest, ledger_file) = args.state_paths();
     Ok(Derived {

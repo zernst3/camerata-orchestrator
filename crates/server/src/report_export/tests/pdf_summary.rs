@@ -123,7 +123,10 @@ fn build_in_thread(problems: usize, rules: usize) -> Built {
             .enable_all()
             .build()
             .expect("a runtime")
-            .block_on(crate::report_export::compile_pdf_from_data(&data))
+            .block_on(crate::report_export::compile_pdf_from_data(
+                &crate::release_gate::ReleaseAssembly::for_tests(),
+                &data,
+            ))
             .expect("the PDF compiles");
         let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
         let doc = pdf_extract::Document::load_mem(&pdf).expect("the PDF loads");
@@ -304,7 +307,7 @@ fn the_tasks_section_lists_the_critical_and_high_tasks_and_rolls_up_the_rest() {
         .as_array()
         .expect("patterns")
         .iter()
-        .filter(|p| p["open_sites"].as_u64().unwrap_or(0) > 0)
+        .filter(|p| p["to_do_places"].as_u64().unwrap_or(0) > 0)
         .count();
     assert_eq!(open_fixes, 200);
     let by = &b.json["counts"]["tasks"]["by_severity"];
@@ -469,7 +472,10 @@ fn a_long_unbroken_area_name_wraps_and_the_pdf_stays_in_budget() {
             .enable_all()
             .build()
             .unwrap()
-            .block_on(crate::report_export::compile_pdf_from_data(&data))
+            .block_on(crate::report_export::compile_pdf_from_data(
+                &crate::release_gate::ReleaseAssembly::for_tests(),
+                &data,
+            ))
             .expect("the PDF compiles");
         let text = pdf_extract::extract_text_from_mem(&pdf).unwrap();
         let pages = pdf_extract::Document::load_mem(&pdf)

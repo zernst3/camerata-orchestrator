@@ -82,7 +82,7 @@ fn ai_only_offline_with_no_typst() -> Fixture {
         Arc::new(crate::pinned_tools::OfflineSource),
     )
     .with_pins({
-        let pins = fakes.env.clone();
+        let pins = fakes.env;
         move |a| pins.pins(a)
     });
     let state = AppState::new(Arc::new(InMemoryStoryStore::new())).with_tool_env(offline);

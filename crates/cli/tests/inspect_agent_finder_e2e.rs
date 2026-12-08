@@ -125,7 +125,7 @@ impl Reviewer {
         } else {
             Vec::new()
         };
-        *self.cited_seen.lock().unwrap() = cited.clone();
+        (*self.cited_seen.lock().unwrap()).clone_from(&cited);
         let citations: Vec<Value> = cited.iter().map(|r| json!({"n": 1, "rule": r})).collect();
         let answers: Vec<Value> = checklist
             .lines()
@@ -730,7 +730,8 @@ fn the_agent_finder_prints_its_own_estimate_never_the_engines() {
 }
 
 /// Outside review Part 1 item 4: a rule file that does not parse stops an agent run before
-/// the estimate, the agent and any model call, and names the rule, the file and the reason.
+/// the estimate, the agent and any model call, with the #816 start refusal naming the file and
+/// the reason.
 #[test]
 #[serial_test::serial(process_env)]
 fn a_corrupt_rule_file_stops_every_agent_run_before_any_spend() {
@@ -757,7 +758,8 @@ fn a_corrupt_rule_file_stops_every_agent_run_before_any_spend() {
                 .expect_err("an agent run must not go on with a rule file missing")
                 .to_string();
             assert!(
-                why.contains("SEC-CORRUPT-1") && why.contains("sec-corrupt-1.toml"),
+                why.starts_with(camerata_server::RULE_LIBRARY_REFUSAL_PREFIX)
+                    && why.contains("sec-corrupt-1.toml: it is not valid TOML"),
                 "{why}"
             );
             assert_eq!((calls.load(Ordering::SeqCst), run.model_calls), (0, 0));
