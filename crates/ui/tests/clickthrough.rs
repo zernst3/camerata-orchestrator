@@ -45,6 +45,10 @@ mod story_extension;
 #[path = "clickthrough/subfolder_refuse.rs"]
 mod subfolder_refuse;
 
+/// #673: Settings, This project, Limits: change a limit, save, reload, see it kept.
+#[path = "clickthrough/limits_settings.rs"]
+mod limits_settings;
+
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #787: the agent finder's Rule index row in Inspection settings.

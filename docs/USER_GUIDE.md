@@ -2456,7 +2456,9 @@ The **Governed Development** view is built around two objects:
 All project-level configuration lives in the **Settings** nav item (§17), not on the Governed
 Development page. The settings that affect runs are:
 
-- **Loop guard**: the maximum number of revise iterations a governed run may take before it stops.
+- **Loop guard**: how often one run's automatic checks send its work back before it stops. It is a
+  Run limits row in Settings, This project, Limits (§17), right after **Review rounds**, which
+  counts reviews and not this.
 - **Model configuration**: the full tier-map, suggested profile, helper-agent models, Designer band
   toggle, and L3 AI code review config (see §17).
 - **Stall thresholds**: two numeric fields (in seconds) that control how long a run can be idle
@@ -4401,9 +4403,75 @@ Under **This project**, in this order: **Backend** (CLI or API; "Backend set to 
 models are refused before anything is read."; off reads "Not a client engagement: your own
 development. Any backend and model may run, and so may the repository's own tooling."; with it on, a
 second checkbox **Run client tooling** opts in to steps that build or run the repository's own code),
-**Loop guard** (§6), **Suggested model levels**, **Fleet model bands**, **Helper-agent models**,
-**L3 AI code review**, **Stall thresholds**, **Commit / PR gate** (next), **Soft context** (product
-brief, operating principles, work hierarchy, project memory).
+**Suggested model levels**, **Fleet model bands**, **Helper-agent models**,
+**L3 AI code review**, **Stall thresholds**, **Limits** (next), **Commit / PR gate**, **Soft context**
+(product brief, operating principles, work hierarchy, project memory).
+
+#### Limits
+
+Every number the console uses as a limit has a default and is set here, per project. Four buttons
+sit under the **Limits** heading: **Run limits** (selected first), **Effort**, **Context per role**
+and **Review table**. One panel shows at a time; the selected button has the accent underline.
+
+**Run limits** lists one row per limit: its name, a number field, what the number counts, "Default:
+N" and one sentence of help. A zero or anything that is not a whole number shows "Type a whole
+number above 0." under the row and **Save limits** stays off until it is fixed; a number past the
+limit's bounds shows "Type a whole number from 1 to N." The two budgets may be left blank, which
+means no budget.
+
+| Limit | Default | What it bounds |
+|---|---|---|
+| Agents at once | 3 | The most governed runs that hold an agent at the same time. Counts runs. A run that starts helper agents counts once. #664 will count every agent. A start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."), whether it comes from the Run button, the orchestrator chat, a routine or a resume. A run waiting on you does not count. |
+| Compiling agents | 3 | The most agents that build or run tests at the same time. |
+| Review rounds | 3 | The review rounds a piece of work gets before it comes to you. Not the **Loop guard**, the next row. |
+| Loop guard | 1 | How often one run's automatic checks send its work back before it stops. Not Review rounds, which counts reviews. It is stored with the project, and this row is the one place to set it. |
+| Messages per agent | 10 | The most messages one agent may send to other agents in a run. |
+| Open questions | 1 | The most questions one agent may have waiting on you at once. |
+| Agent turns | 40 | The most model turns one agent on the API takes before it stops and reports what it has. |
+| CLI turns | 40 | The most turns one agent on the Claude CLI takes before the CLI stops it. |
+| CLI time | 60 minutes | The longest one agent on the Claude CLI may run before it is stopped. |
+| CLI daily tokens | 5,000,000 | The most tokens the Claude CLI may use on this project in one day. |
+| Escalation steps | 2 | How many times work may move to a stronger model before it comes to you. |
+| Engagement budget | not set | The most the whole engagement may spend on model calls. |
+| Per-unit budget | not set | The most one development run may spend on model calls, in whole US dollars. A client engagement needs it set. It is the same setting as the development run spend limit. |
+| Container timeout | 120 minutes | The longest a cloud container may run one piece of work. |
+| Work in progress | 5 | The most pieces of work started and not yet finished at once. |
+| Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
+
+Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
+Camerata starts today. The others are saved now and say "Takes effect when #N lands." under the
+row: the console story that uses each one reads it when it lands.
+
+**Save limits** saves the whole set and shows "Limits saved. They apply from the next run start." A
+run that is going keeps the limits it started with; the next run start reads the change. If the
+save fails the toast reads "Could not save limits." and what you typed stays. **Reset to defaults**
+asks "Reset all limits on this project to their defaults?" with **Cancel** and **Reset**, and
+says "The engagement and per-unit budgets are cleared. A client engagement starts no development
+run until a per-unit budget is set again." A value the server refuses shows its sentence just
+above **Save limits**, and what you typed stays. **Save limits** and **Reset to defaults** are off
+while a save is going.
+
+**Effort** holds the check box **Automatic effort** (on by default). Turn it off and one select
+per model tier appears (Haiku, Sonnet, Opus, Fable; each defaults to high), offering the effort
+levels that tier's model accepts; a tier whose model takes no effort setting says so instead.
+Automatic effort and the per-tier efforts are saved now and say "Takes effect when #661 lands."
+Below, **Inspection stage effort** lists each inspection stage with the effort it asks for: scan
+passes high, fix writing low; alternatives, detail writing, calibration, group review and rule fit
+medium. An inspection reads them when it starts: each stage's requests ask for its effort, and the
+most a reply may write is sized from it. They never change on their own. The pre-flight estimate
+does not change with them.
+
+**Context per role** and **Review table** are filled by their own stories; for now each says it is
+not set here yet.
+
+If the limits cannot be loaded the section reads "Could not load limits." with **Try again**. With
+no project open it reads "Create or select a project to set limits." If a saved limit cannot be
+read (edited by hand, or out of its bounds), the section shows the sentence naming it, for example
+"The saved Agents at once setting is 0, which is outside 1 to 32. Nothing was started. Set it again
+in Settings, This project, Limits.", and no run or inspection starts until the limits are saved
+again. Camerata never falls back to a default on its own.
+
+The **Loop guard** travels with an exported project, as it always has; the other Run limits do not yet, so an imported project starts at their defaults. An import checks the Loop guard against its bounds (1 to 20): a value outside them refuses the whole import with "The Loop guard in this import is N, which is outside 1 to 20. Nothing was imported. Fix the value in the file and import again." and is never clamped.
 
 #### Commit / PR gate (the VCS gate)
 
@@ -4936,7 +5004,8 @@ above. A control not listed has its own heading in the section named for its scr
 | Settings (cross-project) | Background Animation: Animate, Preview | 17 |
 | Settings (project) | **Backend** CLI or API | 0, 17 |
 | Settings (project) | **Client engagement**, **Run client tooling** | 0, 3b, 17 |
-| Settings (project) | **Loop guard**, **Stall thresholds** | 6 |
+| Settings (project) | **Stall thresholds** | 6 |
+| Settings (project) | **Limits**: **Loop guard** and the other Run limits rows | 6, 17 |
 | Settings (project) | **Suggested model levels**, **Fleet model bands**, Designer band | 17 |
 | Settings (project) | **Helper-agent models** (Audit, Calibration, Fix, Story authoring, Decomposition, Escalation, Clarification) | 17 |
 | Settings (project) | **L3 AI code review** | 6a, 17 |

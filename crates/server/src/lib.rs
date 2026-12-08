@@ -1650,7 +1650,6 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/projects/:id/custom", post(add_custom_rule))
         .route("/api/projects/:id/custom/delete", post(delete_custom_rule))
-        .route("/api/projects/:id/max-iterations", post(set_max_iterations))
         // Model-tiering: read/write the project's fast/balanced/strongest/vision model bindings (#63).
         .route("/api/projects/:id/tier-map", post(set_tier_map))
         // Designer (vision) band toggle: enable/disable the vision band for this project.
@@ -1675,10 +1674,6 @@ pub fn router(state: AppState) -> Router {
             post(set_client_engagement_handler),
         )
         .route(
-            "/api/projects/:id/dev-run-spend-limit",
-            post(set_dev_run_spend_limit_handler),
-        )
-        .route(
             "/api/projects/:id/scan-exclusions",
             post(set_scan_exclusions_handler),
         )
@@ -1689,6 +1684,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/projects/:id/scan-exclusions/remove",
             post(remove_scan_exclusion_handler),
+        )
+        // Every limit the console uses (#673): read and saved per project.
+        .route(
+            "/api/projects/:id/limits",
+            get(get_project_limits).post(save_project_limits),
         )
         // Stall-detection thresholds: per-project idle timeout config.
         .route(
@@ -2595,6 +2595,26 @@ async fn onboard_audit(
     State(state): State<AppState>,
     Json(req): Json<AuditReq>,
 ) -> Json<crate::onboard::ScanReport> {
+    // The project's limits (#673), read at the inspection start: a saved stage effort that cannot
+    // be read refuses the inspection with the sentence naming it, before anything is read or
+    // sent. Every request of the inspection asks for the saved stage efforts.
+    let stage_efforts = match inspection_stage_efforts(state.projects.active().as_ref()) {
+        Ok(efforts) => efforts,
+        Err(why) => {
+            let repos: Vec<String> = req
+                .repos
+                .iter()
+                .filter(|r| !r.trim().is_empty())
+                .cloned()
+                .collect();
+            return Json(client_lock_blocked_report(&repos, why));
+        }
+    };
+    crate::ai_audit::with_run_stage_efforts(stage_efforts, onboard_audit_in_run(state, req)).await
+}
+
+/// The body of [`onboard_audit`], run inside the inspection's stage efforts.
+async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onboard::ScanReport> {
     // The spend checks of a start (#564) need the whole request; they run after the client lock
     // and the build check below, before any repository is located.
     let spend_req = req.clone();
@@ -3186,6 +3206,19 @@ pub(crate) fn captures_enforcement_catches(is_resume: bool, is_delta_retest: boo
     !is_resume && !is_delta_retest
 }
 
+/// The stage efforts an inspection of `project` runs at (#673): the project's saved ones, read at
+/// the start; the built-in ones with no project. `Err` is the sentence naming a saved value that
+/// cannot be read: the inspection is refused with it and nothing is read or sent.
+pub(crate) fn inspection_stage_efforts(
+    project: Option<&crate::project::Project>,
+) -> Result<camerata_api_types::limits::StageEfforts, String> {
+    match project.map(crate::project::Project::limits) {
+        Some(Ok(limits)) => Ok(limits.stage_efforts()),
+        Some(Err(why)) => Err(why.sentence),
+        None => Ok(camerata_api_types::limits::StageEfforts::default()),
+    }
+}
+
 /// Start the audit job for `req` and return its id. The asynchronous body of
 /// [`onboard_audit_start`], shared with the delta rescan (`client_source::rescan`) so there is
 /// ONE implementation of "run an audit as a job". See [`AuditJobOptions`].
@@ -3269,6 +3302,17 @@ pub(crate) async fn start_audit_job(
         state.jobs.fail(&job_id, why);
         return job_id;
     }
+    // The project's limits (#673), read at the inspection start: a saved stage effort that
+    // cannot be read fails the job with the sentence naming it, before anything is read or sent.
+    // Every request of the job asks for the saved stage efforts.
+    let stage_efforts = match inspection_stage_efforts(active_project.as_ref()) {
+        Ok(efforts) => efforts,
+        Err(why) => {
+            let job_id = state.jobs.create("audit", project_id);
+            state.jobs.fail(&job_id, why);
+            return job_id;
+        }
+    };
     // The client-engagement lock, before any repository is located or read: the job fails at
     // once with the reason, and nothing is spawned.
     if let Some(why) = client_lock_refusal_for_scan(
@@ -4231,9 +4275,10 @@ pub(crate) async fn start_audit_job(
         })
         .await;
         };
-    tokio::spawn(
+    tokio::spawn(crate::ai_audit::with_run_stage_efforts(
+        stage_efforts,
         crate::ai_audit::agent_finder::run::with_carried_agent_override(agent_override, job_body),
-    );
+    ));
 
     job_id
 }
