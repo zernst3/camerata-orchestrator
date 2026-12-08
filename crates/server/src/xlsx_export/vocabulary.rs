@@ -276,8 +276,8 @@ pub fn fix_class_label(class: crate::review_tree::FixClass) -> &'static str {
 }
 
 /// The word a place prints in the Fix order column: its own class.
-pub fn place_class_label(class: crate::review_tree::PlaceClass) -> &'static str {
-    fix_class_label(crate::review_tree::FixClass::from(class))
+pub fn place_class_label(class: crate::review_tree::FixClass) -> &'static str {
+    fix_class_label(class)
 }
 
 // ── Column headers ──────────────────────────────────────────────────────────────────────
@@ -560,7 +560,9 @@ pub const P_REPOS_INSPECTED: &str = "Repos inspected";
 pub const P_FILES_SCANNED: &str = "Files scanned";
 pub const P_FILE_TYPES: &str = "File types inspected";
 pub const P_CODE_VOLUME: &str = "Code volume";
-pub const P_GENERATED: &str = "Generated";
+/// The Index row with the inspection date (#780): the day the inspection started, labelled as the
+/// PDF cover labels it, never "Generated" (the workbook is written at export time).
+pub const P_GENERATED: &str = "Inspection started";
 /// The Start here line over the model stages, one row per stage below it (#584). The PDF's
 /// "How this was done" prints the same heading.
 pub const P_MODELS_BY_STAGE: &str = "Inspection models by stage";

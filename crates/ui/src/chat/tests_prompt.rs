@@ -1123,7 +1123,7 @@ fn project_line_tells_home_loading_failed_and_open_apart() {
     assert!(home.project_line().starts_with("No project open"));
     let loading = ChatContext::assemble(true, "R\n".into(), None, None, None, None);
     assert_eq!(loading.project_line(), "Loading this project's context");
-    let failed = loading.clone().with_context_resolved(true);
+    let failed = loading.with_context_resolved(true);
     assert!(failed
         .project_line()
         .starts_with("Could not load this project's context"));

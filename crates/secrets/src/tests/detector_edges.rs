@@ -78,7 +78,7 @@ fn an_inline_unfooted_body_behind_list_decoration_is_exactly_the_run() {
     let text = format!("[\"{HEADER}\",\"{body_run}");
     let m = only_pem(&text);
     assert!(m.is_secret());
-    assert_eq!(&text[m.value.clone()], body_run);
+    assert_eq!(&text[m.value], body_run);
     assert!(!redact(&text).text.contains(&body_run));
 }
 
@@ -88,7 +88,7 @@ fn an_unfooted_yaml_list_body_starts_at_the_first_run_not_its_dash() {
     let text = format!("{HEADER}\n  - {one}\n  - {two}\n");
     let m = only_pem(&text);
     assert!(m.is_secret());
-    assert_eq!(&text[m.value.clone()], format!("{one}\n  - {two}"));
+    assert_eq!(&text[m.value], format!("{one}\n  - {two}"));
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn an_unfooted_first_line_needs_sixteen_body_characters() {
     let text = format!("{HEADER}\n{sixteen}\n");
     let m = only_pem(&text);
     assert!(m.is_secret(), "a 16-char first line is a key body");
-    assert_eq!(&text[m.value.clone()], sixteen);
+    assert_eq!(&text[m.value], sixteen);
 }
 
 // ---- the redaction marker ------------------------------------------------------------------

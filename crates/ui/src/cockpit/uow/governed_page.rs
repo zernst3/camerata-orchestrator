@@ -139,7 +139,7 @@ pub(in crate::cockpit) fn GovernedDevPage() -> Element {
                             let confirming = confirm_delete() == Some(uid.clone());
                             let uid_sel = uid.clone();
                             let uid_trash = uid.clone();
-                            let uid_yes = uid.clone();
+                            let uid_yes = uid;
                             rsx! {
                                 div { class: "{cls}",
                                     div {
@@ -220,7 +220,7 @@ pub(in crate::cockpit) fn GovernedDevPage() -> Element {
                 }
                 match sel() {
                     GovDevSel::IssueManagement => rsx! {
-                        IssueManagementPanel { uows: uows.clone(), uows_refresh, sel }
+                        IssueManagementPanel { uows, uows_refresh, sel }
                     },
                     GovDevSel::Uow(uid) => {
                         match uows.iter().find(|u| u.id == uid).cloned() {
@@ -232,7 +232,7 @@ pub(in crate::cockpit) fn GovernedDevPage() -> Element {
                             // A DRAFT (authoring) UoW renders the story-authoring panel instead of
                             // the dev controls; once published it becomes a normal linked UoW.
                             Some(u) if u.authoring => rsx! {
-                                StoryAuthoringPanel { key: "{u.id}", uow_id: u.id.clone(), uows_refresh, sel }
+                                StoryAuthoringPanel { key: "{u.id}", uow_id: u.id, uows_refresh, sel }
                             },
                             // `disabled` on a fieldset disables every control inside it natively, so a
                             // deleted source switches off the whole dev surface without touching each

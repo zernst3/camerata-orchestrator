@@ -67,7 +67,11 @@
 //!
 //! # Iteration cap
 //!
-//! The loop is capped at [`MAX_ITERATIONS`] turns to bound runaway agents. A malformed
+//! The loop is capped at the Agent turns limit (#673,
+//! `camerata_api_types::limits::LimitKey::AgentTurns`) to bound runaway agents: the project's
+//! setting, read at the run start and handed over in the run's [`DriverControls`], which only
+//! [`DriverControls::for_run`] builds from the run's `Limits`. The registry's default is only for
+//! a driver no run built ([`DriverControls::without_a_run`]). A malformed
 //! tool-call or a repeating loop that never emits a final text response will be
 //! terminated and the partial result (or an `INCOMPLETE` marker) returned.
 
@@ -100,10 +104,6 @@ pub(crate) use tool_feedback::*;
 use tools::*;
 
 // ─── constants ────────────────────────────────────────────────────────────────
-
-/// Maximum agentic loop turns before we declare INCOMPLETE and surface the partial
-/// result. Prevents runaway models from looping indefinitely.
-pub const MAX_ITERATIONS: usize = 40;
 
 /// Maximum bytes a single `gated_write` content field may carry. A safety guard
 /// against accidentally large writes; 2 MiB covers any realistic source file.
@@ -206,8 +206,12 @@ impl ReadLog {
 }
 
 /// What a run hands to every driver it builds so they act as one run: the shared read log, the
-/// declared read folders and the governance trail.
-#[derive(Clone, Default)]
+/// declared read folders, the governance trail and the limits the run read at its start.
+///
+/// There is no `Default`: the limits come from [`DriverControls::for_run`], which takes the run's
+/// `Limits`, or from [`DriverControls::without_a_run`] at the reviewed sites that build a driver
+/// outside any run (#673).
+#[derive(Clone)]
 pub struct DriverControls {
     /// The run's read log. `None` = the driver keeps a log of its own.
     pub read_log: Option<ReadLog>,
@@ -219,6 +223,35 @@ pub struct DriverControls {
     pub agent_label: Option<String>,
     /// The run's spend meter. `None` = the driver has a meter of its own with no limit.
     pub spend: Option<SpendMeter>,
+    /// The Agent turns, CLI turns and CLI time the run read at its start (#673).
+    agent_limits: camerata_api_types::limits::AgentLimits,
+}
+
+impl DriverControls {
+    /// The controls of a run that read `limits` from its project at its start: every driver the
+    /// run builds stops at those limits. The other controls start empty.
+    pub fn for_run(limits: &camerata_api_types::limits::Limits) -> Self {
+        Self {
+            read_log: None,
+            read_roots: Vec::new(),
+            governance: None,
+            agent_label: None,
+            spend: None,
+            agent_limits: limits.agent_limits(),
+        }
+    }
+
+    /// The controls of a driver built outside any run (a factory before a run hands it its
+    /// controls, the no-run builder): the registry's limits. A run never uses this.
+    #[allow(clippy::disallowed_methods)] // Reviewed: no project, so no saved limits (#673).
+    pub fn without_a_run() -> Self {
+        Self::for_run(&camerata_api_types::limits::Limits::defaults())
+    }
+
+    /// The limits every driver built with these controls stops at.
+    pub fn agent_limits(&self) -> camerata_api_types::limits::AgentLimits {
+        self.agent_limits
+    }
 }
 
 /// Apply a run's controls to a driver.
@@ -238,6 +271,7 @@ fn apply_controls(mut driver: ApiAgentDriver, controls: &DriverControls) -> ApiA
     if let Some(meter) = &controls.spend {
         driver = driver.with_spend_meter(meter.clone());
     }
+    driver.max_turns = controls.agent_limits.agent_turns().max(1);
     #[cfg(test)]
     built_spy::record(&driver);
     driver
@@ -339,6 +373,9 @@ pub struct ApiAgentDriver {
     agent_label: String,
     /// What this driver has spent on model calls, and the limit it stops at.
     spend: SpendMeter,
+    /// The most agentic loop turns before the driver declares INCOMPLETE and surfaces the
+    /// partial result: the Agent turns limit (#673).
+    max_turns: usize,
 }
 
 impl ApiAgentDriver {
@@ -386,7 +423,14 @@ impl ApiAgentDriver {
             read_log: ReadLog::new(),
             agent_label: "agent".to_string(),
             spend: SpendMeter::unlimited(),
+            // A run's limits replace this through `apply_controls`.
+            max_turns: DriverControls::without_a_run().agent_limits().agent_turns(),
         }
+    }
+
+    /// The most agentic loop turns this driver takes.
+    pub fn max_turns(&self) -> usize {
+        self.max_turns
     }
 
     /// Stop the run once it has spent `usd` dollars (builder form). A figure that is not a
@@ -679,6 +723,10 @@ fn build_claude_driver(
         if let Some(cb) = on_activity {
             cli_driver = cli_driver.with_on_activity(cb);
         }
+        // The run's CLI turns and CLI time (#673).
+        let cli_driver = cli_driver.with_agent_limits(controls.agent_limits());
+        #[cfg(test)]
+        built_spy::record_cli(&cli_driver, controls);
         Ok(Arc::new(cli_driver))
     }
 }
@@ -739,7 +787,7 @@ pub fn build_agent_driver(
         on_activity,
         governance,
         backend,
-        &DriverControls::default(),
+        &DriverControls::without_a_run(),
     )
 }
 
@@ -929,7 +977,7 @@ impl ServerChildDriverFactory {
             run_session_id,
             gate_events_file,
             backend,
-            controls: DriverControls::default(),
+            controls: DriverControls::without_a_run(),
         }
     }
 
@@ -1098,7 +1146,7 @@ impl ServerOrchestratorDriverFactory {
             run_session_id,
             gate_events_file,
             backend,
-            controls: DriverControls::default(),
+            controls: DriverControls::without_a_run(),
         }
     }
 
@@ -1277,6 +1325,10 @@ impl camerata_fleet::orchestrator::OrchestratorDriverFactory for ServerOrchestra
                 if let Some(cb) = ctx.on_activity.clone() {
                     cli_driver = cli_driver.with_on_activity(cb);
                 }
+                // The run's CLI turns and CLI time (#673).
+                let cli_driver = cli_driver.with_agent_limits(self.controls.agent_limits());
+                #[cfg(test)]
+                built_spy::record_cli(&cli_driver, &lead_controls(&self.controls));
                 Ok(Box::new(cli_driver))
             }
         }
@@ -1288,6 +1340,8 @@ mod part_a_tests;
 #[cfg(test)]
 mod part_b_tests;
 
+#[cfg(test)]
+mod agent_turns_tests;
 #[cfg(test)]
 mod built_spy;
 #[cfg(test)]

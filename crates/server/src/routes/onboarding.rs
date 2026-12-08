@@ -202,6 +202,10 @@ pub(crate) async fn detect_repo(
     State(state): State<AppState>,
     Json(req): Json<DetectRepoReq>,
 ) -> Json<serde_json::Value> {
+    // #788: a folder inside a repository is refused, naming the repository and its root.
+    if let Some(refusal) = crate::repo_path_rule::refuse_inside_repository(&req.path).await {
+        return Json(refusal);
+    }
     match crate::workspace::detect_inspection_repo(std::path::Path::new(&req.path)).await {
         Ok(found) => {
             let repo = found.name;
@@ -689,6 +693,12 @@ pub(crate) struct RepoPathReq {
     /// The chosen local folder; empty clears the override.
     #[serde(default)]
     pub(crate) path: String,
+    /// The project the pick is for: it is not "another project" for the confirm (#788).
+    #[serde(default)]
+    pub(crate) project: Option<String>,
+    /// The operator's **Change for all** (#788).
+    #[serde(default)]
+    pub(crate) confirm: bool,
 }
 
 /// Set (or clear) a repo's machine-local path override, then re-validate it (issue #33).
@@ -696,6 +706,29 @@ pub(crate) async fn set_repo_path(
     State(state): State<AppState>,
     Json(req): Json<RepoPathReq>,
 ) -> Json<serde_json::Value> {
+    // #788: the pick is for the open project; an id naming any other project would hide that
+    // project from the confirm, so it is refused before anything is read or written.
+    if let Some(id) = req.project.as_deref() {
+        if state.projects.active().map(|p| p.id).as_deref() != Some(id) {
+            return Json(serde_json::json!({
+                "ok": false,
+                "code": "project_not_active",
+                "message": "That project is not the open one. Open it, then pick the folder again.",
+            }));
+        }
+    }
+    // #788: never a folder inside a repository, never a silent change another project sees.
+    if let Some(refusal) = crate::repo_path_rule::check_save(
+        &state,
+        &req.repo,
+        &req.path,
+        req.project.as_deref(),
+        req.confirm,
+    )
+    .await
+    {
+        return Json(refusal);
+    }
     let path = if req.path.trim().is_empty() {
         None
     } else {
@@ -779,6 +812,9 @@ pub(crate) async fn derive_project_readiness(
 pub(crate) struct LinkRepoReq {
     /// Absolute path to an existing local clone the architect selected.
     pub(crate) path: String,
+    /// The operator's **Change for all** (#788).
+    #[serde(default)]
+    pub(crate) confirm: bool,
 }
 
 /// `POST /api/projects/:id/repos/:repo/link` — LINK an existing local clone to a repo (ADR
@@ -786,7 +822,7 @@ pub(crate) struct LinkRepoReq {
 /// percent-encoded into one path segment (axum's `Path` extractor decodes it), matching the
 /// repo-rule-override route convention.
 ///
-/// Body: `{ "path": "/abs/path/to/clone" }`.
+/// Body: `{ "path": "/abs/path/to/clone", "confirm"?: bool }`.
 ///
 /// Validates the folder is a git clone whose `origin` matches the project's identity for `:repo`
 /// (accepts both `https://github.com/owner/repo(.git)` and `git@github.com:owner/repo(.git)`,
@@ -796,7 +832,9 @@ pub(crate) struct LinkRepoReq {
 ///
 /// Success (200): `{ "ok": true, "readiness": "ready"|"unlinked"|"partial" }`
 /// Failure (400): `{ "ok": false, "error": "<reason>" }` — bad path / not a git repo / origin
-/// mismatch. The Clone path is a SEPARATE action (reuses `POST .../checkout`); this endpoint never
+/// mismatch. #788: a clone that would change the folder another project reads answers 409
+/// `{ "ok": false, "code": "confirm_change", "projects", "error" }` and records nothing until
+/// the request carries `confirm: true` (see `repo_path_rule`). The Clone path is a SEPARATE action (reuses `POST .../checkout`); this endpoint never
 /// clones.
 pub(crate) async fn link_repo(
     State(state): State<AppState>,
@@ -824,6 +862,12 @@ pub(crate) async fn link_repo(
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "ok": false, "error": reason })),
         );
+    }
+    // #788: never a silent change to the folder another project reads.
+    if let Some((status, refusal)) =
+        crate::repo_path_rule::check_link(&state, &repo, path, &id, req.confirm).await
+    {
+        return (status, Json(refusal));
     }
     // Match: record the machine-local per-repo override and persist.
     state.settings.set_repo_path(&repo, Some(path.to_string()));
@@ -2064,6 +2108,13 @@ pub(crate) async fn onboard_greenfield(
         );
     }
     let dest = std::path::PathBuf::from(&path_str);
+
+    // #788: a saved folder never changes silently. The name is free text; one that already has a
+    // saved folder, or that another project lists, would re-point that repository for every
+    // project. Refuse before anything is written (fail closed).
+    if let Some(message) = crate::repo_path_rule::greenfield_name_in_use(&state, &name) {
+        return Json(serde_json::json!({ "ok": false, "message": message }));
+    }
 
     // Resolve the repo-local rules (drop cross-repo / process: they're project-level,
     // not written into any single repo's files). Clone the vecs so they are 'static

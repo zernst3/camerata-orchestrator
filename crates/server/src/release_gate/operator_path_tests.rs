@@ -36,7 +36,7 @@ fn osv_note(message: &str) -> CoverageNote {
 /// A package from a report whose dependency audit ran (so the only dependency text is the notes).
 pub(super) fn package_of(
     notes: Vec<CoverageNote>,
-    options: ReportOptions,
+    options: &ReportOptions,
     edit: impl FnOnce(&mut crate::onboard::ScanReport),
 ) -> ProductPackage {
     let mut report = scan_report();
@@ -47,13 +47,13 @@ pub(super) fn package_of(
     let json = build_report_json(
         &ReviewedReport::unreviewed(&sealed, &HashMap::new()),
         None,
-        &options,
+        options,
     );
     let data = render_data_json(&json).expect("data.json renders");
     assemble_package(
         &ReviewedReport::unreviewed(&sealed, &HashMap::new()),
         None,
-        &options,
+        options,
         STEM,
         (json, data, STAND_IN_PDF.to_vec()),
     )
@@ -128,7 +128,7 @@ const STORED_FORMS: [(&str, &str); 5] = [
 #[test]
 fn a_stored_osv_note_with_an_operator_path_exports_as_fixed_wording_on_every_surface() {
     for (form, message) in STORED_FORMS {
-        let package = package_of(vec![osv_note(message)], client_options(), |_| {});
+        let package = package_of(vec![osv_note(message)], &client_options(), |_| {});
         let (data_json, zip) = released(package);
         let texts = client_texts(data_json, &zip);
         let leaking: Vec<&String> = texts
@@ -170,7 +170,7 @@ fn a_stored_engine_reason_stays_in_client_text_on_every_surface() {
         "it exited normally but produced no output",
     ] {
         let note = format!("dependency audit (osv-scanner) did not run: {reason}");
-        let package = package_of(vec![osv_note(&note)], client_options(), |_| {});
+        let package = package_of(vec![osv_note(&note)], &client_options(), |_| {});
         let (data_json, zip) = released(package);
         let texts = client_texts(data_json, &zip);
         for file in [
@@ -285,7 +285,7 @@ async fn the_product_export_route_refuses_a_report_that_names_the_workspace_fold
 #[test]
 fn the_dependency_notes_reach_the_pdf_the_inspection_json_and_the_workbook_only() {
     let probe = "Dependency manifests not audited (no lockfile): web/package.json.";
-    let package = package_of(vec![osv_note(probe)], client_options(), |_| {});
+    let package = package_of(vec![osv_note(probe)], &client_options(), |_| {});
     let (data_json, zip) = released(package);
     let texts = client_texts(data_json, &zip);
     let carrying: Vec<&str> = texts
@@ -341,7 +341,7 @@ fn file_of(surface: super::tests::Surface) -> &'static str {
 /// path.
 fn assert_refused_everywhere(options: impl Fn() -> ReportOptions, path: &str, what: &str) {
     for surface in super::tests::ALL_SURFACES {
-        let mut package = package_of(Vec::new(), options(), |_| {});
+        let mut package = package_of(Vec::new(), &options(), |_| {});
         super::tests::plant(
             &mut package,
             surface,
@@ -402,7 +402,7 @@ fn the_gate_refuses_the_engines_scratch_and_temp_folders_on_every_surface() {
 /// A client's own code quotes paths like `/home/node/app`; that is no reason to refuse.
 #[test]
 fn a_client_excerpt_with_a_home_style_path_does_not_trip_the_gate() {
-    let package = package_of(Vec::new(), client_options(), |report| {
+    let package = package_of(Vec::new(), &client_options(), |report| {
         report.findings[0].snippet = "WORKDIR /home/node/app".to_string();
         report.findings[0].detail =
             "the image runs as /home/app and writes /home/deploy/cache".to_string();
@@ -414,7 +414,7 @@ fn a_client_excerpt_with_a_home_style_path_does_not_trip_the_gate() {
 /// No known home folder: the check could not look for it, so the gate refuses, to the operator.
 #[test]
 fn the_gate_refuses_a_package_when_the_home_folder_is_not_known() {
-    let package = package_of(Vec::new(), client_options(), |_| {});
+    let package = package_of(Vec::new(), &client_options(), |_| {});
     let (_, zip) = released(package);
     let report = audit_zip_with_home(&zip, None, false, true, &[], None);
     let problems: Vec<&Problem> = report

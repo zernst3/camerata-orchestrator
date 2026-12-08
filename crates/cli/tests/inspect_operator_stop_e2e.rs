@@ -475,10 +475,7 @@ async fn a_batch_that_cannot_be_canceled_is_listed_with_its_id_in_the_failure_re
     assert_eq!(stopped.report.not_canceled.len(), 1);
     assert_eq!(stopped.report.not_canceled[0].batch_id, "msgbatch_acme_0");
     assert!(stopped.to_string().contains("msgbatch_acme_0"), "{stopped}");
-    let failures = stopped
-        .failure_report
-        .clone()
-        .expect("the stop is recorded");
+    let failures = stopped.failure_report.expect("the stop is recorded");
     let json = std::fs::read_to_string(&failures).unwrap();
     assert!(json.contains("msgbatch_acme_0"), "{json}");
     let md = std::fs::read_to_string(failures.with_extension("md")).unwrap();

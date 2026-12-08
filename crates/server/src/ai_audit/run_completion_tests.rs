@@ -80,7 +80,7 @@ impl Scripted {
 impl LlmPort for Scripted {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
-        self.seen.lock().unwrap().push(req.prompt.clone());
+        self.seen.lock().unwrap().push(req.prompt);
         match self.steps[n.min(self.steps.len() - 1)].clone() {
             Step::Reply(t) => Ok(response(t)),
             Step::Fail(c, m) => Err(typed(c, m)),

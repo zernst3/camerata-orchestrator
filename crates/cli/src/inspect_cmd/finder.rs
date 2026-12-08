@@ -31,6 +31,36 @@ pub struct FinderArgs {
     /// operator note beside the run's ledger (never into the export).
     #[serde(default)]
     pub compare_with: Option<PathBuf>,
+    /// `--finder-rule-index` (#787, experimental, off by default): the agent finder's checklist
+    /// is an index and each rule's text is opened on demand. Saved with the run, so a resume
+    /// reviews the rest of the code the same way.
+    #[serde(default)]
+    pub rule_index: bool,
+}
+
+impl FinderArgs {
+    /// `--finder-rule-index`, refused where it cannot apply, before anything is read or spent:
+    /// on a client engagement (the index is experimental and stays on internal runs until graded
+    /// runs show it finds as much as the whole checklist, refused the way `--finder-force-pieces`
+    /// is) and without the agent finder (the engine reads no checklist, so the flag would be
+    /// ignored without a word).
+    pub fn checked_rule_index(&self, client_engagement: bool) -> Result<bool, String> {
+        if !self.rule_index {
+            return Ok(false);
+        }
+        if client_engagement {
+            return Err(
+                "--finder-rule-index is for internal runs only until graded runs show it finds as \
+                 much as the whole checklist. Pass --internal if this is your own development and \
+                 not client work."
+                    .to_string(),
+            );
+        }
+        if self.finder != FinderChoice::Agent {
+            return Err("--finder-rule-index needs --finder agent.".to_string());
+        }
+        Ok(true)
+    }
 }
 
 /// Parse `--finder`.

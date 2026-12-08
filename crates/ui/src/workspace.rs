@@ -881,6 +881,9 @@ fn RepoCard(
     // folder). Cleared on the next attempt; never mutates the checkout status on failure.
     let mut link_err = use_signal(String::new);
     let mut linking = use_signal(|| false);
+    // #788: a link that would change the folder other projects use waits for the confirm:
+    // (the folder picked, the confirm text naming those projects).
+    let mut link_confirm = use_signal(|| None::<(String, String)>);
 
     let cloned = status.as_ref().map(|s| s.cloned).unwrap_or(false);
     let detail = status
@@ -1088,6 +1091,7 @@ fn RepoCard(
                 div { class: "ws-repo-actions",
                     button {
                         class: "btn-edit-sm",
+                        "data-control": crate::cockpit::scan::repo_picker::mark::LINK_FOLDER,
                         disabled: linking(),
                         title: "Point this repo at an existing local clone (validates the clone's origin)",
                         onclick: {
@@ -1095,6 +1099,7 @@ fn RepoCard(
                             move |_| {
                                 let (pid, rp) = (pid.clone(), rp.clone());
                                 link_err.set(String::new());
+                                link_confirm.set(None);
                                 spawn(async move {
                                     let Some(folder) = camerata_ui::platform::current()
                                         .pick_folder("Select the existing local clone of this repo")
@@ -1104,7 +1109,7 @@ fn RepoCard(
                                     };
                                     let path = folder.to_string_lossy().to_string();
                                     linking.set(true);
-                                    match crate::readiness_gate::link_repo(&pid, &rp, &path).await {
+                                    match crate::readiness_gate::link_repo(&pid, &rp, &path, false).await {
                                         crate::readiness_gate::LinkOutcome::Linked(_) => {
                                             // Re-fetch checkout status so the row flips to
                                             // cloned/linked with its real resolved path.
@@ -1112,6 +1117,9 @@ fn RepoCard(
                                         }
                                         crate::readiness_gate::LinkOutcome::Rejected(e) => {
                                             link_err.set(e);
+                                        }
+                                        crate::readiness_gate::LinkOutcome::Confirm(message) => {
+                                            link_confirm.set(Some((path, message)));
                                         }
                                     }
                                     linking.set(false);
@@ -1124,10 +1132,47 @@ fn RepoCard(
                 if !link_err().is_empty() {
                     p { class: "ws-repo-msg ws-repo-link-err", "{link_err}" }
                 }
+                if let Some((folder, message)) = link_confirm() {
+                    {
+                        let (pid, rp, path) = (project_id.clone(), repo.clone(), folder.clone());
+                        rsx! {
+                            crate::cockpit::scan::repo_picker::PathNoticeView {
+                                notice: crate::cockpit::scan::repo_picker::PathNotice::Confirm {
+                                    repo: repo.clone(),
+                                    folder,
+                                    message,
+                                },
+                                busy: linking(),
+                                on_use: move |_| {},
+                                on_change_all: move |_| {
+                                    // One link at a time: a double click sends one.
+                                    if *linking.peek() {
+                                        return;
+                                    }
+                                    linking.set(true);
+                                    let (pid, rp, path) = (pid.clone(), rp.clone(), path.clone());
+                                    spawn(async move {
+                                        link_confirm.set(None);
+                                        match crate::readiness_gate::link_repo(&pid, &rp, &path, true).await {
+                                            crate::readiness_gate::LinkOutcome::Linked(_) => on_linked.call(()),
+                                            crate::readiness_gate::LinkOutcome::Rejected(e)
+                                            | crate::readiness_gate::LinkOutcome::Confirm(e) => link_err.set(e),
+                                        }
+                                        linking.set(false);
+                                    });
+                                },
+                                on_cancel: move |_| link_confirm.set(None),
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 }
+
+#[cfg(test)]
+mod link_confirm_tests;
 
 // ── GitPanel ──────────────────────────────────────────────────────────────────
 

@@ -398,7 +398,7 @@ pub fn VcsGateSettings(project_id: String) -> Element {
         }
     };
 
-    let pid_bypass = project_id.clone();
+    let pid_bypass = project_id;
     let on_test_bypass = move |_| {
         let pid = pid_bypass.clone();
         let subject = bypass_subject.read().clone();
@@ -522,7 +522,7 @@ pub fn VcsGateSettings(project_id: String) -> Element {
                                             let mut config = config;
                                             move |e: Event<FormData>| {
                                                 if let Some(c) = config.write().as_mut() {
-                                                    c.commit_doc.story_id_format.prefix = e.value().clone();
+                                                    c.commit_doc.story_id_format.prefix = e.value();
                                                 }
                                             }
                                         }
@@ -716,7 +716,7 @@ pub fn VcsGateSettings(project_id: String) -> Element {
                                     let mut config = config;
                                     move |e: Event<FormData>| {
                                         if let Some(c) = config.write().as_mut() {
-                                            c.ado_link.prefix = e.value().clone();
+                                            c.ado_link.prefix = e.value();
                                         }
                                     }
                                 }
@@ -807,7 +807,7 @@ pub fn VcsGateSettings(project_id: String) -> Element {
                             r#type: "text",
                             placeholder: "e.g. 'auto-generated merge commit'",
                             value: bypass_subject.read().clone(),
-                            oninput: move |e: Event<FormData>| bypass_subject.set(e.value().clone()),
+                            oninput: move |e: Event<FormData>| bypass_subject.set(e.value()),
                         }
                     }
                     label { class: "vcs-settings-label",
@@ -817,7 +817,7 @@ pub fn VcsGateSettings(project_id: String) -> Element {
                             placeholder: "e.g. machine-generated merge commit from the rebase pipeline, \
                                           predates this project's conventions",
                             value: bypass_reason.read().clone(),
-                            oninput: move |e: Event<FormData>| bypass_reason.set(e.value().clone()),
+                            oninput: move |e: Event<FormData>| bypass_reason.set(e.value()),
                         }
                     }
                     button {

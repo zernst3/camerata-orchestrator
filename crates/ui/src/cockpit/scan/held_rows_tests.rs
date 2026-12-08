@@ -190,7 +190,7 @@ fn app() -> Element {
     use_context_provider(move || ReviewApi {
         reads: Rc::new(GateSource {
             inner: FixtureReviewSource::base(),
-            server: server.clone(),
+            server,
         }),
         writes: Rc::new(RecordingWrites::default()),
     });

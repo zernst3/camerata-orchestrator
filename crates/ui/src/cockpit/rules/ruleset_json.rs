@@ -97,7 +97,7 @@ pub(in crate::cockpit) async fn fetch_suppressions(
 /// the user hits Refresh, which re-reads each repo's code on this machine and lists (read-only).
 #[component]
 pub(in crate::cockpit) fn SuppressionsPanel(project_id: String) -> Element {
-    let pid = project_id.clone();
+    let pid = project_id;
     // Hidden by default: nothing is fetched until Refresh is pressed. `requested` gates the
     // fetch; `refresh_tick` re-runs it on each subsequent press.
     let mut requested = use_signal(|| false);
