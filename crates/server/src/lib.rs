@@ -2961,6 +2961,7 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
         let (mut report, mut manifest) =
             crate::ai_audit::agent_finder::run::with_optional_finder_setup(finder_setup, audit)
                 .await;
+        // Stage 1's sessions, on any report this route returns early; stage 2's are added below.
         report.provenance.model_sessions = sessions.snapshot();
         // A repo that could not be read is on the report as not inspected, never just absent,
         // and the manifest is corrected for it before it is stored.
@@ -3169,6 +3170,12 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
                 crate::enforcement_ledger::capture_scan_findings(&ledger, &all_findings).await;
             });
         }
+
+        // Every Claude Code session the run created, stage 2's included (#831): the snapshot after
+        // stage 1 misses the rule fit judge, the group reviewer and the duplicate check, whose
+        // prompts carry the client's paths, findings and code excerpts. Taken again here, after
+        // the last model call and before the report is stored, so source deletion finds them all.
+        report.provenance.model_sessions = sessions.snapshot();
 
         // ── Write last_scan (synchronous path) ───────────────────────────────────────
         // Store the completed report immediately so chat grounding can read it regardless
@@ -3944,6 +3951,7 @@ pub(crate) async fn start_audit_job(
             let (mut report, mut manifest) =
                 crate::ai_audit::agent_finder::run::with_optional_finder_setup(finder_setup, audit)
                     .await;
+            // Stage 1's sessions; taken again after stage 2, before the run is saved (#831).
             report.provenance.model_sessions = sessions.snapshot();
             // A repo that could not be read is on the report as not inspected, never just
             // absent, and the manifest is corrected for it before it is stored.
@@ -4182,6 +4190,11 @@ pub(crate) async fn start_audit_job(
                 &mut report,
                 run_store.as_ref().map(|store| store.record()).as_ref(),
             );
+            // Every Claude Code session the run created, stage 2's included (#831): taken again
+            // after the last model call and before the run and the inspection are saved, so
+            // source deletion finds the rule fit judge's, the group reviewer's and the duplicate
+            // check's session files too. See the synchronous route's identical call.
+            report.provenance.model_sessions = sessions.snapshot();
             if let Some(store) = &run_store {
                 report.run_id = Some(store.run_id());
                 if let Err(e) = crate::run_store::finish_run(
