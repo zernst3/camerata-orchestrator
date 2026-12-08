@@ -2263,3 +2263,7 @@ fn a_run_that_released_a_package_is_neither_resumed_nor_rerun_by_the_command() {
         assert_eq!(std::fs::read(&released).unwrap(), b"the released package");
     })
 }
+
+/// The rerun tests hold semgrep off whatever the tooling folder holds (#848).
+#[path = "inspect_rerun_e2e/semgrep_held_off.rs"]
+mod semgrep_held_off;

@@ -2578,23 +2578,30 @@ async fn an_app_scan_stopped_by_an_outage_starts_no_group_review_and_a_resume_ru
     assert!(group_reviews(&calls(&rig.log)) > 0, "{}", calls(&rig.log));
 }
 
-/// A sleeper for the long network wait that, at the first step, cancels the app's job the way the
-/// cockpit's Stop does (the job's cancel flag), lets a second pass, and records how many model
-/// calls had gone out by then. Every other wait is instant.
-struct CancelAtFirstWait {
+/// A step only the long network wait sleeps (one minute), for a test sleeper to key on (#830).
+/// The wait's first step, 30 seconds, is also the transport's last quick retry of a dropped
+/// connection (2, 8 and 30 seconds, `camerata_llm::retry`), so a sleeper keyed on it fires on a
+/// client with no network wait at all and its test passes without the wait ever running.
+pub(crate) const NETWORK_WAIT_ONLY_STEP: std::time::Duration =
+    crate::network_wait::NETWORK_WAIT_STEPS[1];
+
+/// A sleeper for the long network wait that, at the wait's one minute step, cancels the app's job
+/// the way the cockpit's Stop does (the job's cancel flag), lets a second pass, and records how
+/// many model calls had gone out by then. Every other wait is instant.
+struct CancelAtOneMinuteStep {
     job: std::sync::OnceLock<(crate::jobs::JobStore, String)>,
     sent_at_cancel: std::sync::Mutex<Option<usize>>,
 }
 
-impl crate::network_wait::Sleeper for CancelAtFirstWait {
+impl crate::network_wait::Sleeper for CancelAtOneMinuteStep {
     fn sleep<'a>(
         &'a self,
         d: std::time::Duration,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let first = d == crate::network_wait::NETWORK_WAIT_STEPS[0]
-                && self.sent_at_cancel.lock().unwrap().is_none();
-            if !first {
+            let at_step =
+                d == NETWORK_WAIT_ONLY_STEP && self.sent_at_cancel.lock().unwrap().is_none();
+            if !at_step {
                 tokio::task::yield_now().await;
                 return;
             }
@@ -2623,7 +2630,7 @@ async fn the_cockpit_stop_during_a_network_wait_sends_nothing_more() {
     if !camerata_test_env::python3_on_path_for("the_cockpit_stop_during_a_network_wait") {
         return;
     }
-    let sleeper = Arc::new(CancelAtFirstWait {
+    let sleeper = Arc::new(CancelAtOneMinuteStep {
         job: std::sync::OnceLock::new(),
         sent_at_cancel: std::sync::Mutex::new(None),
     });
