@@ -258,7 +258,7 @@
           "why_business": "",
           "severity": "High",
           "site_count": 1,
-          "open_sites": 1,
+          "to_do_places": 1,
           "ignored_sites": 0,
           "review_levels": {
             "engine_verified": 1
@@ -270,7 +270,7 @@
           "folders": [
             "src (1)"
           ],
-          "sequence": "First",
+          "fix_order": "First",
           "pointer": "1 place, see the All problems sheet, filter Fix id = ec3a42e3e5d0",
           "repo": "owner/repo",
           "task_id": "ec3a42e3e5d0"
@@ -5434,7 +5434,7 @@
           "why_business": "",
           "severity": "High",
           "site_count": 1,
-          "open_sites": 1,
+          "to_do_places": 1,
           "ignored_sites": 0,
           "review_levels": {
             "engine_verified": 1
@@ -5446,7 +5446,7 @@
           "folders": [
             "src (1)"
           ],
-          "sequence": "First",
+          "fix_order": "First",
           "pointer": "1 place, see the All problems sheet, filter Fix id = ec3a42e3e5d0",
           "repo": "owner/repo",
           "task_id": "ec3a42e3e5d0"

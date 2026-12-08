@@ -134,7 +134,7 @@ pub struct ReviewApi {
 
 impl ReviewApi {
     /// The real thing: one [`HttpReviewSource`] for both sides.
-    pub fn http(base: String, project_id: String) -> Self {
+    pub fn http(base: &str, project_id: String) -> Self {
         let http = Rc::new(HttpReviewSource::new(base, project_id));
         Self {
             reads: http.clone(),
@@ -165,7 +165,7 @@ pub struct HttpReviewSource {
 impl HttpReviewSource {
     /// `base` is the BFF base URL (`crate::bff_base()`); the host passes it in, so this file has
     /// no hidden global.
-    pub fn new(base: String, project_id: String) -> Self {
+    pub fn new(base: &str, project_id: String) -> Self {
         Self {
             base: base.trim_end_matches('/').to_string(),
             project_id,

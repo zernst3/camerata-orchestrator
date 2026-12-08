@@ -438,6 +438,7 @@ async fn saved_run(spec: Spec) -> Saved {
             languages: vec!["JavaScript".to_string()],
             frameworks: vec!["Next.js".to_string()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         });
     }
     report.conventions = records;

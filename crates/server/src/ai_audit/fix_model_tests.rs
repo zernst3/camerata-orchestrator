@@ -94,7 +94,7 @@ impl LlmPort for Recorder {
             cli_cost_usd: None,
             elapsed_ms: None,
             text: r#"{"fixes":[]}"#.to_string(),
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(self.cost.unwrap_or(0.001)),
             input_tokens: Some(100),

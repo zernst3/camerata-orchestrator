@@ -258,7 +258,7 @@ async fn an_error_event_with_no_text_is_a_retried_provider_failure() {
         start(10),
         event(
             "error",
-            json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}})
+            &json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}})
         )
     );
     let good = format!("{}{}{}", start(10), text("{}"), finish("end_turn", 2));

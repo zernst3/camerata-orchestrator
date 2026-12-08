@@ -75,7 +75,7 @@ fn failed_banner_screen() -> Element {
     }
 }
 
-fn scan_json(findings: serde_json::Value) -> serde_json::Value {
+fn scan_json(findings: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "repos": ["me/api"], "files_scanned": 4, "code_chars": 40000, "findings": findings,
         "proposed_rules": [], "gated": false
@@ -87,7 +87,7 @@ fn scan_json(findings: serde_json::Value) -> serde_json::Value {
 fn scan_results_screen() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     let report: ScanReportView =
-        serde_json::from_value(scan_json(serde_json::json!([]))).expect("the scan");
+        serde_json::from_value(scan_json(&serde_json::json!([]))).expect("the scan");
     use_context_provider(move || Signal::new(Some(report)));
     use_context_provider(|| Signal::new(CockpitView::Stories));
     use_context_provider(|| Signal::new(None::<String>));
@@ -109,8 +109,8 @@ async fn scan_html() -> String {
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "scan": scan_json(serde_json::json!([])),
-            "audit": scan_json(findings),
+            "scan": scan_json(&serde_json::json!([])),
+            "audit": scan_json(&findings),
         })))
         .mount(&server)
         .await;

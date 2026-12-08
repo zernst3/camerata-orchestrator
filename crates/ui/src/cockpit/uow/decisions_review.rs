@@ -212,7 +212,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                             "\u{25b6} Re-run investigation"
                         }
                     }
-                    ModelSelect { models: models.clone(), selected: invest_model }
+                    ModelSelect { models, selected: invest_model }
                 }
                 p { class: "section-hint",
                     "Runs another investigation pass without changing the UoW's stage. Requires live mode (CAMERATA_LIVE_BUILD=1)."
@@ -372,8 +372,8 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                         class: "btn-run",
                         disabled: busy() || new_label().trim().is_empty(),
                         onclick: {
-                            let sid = story_id.clone();
-                            let existing = decisions.clone();
+                            let sid = story_id;
+                            let existing = decisions;
                             move |_| {
                                 let sid = sid.clone();
                                 let label = new_label().trim().to_string();

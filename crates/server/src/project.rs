@@ -289,6 +289,7 @@ impl ProjectStore {
                 process_rule_config: ProcessRuleConfig::default(),
                 step_models: StepModels::default(),
                 stall_thresholds: StallThresholds::default(),
+                limits: Default::default(),
                 l3_review: L3ReviewConfig::default(),
                 model_profile: ModelProfile::default(),
                 vision_enabled: false,
@@ -403,6 +404,10 @@ impl ProjectStore {
                     process_rule_config: import.process_rule_config,
                     step_models: import.step_models,
                     stall_thresholds: import.stall_thresholds,
+                    // The limits map is not part of the export (the Loop guard travels as
+                    // `max_iterations`): an imported project starts its limits at the defaults,
+                    // like its development run spend limit.
+                    limits: Default::default(),
                     l3_review: import.l3_review,
                     model_profile: import.model_profile,
                     vision_enabled: import.vision_enabled,
@@ -586,6 +591,8 @@ impl ProjectStore {
 
     /// Set the most one governed dev run of the project may spend, in whole cents (`None`
     /// clears it). `None` when no project has that id; `Err` text when the amount is zero.
+    /// Test-only: the console sets it as the Per-unit budget through the limits route (#673).
+    #[cfg(test)]
     pub fn set_dev_run_spend_limit(
         &self,
         project_id: &str,

@@ -71,6 +71,7 @@ fn save_run(state: &Path, rules: &camerata_rules::RuleSet, keep_rules: bool) -> 
         languages: vec!["Rust".to_string()],
         frameworks: Vec::new(),
         ai_signals: Vec::new(),
+        chain_libraries: Vec::new(),
     };
     let proposed = camerata_server::onboard::propose_rules_from_library(
         rules,

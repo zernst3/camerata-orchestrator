@@ -675,7 +675,7 @@ fn detect_for_rule_in(text: &str, rule_id: &str, path: Option<&str>) -> Vec<Secr
     matches
 }
 
-fn lines_of(text: &str, matches: Vec<SecretMatch>, twins_count: bool) -> Vec<usize> {
+fn lines_of(text: &str, matches: &[SecretMatch], twins_count: bool) -> Vec<usize> {
     let mut lines: Vec<usize> = matches
         .iter()
         .filter(|m| {
@@ -695,12 +695,12 @@ fn lines_of(text: &str, matches: Vec<SecretMatch>, twins_count: bool) -> Vec<usi
 /// 1-based line numbers (sorted, deduped) where any of `shapes` matches. `twins_count` says
 /// whether a twin match still counts as a line.
 pub fn match_lines(text: &str, shapes: &[SecretShape], twins_count: bool) -> Vec<usize> {
-    lines_of(text, detect_shapes(text, shapes), twins_count)
+    lines_of(text, &detect_shapes(text, shapes), twins_count)
 }
 
 /// [`match_lines`] for a corpus rule id, with the rule's host filter applied.
 pub fn match_lines_for_rule(text: &str, rule_id: &str, twins_count: bool) -> Vec<usize> {
-    lines_of(text, detect_for_rule(text, rule_id), twins_count)
+    lines_of(text, &detect_for_rule(text, rule_id), twins_count)
 }
 
 /// [`match_lines_for_rule`] for the content of the file at `path` (see [`detect_for_rule_in_file`]).
@@ -712,7 +712,7 @@ pub fn match_lines_for_rule_in_file(
 ) -> Vec<usize> {
     lines_of(
         text,
-        detect_for_rule_in_file(text, rule_id, path),
+        &detect_for_rule_in_file(text, rule_id, path),
         twins_count,
     )
 }

@@ -91,13 +91,13 @@ pub async fn orchestrator_message(
     let Some(project) = state.projects().get(&req.project_id) else {
         return honest_error(
             axum::http::StatusCode::NOT_FOUND,
-            format!("no project with id `{}`", req.project_id),
+            &format!("no project with id `{}`", req.project_id),
         );
     };
     let Some(repo) = project.repos.first().cloned() else {
         return honest_error(
             axum::http::StatusCode::CONFLICT,
-            format!("project `{}` has no repo configured", req.project_id),
+            &format!("project `{}` has no repo configured", req.project_id),
         );
     };
     let Some(repo_dir) = crate::workspace::resolve_repo_dir(
@@ -107,7 +107,7 @@ pub async fn orchestrator_message(
     ) else {
         return honest_error(
             axum::http::StatusCode::CONFLICT,
-            format!(
+            &format!(
                 "repo `{repo}` is not resolved to a local checkout — set its path in the \
                  Rules view before sending it a change request"
             ),
@@ -116,7 +116,7 @@ pub async fn orchestrator_message(
     if !repo_dir.is_dir() {
         return honest_error(
             axum::http::StatusCode::CONFLICT,
-            format!(
+            &format!(
                 "repo `{repo}`'s configured local path `{}` does not exist on disk",
                 repo_dir.display()
             ),
@@ -126,7 +126,7 @@ pub async fn orchestrator_message(
     // The turn runs on the PROJECT's backend (Api with no key is refused, never downgraded).
     let turn_llm = match state.llm_for_project(Some(&project)) {
         Ok(l) => l,
-        Err(message) => return honest_error(axum::http::StatusCode::CONFLICT, message),
+        Err(message) => return honest_error(axum::http::StatusCode::CONFLICT, &message),
     };
     // The interpretation runs on the open project's story-authoring model (project settings;
     // never the environment). A blank slot cannot happen for this step, but is never sent.
@@ -159,11 +159,11 @@ pub async fn orchestrator_message(
         .await
     {
         Ok(outcome) => Json(outcome_to_json(&outcome)).into_response(),
-        Err(e) => honest_error(axum::http::StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
+        Err(e) => honest_error(axum::http::StatusCode::UNPROCESSABLE_ENTITY, &e.to_string()),
     }
 }
 
-fn honest_error(status: axum::http::StatusCode, error: String) -> Response {
+fn honest_error(status: axum::http::StatusCode, error: &str) -> Response {
     (
         status,
         Json(serde_json::json!({ "ok": false, "error": error })),
@@ -435,3 +435,7 @@ impl DecisionRecorder for RealDecisionRecorder {
         self.state.record_orchestrator_decision(record).await
     }
 }
+
+#[cfg(test)]
+#[path = "orchestrator_message_limits_tests.rs"]
+mod limits_tests;

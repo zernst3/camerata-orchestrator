@@ -644,7 +644,7 @@ Camerata          0.4.0
         drop(again);
 
         std::fs::write(&path, "not json").unwrap();
-        let broken = SourceRecordStore::load_or_new(path.clone());
+        let broken = SourceRecordStore::load_or_new(path);
         assert!(broken.deletions("p").is_empty());
         assert!(tmp.path().join("source-records.json.corrupt").is_file());
     }

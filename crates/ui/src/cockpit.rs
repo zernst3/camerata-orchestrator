@@ -75,6 +75,7 @@ pub mod table;
 #[cfg(test)]
 mod tour_targets;
 pub(crate) mod tree;
+mod undo_clock;
 pub mod uow;
 pub mod viewer;
 
@@ -94,6 +95,7 @@ mod project_editors;
 mod project_views;
 mod projects_home;
 mod runs;
+mod settings;
 mod settings_view;
 
 use app::*;

@@ -276,8 +276,8 @@ pub fn fix_class_label(class: crate::review_tree::FixClass) -> &'static str {
 }
 
 /// The word a place prints in the Fix order column: its own class.
-pub fn place_class_label(class: crate::review_tree::PlaceClass) -> &'static str {
-    fix_class_label(crate::review_tree::FixClass::from(class))
+pub fn place_class_label(class: crate::review_tree::FixClass) -> &'static str {
+    fix_class_label(class)
 }
 
 // ── Column headers ──────────────────────────────────────────────────────────────────────
@@ -548,6 +548,11 @@ pub const GAP_TOOL_NOTE: &str = "Tool did not run";
 pub const GAP_DEPENDENCY: &str = "Dependency check";
 pub const GAP_REVIEW_PASS: &str = "Review pass or scope";
 pub const GAP_LEFT_TO_CI: &str = "Rule left to your CI";
+/// #855: the Area of the Rules checked row that names the areas whose rules ran on a repo. Not a
+/// gap: it never appears on Not checked.
+pub const RULES_APPLIED_AREA: &str = "Rules applied";
+/// #855: a detected language or framework with no rule group of its own.
+pub const GAP_GENERAL_RULES_ONLY: &str = "Read under the general rules only";
 
 // ── Provenance labels (the PDF cover's words) ───────────────────────────────────────────
 
@@ -555,7 +560,9 @@ pub const P_REPOS_INSPECTED: &str = "Repos inspected";
 pub const P_FILES_SCANNED: &str = "Files scanned";
 pub const P_FILE_TYPES: &str = "File types inspected";
 pub const P_CODE_VOLUME: &str = "Code volume";
-pub const P_GENERATED: &str = "Generated";
+/// The Index row with the inspection date (#780): the day the inspection started, labelled as the
+/// PDF cover labels it, never "Generated" (the workbook is written at export time).
+pub const P_GENERATED: &str = "Inspection started";
 /// The Start here line over the model stages, one row per stage below it (#584). The PDF's
 /// "How this was done" prints the same heading.
 pub const P_MODELS_BY_STAGE: &str = "Inspection models by stage";
@@ -2438,6 +2445,10 @@ mod tests {
             crate::scan_ledger::SkipReason::NotInspectedVersionsOnly.label(),
             crate::scan_ledger::SkipReason::Symlink.label(),
             crate::scan_ledger::SkipReason::NameNotText.label(),
+            crate::scan_ledger::SkipReason::SmartContract.label(),
+            crate::scan_ledger::SkipReason::UnrecognizedType.label(),
+            crate::onboard::files::smart_contract_in_a_list(),
+            crate::onboard::files::unrecognized_type_in_a_list(),
             crate::onboard::files::not_inspected_versions_in_a_list(),
             closes_rules(&["A".to_string(), "B".to_string()]),
             places_count(3),

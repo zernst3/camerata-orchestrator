@@ -408,7 +408,7 @@ async fn the_alternatives_second_try_happens_before_the_scan_reads_the_result() 
     #[async_trait::async_trait]
     impl LlmPort for Ordered {
         async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
-            let system = req.system.clone().unwrap_or_default();
+            let system = req.system.unwrap_or_default();
             let is_alt = system.starts_with(&alternatives_system_prompt()[..40]);
             self.log
                 .lock()

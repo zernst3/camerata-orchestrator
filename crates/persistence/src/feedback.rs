@@ -212,7 +212,7 @@ impl FeedbackStore {
         .bind(project_id)
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter().map(row_to_report).collect()
+        rows.iter().map(row_to_report).collect()
     }
 
     /// Read the `limit` most recently recorded reports, newest first (`id DESC`),
@@ -228,7 +228,7 @@ impl FeedbackStore {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter().map(row_to_report).collect()
+        rows.iter().map(row_to_report).collect()
     }
 
     /// Update one report's status (`Open` -> `Acknowledged` -> `Resolved`, or any
@@ -244,7 +244,7 @@ impl FeedbackStore {
 }
 
 /// Map one SQLite row to a [`DefectReport`]. Shared by `by_project` and `recent`.
-fn row_to_report(row: sqlx::sqlite::SqliteRow) -> Result<DefectReport, PersistenceError> {
+fn row_to_report(row: &sqlx::sqlite::SqliteRow) -> Result<DefectReport, PersistenceError> {
     let context_json: String = row.try_get("context")?;
     let context: DefectContext = serde_json::from_str(&context_json)?;
     Ok(DefectReport {

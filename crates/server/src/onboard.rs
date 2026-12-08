@@ -230,7 +230,7 @@ impl BookkeepingCaptures {
                     }
                     *slot = lines.join("\n");
                 } else if slot.is_empty() {
-                    *slot = value.clone();
+                    slot.clone_from(value);
                 }
             }
         }
@@ -774,7 +774,7 @@ pub struct ProposedRule {
 
 /// The detected tech stack for one repo (languages from extensions, frameworks
 /// from manifests). Drives the stack-specific rule proposals (Approach B).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RepoStack {
     /// `owner/repo`.
     pub repo: String,
@@ -789,6 +789,12 @@ pub struct RepoStack {
     /// before, and a report saved before this field existed reads back with none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ai_signals: Vec<AiSignal>,
+    /// The blockchain client libraries a manifest names (#856 story 1), sorted: why the
+    /// `Blockchain client` framework was set, shown with it ("Blockchain client (ethers)",
+    /// `camerata_ui_core::scan::chain_stack::framework_display`). Empty exactly when `frameworks`
+    /// has no `Blockchain client`; left out of the JSON then, so older stacks read the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chain_libraries: Vec<String>,
 }
 
 /// One piece of evidence that a repo builds on a model API, and its kind (#370, #723). Defined in
@@ -1034,6 +1040,14 @@ pub struct ScanProvenance {
     /// recorded; the package then says "Scanned with: not recorded".
     #[serde(default)]
     pub scanned_with: Option<ScanBuild>,
+    /// When the inspection started, RFC 3339 in UTC (#780): the one instant every surface of the
+    /// package dates the inspection by ([`crate::report_export::scan_instant`]). Filled by the
+    /// caller from the saved run ([`crate::run_store::stamp_inspection_date`]), so a resume on a
+    /// later day states the day the run started, not the day it finished. `None` for a report
+    /// saved before it was recorded, which keeps the date it always stated (its finish time, else
+    /// its start time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_started_at: Option<String>,
 }
 
 pub use crate::run_store::engine_pin::ScanBuild;
@@ -1693,7 +1707,7 @@ impl ScanReport {
         self.tree = Some(crate::review_tree::build_tree(
             &mut self.findings,
             &mut self.discarded,
-            prev,
+            prev.as_ref(),
             &crate::review_tree::ToolMap::builtin(),
             &run_id,
         ));
@@ -2478,7 +2492,8 @@ pub async fn audit_repos_with_llm_controlled(
     }
     // Provenance (P1): stamp the start time now, before any I/O, so `finished_at -
     // started_at` reflects the whole run including the git-ref capture below.
-    let started_at = chrono::Utc::now().to_rfc3339();
+    // Read through the run clock (#780), so a test can fix it.
+    let started_at = crate::run_clock::now().to_rfc3339();
     // Fingerprint the rule selection so a change to it invalidates the incremental cache
     // (carried findings must always reflect the CURRENT rules). A prior manifest is only usable
     // if its rule fingerprint matches. Also stamped onto the report's provenance below (P1) so
@@ -2771,7 +2786,9 @@ pub async fn audit_repos_with_llm_controlled(
                     ai_detection_only: _,
                     symlinks,
                     names_not_text,
-                    unclassified_types: _,
+                    // Named in Coverage by type (#855); the operator tally is unchanged.
+                    unclassified_types,
+                    unrecognized,
                     secret_only,
                     secret_only_unnamed,
                     git_read_failure,
@@ -2928,6 +2945,8 @@ pub async fn audit_repos_with_llm_controlled(
                     crate::scan_ledger::RepoSkips {
                         generated_unsearched,
                         not_inspected_type: not_inspected,
+                        unrecognized,
+                        unrecognized_types: unclassified_types,
                         excluded_never_read: never_read_patterns,
                         oversize: skipped_oversize,
                         beyond_cap: skipped_beyond_cap,
@@ -3301,7 +3320,7 @@ pub async fn audit_repos_with_llm_controlled(
                         .await;
                         clone_advisory::record_in_ledger(&mut pipeline_ledger, spec, &outcome);
                         if outcome.judge_model.is_some() {
-                            clone_judge_model_used = outcome.judge_model.clone();
+                            clone_judge_model_used.clone_from(&outcome.judge_model);
                         }
                         all_failed_passes.extend(outcome.failed.iter().cloned());
                         let mut produced = outcome.findings.clone();
@@ -4308,6 +4327,7 @@ pub async fn audit_repos_with_llm_controlled(
     }
     let skipped_totals = skipped_files_total.totals();
     let file_cap_hits = skipped_files_total.file_cap_hits();
+    let unrecognized_types = skipped_files_total.unrecognized_types();
     let (skipped_files, skipped_beyond_cap_total) = skipped_files_total.finish();
     report
         .ledger
@@ -4324,6 +4344,7 @@ pub async fn audit_repos_with_llm_controlled(
             skipped_beyond_cap_total,
             skipped_totals,
             file_cap_hits,
+            unrecognized_types,
         });
     // W19: record the model that ACTUALLY ran, resolved, not the caller's raw pick — but
     // only when the AI tier ran at all. A floor-only or compliance-blocked run made zero
@@ -4358,13 +4379,15 @@ pub async fn audit_repos_with_llm_controlled(
             .then(|| crate::pinned_tools::pins::OSV_SCANNER_VERSION.to_string()),
         vulnerability_data: None,
         started_at,
-        finished_at: chrono::Utc::now().to_rfc3339(),
+        finished_at: crate::run_clock::now().to_rfc3339(),
         // Filled by [`audit_repos`], the one place that builds a real CLI `Llm`; an injected
         // [`crate::llm::LlmPort`] has no Claude Code sessions to report.
         model_sessions: Vec::new(),
         // Filled by the caller from the run's pin (the cockpit job, the synchronous route and
         // `camerata inspect`), which knows the build and the rule library the run started on.
         scanned_with: None,
+        // Filled by the same callers from the saved run (#780), which knows when it started.
+        inspection_started_at: None,
     };
     // Stamp `ai_covered` exactly here, not earlier: `run_ai_review` may have been forced false
     // above (the `Blocked` gate), and `report.ai_error` (from `first_ai_error`) only reaches its
@@ -5445,7 +5468,7 @@ mod tests {
             adjusted("deploy/b.py", "B = read_config()"),
         ];
 
-        let mut guarded = findings.clone();
+        let mut guarded = findings;
         let mut held = BookkeepingCaptures::default();
         held.take(&mut guarded);
         assert!(guarded.iter().all(|f| f.captures.is_empty()), "{guarded:?}");
@@ -5611,6 +5634,7 @@ mod tests {
             languages: vec!["Rust".into()],
             frameworks: vec!["sqlx".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         let d = domains_for_stack(&sqlx);
         assert!(
@@ -5632,6 +5656,7 @@ mod tests {
             languages: vec!["Rust".into()],
             frameworks: vec!["SeaORM".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         assert!(domains_for_stack(&seaorm).contains(&"rust:seaorm".to_string()));
     }
@@ -5644,6 +5669,7 @@ mod tests {
             languages: vec!["JavaScript".into()],
             frameworks: vec!["Next.js".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         assert!(domains.contains(&"javascript:next".to_string()));
@@ -5663,6 +5689,7 @@ mod tests {
             languages: vec!["TypeScript".into()],
             frameworks: vec!["React".into(), "Express".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in [
@@ -5713,6 +5740,7 @@ mod tests {
             languages: vec!["Python".into()],
             frameworks: vec!["FastAPI".into(), "SQLAlchemy".into()],
             ai_signals: Vec::new(),
+            chain_libraries: Vec::new(),
         };
         let domains = domains_for_stack(&s);
         for want in ["python", "python:fastapi", "api-layer", "sql"] {
@@ -8906,6 +8934,7 @@ mod tests {
                 created_at: "2026-07-23T00:01:00Z".to_string(),
             }],
             scanned_with: None,
+            inspection_started_at: None,
         };
         let json = serde_json::to_string(&prov).unwrap();
         let back: ScanProvenance = serde_json::from_str(&json).unwrap();

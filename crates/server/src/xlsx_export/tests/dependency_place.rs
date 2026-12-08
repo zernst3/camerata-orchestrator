@@ -73,12 +73,12 @@ fn a_package_at_two_versions_in_one_lockfile_is_one_place_in_the_tree_and_the_wo
     // The Fix lists each advisory (a dependency Fix never merges advisories into one site), so its
     // place set is read from the sites' place keys: both advisories are at one place.
     let places: std::collections::HashSet<_> =
-        fix.open.iter().map(subgroups::SiteFact::place).collect();
-    assert_eq!(fix.open.len(), 2, "both advisories stay listed");
+        fix.to_do.iter().map(subgroups::SiteFact::place).collect();
+    assert_eq!(fix.to_do.len(), 2, "both advisories stay listed");
     assert_eq!(places.len(), 1, "the workbook Fix's place set");
     assert_eq!(fix.ignored, 0, "the ignored count");
     assert_eq!(
-        fix.open_site_total, 1,
+        fix.to_do_places, 1,
         "the Places cell counts one package once"
     );
     assert_eq!(fix.live_sites, 1);
@@ -96,8 +96,8 @@ fn a_dependency_fix_counts_places_by_package_in_a_lockfile_and_names_no_place_it
         vec![],
     );
     let (_, fix) = one_fix(report);
-    assert_eq!(fix.open.len(), 3, "every advisory stays listed");
-    assert_eq!(fix.open_site_total, 2, "two lockfiles, two places");
+    assert_eq!(fix.to_do.len(), 3, "every advisory stays listed");
+    assert_eq!(fix.to_do_places, 2, "two lockfiles, two places");
     assert_eq!(fix.live_sites, 2);
     let rule = &fix.rules[0];
     assert_eq!(rule.places, 2);
@@ -135,11 +135,11 @@ fn a_suppressed_advisory_is_shown_in_its_fix_but_drives_neither_severity_nor_pla
     let (_, fix) = one_fix(report);
     assert_eq!(fix.severity, "Medium", "the carried High does not set it");
     assert_eq!(
-        fix.open.len(),
+        fix.to_do.len(),
         1,
         "only the active advisory is still to fix"
     );
-    assert_eq!(fix.open_site_total, 1);
+    assert_eq!(fix.to_do_places, 1);
     assert_eq!(fix.live_sites, 1, "the carried one shares the place");
 }
 
@@ -171,7 +171,7 @@ fn a_via_fix_with_one_suppressed_package_counts_only_the_places_still_to_fix() {
     let sources = vec![("owner/repo".to_string(), dir.path().to_path_buf())];
     let (_, fixes) = dependency_fixes(report, &sources);
     assert_eq!(fixes.len(), 1, "both packages are one upgrade of web");
-    assert_eq!(fixes[0].open_site_total, 1, "only minimist is still to fix");
+    assert_eq!(fixes[0].to_do_places, 1, "only minimist is still to fix");
     assert_eq!(fixes[0].severity, "Medium");
     assert_eq!(fixes[0].live_sites, 2, "both are listed");
 }
@@ -208,7 +208,7 @@ fn a_dependency_fix_with_one_live_advisory_among_suppressed_ones_is_in_the_plan(
         vec![],
     );
     let (_, fix) = one_fix(report);
-    assert_eq!(fix.open.len(), 1);
+    assert_eq!(fix.to_do.len(), 1);
 }
 
 /// The "Go to" cell of the one dependency Fix on the Fix plan, and the Dependencies rows (sorted,
@@ -303,7 +303,7 @@ fn a_dependency_upgrade_found_in_two_repos_is_one_fix_in_each_after_the_regroup(
         fixes.iter().map(|f| &f.repo).collect::<Vec<_>>()
     );
     for fx in &fixes {
-        let repos: std::collections::HashSet<_> = fx.open.iter().map(|s| s.repo.clone()).collect();
+        let repos: std::collections::HashSet<_> = fx.to_do.iter().map(|s| s.repo.clone()).collect();
         assert_eq!(repos.len(), 1, "no Fix lists two repositories");
     }
 }

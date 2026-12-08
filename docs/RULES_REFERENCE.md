@@ -326,7 +326,10 @@ fastest way to predict what changing it does.
     AI library in a dependency file, a Deno import of a model SDK or a string literal naming a
     model provider host (see TECHNICAL.md, "AI detection"). It has a witness and no corpus folder
     yet; `DOMAINS_AWAITING_FIRST_RULE` in the `propose.rs` tests carries it until the first rule
-    lands.
+    lands. When the domain is armed, the model call-site extractor (#458) lists each call to a model
+    SDK in JavaScript, TypeScript and Python with its model id, or "not determined" with the
+    reason (TECHNICAL.md, "Model call sites and model ids"); a repo the domain is not armed on
+    has no AI inventory at all. Not wired into the inspection yet.
 - **Downstream consumers of the domain string.** The stance-layer informational demotion
   (`report_export.rs:2871-2872`); `role_from_corpus` / `select_for_domains` for fleet role
   construction (`lib.rs:2721-2767, 2663-2719`, used by `crates/fleet/src/lib.rs:88` and

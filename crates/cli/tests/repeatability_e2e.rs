@@ -52,7 +52,7 @@ impl LlmPort for Drifting {
             cli_cost_usd: None,
             elapsed_ms: None,
             text,
-            model: req.model.clone(),
+            model: req.model,
             backend: "stub".to_string(),
             cost_usd: Some(0.001),
             input_tokens: Some(1_000),

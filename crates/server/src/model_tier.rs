@@ -90,7 +90,7 @@ mod tests {
         };
 
         // Re-load from disk and check vision survived.
-        let reloaded = crate::project::ProjectStore::load_or_new(path.clone());
+        let reloaded = crate::project::ProjectStore::load_or_new(path);
         let p = reloaded.get(&id).expect("project survived reload");
         assert_eq!(
             p.tier_map.vision,

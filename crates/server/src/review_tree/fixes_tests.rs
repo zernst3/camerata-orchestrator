@@ -257,7 +257,7 @@ fn every_sub_group_is_in_exactly_one_fix_and_the_ids_are_stable() {
         row("sub:C/1", "C", "low", "z.ts", 9),
     ];
     let first = fixes_of(&rows);
-    let mut shuffled = rows.clone();
+    let mut shuffled = rows;
     shuffled.reverse();
     let second = fixes_of(&shuffled);
     assert_eq!(first, second);

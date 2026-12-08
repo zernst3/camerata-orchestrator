@@ -383,9 +383,10 @@
   ..code_volume_rows.flatten(),
   // #720: the report version with the date it was sealed, and the inspection date on its own
   // row. The README and the manifest read both from the same source, and the release gate holds
-  // them equal.
-  [*Report version*], [#d.cover.report_version, dated #d.cover.version_dated],
-  [*Inspection date*], [#d.cover.generated_at],
+  // them equal. #780: each label says which date it shows (version 1 is sealed when the
+  // inspection finishes, the inspection date is when it started).
+  [*Report version*], [#d.cover.report_version, sealed #d.cover.version_dated],
+  [*Inspection started*], [#d.cover.generated_at],
   // P6: `d.cover.prepared_by` is resolved server-side (`resolve_prepared_by`) with a real
   // default name as the final fallback — it is NEVER blank, so this must NEVER render "N/A"
   // (promise 1: "one person reads every finding and signs the report").
@@ -926,11 +927,24 @@ Not performed in this engagement:
 // many files it did not review; a skipped file is listed by path, the first few only. The rest
 // are counted and the Not checked sheet lists them all.
 #let gaps = d.coverage_gaps
-#if gaps.failed_ai_passes.len() > 0 or gaps.dependency_gaps.len() > 0 or gaps.skipped_files.len() > 0 or gaps.skipped_beyond_cap_total > 0 or gaps.file_limit_notes.len() > 0 or "skipped_summary" in gaps or "evidence_note" in gaps or "scope_limited_note" in gaps [
+// #855: what each repo was checked against. A positive statement, not a gap, so it is a plain
+// Coverage line above the card and never opens the card on its own.
+#if gaps.at("rules_applied", default: ()).len() > 0 [
+  #v(0.2cm)
+  Checked against: \
+  #for note in gaps.at("rules_applied", default: ()) [
+    #note.repo, #note.text \
+  ]
+]
+#if gaps.failed_ai_passes.len() > 0 or gaps.dependency_gaps.len() > 0 or gaps.skipped_files.len() > 0 or gaps.skipped_beyond_cap_total > 0 or gaps.file_limit_notes.len() > 0 or "skipped_summary" in gaps or "evidence_note" in gaps or "scope_limited_note" in gaps or gaps.at("general_rules_only", default: ()).len() > 0 or gaps.at("unrecognized_types", default: ()).len() > 0 [
   #v(0.2cm)
   #card[
     #subheading[Coverage, not reviewed this scan]
     #v(0.1cm)
+    // #855: each stack read under the general rules only (no rules written for it yet).
+    #for note in gaps.at("general_rules_only", default: ()) [
+      - #note.repo, #note.text
+    ]
     #for line in gaps.failed_ai_passes [
       - #line
     ]
@@ -944,6 +958,10 @@ Not performed in this engagement:
     ]
     #if "skipped_summary" in gaps [
       - #gaps.skipped_summary
+    ]
+    // #855: each type nothing reads or lists, with how many files.
+    #for note in gaps.at("unrecognized_types", default: ()) [
+      - #note.repo, #note.text
     ]
     #if "evidence_note" in gaps [
       - #gaps.evidence_note
