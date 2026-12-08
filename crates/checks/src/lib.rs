@@ -303,6 +303,10 @@ pub mod vcs_action;
 /// See `docs/decisions/2026-06-20_verification_mechanics.md`.
 pub mod verification_gate;
 
+/// The container check runner (#671): client install, build and tests run in a container on a
+/// copy of the worktree, with network only for install and no host environment.
+pub mod container_runner;
+
 use anyhow::Context as _;
 use async_trait::async_trait;
 use camerata_core::{CheckOutcome, CheckRunner, Role, RuleId};
