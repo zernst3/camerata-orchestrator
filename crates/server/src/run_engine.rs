@@ -81,9 +81,9 @@ pub(crate) enum RoleRules {
     Corpus,
     /// The project's selected rules that apply to `repo`, the unit's own focus rules and every
     /// enforced gate rule (`crate::governed_rules::project_governed_role`). `project` is `None` for
-    /// a run with no project, which falls back to the corpus subset.
+    /// a run with no project, which falls back to the corpus subset. Boxed: a project is large.
     Project {
-        project: Option<crate::project::Project>,
+        project: Option<Box<crate::project::Project>>,
         repo: String,
         focus_rules: Vec<String>,
     },
@@ -160,6 +160,13 @@ impl RunBudget {
 /// Everything a governed run's steps need to know about the run, built once by each run kind.
 #[derive(Debug, Clone)]
 pub(crate) struct RunContext {
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "read by the run record (#660) and the console rows (#667)"
+        )
+    )]
     pub(crate) kind: GovernedRunKind,
     pub(crate) run_id: String,
     /// The run that started this one. `None` for a run the operator started; set by the
@@ -203,6 +210,8 @@ impl RunContext {
         }
     }
 
+    /// The run that started this one; the coordinator's `start_agent` (#664) calls it.
+    #[cfg_attr(not(test), expect(dead_code, reason = "called by start_agent (#664)"))]
     pub(crate) fn with_parent(mut self, parent_run_id: Option<String>) -> Self {
         self.parent_run_id = parent_run_id;
         self
@@ -292,7 +301,7 @@ async fn build_role(role: &RunRole) -> anyhow::Result<(Role, Option<String>)> {
         } => {
             let (built, source) = crate::governed_rules::project_governed_role(
                 role.name,
-                project.as_ref(),
+                project.as_deref(),
                 Some(repo.as_str()),
                 focus_rules,
             )

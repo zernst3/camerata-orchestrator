@@ -70,7 +70,6 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
 
 use camerata_core::AgentDriver;
 use camerata_worktracker::investigation::{
@@ -82,7 +81,9 @@ use serde::Deserialize;
 use crate::clarify::{ClarificationStore, ClarifyOption};
 use crate::clarify_resume::{ClarifyResumeContext, ClarifyResumeStore, PausedPhase};
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
-use crate::run_engine::{GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope};
+use crate::run_engine::{
+    GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope,
+};
 use crate::uow::UowStore;
 
 /// The wire shape of one clarification request the gateway's `ask_clarification` tool
@@ -813,7 +814,7 @@ async fn run_one_investigation_pass(
         ..
     } = session;
     let driver = raw_driver
-        .with_model(&model)
+        .with_model(&ctx.model)
         .with_clarification(true)
         .with_on_activity(on_activity);
 

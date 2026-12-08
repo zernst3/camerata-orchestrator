@@ -29,7 +29,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use camerata_core::AgentDriver;
 
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
-use crate::run_engine::{GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope};
+use crate::run_engine::{
+    GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope,
+};
 use crate::uow::UowStore;
 
 /// Build the resolve agent's task prompt from the PR feedback. Fix-oriented: address the
@@ -332,7 +334,7 @@ pub async fn execute_pr_resolve_run(
     let driver = prepared
         .session
         .driver
-        .with_model(&model)
+        .with_model(&ctx.model)
         .with_on_activity(prepared.on_activity);
 
     event(

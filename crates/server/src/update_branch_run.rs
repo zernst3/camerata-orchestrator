@@ -43,7 +43,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use camerata_core::AgentDriver;
 
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
-use crate::run_engine::{GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope};
+use crate::run_engine::{
+    GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope,
+};
 use crate::uow::UowStore;
 use crate::workspace::{self, MergeOutcome};
 
@@ -430,7 +432,7 @@ async fn resolve_conflicts_and_commit(
     let driver = prepared
         .session
         .driver
-        .with_model(model)
+        .with_model(&ctx.model)
         .with_on_activity(prepared.on_activity);
 
     runs.push_event(

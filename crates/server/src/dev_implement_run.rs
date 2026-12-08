@@ -12,8 +12,9 @@
 //!
 //! Implementing brownfield code is still CODE-WRITING. The agent is built by the SAME shared
 //! prepare step ([`crate::run_engine::prepare`], #658: `camerata_fleet` governed role + gated
-//! session) as pr_resolve_run, update_branch_run and investigation_run, with one difference: its Layer-1 rule subset is the
-//! project's selected rules plus every enforced gate rule (see [`crate::governed_rules`]):
+//! session) as pr_resolve_run, update_branch_run and investigation_run, with one difference: its
+//! Layer-1 rule subset is the project's selected rules plus every enforced gate rule (see
+//! [`crate::governed_rules`]):
 //!
 //! - `--allowedTools` = the read-only built-ins (Read/Grep/Glob/LS) PLUS `gated_write`
 //!   (`gated_write` is the only WRITE path).
@@ -26,9 +27,9 @@
 //!
 //! The implementer WRITES code, so it must be able to read the real codebase first.
 //! The shared prepare step ([`crate::run_engine::prepare`]) binds the agent's cwd +
-//! `--add-dir` to the UoW's worktree, so its read-only built-ins (Read/Grep/Glob/LS) can open ANY file in the
-//! repo before/while it writes — not just the digest in the prompt. Reads are ungated;
-//! the only write path remains the jailed `gated_write`.
+//! `--add-dir` to the UoW's worktree, so its read-only built-ins (Read/Grep/Glob/LS) can open
+//! ANY file in the repo before/while it writes, not just the digest in the prompt. Reads are
+//! ungated; the only write path remains the jailed `gated_write`.
 //!
 //! # No-code-first gate
 //!
@@ -66,8 +67,7 @@ use crate::project::ReviewOnError;
 use crate::review_agent::{run_l3_review, L3ReviewInput, L3Verdict, ReviewSeverity};
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
 use crate::run_engine::{
-    GovernedRunKind, PrepareError, RoleRules, RunBudget, RunContext, RunRole, Transport,
-    WriteScope,
+    GovernedRunKind, PrepareError, RoleRules, RunBudget, RunContext, RunRole, Transport, WriteScope,
 };
 use crate::uow::UowStore;
 
@@ -1526,7 +1526,7 @@ pub async fn execute_dev_implement_run(
         &model,
         WriteScope::jailed_to(&dir, &read_dirs),
         RoleRules::Project {
-            project: run_project.clone(),
+            project: run_project.clone().map(Box::new),
             repo: repo.clone(),
             focus_rules,
         },
@@ -1575,7 +1575,7 @@ pub async fn execute_dev_implement_run(
         return;
     }
     let driver: Arc<dyn AgentDriver> = match build_agent_driver_with(
-        &model,
+        &ctx.model,
         &registry,
         &policy,
         credential_store.as_ref(),
@@ -1587,7 +1587,7 @@ pub async fn execute_dev_implement_run(
         // Stable per-run session id → OpenRouter sticky routing + KV-cache warmth.
         // The story_id is stable across all iterations of this run's bounce-and-revise
         // loop (same story, same session id, cache stays warm). It changes between runs.
-        Some(story_id.as_str()),
+        Some(ctx.unit.as_str()),
         // Opt the implementer into the READ-CLASS raise_escalation tool so it can self-escalate
         // when its work meets a selected rule's escalation condition (the rule-agnostic path).
         true,

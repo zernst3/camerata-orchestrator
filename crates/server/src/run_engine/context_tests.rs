@@ -30,16 +30,15 @@ fn jailed_scope() -> WriteScope {
     }
 }
 
-/// A project whose saved per-unit budget is 7 dollars, its limits as a run reads them.
+/// A project whose per-unit budget is 7 dollars (kept as the development run spend limit, in
+/// cents), its limits as a run reads them.
 fn limits_with_budget() -> camerata_api_types::limits::Limits {
     let projects = crate::project::ProjectStore::new();
     let project = projects
         .create("Acme", vec!["acme/api".to_string()])
         .unwrap();
     projects.update(&project.id, |p| {
-        p.limits
-            .run
-            .insert("per_unit_budget_dollars".into(), serde_json::json!(7));
+        p.dev_run_spend_limit_cents = Some(700);
     });
     projects.get(&project.id).unwrap().limits().unwrap()
 }
@@ -174,14 +173,8 @@ fn the_investigation_run_builds_its_context_with_every_field() {
 
 #[test]
 fn a_run_the_operator_starts_has_no_parent_run() {
-    let ctx = crate::pr_resolve_run::resolve_context(
-        RUN,
-        UNIT,
-        String::new(),
-        MODEL,
-        &worktree(),
-        &[],
-    );
+    let ctx =
+        crate::pr_resolve_run::resolve_context(RUN, UNIT, String::new(), MODEL, &worktree(), &[]);
     assert_eq!(ctx.parent_run_id, None);
 }
 
@@ -233,8 +226,12 @@ async fn prepare_without_a_gateway_binary_stops_before_any_session_is_made() {
         &worktree(),
         &[],
     );
-    let result =
-        prepare_with_gateway(&ctx, &runs, Err(anyhow::anyhow!("no camerata-gateway here"))).await;
+    let result = prepare_with_gateway(
+        &ctx,
+        &runs,
+        Err(anyhow::anyhow!("no camerata-gateway here")),
+    )
+    .await;
     match result {
         Err(PrepareError::Gateway(e)) => assert_eq!(e.to_string(), "no camerata-gateway here"),
         Err(other) => panic!("expected the gateway refusal, got {other:?}"),
@@ -266,7 +263,10 @@ async fn prepare_builds_the_governed_role_and_a_session_jailed_to_the_worktree()
         !prepared.role.rule_subset.is_empty(),
         "the role carries the enforced gate rules"
     );
-    assert_eq!(prepared.rule_source, None, "a corpus role has no source line");
+    assert_eq!(
+        prepared.rule_source, None,
+        "a corpus role has no source line"
+    );
     // The gate's write jail is the worktree; the sibling is readable through `--add-dir`.
     let config = std::fs::read_to_string(&prepared.session.mcp_config).unwrap();
     assert!(
