@@ -208,6 +208,9 @@ In the desktop app, each repository card in the **Workspace** tab has **Delete s
 6. the Claude Code session files recorded for the project's inspections
 7. the scan transcripts and finished scan jobs held in memory
 
+An inspection on the Claude Code subscription records the session id of every model call it makes, stage 2 included (the rule fit judge, the group reviewer and the possible-duplicate check, whose prompts carry the client's file paths, the findings written about its code and short code excerpts), on both the app's scan job and the synchronous audit route. Step 6 removes the session file of each recorded id.
+<!-- crates/server/src/lib.rs: the model_sessions snapshot after stage 2 on start_audit_job and onboard_audit; crates/server/src/client_source/stage2_sessions_tests.rs -->
+
 It writes a deletion record of what was removed, from where and when.
 <!-- crates/server/src/client_source/purge.rs: module table and Action; the saved-run step uses run_store::runs_covering (PurgedKind::SavedRun) -->
 <!-- crates/server/src/client_source/delete.rs: delete_preview, delete -->
