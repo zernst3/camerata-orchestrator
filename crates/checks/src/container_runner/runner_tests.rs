@@ -328,6 +328,7 @@ fn a_timeout_reads_in_minutes() {
     assert_eq!(show_timeout(Duration::from_secs(60)), "1 minute");
     assert_eq!(show_timeout(Duration::from_secs(90)), "90 s");
     assert_eq!(show_timeout(Duration::from_millis(50)), "50 ms");
+    assert_eq!(show_timeout(Duration::ZERO), "0 s");
 }
 
 // ---- redaction: output reaches the outcome only through the checkpoint ----

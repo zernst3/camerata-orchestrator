@@ -278,14 +278,8 @@ fn answer_from(result: Result<std::process::Output, VersionProbeError>) -> Probe
 /// turn the answers into the Readiness row. Starts no container and calls no model.
 pub async fn probe_container_tool(settings: &ContainerRunnerSettings) -> ContainerToolReadiness {
     let program = settings.container_command.trim();
-    if program.is_empty() || program.chars().any(char::is_whitespace) {
-        return container_tool_ready(
-            program,
-            &ContainerToolProbe {
-                version: ProbeAnswer::CouldNotStart,
-                engine: None,
-            },
-        );
+    if let Some(reason) = settings.command_problem() {
+        return ContainerToolReadiness::Blocked { reason };
     }
     let env = cli_env(std::env::vars_os());
     let version = answer_from(

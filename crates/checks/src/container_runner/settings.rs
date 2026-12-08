@@ -63,19 +63,25 @@ impl Default for ContainerRunnerSettings {
 }
 
 impl ContainerRunnerSettings {
+    /// Why the container command cannot be used as set (empty, or holding arguments), or `None`.
+    pub fn command_problem(&self) -> Option<String> {
+        let command = self.container_command.trim();
+        if command.is_empty() {
+            Some("The container command in Settings is empty.".to_string())
+        } else if command.chars().any(char::is_whitespace) {
+            Some(format!(
+                "The container command `{command}` holds a space: give one program name or \
+                 path, with no arguments."
+            ))
+        } else {
+            None
+        }
+    }
+
     /// Every setting the runner cannot work with, as one plain sentence each. Empty when the
     /// settings are usable. The runner refuses to start on any of them (fail closed).
     pub fn problems(&self) -> Vec<String> {
-        let mut problems = Vec::new();
-        let command = self.container_command.trim();
-        if command.is_empty() {
-            problems.push("The container command in Settings is empty.".to_string());
-        } else if command.chars().any(char::is_whitespace) {
-            problems.push(format!(
-                "The container command `{command}` holds a space: give one program name or \
-                 path, with no arguments."
-            ));
-        }
+        let mut problems: Vec<String> = self.command_problem().into_iter().collect();
         if self.install_timeout.is_zero() {
             problems.push("The install timeout is zero.".to_string());
         }
@@ -184,6 +190,15 @@ mod tests {
     }
 
     #[test]
+    fn the_smallest_memory_cap_is_accepted() {
+        let s = ContainerRunnerSettings {
+            memory_cap_mib: MIN_MEMORY_CAP_MIB,
+            ..ContainerRunnerSettings::default()
+        };
+        assert!(s.problems().is_empty(), "{:?}", s.problems());
+    }
+
+    #[test]
     fn a_command_with_arguments_is_refused() {
         let s = ContainerRunnerSettings {
             container_command: "docker --context other".to_string(),
@@ -202,6 +217,8 @@ mod tests {
             assert!(!row.help.contains('\u{2014}'), "no em dash: {}", row.key);
         }
         assert_eq!(help[1].default, "10 minutes");
+        assert_eq!(help[3].default, "1 MiB");
+        assert_eq!(DEFAULT_OUTPUT_CAP_BYTES, 1_048_576);
         assert_eq!(help[2].default, "15 minutes");
     }
 }

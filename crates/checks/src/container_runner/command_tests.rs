@@ -238,13 +238,31 @@ fn the_guard_refuses_an_option_it_does_not_know_so_nothing_hides_behind_it() {
 #[test]
 fn the_guard_refuses_a_second_mount_or_one_that_is_not_the_copy() {
     let base = args(Phase::Test);
-    let mut two = vec![
-        base[0].clone(),
-        "--mount".to_string(),
-        "type=bind,source=/,target=/host".to_string(),
-    ];
+    // A second mount shaped exactly like the copy's is still refused: one mount only.
+    let second = "type=bind,source=/etc,target=/workspace";
+    let mut two = vec![base[0].clone(), "--mount".to_string(), second.to_string()];
     two.extend(base[1..].iter().cloned());
-    assert_eq!(forbidden_arg(&two), Some("type=bind,source=/,target=/host"));
+    // The extra mount stands first, so the copy's own mount is the second one the guard reads.
+    let copy_mount = "type=bind,source=/tmp/camerata-container-check-1,target=/workspace";
+    assert_eq!(forbidden_arg(&two), Some(copy_mount));
+    for bad in [
+        "type=bind,source=/,target=/workspace",
+        "type=bind,source=relative/dir,target=/workspace",
+        "type=volume,source=/x,target=/workspace",
+        "type=bind,source=/,target=/host",
+    ] {
+        let swapped: Vec<String> = base
+            .iter()
+            .map(|a| {
+                if a.starts_with("type=bind,") {
+                    bad.to_string()
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        assert_eq!(forbidden_arg(&swapped), Some(bad), "{bad}");
+    }
     let swapped: Vec<String> = base
         .iter()
         .map(|a| {
@@ -259,8 +277,17 @@ fn the_guard_refuses_a_second_mount_or_one_that_is_not_the_copy() {
 }
 
 #[test]
+fn an_option_list_with_no_image_is_read_without_panicking() {
+    let args = vec!["run".to_string(), "--rm".to_string()];
+    assert_eq!(forbidden_arg(&args), None);
+    let dangling = vec!["run".to_string(), "--name".to_string()];
+    assert_eq!(forbidden_arg(&dangling), Some("--name"));
+}
+
+#[test]
 fn the_guard_refuses_a_network_or_security_option_it_does_not_expect() {
     for (flag, from, to) in [
+        ("--pull", "never", "always"),
         ("--network", "none", "container:other"),
         ("--security-opt", "no-new-privileges", "seccomp=unconfined"),
     ] {

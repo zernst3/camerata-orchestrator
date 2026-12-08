@@ -32,6 +32,46 @@ fn a_cut_through_a_multibyte_character_stays_valid_text() {
 }
 
 #[test]
+fn a_cut_inside_a_character_drops_its_leftover_bytes() {
+    let mut buf = TailBuffer::new(3);
+    buf.push("ab\u{00e9}\u{00e9}".as_bytes()); // the last 3 bytes: the tail of one é, then é
+    assert_eq!(buf.into_text(), "\u{00e9}");
+}
+
+#[test]
+fn one_empty_stream_adds_no_blank_line() {
+    assert_eq!(combine(String::new(), false, "e".into(), false, 10).0, "e");
+    assert_eq!(combine("o".into(), false, String::new(), false, 10).0, "o");
+}
+
+#[test]
+fn output_exactly_at_the_cap_is_not_cut() {
+    let (text, truncated) = combine("abcde".into(), false, String::new(), false, 5);
+    assert_eq!(text, "abcde");
+    assert!(!truncated);
+}
+
+#[test]
+fn the_combined_cut_lands_on_a_character_boundary() {
+    let (text, truncated) = combine(String::new(), false, "\u{00e9}\u{00e9}".into(), false, 3);
+    assert!(truncated);
+    assert_eq!(text, "\u{00e9}");
+}
+
+#[tokio::test]
+async fn a_container_command_with_arguments_is_blocked_with_the_settings_sentence() {
+    let settings = ContainerRunnerSettings {
+        container_command: "docker --context other".to_string(),
+        ..Default::default()
+    };
+    let ready = probe_container_tool(&settings).await;
+    assert!(
+        ready.blocked_reason().unwrap().contains("holds a space"),
+        "{ready:?}"
+    );
+}
+
+#[test]
 fn combined_output_is_held_to_the_cap() {
     let (text, truncated) = combine("out".to_string(), false, "err".to_string(), false, 5);
     assert!(truncated);

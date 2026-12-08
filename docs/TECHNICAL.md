@@ -683,7 +683,8 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   the answers of `<command> --version` and `<command> info` into the Readiness row (found, with the
   command and its version line; or blocked, with the install sentence, "engine is not running" or
   "did not answer"). `probe_container_tool` does that probing (each under the version probe
-  deadline) and starts no container and calls no model.
+  deadline; a container command that is empty or holds arguments is blocked with the Settings
+  sentence before anything runs) and starts no container and calls no model.
 - **Settings** (`container_runner/settings.rs`). Container command (`docker`), install timeout
   (10 minutes), test timeout (15 minutes), output size cap (1 MiB), memory cap (4096 MiB, at least
   256) and CPU cap (2), each with help text (`setting_help`). They move into the limits registry
