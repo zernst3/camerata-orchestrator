@@ -263,10 +263,16 @@ async fn a_relative_repo_started_in_one_folder_and_resumed_from_another_keeps_it
         saved.iter().map(|dir| dir.canonicalize().ok()).collect();
     std::env::set_current_dir(&original).unwrap();
 
+    // Compared canonical on both sides: the saved folder is joined, not resolved, so on a machine
+    // whose temp folder is reached through a link it may spell the same folder another way.
+    assert!(
+        saved.len() == 1 && saved[0].is_absolute(),
+        "the run saves the clone folder it reads as an absolute path: {saved:?}"
+    );
     assert_eq!(
-        saved,
-        vec![clone.clone()],
-        "the run saves the clone folder it reads as an absolute path"
+        saved[0].canonicalize().ok(),
+        Some(clone.clone()),
+        "the saved folder is the clone folder in A: {saved:?}"
     );
     assert_eq!(
         roots_from_b,
