@@ -58,6 +58,11 @@ pub const LOOP_GUARD_HELP: &str = "How often one run's automatic checks send its
 pub const AGENTS_AT_ONCE_HELP: &str = "Counts runs. A run that starts helper agents counts once. \
      #664 will count every agent.";
 
+/// The Rename limit row's help line (PO ruling on #427): what it bounds and what to do past it.
+pub const RENAME_LIMIT_HELP: &str = "The most removed and added files git pairs up to find \
+     renamed files when a re-inspection compares two commits. Past it the re-inspection refuses: \
+     compare closer commits.";
+
 /// The story that reads Automatic effort and the effort per model tier (the coordinator).
 pub const TIER_EFFORT_STORY: &str = "#661";
 
@@ -89,6 +94,7 @@ pub enum LimitKey {
     ContainerTimeoutMinutes,
     WorkInProgress,
     UsageLinePercent,
+    RenameLimit,
 }
 
 /// Which code reads a limit. Kept honest by a test: each file of a `Code` entry must name the key.
@@ -170,7 +176,7 @@ impl LimitSpec {
 
 impl LimitKey {
     /// Every run limit, in the order Settings lists them.
-    pub const ALL: [LimitKey; 16] = [
+    pub const ALL: [LimitKey; 17] = [
         LimitKey::AgentsAtOnce,
         LimitKey::CompilingAgents,
         LimitKey::ReviewRounds,
@@ -187,6 +193,7 @@ impl LimitKey {
         LimitKey::ContainerTimeoutMinutes,
         LimitKey::WorkInProgress,
         LimitKey::UsageLinePercent,
+        LimitKey::RenameLimit,
     ];
 
     /// The key as saved and sent (`agents_at_once`).
@@ -208,6 +215,7 @@ impl LimitKey {
             LimitKey::ContainerTimeoutMinutes => "container_timeout_minutes",
             LimitKey::WorkInProgress => "work_in_progress",
             LimitKey::UsageLinePercent => "usage_line_percent",
+            LimitKey::RenameLimit => "rename_limit",
         }
     }
 
@@ -369,6 +377,16 @@ impl LimitKey {
                 Some(90),
                 100,
                 ReadBy::NotYet("#664"),
+            ),
+            // git's own default for `git diff` is 1000. The bound is the cap older git applied
+            // to the setting; past it the search for renames grows with the square of the files.
+            LimitKey::RenameLimit => spec(
+                "Rename limit",
+                RENAME_LIMIT_HELP,
+                "files",
+                Some(1_000),
+                32_767,
+                ReadBy::NotYet("#428"),
             ),
         }
     }
@@ -713,6 +731,7 @@ struct RunValues {
     container_timeout_minutes: u64,
     work_in_progress: u64,
     usage_line_percent: u64,
+    rename_limit: u64,
 }
 
 /// A registry default that always has a value. The registry test
@@ -746,6 +765,7 @@ impl RunValues {
             container_timeout_minutes: d(LimitKey::ContainerTimeoutMinutes),
             work_in_progress: d(LimitKey::WorkInProgress),
             usage_line_percent: d(LimitKey::UsageLinePercent),
+            rename_limit: d(LimitKey::RenameLimit),
         }
     }
 
@@ -767,6 +787,7 @@ impl RunValues {
             LimitKey::ContainerTimeoutMinutes => Some(self.container_timeout_minutes),
             LimitKey::WorkInProgress => Some(self.work_in_progress),
             LimitKey::UsageLinePercent => Some(self.usage_line_percent),
+            LimitKey::RenameLimit => Some(self.rename_limit),
         }
     }
 
@@ -793,6 +814,7 @@ impl RunValues {
             LimitKey::ContainerTimeoutMinutes => self.container_timeout_minutes = need(value)?,
             LimitKey::WorkInProgress => self.work_in_progress = need(value)?,
             LimitKey::UsageLinePercent => self.usage_line_percent = need(value)?,
+            LimitKey::RenameLimit => self.rename_limit = need(value)?,
         }
         Ok(())
     }
@@ -926,6 +948,12 @@ impl Limits {
     /// for before it stops.
     pub fn loop_guard(&self) -> usize {
         as_count(self.run.loop_guard)
+    }
+
+    /// Rename limit: the most removed and added files git pairs up to find renamed files when a
+    /// re-inspection compares two commits.
+    pub fn rename_limit(&self) -> u64 {
+        self.run.rename_limit
     }
 
     /// The per-unit budget in whole US dollars, when set.

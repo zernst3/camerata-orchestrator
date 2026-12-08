@@ -1300,9 +1300,10 @@ is dropped from the save. A known level a tier does not offer is refused by the 
 Limits not read by any code yet (saved and shown with "Takes effect when #N lands." under the row,
 so their stories read them): compiling agents (#664), review rounds (#659), messages per agent and
 open questions (#666), CLI daily tokens (#663), escalation steps (#661), engagement budget (#659),
-container timeout (#658), work in progress and usage line (#664). Automatic effort and the effort
-per model tier are read by the coordinator (#661). Context per role is #710 and the review table
-is #711.
+container timeout (#658), work in progress and usage line (#664). The rename limit waits on #428:
+the re-inspection diff map's git call takes it from `Limits::rename_limit`, and no run calls that
+yet. Automatic effort and the effort per model tier are read by the coordinator (#661). Context
+per role is #710 and the review table is #711.
 
 ### Cancellation
 
@@ -9067,6 +9068,92 @@ included, can name it, and Rust privacy cannot hide an item from one sibling mod
 compiler rule only once the exporters live in their own crate; the item moved to #279 (its
 visibility step).
 
+### Re-inspection: where lines and files went between two commits (#427)
+
+The delta rescan above needs only which files changed. Re-inspection (epic #264) needs more: a
+problem's line moves when code is added above it, and its file can be renamed or removed, so
+before #428 can say "the same problem" or #429 "this place did not change", the engine maps the
+inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs` does that.
+
+- **Input.** Four texts git prints for the same pair of commits (`GitTexts`), all with `-M`:
+  `git diff --unified=0` (each file's runs of changed lines, renames paired),
+  `git diff --name-status -z` (every path touched), `git diff --raw -z --no-abbrev` (each file's
+  old and new blob ids) and `git diff --numstat -z` (each file's lines gained and lost). The name
+  list is read by the rescan's `parse_name_status_z` and must name exactly the paths the diff
+  names, so a diff cut short between two files is caught. The blob list says which blocks must
+  exist and which must show changes: a block shows hunks or "Binary files" exactly when its blob
+  ids differ (or an added or removed file is not empty). So a diff cut inside the last file's
+  header, which would read as a pure rename or a mode change only with every line kept, is
+  caught, binary files included, and so is a type change whose added block was cut away. Each
+  file's hunks must add up to the line counts, so a cut between two hunks of the last file is
+  caught too; a binary file whose content did not change (moved or made executable) is counted
+  `-` by git and shows no body, which the blob list has already vouched for.
+- **The map** (`DiffMap::from_git_text`, pure). `path_fate(old_path)` is the same path, renamed to
+  a new one or removed; `is_added(new_path)` names new files. `map_line(old_path, old_line)` is
+  the line's new path and number, deleted with the span of new lines that replaced it
+  (possibly empty) or file removed. A file the diff does not name maps every line to itself. A
+  binary file that changed cannot be followed (`LineError::BinaryChanged`); a type change (a link
+  that became a file) removes the old file. `place_changed(old_path, old_line, radius)` is the
+  "code did not change" guard: true when a line within the radius was deleted or rewritten, when
+  lines were inserted inside the window or right at its edge, for a removed file and for a
+  changed binary file; false for an unnamed file, a pure rename and a mode-only change.
+- **Paths.** Every question takes a path written from the top of the repository, as git and the
+  inspection's file list write it. A path the diff does not name and that is not written so
+  (absolute, a drive letter, climbing out with `..`, a `.` part, `./` in front, a doubled or
+  trailing `/`) is refused (`LineError::NotARepositoryPath`) rather than read as an unchanged
+  file, which would map every line to itself and report every problem in it as still open and
+  unchanged. A path written from the top that the diff does not name is an unchanged file.
+- **Moved code.** The map follows lines, not content. A block moved within a file or to another
+  file reads as deleted at its old place (`Deleted`, with no new lines or unrelated ones in its
+  place) and as added lines at its new place. A file renamed with more than half of it rewritten
+  is below git's 50% similarity, so it reads as removed and a new file added. "Deleted" and
+  "removed" therefore do not mean "gone": #428 matches moved code by its content and must not
+  report those problems as fixed. Both are pinned by tests: the moved blocks in
+  `diff_map_path_tests.rs` and the rewritten rename in `diff_map_git_tests.rs`.
+- **Odd input.** Names quoted by git (quotes, backslashes, control characters, bytes outside
+  ASCII, octal escapes), the tab git adds after a `---` / `+++` name with a space, names that are
+  not UTF-8 (read lossily, as the rest of the engine reads paths), CRLF content, a whole diff with
+  CRLF line ends, "No newline at end of file" markers and hunks fused with context lines.
+- **Fail closed.** Malformed or truncated text is an error with a plain sentence, never an empty
+  map: text cut in a line, a hunk or a file's header, a block with nothing after `diff --git`, a
+  hunk with more or fewer lines than its header, hunks out of order or whose numbers disagree, a
+  line number above 2^32 - 1, unknown header lines, the same path twice, two files ending at one
+  path, two different names that read the same once decoded, a copy (not asked for), a name list,
+  blob list or line counts cut short or disagreeing with the diff. Only all four texts empty means
+  nothing changed. The `diff --git` line is read for paths only when no rename lines name them
+  (an unquoted rename can split into two equal but wrong halves).
+- **The git call.** `diff_map_between(dir, from, to, limits)` (`diff_map/git.rs`) is the one
+  function that runs git (through `workspace::git_command`, killed on drop) four times, for two
+  full shas only. It fixes the output whatever the repository's settings say (no colour,
+  external diff or text conversion, `a/` and `b/` prefixes, quoted names, no relative paths, no
+  fused hunks, a submodule as its one pointer line under any `diff.submodule` setting) and runs
+  git in the C locale so its warnings are in English. How many files git searches for renames
+  is the **Rename limit** setting (`LimitKey::RenameLimit`, default 1000, git's own default;
+  Settings, This project, Limits), passed as `-c diff.renameLimit=<setting>` beside the other
+  pinned settings, so the repository's own `diff.renameLimit` cannot change it. When more files
+  were removed and added than the setting allows, git skips the search and a moved file would
+  look removed with every problem in it fixed. The call then refuses
+  (`DiffMapError::RenamesSkipped`) with a sentence that names the setting and its value and says
+  to compare closer commits (or raise the setting). It never falls back to "removed". No run
+  calls it yet; #428 and #429 will, and the setting says "Takes effect when #428 lands." until
+  then. It uses the system git, so it joins the readers listed under "Other shell-outs, still on
+  the system git" in section 8. The PO ruled that moving it to gitoxide (#896) is a blocking
+  prerequisite of #428, so the "no git required" claim holds when a run first calls it.
+- **Tests.** `reinspection/diff_map_tests.rs` (every case above on literal diff text),
+  `diff_map_cut_tests.rs` (a cut at every line break of a rename's header, a binary rename cut
+  before its binary line, a type change with a block cut away), `diff_map/parse.rs` (quoting, header
+  splitting, hunk numbering, bounds), `diff_map/numstat.rs` and `diff_map/raw.rs` (records,
+  renames, binaries, empty files, type changes, cuts),
+  `diff_map_property_tests.rs` (3,000 seeded random edit scripts: every surviving line maps to
+  the line with identical content, every deletion is reported and absent, a place reported
+  unchanged is a contiguous window of kept lines), `diff_map_path_tests.rs` (paths outside the
+  repository root refused, unnamed paths unchanged, blocks moved within and between files) and
+  `diff_map_git_tests.rs` (the real git on a repository built in the test, with a binary file
+  moved and one made executable, an empty file added and a type change, under settings that
+  change how git prints a diff, the repository's `diff.renameLimit` among them; the refusal when
+  git skips rename detection under a Rename limit of 1; a heavily rewritten rename). The
+  integration test on the #426 sample repository follows once #426 lands.
+
 ### SQLite (`camerata-persistence`)
 
 `crates/persistence` uses `sqlx` with the `sqlite` feature. It provides
@@ -9368,7 +9455,10 @@ in `client_source/git.rs`, the deletion guard's and the status card's reads of u
 stashes, unpushed commits and linked worktrees (`dirty_file_count`, `stash_count`, `unpushed`,
 `common_dir`, `linked_worktrees`). They are development controls or deletion. Without git the
 status card shows a re-fetched clone as clean (it is) and deleting a source is refused at the
-worktree check, with nothing removed (tested).
+worktree check, with nothing removed (tested). `reinspection/diff_map/git.rs`
+(`diff_map_between`, #427) runs `git diff` for the re-inspection's line map; no run calls it yet,
+and without git it refuses in a plain sentence rather than return an empty map. Moving it to
+gitoxide (#896) blocks #428, the first run that would call it (PO ruling).
 
 Three readers of an inspected repository still use the system git and degrade without it (#587
 follow-ups #733, #734 and #735): the finding code view at the inspected commit (`onboard/finding_context.rs`, `git
