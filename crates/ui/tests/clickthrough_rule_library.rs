@@ -70,12 +70,15 @@ fn library_with_a_broken_file(root: &Path) -> (PathBuf, PathBuf) {
 fn a_broken_rule_file_stops_start_inspection_and_show_opens_the_rules_screen_at_it() {
     let root = tempfile::tempdir().unwrap();
     let (corpus, broken) = library_with_a_broken_file(root.path());
-    // For the whole process (this binary holds this one test): the server reads it per start.
-    let _library = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &corpus);
     let broken = broken.display().to_string();
 
+    // The seed command and the other programs the stack spawns read the bundled library and must
+    // start on it: the broken copy is set only once the stack is up.
     let stack = Stack::open_app(Seed::Inspect);
     stack.open_project("Acme Portal", &INSPECTION);
+    // For the rest of the process (this binary holds this one test): the server in this process
+    // reads it at every start.
+    let _library = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &corpus);
 
     // Start an inspection as a person does: browse to the seeded repository, propose rules,
     // inspect, and press Start in the pre-flight.
