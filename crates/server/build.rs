@@ -60,6 +60,8 @@ pub const SERVER_CRATES: &[&str] = &[
     "scaffold",
     "secrets",
     "server",
+    // Only with the `test-support` feature (the shared fixtures in `test_support`).
+    "test-env",
     "ui-core",
     "worktracker",
 ];
