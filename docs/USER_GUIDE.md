@@ -3291,17 +3291,35 @@ snapshot (one saved before snapshots existed), or whose snapshot does not verify
 export, and the refusal names the command that saves one: `camerata run snapshot-rules --run <RUN-ID>
 --from <RULE LIBRARY FOLDER>`. A review screen with no verified snapshot shows no rule data.
 
-**An inspection whose rule corpus did not load in full cannot be exported or decided in groups.**
-That is an inspection started with a rule file that did not parse, with no corpus folder at the
-corpus path or with a corpus folder that holds no rule files. The rules that did not load never ran,
-so a problem one of them raises to critical at export would ship as an ordinary row. The export
-(PDF, package and triage log), the export panel, a group decision and `camerata inspect --export`
-refuse with "The rule corpus did not load in full when this inspection started: ..." and name each
-file, or the folder, by its path. An internal export is refused too: the missing rules never ran, so
-an internal report of that inspection could never be finished. Nothing is recorded and no file is
-written. Fix the rule corpus and run the inspection again. An inspection with the agent finder stops
-at its start instead ("N rule file(s) did not load, so the agent finder would run without those
-rules ..."), before anything is spent.
+**An inspection does not start when the rule library did not load in full.** That is a rule file
+that is not valid TOML, lacks a required field or cannot be read, or a library folder that does not
+exist, holds no rule files or cannot be read. Start inspection (and `camerata inspect`,
+`camerata inspect --recheck-saved`, `camerata repeatability`, Run what remains, Restart and
+**Rescan changes**) refuses before anything is sent to a model and before a run is saved:
+
+> Not started: the rule library could not be fully loaded. <file or folder>: <problem>. Fix it and start again.
+
+Every file that did not load is named, each with its problem. In the app the pre-flight shows the
+sentence in place of the figures, **Start inspection** in the pre-flight is switched off (hover it or
+tab to it to read the same sentence) and a refusal that names a rule file has **Show**, which opens
+the Rules screen at that file: a band at the top names the file and what is wrong with it. **Close**
+dismisses the band, and so does asking for an inspection again. **Rescan changes** refuses with the
+same sentence and the same **Show**, under its button (on a repository card and on a unit's retest).
+Run what remains and Restart show it in the Start inspection error band under "Inspection not
+started", also with **Show**. When the problem is the folder itself there is no Show: point the
+library path at the rule library folder. The server refuses a start on a broken library even if a
+page was left open before the library broke, and `camerata inspect --plan-only` refuses with the
+sentence. On the command line the sentence goes to stderr and the exit code is 1. Fix the file (or
+the folder) and start again; the runs list stays as it was.
+
+**An inspection saved before that change whose rule library did not load in full cannot be exported
+or decided in groups.** Such an inspection started with a rule file that did not parse, with no
+library folder or with an empty one. The rules that did not load never ran, so a problem one of them
+raises to critical at export would ship as an ordinary row. The export (PDF, package and triage
+log), the export panel, a group decision and `camerata inspect --export` refuse with
+"The rule corpus did not load in full when this inspection started: ..." and name each file, or the
+folder, by its path. An internal export is refused too. Nothing is recorded and no file is written.
+Fix the rule corpus and run the inspection again. (The rule corpus is the rule library.)
 
 `camerata run snapshot-rules --run <RUN-ID> --from <RULE LIBRARY FOLDER>` saves the snapshot for such
 a run from a rule library folder (for example the `rules/` folder of the Camerata commit the run was
@@ -4440,6 +4458,7 @@ means no budget.
 | Container timeout | 120 minutes | The longest a cloud container may run one piece of work. |
 | Work in progress | 5 | The most pieces of work started and not yet finished at once. |
 | Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
+| Rename limit | 1000 files | The most removed and added files git pairs up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. |
 
 Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
 Camerata starts today. The others are saved now and say "Takes effect when #N lands." under the
@@ -4940,7 +4959,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Enter the client name in the inspection setup before exporting..." | The Client name is empty. | Fill the **Client name** field. |
 | "The client name is longer than N characters" / "contains a line break..." / "too long for the workbook footer" | The name does not fit the footer. | Shorten it. |
 | "This package records an inspection that did not run to completion, so it is not for a client" | The release gate refused an incomplete package. | Finish the run, then export again. |
-| "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | The inspection started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
+| "Not started: the rule library could not be fully loaded. <file or folder>: <problem>. Fix it and start again." (Start inspection, the pre-flight, `camerata inspect` and every other start) | A rule file did not load (not valid TOML, a required field missing, not readable) or the rule library folder is missing, empty or not readable. Nothing was sent to a model and no run was saved. | Fix the named file (in the app, **Show** opens the Rules screen at it) or point the library path at the rule library folder, then start again. |
+| "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | An inspection saved before runs refused to start on a short library (#816) started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |

@@ -4,3 +4,11 @@
 # without the certificate, off macOS and on CI.
 [target.'cfg(target_os = "macos")']
 runner = "scripts/cargo-runner.sh"
+
+# No incremental compile cache. It saves a little time on rebuilds after small edits but made up
+# about half of a build folder (37 GiB of 80 GiB on 2026-12-08), once per checkout and worktree.
+# The gate and builders already set CARGO_INCREMENTAL=0; this covers every other cargo command
+# too. To turn it back on for one command, set CARGO_INCREMENTAL=1 (cargo-mutants does, see
+# docs/MUTATION_TESTING.md).
+[build]
+incremental = false

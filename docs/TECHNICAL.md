@@ -135,6 +135,10 @@ through `scripts/cargo-runner.sh` (set in `.cargo/config.toml`); after `cargo bu
 `scripts/sign-dev.sh target/release/camerata target/release/camerata-ui` yourself. It is a no-op
 off macOS, on CI or without the certificate, and it is not release signing.
 
+The same `.cargo/config.toml` turns off the incremental compile cache (`[build] incremental = false`).
+That cache was about half of a build folder, once per checkout and worktree. Rebuilds after a small
+edit are a little slower; `CARGO_INCREMENTAL=1` turns it back on for one command.
+
 When you run `cargo run -p camerata-ui`:
 
 1. The Dioxus desktop process starts. As of the 2026-07-08 adapter-ladder batch,
@@ -1296,9 +1300,10 @@ is dropped from the save. A known level a tier does not offer is refused by the 
 Limits not read by any code yet (saved and shown with "Takes effect when #N lands." under the row,
 so their stories read them): compiling agents (#664), review rounds (#659), messages per agent and
 open questions (#666), CLI daily tokens (#663), escalation steps (#661), engagement budget (#659),
-container timeout (#658), work in progress and usage line (#664). Automatic effort and the effort
-per model tier are read by the coordinator (#661). Context per role is #710 and the review table
-is #711.
+container timeout (#658), work in progress and usage line (#664). The rename limit waits on #428:
+the re-inspection diff map's git call takes it from `Limits::rename_limit`, and no run calls that
+yet. Automatic effort and the effort per model tier are read by the coordinator (#661). Context
+per role is #710 and the review table is #711.
 
 ### Cancellation
 
@@ -5069,7 +5074,15 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   synchronous route saves no run, so its seam has no journal, and it never runs a batch
   (`synchronous_scan_mode`), so there is no batch to cancel. It has no job, so no cockpit Stop: the
   caller ending the request is its stop, and the request's work, a call waiting out the network
-  included, ends with it and sends nothing more (`audit_endpoint_seam_tests.rs`).
+  included, ends with it and sends nothing more (`audit_endpoint_seam_tests.rs`). A test sleeper
+  that stands for the network wait keys on its one minute step (`NETWORK_WAIT_ONLY_STEP` in
+  `cockpit_resume_tests.rs`), never on its first: 30 seconds is also the transport's last quick
+  retry of a dropped connection, so a test keyed on it passes with the long wait removed (#830).
+  The agent finder's Stop test keys on the same step: its quick retries are jittered, so a 30
+  second retry can match a key on the first step, and no quick retry reaches a minute. A sleeper
+  for a Stop test holds that step past the count taken at the Stop and asserts the Stop woke it
+  (a guard records the step dropped before its hold ended), so a call the Stop does not wake sends
+  again only after the count and the test fails.
 * An outage stops the run (`run_health.rs`): a call whose whole network wait ran out while no real
   call of the run got through (a reply replayed from the run's journal never counts as one), three
   transport failures in a row that together span at least 120 seconds, or one `auth_or_billing`
@@ -6960,8 +6973,8 @@ In order, it: validates the arguments (`validate_args`) and refuses a client run
 uncommitted changes or no commit (`refuse_unfit_build_for_client`); builds the scope and refuses a
 pattern that matches nothing; walks the repos exactly as a run does (`scan_repos`,
 `curated_rule_selection`, `split_scannable_rules`); resolves the backend and mode; makes the refusals a
-real run makes before its estimate, from the same functions (`refuse_unsupported_finder_settings`,
-`refuse_unloadable_rules`, `RunControls::refuse_if_cap_unenforceable`, the Claude Code version check
+real run makes before its estimate, from the same functions (`refuse_short_rule_library`, #816,
+`refuse_unsupported_finder_settings`, `RunControls::refuse_if_cap_unenforceable`, the Claude Code version check
 for the `cli` backend); then prints three blocks.
 
 1. **ADMISSION.** Per repo, the files, lines and bytes a real run would read, and the files left out
@@ -9078,6 +9091,92 @@ included, can name it, and Rust privacy cannot hide an item from one sibling mod
 compiler rule only once the exporters live in their own crate; the item moved to #279 (its
 visibility step).
 
+### Re-inspection: where lines and files went between two commits (#427)
+
+The delta rescan above needs only which files changed. Re-inspection (epic #264) needs more: a
+problem's line moves when code is added above it, and its file can be renamed or removed, so
+before #428 can say "the same problem" or #429 "this place did not change", the engine maps the
+inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs` does that.
+
+- **Input.** Four texts git prints for the same pair of commits (`GitTexts`), all with `-M`:
+  `git diff --unified=0` (each file's runs of changed lines, renames paired),
+  `git diff --name-status -z` (every path touched), `git diff --raw -z --no-abbrev` (each file's
+  old and new blob ids) and `git diff --numstat -z` (each file's lines gained and lost). The name
+  list is read by the rescan's `parse_name_status_z` and must name exactly the paths the diff
+  names, so a diff cut short between two files is caught. The blob list says which blocks must
+  exist and which must show changes: a block shows hunks or "Binary files" exactly when its blob
+  ids differ (or an added or removed file is not empty). So a diff cut inside the last file's
+  header, which would read as a pure rename or a mode change only with every line kept, is
+  caught, binary files included, and so is a type change whose added block was cut away. Each
+  file's hunks must add up to the line counts, so a cut between two hunks of the last file is
+  caught too; a binary file whose content did not change (moved or made executable) is counted
+  `-` by git and shows no body, which the blob list has already vouched for.
+- **The map** (`DiffMap::from_git_text`, pure). `path_fate(old_path)` is the same path, renamed to
+  a new one or removed; `is_added(new_path)` names new files. `map_line(old_path, old_line)` is
+  the line's new path and number, deleted with the span of new lines that replaced it
+  (possibly empty) or file removed. A file the diff does not name maps every line to itself. A
+  binary file that changed cannot be followed (`LineError::BinaryChanged`); a type change (a link
+  that became a file) removes the old file. `place_changed(old_path, old_line, radius)` is the
+  "code did not change" guard: true when a line within the radius was deleted or rewritten, when
+  lines were inserted inside the window or right at its edge, for a removed file and for a
+  changed binary file; false for an unnamed file, a pure rename and a mode-only change.
+- **Paths.** Every question takes a path written from the top of the repository, as git and the
+  inspection's file list write it. A path the diff does not name and that is not written so
+  (absolute, a drive letter, climbing out with `..`, a `.` part, `./` in front, a doubled or
+  trailing `/`) is refused (`LineError::NotARepositoryPath`) rather than read as an unchanged
+  file, which would map every line to itself and report every problem in it as still open and
+  unchanged. A path written from the top that the diff does not name is an unchanged file.
+- **Moved code.** The map follows lines, not content. A block moved within a file or to another
+  file reads as deleted at its old place (`Deleted`, with no new lines or unrelated ones in its
+  place) and as added lines at its new place. A file renamed with more than half of it rewritten
+  is below git's 50% similarity, so it reads as removed and a new file added. "Deleted" and
+  "removed" therefore do not mean "gone": #428 matches moved code by its content and must not
+  report those problems as fixed. Both are pinned by tests: the moved blocks in
+  `diff_map_path_tests.rs` and the rewritten rename in `diff_map_git_tests.rs`.
+- **Odd input.** Names quoted by git (quotes, backslashes, control characters, bytes outside
+  ASCII, octal escapes), the tab git adds after a `---` / `+++` name with a space, names that are
+  not UTF-8 (read lossily, as the rest of the engine reads paths), CRLF content, a whole diff with
+  CRLF line ends, "No newline at end of file" markers and hunks fused with context lines.
+- **Fail closed.** Malformed or truncated text is an error with a plain sentence, never an empty
+  map: text cut in a line, a hunk or a file's header, a block with nothing after `diff --git`, a
+  hunk with more or fewer lines than its header, hunks out of order or whose numbers disagree, a
+  line number above 2^32 - 1, unknown header lines, the same path twice, two files ending at one
+  path, two different names that read the same once decoded, a copy (not asked for), a name list,
+  blob list or line counts cut short or disagreeing with the diff. Only all four texts empty means
+  nothing changed. The `diff --git` line is read for paths only when no rename lines name them
+  (an unquoted rename can split into two equal but wrong halves).
+- **The git call.** `diff_map_between(dir, from, to, limits)` (`diff_map/git.rs`) is the one
+  function that runs git (through `workspace::git_command`, killed on drop) four times, for two
+  full shas only. It fixes the output whatever the repository's settings say (no colour,
+  external diff or text conversion, `a/` and `b/` prefixes, quoted names, no relative paths, no
+  fused hunks, a submodule as its one pointer line under any `diff.submodule` setting) and runs
+  git in the C locale so its warnings are in English. How many files git searches for renames
+  is the **Rename limit** setting (`LimitKey::RenameLimit`, default 1000, git's own default;
+  Settings, This project, Limits), passed as `-c diff.renameLimit=<setting>` beside the other
+  pinned settings, so the repository's own `diff.renameLimit` cannot change it. When more files
+  were removed and added than the setting allows, git skips the search and a moved file would
+  look removed with every problem in it fixed. The call then refuses
+  (`DiffMapError::RenamesSkipped`) with a sentence that names the setting and its value and says
+  to compare closer commits (or raise the setting). It never falls back to "removed". No run
+  calls it yet; #428 and #429 will, and the setting says "Takes effect when #428 lands." until
+  then. It uses the system git, so it joins the readers listed under "Other shell-outs, still on
+  the system git" in section 8. The PO ruled that moving it to gitoxide (#896) is a blocking
+  prerequisite of #428, so the "no git required" claim holds when a run first calls it.
+- **Tests.** `reinspection/diff_map_tests.rs` (every case above on literal diff text),
+  `diff_map_cut_tests.rs` (a cut at every line break of a rename's header, a binary rename cut
+  before its binary line, a type change with a block cut away), `diff_map/parse.rs` (quoting, header
+  splitting, hunk numbering, bounds), `diff_map/numstat.rs` and `diff_map/raw.rs` (records,
+  renames, binaries, empty files, type changes, cuts),
+  `diff_map_property_tests.rs` (3,000 seeded random edit scripts: every surviving line maps to
+  the line with identical content, every deletion is reported and absent, a place reported
+  unchanged is a contiguous window of kept lines), `diff_map_path_tests.rs` (paths outside the
+  repository root refused, unnamed paths unchanged, blocks moved within and between files) and
+  `diff_map_git_tests.rs` (the real git on a repository built in the test, with a binary file
+  moved and one made executable, an empty file added and a type change, under settings that
+  change how git prints a diff, the repository's `diff.renameLimit` among them; the refusal when
+  git skips rename detection under a Rename limit of 1; a heavily rewritten rename). The
+  integration test on the #426 sample repository follows once #426 lands.
+
 ### SQLite (`camerata-persistence`)
 
 `crates/persistence` uses `sqlx` with the `sqlite` feature. It provides
@@ -9379,7 +9478,10 @@ in `client_source/git.rs`, the deletion guard's and the status card's reads of u
 stashes, unpushed commits and linked worktrees (`dirty_file_count`, `stash_count`, `unpushed`,
 `common_dir`, `linked_worktrees`). They are development controls or deletion. Without git the
 status card shows a re-fetched clone as clean (it is) and deleting a source is refused at the
-worktree check, with nothing removed (tested).
+worktree check, with nothing removed (tested). `reinspection/diff_map/git.rs`
+(`diff_map_between`, #427) runs `git diff` for the re-inspection's line map; no run calls it yet,
+and without git it refuses in a plain sentence rather than return an empty map. Moving it to
+gitoxide (#896) blocks #428, the first run that would call it (PO ruling).
 
 Three readers of an inspected repository still use the system git and degrade without it (#587
 follow-ups #733, #734 and #735): the finding code view at the inspected commit (`onboard/finding_context.rs`, `git
@@ -10879,6 +10981,15 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   public surface (for example `onboarding_flow_e2e.rs` and `uow_lifecycle_e2e.rs` cover the
   onboarding pieces and the per-transition UoW state machine in isolation; `vcs_action_gate_e2e.rs`
   covers the VCS-action gate's config→rules→decision pipeline).
+  The re-inspection sample repository (#426) is shared test support for these tiers:
+  `camerata_server::test_support::reinspection_fixture::build_acme_shop` (feature `test-support`)
+  builds the made-up `acme-shop` in a temp folder with three commits (inspected, fixed, a month
+  later). It returns their ids and a manifest with one example of every status and hard matching
+  case, each with its expected status after each re-inspection and its scripted finder reply and
+  direct answer. The feature adds no dependency: the fixture starts git with a plain `Command`
+  (git is not a Camerata binary, so `camerata_test_env::offline_command` has nothing to switch
+  off), with the ambient git variables removed and no system or global configuration read.
+  `camerata-test-env` stays a dev-dependency only.
 - **Full-flow E2E integration tests**: hermetic whole-pipeline walks that thread ONE scenario
   through the seams the other suites prove in isolation, in order, together. These are NOT browser
   tests; they drive the in-process native `AppState`, never a real model:
@@ -11077,9 +11188,10 @@ reason, message }`, and a missing one names the backfill command (`camerata run 
 --run <id> --from <rule library folder>`). There is no fallback to "AI-advisory, model-inferred"
 citations any more.
 
-*A corpus that did not load in full (#628).* An inspection loads its corpus leniently
-(`load_corpus_for_scan`): a rule file that does not parse is left out and recorded on the report
-(`record_corpus_load_failures`: the ledger, the integrity gate, one coverage note per file), and a
+*A corpus that did not load in full (#628).* An inspection saved before #816 loaded its corpus
+leniently (`load_corpus_for_scan`) and went on: a rule file that did not parse was left out and
+recorded on the report (`record_corpus_load_failures`: the ledger, the integrity gate, one coverage
+note per file), and a
 missing corpus folder is recorded the same way, as one failure naming the folder under the
 `RULE-CORPUS` sentinel. So is a folder that exists but holds no `.toml` file (a corpus path set to
 the wrong folder) and a folder whose walk fails (the path names a file, even one whose name ends
@@ -11096,10 +11208,46 @@ short, so there is nothing to restore, and deciding rows one at a time cannot ma
 exportable (`CorpusProblem` in `routes/review_routes.rs`). The release gate's assembly makes the same
 check (section 6c), so `camerata inspect` and a recheck refuse too; `camerata inspect` asks the
 report before it reads the snapshot, so a run with no corpus folder names the folder rather than
-saying it loaded no rule library. The inspection itself still runs on the rules that loaded: an
-engine run is not stopped at its start (the agent finder is, `refuse_unloadable_rules`), so its
-ledger and integrity gate say what did not run, and its export waits for a new inspection on a
-fixed corpus. Whether an engine run should stop at its start too is #816. A review screen without a verified snapshot shows no rule data. An internal
+saying it loaded no rule library. Since #816 no new inspection gets this far: every start refuses
+on a library that did not load in full (below), so this record is only on an inspection saved
+before that change, and its export waits for a new inspection on a fixed library. A review screen without a verified snapshot shows no rule data.
+
+*A start on a library that did not load in full (#816).* Every start path refuses before any model
+call and before a run record exists, with `refuse_short_rule_library` (`routes/scan.rs`) over the
+failures `load_corpus_for_scan` returned: the one check, reading the loader's own record, so a
+check that itself failed (a folder that could not be walked) refuses too. The message is
+`RuleLibraryRefusal::message`: "Not started: the rule library could not be fully loaded.
+<file or folder>: <problem>. Fix it and start again.", one "<path>: <problem>." per failure, the
+problem in one line (`plain_problem`: a TOML error keeps its position and its last line, an I/O
+error says the file could not be read, a folder failure says "the folder ...", an unreadable
+subfolder says "the rule library could not be read at <subfolder>"). The start paths:
+the app's synchronous `POST /api/onboard/audit` (a blocked report, before every other refusal
+after the mode check) and `start_audit_job` (the job fails at once, before every other refusal,
+with `JobStore::fail_on_rule_library`), which serves `POST /api/onboard/audit/start`, the resume,
+the restart and the delta rescan (`rescan_changes` checks the library first of all, before it
+claims the repository or reads a file, and refuses with the code `rule_library_not_loaded`, so a
+refused rescan changes nothing); `camerata inspect` (and `--resume`, `--rerun`; a multi-repo run records its folder list only after
+the check passes), `camerata
+inspect --recheck-saved` and `camerata repeatability` (`InspectError::Failed`, exit 1); the plan
+(`run_plan::plan`, so the pre-flight and `--plan-only`) says the same. The failed job carries
+`JobState::rule_file` (`RuleFileProblem`: the first rule file named, `None` when only the folder
+is): the app's Start inspection error band shows the sentence under "Inspection not started"
+(`JobFailureKind::RuleLibrary`, matched on `RULE_LIBRARY_REFUSAL_PREFIX`) with **Show**, which
+sets the cockpit's `RuleFileFocus` and switches to Rules, where `RuleFileProblemBand` names the
+file and its problem. A later start, resume or request for an inspection clears the band
+(`forget_job_failure`). The pre-flight (`PreflightState::Refused`, from `fetch_plan` when the plan
+route's error starts with the prefix; the route adds `rule_file` from `current_rule_file_problem`)
+shows the refusal in `RuleLibraryRefusalNote`, in place of the figures, with **Show** when a file is
+named. Its Start is off with `aria-disabled`, not `disabled`, so it keeps focus and hover: its title
+and its `aria-describedby` are the refusal. The server still refuses a start (`start_audit_job`,
+`onboard_audit`), so a stale page or an API call gets nowhere. **Rescan changes** (the repository
+card's `RescanChangesButton` and a unit's retest) takes the refusal body `{ code:
+"rule_library_not_loaded", message, rule_file }` (`Refusal::with_rule_file`) and shows the same
+note inline, since a toast cannot hold a link. The agent finder's own check
+(`refuse_unloadable_rules`, which let an engine
+run go on) is gone, and so is the client line a corpus load note used to get in the report's
+coverage lines: no client can read a report short of a rule. `record_corpus_load_failures` has no
+production caller now; it stays as the one writer of the record older reports carry. An internal
 `camerata inspect` whose run folder could not be created goes on and keeps its sealed report beside
 its ledger (#561); it keeps its snapshot there too (`<state>/rules/sha256-<hex>.json`, written from
 the rules it loaded, `snapshot_beside_ledger`) and its export reads that back with the same verified
@@ -11141,7 +11289,10 @@ wrote it ran. The tests that compare a resumed export with an uninterrupted one 
 the tool set fixed: `inspect_resume_e2e` turns semgrep off in every run
 (`scan_tools::DISABLE_SEMGREP_ENV_VAR`), because the shared per-user tooling folder can be
 provisioned by another process while a test runs. That is how the two exports came to differ in
-CI: a spawned binary of a build before #587 installed semgrep there mid-suite.
+CI: a spawned binary of a build before #587 installed semgrep there mid-suite. The rerun tests
+(`inspect_rerun_e2e`) read the same folder and hold semgrep off with the same switch in their one
+environment helper (#848); `inspect_rerun_e2e/semgrep_held_off.rs` installs semgrep in the
+tooling folder first and proves neither the saved run nor its rerun starts it.
 
 Prompt delimiter tokens are drawn from the run's own random seed and the framed text
 (`prompt_frame::with_seed`), so a prompt is the same text on a resume and a stored answer matches
