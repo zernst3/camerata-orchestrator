@@ -72,13 +72,29 @@ impl RunStore {
     /// Create a Planned run for `story_id` in the given mode ("scripted" | "live") and
     /// return its id.
     pub fn create(&self, story_id: &str, mode: &str, kind: RunKind) -> String {
+        self.create_unless(story_id, mode, kind, |_| None).0
+    }
+
+    /// Create a run for `story_id`, unless `refuse` refuses it: `refuse` sees every run that is
+    /// going (not done) and answers the sentence a refusal fails the new run with. The check and
+    /// the insert happen under the one runs lock, so two starts at the same moment cannot both
+    /// pass a check that only one of them fits (#673, Agents at once). A refused run is recorded
+    /// already `Failed` with the sentence, so it never counts as going. Returns the run id and
+    /// the refusal, if any.
+    pub fn create_unless(
+        &self,
+        story_id: &str,
+        mode: &str,
+        kind: RunKind,
+        refuse: impl FnOnce(&[&Run]) -> Option<String>,
+    ) -> (String, Option<String>) {
         let n = self.counter.fetch_add(1, Ordering::SeqCst) + 1;
         let id = format!("run-{n}");
         let stall_policy = match kind {
             RunKind::Autonomous => StallPolicy::Cancel,
             RunKind::Watched => StallPolicy::Alert,
         };
-        let run = Run {
+        let mut run = Run {
             id: id.clone(),
             story_id: story_id.to_string(),
             status: RunStatus::Planned,
@@ -92,21 +108,38 @@ impl RunStore {
             stall_policy,
             failure_reason: None,
         };
-        if let Ok(mut guard) = self.runs.lock() {
-            guard.insert(id.clone(), run);
-        }
-        // Register a cancel signal for this run.
+        // Register the cancel and completion signals (LIFECYCLE-3) before the run is visible,
+        // so a refused run's completion is signalled to anyone who waits on it.
         if let Ok(mut signals) = self.cancel_signals.lock() {
             signals.insert(
                 id.clone(),
                 Arc::new(std::sync::atomic::AtomicBool::new(false)),
             );
         }
-        // Register a completion signal (LIFECYCLE-3): notified when the run goes terminal.
         if let Ok(mut completion) = self.completion.lock() {
             completion.insert(id.clone(), Arc::new(tokio::sync::Notify::new()));
         }
-        id
+        let refusal = {
+            let mut guard = self
+                .runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let going: Vec<&Run> = guard.values().filter(|r| !r.done).collect();
+            let refusal = refuse(&going);
+            if let Some(reason) = &refusal {
+                run.status = RunStatus::Failed {
+                    reason: reason.clone(),
+                };
+                run.failure_reason = Some(reason.clone());
+                run.done = true;
+            }
+            guard.insert(id.clone(), run);
+            refusal
+        };
+        if refusal.is_some() {
+            self.signal_completion(&id);
+        }
+        (id, refusal)
     }
 
     pub fn get(&self, id: &str) -> Option<Run> {

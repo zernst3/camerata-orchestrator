@@ -28,6 +28,7 @@ mod credentials_engagement;
 mod exports_context;
 mod lint_merge_severity;
 mod old_project_defaults;
+mod outage_tool_rows;
 mod rule_snapshot_export;
 mod runs_feedback;
 mod scan_dedup_ci;

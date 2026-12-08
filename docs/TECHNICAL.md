@@ -1183,6 +1183,123 @@ fails rather than alerting (there is no human to alert to).
 routine_secs: u64 }`) updates both values. Zero is rejected server-side (a zero
 threshold would immediately mark every run stalled).
 
+### Per-project limits (#673)
+
+Every number the console uses as a limit has a default and is a setting (owner rule
+2026-11-30). The one registry is `camerata_api_types::limits` (`crates/api-types/src/limits.rs`):
+
+- `LimitKey` names each run limit and `LimitKey::spec()` gives its label, one sentence of help,
+  unit, default, bounds and `ReadBy` (the files that read it, or the story that will).
+- `SavedLimits` is what a project stores: `Project::limits` in `crates/app-core/src/project.rs`,
+  in the projects file beside the other project settings (`#[serde(default)]`, so a project saved
+  before limits existed loads with every default). Values are kept as raw JSON so a value that
+  cannot be read never stops the project from loading; it is refused when the limits are
+  resolved. The Loop guard is not in the map: it is the project's existing `max_iterations`
+  (`resolve_for_project` takes it, and the save writes it there), so one value has one place;
+  the older `POST /api/projects/:id/max-iterations` and the Loop guard control under Stall
+  thresholds are retired. `start_governed_run` reads it through `Limits::loop_guard()`. It
+  travels in a project export and an import checks its bounds (see the `projects.json` row);
+  the other limits do not travel yet. The per-unit budget is not in the map: it is the existing
+  `dev_run_spend_limit_cents`, so there is one source for it, and the limits route is the only
+  way to set it (the older `POST /api/projects/:id/dev-run-spend-limit` is retired).
+- `Limits` is the checked set a run reads. Its fields are private (a named field per limit) and
+  it is built only by `SavedLimits::resolve` / `resolve_for_project` (through
+  `Project::limits()`) or `Limits::defaults()`. `Limits::defaults` is a disallowed method in
+  `clippy.toml`, `crates/server/clippy.toml` and `crates/llm/clippy.toml`; each call carries an
+  `#[allow(clippy::disallowed_methods)]` at a reviewed site where there is no project
+  (`DriverControls::without_a_run`, `live_fleet::no_project_limits`,
+  `dev_implement_run::no_project_limits`, `project_limits::run_start_limits` with no open
+  project, and the Settings view beside a refusal). Code that needs a limit takes a `&Limits` or
+  a value only a `&Limits` builds: `AgentLimits` (Agent turns, CLI turns, CLI time) and
+  `StageEfforts`.
+- The effort settings (Automatic effort, effort per model tier, each inspection stage's effort)
+  are saved in the same `SavedLimits`. The stage defaults equal the `scan::*_EFFORT` constants (a
+  ui-core test keeps them equal).
+
+**Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
+keeps the value. A setting saved while a run is going applies from the next run start.
+
+- **Agents at once.** Every path that starts a governed run creates it through
+  `project_limits::create_run_within_limits`, which counts the runs holding an agent and creates
+  the run under the one `RunStore` lock (`RunStore::create_unless`), so two starts at the same
+  moment cannot both take the last slot. The paths: the run start route (`start_run`, which also
+  checks first so it can answer 409), `start_governed_run` (the orchestrator chat's
+  `RealTurnExecutor` and the routines call it directly) and `resume_governed_run` (a resumed run
+  takes an agent again; a refused resume leaves the checkpoint unconsumed). A refused start is a
+  run recorded as `Failed` with the sentence, which never reaches an agent. The count is by run
+  and the help line says so: "Counts runs. A run that starts helper agents counts once. #664 will
+  count every agent."
+- **Agent turns, CLI turns, CLI time.** The run's `DriverControls` carries `AgentLimits`;
+  `DriverControls` has no `Default` and is built only by `DriverControls::for_run(&Limits)` or
+  `without_a_run()`. `apply_controls` sets the API loop's turns from it; `build_claude_driver`
+  and the orchestrator factory's CLI lead call `ClaudeCliDriver::with_agent_limits`, which passes
+  the CLI turns as `--max-turns` and the CLI time as the subprocess's hard ceiling (in place of
+  `agent_total_timeout`). The brownfield dev run reads its limits first, before any branch,
+  session or agent is made; the greenfield tiered run reads them in
+  `live_fleet::greenfield_run_controls`. Every child driver shares the run's controls. A child
+  the gateway binary builds with no injected factory (not the server path) keeps the CLI's own
+  defaults.
+- **Per-unit budget.** The dev run and the greenfield run read it through
+  `Limits::per_unit_budget_dollars()` into the run's one spend meter.
+- **Inspection stage effort.** Both inspection starts (`start_audit_job` and the synchronous
+  `onboard_audit`) read the project's stage efforts with `inspection_stage_efforts` and run the
+  inspection inside `ai_audit::with_run_stage_efforts` (a tokio task-local around the job's
+  task). `ai_audit::run_stage_effort` reads it for every stage request (`stage_effort`,
+  `with_stage_effort`, `fix_effort`, the rule fit judge) and every cap sized from the effort
+  (`scan_max_tokens`, `alternatives_max_tokens`, `fix_max_tokens`, `calibration_max_tokens`, the
+  group review caps and `regen_call_max_tokens_at`). The stage telemetry records each call's
+  effort when the call returns, inside the run, so the report's Model stages names the effort it
+  was sent at. Outside a run (the pre-flight estimate, `camerata inspect`, a recheck of a saved
+  run) each stage uses its default: a recheck never reads the project's current efforts. What a
+  run records is the count of calls per sent effort in each stage's usage (`StageUsage::efforts`),
+  not the setting, and the one stage a recheck asks again (the clone check) has no effort setting,
+  so there is nothing to reuse (the PO ruling on rechecks). The Scan passes effort row says it
+  goes with that stage when #526 removes it. The pre-flight estimate does not price effort today, so a
+  saved effort leaves the estimate unchanged.
+
+**Fail closed.** An unknown key, a value that is not a whole number or one outside its bounds is
+refused with a `LimitError` whose sentence names the setting and says where to fix it. The run
+start answers 409 with it, a governed run started any other way fails with it, a dev run fails
+with it before anything is made, an inspection is refused with it before anything is read or
+sent and `GET /api/projects/:id/limits` returns the defaults with `refused` set to it. Nothing
+falls back to a default silently.
+
+**Agents at once** counts every run that holds an agent (`Planned`, `Executing`, `Gating`); a run
+waiting on the owner does not count. The **Agent turns** limit replaced
+`api_agent_driver::MAX_ITERATIONS` (the default keeps its 40); **CLI time**'s default is
+`DEFAULT_AGENT_TOTAL_TIMEOUT_SECS` (60 minutes; an agent crate test keeps them equal).
+
+Routes: `GET /api/projects/:id/limits` (`LimitsView`: every row with its default, help, bounds,
+value and `takes_effect` for a limit nothing reads yet; the effort rows, each tier's `options`
+and `tier_effort_takes_effect`; and `refused`) and `POST /api/projects/:id/limits`
+(`SaveLimitsReq`, the whole set; 400 with `{ error, setting }` for a value out of its bounds, and
+nothing is saved). A tier offers the effort levels its model accepts: every level when the
+newest catalog model of the family accepts an effort setting
+(`camerata_llm::model_registry::accepts_effort`), none when it does not, in which case its entry
+is dropped from the save. A known level a tier does not offer is refused by the save.
+
+**The guard.** `crates/api-types/src/limits/guard_tests.rs`:
+
+- fails if a constant or static is declared anywhere in the workspace for a registered limit (its
+  own name such as `AGENTS_AT_ONCE`, `DEFAULT_` / `MAX_` forms or a name it replaced such as
+  `MAX_ITERATIONS`);
+- checks every `ReadBy::Code` file really reads its limit (names `LimitKey::X`, its id or its
+  accessor);
+- inventories every limit-like constant (a name with MAX, LIMIT, CAP, TIMEOUT, TURNS, ROUNDS,
+  DEPTH, BUDGET, SLOTS, PARALLEL or CONCURREN) in the console's run code: the agent, gateway,
+  fleet and app-core crates and the server's run-path files. Each must be on the inventory
+  (`limits/inventory.rs`) as registered, as known debt with its story or as not a console limit
+  with the reason, and every inventory entry must still be in its file. Known debt today: the
+  delegation depth (`DEFAULT_MAX_DEPTH` and the API child's `max_depth: 1`, #664). The Loop
+  guard's default (`default_max_iterations`) is registered as the Loop guard limit.
+
+Limits not read by any code yet (saved and shown with "Takes effect when #N lands." under the row,
+so their stories read them): compiling agents (#664), review rounds (#659), messages per agent and
+open questions (#666), CLI daily tokens (#663), escalation steps (#661), engagement budget (#659),
+container timeout (#658), work in progress and usage line (#664). Automatic effort and the effort
+per model tier are read by the coordinator (#661). Context per role is #710 and the review table
+is #711.
+
 ### Cancellation
 
 Two endpoints cancel a run or scan job, both idempotent, both returning `204 No Content`:
@@ -2957,9 +3074,9 @@ current defaults.
   unpaired ("acme-a and acme-b, low and high reasoning effort"): which model ran at which effort is
   in the operator telemetry only. The Glossary's "Model stages" entry, the last Key term, explains
   the list and names every stage; the before and after test allows exactly that one added term.
-  The effort is derived from the stage's fixed effort and the served model, which is true only while
-  `stage_effort` is fixed in code: before #673 makes it editable per project, the response must
-  carry the effort it was sent at and the meter must record that (a blocker on #673). Tests:
+  The effort is derived from the stage's effort and the served model when the call returns, inside
+  the run, so with a stage effort saved on the project (#673) it is the effort the call was sent at
+  (`ai_audit/stage_effort_setting_tests.rs`). Tests:
   `report_export/model_stages_effort_tests.rs`,
   `stage_telemetry/tests.rs` (`each_stage_counts_its_calls_by_the_effort_they_were_sent_at`,
   `the_effort_key_is_the_stage_s_fixed_effort_as_the_wire_sends_it`), `stage_models/tests.rs`,
@@ -4982,7 +5099,13 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   export gate reads it. The
   scan's deterministic merges do not run after the stop either (`ScanReport::scan_merges_refusal`,
   asked by `merge_scan_preview`, `run_runtime_audit` and `dep_audit::sources_to_audit` on every
-  surface); each leaves one run note. The stderr stop line (`inspect_cmd::outage_stop_line`)
+  surface); each leaves one run note. The preview merge still reconciles the external-tool rows
+  on its way out, with nothing attempted (`reconcile_external_tool_ledger`, issue #849): the
+  scan's CI-tier rule loop records each such rule as "ran, 0 findings" before the preview pass
+  runs any tool, so without it the saved report, the integrity gate and the internal export of
+  the stopped attempt said a tool ran that never started. Each row now reads "did not run" with
+  its reason, disclosed once however often the stopped pass is reached
+  (`tests/outage_tool_rows.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
   and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
   (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
   billing refusal.
@@ -8220,7 +8343,7 @@ JSON files in `dirs::data_dir()/camerata/`:
 
 | File | Store type | Contents |
 |---|---|---|
-| `projects.json` | `ProjectStore` (`crates/server/src/project.rs`) | All projects: id, name, repos list, `ProjectRuleset` (selections/cross-repo/process/custom), onboarded repo set, `TierMap` (fleet bands + fallback chains), `DesignerBand` (enabled + model), `StepModels` (per-step helper models), `ModelProfile` (Balanced/MaxEfficiency/MaxQuality/Custom), `L3ReviewConfig` (enabled + model), stall thresholds, loop guard, the soft-context layers (product brief, operating principles, curated memory; see 5b), and the work `HierarchySchema` (work-item `WorkType`s + `TypeRelation` nesting rules, the design-page work-type graph; `GET`/`POST /api/projects/:id/hierarchy`). All of these travel with the project export. |
+| `projects.json` | `ProjectStore` (`crates/server/src/project.rs`) | All projects: id, name, repos list, `ProjectRuleset` (selections/cross-repo/process/custom), onboarded repo set, `TierMap` (fleet bands + fallback chains), `DesignerBand` (enabled + model), `StepModels` (per-step helper models), `ModelProfile` (Balanced/MaxEfficiency/MaxQuality/Custom), `L3ReviewConfig` (enabled + model), stall thresholds, loop guard, the soft-context layers (product brief, operating principles, curated memory; see 5b), and the work `HierarchySchema` (work-item `WorkType`s + `TypeRelation` nesting rules, the design-page work-type graph; `GET`/`POST /api/projects/:id/hierarchy`). All of these travel with the project export. Of the Limits settings (#673) only the loop guard travels, as `max_iterations`; the other Run limits and the effort settings start at their defaults on import. `POST /api/projects/import` checks the loop guard against `LimitKey::LoopGuard` (1 to 20) before anything is created or overwritten and refuses a value outside it, naming the field, the value and the range (`import_loop_guard_refusal`); it is never clamped. The Projects page shows that sentence in its error toast. A `max_iterations` that is not a whole number, or is past `i64::MAX`, is refused earlier by the JSON parser (422, no sentence), which is accepted because an export always writes a whole number. |
 | `settings.json` | `SettingsStore` (`crates/server/src/settings.rs`) | `workspace_root` (the dir under which repos are cloned) + `repo_paths` (machine-local per-repo path overrides; never travels in export) + `bombe_enabled` (global animation on/off). Credentials (OpenRouter key, GitHub token) are stored in the system keychain, not in this file. |
 | `onboarding-draft-<project>.json` (one file per project, each with its own `.bak` and set-aside copies; the old shared `onboarding-draft.json` is split on first start and kept as `onboarding-draft.json.shared-backup`) | `DraftStore` (`crates/server/src/draft.rs`) | In-flight brownfield onboarding state, a `{ project_id: draft }` map in each project's file (one draft PER PROJECT, opaque JSON the UI owns) — opening a project with a draft prompts continue/start-over. Survives a restart; lost only if the scan hasn't produced output yet. |
 | `uow.json` | `UowStore` (`crates/server/src/uow.rs`, methods under `crates/server/src/uow/`) | `HashMap<story_id, UnitOfWork>`. Each UoW holds `branch`, `DevStatus`, the precise `UowStage` lifecycle, `history`, `gate_provenance`, `sign_off`, `evidence`, and a `decisions` read-cache (durable home is the `ArtifactStore`). See §10. |
@@ -8293,11 +8416,11 @@ failed: registered git worktrees, the checkout (and its empty `<owner>` parent u
 root), the repo's slice of `scan-cache.json`, the CLI's cache and ledger for that checkout (the key
 function is shared with the CLI in `scan_cache/state_dir.rs`), the Claude Code session files for the
 exact session ids the inspection recorded (every model call is tagged `--session-id`), and the
-in-memory copies (transcripts, finished jobs). Both scan entry points (`start_audit_job` and `onboard_audit`) take the
-run's `SessionSink` snapshot again after stage 2, just before the run and the inspection are saved,
-so the sessions of the rule fit judge, the group reviewer and the possible-duplicate check are
-recorded too (#831; `client_source/stage2_sessions_tests.rs` drives both paths over a stand-in
-`claude` that writes session files, then deletes).
+in-memory copies (transcripts, finished jobs). Both scan entry points (`start_audit_job` and
+`onboard_audit`) take the run's `SessionSink` snapshot again after stage 2, just before the run and
+the inspection are saved, so the sessions of the rule fit judge, the group reviewer and the
+possible-duplicate check are recorded too (#831; `client_source/stage2_sessions_tests.rs` drives
+both paths over a stand-in `claude` that writes session files, then deletes).
 
 **The session list on disk (#889).** A saved inspection holds a run's session ids only when the run
 finishes, so every Claude Code spawn is also recorded on a list on disk BEFORE the call is made
@@ -8320,10 +8443,10 @@ report's `provenance.model_sessions` (`session_lists::merge_run_sessions`) so th
 inspection carries it. The server's test seam `CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE` (compiled
 only under `test`/`test-support`) fails the job after stage 1 for `session_list_tests.rs`.
 
-Kept on purpose: the review draft and the inspection,
-both of which hold finding excerpts that are part of the delivered product. Everything checked and
-found to hold no client code is listed in `storage::DATA_DIR_ENTRIES`; a test proves it covers every
-store `AppState` opens.
+Kept on purpose: the
+review draft and the inspection, both of which hold finding excerpts that are part of the delivered
+product. Everything checked and found to hold no client code is listed in
+`storage::DATA_DIR_ENTRIES`; a test proves it covers every store `AppState` opens.
 
 **Stays deleted.** No route may bring a deleted repo's folder back as a side effect. Beyond the scope
 gate: `resolution::clone_root_for` refuses (as a per-repo `source_deleted` result) to let `apply_local`

@@ -874,6 +874,17 @@ pub async fn merge_scan_preview(
     // already does).
     if let Some(note) = report.scan_merges_refusal("preview checks") {
         report.note_once(note);
+        // #849: the CI-tier rule loop of `onboard::audit_repos` already recorded every
+        // external-tool rule as "ran, 0 findings" before this pass, and only the reconciliation
+        // below corrects those rows. After the outage stop no tool was attempted, so it runs with
+        // an empty attempted set: every such row then reads "did not run", in the saved report,
+        // the integrity gate and every export. Without it the stopped attempt claimed a tool run
+        // that never happened.
+        let nothing_attempted: std::collections::HashMap<
+            String,
+            std::collections::HashSet<&'static str>,
+        > = std::collections::HashMap::new();
+        reconcile_external_tool_ledger(report, &nothing_attempted, corpus);
         return Ok(());
     }
     let rows_in = report.findings.len();
@@ -1147,6 +1158,18 @@ pub(crate) fn repo_for_disclosure(report: &crate::onboard::ScanReport, repo: &st
     }
 }
 
+/// Add a "did not run" disclosure unless the very same one is already on the report. The
+/// reconciliation can run more than once over one report (an outage-stopped attempt reaches the
+/// preview pass's stop on every call, #849), and the same rule must not be disclosed twice.
+fn push_disclosure_once(
+    report: &mut crate::onboard::ScanReport,
+    disclosure: crate::ai_audit::FailedPass,
+) {
+    if !report.failed_passes.contains(&disclosure) {
+        report.failed_passes.push(disclosure);
+    }
+}
+
 pub(crate) fn reconcile_external_tool_ledger(
     report: &mut crate::onboard::ScanReport,
     tools_attempted: &impl ToolsAttempted,
@@ -1222,7 +1245,7 @@ pub(crate) fn reconcile_external_tool_ledger(
                     });
                 }
             } else {
-                report.failed_passes.push(crate::ai_audit::FailedPass {
+                let disclosure = crate::ai_audit::FailedPass {
                     repo: repo_for_disclosure(report, &repo),
                     pass: pass_label.clone(),
                     reason: format!("{rule_id}: {pass_label} did not run: {reason}"),
@@ -1234,7 +1257,8 @@ pub(crate) fn reconcile_external_tool_ledger(
                     // stack, or no rule routed to it) is a disclosed limit of the scope, not a
                     // failed part.
                     scope_note: true,
-                });
+                };
+                push_disclosure_once(report, disclosure);
             }
             continue;
         }
@@ -1257,7 +1281,7 @@ pub(crate) fn reconcile_external_tool_ledger(
                 Some(format!("{pass_label} did not run: {reason}")),
                 0,
             );
-            report.failed_passes.push(crate::ai_audit::FailedPass {
+            let disclosure = crate::ai_audit::FailedPass {
                 repo: repo_for_disclosure(report, &repo),
                 pass: pass_label.clone(),
                 reason: format!("{rule_id}: {pass_label} did not run: {reason}"),
@@ -1268,7 +1292,8 @@ pub(crate) fn reconcile_external_tool_ledger(
                 // A mechanical tool that was not run (by policy, not installed for this stack, or
                 // no rule routed to it) is a disclosed limit of the scope, not a failed part.
                 scope_note: true,
-            });
+            };
+            push_disclosure_once(report, disclosure);
             continue;
         }
 
