@@ -2048,7 +2048,9 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   says "nothing exported", and `--resume` finishes it. This holds wherever the stop comes, the group
   review and the possible-duplicate check included. Nothing else runs after the stop either: the
   preview checks, the runtime end of life check and the dependency audit are noted as not run, and
-  the resume runs them. The line on the error output names why the run stopped: the service could
+  the resume runs them. The saved run and `camerata integrity-gate` list every rule checked by an
+  external tool (Semgrep, ESLint and the like) as not run, never as run with nothing found. The
+  line on the error output names why the run stopped: the service could
   not be reached, it kept answering that it was over its rate limit or it refused the request for
   billing.
 - **A client export is refused** while any part failed or did not run. Nothing is written and the run
