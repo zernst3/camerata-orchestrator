@@ -423,6 +423,8 @@ pub(super) fn FindingsSourceSection(
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let project = use_resource(super::fetch_active_project);
     let mut busy = use_signal(|| false);
+    // The last press's refusal on a rule library that did not load in full (#816), with its Show.
+    let mut refused = use_signal(|| Option::<crate::source_ui::ApiError>::None);
     let rescan_label = format!("Rescan changes for {repo}");
     let retest_count = retests.len();
 
@@ -459,6 +461,7 @@ pub(super) fn FindingsSourceSection(
             if !repo.is_empty() {
                 button {
                     class: "btn-run",
+                    "data-control": crate::source_ui::CTRL_RESCAN_CHANGES,
                     disabled: busy(),
                     onclick: {
                         let repo = repo;
@@ -476,6 +479,7 @@ pub(super) fn FindingsSourceSection(
                             };
                             let (repo, story_id) = (repo.clone(), story_id.clone());
                             busy.set(true);
+                            refused.set(None);
                             spawn(async move {
                                 // The rescan is an audit job and this task polls it to its verdict
                                 // (up to five minutes): hold the Bombe for all of it.
@@ -511,6 +515,9 @@ pub(super) fn FindingsSourceSection(
                                             }
                                         }
                                     }
+                                    Err(e) if e.code == crate::source_ui::RULE_LIBRARY_REFUSAL_CODE => {
+                                        refused.set(Some(e));
+                                    }
                                     Err(e) => {
                                         crate::toast::push_toast(
                                             toasts,
@@ -524,6 +531,13 @@ pub(super) fn FindingsSourceSection(
                         }
                     },
                     "{rescan_label}"
+                }
+                if let Some(e) = refused() {
+                    super::RuleLibraryRefusalNote {
+                        id: "retest-rule-library-refusal",
+                        message: e.message,
+                        rule_file: e.rule_file,
+                    }
                 }
             }
             if !retests.is_empty() {

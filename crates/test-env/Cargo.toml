@@ -6,9 +6,9 @@ authors.workspace = true
 version = "0.0.0"
 publish = false
 
-# TEST SUPPORT ONLY. A leaf crate with zero dependencies, consumed exclusively as a
-# `[dev-dependencies]` entry by crates whose tests mutate process-global environment
-# variables. It is never a regular dependency of any shipped crate.
+# TEST SUPPORT ONLY. A leaf crate with zero dependencies, consumed as a `[dev-dependencies]`
+# entry by crates whose tests mutate process-global environment variables or start programs.
+# It is never a regular dependency of any crate, optional or not, so no product build links it.
 # Its own integration tests also hold two workspace-wide source checks: the env discipline
 # (tests/env_discipline.rs) and the test-ignore allowlist (tests/ignore_allowlist, #361).
 [lints]

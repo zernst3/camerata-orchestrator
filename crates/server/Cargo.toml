@@ -148,8 +148,10 @@ pdf-extract = "0.12"
 sha2 = { workspace = true }
 
 [features]
-# Test seams (the outage-span override, the process sleeper the network wait sleeps through).
-# Enabled only from dev-dependencies; never in production.
+# Test seams (the outage-span override, the process sleeper the network wait sleeps through) and
+# the shared fixtures in `test_support` (the re-inspection sample repository). Enabled only from
+# dev-dependencies; never in production. It adds no dependency: camerata-test-env stays a
+# dev-dependency only, so the crate graph has no arrow from the server into it.
 test-support = ["camerata-llm/test-support"]
 
 [dev-dependencies]

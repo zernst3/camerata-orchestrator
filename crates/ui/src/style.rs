@@ -1958,6 +1958,11 @@ html, body {
 }
 .btn-run:hover { background: var(--accent-ink); }
 .btn-run:disabled { background: var(--line); color: var(--ink-faint); cursor: not-allowed; }
+/* A button switched off with aria-disabled (it keeps focus and hover so it can say why) looks
+   exactly like a disabled one: same colours, not-allowed cursor, no hover or press change. */
+.btn-run[aria-disabled="true"], .btn-run[aria-disabled="true"]:hover {
+  background: var(--line); color: var(--ink-faint); cursor: not-allowed;
+}
 /* In a button row, drop btn-run's standalone bottom margin so it aligns with the
    secondary buttons beside it (the margin is for standalone primary buttons). */
 .findings-toolbar { align-items: center; }
@@ -5207,11 +5212,11 @@ html, body {
   box-shadow: 0 3px 8px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.12);
   text-shadow: 0 1px 2px rgba(0,0,0,0.5);
 }
-.btn-run:hover:not(:disabled) {
+.btn-run:hover:not(:disabled):not([aria-disabled="true"]) {
   background: linear-gradient(180deg, #dba012 0%, var(--accent-ink) 100%);
   box-shadow: 0 5px 14px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.14);
 }
-.btn-run:active:not(:disabled) {
+.btn-run:active:not(:disabled):not([aria-disabled="true"]) {
   background: linear-gradient(180deg, #a16207 0%, #7a5200 100%);
   border-top-color: #7a5200;
   border-bottom-color: var(--accent-ink);

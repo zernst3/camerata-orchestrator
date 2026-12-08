@@ -14,7 +14,7 @@
 //! 3. stops a phase at its timeout, or when the copy grows past the copy size cap: the command
 //!    line is killed and the container removed by name; the run fails closed ("Could not run:
 //!    timed out after N minutes."). The output so far goes to the operator's record, never into
-//!    the sentence. A check dropped mid-phase (a stop, the app quitting) or a panic removes the
+//!    the sentence. A check dropped mid-phase (a stop, or a quit that drops it) or a panic removes the
 //!    container too, by starting the `rm -f` command line right in `Drop` (`stop.rs`);
 //! 4. keeps the tail of each phase's output within the cap and returns it through the redaction
 //!    checkpoint (`camerata_secrets::model_input::redact_for_model`), because the diagnostics go
@@ -479,10 +479,14 @@ impl CheckRunner for ContainerCheckRunner {
         let mut record = ContainerRunRecord {
             left_out: copy.left_out().to_vec(),
             opted_in: copy.opted_in().to_vec(),
+            opt_in_unmatched: copy.opt_in_unmatched().to_vec(),
             engine_command: program.to_string(),
             engine_version,
             ..ContainerRunRecord::default()
         };
+        for line in record.opt_in_unmatched_lines() {
+            tracing::warn!("{line}");
+        }
         if !record.left_out.is_empty() || !record.opted_in.is_empty() {
             tracing::info!(
                 left_out = %record.left_out_lines().join("; "),

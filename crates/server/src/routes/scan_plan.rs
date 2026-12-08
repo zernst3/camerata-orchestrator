@@ -186,11 +186,24 @@ pub(crate) async fn onboard_plan(
                 "start_refusal": start_refusal,
             }))
         }
-        Err(error) => Json(serde_json::json!({
-            "ok": false,
-            "client_engagement": client_engagement,
-            "error": error,
-        })),
+        Err(error) => {
+            // A plan refused on a rule library that did not load in full (#816) names the rule file
+            // too, for the pre-flight's Show.
+            let rule_file = if error.starts_with(crate::RULE_LIBRARY_REFUSAL_PREFIX) {
+                crate::current_rule_file_problem().await
+            } else {
+                None
+            };
+            let mut body = serde_json::json!({
+                "ok": false,
+                "client_engagement": client_engagement,
+                "error": error,
+            });
+            if let Some(file) = rule_file {
+                body["rule_file"] = serde_json::json!(file);
+            }
+            Json(body)
+        }
     }
 }
 

@@ -385,13 +385,10 @@ fn credentials_files_with_any_extension_and_git_credentials_stay_out() {
     for name in names {
         write(src.path(), name, "value");
     }
-    // Only a name that starts the same is a credentials file.
-    write(src.path(), "docs/about-credentials.md", "kept");
     let copy = copy_worktree(src.path()).unwrap();
     for name in names {
         assert!(!copy.path().join(name).exists(), "{name} must stay out");
     }
-    assert!(copy.path().join("docs/about-credentials.md").is_file());
     let named = left_out(&copy);
     assert_eq!(named.len(), names.len(), "{named:?}");
     assert!(
@@ -478,4 +475,85 @@ fn an_opt_in_for_a_file_no_rule_leaves_out_lists_nothing() {
     let copy = copy_worktree_with(src.path(), options).unwrap();
     assert!(copy.path().join("app.js").is_file());
     assert!(copy.opted_in().is_empty());
+}
+
+#[test]
+fn a_credentials_named_source_file_is_copied_like_a_secret_named_one() {
+    let src = tempfile::tempdir().unwrap();
+    let source = [
+        "src/credentials.rs",
+        "auth/credentials.service.ts",
+        "auth/credentials.spec.ts",
+        "pkg/Credentials.java",
+        "tests/test_credentials.py",
+    ];
+    for name in source {
+        write(src.path(), name, "code");
+    }
+    write(src.path(), "gcp/credentials.json", "{}");
+    write(src.path(), "cargo/credentials.toml", "token");
+    write(src.path(), "conf/credentials.yml", "k: v");
+    write(src.path(), ".git-credentials", "https://u:p@host");
+    write(src.path(), "home/.git-credentials", "https://u:p@host");
+    let copy = copy_worktree(src.path()).unwrap();
+    for name in source {
+        assert!(copy.path().join(name).is_file(), "{name} must be copied");
+    }
+    let mut out: Vec<String> = left_out(&copy).into_iter().map(|(p, _)| p).collect();
+    out.sort();
+    assert_eq!(
+        out,
+        vec![
+            ".git-credentials",
+            "cargo/credentials.toml",
+            "conf/credentials.yml",
+            "gcp/credentials.json",
+            "home/.git-credentials",
+        ]
+    );
+}
+
+#[test]
+fn one_source_extension_list_serves_both_secret_and_credentials() {
+    for ext in SOURCE_EXTENSIONS {
+        assert!(exclusion_rule(&format!("secret.{ext}")).is_none(), "{ext}");
+        assert!(
+            exclusion_rule(&format!("credentials.{ext}")).is_none(),
+            "{ext}"
+        );
+    }
+    assert_eq!(
+        exclusion_rule(".git-credentials.rs"),
+        None,
+        "only the exact name is the always-out file"
+    );
+    assert_eq!(
+        exclusion_rule(".git-credentials"),
+        Some(ExclusionRule::CredentialsFile)
+    );
+}
+
+#[test]
+fn an_opt_in_that_matches_no_left_out_file_is_named() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "web/.npmrc", "token");
+    write(src.path(), "app.js", "1");
+    let options = CopyOptions {
+        opt_in: vec![
+            "web/.npmrc".to_string(),
+            "./web/.npmrc".to_string(),
+            "app.js".to_string(),
+            "nope/.env".to_string(),
+        ],
+    };
+    let copy = copy_worktree_with(src.path(), options).unwrap();
+    assert_eq!(copy.opted_in().len(), 1);
+    assert_eq!(
+        copy.opt_in_unmatched(),
+        &[
+            "./web/.npmrc".to_string(),
+            "app.js".to_string(),
+            "nope/.env".to_string()
+        ]
+    );
 }

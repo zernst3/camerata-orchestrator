@@ -9,14 +9,14 @@
 //! (native modules, virtual environments) are for the wrong machine. Files that are secret by
 //! convention stay out as well ([`exclusion_rule`]): the install step has network, and a client's
 //! install script could send them out. The rule is the product owner's (#671, rounds 2 and 3):
-//! the `.env` family, key and certificate files, private SSH keys, `credentials` and
-//! `credentials.*`, `.git-credentials`, `.netrc` and `.pypirc`; the package registry configs
-//! (`.npmrc`, `.yarnrc.yml`); and any file with "secret" in its name UNLESS it has a known source
-//! code extension ([`SOURCE_EXTENSIONS`]): `config/secrets.yml`, `secrets.tfvars`, a bare `secrets`
-//! stay out, while `src/secrets_manager.rs` and `tests/test_secret_rotation.py` are copied (leaving
-//! them out would break the build or skip the test without a word). The rule leaves out what it
-//! does not know: a name with "secret" and an extension nobody listed is out, and the run record
-//! shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
+//! the `.env` family, key and certificate files, private SSH keys, `.git-credentials` (always),
+//! `.netrc` and `.pypirc`; the package registry configs (`.npmrc`, `.yarnrc.yml`); and any file
+//! with "secret" or "credentials" in its name UNLESS it has a known source code extension
+//! ([`SOURCE_EXTENSIONS`], one list for both words): `config/secrets.yml`, `secrets.tfvars`, a bare
+//! `secrets` and `credentials.json` stay out, while `src/secrets_manager.rs`, `credentials.rs` and
+//! `credentials.spec.ts` are copied (leaving them out would break the build or skip the test
+//! without a word). The rule leaves out what it does not know: a name with one of those words and
+//! an extension nobody listed is out, and the run record shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
 //! really needs it; the record lists every opt-in. Every file left out is named, with the rule that
 //! matched ([`WorktreeCopy::left_out`]), so it never happens silently.
 //!
@@ -55,7 +55,8 @@ pub enum ExclusionRule {
     KeyOrCertificate,
     /// A private SSH key (`id_rsa`, `id_ed25519`).
     SshKey,
-    /// A credentials file (`credentials`, `credentials.json`, `.git-credentials`).
+    /// A credentials file: `.git-credentials` always, and any name with "credentials" in it and
+    /// no known source code extension (`credentials`, `credentials.json`).
     CredentialsFile,
     /// A login file for a package host (`.netrc`, `.pypirc`).
     PackageLogin,
@@ -109,15 +110,20 @@ pub struct CopyOptions {
 
 impl CopyOptions {
     /// Whether the job opted in the file at `path` whose name is `name`.
-    fn opts_in(&self, path: &str, name: &str) -> bool {
-        self.opt_in.iter().any(|entry| {
-            let entry = entry.trim();
-            if entry.contains('/') {
-                entry == path
-            } else {
-                entry.eq_ignore_ascii_case(name)
-            }
-        })
+    fn opts_in(&self, path: &str, name: &str) -> Vec<usize> {
+        self.opt_in
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                let entry = entry.trim();
+                if entry.contains('/') {
+                    entry == path
+                } else {
+                    entry.eq_ignore_ascii_case(name)
+                }
+            })
+            .map(|(i, _)| i)
+            .collect()
     }
 }
 
@@ -128,6 +134,7 @@ pub struct WorktreeCopy {
     files: usize,
     left_out: Vec<LeftOutFile>,
     opted_in: Vec<LeftOutFile>,
+    opt_in_unmatched: Vec<String>,
 }
 
 impl WorktreeCopy {
@@ -145,6 +152,12 @@ impl WorktreeCopy {
     /// left it out.
     pub fn opted_in(&self) -> &[LeftOutFile] {
         &self.opted_in
+    }
+
+    /// The job's opt-in entries that opted nothing in (a typo, a wrong folder, a file no rule
+    /// leaves out), as the job wrote them.
+    pub fn opt_in_unmatched(&self) -> &[String] {
+        &self.opt_in_unmatched
     }
 
     /// Delete the copy and say whether that worked (dropping it deletes it too, but silently).
@@ -184,7 +197,10 @@ pub fn copy_worktree_with(worktree: &Path, options: CopyOptions) -> io::Result<W
     let dir = tempfile::Builder::new()
         .prefix("camerata-container-check-")
         .tempdir()?;
-    let mut counts = Counts::default();
+    let mut counts = Counts {
+        matched: vec![false; options.opt_in.len()],
+        ..Counts::default()
+    };
     copy_dir(worktree, dir.path(), "", &options, &mut counts)?;
     // The order a folder is read in differs by platform; the record lists paths in order.
     counts.left_out.sort_by(|a, b| a.path.cmp(&b.path));
@@ -198,6 +214,13 @@ pub fn copy_worktree_with(worktree: &Path, options: CopyOptions) -> io::Result<W
         files: counts.files,
         left_out: counts.left_out,
         opted_in: counts.opted_in,
+        opt_in_unmatched: options
+            .opt_in
+            .iter()
+            .zip(&counts.matched)
+            .filter(|(_, matched)| !**matched)
+            .map(|(entry, _)| entry.clone())
+            .collect(),
     })
 }
 
@@ -218,6 +241,8 @@ struct Counts {
     files: usize,
     left_out: Vec<LeftOutFile>,
     opted_in: Vec<LeftOutFile>,
+    /// Which of the job's opt-in entries opted a file in.
+    matched: Vec<bool>,
 }
 
 /// The source code extensions: a file with "secret" in its name and one of these is copied (a
@@ -245,9 +270,9 @@ pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
         Some(ExclusionRule::KeyOrCertificate)
     } else if base == "id_rsa" || base == "id_ed25519" {
         Some(ExclusionRule::SshKey)
-    } else if base == "credentials"
-        || base.starts_with("credentials.")
-        || base == ".git-credentials"
+    } else if base == ".git-credentials"
+        || (base.contains("credentials")
+            && !extension.is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext)))
     {
         Some(ExclusionRule::CredentialsFile)
     } else if base == ".netrc" || base == ".pypirc" {
@@ -310,8 +335,11 @@ fn copy_dir(
             };
             if let Some(rule) = rule {
                 // The job named this file: it is copied, and the record says so.
-                let opted_in = name.is_some_and(|name| options.opts_in(&path, name));
-                if opted_in {
+                let hits = name.map_or_else(Vec::new, |name| options.opts_in(&path, name));
+                for hit in &hits {
+                    counts.matched[*hit] = true;
+                }
+                if !hits.is_empty() {
                     counts.opted_in.push(LeftOutFile { path, rule });
                 } else {
                     counts.left_out.push(LeftOutFile { path, rule });

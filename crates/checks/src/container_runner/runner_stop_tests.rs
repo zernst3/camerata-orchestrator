@@ -792,3 +792,23 @@ async fn the_run_record_lists_every_file_a_job_opted_back_in() {
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines.iter().all(|l| l.starts_with("Opted in by the job")));
 }
+
+#[tokio::test]
+async fn the_run_record_names_an_opt_in_entry_that_matched_nothing() {
+    let (cli, _channels) = step_cli(vec![
+        Step::Exit(0, String::new()),
+        Step::Exit(0, String::new()),
+    ]);
+    let opted_in = ContainerJob {
+        opt_in_files: vec![".npmrc".to_string(), "./web/.npmrc".to_string()],
+        ..job()
+    };
+    let runner = ContainerCheckRunner::with_cli(ContainerRunnerSettings::default(), opted_in, cli);
+    let dir = worktree_with_left_out_files();
+    check(&runner, dir.path()).await.unwrap();
+    let record = runner.last_record().unwrap();
+    assert_eq!(record.opt_in_unmatched, vec!["./web/.npmrc".to_string()]);
+    let lines = record.opt_in_unmatched_lines();
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("./web/.npmrc"), "{lines:?}");
+}

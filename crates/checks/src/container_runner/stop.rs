@@ -6,7 +6,7 @@
 //! early must remove its container by name:
 //! - at its timeout or past the copy size cap, the runner removes it and says so in the sentence;
 //! - when the check itself is dropped mid-phase (an operator stop, a forced stop, a task abort,
-//!   the app quitting) or panics, [`RemoveOnDrop`] STARTS the `rm -f` command line right in
+//!   a quit that drops the check) or panics, [`RemoveOnDrop`] STARTS the `rm -f` command line right in
 //!   `Drop` (a started child process outlives the app, which a thread or a task would not), and
 //!   [`CopyGuard`] deletes the copy only AFTER that removal has answered: a container still
 //!   running would otherwise write into a folder being deleted and leave part of the client's

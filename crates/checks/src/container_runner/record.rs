@@ -22,6 +22,9 @@ pub struct ContainerRunRecord {
     /// Every file the job opted back in and the copy therefore holds, with the rule that would
     /// have left it out.
     pub opted_in: Vec<LeftOutFile>,
+    /// The job's opt-in entries that opted nothing in (a typo or a wrong folder leaves the file
+    /// out; this names the entry so the miss is seen).
+    pub opt_in_unmatched: Vec<String>,
     /// The container command that ran the checks (what the operator set).
     pub engine_command: String,
     /// The version that command's engine reported when it was asked, before any check.
@@ -36,6 +39,19 @@ pub struct ContainerRunRecord {
 }
 
 impl ContainerRunRecord {
+    /// One line per opt-in entry that matched nothing.
+    pub fn opt_in_unmatched_lines(&self) -> Vec<String> {
+        self.opt_in_unmatched
+            .iter()
+            .map(|e| {
+                format!(
+                    "Opt-in entry `{e}` matched no file that a rule leaves out, so nothing was \
+                     opted in for it."
+                )
+            })
+            .collect()
+    }
+
     /// One line per file the job opted back in, with the rule that would have left it out.
     pub fn opted_in_lines(&self) -> Vec<String> {
         self.opted_in
