@@ -5,7 +5,9 @@
 //!
 //! 1. copies the worktree to a temporary folder ([`copy`]); the container never sees the
 //!    worktree itself and files that are secret by convention stay out (each named, with its
-//!    rule, in the [`ContainerRunRecord`]); the copy is removed when the check ends;
+//!    rule, in the [`ContainerRunRecord`]; a job can opt a named file back in and the record
+//!    lists it); the copy is deleted when the check ends, and, for a check that is dropped, only
+//!    after its container has been removed;
 //! 2. runs each phase of the [`ContainerJob`] (install, build, tests) in its own container on
 //!    that copy, with the `run` arguments from [`command::run_args`]: no host environment ever,
 //!    network only for install, memory, CPU and process limits from [`settings`];
@@ -13,12 +15,13 @@
 //!    line is killed and the container removed by name; the run fails closed ("Could not run:
 //!    timed out after N minutes."). The output so far goes to the operator's record, never into
 //!    the sentence. A check dropped mid-phase (a stop, the app quitting) or a panic removes the
-//!    container too (`stop.rs`);
+//!    container too, by starting the `rm -f` command line right in `Drop` (`stop.rs`);
 //! 4. keeps the tail of each phase's output within the cap and returns it through the redaction
 //!    checkpoint (`camerata_secrets::model_input::redact_for_model`), because the diagnostics go
 //!    into the bounce prompt.
 //!
-//! Every way the check cannot run (unusable settings, no container command, the engine not
+//! Every way the check cannot run (unusable settings, no container command, a container command
+//! that is not an engine (it must answer with an engine version before any check), the engine not
 //! running, the copy not visible in the container, a timeout) is an `Err` with a plain sentence,
 //! never a clean outcome. A phase that runs and fails is a violation under that phase's rule
 //! ([`Phase::rule`]) with its output as diagnostics; install and build failures stop the phases
@@ -53,11 +56,12 @@ pub use command::{
 };
 pub use copy::{CopyOptions, ExclusionRule, LeftOutFile};
 pub use policy::{
-    container_tool_ready, select_check_runner, CheckRunnerKind, ContainerToolReadiness, Engagement,
-    RunnerRefusal, HOST_REFUSED, INSTALL_SENTENCE,
+    container_tool_ready, engine_answer, engine_version_of, select_check_runner, CheckRunnerKind,
+    ContainerToolReadiness, Engagement, RunnerRefusal, HOST_REFUSED, INSTALL_SENTENCE,
 };
 pub use process::{
-    probe_container_tool, CliInvocation, CliOutput, ContainerCli, LiveTail, SystemContainerCli,
+    ask_engine, probe_container_tool, probe_container_tool_with, CliInvocation, CliOutput,
+    ContainerCli, LiveTail, PendingRemoval, SystemContainerCli, ENGINE_PROBES,
 };
 pub use record::ContainerRunRecord;
 pub use settings::{ContainerRunnerSettings, DEFAULT_OUTPUT_CAP_BYTES};
@@ -94,10 +98,12 @@ pub struct ContainerJob {
     pub build: Option<String>,
     /// Run the tests (no network).
     pub test: String,
-    /// Copy the worktree's `.npmrc` files into the container (a private registry needs them).
-    /// Off by default, because they often hold a registry token and install has network; the
-    /// run record says when a job opted in.
-    pub copy_npmrc: bool,
+    /// Files to copy into the container although a rule leaves them out: a private registry's
+    /// `.npmrc` or `.yarnrc.yml`, a fixture a test reads. Each entry is a path from the worktree
+    /// root (`web/.npmrc`) or a bare file name (`.npmrc`, at any depth). Empty by default,
+    /// because such files often hold a token and install has network; the run record lists every
+    /// file the job opted in.
+    pub opt_in_files: Vec<String>,
 }
 
 impl ContainerJob {
@@ -123,7 +129,11 @@ pub struct ContainerCheckRunner {
     /// How often the copy's size is measured while a phase runs.
     copy_size_poll: Duration,
     /// The record of the last check this runner ran (see [`ContainerCheckRunner::last_record`]).
-    last_record: Mutex<Option<ContainerRunRecord>>,
+    /// Shared with the check's copy guard, which records a cleanup warning after the check has
+    /// been dropped.
+    last_record: Arc<Mutex<Option<ContainerRunRecord>>>,
+    /// How a copy is deleted (a test makes it fail).
+    copy_deleter: stop::Deleter,
 }
 
 impl ContainerCheckRunner {
@@ -143,8 +153,16 @@ impl ContainerCheckRunner {
             job,
             cli,
             copy_size_poll: stop::COPY_SIZE_POLL,
-            last_record: Mutex::new(None),
+            last_record: Arc::new(Mutex::new(None)),
+            copy_deleter: stop::real_deleter(),
         }
+    }
+
+    /// The same runner, deleting its copies with `deleter` (a test makes the deletion fail).
+    #[cfg(test)]
+    fn with_copy_deleter(mut self, deleter: stop::Deleter) -> Self {
+        self.copy_deleter = deleter;
+        self
     }
 
     /// The same runner, measuring the copy's size every `poll` (tests use a short one).
@@ -155,9 +173,11 @@ impl ContainerCheckRunner {
     }
 
     /// The operator's record of the last check this runner ran: every file left out of the copy
-    /// with the rule that matched, the `.npmrc` opt-in and the output tail of a phase that was
-    /// stopped. `None` before the first check copies the worktree. A runner is built per job, so
-    /// one check at a time writes it.
+    /// with the rule that matched, every file the job opted in, the engine command and version,
+    /// the output tail of a phase that was stopped and any cleanup warning. `None` before the
+    /// first check, and cleared when the next one starts (a check that fails before it copies
+    /// the worktree must not show the one before it). A runner is built per job, so one check at
+    /// a time writes it.
     pub fn last_record(&self) -> Option<ContainerRunRecord> {
         self.last_record
             .lock()
@@ -179,6 +199,7 @@ impl ContainerCheckRunner {
         command: &str,
         copy_dir: &Path,
         pull_image: bool,
+        removals: &stop::Removals,
         record: &mut ContainerRunRecord,
     ) -> anyhow::Result<Option<String>> {
         let program = self.settings.container_command.trim();
@@ -212,7 +233,12 @@ impl ContainerCheckRunner {
         let cap = self.settings.copy_size_cap_bytes();
         // Armed until the phase's command line ends on its own: a check dropped mid-phase still
         // removes its container.
-        let mut guard = stop::RemoveOnDrop::new(self.cli.clone(), inv.clone(), name.clone());
+        let mut guard = stop::RemoveOnDrop::new(
+            self.cli.clone(),
+            inv.clone(),
+            name.clone(),
+            removals.clone(),
+        );
         let ended = tokio::select! {
             // A phase that finished wins over a stop that came due at the same moment.
             biased;
@@ -363,12 +389,13 @@ impl ContainerCheckRunner {
     async fn run_phases(
         &self,
         copy_dir: &Path,
+        removals: &stop::Removals,
         record: &mut ContainerRunRecord,
     ) -> anyhow::Result<CheckOutcome> {
         let mut outcome = CheckOutcome::clean();
         for (i, (phase, command)) in self.job.phases().into_iter().enumerate() {
             if let Some(diagnostics) = self
-                .run_phase(phase, command, copy_dir, i == 0, record)
+                .run_phase(phase, command, copy_dir, i == 0, removals, record)
                 .await?
             {
                 outcome.violated.push(phase.rule());
@@ -424,12 +451,23 @@ pub fn show_timeout(timeout: Duration) -> String {
 #[async_trait]
 impl CheckRunner for ContainerCheckRunner {
     async fn check(&self, _role: &Role, worktree: &Path) -> anyhow::Result<CheckOutcome> {
+        // The record of the check before this one must not outlive it, whatever stops this one.
+        *self.last_record.lock().unwrap_or_else(|p| p.into_inner()) = None;
         let problems = self.settings.problems();
         if !problems.is_empty() {
             bail!("Could not run: {}", problems.join(" "));
         }
+        // Fail closed before anything is copied or started: the container command must answer
+        // as an engine does. `true` or `echo` would exit 0 for every phase and "pass" a check
+        // that never ran.
+        let program = self.settings.container_command.trim();
+        let engine_version = engine_answer(
+            program,
+            &ask_engine(&*self.cli, program, &cli_env(std::env::vars_os())).await,
+        )
+        .map_err(|reason| anyhow::anyhow!("Could not run: {reason}"))?;
         let options = CopyOptions {
-            copy_npmrc: self.job.copy_npmrc,
+            opt_in: self.job.opt_in_files.clone(),
         };
         let copy = copy::copy_worktree_async(worktree.to_path_buf(), options)
             .await
@@ -440,18 +478,29 @@ impl CheckRunner for ContainerCheckRunner {
             })?;
         let mut record = ContainerRunRecord {
             left_out: copy.left_out().to_vec(),
-            npmrc_opt_in: self.job.copy_npmrc,
-            copied_by_opt_in: copy.copied_by_opt_in().to_vec(),
+            opted_in: copy.opted_in().to_vec(),
+            engine_command: program.to_string(),
+            engine_version,
             ..ContainerRunRecord::default()
         };
-        if !record.left_out.is_empty() || record.npmrc_opt_in {
+        if !record.left_out.is_empty() || !record.opted_in.is_empty() {
             tracing::info!(
                 left_out = %record.left_out_lines().join("; "),
-                npmrc_opt_in = record.npmrc_opt_in,
-                "the container check's copy left files out"
+                opted_in = %record.opted_in_lines().join("; "),
+                "the container check's copy left files out or took opted-in files in"
             );
         }
-        let mut result = self.run_phases(copy.path(), &mut record).await;
+        // From here the copy is guarded: a check dropped mid-phase removes its container first,
+        // then deletes the copy (`stop.rs`), and records what it could not clean up.
+        *self.last_record.lock().unwrap_or_else(|p| p.into_inner()) = Some(record.clone());
+        let removals = stop::Removals::default();
+        let mut copy = stop::CopyGuard::new(
+            copy,
+            removals.clone(),
+            self.copy_deleter.clone(),
+            self.last_record.clone(),
+        );
+        let mut result = self.run_phases(copy.path(), &removals, &mut record).await;
         if let Ok(outcome) = &mut result {
             // The agent sees what was left out when a phase fails: a test that reads a file the
             // copy left out fails for that reason, not its code's.
@@ -460,20 +509,18 @@ impl CheckRunner for ContainerCheckRunner {
                 outcome.push_diagnostics(&note);
             }
         }
-        *self.last_record.lock().unwrap_or_else(|p| p.into_inner()) = Some(record);
-        // Deleted off the runtime threads, and a failure is logged, never silent: the copy holds
-        // the client's code and what its install wrote.
-        let copy_path = copy.path().to_path_buf();
-        if let Err(e) = copy.close_async().await {
-            tracing::warn!(
-                path = %copy_path.display(),
-                error = %e,
-                "the container check's copy of the worktree could not be fully deleted"
-            );
+        // Deleted off the runtime threads, and a failure is logged and recorded, never silent:
+        // the copy holds the client's code and what its install wrote.
+        if let Some(warning) = copy.finish().await {
+            record.cleanup_warnings.push(warning);
         }
+        *self.last_record.lock().unwrap_or_else(|p| p.into_inner()) = Some(record);
         result
     }
 }
+
+#[cfg(test)]
+mod test_support;
 
 #[cfg(test)]
 #[path = "container_runner/runner_tests.rs"]

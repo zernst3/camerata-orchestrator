@@ -1,7 +1,7 @@
 //! The output cap, and the real process seam over `sh` (no container needed).
 
 use super::*;
-use crate::container_runner::policy::INSTALL_SENTENCE;
+use crate::container_runner::policy::{engine_version_of, INSTALL_SENTENCE};
 #[cfg(unix)]
 use std::path::Path;
 
@@ -225,7 +225,7 @@ async fn the_probe_finds_a_running_tool() {
     let dir = tempfile::tempdir().unwrap();
     let tool = fake_tool(
         dir.path(),
-        r#"case "$1" in --version) echo "Docker version 27.3.1, build x";; info) echo ok;; esac"#,
+        r#"case "$1" in --version) echo "Docker version 27.3.1, build x";; info) echo 27.3.1;; esac"#,
     );
     let settings = ContainerRunnerSettings {
         container_command: tool.clone(),
@@ -236,7 +236,8 @@ async fn the_probe_finds_a_running_tool() {
         ready,
         ContainerToolReadiness::Found {
             command: tool,
-            version: "Docker version 27.3.1, build x".to_string()
+            version: "Docker version 27.3.1, build x".to_string(),
+            engine_version: "27.3.1".to_string(),
         }
     );
 }
@@ -335,4 +336,69 @@ fn the_live_tail_keeps_the_last_bytes() {
     live.push(b"abc");
     live.clone().push(b"defg");
     assert_eq!(live.text(), "cdefg");
+}
+
+// ---- round 3: a command that is not an engine is refused before any check ----
+
+#[cfg(unix)]
+#[tokio::test]
+async fn echo_and_true_as_the_container_command_are_refused_by_the_real_probe() {
+    for program in ["echo", "true"] {
+        let settings = ContainerRunnerSettings {
+            container_command: program.to_string(),
+            ..Default::default()
+        };
+        let ready = probe_container_tool(&settings).await;
+        let reason = ready
+            .blocked_reason()
+            .unwrap_or_else(|| panic!("`{program}` must not be ready: {ready:?}"));
+        assert!(
+            reason.contains("not a container engine"),
+            "{program}: {reason}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn podman_answers_the_second_question_when_the_first_is_not_its_own() {
+    // Podman has no `{{.ServerVersion}}` in `info`: the first question fails, `version` answers.
+    let dir = tempfile::tempdir().unwrap();
+    let tool = fake_tool(
+        dir.path(),
+        r#"case "$1" in --version) echo "podman version 5.2.0";; info) echo "can't evaluate field ServerVersion" >&2; exit 125;; version) echo 5.2.0;; esac"#,
+    );
+    let settings = ContainerRunnerSettings {
+        container_command: tool.clone(),
+        ..Default::default()
+    };
+    assert_eq!(
+        probe_container_tool(&settings).await,
+        ContainerToolReadiness::Found {
+            command: tool,
+            version: "podman version 5.2.0".to_string(),
+            engine_version: "5.2.0".to_string(),
+        }
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_engine_questions_pass_the_format_that_only_an_engine_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let seen = dir.path().join("seen");
+    let tool = fake_tool(
+        dir.path(),
+        &format!(r#"echo "$@" >> {}; echo 27.3.1"#, seen.display()),
+    );
+    let answer = ask_engine(&SystemContainerCli, &tool, &path_only()).await;
+    assert!(engine_version_of(match &answer {
+        ProbeAnswer::Exited { output, .. } => output,
+        other => panic!("{other:?}"),
+    })
+    .is_some());
+    assert_eq!(
+        std::fs::read_to_string(&seen).unwrap().trim(),
+        "info --format {{.ServerVersion}}"
+    );
 }

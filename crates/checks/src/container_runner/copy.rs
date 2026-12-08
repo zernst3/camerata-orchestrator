@@ -8,13 +8,17 @@
 //! ([`SKIPPED_DIRS`]): the container installs and builds for itself, and host-built packages
 //! (native modules, virtual environments) are for the wrong machine. Files that are secret by
 //! convention stay out as well ([`exclusion_rule`]): the install step has network, and a client's
-//! install script could send them out. The rule is the product owner's (#671, round 2): the
-//! `.env` family, key and certificate files, private SSH keys, `credentials`, `.netrc` and
-//! `.pypirc`; a config or data file with "secret" in its name (`config/secrets.yml`). `.npmrc`
-//! stays out as well unless the job opts it in. A SOURCE file with "secret" in its name
-//! (`src/secrets_manager.rs`, `tests/test_secret_rotation.py`) is copied: leaving it out would
-//! break the build or skip the test without a word. Every file left out is named, with the rule
-//! that matched ([`WorktreeCopy::left_out`]), so it never happens silently.
+//! install script could send them out. The rule is the product owner's (#671, rounds 2 and 3):
+//! the `.env` family, key and certificate files, private SSH keys, `credentials` and
+//! `credentials.*`, `.git-credentials`, `.netrc` and `.pypirc`; the package registry configs
+//! (`.npmrc`, `.yarnrc.yml`); and any file with "secret" in its name UNLESS it has a known source
+//! code extension ([`SOURCE_EXTENSIONS`]): `config/secrets.yml`, `secrets.tfvars`, a bare `secrets`
+//! stay out, while `src/secrets_manager.rs` and `tests/test_secret_rotation.py` are copied (leaving
+//! them out would break the build or skip the test without a word). The rule leaves out what it
+//! does not know: a name with "secret" and an extension nobody listed is out, and the run record
+//! shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
+//! really needs it; the record lists every opt-in. Every file left out is named, with the rule that
+//! matched ([`WorktreeCopy::left_out`]), so it never happens silently.
 //!
 //! Links are copied as links and never followed. A link that points outside the worktree (to a
 //! key in the home folder, say) would otherwise copy that file into the container. Inside the
@@ -51,14 +55,15 @@ pub enum ExclusionRule {
     KeyOrCertificate,
     /// A private SSH key (`id_rsa`, `id_ed25519`).
     SshKey,
-    /// A credentials file (`credentials`).
+    /// A credentials file (`credentials`, `credentials.json`, `.git-credentials`).
     CredentialsFile,
     /// A login file for a package host (`.netrc`, `.pypirc`).
     PackageLogin,
-    /// A config or data file with "secret" in its name (`config/secrets.yml`, `secret.yaml`).
-    SecretConfigFile,
-    /// `.npmrc`, which often holds a registry token: out unless the job opts it in.
-    Npmrc,
+    /// A file with "secret" in its name and no known source code extension (`config/secrets.yml`,
+    /// `secrets.tfvars`, `secrets`).
+    SecretNamedFile,
+    /// A package registry config (`.npmrc`, `.yarnrc.yml`), which often holds a registry token.
+    RegistryConfig,
     /// A name that is not valid text cannot be checked against the rules above.
     NameNotText,
 }
@@ -72,8 +77,12 @@ impl ExclusionRule {
             ExclusionRule::SshKey => "a private SSH key",
             ExclusionRule::CredentialsFile => "a credentials file",
             ExclusionRule::PackageLogin => "a package host login file",
-            ExclusionRule::SecretConfigFile => "a config or data file with \"secret\" in its name",
-            ExclusionRule::Npmrc => "an .npmrc file, which this job did not opt in",
+            ExclusionRule::SecretNamedFile => {
+                "a file with \"secret\" in its name and no source code extension"
+            }
+            ExclusionRule::RegistryConfig => {
+                "a package registry config (.npmrc or .yarnrc.yml), which often holds a token"
+            }
             ExclusionRule::NameNotText => "a name that is not valid text and cannot be checked",
         }
     }
@@ -88,11 +97,28 @@ pub struct LeftOutFile {
 }
 
 /// What a job may ask the copy to take in beyond the defaults.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CopyOptions {
-    /// Copy `.npmrc` files (a private registry needs them). Off by default: they often hold a
-    /// token, and the install step has network.
-    pub copy_npmrc: bool,
+    /// Files the job opts back in although a rule leaves them out (a private registry's `.npmrc`,
+    /// a fixture a test reads). An entry is a path from the worktree root with `/` between parts
+    /// (`web/.npmrc`), or a bare file name (`.npmrc`) that matches that name at any depth. Off by
+    /// default: such files often hold a token, and the install step has network. A name that is
+    /// not valid text cannot be named, so it is never opted in.
+    pub opt_in: Vec<String>,
+}
+
+impl CopyOptions {
+    /// Whether the job opted in the file at `path` whose name is `name`.
+    fn opts_in(&self, path: &str, name: &str) -> bool {
+        self.opt_in.iter().any(|entry| {
+            let entry = entry.trim();
+            if entry.contains('/') {
+                entry == path
+            } else {
+                entry.eq_ignore_ascii_case(name)
+            }
+        })
+    }
 }
 
 /// The temporary copy of a worktree. The folder is removed when this is dropped.
@@ -101,7 +127,7 @@ pub struct WorktreeCopy {
     dir: tempfile::TempDir,
     files: usize,
     left_out: Vec<LeftOutFile>,
-    copied_by_opt_in: Vec<String>,
+    opted_in: Vec<LeftOutFile>,
 }
 
 impl WorktreeCopy {
@@ -115,9 +141,10 @@ impl WorktreeCopy {
         &self.left_out
     }
 
-    /// The files copied only because the job opted them in (`.npmrc`).
-    pub fn copied_by_opt_in(&self) -> &[String] {
-        &self.copied_by_opt_in
+    /// The files copied only because the job opted them in, each with the rule that would have
+    /// left it out.
+    pub fn opted_in(&self) -> &[LeftOutFile] {
+        &self.opted_in
     }
 
     /// Delete the copy and say whether that worked (dropping it deletes it too, but silently).
@@ -158,10 +185,10 @@ pub fn copy_worktree_with(worktree: &Path, options: CopyOptions) -> io::Result<W
         .prefix("camerata-container-check-")
         .tempdir()?;
     let mut counts = Counts::default();
-    copy_dir(worktree, dir.path(), "", options, &mut counts)?;
+    copy_dir(worktree, dir.path(), "", &options, &mut counts)?;
     // The order a folder is read in differs by platform; the record lists paths in order.
     counts.left_out.sort_by(|a, b| a.path.cmp(&b.path));
-    counts.copied_by_opt_in.sort();
+    counts.opted_in.sort_by(|a, b| a.path.cmp(&b.path));
     fs::write(
         dir.path().join(COPY_MARKER),
         "camerata container check copy\n",
@@ -170,7 +197,7 @@ pub fn copy_worktree_with(worktree: &Path, options: CopyOptions) -> io::Result<W
         dir,
         files: counts.files,
         left_out: counts.left_out,
-        copied_by_opt_in: counts.copied_by_opt_in,
+        opted_in: counts.opted_in,
     })
 }
 
@@ -190,21 +217,26 @@ pub async fn copy_worktree_async(
 struct Counts {
     files: usize,
     left_out: Vec<LeftOutFile>,
-    copied_by_opt_in: Vec<String>,
+    opted_in: Vec<LeftOutFile>,
 }
 
-/// The extensions of config and data files: with "secret" in the name, such a file stays out.
-/// A source file with "secret" in its name is copied.
-pub const SECRET_CONFIG_EXTENSIONS: &[&str] = &[
-    "yml", "yaml", "json", "toml", "ini", "env", "txt", "pem", "key",
+/// The source code extensions: a file with "secret" in its name and one of these is copied (a
+/// secret manager module, a test of secret rotation). Any other extension, none at all included,
+/// leaves the file out. A file the list does not know is out and named in the run record, which
+/// is the safe side: leaving too much out is visible, copying too much is not.
+pub const SOURCE_EXTENSIONS: &[&str] = &[
+    "rs", "py", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "go", "java", "kt", "kts",
+    "scala", "groovy", "rb", "php", "cs", "fs", "vb", "c", "h", "cc", "cpp", "cxx", "hpp", "hh",
+    "m", "mm", "swift", "dart", "lua", "pl", "pm", "ex", "exs", "erl", "hs", "ml", "clj", "cljs",
+    "r", "jl", "vue", "svelte", "sh", "bash", "zsh",
 ];
 
 /// The rule that keeps the file named `name` out of the copy, or `None` when it is copied. Letter
 /// case is ignored. The install step has network, so a secret in the copy could leave the
-/// machine. The list is the product owner's (#671, round 2); grounding keeps its own, wider list
-/// for model prompts (`is_secret_file` in `crates/server/src/grounding.rs`), where a source file
-/// does not need to build.
-pub fn exclusion_rule(name: &str, options: CopyOptions) -> Option<ExclusionRule> {
+/// machine. The list is the product owner's (#671, rounds 2 and 3); grounding keeps its own,
+/// wider list for model prompts (`is_secret_file` in `crates/server/src/grounding.rs`), where a
+/// source file does not need to build. A job's opt-in is applied by the copy, not here.
+pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
     let base = name.to_ascii_lowercase();
     let extension = base.rsplit_once('.').map(|(_, ext)| ext);
     if base == ".env" || base.starts_with(".env.") {
@@ -213,16 +245,19 @@ pub fn exclusion_rule(name: &str, options: CopyOptions) -> Option<ExclusionRule>
         Some(ExclusionRule::KeyOrCertificate)
     } else if base == "id_rsa" || base == "id_ed25519" {
         Some(ExclusionRule::SshKey)
-    } else if base == "credentials" {
+    } else if base == "credentials"
+        || base.starts_with("credentials.")
+        || base == ".git-credentials"
+    {
         Some(ExclusionRule::CredentialsFile)
     } else if base == ".netrc" || base == ".pypirc" {
         Some(ExclusionRule::PackageLogin)
+    } else if base == ".npmrc" || base == ".yarnrc.yml" {
+        Some(ExclusionRule::RegistryConfig)
     } else if base.contains("secret")
-        && extension.is_some_and(|ext| SECRET_CONFIG_EXTENSIONS.contains(&ext))
+        && !extension.is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
     {
-        Some(ExclusionRule::SecretConfigFile)
-    } else if base == ".npmrc" && !options.copy_npmrc {
-        Some(ExclusionRule::Npmrc)
+        Some(ExclusionRule::SecretNamedFile)
     } else {
         None
     }
@@ -243,7 +278,7 @@ fn copy_dir(
     from: &Path,
     to: &Path,
     rel: &str,
-    options: CopyOptions,
+    options: &CopyOptions,
     counts: &mut Counts,
 ) -> io::Result<()> {
     for entry in fs::read_dir(from)? {
@@ -270,18 +305,21 @@ fn copy_dir(
         } else if kind.is_file() {
             // A name that is not valid text cannot be checked, so it stays out as well.
             let rule = match name {
-                Some(name) => exclusion_rule(name, options),
+                Some(name) => exclusion_rule(name),
                 None => Some(ExclusionRule::NameNotText),
             };
             if let Some(rule) = rule {
-                counts.left_out.push(LeftOutFile { path, rule });
-                continue;
+                // The job named this file: it is copied, and the record says so.
+                let opted_in = name.is_some_and(|name| options.opts_in(&path, name));
+                if opted_in {
+                    counts.opted_in.push(LeftOutFile { path, rule });
+                } else {
+                    counts.left_out.push(LeftOutFile { path, rule });
+                    continue;
+                }
             }
             fs::copy(&source, &target)?;
             counts.files += 1;
-            if name.is_some_and(|n| n.eq_ignore_ascii_case(".npmrc")) {
-                counts.copied_by_opt_in.push(path);
-            }
         }
     }
     Ok(())

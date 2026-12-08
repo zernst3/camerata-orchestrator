@@ -4,9 +4,11 @@
 //! gets the host runner, whatever it asks for and whatever the machine has. When the container
 //! tool is not ready, a client run is refused with the reason; it is never moved to the host.
 //!
-//! [`container_tool_ready`] turns the answers of `<command> --version` and `<command> info` into
-//! the Readiness row: found (with the tool's name and version) or blocked (with the sentence
-//! that says what to install or start). It is decided before any model call. The probing itself
+//! [`container_tool_ready`] turns the answers of `<command> --version` and of the engine probe
+//! (the server version, [`super::process::ENGINE_PROBES`]) into the Readiness row: found (with
+//! the tool's name, its version and the engine's version) or blocked (with the sentence that says
+//! what to install or start). Only an answer that holds an engine's version counts: a command
+//! that merely exits 0 (`true`, `echo`) is not an engine, and nothing it "runs" is a check. It is decided before any model call. The probing itself
 //! (the I/O) is [`super::process::probe_container_tool`].
 
 use std::time::Duration;
@@ -55,8 +57,9 @@ pub enum ProbeAnswer {
     NoAnswer { after: Duration },
 }
 
-/// The two probes of the container command: `--version` (is it installed) and `info` (is its
-/// engine running). `engine` is `None` when it was not asked, which is never ready.
+/// The two probes of the container command: `--version` (is it installed) and the engine probe
+/// (does an engine answer with its version). `engine` is `None` when it was not asked, which is
+/// never ready.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerToolProbe {
     pub version: ProbeAnswer,
@@ -72,6 +75,8 @@ pub enum ContainerToolReadiness {
         command: String,
         /// The first line of its `--version` output.
         version: String,
+        /// The version the engine reported (its server version): what actually runs the checks.
+        engine_version: String,
     },
     /// Not usable, with the sentence the row shows.
     Blocked { reason: String },
@@ -104,6 +109,47 @@ fn blocked(reason: String) -> ContainerToolReadiness {
     ContainerToolReadiness::Blocked { reason }
 }
 
+/// The engine version an answer holds: its first line, when that line is a version (digits and
+/// dots, with an optional leading `v` and a suffix such as `-ce` or `+rc1`). `None` for anything
+/// else, an empty answer included.
+pub fn engine_version_of(output: &str) -> Option<String> {
+    let first = first_line(output);
+    let digits = first.strip_prefix('v').unwrap_or(first);
+    let looks_like_version = digits.starts_with(|c: char| c.is_ascii_digit())
+        && digits.contains('.')
+        && digits
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'));
+    looks_like_version.then(|| first.to_string())
+}
+
+/// What an engine probe's answer says: the engine's version, or the sentence for why `command`
+/// is not an engine that can run checks. Only a command that answered with a version passes; a
+/// command that exited 0 and said something else (or nothing) is not an engine. Pure.
+pub fn engine_answer(command: &str, answer: &ProbeAnswer) -> Result<String, String> {
+    match answer {
+        ProbeAnswer::Exited {
+            success: true,
+            output,
+        } => engine_version_of(output).ok_or_else(|| {
+            format!(
+                "`{command}` ran, but it did not answer with a container engine's version, so it \
+                 is not a container engine and no check was run. Set the container command in \
+                 Settings to docker, podman, nerdctl or a wrapper that runs one."
+            )
+        }),
+        ProbeAnswer::Exited { success: false, .. } | ProbeAnswer::CouldNotStart => Err(format!(
+            "`{command}` is installed but its engine is not running: start OrbStack, Colima or \
+             Docker Desktop."
+        )),
+        ProbeAnswer::NoAnswer { after } => Err(format!(
+            "`{command}` is installed but its engine did not answer within {}: start OrbStack, \
+             Colima or Docker Desktop.",
+            show_deadline(*after)
+        )),
+    }
+}
+
 /// The Readiness row for `command` given its probe answers. Pure.
 pub fn container_tool_ready(command: &str, probe: &ContainerToolProbe) -> ContainerToolReadiness {
     let command = command.trim();
@@ -133,10 +179,16 @@ pub fn container_tool_ready(command: &str, probe: &ContainerToolProbe) -> Contai
         } => first_line(output).to_string(),
     };
     match &probe.engine {
-        Some(ProbeAnswer::Exited { success: true, .. }) => ContainerToolReadiness::Found {
-            command: command.to_string(),
-            version,
-        },
+        Some(answer @ ProbeAnswer::Exited { success: true, .. }) => {
+            match engine_answer(command, answer) {
+                Ok(engine_version) => ContainerToolReadiness::Found {
+                    command: command.to_string(),
+                    version,
+                    engine_version,
+                },
+                Err(reason) => blocked(reason),
+            }
+        }
         Some(ProbeAnswer::NoAnswer { after }) => blocked(format!(
             "`{command}` is installed but its engine did not answer within {}: start OrbStack, \
              Colima or Docker Desktop.",

@@ -150,7 +150,7 @@ fn secret_files_stay_out_of_the_copy() {
         ("aws/credentials", ExclusionRule::CredentialsFile),
         (".netrc", ExclusionRule::PackageLogin),
         ("py/.pypirc", ExclusionRule::PackageLogin),
-        ("config/secrets.yml", ExclusionRule::SecretConfigFile),
+        ("config/secrets.yml", ExclusionRule::SecretNamedFile),
     ];
     for (secret, _) in secrets {
         write(src.path(), secret, "TOKEN=value");
@@ -171,7 +171,7 @@ fn secret_files_stay_out_of_the_copy() {
 }
 
 #[test]
-fn a_config_or_data_file_with_secret_in_its_name_stays_out() {
+fn a_file_with_secret_in_its_name_and_no_source_extension_stays_out() {
     let src = tempfile::tempdir().unwrap();
     let config = [
         "config/secrets.yml",
@@ -196,7 +196,7 @@ fn a_config_or_data_file_with_secret_in_its_name_stays_out() {
     // `.pem` and `.key` are key files first: that is the rule named.
     let secret_config = rules
         .iter()
-        .filter(|r| **r == ExclusionRule::SecretConfigFile)
+        .filter(|r| **r == ExclusionRule::SecretNamedFile)
         .count();
     assert_eq!(secret_config, 7, "{:?}", copy.left_out());
 }
@@ -239,11 +239,11 @@ fn npmrc_stays_out_by_default_and_is_named() {
     assert_eq!(
         named,
         vec![
-            (".npmrc".to_string(), ExclusionRule::Npmrc),
-            ("web/.npmrc".to_string(), ExclusionRule::Npmrc),
+            (".npmrc".to_string(), ExclusionRule::RegistryConfig),
+            ("web/.npmrc".to_string(), ExclusionRule::RegistryConfig),
         ]
     );
-    assert!(copy.copied_by_opt_in().is_empty());
+    assert!(copy.opted_in().is_empty());
 }
 
 #[test]
@@ -255,9 +255,18 @@ fn a_job_that_opts_npmrc_in_gets_it_and_the_copy_says_so() {
         "registry=https://registry.example.com/",
     );
     write(src.path(), ".env", "TOKEN=value");
-    let copy = copy_worktree_with(src.path(), CopyOptions { copy_npmrc: true }).unwrap();
+    let options = CopyOptions {
+        opt_in: vec![".npmrc".to_string()],
+    };
+    let copy = copy_worktree_with(src.path(), options).unwrap();
     assert!(copy.path().join(".npmrc").is_file());
-    assert_eq!(copy.copied_by_opt_in(), &[".npmrc".to_string()]);
+    assert_eq!(
+        copy.opted_in(),
+        &[LeftOutFile {
+            path: ".npmrc".to_string(),
+            rule: ExclusionRule::RegistryConfig
+        }]
+    );
     // The opt-in is for `.npmrc` only.
     assert_eq!(
         left_out(&copy),
@@ -273,18 +282,18 @@ fn every_rule_has_a_plain_description() {
         ExclusionRule::SshKey,
         ExclusionRule::CredentialsFile,
         ExclusionRule::PackageLogin,
-        ExclusionRule::SecretConfigFile,
-        ExclusionRule::Npmrc,
+        ExclusionRule::SecretNamedFile,
+        ExclusionRule::RegistryConfig,
         ExclusionRule::NameNotText,
     ] {
         let text = rule.describe();
         assert!(!text.is_empty(), "{rule:?}");
         assert!(!text.contains('\u{2014}'), "{rule:?}");
     }
-    assert!(ExclusionRule::SecretConfigFile
+    assert!(ExclusionRule::SecretNamedFile.describe().contains("secret"));
+    assert!(ExclusionRule::RegistryConfig
         .describe()
-        .contains("secret"));
-    assert!(ExclusionRule::Npmrc.describe().contains("opt"));
+        .contains("registry"));
 }
 
 #[test]
@@ -326,4 +335,147 @@ async fn closing_the_copy_removes_it_and_reports_success() {
     let path = copy.path().to_path_buf();
     copy.close_async().await.unwrap();
     assert!(!path.exists());
+}
+
+// ---- round 3: the rule runs the other way round, credentials files, .yarnrc.yml, opt-in ----
+
+#[test]
+fn a_secret_named_file_with_an_extension_nobody_listed_stays_out() {
+    let src = tempfile::tempdir().unwrap();
+    let names = [
+        "config/secrets.tfvars",
+        "secrets",
+        ".secrets",
+        "application-secrets.properties",
+        "secrets.xml",
+        "conf/secrets.conf",
+        "Secret",
+        "deploy/secret.sops",
+    ];
+    for name in names {
+        write(src.path(), name, "value");
+    }
+    write(src.path(), "app.js", "1");
+    let copy = copy_worktree(src.path()).unwrap();
+    for name in names {
+        assert!(!copy.path().join(name).exists(), "{name} must stay out");
+    }
+    let named: Vec<(String, ExclusionRule)> = left_out(&copy);
+    assert_eq!(named.len(), names.len(), "{named:?}");
+    assert!(
+        named
+            .iter()
+            .all(|(_, rule)| *rule == ExclusionRule::SecretNamedFile),
+        "{named:?}"
+    );
+    assert!(copy.path().join("app.js").is_file());
+}
+
+#[test]
+fn credentials_files_with_any_extension_and_git_credentials_stay_out() {
+    let src = tempfile::tempdir().unwrap();
+    let names = [
+        "credentials",
+        "credentials.json",
+        "gcp/Credentials.TOML",
+        "credentials.yaml",
+        ".git-credentials",
+        "home/.git-credentials",
+    ];
+    for name in names {
+        write(src.path(), name, "value");
+    }
+    // Only a name that starts the same is a credentials file.
+    write(src.path(), "docs/about-credentials.md", "kept");
+    let copy = copy_worktree(src.path()).unwrap();
+    for name in names {
+        assert!(!copy.path().join(name).exists(), "{name} must stay out");
+    }
+    assert!(copy.path().join("docs/about-credentials.md").is_file());
+    let named = left_out(&copy);
+    assert_eq!(named.len(), names.len(), "{named:?}");
+    assert!(
+        named
+            .iter()
+            .all(|(_, rule)| *rule == ExclusionRule::CredentialsFile),
+        "{named:?}"
+    );
+}
+
+#[test]
+fn yarnrc_yml_follows_the_same_opt_in_as_npmrc() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), ".yarnrc.yml", "npmAuthToken: x");
+    write(src.path(), "web/.YARNRC.YML", "npmAuthToken: y");
+    write(src.path(), ".yarnrc", "kept: the classic file is not ruled");
+    let out = copy_worktree(src.path()).unwrap();
+    assert_eq!(
+        left_out(&out),
+        vec![
+            (".yarnrc.yml".to_string(), ExclusionRule::RegistryConfig),
+            ("web/.YARNRC.YML".to_string(), ExclusionRule::RegistryConfig),
+        ]
+    );
+    assert!(out.path().join(".yarnrc").is_file());
+    let options = CopyOptions {
+        opt_in: vec![".yarnrc.yml".to_string()],
+    };
+    let copy = copy_worktree_with(src.path(), options).unwrap();
+    assert!(copy.path().join(".yarnrc.yml").is_file());
+    assert!(copy.path().join("web/.YARNRC.YML").is_file());
+    assert_eq!(copy.opted_in().len(), 2);
+    assert!(copy.left_out().is_empty());
+}
+
+#[test]
+fn a_job_can_opt_any_named_left_out_file_back_in_and_only_that_file() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "fixtures/secrets.tfvars", "region = \"x\"");
+    write(src.path(), "secrets", "bare");
+    write(src.path(), "other/secrets.tfvars", "region = \"y\"");
+    write(src.path(), ".env", "TOKEN=1");
+    let options = CopyOptions {
+        opt_in: vec!["fixtures/secrets.tfvars".to_string(), "secrets".to_string()],
+    };
+    let copy = copy_worktree_with(src.path(), options).unwrap();
+    // A path entry names that path; a bare name matches at any depth.
+    assert!(copy.path().join("fixtures/secrets.tfvars").is_file());
+    assert!(copy.path().join("secrets").is_file());
+    assert!(!copy.path().join("other/secrets.tfvars").exists());
+    assert!(!copy.path().join(".env").exists());
+    assert_eq!(
+        copy.opted_in(),
+        &[
+            LeftOutFile {
+                path: "fixtures/secrets.tfvars".to_string(),
+                rule: ExclusionRule::SecretNamedFile
+            },
+            LeftOutFile {
+                path: "secrets".to_string(),
+                rule: ExclusionRule::SecretNamedFile
+            },
+        ]
+    );
+    assert_eq!(
+        left_out(&copy),
+        vec![
+            (".env".to_string(), ExclusionRule::EnvFile),
+            (
+                "other/secrets.tfvars".to_string(),
+                ExclusionRule::SecretNamedFile
+            ),
+        ]
+    );
+}
+
+#[test]
+fn an_opt_in_for_a_file_no_rule_leaves_out_lists_nothing() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "app.js", "1");
+    let options = CopyOptions {
+        opt_in: vec!["app.js".to_string()],
+    };
+    let copy = copy_worktree_with(src.path(), options).unwrap();
+    assert!(copy.path().join("app.js").is_file());
+    assert!(copy.opted_in().is_empty());
 }

@@ -28,10 +28,10 @@ use tokio::process::Command;
 
 use super::command::cli_env;
 use super::policy::{
-    container_tool_ready, ContainerToolProbe, ContainerToolReadiness, ProbeAnswer,
+    container_tool_ready, engine_answer, ContainerToolProbe, ContainerToolReadiness, ProbeAnswer,
 };
 use super::settings::ContainerRunnerSettings;
-use crate::version_probe::{run_version_probe, VersionProbeError, VERSION_PROBE_DEADLINE};
+use crate::version_probe::{VersionProbeError, VERSION_PROBE_DEADLINE};
 
 /// How long removing a stopped container may take before it is given up on.
 pub const REMOVE_DEADLINE: Duration = Duration::from_secs(30);
@@ -88,6 +88,13 @@ pub struct CliOutput {
     pub truncated: bool,
 }
 
+/// A removal that is already running: [`ContainerCli::start_remove`] started its command line, and
+/// [`PendingRemoval::wait`] collects how it ended.
+pub trait PendingRemoval: Send {
+    /// Wait (blocking) for the removal to end. `Err` says why the container may still be there.
+    fn wait(self: Box<Self>) -> Result<(), String>;
+}
+
 /// The container command line, as the runner sees it.
 #[async_trait]
 pub trait ContainerCli: Send + Sync {
@@ -97,6 +104,21 @@ pub trait ContainerCli: Send + Sync {
     /// Remove the container named `container_name` (stopping it first), with the program and
     /// environment of `inv`. Returns why it could not, when it could not.
     async fn remove(&self, inv: &CliInvocation, container_name: &str) -> Result<(), String>;
+
+    /// Start removing the container named `container_name` NOW and return without waiting: the
+    /// `rm -f` command line is started before this returns, so it is already running when the
+    /// caller's thread or the whole app goes away (a started child process outlives its
+    /// parent). Used from `Drop`, where nothing can be awaited. Never blocks and never panics.
+    fn start_remove(&self, inv: &CliInvocation, container_name: &str) -> Box<dyn PendingRemoval>;
+
+    /// Run `<program> <args>` with only `env` for a short answer (the readiness probes), under
+    /// [`VERSION_PROBE_DEADLINE`], and say how it ended.
+    async fn probe(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(OsString, OsString)],
+    ) -> ProbeAnswer;
 }
 
 /// The real container command line.
@@ -163,6 +185,122 @@ impl ContainerCli for SystemContainerCli {
 
     async fn remove(&self, inv: &CliInvocation, container_name: &str) -> Result<(), String> {
         remove_with_retry(inv, container_name, REMOVE_RETRY_DELAY).await
+    }
+
+    fn start_remove(&self, inv: &CliInvocation, container_name: &str) -> Box<dyn PendingRemoval> {
+        match spawn_remove(inv, container_name) {
+            Ok(child) => Box::new(SystemRemoval {
+                child,
+                inv: inv.clone(),
+                name: container_name.to_string(),
+            }),
+            Err(why) => Box::new(FailedRemoval(why)),
+        }
+    }
+
+    async fn probe(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(OsString, OsString)],
+    ) -> ProbeAnswer {
+        let mut cmd = bare_command(program, env);
+        cmd.args(args);
+        // On the deadline the `output()` future is dropped, and `kill_on_drop` kills the child.
+        answer_from(
+            match tokio::time::timeout(VERSION_PROBE_DEADLINE, cmd.output()).await {
+                Ok(Ok(out)) => Ok(out),
+                Ok(Err(error)) => Err(VersionProbeError::CouldNotStart {
+                    tool: program.to_string(),
+                    error,
+                }),
+                Err(_) => Err(VersionProbeError::NoAnswer {
+                    tool: program.to_string(),
+                    deadline: VERSION_PROBE_DEADLINE,
+                }),
+            },
+        )
+    }
+}
+
+/// Start `<command> rm -f <name>` as a plain child process, now, and do not wait for it. The
+/// child is not killed when the handle is dropped (`std::process::Child` never is), so it runs on
+/// when the app exits.
+fn spawn_remove(inv: &CliInvocation, container_name: &str) -> Result<std::process::Child, String> {
+    std::process::Command::new(&inv.program)
+        .env_clear()
+        .envs(inv.env.iter().map(|(k, v)| (k, v)))
+        .args(["rm", "-f", container_name])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("the removal could not be started: {e}"))
+}
+
+/// A removal [`spawn_remove`] started.
+struct SystemRemoval {
+    child: std::process::Child,
+    inv: CliInvocation,
+    name: String,
+}
+
+impl PendingRemoval for SystemRemoval {
+    fn wait(self: Box<Self>) -> Result<(), String> {
+        let Self {
+            child, inv, name, ..
+        } = *self;
+        if finish_remove(child)? {
+            return Ok(());
+        }
+        // Not there yet: the killed command line's create request may still have been in flight
+        // (see `remove_with_retry`). Ask once more.
+        std::thread::sleep(REMOVE_RETRY_DELAY);
+        let again = spawn_remove(&inv, &name)?;
+        finish_remove(again).map(|_| ())
+    }
+}
+
+/// A removal that could not even start.
+struct FailedRemoval(String);
+
+impl PendingRemoval for FailedRemoval {
+    fn wait(self: Box<Self>) -> Result<(), String> {
+        Err(self.0)
+    }
+}
+
+/// Wait for a started `rm -f` under [`REMOVE_DEADLINE`]; killed past it. `Ok(true)` removed,
+/// `Ok(false)` the engine has no such container.
+fn finish_remove(mut child: std::process::Child) -> Result<bool, String> {
+    let deadline = std::time::Instant::now() + REMOVE_DEADLINE;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "it did not answer within {} s",
+                    REMOVE_DEADLINE.as_secs()
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    if status.success() {
+        return Ok(true);
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+    }
+    let stderr = stderr.trim().to_string();
+    if names_no_such_container(&stderr) {
+        Ok(false)
+    } else {
+        Err(stderr)
     }
 }
 
@@ -319,35 +457,54 @@ fn answer_from(result: Result<std::process::Output, VersionProbeError>) -> Probe
     }
 }
 
-/// Ask the container command whether it is installed (`--version`) and whether its engine runs
-/// (`info`), each under [`VERSION_PROBE_DEADLINE`], with only the command line's environment, and
-/// turn the answers into the Readiness row. Starts no container and calls no model.
+/// The questions only a container engine answers with a version, tried in order: Docker and
+/// nerdctl answer the first, Podman the second. A program that is not an engine (`echo`, `true`,
+/// a wrapper that drops the answer) gives neither a version, so it is refused before any check
+/// ([`policy::engine_answer`]).
+pub const ENGINE_PROBES: &[&[&str]] = &[
+    &["info", "--format", "{{.ServerVersion}}"],
+    &["version", "--format", "{{.Server.Version}}"],
+];
+
+/// Ask `program` the [`ENGINE_PROBES`] and return the first answer that holds a version, or else
+/// the first answer given (so a stopped engine reads as stopped).
+pub async fn ask_engine(
+    cli: &dyn ContainerCli,
+    program: &str,
+    env: &[(OsString, OsString)],
+) -> ProbeAnswer {
+    let mut first: Option<ProbeAnswer> = None;
+    for args in ENGINE_PROBES {
+        let answer = cli.probe(program, args, env).await;
+        if engine_answer(program, &answer).is_ok() {
+            return answer;
+        }
+        first.get_or_insert(answer);
+    }
+    first.unwrap_or(ProbeAnswer::CouldNotStart)
+}
+
+/// Ask the container command whether it is installed (`--version`) and whether an engine stands
+/// behind it (its server version), each under [`VERSION_PROBE_DEADLINE`], with only the command
+/// line's environment, and turn the answers into the Readiness row. Starts no container and
+/// calls no model.
 pub async fn probe_container_tool(settings: &ContainerRunnerSettings) -> ContainerToolReadiness {
+    probe_container_tool_with(&SystemContainerCli, settings).await
+}
+
+/// [`probe_container_tool`] over the given command line (a fake, in tests).
+pub async fn probe_container_tool_with(
+    cli: &dyn ContainerCli,
+    settings: &ContainerRunnerSettings,
+) -> ContainerToolReadiness {
     let program = settings.container_command.trim();
     if let Some(reason) = settings.command_problem() {
         return ContainerToolReadiness::Blocked { reason };
     }
     let env = cli_env(std::env::vars_os());
-    let version = answer_from(
-        run_version_probe(bare_command(program, &env), program, VERSION_PROBE_DEADLINE).await,
-    );
+    let version = cli.probe(program, &["--version"], &env).await;
     let engine = match &version {
-        ProbeAnswer::Exited { success: true, .. } => {
-            let mut cmd = bare_command(program, &env);
-            cmd.arg("info");
-            let answer = match tokio::time::timeout(VERSION_PROBE_DEADLINE, cmd.output()).await {
-                Ok(Ok(out)) => Ok(out),
-                Ok(Err(error)) => Err(VersionProbeError::CouldNotStart {
-                    tool: program.to_string(),
-                    error,
-                }),
-                Err(_) => Err(VersionProbeError::NoAnswer {
-                    tool: program.to_string(),
-                    deadline: VERSION_PROBE_DEADLINE,
-                }),
-            };
-            Some(answer_from(answer))
-        }
+        ProbeAnswer::Exited { success: true, .. } => Some(ask_engine(cli, program, &env).await),
         _ => None,
     };
     container_tool_ready(program, &ContainerToolProbe { version, engine })

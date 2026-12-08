@@ -629,18 +629,22 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
 `podman` or `nerdctl`, set by the container command setting).
 
 - **Copy, not mount** (`container_runner/copy.rs`). The worktree is copied to a temporary folder
-  that is deleted when the check ends (on the blocking pool; a failed deletion is logged).
+  that is deleted when the check ends (on the blocking pool; a failed deletion is logged and
+  recorded in the run record's cleanup warnings).
   `.git` (a folder, or the file of a linked worktree), `node_modules`, `target`, `.venv`,
   `__pycache__` and Camerata's own shared target and worktree folders are left out, at any depth.
   Files that are secret by convention are left out too, because the install step has network
-  (`exclusion_rule`, the product owner's list for #671 round 2): `.env` and `.env.*`; `.pem`,
-  `.key`, `.p12` and `.pfx`; `id_rsa` and `id_ed25519`; `credentials`; `.netrc` and `.pypirc`; a
-  config or data file with `secret` in its name (extension `yml`, `yaml`, `json`, `toml`, `ini`,
-  `env`, `txt`, `pem` or `key`, so `config/secrets.yml` and `secret.yaml`). `.npmrc` stays out
-  as well unless the job sets `copy_npmrc`. A source file with `secret` in its name (`src/secrets_manager.rs`,
-  `tests/test_secret_rotation.py`) is copied, so a build does not break and a test is not skipped
-  without a word. Every file left out is named with the rule that matched
-  (`WorktreeCopy::left_out`, sorted by path). Grounding keeps its own, wider list out of prompts
+  (`exclusion_rule`, the product owner's list for #671 rounds 2 and 3): `.env` and `.env.*`;
+  `.pem`, `.key`, `.p12` and `.pfx`; `id_rsa` and `id_ed25519`; `credentials`, `credentials.*`
+  and `.git-credentials`; `.netrc` and `.pypirc`; the registry configs `.npmrc` and `.yarnrc.yml`;
+  and any file with `secret` in its name UNLESS its extension is in `SOURCE_EXTENSIONS` (so
+  `config/secrets.yml`, `secrets.tfvars`, `.secrets` and a bare `secrets` stay out, and
+  `src/secrets_manager.rs` and `tests/test_secret_rotation.py` are copied, so a build does not
+  break and a test is not skipped without a word). The rule leaves out what it does not know. A
+  job opts any named left-out file back in with `ContainerJob::opt_in_files` (a path from the
+  worktree root, or a bare name matched at any depth); `CopyOptions::opt_in` carries it to the
+  copy. Every file left out is named with the rule that matched (`WorktreeCopy::left_out`, sorted
+  by path), and every file opted in is listed the same way (`WorktreeCopy::opted_in`). Grounding keeps its own, wider list out of prompts
   (`grounding.rs`). Links are copied as links and never followed, so a link to a file outside the
   worktree copies nothing of it. The copy carries a marker file (`.camerata-copy-check`).
 - **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>
@@ -666,7 +670,22 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   command line starts; tests hand in a fake. `SystemContainerCli` clears the environment, closes
   stdin, sets `kill_on_drop` and keeps the tail of each stream within the output cap while still
   draining it (`TailBuffer`). It also pushes each chunk to the invocation's `LiveTail` as it
-  arrives, so a phase stopped early still leaves its output so far.
+  arrives, so a phase stopped early still leaves its output so far. Two more seam methods serve the
+  stop path and the readiness probe. `start_remove` starts `<command> rm -f <name>` as a plain
+  `std::process::Command` child and returns a `PendingRemoval` (the caller waits on it later), so
+  it can be called from `Drop`, where nothing can be awaited and where a child started now
+  outlives the app. `probe` runs a short question under the version probe deadline.
+- **The engine probe** (`process::ask_engine`, `policy::engine_answer`). Before any copy or
+  container, `check()` asks the container command `info --format '{{.ServerVersion}}'` and, when
+  that gives no version, `version --format '{{.Server.Version}}'` (Podman's own field). Only an
+  answer whose first line is a version (digits and dots, an optional leading `v` and a suffix)
+  counts. `true` (no output) and `echo` (its own arguments) exit 0 for every question and give no
+  version, so a mis-set command is refused with "Could not run: ... not a container engine"
+  before a copy is made, where it would have exited 0 for every phase and "passed" a check that
+  never ran. `probe_container_tool` (the Readiness row) uses the same two questions, and the row's
+  `Found` carries the engine version. Pinned by
+  `echo_and_true_as_the_container_command_are_refused_by_the_real_probe` and
+  `a_container_command_that_is_not_an_engine_is_refused_before_a_copy_or_a_container`.
 - **One container per phase: the install contract.** Each phase is a new container started with
   `--rm`; the only thing one phase hands the next is `/workspace`. So install must write what
   build and tests need under `/workspace` (`npm ci` does; `pip install` into site-packages,
@@ -677,7 +696,7 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   network removed after install, is decided in #659.
 - **Stopping a phase** (`container_runner/stop.rs`). Each phase races its command line against
   its timeout (install: the install timeout; build and tests: the test timeout) and against a
-  watch that measures the copy every second (`copy::dir_size`, links not followed, an entry
+  watch that measures the copy at least a second apart (`copy::dir_size`, links not followed, an entry
   that vanishes while read skipped, any other read error a stop: an unread size is never taken
   as small). Past the timeout, or past the copy size cap, the wait is dropped, which kills the
   command line, and `<command> rm -f <name>` removes the container the engine may still be
@@ -689,13 +708,26 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   the run record and the log; the sentence never quotes it. A check dropped mid-phase (an
   operator stop, a forced stop, a task abort, the app quitting) or a panic in it still removes
   the container: `RemoveOnDrop` is armed for each phase until its command line ends on its own
-  (when `--rm` removes it) and, when dropped armed, asks for the removal from its own thread and
-  runtime, because the dropping runtime may be shutting down. A process killed outright runs no
-  code; HARDENING.md section 5 lists that case.
+  (when `--rm` removes it) and, when dropped armed, STARTS the `rm -f` child process right in
+  `Drop` through `ContainerCli::start_remove` (a started child outlives the app; a thread would
+  not), and hands the pending removal to `CopyGuard`. `CopyGuard` owns the check's copy: on a
+  normal end `finish` deletes it on the blocking pool; when the check is dropped it deletes it on
+  its own thread only AFTER the pending removals have answered, so a container still running
+  cannot write into a folder being deleted. A failed delete, and a removal that failed, are
+  logged and added to the run record's `cleanup_warnings`. Pinned by
+  `a_dropped_check_deletes_its_copy_only_after_the_container_removal_answers` (the copy exists
+  when the removal is asked for and is gone after it answers), `a_copy_that_cannot_be_deleted_...`
+  (both ends) and `a_removal_started_in_drop_outlives_a_process_that_exits_at_once` (a helper
+  process drops the guard and exits at once; the removal it started still finishes). An app that
+  quits while a removal is under way keeps the removal but not the copy deletion: HARDENING.md
+  section 5 lists that and the process killed outright, which runs no code at all. The size
+  watch measures the copy only (at least a second apart); the container's own filesystem is not
+  measured, an open item there.
 - **The run record** (`container_runner/record.rs`). `ContainerCheckRunner::last_record` is the
-  operator's record of the last check. It names every file left out with its rule and says
-  whether the job opted `.npmrc` in and which files that copied. It also keeps the phase that was
-  stopped, with its redacted tail. When a phase fails, the left-out files are also added to the
+  operator's record of the last check, cleared when the next check starts. It names every file
+  left out with its rule, lists every file the job opted in, names the engine command and the
+  version it reported, and keeps any cleanup warning and the phase that was stopped, with its
+  redacted tail. When a phase fails, the left-out files are also added to the
   diagnostics, one line each ("Left out of the container's copy: <path> (<rule>)", the first 20,
   then a count), so the agent can tell a test that read a left-out file from its own failure.
   Part c (#659) saves the record with the run.
@@ -714,9 +746,9 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   client (or unknown) engagement the container runner or a refusal, never the host runner: asking
   for the host is refused with "Client tests run only in a container.", and a container tool that
   is not ready is a refusal with its reason, not a move to the host. `container_tool_ready` turns
-  the answers of `<command> --version` and `<command> info` into the Readiness row (found, with the
-  command and its version line; or blocked, with the install sentence, "engine is not running" or
-  "did not answer"). `probe_container_tool` does that probing (each under the version probe
+  the answers of `<command> --version` and the engine probe into the Readiness row (found, with the
+  command, its version line and the engine's version; or blocked, with the install sentence,
+  "engine is not running", "did not answer" or "not a container engine"). `probe_container_tool` does that probing (each under the version probe
   deadline; a container command that is empty or holds arguments is blocked with the Settings
   sentence before anything runs) and starts no container and calls no model.
 - **Settings** (`container_runner/settings.rs`). Container command (`docker`), install timeout

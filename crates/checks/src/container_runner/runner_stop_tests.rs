@@ -2,7 +2,11 @@
 //! always has its container removed, and the run record names what the copy left out and keeps
 //! the stopped phase's tail for the operator only. No container is started.
 
+use super::copy::WorktreeCopy;
+use super::policy::ProbeAnswer;
+use super::test_support::engine_ok;
 use super::*;
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::Mutex;
 
@@ -23,6 +27,25 @@ struct StepCli {
     started: Mutex<mpsc::Sender<String>>,
     /// Each container removal asked for, sent as it is asked.
     removed: Mutex<mpsc::Sender<String>>,
+    /// The copy each phase was started on.
+    copy: Mutex<Option<PathBuf>>,
+    /// Whether the copy still existed each time a removal was asked for.
+    copy_there_when_asked: Mutex<Vec<bool>>,
+    /// When set, a removal started from a drop does not answer until this is released.
+    gate: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+/// A removal that answers only when the test releases the gate.
+struct GatedRemoval(Option<mpsc::Receiver<()>>);
+
+impl PendingRemoval for GatedRemoval {
+    fn wait(self: Box<Self>) -> Result<(), String> {
+        if let Some(gate) = self.0 {
+            gate.recv_timeout(WATCHDOG)
+                .map_err(|_| "the gate was never released".to_string())?;
+        }
+        Ok(())
+    }
 }
 
 struct Channels {
@@ -37,6 +60,9 @@ fn step_cli(steps: Vec<Step>) -> (Arc<StepCli>, Channels) {
         steps: Mutex::new(steps),
         started: Mutex::new(started_tx),
         removed: Mutex::new(removed_tx),
+        copy: Mutex::new(None),
+        copy_there_when_asked: Mutex::new(Vec::new()),
+        gate: Mutex::new(None),
     });
     (cli, Channels { started, removed })
 }
@@ -53,6 +79,13 @@ impl ContainerCli for StepCli {
     async fn run(&self, inv: &CliInvocation) -> std::io::Result<CliOutput> {
         let step = self.steps.lock().unwrap().remove(0);
         let name = arg_after(&inv.args, "--name");
+        let mount = arg_after(&inv.args, "--mount");
+        let source = mount
+            .split(',')
+            .find_map(|p| p.strip_prefix("source="))
+            .unwrap()
+            .to_string();
+        *self.copy.lock().unwrap() = Some(PathBuf::from(source));
         self.started.lock().unwrap().send(name).unwrap();
         match step {
             Step::Exit(code, output) => Ok(CliOutput {
@@ -85,6 +118,31 @@ impl ContainerCli for StepCli {
             .send(container_name.to_string());
         Ok(())
     }
+
+    fn start_remove(&self, _inv: &CliInvocation, container_name: &str) -> Box<dyn PendingRemoval> {
+        let there = self
+            .copy
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|copy| copy.exists());
+        self.copy_there_when_asked.lock().unwrap().push(there);
+        let _ = self
+            .removed
+            .lock()
+            .unwrap()
+            .send(container_name.to_string());
+        Box::new(GatedRemoval(self.gate.lock().unwrap().take()))
+    }
+
+    async fn probe(
+        &self,
+        _program: &str,
+        _args: &[&str],
+        _env: &[(std::ffi::OsString, std::ffi::OsString)],
+    ) -> ProbeAnswer {
+        engine_ok()
+    }
 }
 
 fn job() -> ContainerJob {
@@ -93,7 +151,7 @@ fn job() -> ContainerJob {
         install: Some("npm ci".to_string()),
         build: None,
         test: "npm test".to_string(),
-        copy_npmrc: false,
+        opt_in_files: vec![],
     }
 }
 
@@ -288,14 +346,14 @@ async fn the_run_record_names_every_file_left_out_with_its_rule() {
         named,
         vec![
             (".env".to_string(), ExclusionRule::EnvFile),
-            (".npmrc".to_string(), ExclusionRule::Npmrc),
+            (".npmrc".to_string(), ExclusionRule::RegistryConfig),
             (
                 "config/secrets.yml".to_string(),
-                ExclusionRule::SecretConfigFile
+                ExclusionRule::SecretNamedFile
             ),
         ]
     );
-    assert!(!record.npmrc_opt_in);
+    assert!(record.opted_in.is_empty());
     assert!(record.stopped_phase_tail.is_none());
 }
 
@@ -306,15 +364,20 @@ async fn the_run_record_says_when_a_job_opted_npmrc_in() {
         Step::Exit(0, String::new()),
     ]);
     let opted_in = ContainerJob {
-        copy_npmrc: true,
+        opt_in_files: vec![".npmrc".to_string()],
         ..job()
     };
     let runner = ContainerCheckRunner::with_cli(ContainerRunnerSettings::default(), opted_in, cli);
     let dir = worktree_with_left_out_files();
     check(&runner, dir.path()).await.unwrap();
     let record = runner.last_record().unwrap();
-    assert!(record.npmrc_opt_in);
-    assert_eq!(record.copied_by_opt_in, vec![".npmrc".to_string()]);
+    assert_eq!(
+        record.opted_in,
+        vec![LeftOutFile {
+            path: ".npmrc".to_string(),
+            rule: ExclusionRule::RegistryConfig
+        }]
+    );
     assert!(record.left_out.iter().all(|f| f.path != ".npmrc"));
 }
 
@@ -382,4 +445,350 @@ async fn each_phase_is_a_fresh_container_that_shares_only_the_copy() {
         assert_eq!(mounts.len(), 1, "{phase:?}");
         assert!(mounts[0].ends_with("target=/workspace"), "{phase:?}");
     }
+}
+
+// ---- round 3, item 1: the container is removed first, then the copy is deleted ----
+
+/// Poll (off the runtime) until `path` is gone, or fail at the watchdog.
+async fn wait_until_gone(path: PathBuf) {
+    tokio::task::spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + WATCHDOG;
+        while path.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the copy must be deleted once the removal has answered"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_dropped_check_deletes_its_copy_only_after_the_container_removal_answers() {
+    let (cli, channels) = step_cli(vec![Step::HangAfter("installing".to_string())]);
+    let (release, gate) = mpsc::channel();
+    *cli.gate.lock().unwrap() = Some(gate);
+    let runner = Arc::new(ContainerCheckRunner::with_cli(
+        ContainerRunnerSettings::default(),
+        job(),
+        cli.clone(),
+    ));
+    let dir = worktree();
+    let path = dir.path().to_path_buf();
+    let task = {
+        let runner = runner.clone();
+        tokio::spawn(async move { runner.check(&role(), &path).await })
+    };
+    let (started, _rx) = next(channels.started).await;
+    let copy = cli.copy.lock().unwrap().clone().expect("the phase's copy");
+    assert!(copy.join("package.json").is_file());
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    // The removal is asked for; it has not answered yet.
+    let (removed, _) = next(channels.removed).await;
+    assert_eq!(removed, started);
+    assert_eq!(
+        *cli.copy_there_when_asked.lock().unwrap(),
+        vec![true],
+        "the copy exists when the removal is asked for"
+    );
+    // A delete that did not wait for the removal would be done by now.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(copy.exists(), "the container may still be writing into it");
+    release.send(()).unwrap();
+    wait_until_gone(copy).await;
+}
+
+#[tokio::test]
+async fn a_dropped_check_whose_removal_failed_still_deletes_its_copy_and_says_so() {
+    // A removal that cannot answer must not leave the client's code behind forever.
+    struct FailingRemoval;
+    impl PendingRemoval for FailingRemoval {
+        fn wait(self: Box<Self>) -> Result<(), String> {
+            Err("engine not answering".to_string())
+        }
+    }
+    struct FailingCli(Arc<StepCli>);
+    #[async_trait]
+    impl ContainerCli for FailingCli {
+        async fn run(&self, inv: &CliInvocation) -> std::io::Result<CliOutput> {
+            self.0.run(inv).await
+        }
+        async fn remove(&self, inv: &CliInvocation, name: &str) -> Result<(), String> {
+            self.0.remove(inv, name).await
+        }
+        fn start_remove(&self, inv: &CliInvocation, name: &str) -> Box<dyn PendingRemoval> {
+            drop(self.0.start_remove(inv, name));
+            Box::new(FailingRemoval)
+        }
+        async fn probe(
+            &self,
+            program: &str,
+            args: &[&str],
+            env: &[(std::ffi::OsString, std::ffi::OsString)],
+        ) -> ProbeAnswer {
+            self.0.probe(program, args, env).await
+        }
+    }
+    let (inner, channels) = step_cli(vec![Step::HangAfter("installing".to_string())]);
+    let runner = Arc::new(ContainerCheckRunner::with_cli(
+        ContainerRunnerSettings::default(),
+        job(),
+        Arc::new(FailingCli(inner.clone())),
+    ));
+    let dir = worktree();
+    let path = dir.path().to_path_buf();
+    let task = {
+        let runner = runner.clone();
+        tokio::spawn(async move { runner.check(&role(), &path).await })
+    };
+    let _ = next(channels.started).await;
+    let copy = inner.copy.lock().unwrap().clone().unwrap();
+    task.abort();
+    let _ = task.await;
+    wait_until_gone(copy).await;
+    let warnings = wait_for_warnings(&runner).await;
+    assert!(
+        warnings.iter().any(|w| w.contains("could not be removed")
+            && w.contains("engine not answering")
+            && w.contains("rm -f")),
+        "{warnings:?}"
+    );
+}
+
+/// The cleanup warnings of `runner`'s record, once there is one.
+async fn wait_for_warnings(runner: &ContainerCheckRunner) -> Vec<String> {
+    let deadline = std::time::Instant::now() + WATCHDOG;
+    loop {
+        if let Some(record) = runner.last_record() {
+            if !record.cleanup_warnings.is_empty() {
+                return record.cleanup_warnings;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the cleanup warning must be recorded"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A deletion that deletes and then says it could not: the copy is gone either way, so a test
+/// leaves nothing behind.
+fn failing_deleter() -> stop::Deleter {
+    Arc::new(|copy: WorktreeCopy| {
+        let _ = copy.close();
+        Err(std::io::Error::other("the disk said no"))
+    })
+}
+
+#[tokio::test]
+async fn a_copy_that_cannot_be_deleted_records_its_warning_after_a_finished_check() {
+    let (cli, _channels) = step_cli(vec![
+        Step::Exit(0, String::new()),
+        Step::Exit(0, "1 passing".to_string()),
+    ]);
+    let runner = ContainerCheckRunner::with_cli(ContainerRunnerSettings::default(), job(), cli)
+        .with_copy_deleter(failing_deleter());
+    let dir = worktree();
+    assert_eq!(
+        check(&runner, dir.path()).await.unwrap(),
+        CheckOutcome::clean()
+    );
+    let record = runner.last_record().unwrap();
+    assert_eq!(record.cleanup_warnings.len(), 1, "{record:?}");
+    let warning = &record.cleanup_warnings[0];
+    assert!(warning.contains("could not be fully deleted"), "{warning}");
+    assert!(warning.contains("the disk said no"), "{warning}");
+    assert!(warning.contains("camerata-container-check-"), "{warning}");
+}
+
+#[tokio::test]
+async fn a_copy_that_cannot_be_deleted_records_its_warning_after_a_dropped_check() {
+    let (cli, channels) = step_cli(vec![Step::HangAfter("installing".to_string())]);
+    let runner = Arc::new(
+        ContainerCheckRunner::with_cli(ContainerRunnerSettings::default(), job(), cli)
+            .with_copy_deleter(failing_deleter()),
+    );
+    let dir = worktree();
+    let path = dir.path().to_path_buf();
+    let task = {
+        let runner = runner.clone();
+        tokio::spawn(async move { runner.check(&role(), &path).await })
+    };
+    let _ = next(channels.started).await;
+    task.abort();
+    let _ = task.await;
+    let warnings = wait_for_warnings(&runner).await;
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("could not be fully deleted") && w.contains("the disk said no")),
+        "{warnings:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_copy_that_deletes_cleanly_records_no_warning() {
+    let (cli, _channels) = step_cli(vec![
+        Step::Exit(0, String::new()),
+        Step::Exit(0, String::new()),
+    ]);
+    let runner = ContainerCheckRunner::with_cli(ContainerRunnerSettings::default(), job(), cli);
+    let dir = worktree();
+    check(&runner, dir.path()).await.unwrap();
+    assert!(runner.last_record().unwrap().cleanup_warnings.is_empty());
+}
+
+// ---- round 3, item 5: a check that fails early does not show the record of the one before ----
+
+#[tokio::test]
+async fn a_check_that_fails_before_it_copies_shows_no_record_of_the_check_before() {
+    let (cli, _channels) = step_cli(vec![
+        Step::Exit(0, String::new()),
+        Step::Exit(0, String::new()),
+    ]);
+    let runner = ContainerCheckRunner::with_cli(ContainerRunnerSettings::default(), job(), cli);
+    let dir = worktree();
+    check(&runner, dir.path()).await.unwrap();
+    assert!(runner.last_record().is_some());
+    // The same runner again, on a worktree that cannot be copied.
+    let missing = dir.path().join("gone");
+    assert!(check(&runner, &missing).await.is_err());
+    assert_eq!(runner.last_record(), None);
+}
+
+// ---- round 3, item 3: a command that is not an engine is refused before any check ----
+
+#[tokio::test]
+async fn a_container_command_that_is_not_an_engine_is_refused_before_a_copy_or_a_container() {
+    struct Echo {
+        probes: Mutex<Vec<String>>,
+        runs: Mutex<usize>,
+    }
+    #[async_trait]
+    impl ContainerCli for Echo {
+        async fn run(&self, _inv: &CliInvocation) -> std::io::Result<CliOutput> {
+            *self.runs.lock().unwrap() += 1;
+            // `echo run ...` exits 0 whatever it is given.
+            Ok(CliOutput {
+                exit_code: Some(0),
+                output: String::new(),
+                truncated: false,
+            })
+        }
+        async fn remove(&self, _inv: &CliInvocation, _name: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn start_remove(&self, _inv: &CliInvocation, _name: &str) -> Box<dyn PendingRemoval> {
+            Box::new(super::test_support::DoneRemoval(Ok(())))
+        }
+        async fn probe(
+            &self,
+            program: &str,
+            args: &[&str],
+            _env: &[(std::ffi::OsString, std::ffi::OsString)],
+        ) -> ProbeAnswer {
+            self.probes
+                .lock()
+                .unwrap()
+                .push(format!("{program} {}", args.join(" ")));
+            // What `echo` prints for any arguments: the arguments.
+            ProbeAnswer::Exited {
+                success: true,
+                output: format!("{}\n", args.join(" ")),
+            }
+        }
+    }
+    for program in ["echo", "true"] {
+        let cli = Arc::new(Echo {
+            probes: Mutex::new(Vec::new()),
+            runs: Mutex::new(0),
+        });
+        let settings = ContainerRunnerSettings {
+            container_command: program.to_string(),
+            ..ContainerRunnerSettings::default()
+        };
+        let runner = ContainerCheckRunner::with_cli(settings, job(), cli.clone());
+        let dir = worktree();
+        let err = check(&runner, dir.path()).await.unwrap_err().to_string();
+        assert!(err.starts_with("Could not run:"), "{program}: {err}");
+        assert!(err.contains("not a container engine"), "{program}: {err}");
+        assert_eq!(*cli.runs.lock().unwrap(), 0, "{program}: no container ran");
+        assert!(
+            cli.probes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p.contains("{{.ServerVersion}}")),
+            "{program}: it asked for the engine's version"
+        );
+        assert_eq!(runner.last_record(), None, "{program}: nothing was copied");
+    }
+}
+
+#[tokio::test]
+async fn the_run_record_names_the_engine_command_and_the_version_it_reported() {
+    let (cli, _channels) = step_cli(vec![
+        Step::Exit(0, String::new()),
+        Step::Exit(0, String::new()),
+    ]);
+    let settings = ContainerRunnerSettings {
+        container_command: "/opt/engines/docker".to_string(),
+        ..ContainerRunnerSettings::default()
+    };
+    let runner = ContainerCheckRunner::with_cli(settings, job(), cli);
+    let dir = worktree();
+    check(&runner, dir.path()).await.unwrap();
+    let record = runner.last_record().unwrap();
+    assert_eq!(record.engine_command, "/opt/engines/docker");
+    assert_eq!(record.engine_version, "27.3.1");
+}
+
+// ---- round 3, item 4: the secret-file rules and the opt-in, through the runner ----
+
+#[tokio::test]
+async fn the_run_record_lists_every_file_a_job_opted_back_in() {
+    let (cli, _channels) = step_cli(vec![
+        Step::Exit(0, String::new()),
+        Step::Exit(0, String::new()),
+    ]);
+    let opted_in = ContainerJob {
+        opt_in_files: vec!["config/secrets.yml".to_string(), ".env".to_string()],
+        ..job()
+    };
+    let runner = ContainerCheckRunner::with_cli(ContainerRunnerSettings::default(), opted_in, cli);
+    let dir = worktree_with_left_out_files();
+    check(&runner, dir.path()).await.unwrap();
+    let record = runner.last_record().unwrap();
+    let mut listed: Vec<(String, ExclusionRule)> = record
+        .opted_in
+        .iter()
+        .map(|f| (f.path.clone(), f.rule))
+        .collect();
+    listed.sort();
+    assert_eq!(
+        listed,
+        vec![
+            (".env".to_string(), ExclusionRule::EnvFile),
+            (
+                "config/secrets.yml".to_string(),
+                ExclusionRule::SecretNamedFile
+            ),
+        ]
+    );
+    // What is still out is still named, and the two lists never overlap.
+    assert_eq!(
+        record
+            .left_out
+            .iter()
+            .map(|f| f.path.as_str())
+            .collect::<Vec<_>>(),
+        vec![".npmrc"]
+    );
+    let lines = record.opted_in_lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines.iter().all(|l| l.starts_with("Opted in by the job")));
 }

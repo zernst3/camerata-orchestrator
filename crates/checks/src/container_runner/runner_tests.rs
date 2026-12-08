@@ -1,6 +1,8 @@
 //! The runner over a fake container command line: phases, timeout kill, redaction, fail closed.
 //! No container is started; the real arm64 run is the Mac gate's.
 
+use super::policy::ProbeAnswer;
+use super::test_support::{engine_ok, DoneRemoval};
 use super::*;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -23,12 +25,16 @@ struct Recorded {
     copy_had_marker: Vec<bool>,
     copy_dirs: Vec<std::path::PathBuf>,
     removed: Vec<String>,
+    /// Every probe asked, as the command line it would be.
+    probes: Vec<String>,
 }
 
 struct FakeCli {
     replies: Mutex<Vec<Reply>>,
     recorded: Mutex<Recorded>,
     remove_fails: bool,
+    /// What the engine probes answer.
+    engine: ProbeAnswer,
 }
 
 impl FakeCli {
@@ -37,6 +43,7 @@ impl FakeCli {
             replies: Mutex::new(replies),
             recorded: Mutex::new(Recorded::default()),
             remove_fails: false,
+            engine: engine_ok(),
         })
     }
 
@@ -107,6 +114,30 @@ impl ContainerCli for FakeCli {
             Ok(())
         }
     }
+
+    fn start_remove(&self, inv: &CliInvocation, container_name: &str) -> Box<dyn PendingRemoval> {
+        let _ = inv;
+        self.recorded
+            .lock()
+            .unwrap()
+            .removed
+            .push(container_name.to_string());
+        Box::new(DoneRemoval(Ok(())))
+    }
+
+    async fn probe(
+        &self,
+        program: &str,
+        args: &[&str],
+        _env: &[(std::ffi::OsString, std::ffi::OsString)],
+    ) -> ProbeAnswer {
+        self.recorded
+            .lock()
+            .unwrap()
+            .probes
+            .push(format!("{program} {}", args.join(" ")));
+        self.engine.clone()
+    }
 }
 
 fn job() -> ContainerJob {
@@ -115,7 +146,7 @@ fn job() -> ContainerJob {
         install: Some("npm ci".to_string()),
         build: Some("npm run build".to_string()),
         test: "npm test".to_string(),
-        copy_npmrc: false,
+        opt_in_files: vec![],
     }
 }
 
@@ -309,6 +340,7 @@ async fn a_container_that_cannot_be_removed_is_named_with_the_command_to_remove_
         replies: Mutex::new(vec![Reply::Hang]),
         recorded: Mutex::new(Recorded::default()),
         remove_fails: true,
+        engine: engine_ok(),
     });
     let dir = worktree();
     let settings = ContainerRunnerSettings {
@@ -405,6 +437,19 @@ impl ContainerCli for TruncatingCli {
 
     async fn remove(&self, _inv: &CliInvocation, _name: &str) -> Result<(), String> {
         Ok(())
+    }
+
+    fn start_remove(&self, _inv: &CliInvocation, _name: &str) -> Box<dyn PendingRemoval> {
+        Box::new(DoneRemoval(Ok(())))
+    }
+
+    async fn probe(
+        &self,
+        _program: &str,
+        _args: &[&str],
+        _env: &[(std::ffi::OsString, std::ffi::OsString)],
+    ) -> ProbeAnswer {
+        engine_ok()
     }
 }
 

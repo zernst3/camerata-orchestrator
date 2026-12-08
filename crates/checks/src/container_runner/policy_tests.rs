@@ -15,7 +15,7 @@ fn ready() -> ContainerToolReadiness {
         "docker",
         &ContainerToolProbe {
             version: answered(true, "Docker version 27.3.1, build ce12230\n"),
-            engine: Some(answered(true, "Server: ...")),
+            engine: Some(answered(true, "27.3.1\n")),
         },
     )
 }
@@ -121,9 +121,14 @@ fn an_internal_run_keeps_the_host_runner_by_default() {
 #[test]
 fn a_found_and_running_tool_is_ready_with_its_name_and_version() {
     match ready() {
-        ContainerToolReadiness::Found { command, version } => {
+        ContainerToolReadiness::Found {
+            command,
+            version,
+            engine_version,
+        } => {
             assert_eq!(command, "docker");
             assert_eq!(version, "Docker version 27.3.1, build ce12230");
+            assert_eq!(engine_version, "27.3.1");
         }
         other => panic!("expected Found, got {other:?}"),
     }
@@ -219,11 +224,77 @@ fn an_empty_container_command_is_blocked() {
         " ",
         &ContainerToolProbe {
             version: answered(true, "x"),
-            engine: Some(answered(true, "x")),
+            engine: Some(answered(true, "27.3.1")),
         },
     );
     assert_eq!(
         tool.blocked_reason(),
         Some("The container command in Settings is empty.")
+    );
+}
+
+// ---- round 3: only an engine's answer makes a tool ready ----
+
+#[test]
+fn a_command_that_exits_zero_without_a_version_is_not_an_engine() {
+    // `true` prints nothing; `echo` prints its own arguments. Neither is an engine.
+    for output in [
+        "",
+        "\n",
+        "info --format {{.ServerVersion}}\n",
+        "ok",
+        "Server: ...",
+    ] {
+        let tool = container_tool_ready(
+            "echo",
+            &ContainerToolProbe {
+                version: answered(true, "--version"),
+                engine: Some(answered(true, output)),
+            },
+        );
+        let reason = tool
+            .blocked_reason()
+            .unwrap_or_else(|| panic!("{output:?} must not be ready: {tool:?}"));
+        assert!(reason.contains("not a container engine"), "{reason}");
+    }
+}
+
+#[test]
+fn the_engine_version_is_read_from_the_first_line_only_when_it_is_a_version() {
+    assert_eq!(engine_version_of("27.3.1\n").as_deref(), Some("27.3.1"));
+    assert_eq!(engine_version_of("\n v5.2.0 \n").as_deref(), Some("v5.2.0"));
+    assert_eq!(
+        engine_version_of("1.7.20-ce+rc1\nmore").as_deref(),
+        Some("1.7.20-ce+rc1")
+    );
+    for not_a_version in [
+        "",
+        "27",
+        "docker",
+        "Server 27.3.1",
+        "info --format 1.2",
+        "<no value>",
+    ] {
+        assert_eq!(engine_version_of(not_a_version), None, "{not_a_version:?}");
+    }
+}
+
+#[test]
+fn a_stopped_engine_and_a_missing_one_read_as_such_in_the_engine_answer() {
+    let stopped = engine_answer("docker", &answered(false, "Cannot connect")).unwrap_err();
+    assert!(stopped.contains("its engine is not running"), "{stopped}");
+    let gone = engine_answer("docker", &ProbeAnswer::CouldNotStart).unwrap_err();
+    assert!(gone.contains("its engine is not running"), "{gone}");
+    let hung = engine_answer(
+        "docker",
+        &ProbeAnswer::NoAnswer {
+            after: Duration::from_secs(60),
+        },
+    )
+    .unwrap_err();
+    assert!(hung.contains("did not answer within 60 s"), "{hung}");
+    assert_eq!(
+        engine_answer("docker", &answered(true, "27.3.1")),
+        Ok("27.3.1".to_string())
     );
 }
