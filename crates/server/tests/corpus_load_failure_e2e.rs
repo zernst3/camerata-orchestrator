@@ -43,7 +43,14 @@
 //! - and `integrity_gate::evaluate` returned **PASS**, exit code 0, over that very scan.
 //!
 //! The fix routes the discarded information to the four places built for it (the ledger, the
-//! gate, one concise client line, the operator log) and every assertion below then holds.
+//! gate, the coverage notes, the operator log) and every assertion below then holds.
+//!
+//! # Since #816
+//!
+//! No run starts on a rule library that did not load in full any more: every start path refuses
+//! first (`crates/server/tests/start_refuses_short_rule_library_e2e.rs` and the command line's
+//! `inspect_corpus_fail_closed_e2e.rs`). The record built here is what a report saved before that
+//! change carries, which the export still refuses on (#628). Its one client line is gone.
 //!
 //! # SYNTHETIC, never a benchmark repo
 //!
@@ -261,9 +268,9 @@ struct Scan {
 /// `split_scannable_rules_from` -> `audit_repos` -> `record_corpus_load_failures` ->
 /// `apply_evidence_gate` -> `seal` -> the exporters.
 ///
-/// `record_corpus_load_failures` sits exactly where all three production entry points put it:
-/// immediately after `audit_repos` returns, i.e. as soon as a `ScanReport` (and therefore a
-/// `ScanLedger`) exists to record into.
+/// `record_corpus_load_failures` sits where the production entry points put it before #816
+/// (immediately after `audit_repos` returns): since then every start refuses on a short library,
+/// so this builds the report a run saved before that change carries.
 async fn scan_with_corpus(corpus_dir: &Path, repo_dir: &Path, selected: Vec<SelectedRule>) -> Scan {
     let (_scannable, excluded_mechanical, _preview, corpus, load_failures) =
         camerata_server::split_scannable_rules_from(corpus_dir, selected.clone()).await;
@@ -520,31 +527,25 @@ async fn req_w13_a_rule_whose_file_failed_to_parse_is_disclosed_and_fails_the_ga
         "an unparseable rule file is never a justified skip"
     );
 
-    // ── 3. THE CLIENT, CONCISELY (G3) ────────────────────────────────────────────────────
+    // ── 3. THE RECORD THE EXPORT REFUSES ON, AND NO CLIENT LINE (#816) ───────────────────
+    // No run starts on a short library any more, so a report like this one exists only from
+    // before that change. It carries the note the export, the release gate and group decisions
+    // refuse on (#628); the one client line it used to get is gone, since no client can read it.
     assert!(
         scan.coverage_note_tools
             .contains(camerata_server::RULE_CORPUS_COVERAGE_TOOL),
-        "the coverage-note channel that renders the client line must carry it: {:?}",
+        "the note the refusal reads must be on the report: {:?}",
         scan.coverage_note_tools
     );
-    let client_lines: Vec<&String> = scan
-        .report_json
-        .executive_summary
-        .failed_passes
-        .iter()
-        .filter(|n| n.contains("rule library"))
-        .collect();
-    assert_eq!(
-        client_lines.len(),
-        1,
-        "G3: ONE concise line, never one per broken file: {:?}",
+    assert!(
+        !scan
+            .report_json
+            .executive_summary
+            .failed_passes
+            .iter()
+            .any(|n| n.contains("rule library")),
+        "#816: no client line for a rule file that did not load: {:?}",
         scan.report_json.executive_summary.failed_passes
-    );
-    assert_eq!(
-        client_lines[0],
-        "1 rule in the rule library could not be loaded this scan and did not run; anything \
-         they would have reported is not reflected in this report.",
-        "the exact client-facing wording is pinned: it ships in a client PDF"
     );
     // And the rule is named in the "rules not run this scan" surface both artifacts render.
     assert!(

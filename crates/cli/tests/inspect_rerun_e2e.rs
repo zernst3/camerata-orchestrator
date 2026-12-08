@@ -1203,6 +1203,39 @@ fn saved_files(saved: &Saved) -> Vec<Vec<u8>> {
     .collect()
 }
 
+/// #816: a recheck starts no run on a rule library that did not load in full either. It is
+/// refused with the app's sentence, names the file, asks no model and changes nothing the run saved.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_recheck_on_a_short_rule_library_refuses_before_changing_anything() {
+    on_a_big_stack(async {
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let before = saved_files(&saved);
+        let library = tempfile::tempdir().unwrap();
+        let folder = library.path().join("principles");
+        std::fs::create_dir_all(folder.join("made-up")).unwrap();
+        let broken = folder.join("made-up/made-up-raised-1.toml");
+        std::fs::write(
+            &broken,
+            "id = \"MADE-UP-RAISED-1\"\ntitle = \"T\nenforcement = \"prose\"\n",
+        )
+        .unwrap();
+        let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &folder);
+        let export = saved.out.path().join("recheck.zip");
+        let (result, calls) = recheck(&saved, &export).await;
+        let err = result.expect_err("refused").to_string();
+        let lead = format!(
+            "Not started: the rule library could not be fully loaded. {}: it is not valid TOML",
+            broken.display()
+        );
+        assert!(err.starts_with(&lead), "{err}");
+        assert!(err.ends_with(" Fix it and start again."), "{err}");
+        assert_eq!(calls, 0, "no model call");
+        assert!(!export.exists(), "no export is written");
+        assert_eq!(saved_files(&saved), before, "the saved run is unchanged");
+    })
+}
+
 /// An export in a folder that does not exist is refused up front: nothing the run saved is changed.
 #[test]
 #[serial_test::serial(process_env)]

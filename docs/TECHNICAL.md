@@ -6960,8 +6960,8 @@ In order, it: validates the arguments (`validate_args`) and refuses a client run
 uncommitted changes or no commit (`refuse_unfit_build_for_client`); builds the scope and refuses a
 pattern that matches nothing; walks the repos exactly as a run does (`scan_repos`,
 `curated_rule_selection`, `split_scannable_rules`); resolves the backend and mode; makes the refusals a
-real run makes before its estimate, from the same functions (`refuse_unsupported_finder_settings`,
-`refuse_unloadable_rules`, `RunControls::refuse_if_cap_unenforceable`, the Claude Code version check
+real run makes before its estimate, from the same functions (`refuse_short_rule_library`, #816,
+`refuse_unsupported_finder_settings`, `RunControls::refuse_if_cap_unenforceable`, the Claude Code version check
 for the `cli` backend); then prints three blocks.
 
 1. **ADMISSION.** Per repo, the files, lines and bytes a real run would read, and the files left out
@@ -11054,9 +11054,10 @@ reason, message }`, and a missing one names the backfill command (`camerata run 
 --run <id> --from <rule library folder>`). There is no fallback to "AI-advisory, model-inferred"
 citations any more.
 
-*A corpus that did not load in full (#628).* An inspection loads its corpus leniently
-(`load_corpus_for_scan`): a rule file that does not parse is left out and recorded on the report
-(`record_corpus_load_failures`: the ledger, the integrity gate, one coverage note per file), and a
+*A corpus that did not load in full (#628).* An inspection saved before #816 loaded its corpus
+leniently (`load_corpus_for_scan`) and went on: a rule file that did not parse was left out and
+recorded on the report (`record_corpus_load_failures`: the ledger, the integrity gate, one coverage
+note per file), and a
 missing corpus folder is recorded the same way, as one failure naming the folder under the
 `RULE-CORPUS` sentinel. So is a folder that exists but holds no `.toml` file (a corpus path set to
 the wrong folder) and a folder whose walk fails (the path names a file, even one whose name ends
@@ -11073,10 +11074,46 @@ short, so there is nothing to restore, and deciding rows one at a time cannot ma
 exportable (`CorpusProblem` in `routes/review_routes.rs`). The release gate's assembly makes the same
 check (section 6c), so `camerata inspect` and a recheck refuse too; `camerata inspect` asks the
 report before it reads the snapshot, so a run with no corpus folder names the folder rather than
-saying it loaded no rule library. The inspection itself still runs on the rules that loaded: an
-engine run is not stopped at its start (the agent finder is, `refuse_unloadable_rules`), so its
-ledger and integrity gate say what did not run, and its export waits for a new inspection on a
-fixed corpus. Whether an engine run should stop at its start too is #816. A review screen without a verified snapshot shows no rule data. An internal
+saying it loaded no rule library. Since #816 no new inspection gets this far: every start refuses
+on a library that did not load in full (below), so this record is only on an inspection saved
+before that change, and its export waits for a new inspection on a fixed library. A review screen without a verified snapshot shows no rule data.
+
+*A start on a library that did not load in full (#816).* Every start path refuses before any model
+call and before a run record exists, with `refuse_short_rule_library` (`routes/scan.rs`) over the
+failures `load_corpus_for_scan` returned: the one check, reading the loader's own record, so a
+check that itself failed (a folder that could not be walked) refuses too. The message is
+`RuleLibraryRefusal::message`: "Not started: the rule library could not be fully loaded.
+<file or folder>: <problem>. Fix it and start again.", one "<path>: <problem>." per failure, the
+problem in one line (`plain_problem`: a TOML error keeps its position and its last line, an I/O
+error says the file could not be read, a folder failure says "the folder ...", an unreadable
+subfolder says "the rule library could not be read at <subfolder>"). The start paths:
+the app's synchronous `POST /api/onboard/audit` (a blocked report, before every other refusal
+after the mode check) and `start_audit_job` (the job fails at once, before every other refusal,
+with `JobStore::fail_on_rule_library`), which serves `POST /api/onboard/audit/start`, the resume,
+the restart and the delta rescan (`rescan_changes` checks the library first of all, before it
+claims the repository or reads a file, and refuses with the code `rule_library_not_loaded`, so a
+refused rescan changes nothing); `camerata inspect` (and `--resume`, `--rerun`; a multi-repo run records its folder list only after
+the check passes), `camerata
+inspect --recheck-saved` and `camerata repeatability` (`InspectError::Failed`, exit 1); the plan
+(`run_plan::plan`, so the pre-flight and `--plan-only`) says the same. The failed job carries
+`JobState::rule_file` (`RuleFileProblem`: the first rule file named, `None` when only the folder
+is): the app's Start inspection error band shows the sentence under "Inspection not started"
+(`JobFailureKind::RuleLibrary`, matched on `RULE_LIBRARY_REFUSAL_PREFIX`) with **Show**, which
+sets the cockpit's `RuleFileFocus` and switches to Rules, where `RuleFileProblemBand` names the
+file and its problem. A later start, resume or request for an inspection clears the band
+(`forget_job_failure`). The pre-flight (`PreflightState::Refused`, from `fetch_plan` when the plan
+route's error starts with the prefix; the route adds `rule_file` from `current_rule_file_problem`)
+shows the refusal in `RuleLibraryRefusalNote`, in place of the figures, with **Show** when a file is
+named. Its Start is off with `aria-disabled`, not `disabled`, so it keeps focus and hover: its title
+and its `aria-describedby` are the refusal. The server still refuses a start (`start_audit_job`,
+`onboard_audit`), so a stale page or an API call gets nowhere. **Rescan changes** (the repository
+card's `RescanChangesButton` and a unit's retest) takes the refusal body `{ code:
+"rule_library_not_loaded", message, rule_file }` (`Refusal::with_rule_file`) and shows the same
+note inline, since a toast cannot hold a link. The agent finder's own check
+(`refuse_unloadable_rules`, which let an engine
+run go on) is gone, and so is the client line a corpus load note used to get in the report's
+coverage lines: no client can read a report short of a rule. `record_corpus_load_failures` has no
+production caller now; it stays as the one writer of the record older reports carry. An internal
 `camerata inspect` whose run folder could not be created goes on and keeps its sealed report beside
 its ledger (#561); it keeps its snapshot there too (`<state>/rules/sha256-<hex>.json`, written from
 the rules it loaded, `snapshot_beside_ledger`) and its export reads that back with the same verified
