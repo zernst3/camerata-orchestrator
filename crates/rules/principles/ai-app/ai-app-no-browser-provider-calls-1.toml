@@ -1,6 +1,6 @@
 id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
-version = 3
-title = "Browser code never calls a model provider with the app's key: no AI SDK client is switched on for the browser and no browser request to a model API carries an auth header"
+version = 6
+title = "Browser code never calls a model provider with the app's key: no AI SDK client is switched on for the browser or built there with a key, and no browser request to a model API carries an auth header"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
@@ -11,7 +11,7 @@ min_severity = "high"
 max_severity = "critical"
 default = true
 verification = "grounded"
-qualifies = "Deterministic over JavaScript and TypeScript code tokens only, read through the syntax highlighter, so a comment or a string that only mentions the switch or a host is never matched. Two cases. (1) The SDK switch: the option dangerouslyAllowBrowser set to the literal true (with a colon or an equals sign, the name bare or quoted) in any file that is not server code; a variable or false is not reported. (2) A direct call: a fetch call (window.fetch included) or an axios call (axios or axios.get, post, put, patch, delete, head, options, request or create) in a file that runs in the browser, whose destination holds a string literal naming a host from the reviewed model provider table that stack detection uses and whose arguments hold an auth header (an Authorization key, or a string Authorization, x-api-key, api-key or x-goog-api-key). The destination is the first argument (unless it is an options object) or a url or baseURL option, so a provider URL in the body of a call to the app's own endpoint is not a host. An identifier among the arguments is followed one step to its same-file const, let or var initializer, so a URL and headers bound above the call count. The finding is at the host literal's line. Where a file runs: the use client and use server directives decide first; then Supabase and Netlify function folders, pages/api, app/api, route handler files under app, any server folder, a top-level api folder and .server. files are server code; pages outside pages/api are browser code, and so is src/components in a repo with no app router (in a repo with an app router, a src/components file without use client is decided by its imports, not its path); a file left open that is imported only by browser files is browser code, and one imported only by server code is server code. A call inside a pages file's getServerSideProps, getStaticProps or getStaticPaths is server code and is not reported, typed (a generic, satisfies or a return type) or wrapped in a call (a session wrapper) too. A call with a model host and an auth header in a file whose runtime the code does not settle is never a defect: it is graded not assessed at the host line, with the reason, so the coverage statement shows it. A file that names the switch or a provider host but that the highlighter cannot read within its limits on time, line length and nesting depth is graded not assessed once, unless it is server code. Not reported: the key itself (a key from a public-prefixed variable is JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1, and when the switch's client takes it as its apiKey the switch's finding points to that rule instead of repeating it; a hard-coded key is the secret rules'), a key in a URL query, a call through a wrapper the file does not show, an axios instance used after axios.create, a host only a proxy knows, a host built in a template literal from a constant (such as a base URL constant followed by /v1/chat), test code and vendored or built code. An app that has each visitor paste their own key is still reported, because the code alone cannot tell that design apart; dismiss the finding with that reason. Python and mobile apps are out of scope."
+qualifies = "Deterministic over JavaScript and TypeScript code tokens only, read through the syntax highlighter, so a comment or a string that only mentions the switch, a host or a client is never matched. Three cases. (1) The SDK switch: the option dangerouslyAllowBrowser set to the literal true (with a colon or an equals sign, the name bare or quoted) in any file that is not server code; a variable or false is not reported. (2) A direct call: a fetch call (window.fetch included) or an axios call (axios or axios.get, post, put, patch, delete, head, options, request or create) in a file that runs in the browser, whose destination holds a string literal naming a host from the reviewed model provider table that stack detection uses and whose arguments hold an auth header (an Authorization key, or a string Authorization, x-api-key, api-key or x-goog-api-key). The destination is the first argument (unless it is an options object) or a url or baseURL option, so a provider URL in the body of a call to the app's own endpoint is not a host. An identifier among the arguments is followed one step to its same-file const, let or var initializer, so a URL and headers bound above the call count. The finding is at the host literal's line. (3) A Gemini SDK client built with a key: the Gemini SDKs (@google/genai and @google/generative-ai) run in a browser with no opt-in switch, so the client itself is read. new GoogleGenAI with an apiKey option (bare, quoted or shorthand, in the call or a same-file binding it names) and new GoogleGenerativeAI with any first argument but an empty string are a key; the class is found three ways: by its name; by a local name a named import or a destructuring require or import() gives it; or through a namespace, default or whole-module binding of either package. The callback of an import() followed by then binds the same way, by its namespace parameter or a destructured one, and in a file that names a Gemini package a new x.GoogleGenAI or new x.GoogleGenerativeAI through a receiver bound to no import may be a Gemini namespace the file does not show, so it is read as options not shown. In a file that runs in the browser it is a defect at the constructor's first line. A client with no key (an empty call, or options the file shows without an apiKey, such as one pointed at the app's own proxy) is not reported anywhere: it holds no key, and in a browser the SDK has no server environment to read one from. A same-file options binding settles a client as keyless only when it is declared once and never written or shadowed (a property or index assigned later, Object.assign, a reassignment, a parameter of the same name). Only inline literals count as shown: every httpOptions and headers value must be an object literal written at the call or in the options binding, with no spread, so a bound name there (even a chain of bound keyless literals), a spread, a call, a member, a parameter or an import makes the options not shown. A GoogleGenAI client whose options the file does not show (a parameter, a spread, a computed key, an x-goog-api-key header, a call or an import) is graded not assessed in browser code. Where a file runs: the use client and use server directives decide first; then Supabase and Netlify function folders, pages/api, app/api, route handler files under app, any server folder, a top-level api folder and .server. files are server code; pages outside pages/api are browser code, and so is src/components in a repo with no app router (in a repo with an app router, a src/components file without use client is decided by its imports, not its path); a file left open that is imported only by browser files is browser code, and one imported only by server code is server code. A call or a Gemini client inside a pages file's getServerSideProps, getStaticProps or getStaticPaths is server code and is not reported, typed (a generic, satisfies or a return type) or wrapped in a call (a session wrapper) too. A call with a model host and an auth header, or a Gemini client with a key or with options the file does not show, in a file whose runtime the code does not settle is never a defect: it is graded not assessed at the host or constructor line, with the reason, so the coverage statement shows it. A file that names the switch, a provider host or a Gemini SDK but that the highlighter cannot read within its limits on time, line length and nesting depth is graded not assessed once, unless it is server code. Not reported: the key itself (a key from a public-prefixed variable is JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1, and when the switch's client takes it as its apiKey the switch's finding points to that rule instead of repeating it; a hard-coded key is the secret rules'), a key in a URL query, a call through a wrapper the file does not show, an axios instance used after axios.create, a host only a proxy knows, a host built in a template literal from a constant (such as a base URL constant followed by /v1/chat), test code and vendored or built code. An app that has each visitor paste their own key is still reported, because the code alone cannot tell that design apart, and so is a Gemini client given a short-lived token the app's server minted for the visitor; dismiss the finding with that reason. Python and mobile apps are out of scope."
 
 [[sources]]
 url = "https://github.com/openai/openai-node"
@@ -20,6 +20,14 @@ title = "OpenAI Node.js and TypeScript library: browser support is disabled by d
 [[sources]]
 url = "https://github.com/anthropics/anthropic-sdk-typescript"
 title = "Anthropic TypeScript SDK: web browsers are disabled by default to avoid exposing secret API credentials; enable by setting dangerouslyAllowBrowser to true"
+
+[[sources]]
+url = "https://github.com/googleapis/js-genai"
+title = "Google Gen AI SDK for TypeScript and JavaScript (@google/genai): the browser is supported with an API key, with initialization identical to Node.js and no opt-in switch; avoid exposing API keys in client-side code; environment variable keys are read in Node.js only"
+
+[[sources]]
+url = "https://github.com/google-gemini/deprecated-generative-ai-js/blob/main/src/gen-ai.ts"
+title = "Google AI JavaScript SDK (@google/generative-ai, archived): the GoogleGenerativeAI client takes the API key as its constructor argument, and the package has no browser switch"
 
 [[sources]]
 url = "https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/"
@@ -34,7 +42,7 @@ url = "https://cwe.mitre.org/data/definitions/522.html"
 title = "CWE-522: Insufficiently Protected Credentials"
 
 [decision]
-question = "Does code that runs in the browser call a model provider itself with the app's key, either through an AI SDK client switched on for the browser (dangerouslyAllowBrowser) or through a direct request to a model API that carries an auth header?"
+question = "Does code that runs in the browser call a model provider itself with the app's key, through an AI SDK client switched on for the browser (dangerouslyAllowBrowser), a Gemini SDK client built with a key or a direct request to a model API that carries an auth header?"
 default = "model-calls-go-through-the-apps-server"
 why = """
 Every byte of browser code ships to every visitor. A model provider key used from the browser is
@@ -42,22 +50,24 @@ readable by anyone who opens the developer tools, and with it a visitor can spen
 account, run up usage until the provider cuts the app off or call the model as the app (OWASP
 LLM02 and LLM10). The OpenAI and Anthropic SDKs refuse to run in a browser for exactly this
 reason and need the dangerouslyAllowBrowser switch to do it, so the switch in client code is the
-code saying it will ship the key. A direct fetch or axios call to a model API with the key in a
-header is the same defect without the SDK. The fix is always the same shape: the browser calls
-the app's own server endpoint, which checks the caller and holds the key.
+code saying it will ship the key. The Gemini SDKs run in a browser with no such switch, so a
+Gemini client built there with a key is the same defect with nothing else in the code saying so.
+A direct fetch or axios call to a model API with the key in a header is the same defect without
+the SDK. The fix is always the same shape: the browser calls the app's own server endpoint, which
+checks the caller and holds the key.
 """
 
 [[option]]
 id = "model-calls-go-through-the-apps-server"
 label = "Model calls go through the app's own server endpoint"
-directive = "Code that runs in the browser never calls a model provider with the app's key. No AI SDK client is constructed with dangerouslyAllowBrowser set to true, and no browser request to a model API carries an Authorization, x-api-key, api-key or x-goog-api-key header. The browser calls the app's own server endpoint (a route handler, an API route or an edge function), which checks who the caller is, holds the provider key and makes the model call."
+directive = "Code that runs in the browser never calls a model provider with the app's key. No AI SDK client is constructed with dangerouslyAllowBrowser set to true, no Gemini SDK client (GoogleGenAI or GoogleGenerativeAI) is constructed with a key, and no browser request to a model API carries an Authorization, x-api-key, api-key or x-goog-api-key header. The browser calls the app's own server endpoint (a route handler, an API route or an edge function), which checks who the caller is, holds the provider key and makes the model call."
 remediation = """
 Move the model call in `<path>` behind the app's own server endpoint: a route handler, an API
 route or an edge function that checks who the caller is, reads the key from a server-only
 environment variable and calls the provider. Change the browser code to call that endpoint and
-remove the dangerouslyAllowBrowser switch or the auth header. Rotate any key that shipped in a
-build, since every visitor could already read it. Verify by re-running the inspection: the line
-no longer appears under this rule.
+remove the dangerouslyAllowBrowser switch, the Gemini client's key or the auth header. Rotate any
+key that shipped in a build, since every visitor could already read it. Verify by re-running the
+inspection: the line no longer appears under this rule.
 """
 effort = "medium"
 why = "The key never leaves the server, and the endpoint is one place to check the caller, cap usage and log calls."
@@ -66,5 +76,5 @@ why = "The key never leaves the server, and the endpoint is one place to check t
 id = "browser-calls-the-model-provider"
 violates = true
 label = "Browser code calls the model provider with the app's key"
-directive = "Code that runs in the browser constructs an AI SDK client with dangerouslyAllowBrowser set to true, or sends a request to a model API with the app's key in an auth header."
+directive = "Code that runs in the browser constructs an AI SDK client with dangerouslyAllowBrowser set to true or a Gemini SDK client with a key, or sends a request to a model API with the app's key in an auth header."
 why = "The key ships in the browser bundle or the request, so any visitor can read it, spend on the app's account and call the model as the app."
