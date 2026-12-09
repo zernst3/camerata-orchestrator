@@ -4448,3 +4448,7 @@ mod prune_sessions;
 /// Issue 576: what a resume says it will cost, and what it counts as already spent.
 #[path = "tests/resume_cost.rs"]
 mod resume_cost;
+
+/// #907: a pass of `camerata repeatability` is a saved run of its own origin, never resumed.
+#[path = "tests/repeatability_origin.rs"]
+mod repeatability_origin;

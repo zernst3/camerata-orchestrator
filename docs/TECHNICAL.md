@@ -4128,7 +4128,36 @@ call, with a line for the two runs together. The command then refuses without
 an explicit `--max-cost-usd`. The limit covers both runs and each run gets
 half, so the first cannot starve the second. When one run's estimate is above
 its half it refuses too, naming the limit that would be enough: a run the limit
-stops part way turns coverage into apparent drift. Nothing is written to disk.
+stops part way turns coverage into apparent drift. No report, manifest or
+cached answer is written.
+
+**A saved run per pass on the Claude Code backend (#907).** Every `claude -p`
+call persists its prompt, client source included, in a session file, and
+"Delete source" removes only the sessions a list names (see "The session list
+on disk" below). So on the `cli` backend each pass is a saved run of its own
+(`repeatability_cmd::pass_run`): `create_pass_runs` makes both runs with
+`RunStore::create` before the first pass, with the origin
+`RunOrigin::Repeatability` and the project key `repeatability-<repo key>` (so
+the passes never take a slot of the repo's saved inspections in
+`prune_runs`). Each pass builds its `Llm` with `session_lists::sink_for_run`
+of its own run, so each session goes on that run's `model-sessions.jsonl`
+before its call is made. The pass journals no model reply (every answer cache
+stays bypassed); at its end `finish_pass_run` marks the run incomplete with
+the reason `PASS_RUN_REASON` (no report by design). When a run folder cannot
+be made the command is refused before any model call with
+`session_lists::refusal_without_run_folder` and the fix "make the state folder
+writable, then start again". `RunSummary.run_id` names each pass's run (text:
+"saved as run <id>", then one line on `camerata run delete-source --run
+<id>`). On the API backend and with a scripted test model nothing is saved:
+no session file exists. A `Repeatability` run is no inspection:
+`resolve_run` (so `inspect --resume latest`, the rerun and the recheck) never
+takes it, `routes::run_belongs_to_project` lists it under no project, and
+`list_runs` gives it the note `REPEATABILITY_PASS_NOTE`. Its sessions are
+removed like any run's: `camerata run delete-source --run <id>`, or a
+project's "Delete source", whose `runs_of_project` and `runs_covering` go by
+the checkouts a run covers, whatever its origin. A build from before this
+origin cannot read such a run's record, so it neither lists the run nor removes its sessions:
+delete them with this build or later.
 
 **Output and exit code.** Text by default, `--format json` for the same data
 as JSON (`RepeatabilityOutcome`). A run is incomplete when the AI review
@@ -4141,7 +4170,11 @@ refusal.
 
 `crates/cli/tests/repeatability_e2e.rs` drives the whole command with a fake
 completer whose answers drift between runs; it is never run against a live
-model in CI.
+model in CI. `crates/cli/tests/repeatability_sessions_e2e.rs` runs the real
+binary on the `cli` backend with a stand-in `claude` on `PATH` that writes
+session files the way Claude Code does: each pass's run lists exactly its own
+sessions, and `camerata run delete-source` removes one pass's and then the
+other's. `run_store/tests/repeatability_origin.rs` covers the origin.
 
 **Trying it on the sample-report repo.** To see the command work end to end,
 point `--repo` at a local checkout of the small repo the sample report was
@@ -6782,7 +6815,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 
 | Command | What it does | Exit codes |
 |---|---|---|
-| `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). Writes nothing. Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
+| `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
@@ -8675,8 +8708,8 @@ with no project it gets `SessionSink::refusing`. Fail closed: when the list cann
 `try_record` returns an error and `cli_attempt` stops before the spawn with "This call was not
 made: ... Nothing was sent to the model."; a run with no run folder is refused up front by
 `session_lists::refusal_without_run_folder` (the scan job, `camerata inspect` for an internal run
-whose folder cannot be made, and `camerata repeatability`, whose `audit_repos_controlled` call
-keeps an in-memory sink because it saves no run).
+whose folder cannot be made, and `camerata repeatability` when a pass's run folder cannot be made;
+#907 gave each repeatability pass on the Claude Code backend a saved run and its list).
 
 Order of removal. The purge (`purge::plan`) and the project delete (`delete_project::build`) plan the
 session-file steps FIRST, from the inspections' ids and the lists of the project's own runs
@@ -8711,7 +8744,8 @@ were removed from this machine. Its findings, reports and any checkout stay.", w
 listed "Run X had no Claude Code session files on this machine. Nothing was removed.", and with
 sessions listed but no file removed "The N Claude Code sessions listed for run X had no files left
 on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). The app list of runs outside
-projects is follow-up #906 and a saved run per `camerata repeatability` pass is #907.
+projects is follow-up #906. Each `camerata repeatability` pass on the Claude Code backend is such a
+run (#907, origin `Repeatability`).
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
 merges the run's list into the report's `provenance.model_sessions`
