@@ -14,7 +14,8 @@ expect = "entry"                     # "finding", "no finding", "entry" or "not 
 - `finding` and `no finding` are for rule cases (a planted defect and its twin).
 - `entry` means the map must hold a determined entry for the line.
 - `not determined` means the map must hold the entry with the fact marked not determined, and
-  the coverage statement must count it.
+  the coverage statement must count it. On a rule case (one with a `rule_id`), it means the rule
+  cannot decide there: a `NotAssessed` row at the line and never a finding (#810).
 
 Each extractor and rule story adds its own cases. The first is #723's
 `edge-function-provider-fetch`, which stack detection reads too.

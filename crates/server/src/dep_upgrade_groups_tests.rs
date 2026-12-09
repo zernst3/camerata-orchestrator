@@ -972,3 +972,36 @@ fn a_workspace_folder_that_cannot_be_listed_makes_the_tree_incomplete() {
     assert!(members.is_empty());
     assert!(!complete, "the folder could not be listed");
 }
+
+#[test]
+fn versions_of_reads_one_version_by_lookup_and_every_version_when_none_is_stored() {
+    // Two workspace members: a has web 1.0.0 (brings qs 6.0.1 in), b has web 2.0.0 (brings qs
+    // 6.2.0 in). With a version, only the web versions that reach that qs are named; with no
+    // version (a row an earlier build stored as `qs@`), every web version that reaches any qs.
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "package.json", r#"{"workspaces":["a","b"]}"#);
+    write(
+        dir.path(),
+        "package-lock.json",
+        r#"{"lockfileVersion":3,"packages":{
+ "":{"workspaces":["a","b"]},
+ "a":{"dependencies":{"web":"^1.0.0"}},
+ "b":{"dependencies":{"web":"^2.0.0"}},
+ "a/node_modules/web":{"version":"1.0.0","dependencies":{"qs":"^6.0.0"}},
+ "b/node_modules/web":{"version":"2.0.0","dependencies":{"qs":"^6.2.0"}},
+ "node_modules/qs":{"version":"6.0.1"},
+ "b/node_modules/qs":{"version":"6.2.0"}}}"#,
+    );
+    let reach = read_reach(dir.path(), "package-lock.json").expect("the tree");
+    let set = |vs: &[&str]| {
+        vs.iter()
+            .map(|v| v.to_string())
+            .collect::<BTreeSet<String>>()
+    };
+    assert_eq!(reach.versions_of("web", "qs", "6.0.1"), set(&["1.0.0"]));
+    assert_eq!(reach.versions_of("web", "qs", "6.2.0"), set(&["2.0.0"]));
+    assert_eq!(reach.versions_of("web", "qs", ""), set(&["1.0.0", "2.0.0"]));
+    assert!(reach.versions_of("web", "qs", "9.9.9").is_empty());
+    assert!(reach.versions_of("lodash", "qs", "6.0.1").is_empty());
+    assert!(reach.versions_of("lodash", "qs", "").is_empty());
+}

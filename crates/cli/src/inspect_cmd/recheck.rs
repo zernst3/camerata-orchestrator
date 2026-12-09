@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use camerata_server::run_store as rs;
 use camerata_server::run_store::recheck::{
-    recheck_saved_run, ReaskFlag, RecheckError, RecheckInputs, Rechecked,
+    recheck_saved_run, ModelCalls, ReaskFlag, RecheckError, RecheckInputs, Rechecked,
 };
 use camerata_server::run_store::ExportRefusal;
 
@@ -83,21 +83,24 @@ pub async fn run_recheck_saved_with_store(
 /// replies makes no call and needs no key (#604). The first call prints one line saying a key is
 /// needed and why, reads the key, applies the client-engagement key rule and builds the real model.
 struct LazyLlm<'a> {
+    /// The calls the recheck said it makes, before its first one: the reason the line names (#863).
+    calls: &'a std::sync::OnceLock<ModelCalls>,
     creds: &'a dyn camerata_server::credentials::CredentialStore,
     backend: camerata_server::llm::ProjectBackend,
     client_engagement: bool,
     usage: Arc<camerata_server::usage_ledger::UsageLedger>,
     notice: &'a (dyn Fn(&str) + Sync),
+    /// Where each Claude Code session this model starts is listed, before its call is made
+    /// (#889): the saved run's own list, so "Delete source" finds the files a recheck's calls
+    /// leave.
+    sessions: camerata_server::llm::SessionSink,
     built: std::sync::OnceLock<Result<camerata_server::llm::Llm, String>>,
 }
 
 impl LazyLlm<'_> {
     fn model(&self) -> anyhow::Result<&camerata_server::llm::Llm> {
         let built = self.built.get_or_init(|| {
-            (self.notice)(
-                "A clone check part needs a new model call (its stored reply cannot be read), so \
-                 the API key is read from the credential store now.\n",
-            );
+            (self.notice)(&key_notice(self.calls.get()));
             let has_api_key = api_key_present(self.creds);
             if self.client_engagement {
                 super::require_api_key_for_client_inspection(self.backend, has_api_key)
@@ -107,14 +110,39 @@ impl LazyLlm<'_> {
                 camerata_server::llm::BackendResolution::Api => camerata_server::llm::Backend::Api,
                 _ => camerata_server::llm::Backend::Cli,
             };
-            Ok(camerata_server::onboard::build_llm(
-                self.creds,
-                backend,
-                Some(self.usage.clone()),
-            ))
+            Ok(
+                camerata_server::onboard::build_llm(self.creds, backend, Some(self.usage.clone()))
+                    .with_session_sink(self.sessions.clone()),
+            )
         });
         built.as_ref().map_err(|e| anyhow::anyhow!("{e}"))
     }
+}
+
+/// The line printed as the API key is read: the calls it is read for (#863), from what the
+/// recheck said it makes. A recheck that said nothing is not given a reason it did not state.
+fn key_notice(calls: Option<&ModelCalls>) -> String {
+    let calls = calls.copied().unwrap_or_default();
+    let reask = |n: usize| {
+        format!(
+            "{n} clone check part(s) need a new model call (the stored reply cannot be read, \
+             --reask-failed-judge)"
+        )
+    };
+    let fit = |n: usize| {
+        format!("the rule fit judge is asked about {n} finder-named id(s) (--judge-rule-fits)")
+    };
+    let reason = match (calls.clone_parts, calls.rule_fit_ids) {
+        (0, 0) => "the model calls this recheck makes".to_string(),
+        (c, 0) => format!("a clone check re-ask: {}", reask(c)),
+        (0, f) => format!("the rule fit calls: {}", fit(f)),
+        (c, f) => format!(
+            "a clone check re-ask and the rule fit calls: {} and {}",
+            reask(c),
+            fit(f)
+        ),
+    };
+    format!("The API key is read from the credential store now, for {reason}.\n")
 }
 
 #[async_trait::async_trait]
@@ -188,12 +216,9 @@ async fn derive(
              rechecks runs started from the command line"
         )));
     }
-    let mut args: InspectArgs = serde_json::from_value(record.args.clone()).map_err(|e| {
-        InspectError::Failed(format!(
-            "run {run_id} did not save the arguments it was started with ({e}); it cannot be \
-             rechecked"
-        ))
-    })?;
+    // #592: restored like a resume and a rerun, so a run saved with a relative repo folder is
+    // refused rather than read against this process's current folder.
+    let mut args = super::repo_folders::saved_args(&run_id, &record.args)?;
     let released = args.export.clone();
     if let Some(export) = export {
         args.export = export;
@@ -210,15 +235,63 @@ async fn derive(
         .check_names(&names)
         .map_err(|why| InspectError::Failed(format!("--exclude: {why}")))?;
 
-    // The rules the run selected and the library they came from, derived the way the inspection
-    // derived them (the tree is unchanged, which the recheck verifies before it relies on this).
+    // The rules the run selected, derived the way the inspection derived them (the tree is
+    // unchanged, which the recheck verifies before it relies on this).
     let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
-    let selected = super::curated_rule_selection(&scan.proposed_rules);
-    let (_ai_only, _excluded, _preview_rules, corpus, load_failures) =
-        camerata_server::split_scannable_rules(selected.clone()).await;
+    let live_selected = super::curated_rule_selection(&scan.proposed_rules);
+    let (_ai_only, _excluded, _preview_rules, live_corpus, load_failures) =
+        camerata_server::split_scannable_rules(live_selected.clone()).await;
     // #816: a recheck starts no run on a rule library that did not load in full either.
     camerata_server::refuse_short_rule_library(&load_failures)
         .map_err(|refusal| InspectError::Failed(refusal.message))?;
+    // #633: the recheck checks and exports with the run's own rules as sealed (its rule
+    // snapshot), never the live library, and selects from them the way the inspection selected:
+    // a rule the live library added, dropped or moved to another domain never changes which rules
+    // the run had on its checklist. A run saved before snapshots were kept has none and is
+    // checked against the live library, which the pin check holds to the run's own digest. A
+    // snapshot that is there and does not verify refuses: the live library never stands in for it.
+    let (selected, corpus) = match rs::rule_snapshot::read_run(&run_id) {
+        Ok(snapshot) => {
+            let repo_domains: Vec<(String, Vec<String>)> = scan
+                .stacks
+                .iter()
+                .map(|s| {
+                    (
+                        s.repo.clone(),
+                        camerata_server::onboard::propose::domains_for_stack(s),
+                    )
+                })
+                .collect();
+            let selected = super::curated_rule_selection(
+                &camerata_server::onboard::propose_rules_from_library(
+                    &snapshot.rules,
+                    &repo_domains,
+                ),
+            );
+            (selected, Some(snapshot.rules))
+        }
+        Err(refusal)
+            if matches!(
+                refusal.kind,
+                rs::rule_snapshot::RefusalKind::Missing
+                    | rs::rule_snapshot::RefusalKind::NoPin
+                    | rs::rule_snapshot::RefusalKind::NoRules
+            ) =>
+        {
+            (live_selected, live_corpus)
+        }
+        Err(refusal) => {
+            // The refusal names its own fix when it has one (a build that reads the field).
+            let next = match refusal.kind {
+                rs::rule_snapshot::RefusalKind::Dropped { .. } => "",
+                _ => " Run a new inspection to finish this work.",
+            };
+            return Err(InspectError::Failed(format!(
+                "{refusal} A recheck uses only the rules the run ran with, never the live rule \
+                 library, so nothing was changed.{next}"
+            )));
+        }
+    };
     let pin = rs::engine_pin::EnginePin::for_run(corpus.as_ref(), &controls);
     let (_manifest, ledger_file) = args.state_paths();
     Ok(Derived {
@@ -259,6 +332,7 @@ pub async fn plan_saved_inspect(
             None => ReaskFlag::Off,
         },
         judge_rule_fits,
+        model_calls: None,
     };
     camerata_server::run_store::recheck::plan_saved_run(&inputs)
         .await
@@ -340,15 +414,20 @@ pub async fn recheck_saved_inspect(
     // (and the credential read) by its first call, which the recheck makes only once a failed
     // clone check part is confirmed to need one (#604).
     let usage = Arc::new(camerata_server::usage_ledger::UsageLedger::new());
+    let model_calls = std::sync::OnceLock::new();
     // `--judge-rule-fits` (#616) may ask a model too: the rule fit judge.
     let may_ask = reask.is_some() || judge_rule_fits;
     let lazy = match (may_ask, seams.llm) {
         (true, None) => Some(LazyLlm {
+            calls: &model_calls,
             creds,
             backend: args.backend,
             client_engagement: args.client_engagement,
             usage,
             notice: seams.preflight_sink,
+            sessions: camerata_server::session_lists::sink_for_run_dir(
+                &rs::runs_dir().join(&run_id),
+            ),
             built: std::sync::OnceLock::new(),
         }),
         _ => None,
@@ -374,6 +453,7 @@ pub async fn recheck_saved_inspect(
             None => ReaskFlag::Off,
         },
         judge_rule_fits,
+        model_calls: Some(&model_calls),
     };
     let mut preflight = String::new();
     let rechecked = recheck_saved_run(&inputs, llm, &mut |text| {
@@ -622,12 +702,15 @@ mod tests {
         let store = Counting(AtomicUsize::new(0));
         let said: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let sink = |text: &str| said.lock().unwrap().push(text.to_string());
+        let calls = std::sync::OnceLock::new();
         let lazy = LazyLlm {
+            calls: &calls,
             creds: &store,
             backend: ProjectBackend::Api,
             client_engagement: true,
             usage: Arc::new(camerata_server::usage_ledger::UsageLedger::new()),
             notice: &sink,
+            sessions: camerata_server::llm::SessionSink::new(),
             built: std::sync::OnceLock::new(),
         };
         assert_eq!(store.0.load(Ordering::SeqCst), 0, "built, nothing asked");
@@ -641,5 +724,106 @@ mod tests {
         let _ = lazy.complete(LlmRequest::new("y".to_string())).await;
         assert_eq!(store.0.load(Ordering::SeqCst), asked, "not read again");
         assert_eq!(said.lock().unwrap().len(), 1, "not said again");
+    }
+
+    /// #889: a recheck's model call is on the saved run's list, on disk, BEFORE the call is made:
+    /// the stand-in `claude` reads the list while it runs and finds its own session id on it.
+    #[tokio::test]
+    #[serial_test::serial(process_env)]
+    async fn a_rechecks_model_calls_are_listed_on_the_runs_list_before_they_are_made() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("model-sessions.jsonl");
+        let seen = dir.path().join("seen-before-the-call");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // Copies the list as it is when the call starts, then answers.
+        let script = format!(
+            "#!/bin/sh\n[ -n \"$CAMERATA_FAKE_WARM\" ] && exit 0\ncat > /dev/null\ncp '{}' '{}' 2>/dev/null\n\
+             echo '{{\"type\":\"result\",\"is_error\":false,\"result\":\"{{}}\",\"total_cost_usd\":0,\"usage\":{{\"input_tokens\":1,\"output_tokens\":1}}}}'\n",
+            list.display(),
+            seen.display()
+        );
+        let claude = bin.join("claude");
+        std::fs::write(&claude, script).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // not a Camerata binary: the stand-in model CLI, run once so the OS checks it before the
+        // call that is timed.
+        let _ = std::process::Command::new("sh")
+            .arg(&claude)
+            .env("CAMERATA_FAKE_WARM", "1")
+            .status();
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let _path = camerata_test_env::EnvGuard::set("PATH", path);
+        let _no_keychain = camerata_test_env::EnvGuard::set("CAMERATA_NO_KEYCHAIN", "1");
+        let _no_key = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+        let store = Counting(AtomicUsize::new(0));
+        let sink = |_: &str| {};
+        let calls = std::sync::OnceLock::new();
+        let lazy = LazyLlm {
+            calls: &calls,
+            creds: &store,
+            backend: ProjectBackend::Cli,
+            client_engagement: false,
+            usage: Arc::new(camerata_server::usage_ledger::UsageLedger::new()),
+            notice: &sink,
+            sessions: camerata_server::session_lists::sink_for_run_dir(dir.path()),
+            built: std::sync::OnceLock::new(),
+        };
+        lazy.complete(LlmRequest::new("the prompt".to_string()).with_model("claude-sonnet-5-5"))
+            .await
+            .expect("the stand-in answers");
+        let before = camerata_server::session_lists::read_list(&seen).unwrap();
+        assert_eq!(
+            before.len(),
+            1,
+            "the session was on the list when the call started"
+        );
+        let after = camerata_server::session_lists::read_list(&list).unwrap();
+        assert_eq!(after, before, "and it is the only one");
+    }
+
+    /// #863: the line that reads the key names the calls it is read for, as the recheck said them:
+    /// the rule fit calls, a clone check re-ask or both, and no reason the recheck did not state.
+    #[test]
+    fn the_key_line_names_the_calls_it_is_read_for() {
+        let fit = key_notice(Some(&ModelCalls {
+            clone_parts: 0,
+            rule_fit_ids: 3,
+        }));
+        assert!(fit.contains("for the rule fit calls"), "{fit}");
+        assert!(fit.contains("3 finder-named id(s)"), "{fit}");
+        assert!(!fit.contains("clone check"), "{fit}");
+        let reask = key_notice(Some(&ModelCalls {
+            clone_parts: 2,
+            rule_fit_ids: 0,
+        }));
+        assert!(reask.contains("for a clone check re-ask"), "{reask}");
+        assert!(reask.contains("2 clone check part(s)"), "{reask}");
+        assert!(!reask.contains("rule fit"), "{reask}");
+        let both = key_notice(Some(&ModelCalls {
+            clone_parts: 1,
+            rule_fit_ids: 4,
+        }));
+        assert!(
+            both.contains("for a clone check re-ask and the rule fit calls"),
+            "{both}"
+        );
+        assert!(
+            both.contains("1 clone check part(s)") && both.contains("4 finder-named id(s)"),
+            "{both}"
+        );
+        let unsaid = key_notice(None);
+        assert!(
+            !unsaid.contains("clone check") && !unsaid.contains("rule fit"),
+            "{unsaid}"
+        );
+        for line in [fit, reask, both, unsaid] {
+            assert!(line.starts_with("The API key is read from the credential store now"));
+        }
     }
 }

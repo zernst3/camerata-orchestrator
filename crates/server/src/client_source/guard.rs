@@ -278,6 +278,49 @@ pub async fn guard(
     })
 }
 
+/// The target for finishing a deletion whose checkout is already gone but whose Claude Code
+/// session files, run folders or session lists were not all removed (#889). There is no checkout
+/// to guard: R1 (the repo is the project's), R9 (the typed name), R12 (nothing is running) and
+/// the repo's operation claim apply. The target's path is the one the standing record names, never
+/// the repo's folder setting of today, and `purge::plan_leftovers` plans from that record alone.
+pub async fn leftovers_target(
+    state: &AppState,
+    project_id: &str,
+    repo_param: &str,
+    confirm: &str,
+    standing_path: &str,
+) -> Result<GuardedTarget, Refusal> {
+    let (project, repo) = project_and_repo(state, project_id, repo_param)?;
+    // R9 still applies: the typed name must be the repo's, byte for byte.
+    if confirm != repo {
+        return Err(Refusal::conflict(
+            "confirmation_mismatch",
+            format!("Type the repository name exactly as shown: {repo}."),
+        ));
+    }
+    if let Some(refusal) = run_in_flight_refusal(state, &project.id, &repo) {
+        return Err(refusal);
+    }
+    let Some(claim) = state.source_ops.try_begin(&project.id, &repo) else {
+        return Err(Refusal::conflict(
+            "scan_in_progress",
+            format!("Another operation on {repo} is already running. Wait for it to finish."),
+        ));
+    };
+    Ok(GuardedTarget {
+        project_id: project.id.clone(),
+        repo,
+        path: PathBuf::from(standing_path),
+        origin_url: None,
+        head_sha: None,
+        dirty_files: 0,
+        stashes: 0,
+        unpushed: Vec::new(),
+        worktrees: Vec::new(),
+        _claim: claim,
+    })
+}
+
 /// R12's run checks, on their own: the refusal when a scan is running for the project, or an
 /// unfinished governed run is working on `repo`, else `None`. The project deletion asks it for
 /// repos that have no checkout (the full guard stops earlier for those).

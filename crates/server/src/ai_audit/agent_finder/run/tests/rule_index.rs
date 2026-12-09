@@ -107,21 +107,29 @@ async fn a_not_applicable_answer_from_the_index_alone_needs_no_follow_up() {
     assert!(extras
         .not_applicable_rules
         .contains(&"SEC-TWO-1".to_string()));
-    // Round 2, question 6: the rate the index is judged on, counted for the repository and
-    // written to the ledger beside the run's other runner notes.
+    // Round 2, question 6: the rate the index is judged on, counted for the repository.
     let answers = extras.rule_index_answers.expect("the index was on");
     assert_eq!(answers.not_applicable_from_index, 2, "{answers:?}");
     assert_eq!(answers.not_applicable, 2, "{answers:?}");
     assert!(answers.rules_asked >= 2, "{answers:?}");
+    // #885: the ledger keeps it in a field of its own beside the finder's coverage, never in the
+    // runner notes (a section for spend the ledger cannot count).
     let mut ledger = crate::scan_ledger::ScanLedger::new();
     extras.note_after_rules(&mut ledger, "acme/app");
+    let saved = serde_json::to_value(&ledger).unwrap();
+    assert_eq!(
+        saved["finder_rule_index"],
+        json!([{
+            "repo": "acme/app",
+            "rules_asked": answers.rules_asked,
+            "not_applicable": 2,
+            "not_applicable_from_index": 2,
+        }]),
+        "{saved:#}"
+    );
+    assert!(saved["finder_coverage"].is_array(), "beside the coverage");
     assert!(
-        ledger.runner_notes().iter().any(|n| n
-            == &format!(
-                "acme/app: rule index: 2 of {} rule answers were not applicable from the index \
-                 line alone, without reading the rule's file (2 not applicable in all).",
-                answers.rules_asked
-            )),
+        ledger.runner_notes().is_empty(),
         "{:?}",
         ledger.runner_notes()
     );
@@ -155,6 +163,11 @@ async fn with_the_index_off_no_rule_index_figures_are_recorded() {
             .any(|n| n.contains("rule index")),
         "{:?}",
         ledger.runner_notes()
+    );
+    let saved = serde_json::to_value(&ledger).unwrap();
+    assert!(
+        saved.get("finder_rule_index").is_none(),
+        "no rule index field with the index off: {saved:#}"
     );
 }
 

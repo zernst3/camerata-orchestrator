@@ -191,3 +191,82 @@ async fn the_internal_export_of_an_outage_stopped_attempt_shows_no_tool_as_run()
         assert!(row.reason.contains("did not run"), "{row:?}");
     }
 }
+
+/// #888, red first: a finding under a tool rule's id does not make the rule read as run when its
+/// tool never started. The outage stop ends the attempt before the preview pass invokes any tool,
+/// yet the report already holds a row under the rule's id (here a deterministic row folded under
+/// it). The finding stays on the report; the rule's row says its tool did not run.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_finding_under_a_tool_rule_id_does_not_credit_a_tool_that_never_started() {
+    let (repo, rule) = RULES[0];
+    let mut report = outage_stopped_report_with_tool_rows();
+    report.findings.push(crate::onboard::Finding {
+        repo: REPO.to_string(),
+        path: "app.py".to_string(),
+        line: 1,
+        rule_id: rule.to_string(),
+        severity: "high".to_string(),
+        ..crate::onboard::Finding::default()
+    });
+    // Twice: a caller can reach the stopped pass more than once, and nothing doubles.
+    run_preview_pass(&mut report).await;
+    run_preview_pass(&mut report).await;
+
+    let saved: crate::onboard::ScanReport =
+        serde_json::from_str(&serde_json::to_string(&report).expect("serialise"))
+            .expect("deserialise");
+    assert_eq!(
+        saved
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == rule && f.repo == repo)
+            .count(),
+        1,
+        "the finding is kept: {:?}",
+        saved.findings
+    );
+    let row = saved
+        .ledger
+        .rules()
+        .find(|r| r.rule_id == rule && r.repo == repo)
+        .unwrap_or_else(|| panic!("{rule} is still on the ledger"));
+    assert!(
+        !row.ran,
+        "{rule} must read as not run when its tool never started: {row:?}"
+    );
+    assert!(
+        row.skip_reason
+            .as_deref()
+            .is_some_and(|r| r.contains("did not run")),
+        "{rule} says its tool did not run: {row:?}"
+    );
+    assert!(
+        matches!(
+            row.cell_state(),
+            crate::scan_ledger::CellState::NotReviewed { .. }
+        ),
+        "{rule} reads as not reviewed, never as violated by a run of its tool: {row:?}"
+    );
+    assert_eq!(
+        saved
+            .failed_passes
+            .iter()
+            .filter(|f| f.reason.starts_with(rule) && f.reason.contains("did not run"))
+            .count(),
+        1,
+        "{rule} is disclosed as not run exactly once: {:?}",
+        saved.failed_passes
+    );
+
+    let verdict = crate::integrity_gate::evaluate(
+        &saved.ledger,
+        &crate::integrity_gate::IntegrityGateOptions::smoke(),
+    );
+    let tier = verdict
+        .tier_summary
+        .iter()
+        .find(|t| t.tier == RuleTier::ExternalTool)
+        .expect("the external-tool tier is summarised");
+    assert_eq!(tier.rules_ran, 0, "no tool ran: {tier:?}");
+}

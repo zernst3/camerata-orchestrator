@@ -113,6 +113,14 @@ pub const UNREAD_FILES: &str = "Dependency files not read";
 /// reaches a client file.
 pub const DID_NOT_RUN_FIXED: &str = "dependency audit (osv-scanner) did not run on this repo";
 
+/// The words of [`DID_NOT_RUN_FIXED`] before the repository it names: the client text puts the
+/// repository the note is about after them (#591).
+const DID_NOT_RUN_ON: &str = "dependency audit (osv-scanner) did not run on ";
+
+/// Where a note stored before notes carried their repository stands in for it, in an inspection
+/// of several repositories: it cannot say which one, so it says it was one of them (#591).
+const ONE_OF_SEVERAL_REPOS: &str = "one of the repos in this inspection";
+
 /// The start of every "did not run" note that carries a reason of the tool's or the system's.
 const DID_NOT_RUN_PREFIX: &str = "dependency audit (osv-scanner) did not run: ";
 
@@ -176,6 +184,35 @@ pub fn client_note_message(message: &str) -> String {
         return DID_NOT_RUN_FIXED.to_string();
     }
     message.to_string()
+}
+
+/// The client text of an osv-scanner coverage note (#591): [`client_note_message`], with every
+/// "did not run" form naming the repository the note is about, so a package of several
+/// repositories says which one's dependency audit did not run. The fixed wording becomes "did not
+/// run on acme/api", and an engine reason keeps its words after the repository ("did not run on
+/// acme/api: no network"). A one-repo package names its repository too, as the "found no
+/// lockfiles in" and "timed out after N s for" notes already do.
+///
+/// A note stored before notes carried their repository (`repo` is `None`) keeps "this repo" when
+/// the inspection has one repository (`repo_count`), and says "one of the repos in this
+/// inspection" when it has several: it never names a repository it cannot know. Every other note
+/// is [`client_note_message`] unchanged.
+pub fn client_note_text(note: &CoverageNote, repo_count: usize) -> String {
+    let message = client_note_message(&note.message);
+    let repo = match note.repo.as_deref() {
+        Some(repo) if !repo.trim().is_empty() => repo,
+        _ if repo_count > 1 => ONE_OF_SEVERAL_REPOS,
+        _ => return message,
+    };
+    if let Some(at) = message.find(DID_NOT_RUN_FIXED) {
+        let rest = &message[at + DID_NOT_RUN_FIXED.len()..];
+        return format!("{}{DID_NOT_RUN_ON}{repo}{rest}", &message[..at]);
+    }
+    if let Some(at) = message.find(DID_NOT_RUN_PREFIX) {
+        let reason = &message[at + DID_NOT_RUN_PREFIX.len()..];
+        return format!("{}{DID_NOT_RUN_ON}{repo}: {reason}", &message[..at]);
+    }
+    message
 }
 
 /// The `Finding::captures` key every dependency row carries: the advisory id (for example

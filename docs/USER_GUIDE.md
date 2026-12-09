@@ -186,6 +186,53 @@ The reader asks again only when the reader itself is rebuilt differently (a Rust
 update, or a different build mode); run step 2 again then. Setting `CAMERATA_NO_KEYCHAIN=1`
 turns all of this off.
 
+### Container tool (for a client's tests)
+
+Not in the app yet: the container runner is built, and the run settings that select it are being
+built. When they land, a client's code is never built or tested on your machine directly: when a
+client Fix run checks its work, the client's install, build and tests run in a container. Install
+one Docker-compatible tool: **OrbStack**, **Colima** and **Docker Desktop** each give you the
+`docker` command; **Podman** and **nerdctl** work too. Start it before the run. If you use Podman
+or nerdctl, set the container command to `podman` or `nerdctl`.
+
+What the container gets: a copy of the repository (not your checkout itself; the copy is deleted
+afterwards) without its git data and none of your environment variables. Files that are secret by
+convention stay out of the copy: `.env` files, keys and certificates, private SSH keys,
+`.git-credentials`, `.netrc`, `.pypirc`, the registry configs `.npmrc` and `.yarnrc.yml` (they
+often hold a registry token) and any file with "secret" or "credentials" in its name unless it
+has a source code extension (`config/secrets.yml`, `secrets.tfvars`, `credentials.json` and a
+bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). A job can opt a named left-out file back
+in, for a private registry or a test fixture that really needs it. The run record names every file
+left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
+and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A
+client test that needs a `.env.test` file must create it itself. Before anything is copied, the
+container command must answer with a container engine's version: a command that only exits
+cleanly (`true`, `echo`) is refused with "not a container engine".
+
+Only the install step has network, and it can reach anything your machine can reach, including
+services running on your machine; the build and the tests run with none. Each step runs in its own
+container, and only the copy of the repository carries over from one step to the next, so the
+install step must put what the build and the tests need inside the project folder (`npm ci` does;
+for pip, cargo, Go, Maven or Bundler, point the tool's install folder into the project).
+
+Each step has a time limit; a step past it is stopped and the run says "Could not run: timed out
+after N minutes." A step that writes more than the copy size cap into its copy is stopped the same
+way. The cap measures the copy of the repository only: what a step writes elsewhere in its
+container (`/tmp`, its home folder) is not measured, so the cap does not bound the disk, and the
+container runner is not used on a client inspection until that is bounded. The output the step wrote
+before it was stopped is kept for you in the run record; the client never sees it. Stopping a run
+part way also stops and removes its container, and only then deletes the copy. With Colima, the copy
+is made in your system's temporary folder, which Colima does not share by default; if a run says
+the container could not see the copy, share that folder with Colima or use OrbStack or Docker
+Desktop.
+
+Readiness will show a **Container tool** row (found, with the tool's name, or blocked with what to
+install or start) before any model call, a client run that asks to test on your machine will be
+refused with "Client tests run only in a container." and **Settings, This project, Limits** will
+hold the container command, the install timeout (default 10 minutes), the test timeout (default 15
+minutes), the output size cap (default 1 MiB), the container's memory (default 4096 MiB), CPU
+(default 2) and process (default 512) limits and the copy size cap (default 10 GiB).
+
 **Local-first:** Camerata stores only configs + pointers (JSON in the operator's OS app-data dir:
 `projects.json`, `settings.json`, and one `onboarding-draft-<project>.json` per project); the repo code lives on the operator's own
 machine. Each repo a project references must resolve to a local git checkout (see §5).
@@ -1766,10 +1813,21 @@ and `--finder agent`.
 
 An inspection keeps the setting it started with: if you change the row while an inspection is
 unfinished, **Run what remains** still reviews the rest the way it started and notes "The rule index
-stays off, the setting this run started with." (or on).
+stays off, the setting this run started with." (or on). An inspection on the Engine finder gets no
+such note, since the engine never reads a checklist.
 
-With it on, the run's ledger holds one line for each repository counting the rules answered not
-applicable from the index line alone, the figure graded runs judge the index on.
+If **Run what remains** is refused because the inspection is now a client engagement and the
+inspection started with the rule index on, the message says the run keeps the rule index it started
+with: "The run being resumed keeps the rule index it started with (on). Start a new inspection with
+Rule index Off, or turn off Client engagement if this is your own development and not client work."
+Turning the row Off does not change an inspection already started. On the command line the advice
+is to start a new run without `--finder-rule-index`, or with `--internal`. The advice about the
+backend and the models is shown only when a model is what was refused, on screen as well: the banner
+shows the rule index refusal with no sentence after it.
+
+With it on, the run's ledger holds a rule index entry for each repository, beside the finder's
+coverage: the rules asked, the not applicable answers and how many of those came from the index
+line alone, the figure graded runs judge the index on.
 
 ### The estimate with the agent finder
 
@@ -2170,9 +2228,10 @@ review as if it only needed decisions. The reason is written in the same record 
 so an interrupted write cannot leave a run that looks held. A run saved by an older build, which did
 not record why its export was refused, is not offered either: `camerata run import` tells you to run
 `camerata inspect --recheck-saved <RUN-ID>` once on this build, which runs the gate again and
-records the answer. That recheck is refused when the questions Camerata asks the model or the
-rule library changed since the build that made the run (a recheck never asks a model again), and
-then both the import and the recheck say so and name the way on: run the recheck on a build and
+records the answer. That recheck is refused when the questions Camerata asks the model changed
+since the build that made the run, or, for a run saved before runs kept their rules, the rule
+library changed (a recheck never asks a model again), and then both the import and the recheck say
+so and name the way on: run the recheck on a build and
 rule library that match the run's, then import it again, or run a new inspection. An unreadable
 Engine Check file is a file to restore, not a decision, and is never a held run.
 
@@ -2405,7 +2464,8 @@ is a clone of this repo (the same `owner/repo` as GitHub says) and shows the lis
 remove: the checkout, any worktrees, its scan caches, the command-line cache, any scan mirrors (the
 private copies of the code a scan that was stopped part way left behind), the old copies a
 state folder move left behind (shown in the record as a count of untraceable working copies) and the Claude Code
-session files that hold the code it sent to the model. If the operator has uncommitted changes, or commits
+session files that hold the code it sent to the model, including those of a scan that failed, was
+stopped or never saved an inspection (Camerata lists each session on disk before the model call is made, and removes the session files first: the saved run that holds the list stays until every session on it is gone, so if one cannot be removed, the card then reads **Source deleted** with **Finish deleting**: type the repo name and press it to remove what was left; the deletion record stays one record and shows both attempts with their dates). If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.
 Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it), and nothing is removed from any folder that is not this repo's clone
@@ -2415,6 +2475,8 @@ the reason).
 When it finishes the operator gets the **deletion record**: what was removed, from where and when, with the
 inspected commit. Use **Copy record** or **Save record as .txt** to hand it to the client. The same
 record is under **View deletion record** on the card afterwards.
+
+**A saved run that belongs to no project.** A run made from the command line that nobody imported keeps its own list of Claude Code sessions. A project's **Delete source** takes the saved runs that covered its checkout (a command line run included) with their sessions, and **Delete project and all its data** does the same: its confirmation first says "This also removes N command line runs of the same checkout" and names them. No delete of a project touches a run that covered none of its checkouts. Under a project that holds every repository the run inspected, the Inspection screen lists the run under **Saved runs with Claude Code session files** with **Delete source**: press it, read what will be removed (the session files that hold the code the run sent to the model; its findings and reports stay), press **Delete source code**, and the line under the run says "The Claude Code session files of run X were removed from this machine. Its findings, reports and any checkout stay." A run with no session file reads "Run X had no Claude Code session files on this machine. Nothing was removed." A run that covers a folder in no project has no row in the app: delete it on the command line with `camerata run delete-source --run <run id>` (a list of such runs in the app is follow-up #906). A run imported into a project has no button: delete it through that project. Running Camerata on the Claude Code subscription with no place to keep the list (for example the state folder cannot be written, or `camerata repeatability`) is refused before anything is sent to the model (a saved run per pass for `camerata repeatability` is follow-up #907).
 
 If the operator linked the repo to a folder themselves (Repo health, "choose the folder"), Delete works on
 that folder. It can aim at any clone, anywhere on disk, whose `origin` is the project's repo: that
@@ -3553,13 +3615,25 @@ problem once except All source rows. The full list, with the glossary, is in
 action in one repo, not one lockfile. A direct dependency gets "Upgrade <package> to >= <version>",
 with the highest fixed version among its advisories, and the fix lists every advisory that upgrade
 closes, across every lockfile of the repo. A package that comes in through another package is grouped
-under the direct dependency that brings it in. The lockfile does not say which release of that
-dependency ships the fix and the registry is not asked, so the fix names the lowest fixed version of
-the package with the advisory and offers an override as the alternative. A package no direct
-dependency reaches gets an override fix (unless a workspace folder pattern could not be read, when
-the fix says to upgrade the package and makes no claim about who brings it in), and an advisory with
-no fixed version yet gets its own fix. Direct and transitive status is read from `package-lock.json`
-and `npm-shrinkwrap.json` (lockfile version 2 and 3, workspace members included) and classic
+under the direct dependency that brings it in, at any depth, and its fix tells you to act on that
+parent, not to install the package yourself, because the package manager picks the version inside
+the version ranges of the parent's dependency tree. The fix names the parent, its version in your
+lockfile, the package with the advisory and the lowest version that fixes it, for example: "Upgrade
+web from version 1.0.0 to a version that pulls in qs 6.2.0 or later. qs is not a direct dependency.
+It comes in through web, so web is the package to upgrade." The inspection does not look up which
+release of the parent does that. If the version ranges inside the parent's dependency tree already
+allow the fixed version (when qs comes in through body-parser, which web depends on, the range that
+matters is body-parser's), updating the lockfile is enough. Otherwise check the parent's releases
+for one that does, and if none does yet, add an override for the package until one ships. Each
+advisory's own fix in the app and its What to do cell on the Dependencies sheet name that
+advisory's lowest fixed version. The fix, its worked example and the PDF use the same wording but
+name every package the parent brings in, each with the highest of its lowest fixed versions: two
+advisories of qs fixed in 6.0.4 and 6.2.0 have rows that name 6.0.4 and 6.2.0, and a fix that names
+qs 6.2.0. A package no direct dependency reaches gets an override fix (unless a workspace folder
+pattern could not be read, when the fix says to upgrade the package and makes no claim about who
+brings it in), and an advisory with no fixed version yet gets its own fix. Direct and transitive
+status is read from `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3,
+workspace members included) and classic
 `yarn.lock` (with the workspace members the root `package.json` lists as folders or `folder/*`),
 each with the `package.json` beside it; other lockfiles group by package. The Fix plan counts a
 dependency fix's places by package in a lockfile, not by advisory, and a fix whose advisories were
@@ -3568,6 +3642,12 @@ its fix but does not set the fix's severity or order and is not counted in its p
 no model and `--recheck-saved` applies it to a saved inspection. It stores the result on each row,
 so a saved report regroups without the folders again. The Fix ids of the
 dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
+
+**A dependency audit that did not run names its repo.** When the dependency audit could not run on a
+repo, the report, the workbook and `json/inspection.json` say so for that repo by name, for example
+"Dependency audit (osv-scanner) did not run on acme/api", in a one-repo package too. An inspection
+saved before notes carried their repo says "this repo" when it has one repo, and "one of the repos in
+this inspection" when it has several, because it cannot say which.
 
 **Development-only advisories are lowered one level.** An advisory in a package that only builds,
 tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
@@ -3669,17 +3749,43 @@ camerata inspect --resume latest          # the newest run that still has work l
 
 A resume first prints what remains and what it should cost (only the remaining work, as an upper
 estimate), then sends only the model calls that were not stored as good and builds the report and
-the export from everything. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
+the export from everything. The estimate comes from the run's own pre-flight figures, at API prices:
+a run whose first attempt stored nothing is priced from its pre-flight estimate, never at $0.00. With
+the agent finder a line of its own counts the finder's pieces: "finder: 3 piece(s) stored and not run
+again; 2 to run". Only finished pieces count. A piece the model refused (or one that stopped in a
+way that repeats) runs again as two halves. A finished half counts as half a piece ("1.5
+piece(s) stored"). Work that nothing prices is named after "not priced:" and the figure then reads "at
+least" (or "not known"); only a resume with no model work left reads "up to $0.00". An estimate that
+is not known does not stop the resume. Under a spend limit the resume says so: "Estimate not known.
+The run stops if it reaches your spend limit." The limit is checked before every model call of the
+resume, so the run stops there. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
 replies included**: the resume prints the stored spend beside the limit before any call ("$X is already
 spent, so $Y remain for what is left to do", or, when the stored replies already reach the limit, "no
 further call will be sent. Raise the limit by what you are willing to spend on what remains"). Set it
-to the stored spend plus what the operator will allow for the rest. Everything else is the saved run's.
+to the stored spend plus what the operator will allow for the rest. The stored spend includes the
+agent finder's finished pieces. When a stored reply recorded no cost and its model has no list price,
+the stored spend cannot be worked out, and a resume under a spend limit is refused before any call
+("cannot be resumed under its spend limit ... Start the inspection again to run it under a limit").
+Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
 another commit; a file was edited or added; the models or the rules differ; or this is another
 build of Camerata (the build that starts an inspection must finish it: a different commit, a build
 with uncommitted changes where the run began clean, or changed prompts or rule library all refuse). It also refuses while another process works on the same run. A run that is
 already complete says so and does nothing.
+
+A run saves each `--repo` folder as a full path when it starts, even when the operator typed it
+relative to the current folder (`--repo acme-repo`). A resume, a rerun (`--rerun-deterministic`)
+and a recheck (`--recheck-saved`) read that saved folder, so each can be run from any folder. Each
+refuses, naming the folder, when the saved folder is not there now (put it back where it was or
+start a new run) and when the run was saved by an older build that kept the path as typed (start a
+new run). `--repo .` is named for the folder it names (it was named `repo`), in `camerata count`
+and `--plan-only` too, so write an exclusion pattern for it as `<folder name>/...`; a run given an old `repo/...`
+pattern is refused with the pattern and the name to write instead.
+`--repo ..` is still named `repo`, because `..` names no folder of its own; give `--repo-name` to
+name it.
+The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
+package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
 
 A client export is written only when every part is complete. While a part has failed or has not
 run, the export is refused (nothing is written) and the run stays resumable. `--internal` still
@@ -3750,9 +3856,19 @@ A whole rerun cannot finish a run when the newer build changes anything a model 
 
 - The final checks run again on the rows as saved: the convention accounting, the seal and the release gate. Only the convention accounting is run again, and the failure the first build stored for it is replaced by this build's result of the same check. The stored stage checks (the row accounting of each stage) are not run again: their stored result stands.
 - The delta: each clone check part that failed because the judge's reply could not be read. Its request is rebuilt exactly as the inspection built it from the unchanged repository, its stored reply is read with the current reader, and no model is asked. A confirmed clone gets the rule's standard fix text at export.
-- The secret search over build output, vendored code and lockfiles, when the saved run was made by a build without it. It opens the files of those three classes in the inspected clones, at the commits the run recorded, with no model call, and a new row joins the report through the same deterministic steps as the rows of a redone clone check. A row at the rule, path and line of a saved row is not added. "How this was done" names the classes of file that were searched on the newer build, the number of files opened and the rows added. `--dry-run` prints, before the real run, the most new rows it would add for each class ("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add up to 4 new row(s)"); it counts the rows found, before the same merge steps the real run applies, and the real run reports the rows it added. A run whose security floor did not run, or a clone that is no longer at the recorded commit, is not searched, and the command says so; the report then claims nothing about those files.
+- The secret search over build output, vendored code and lockfiles, when the saved run was made by a build without it. It opens the files of those three classes in the inspected clones, at the commits the run recorded, with no model call, and a new row joins the report through the same deterministic steps as the rows of a redone clone check. A row at the rule, path and line of a saved row is not added. "How this was done" names the classes of file that were searched on the newer build, the number of files opened and the rows added. `--dry-run` prints, before the real run, the new rows it would add for each class ("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add 4 new row(s)"); it counts them after the same merge steps the real run applies (a collapse or a stack exception can join or set aside a row found), so it says what the real run then adds, and the real run reports the rows it added. A run whose security floor did not run, or a clone that is no longer at the recorded commit, is not searched, and the command says so; the report then claims nothing about those files.
 - Rule fit (below): the engine's own match and the decisions the run already holds are applied with no model call. With `--judge-rule-fits` the rule fit judge is asked about the finder-named ids that have no decision yet, ten ids a call.
 - Nothing else runs: no tool preview, dependency audit, finder, fix stage or group review.
+
+**The rules it uses.** A recheck checks and exports with the rules the run ran with, as saved with the
+run (its rule snapshot), never the rule library installed now. A later change to the library (a rule added, dropped
+or moved to another domain) does not stop a recheck, does not change which rules it checks and does not
+reach its package. The installed library must still load in full, or the
+recheck is refused as any run is. A run saved before runs kept their rules is checked against the
+installed library, which must then be the run's own (the same digest); otherwise the recheck is refused
+and names the cause. If the run's saved rules are there but do not read back as the rules it ran with,
+the recheck is refused, nothing is changed and the installed library is never used in their place: run
+a new inspection.
 
 **A complete run.** A run that finished and wrote its package can be rechecked too, so it picks up
 what a newer build's checks add (for example the secret search above, or a change to dependency
@@ -3790,7 +3906,7 @@ scope or upgrade grouping). It runs the deterministic checks only and asks no mo
 
 A held run (every part done, and only the client release gate refused for reviewer decisions not made yet) is accepted too: with no failed clone check part left, only the final checks and the export run again, with no model call, and the run is saved held again if the gate still refuses for decisions. A run whose gate refused for any other reason (for example a key in a file name) is incomplete with the refusing checks named, and is accepted the same way.
 
-If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. If the release gate refuses, no export is written (the rechecked report is saved on the run). No API key is read unless a part is asked again. `--dry-run` prints what the recheck would do (per failed clone check part: its rows, candidates, batches rebuilt and whether it would read again, ask again or refuse) and the refusal a real recheck would make, then stops: no call, no credential, nothing written. The run, the ledger and "How this was done" name both builds and what ran again.
+If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the prompts differ, or, for a run saved before runs kept their rules, the rule library differs, a part was judged in part, or (client run) the build has uncommitted changes. It also refuses when a clone check part failed and the saved report does not record when it was sealed: the time tells the first build's answers from a later recheck's own re-ask, and without it the recheck cannot tell them apart, so it asks nothing and writes nothing (run a new inspection). If the release gate refuses, no export is written (the rechecked report is saved on the run). No API key is read unless a part is asked again or the rule fit judge is asked (`--judge-rule-fits`). The line printed when the key is read names what it is read for: a clone check re-ask (with the number of parts asked again; a part may take more than one call), the rule fit calls or both. `--dry-run` prints what the recheck would do (per failed clone check part: its rows, candidates, batches rebuilt and whether it would read again, ask again or refuse) and the refusal a real recheck would make, then stops: no call, no credential, nothing written. The run, the ledger and "How this was done" name both builds and what ran again.
 
 ```
 camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --export <ZIP>
