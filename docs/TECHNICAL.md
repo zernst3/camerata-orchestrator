@@ -1224,8 +1224,9 @@ issue.
 also advances the clock.
 
 **Every agent-driving runner wires the heartbeat (LIFECYCLE-7).** `investigation_run`,
-`update_branch_run`, `dev_implement_run`, and `pr_resolve_run` all pass
-`Arc::new(move || runs.touch_activity(&run_id, None))` onto their driver.
+`update_branch_run`, `dev_implement_run` and `pr_resolve_run` all get it from the shared prepare
+step (`run_engine::prepare`, see "One governed run engine") as
+`Arc::new(move || runs.touch_activity(&run_id, None))` and pass it onto their driver.
 `build_agent_driver` / `build_claude_driver` take an `Option<HeartbeatFn>` and wire it onto
 whichever concrete driver they build. The **CLI driver** beats per streamed output line; the
 **`ApiAgentDriver`** (OpenRouter / Anthropic-API in-process loop) has no line stream, so it
@@ -1389,7 +1390,9 @@ keeps the value. A setting saved while a run is going applies from the next run 
   the gateway binary builds with no injected factory (not the server path) keeps the CLI's own
   defaults.
 - **Per-unit budget.** The dev run and the greenfield run read it through
-  `Limits::per_unit_budget_dollars()` into the run's one spend meter.
+  `Limits::per_unit_budget_dollars()` into the run's one spend meter. The dev run reads it in
+  `RunBudget::from_limits` (`run_engine.rs`, #658) onto its run context, and the meter is built
+  from `ctx.budget.dollars`.
 - **Inspection stage effort.** Both inspection starts (`start_audit_job` and the synchronous
   `onboard_audit`) read the project's stage efforts with `inspection_stage_efforts` and run the
   inspection inside `ai_audit::with_run_stage_efforts` (a tokio task-local around the job's
@@ -9866,8 +9869,8 @@ project's `tier_map.strongest`).
    `investigation_run::execute_investigation_run(...)` is spawned.
 
 The investigation runner (`crates/server/src/investigation_run.rs`) drives a **single** gated
-`claude -p` agent built from the same fleet machinery as the dev run
-(`camerata_fleet::governed_role("Investigator")`). It is NOT the multi-stage development fleet. The
+`claude -p` agent built by the same shared prepare step as the dev run (`run_engine::prepare`
+with the `Investigator` role on the corpus rule subset). It is NOT the multi-stage development fleet. The
 agent's allowed tools are `gated_write` only; `Task`, `Write`, `Bash`, etc. are on the disallowed
 list. The agent reads the issue/story, surfaces decisions and tradeoffs, and records its output
 verbatim as an `InvestigationArtifact` note on the UoW. Decision-record extraction from that note
@@ -10034,9 +10037,9 @@ Two endpoints + one per-UoW UI control (`crates/server/src/update_branch_run.rs`
 fetch's transient authenticated URL, per the `workspace.rs` token rule); `git merge --no-edit
 <ref>` (`merge_source`). A clean merge auto-commits and reports success; a conflict spawns ONE
 gated agent to resolve the markers and `git add` — the agent does NOT commit or push; the SERVER
-completes the merge commit. The gated agent is built from the SAME
-`camerata_fleet::governed_role` + `camerata_agent::prepare_session` machinery the investigation
-runner uses, so it carries the identical `--allowedTools` = `gated_write` only and the identical
+completes the merge commit. The gated agent is built by the SAME shared prepare step
+(`run_engine::prepare`: `camerata_fleet::governed_role` + `camerata_agent::prepare_session`) the
+investigation runner uses, so it carries the identical `--allowedTools` = `gated_write` only and the identical
 denylist (`Task`, `Write`, `Bash`, ...); its only mutation path is layer-1, it cannot spawn
 sub-agents, and the repo dir jails its writes. None of `crates/agent`, `crates/gateway`, or
 `crates/fleet` internals were modified.
@@ -10104,6 +10107,44 @@ PR read/write lives in `crates/server/src/pr.rs`.
 
 See `docs/decisions/2026-06-22_per_uow_worktrees_and_pr_lifecycle.md`.
 
+### One governed run engine (#658)
+
+A governed run is one agent working on a unit under the gate. There are four kinds: the
+development run (`dev_implement_run.rs`), the PR-resolve run (`pr_resolve_run.rs`), the
+update-branch run's conflict resolver (`update_branch_run.rs`) and the investigation run
+(`investigation_run.rs`). Each builds one `RunContext` (`crates/server/src/run_engine.rs`) through
+its own builder (`implement_context`, `resolve_context`, `conflict_context`,
+`investigation_context`):
+
+| Field | What it holds | Development | PR-resolve, update-branch, investigation |
+|---|---|---|---|
+| `kind` | which run | `Implement` | `PrResolve`, `UpdateBranch`, `Investigation` |
+| `run_id`, `parent_run_id` | the run and the run that started it | parent `None` | parent `None` |
+| `unit` | the unit's story id | | |
+| `role` | role name and where its rules come from | `BrownfieldImplementer`, the project's selected rules for the repository plus the unit's focus rules | `PrFeedbackResolver`, `ConflictResolver`, `Investigator`, the corpus subset |
+| `brief` | the task on the first pass | `implement_prompt` | `resolve_prompt`, `conflict_prompt`, `investigation_prompt` |
+| `scope` | write jail and read-only folders | the worktree; the other clones readable | the same; investigation keeps every clone listed |
+| `budget` | agent passes and dollars | `max_iterations` passes, the project's per-unit budget | one pass, no budget of its own |
+| `transport` | `Cli` or `Api` | the project's backend (an OpenRouter model is always `Api`) | `Cli`: these three always run the `claude` command line driver |
+
+The parent run id is `None` for every run today; the coordinator's `start_agent` (#664) sets it and
+the saved run record (#660) keeps it. The transport is recorded the way `build_agent_driver_with`
+chooses it, which stays the authority (it refuses an API backend with no key).
+
+The first step, `run_engine::prepare(&ctx, &runs)`, is shared by all four kinds: find the gateway
+binary, build the governed role, prepare the gated session jailed to `ctx.scope` and wire the run's
+heartbeat. It returns `Prepared { role, rule_source, session, on_activity }` or a `PrepareError`
+(gateway, role or session). The development, PR-resolve and update-branch runs word it with
+`PrepareError::sentence` naming their agent (`implementer`, `resolver`); the investigation run
+words its own. Every message on a run's trail is unchanged. A test (`run_engine/shared_prepare_tests.rs`) fails if a run does that
+setup itself again. The development run then builds its driver (`build_agent_driver_with`, API or
+command line); the other three take the prepared command line driver.
+
+The development run's later steps (agent loop, checks, review, local commit) still run inside
+`execute_dev_implement_run`; they move into `run_engine` as steps on the same context in the second
+branch of #658. The checks step is where #659 plugs in the container check runner (#671): today
+the bounce loop calls `camerata_checks::runner_for_worktree(&dir)`.
+
 ### Brownfield in-place dev run vs. greenfield scaffold
 
 `start_governed_run` (`lib.rs`) dispatches on `is_brownfield(worktree: Option<&Path>)`:
@@ -10120,9 +10161,10 @@ See `docs/decisions/2026-06-22_per_uow_worktrees_and_pr_lifecycle.md`.
 every APPROVED `DecisionRecord` (Pending and Rejected are excluded). The agent is
 explicitly forbidden from committing or pushing; the server does both.
 
-Gate for the brownfield run: `camerata_fleet::governed_role("BrownfieldImplementer")` +
-`camerata_agent::prepare_session(..., Some(worktree_path))` — identical machinery
-as `pr_resolve_run` and `update_branch_run`. `gated_write` is the only write path;
+Gate for the brownfield run: the shared prepare step `run_engine::prepare` builds the
+`BrownfieldImplementer` role on the project's selected rules (`governed_rules::project_governed_role`)
+and `camerata_agent::prepare_session(..., Some(worktree_path))`, the identical step
+`pr_resolve_run`, `update_branch_run` and `investigation_run` call. `gated_write` is the only write path;
 `Task`/`Write`/`Bash`/`Edit`/`MultiEdit`/`NotebookEdit` are disallowed.
 
 See `docs/decisions/2026-06-22_brownfield_dev_run.md`.

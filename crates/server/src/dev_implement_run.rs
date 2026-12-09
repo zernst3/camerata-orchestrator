@@ -10,10 +10,11 @@
 //!
 //! # The gate is universal + unchanged
 //!
-//! Implementing brownfield code is still CODE-WRITING. The agent is built from the SAME
-//! `camerata_fleet` governed-role + [`camerata_agent::prepare_session`] machinery as
-//! pr_resolve_run and update_branch_run, with one difference: its Layer-1 rule subset is the
-//! project's selected rules plus every enforced gate rule (see [`crate::governed_rules`]):
+//! Implementing brownfield code is still CODE-WRITING. The agent is built by the SAME shared
+//! prepare step ([`crate::run_engine::prepare`], #658: `camerata_fleet` governed role + gated
+//! session) as pr_resolve_run, update_branch_run and investigation_run, with one difference: its
+//! Layer-1 rule subset is the project's selected rules plus every enforced gate rule (see
+//! [`crate::governed_rules`]):
 //!
 //! - `--allowedTools` = the read-only built-ins (Read/Grep/Glob/LS) PLUS `gated_write`
 //!   (`gated_write` is the only WRITE path).
@@ -25,10 +26,10 @@
 //! # On-demand full-repo read (the invariant) — quintuply important here
 //!
 //! The implementer WRITES code, so it must be able to read the real codebase first.
-//! `prepare_session(..., Some(dir))` binds the agent's cwd + `--add-dir` to the UoW's
-//! worktree, so its read-only built-ins (Read/Grep/Glob/LS) can open ANY file in the
-//! repo before/while it writes — not just the digest in the prompt. Reads are ungated;
-//! the only write path remains the jailed `gated_write`.
+//! The shared prepare step ([`crate::run_engine::prepare`]) binds the agent's cwd +
+//! `--add-dir` to the UoW's worktree, so its read-only built-ins (Read/Grep/Glob/LS) can open
+//! ANY file in the repo before/while it writes, not just the digest in the prompt. Reads are
+//! ungated; the only write path remains the jailed `gated_write`.
 //!
 //! # No-code-first gate
 //!
@@ -56,10 +57,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use camerata_agent::{prepare_session, HeartbeatFn};
 use camerata_checks::runner_for_worktree;
 use camerata_core::{AgentDriver, RuleId};
-use camerata_fleet::locate_gateway_bin;
 use camerata_worktracker::investigation::DecisionRecord;
 
 use crate::api_agent_driver::build_agent_driver_with;
@@ -67,6 +66,9 @@ use crate::llm::LlmPort;
 use crate::project::ReviewOnError;
 use crate::review_agent::{run_l3_review, L3ReviewInput, L3Verdict, ReviewSeverity};
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
+use crate::run_engine::{
+    GovernedRunKind, PrepareError, RoleRules, RunBudget, RunContext, RunRole, Transport, WriteScope,
+};
 use crate::uow::UowStore;
 
 /// One in-scope escalation for a governed dev run: a SELECTED rule whose SELECTED option carries an
@@ -1205,6 +1207,32 @@ fn no_project_limits() -> camerata_api_types::limits::Limits {
     camerata_api_types::limits::Limits::defaults()
 }
 
+/// The development run's [`RunContext`] (#658): the `BrownfieldImplementer` role on `rules`, the
+/// write `scope` and no parent run. The run itself sets the budget (its bounce ceiling and the
+/// project's per-unit budget) and the transport (the project's backend) with
+/// [`RunContext::with_budget`] and [`RunContext::with_transport`].
+pub(crate) fn implement_context(
+    run_id: &str,
+    story_id: &str,
+    brief: String,
+    model: &str,
+    scope: WriteScope,
+    rules: RoleRules,
+) -> RunContext {
+    RunContext::new(
+        GovernedRunKind::Implement,
+        run_id,
+        story_id,
+        RunRole {
+            name: "BrownfieldImplementer",
+            rules,
+        },
+        brief,
+        model,
+        scope,
+    )
+}
+
 /// Run the gated brownfield story-implementation on an existing local repo.
 ///
 /// `dir` is the UoW's WORKTREE (resolved by the caller via `resolve_uow_worktree`);
@@ -1441,95 +1469,89 @@ pub async fn execute_dev_implement_run(
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
 
-    // ── Spawn ONE gated implementation agent (identical gate machinery as
-    //    pr_resolve_run, update_branch_run, investigation_run) ────────────────────────
-    let gateway_bin = match locate_gateway_bin() {
-        Ok(bin) => bin,
-        Err(e) => {
-            fail(&runs, &uow, format!("gateway binary missing: {e}"));
-            return;
-        }
-    };
+    // ── Spawn ONE gated implementation agent through the shared prepare step (#658), the
+    //    same step pr_resolve_run, update_branch_run and investigation_run use ─────────────
     // THE SAME governed role machinery the fleet uses: allowedTools = gated tools only,
     // Task / Write / Bash / Edit / MultiEdit / NotebookEdit disallowed. Its Layer-1 rule
     // subset is THIS project's selected rules (the selection the inspection resolves) plus
     // every enforced gate rule; a project with no selection falls back to the built-in
-    // corpus subset. The source is recorded in the run's events.
-    let project = project_id.as_deref().and_then(|id| projects.get(id));
-    // A unit created from inspection findings adds the rules its findings violate (empty for every
-    // other unit).
+    // corpus subset. The source is recorded in the run's events. A unit created from
+    // inspection findings adds the rules its findings violate (empty for every other unit).
+    // Writes are jailed to the worktree via the session worktree: gated_write (layer-1) is its
+    // ONLY mutation path, confined to this UoW's worktree. The session temp dir is RAII-managed
+    // inside the prepared session (ARCH-RESOURCE-LIFECYCLE-1). MULTI-REPO READ: sibling
+    // project-repo clones are added READ-ONLY (`--add-dir`); they do NOT widen the write jail
+    // (still `dir`), and `dir` is dropped from them to avoid a dup add-dir.
+    //
+    // The compliance-safety gate (see `docs/design/2026-09-22_per-project-backend.md`): this
+    // run's project's own `backend` setting decides the transport. A project-less run (no
+    // active project) floors to `ProjectBackend::Cli`, the same zero-setup default a
+    // freshly-created project gets.
+    let run_project = project_id.as_deref().and_then(|id| projects.get(id));
     let focus_rules = uow
         .get(&story_id)
         .map(|u| u.source_rule_ids())
         .unwrap_or_default();
-    let role = match crate::governed_rules::project_governed_role(
-        "BrownfieldImplementer",
-        project.as_ref(),
-        Some(repo.as_str()),
-        &focus_rules,
+    let backend = run_project.as_ref().map(|p| p.backend).unwrap_or_default();
+    // The STABLE base prompt (LIFECYCLE-5): built once, it is the run's brief and the
+    // cache-friendly prefix that never changes across bounce iterations. On a bounce, the failed
+    // iteration's rule ids + verbatim toolchain / gate output are appended at the TAIL via
+    // `append_bounce_feedback` to form the pass-specific `task`, so the re-run agent gets the
+    // NEW failure information instead of re-reading the identical prompt.
+    let brief = implement_prompt(
+        &story_id,
+        &story_title,
+        &story_desc,
+        &target_branch,
+        &decisions,
+        grounding.as_deref(),
+        &escalations_in_scope,
+        &model,
+    );
+    let ctx = implement_context(
+        &run_id,
+        &story_id,
+        brief,
+        &model,
+        WriteScope::jailed_to(&dir, &read_dirs),
+        RoleRules::Project {
+            project: run_project.clone().map(Box::new),
+            repo: repo.clone(),
+            focus_rules,
+        },
     )
-    .await
-    {
-        Ok((r, source)) => {
-            event(&runs, "info", source.describe(r.rule_subset.len()));
-            r
-        }
+    .with_budget(RunBudget::from_limits(max_iterations, &run_limits))
+    .with_transport(Transport::for_model(&registry, &model, backend));
+    let prepared = match crate::run_engine::prepare(&ctx, &runs).await {
+        Ok(p) => p,
         Err(e) => {
-            fail(
-                &runs,
-                &uow,
-                format!("could not build the governed implementer role: {e}"),
-            );
+            if let PrepareError::Session {
+                rule_source: Some(line),
+                ..
+            } = &e
+            {
+                event(&runs, "info", line.clone());
+            }
+            fail(&runs, &uow, e.sentence("implementer"));
             return;
         }
     };
-    // Jail the agent's writes to the worktree via the session worktree: gated_write
-    // (layer-1) is its ONLY mutation path, confined to this UoW's worktree.
-    // The session temp dir is RAII-managed inside SessionSpawn._dir (ARCH-RESOURCE-LIFECYCLE-1).
-    // MULTI-REPO READ: sibling project-repo clones are added READ-ONLY (`--add-dir`); they do
-    // NOT widen the write jail (still `dir`). Drop `dir` from the list to avoid a dup add-dir.
-    let sibling_read_dirs: Vec<std::path::PathBuf> = read_dirs
-        .iter()
-        .filter(|d| d.as_path() != dir.as_path())
-        .cloned()
-        .collect();
-    let spawn = match prepare_session(
-        &gateway_bin,
-        &role,
-        Some(dir.as_path()),
-        &sibling_read_dirs,
-        None,
-    ) {
-        Ok(s) => s,
-        Err(e) => {
-            fail(
-                &runs,
-                &uow,
-                format!("could not prepare the implementer session: {e}"),
-            );
-            return;
-        }
-    };
+    if let Some(line) = &prepared.rule_source {
+        event(&runs, "info", line.clone());
+    }
+    let role = prepared.role;
+    let spawn = prepared.session;
+    // LIFECYCLE-7: the run's activity heartbeat, wired onto the built driver so a healthy long
+    // implement run keeps last_activity_ms fresh and is not reported stalled. The CLI path
+    // fires it per output line; the API path fires it per loop turn (both wired inside
+    // build_agent_driver).
+    let on_activity = prepared.on_activity;
     // Select driver based on model's provider: ClaudeCliDriver for "claude" provider
     // (subscription path, no per-token cost), ApiAgentDriver for "openrouter" provider
     // (native in-process loop, Layer-1 enforced via gateway lib).
     // TODO(provider-agnostic-followup): agentic-level tier-chain fallback and
     // orchestrator-via-API delegate/fan_out dispatch are not yet implemented.
     let mcp_config_path = spawn.mcp_config.display().to_string();
-    // LIFECYCLE-7: wire the run's activity heartbeat onto the built driver so a healthy long
-    // implement run keeps last_activity_ms fresh and is not reported stalled. The CLI path
-    // fires it per output line; the API path fires it per loop turn (both wired inside
-    // build_agent_driver). Mirrors investigation_run / update_branch_run / pr_resolve_run.
-    let store_hb = runs.clone();
-    let rid_hb = run_id.clone();
-    let on_activity: HeartbeatFn = Arc::new(move || store_hb.touch_activity(&rid_hb, None));
-    // The compliance-safety gate (see `docs/design/2026-09-22_per-project-backend.md`):
-    // this run's project's own `backend` setting. `project_id` is already threaded into this
-    // function for the project-memory sink above; a project-less run (no active project)
-    // floors to `ProjectBackend::Cli` — the same zero-setup default a freshly-created
-    // project gets.
-    let run_project = project_id.as_deref().and_then(|id| projects.get(id));
-    let backend = run_project.as_ref().map(|p| p.backend).unwrap_or_default();
     // The client-engagement lock (`crate::client_lock`): a client engagement's dev loop runs only
     // on the Anthropic API with an Anthropic model, and because it builds and tests the client's
     // code (the layer-2 checks below run the repository's own `cargo test`, `npm` scripts and
@@ -1542,7 +1564,7 @@ pub async fn execute_dev_implement_run(
         return;
     }
     let driver: Arc<dyn AgentDriver> = match build_agent_driver_with(
-        &model,
+        &ctx.model,
         &registry,
         &policy,
         credential_store.as_ref(),
@@ -1554,7 +1576,7 @@ pub async fn execute_dev_implement_run(
         // Stable per-run session id → OpenRouter sticky routing + KV-cache warmth.
         // The story_id is stable across all iterations of this run's bounce-and-revise
         // loop (same story, same session id, cache stays warm). It changes between runs.
-        Some(story_id.as_str()),
+        Some(ctx.unit.as_str()),
         // Opt the implementer into the READ-CLASS raise_escalation tool so it can self-escalate
         // when its work meets a selected rule's escalation condition (the rule-agnostic path).
         true,
@@ -1570,10 +1592,11 @@ pub async fn execute_dev_implement_run(
             // The run's limits, read at its start: each agent's loop stops after the Agent
             // turns, a CLI agent after the CLI turns and the CLI time.
             let mut controls = crate::api_agent_driver::DriverControls::for_run(&run_limits);
-            controls.read_roots = sibling_read_dirs.clone();
+            controls.read_roots = ctx.scope.read_dirs.clone();
             // The project's per-unit budget: the loop stops at it (children share it).
-            controls.spend = run_limits
-                .per_unit_budget_dollars()
+            controls.spend = ctx
+                .budget
+                .dollars
                 .and_then(|usd| crate::api_agent_driver::SpendMeter::with_limit(usd as f64).ok());
             controls
         },
@@ -1610,21 +1633,8 @@ pub async fn execute_dev_implement_run(
         ),
     );
 
-    // The STABLE base prompt (LIFECYCLE-5): built once, it is the cache-friendly prefix
-    // that never changes across bounce iterations. On a bounce, the failed iteration's
-    // rule ids + verbatim toolchain / gate output are appended at the TAIL via
-    // `append_bounce_feedback` to form the pass-specific `task`, so the re-run agent gets
-    // the NEW failure information instead of re-reading the identical prompt.
-    let base_task = implement_prompt(
-        &story_id,
-        &story_title,
-        &story_desc,
-        &target_branch,
-        &decisions,
-        grounding.as_deref(),
-        &escalations_in_scope,
-        &model,
-    );
+    // The run's brief is the STABLE base prompt (LIFECYCLE-5), built above.
+    let base_task = ctx.brief.clone();
     // The prompt actually handed to the agent this pass. First pass = the base prompt; each
     // bounce rebuilds it with the prior iteration's failure feedback appended at the tail.
     let mut task = base_task.clone();
