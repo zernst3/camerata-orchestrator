@@ -34,8 +34,7 @@ use serde::{Deserialize, Serialize};
 use super::guard::{guard, run_in_flight_refusal, GuardedTarget, Intent};
 use super::ops::OpGuard;
 use super::purge::{
-    execute, find_session_paths, is_session_id, plan, remove_path, sessions_still_named,
-    walk_totals,
+    execute, find_session_paths, is_session_id, list_still_needed, plan, remove_path, walk_totals,
 };
 use super::records::{
     format_bytes, group_thousands, now_rfc3339, PurgeOutcome, PurgedItem, PurgedKind,
@@ -1359,7 +1358,7 @@ pub async fn delete_all(
             } => {
                 let claude = state.storage_roots.claude_projects_dir.clone();
                 item.outcome = run_blocking(move || {
-                    match sessions_still_named(claude.as_deref(), &ids, unreadable.as_deref()) {
+                    match list_still_needed(claude.as_deref(), &path, &ids, unreadable.as_deref()) {
                         Some(why) => PurgeOutcome::Failed {
                             error: format!("{}: {why}", path.display()),
                         },
