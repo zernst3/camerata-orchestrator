@@ -22,6 +22,8 @@
 //!   known-name constants + error enum only).
 //! - [`model_registry`] — relocated from `camerata_server::model_registry` (the wire
 //!   shapes only).
+//! - [`not_checked`]: the text of a Not checked row whose rule did not run but has findings
+//!   from other checks (#911), shared by the server, the app, the PDF and the workbook.
 //! - [`workitems`] — relocated from `camerata_ui::cockpit::uow` (the UI-side `WorkItem`
 //!   wire mirror only; Phase C of the UI-core extraction so `camerata-ui-core` can hold
 //!   pulled items without a UI dep). Also carries the `POST /api/workitems/assign`
@@ -78,6 +80,7 @@ pub mod lifecycle;
 pub mod limits;
 pub mod llm;
 pub mod model_registry;
+pub mod not_checked;
 pub mod package_paths;
 pub mod process_alive;
 pub mod project;
