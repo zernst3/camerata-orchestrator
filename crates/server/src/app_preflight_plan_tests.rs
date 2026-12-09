@@ -439,3 +439,41 @@ fn an_engine_finder_app_inspection_saves_its_preflight_estimate_with_the_run() {
         );
     });
 }
+
+/// #852 with the models the user picked: the saved estimate is priced on the request's own scan
+/// and calibration models, the figure the pre-flight shows for that request, not the default
+/// models' (found by cargo-mutants on `new_run_estimate`).
+#[test]
+#[serial_test::serial(process_env)]
+fn an_app_inspection_on_picked_models_saves_the_estimate_for_those_models() {
+    on_big_stacks(async {
+        if !camerata_test_env::python3_on_path_for(
+            "an_app_inspection_on_picked_models_saves_the_estimate_for_those_models",
+        ) {
+            return;
+        }
+        let rig = crate::cockpit_resume_tests::app_rig("down", false);
+        let default_projection =
+            plan_route_projection(&rig.state, &crate::cockpit_resume_tests::audit_request()).await;
+        let mut req = crate::cockpit_resume_tests::audit_request();
+        req.model = Some("claude-haiku-5-5".to_string());
+        req.calibration_model = Some("claude-haiku-5-5".to_string());
+        let projected = plan_route_projection(&rig.state, &req).await;
+        assert!(projected > 0.0, "{projected}");
+        assert_ne!(
+            projected, default_projection,
+            "the picked models price differently from the defaults"
+        );
+
+        let job_id = start_audit_job(&rig.state, req, AuditJobOptions::default()).await;
+        let job = finished(&rig.state, &job_id).await;
+        assert_ne!(job.status, "running", "{:?}", job.message);
+
+        let record = the_saved_run();
+        assert_eq!(
+            record.estimate_usd,
+            Some(projected),
+            "the run carries the pre-flight estimate for the picked models"
+        );
+    });
+}
