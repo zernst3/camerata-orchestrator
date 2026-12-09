@@ -19,6 +19,9 @@ produce.
 - `py-service/`: the Python service (added the same way).
 - `supabase/functions/`: Supabase edge functions (Deno), such as the greeting function that
   calls a model API over plain HTTP (#723).
+- `next-site/`, `vite-app/` and `vite-ssr/`: the monorepo packages of the runtime cases (#786):
+  a Next.js app router package, a Vite single-page app beside it and a Vite app with its own
+  Express server.
 
 Stack detection (#370) adds its dependency files here too, so the sample arms the `ai-app`
 domain the same way a client repository does.

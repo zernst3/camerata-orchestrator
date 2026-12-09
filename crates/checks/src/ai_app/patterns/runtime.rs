@@ -1,26 +1,52 @@
-//! Where a JavaScript or TypeScript file runs: in the browser, on a server or in an edge
-//! function. Answers with the AI map's own types ([`Fact`] of [`Runtime`]), so the call-site
-//! extractor (#458) fills `CallContext::runtime` from the same decision the browser rule (#371)
-//! reports on.
+//! Where a source file runs: in the browser, on a server, in an edge function or as a queue
+//! worker. Answers with the AI map's own types ([`Fact`] of [`Runtime`]), so the map's
+//! call-context extractor (#786) fills `CallContext::runtime` from the same decision the browser
+//! rule (#371) reports on.
 //!
-//! # The decision, in order (#371)
+//! # JavaScript and TypeScript: the decision, in order (#371, #786)
+//!
+//! Every path rule below that depends on what a package holds is read inside the file's
+//! **package**: the folder of the nearest `package.json` above it, or the repository root when
+//! there is none ([`Package`]). In a monorepo, what one package holds never changes how a sibling
+//! package's files read (#807's request on #786).
 //!
 //! 1. **The file's directive.** `"use server"` is server code and `"use client"` is browser code,
 //!    wherever the file sits.
-//! 2. **Server paths.** A Supabase or Netlify function folder is an edge function. `pages/api/`,
+//! 2. **A queue worker.** A file that starts a BullMQ worker (`new Worker(...)` with `bullmq`
+//!    imported) runs as a worker. A Node worker thread is not a queue worker.
+//! 3. **Server paths.** A Supabase or Netlify function folder is an edge function. `pages/api/`,
 //!    `app/api/`, a route handler file (`route.ts` under `app/`), any `server/` folder, a top-level
 //!    `api/` folder and a `*.server.*` file are server code.
-//! 3. **Browser paths.** `pages/` outside `pages/api/` is browser code, and so is
-//!    `src/components/` in a repo with no app router. In a repo with an app router (any
-//!    `app/**/page.*` or `app/**/layout.*`), a `src/components/` file without `"use client"` is a
+//! 4. **Browser paths.** `pages/` outside `pages/api/` is browser code. So is `src/components/`
+//!    in a package with no app router. In a package with an app router (any `app/**/page.*` or
+//!    `app/**/layout.*` in that package), a `src/components/` file without `"use client"` is a
 //!    server component unless a client component imports it, so its path decides nothing there.
-//! 4. **Imports.** A file the steps above leave open, that is imported only by browser files, is
-//!    browser code; one imported only by server code (server or edge function) is server code.
-//!    Repeated until nothing changes. Imports from test files do not count.
-//! 5. Anything else is not determined, with the reason.
+//!    In a single-page app package (built with Vite or Create React App, with no server
+//!    framework, see [`Package`]), every file under the package's `src/` is browser code.
+//! 5. **Imports.** A file the steps above leave open is settled by its importers, repeated until
+//!    nothing changes. Imported only by browser code, it is browser code. Imported only by code
+//!    of one other runtime, it runs there. Imported only by server-side code of several runtimes,
+//!    it is server code. Imported by both browser and server-side code, it stays not determined,
+//!    with that reason. Imports from test files do not count.
+//! 6. Anything else is not determined, with the reason.
 //!
 //! An `app/` file without `"use client"` is not decided by its path: the app router makes it a
-//! server component unless a client component imports it, which step 4 settles.
+//! server component unless a client component imports it, which step 5 settles.
+//!
+//! Importing a model SDK never makes a file browser code: a server-only client library in a
+//! shared file says nothing about where the file runs.
+//!
+//! # Python
+//!
+//! Python runs on the product owner's side: a file that defines a Celery task or a Dramatiq actor
+//! runs as a worker, any other file is server code. Two cases are not determined: a file that
+//! imports Pyodide or PyScript (Python in the browser), and a file the highlighter cannot read.
+
+mod packages;
+mod worker;
+
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -30,23 +56,45 @@ use crate::arch_checker::matches_any_glob;
 use crate::extract::paths::is_test_path;
 use crate::extract::resolver::build_import_graph;
 
-/// Why a file's runtime is not determined.
+pub use packages::Package;
+
+/// Why a file's runtime is not determined, when nothing more specific applies.
 pub const NOT_SHOWN: &str =
     "the path, the directives and the imports do not show whether this file runs in the browser";
 
-/// The runtime the file's path and leading directive show, before imports are followed, in a
-/// repo with no app router.
+/// Why a `src/components/` file in an app router package is not determined.
+pub const APP_ROUTER_COMPONENT: &str = "this file's package has an app router, so a \
+     src/components/ file without \"use client\" is a server component unless a client \
+     component imports it, and the imports do not show which";
+
+/// Why a file imported from both sides is not determined.
+pub const BOTH_SIDES: &str = "the file is imported by both browser code and server code, so it \
+     may run on both sides";
+
+/// Why a Python file that imports Pyodide or PyScript is not determined.
+pub const PYTHON_IN_BROWSER: &str = "the file imports Pyodide or PyScript, so it may run in the \
+     browser; the code does not show which";
+
+/// Why a Python file the highlighter could not read is not determined.
+pub const PYTHON_UNREADABLE: &str = "the file could not be read within the highlighter's limits \
+     (time, line length and nesting depth), so whether it runs as a worker is not determined";
+
+/// The runtime the file's path and leading directive show, before imports are followed, for a
+/// file in a package with no app router that is not a single-page app.
 pub fn path_runtime(path: &str, content: &str) -> Fact<Runtime> {
-    path_runtime_in(path, content, false)
+    path_runtime_in(path, content, &Package::plain(""))
 }
 
-/// [`path_runtime`], told whether the repo has an app router: then `src/components/` is not
-/// browser code by its path.
-pub fn path_runtime_in(path: &str, content: &str, app_router: bool) -> Fact<Runtime> {
+/// [`path_runtime`] for a file of `package`: an app router there means `src/components/` is
+/// not browser code by its path, and a single-page app makes all of `src/` browser code.
+pub fn path_runtime_in(path: &str, content: &str, package: &Package) -> Fact<Runtime> {
     match leading_directive(content) {
         Some("use server") => return Fact::determined(Runtime::Server),
         Some("use client") => return Fact::determined(Runtime::Browser),
         _ => {}
+    }
+    if worker::starts_js_queue_worker(path, content) {
+        return Fact::determined(Runtime::Worker);
     }
     let lower = path.to_ascii_lowercase();
     let mut dirs: Vec<&str> = lower.split('/').collect();
@@ -65,33 +113,58 @@ pub fn path_runtime_in(path: &str, content: &str, app_router: bool) -> Fact<Runt
     if server {
         return Fact::determined(Runtime::Server);
     }
-    if dirs.contains(&"pages") || (!app_router && pair("src", "components")) {
+    let components = pair("src", "components");
+    let browser = dirs.contains(&"pages")
+        || (!package.app_router && components)
+        || (package.single_page_app && package.in_src(path));
+    if browser {
         return Fact::determined(Runtime::Browser);
+    }
+    if package.app_router && components {
+        return because(APP_ROUTER_COMPONENT);
     }
     not_shown()
 }
 
-/// The runtime of every JavaScript and TypeScript file of a repo, imports followed.
+/// The runtime of a Python file: a worker when it defines a queue task, otherwise server code.
+pub fn python_runtime(path: &str, content: &str) -> Fact<Runtime> {
+    match worker::python_signals(path, content) {
+        None => because(PYTHON_UNREADABLE),
+        Some(signals) if signals.in_browser => because(PYTHON_IN_BROWSER),
+        Some(signals) if signals.queue_task => Fact::determined(Runtime::Worker),
+        Some(_) => Fact::determined(Runtime::Server),
+    }
+}
+
+/// The runtime of every JavaScript, TypeScript and Python file of a repo, imports followed.
 pub struct RepoRuntimes {
     runtimes: BTreeMap<String, Fact<Runtime>>,
 }
 
 impl RepoRuntimes {
-    /// Decide every JavaScript and TypeScript file in `files`. The import graph is built only
-    /// when a file is left open by its path and directive.
+    /// Decide every JavaScript, TypeScript and Python file in `files`. The import graph is built
+    /// only when a JavaScript or TypeScript file is left open by its path and directive.
     pub fn new(files: &[(String, String)]) -> Self {
         let sources: Vec<(String, String)> = files
             .iter()
             .filter(|(path, _)| matches_any_glob(JS_TS_GLOBS, path))
             .cloned()
             .collect();
-        let app_router = sources.iter().any(|(path, _)| is_app_router_file(path));
+        let packages = packages::Packages::new(files);
         let mut runtimes: BTreeMap<String, Fact<Runtime>> = sources
             .iter()
-            .map(|(path, content)| (path.clone(), path_runtime_in(path, content, app_router)))
+            .map(|(path, content)| {
+                let package = packages.of(path);
+                (path.clone(), path_runtime_in(path, content, package))
+            })
             .collect();
         if runtimes.values().any(|r| !r.is_determined()) {
             follow_imports(&sources, &mut runtimes);
+        }
+        for (path, content) in files {
+            if is_python(path) {
+                runtimes.insert(path.clone(), python_runtime(path, content));
+            }
         }
         RepoRuntimes { runtimes }
     }
@@ -102,8 +175,13 @@ impl RepoRuntimes {
     }
 }
 
-/// Step 4: settle an open file from its importers, until nothing changes. A file is settled
-/// only when every importer is settled and all are on one side.
+fn is_python(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".py")
+}
+
+/// Step 5: settle an open file from its importers, until nothing changes. A file is settled
+/// only when every importer is settled and all are on one side. A file still open with
+/// importers on both sides then says so.
 fn follow_imports(sources: &[(String, String)], runtimes: &mut BTreeMap<String, Fact<Runtime>>) {
     let mut importers: HashMap<String, Vec<String>> = HashMap::new();
     for edge in build_import_graph(sources) {
@@ -128,22 +206,56 @@ fn follow_imports(sources: &[(String, String)], runtimes: &mut BTreeMap<String, 
                 .iter()
                 .map(|f| runtimes.get(f).and_then(|r| r.value().copied()))
                 .collect();
-            let Some(sides) = sides else {
-                continue;
-            };
-            if sides.iter().all(|s| *s == Runtime::Browser) {
-                settled.push((path.clone(), Runtime::Browser));
-            } else if sides.iter().all(|s| *s != Runtime::Browser) {
-                settled.push((path.clone(), Runtime::Server));
+            if let Some(side) = sides.as_deref().and_then(one_side) {
+                settled.push((path.clone(), side));
             }
         }
         if settled.is_empty() {
-            return;
+            break;
         }
         for (path, runtime) in settled {
             runtimes.insert(path, Fact::determined(runtime));
         }
     }
+    let both: Vec<String> = runtimes
+        .iter()
+        .filter(|(path, runtime)| {
+            !runtime.is_determined() && imported_from_both_sides(path, &importers, runtimes)
+        })
+        .map(|(path, _)| path.clone())
+        .collect();
+    for path in both {
+        runtimes.insert(path, because(BOTH_SIDES));
+    }
+}
+
+/// Whether the settled importers of `path` include both browser code and server-side code.
+fn imported_from_both_sides(
+    path: &str,
+    importers: &HashMap<String, Vec<String>>,
+    runtimes: &BTreeMap<String, Fact<Runtime>>,
+) -> bool {
+    let known: Vec<Runtime> = importers
+        .get(path)
+        .into_iter()
+        .flatten()
+        .filter_map(|f| runtimes.get(f).and_then(|r| r.value().copied()))
+        .collect();
+    known.iter().any(|r| !r.is_server_side()) && known.iter().any(|r| r.is_server_side())
+}
+
+/// The one runtime a file imported by `sides` runs in, when they agree: all browser, all one
+/// server-side runtime, or server code when they are server-side runtimes of more than one kind.
+/// `None` when browser and server-side importers are mixed.
+fn one_side(sides: &[Runtime]) -> Option<Runtime> {
+    let first = *sides.first()?;
+    if sides.iter().all(|s| *s == first) {
+        return Some(first);
+    }
+    sides
+        .iter()
+        .all(|s| s.is_server_side())
+        .then_some(Runtime::Server)
 }
 
 /// The file's leading directive (`use client`, `use server`): a quoted string that comes before
@@ -169,214 +281,10 @@ fn leading_directive(content: &str) -> Option<&str> {
     (body[end..].starts_with(quote)).then(|| body[..end].trim())
 }
 
-/// Whether `path` is an app router page or layout (`app/**/page.*`, `app/**/layout.*`).
-fn is_app_router_file(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    let mut dirs: Vec<&str> = lower.split('/').collect();
-    let file = dirs.pop().unwrap_or_default();
-    let stem = file.split('.').next().unwrap_or_default();
-    (stem == "page" || stem == "layout") && dirs.contains(&"app") && !is_test_path(path)
+fn because(reason: &str) -> Fact<Runtime> {
+    Fact::not_determined(Reason::new(reason).expect("the reason is not empty"))
 }
 
 fn not_shown() -> Fact<Runtime> {
-    Fact::not_determined(Reason::new(NOT_SHOWN).expect("the reason is not empty"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rt(path: &str, content: &str) -> Option<Runtime> {
-        path_runtime(path, content).value().copied()
-    }
-
-    #[test]
-    fn the_directive_decides_wherever_the_file_sits() {
-        assert_eq!(
-            rt("server/chat.ts", "\"use client\";\n"),
-            Some(Runtime::Browser)
-        );
-        assert_eq!(
-            rt("src/components/A.tsx", "// note\n'use server'\n"),
-            Some(Runtime::Server)
-        );
-        // A directive after code is not a directive.
-        assert_eq!(rt("lib/a.ts", "const a = 1;\n\"use client\";\n"), None);
-        // One inside a comment is not either.
-        assert_eq!(rt("lib/a.ts", "// \"use client\"\nconst a = 1;\n"), None);
-        assert_eq!(rt("lib/a.ts", "/* \"use client\" */\nconst a = 1;\n"), None);
-    }
-
-    #[test]
-    fn server_paths_are_server_code() {
-        for path in [
-            "pages/api/chat.ts",
-            "web/src/pages/api/chat.ts",
-            "app/api/chat/route.ts",
-            "web/app/chat/route.js",
-            "server/ai.ts",
-            "packages/web/src/server/ai.ts",
-            "api/chat.ts",
-            "src/lib/ai.server.ts",
-        ] {
-            assert_eq!(rt(path, "export {};\n"), Some(Runtime::Server), "{path}");
-        }
-        for path in [
-            "supabase/functions/chat/index.ts",
-            "netlify/functions/chat.ts",
-        ] {
-            assert_eq!(
-                rt(path, "export {};\n"),
-                Some(Runtime::EdgeFunction),
-                "{path}"
-            );
-        }
-    }
-
-    #[test]
-    fn browser_paths_are_browser_code() {
-        for path in [
-            "pages/index.tsx",
-            "web/pages/chat/[id].tsx",
-            "src/components/ChatBox.tsx",
-            "web/src/components/chat/Box.jsx",
-        ] {
-            assert_eq!(rt(path, "export {};\n"), Some(Runtime::Browser), "{path}");
-        }
-    }
-
-    #[test]
-    fn src_components_is_not_decided_by_its_path_in_an_app_router_repo() {
-        let fact = path_runtime_in("web/src/components/Ask.tsx", "export {};\n", true);
-        assert_eq!(fact.reason().map(Reason::as_str), Some(NOT_SHOWN));
-        assert_eq!(
-            path_runtime_in("web/src/components/Ask.tsx", "\"use client\";\n", true).value(),
-            Some(&Runtime::Browser)
-        );
-        assert_eq!(
-            path_runtime_in("web/pages/index.tsx", "export {};\n", true).value(),
-            Some(&Runtime::Browser)
-        );
-        assert!(is_app_router_file("web/app/page.tsx"));
-        assert!(is_app_router_file("app/chat/layout.jsx"));
-        assert!(!is_app_router_file("web/pages/page.tsx"));
-        assert!(!is_app_router_file("web/app/chat/Box.tsx"));
-    }
-
-    #[test]
-    fn other_paths_are_not_determined_with_the_reason() {
-        for path in [
-            "src/lib/ai.ts",
-            "app/page.tsx",
-            "components/Box.tsx",
-            "index.js",
-        ] {
-            let fact = path_runtime(path, "export {};\n");
-            assert_eq!(fact.reason().map(Reason::as_str), Some(NOT_SHOWN), "{path}");
-        }
-    }
-
-    fn repo(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs
-            .iter()
-            .map(|(p, c)| (p.to_string(), c.to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn a_file_imported_only_by_browser_code_is_browser_code() {
-        let files = repo(&[
-            (
-                "src/components/Ask.tsx",
-                "import { ask } from \"../lib/ask\";\n",
-            ),
-            (
-                "src/lib/ask.ts",
-                "import { k } from \"./key\";\nexport const ask = 1;\n",
-            ),
-            ("src/lib/key.ts", "export const k = 1;\n"),
-            ("src/lib/ask.test.ts", "import { ask } from \"./ask\";\n"),
-        ]);
-        let runtimes = RepoRuntimes::new(&files);
-        assert_eq!(
-            runtimes.runtime_of("src/lib/ask.ts").value(),
-            Some(&Runtime::Browser)
-        );
-        // Followed until nothing changes.
-        assert_eq!(
-            runtimes.runtime_of("src/lib/key.ts").value(),
-            Some(&Runtime::Browser)
-        );
-    }
-
-    #[test]
-    fn a_file_imported_only_by_server_code_is_server_code() {
-        let files = repo(&[
-            (
-                "app/api/chat/route.ts",
-                "import { client } from \"../../../lib/ai\";\n",
-            ),
-            (
-                "supabase/functions/x/index.ts",
-                "import { client } from \"../../../lib/ai.ts\";\n",
-            ),
-            ("lib/ai.ts", "export const client = 1;\n"),
-        ]);
-        let runtimes = RepoRuntimes::new(&files);
-        assert_eq!(
-            runtimes.runtime_of("lib/ai.ts").value(),
-            Some(&Runtime::Server)
-        );
-    }
-
-    /// #807's request on #786: an app router in one package of a monorepo says nothing about a
-    /// sibling package. The Vite package's `src/components/` call stays browser code.
-    #[test]
-    fn an_app_router_in_one_package_does_not_open_a_sibling_packages_components() {
-        let files = repo(&[
-            (
-                "site/package.json",
-                "{\"dependencies\": {\"next\": \"15.0.0\"}}",
-            ),
-            ("site/app/page.tsx", "export default function Page() {}\n"),
-            ("site/src/components/Help.tsx", "export {};\n"),
-            (
-                "spa/package.json",
-                "{\"devDependencies\": {\"vite\": \"5.0.0\"}}",
-            ),
-            ("spa/src/components/Ask.tsx", "export {};\n"),
-        ]);
-        let runtimes = RepoRuntimes::new(&files);
-        assert_eq!(
-            runtimes.runtime_of("spa/src/components/Ask.tsx").value(),
-            Some(&Runtime::Browser)
-        );
-        // The app router package itself is unchanged: its component is not decided by its path.
-        assert!(!runtimes
-            .runtime_of("site/src/components/Help.tsx")
-            .is_determined());
-    }
-
-    #[test]
-    fn a_file_imported_by_both_sides_or_by_nothing_is_not_determined() {
-        let files = repo(&[
-            (
-                "src/components/Ask.tsx",
-                "import { a } from \"../lib/shared\";\n",
-            ),
-            (
-                "pages/api/chat.ts",
-                "import { a } from \"../../src/lib/shared\";\n",
-            ),
-            ("src/lib/shared.ts", "export const a = 1;\n"),
-            ("src/lib/alone.ts", "export const b = 1;\n"),
-        ]);
-        let runtimes = RepoRuntimes::new(&files);
-        assert!(!runtimes.runtime_of("src/lib/shared.ts").is_determined());
-        assert!(!runtimes.runtime_of("src/lib/alone.ts").is_determined());
-        assert_eq!(
-            runtimes.runtime_of("src/components/Ask.tsx").value(),
-            Some(&Runtime::Browser)
-        );
-    }
+    because(NOT_SHOWN)
 }

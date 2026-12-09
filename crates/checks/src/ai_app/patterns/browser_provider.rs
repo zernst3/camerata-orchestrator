@@ -120,7 +120,7 @@ impl ArchChecker for BrowserProviderChecker {
         for (path, content) in candidates {
             let fact = runtimes.runtime_of(path);
             let runtime = fact.value();
-            let server_code = matches!(runtime, Some(Runtime::Server | Runtime::EdgeFunction));
+            let server_code = runtime.is_some_and(|r| r.is_server_side());
             let Some(view) = CodeView::new(path, content) else {
                 // Worth reading but unreadable: what it holds is not known, so say so once.
                 if !server_code {

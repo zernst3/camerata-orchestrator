@@ -833,3 +833,41 @@ fn the_finding_text_follows_the_client_text_rules() {
         assert!(text.contains("re-run the inspection"), "{text}");
     }
 }
+
+// ── Runtime per package and the worker runtime (#786) ──────────────────────────────────────
+
+#[test]
+fn a_switch_in_a_vite_package_beside_an_app_router_package_is_caught() {
+    // #807's known limit: an app router in one package used to open every src/components/ file
+    // in the repo, so this Defect read as Not assessed.
+    let body = "import OpenAI from \"openai\";\n\
+export const client = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\n";
+    let v = check(&[
+        (
+            "site/package.json",
+            "{\"dependencies\": {\"next\": \"15.0.0\"}}",
+        ),
+        ("site/app/page.tsx", "export default function Page() {}\n"),
+        (
+            "kiosk/package.json",
+            "{\"devDependencies\": {\"vite\": \"5.0.0\"}}",
+        ),
+        ("kiosk/src/components/Ask.tsx", body),
+    ]);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::Defect);
+    assert_eq!(v[0].file, "kiosk/src/components/Ask.tsx");
+}
+
+#[test]
+fn the_switch_in_a_queue_worker_is_not_caught() {
+    let body = "import { Worker } from \"bullmq\";\nimport OpenAI from \"openai\";\n\
+export const client = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\n\
+export const w = new Worker(\"acme\", async () => client);\n";
+    let v = one("src/components/digest.ts", body);
+    assert!(v.is_empty(), "{v:?}");
+    // Twin: the same file without the worker is browser code by its path, and caught.
+    let plain = "import OpenAI from \"openai\";\n\
+export const client = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\n";
+    assert_eq!(one("src/components/digest.ts", plain).len(), 1);
+}

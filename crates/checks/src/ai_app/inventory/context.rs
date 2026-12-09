@@ -1,6 +1,7 @@
-//! Where a call runs and what reaches it: the runtime (browser, server or edge function) and
-//! the endpoints that trigger it. Read by the browser check (#371) and the caller check
-//! (#726). No extractor story owns these facts yet, so they stay not determined until one does.
+//! Where a call runs and what reaches it: the runtime (browser, server, edge function or worker)
+//! and the endpoints that trigger it. Read by the browser check (#371) and the caller check
+//! (#726). #786 fills them (`ai_app::extractors::call_context`): the runtime today, the
+//! endpoints in its next part.
 
 use super::fact::{Fact, Traced};
 use super::identity::LineRef;
@@ -23,12 +24,26 @@ pub struct CallContext {
 /// The runtime a file runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Runtime {
+    /// Shipped to and run in a visitor's browser.
     #[serde(rename = "browser")]
     Browser,
+    /// Run on a machine the product's owner runs: a web server, an API route, a script.
     #[serde(rename = "server")]
     Server,
+    /// Run in an edge function (Supabase or Netlify functions).
     #[serde(rename = "edge function")]
     EdgeFunction,
+    /// Run as a background job off the request path: a queue worker (BullMQ, Celery,
+    /// Dramatiq). Server side, like [`Runtime::Server`], but no request reaches it directly.
+    #[serde(rename = "worker")]
+    Worker,
+}
+
+impl Runtime {
+    /// Whether code in this runtime runs on the product owner's side, never in a browser.
+    pub fn is_server_side(self) -> bool {
+        !matches!(self, Runtime::Browser)
+    }
 }
 
 /// An endpoint or function that triggers a call.

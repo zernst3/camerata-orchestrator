@@ -17,8 +17,7 @@
 //!
 //! Each section has its own file so the story that fills it edits only that file:
 //! [`model_id`] (#458), [`prompts`] (#459), [`tools`] (#460), [`inputs`] (#461), [`outputs`]
-//! (#724), [`context`] and [`limits`] (read by #371, #382 and #726; no extractor story owns them
-//! yet).
+//! (#724), [`context`] and [`limits`] (#786, read by #371, #382 and #726).
 //!
 //! # Determinism
 //!
@@ -72,7 +71,9 @@ use std::collections::BTreeMap;
 ///
 /// Bump it when a field is renamed or removed, a field's type changes, a field without a
 /// default is added or an enum gains a value: an older reader cannot read those.
-pub const SCHEMA_VERSION: u32 = 1;
+///
+/// Version 2 (#786): [`Runtime`] gained `worker`.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// The language of the file a call site is in. The extractors cover these three (#458).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

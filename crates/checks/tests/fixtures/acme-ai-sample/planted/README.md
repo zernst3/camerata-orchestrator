@@ -18,3 +18,12 @@ expect = "entry"                     # "finding", "no finding", "entry" or "not 
 
 Each extractor and rule story adds its own cases. The first is #723's
 `edge-function-provider-fetch`, which stack detection reads too.
+
+## Runtime cases (#786)
+
+A case with `issue = 786` holds a call site's runtime. It adds one field:
+
+- `runtime = "browser"` (or `"server"`, `"edge function"`, `"worker"`) with `expect = "entry"`:
+  the map's call site at the line has that runtime.
+- `reason = "app router"` with `expect = "not determined"`: the runtime is not determined and
+  its reason contains those words.
