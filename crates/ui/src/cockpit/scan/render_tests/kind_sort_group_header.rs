@@ -1177,7 +1177,7 @@ fn req_pass2_8_severity_filter_vocabulary_matches_the_cell_it_filters() {
 ///
 /// The one place the ladder prefix IS visible is the Severity filter's checkbox list, whose
 /// option labels are the raw values chorale filters on — it now reads "1 critical / 2 high /
-/// 3 medium / 4 low". That is the accepted cost of chorale 0.2.3 having no sort-key hook
+/// 3 medium / 4 low". That is the accepted cost of chorale having no sort-key hook
 /// separate from the cell value; the list was already in this order, and it is honest about
 /// the ladder rather than wrong about it.
 #[test]
@@ -1609,6 +1609,7 @@ fn req_pass2_9_header_renders_the_sentence_count_and_decisions_on_one_line() {
             for (i , (info , rows)) in infos.into_iter().enumerate() {
                 QueueRuleHeader {
                     key: "{i}",
+                    group_slug: "g".to_string(),
                     info,
                     row_count: rows,
                     on_open_hub: Callback::new(move |()| {}),
@@ -1662,6 +1663,7 @@ fn req_pass2_9_header_of_a_defect_rule_has_no_decisions() {
     fn PlainHarness() -> Element {
         rsx! {
             QueueRuleHeader {
+                group_slug: "g".to_string(),
                 info: RuleHeaderInfo::for_rule("SQL-INJECTION-1", &[], &[]),
                 row_count: 3usize,
                 on_open_hub: Callback::new(move |()| {}),

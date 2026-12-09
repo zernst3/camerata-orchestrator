@@ -5,7 +5,7 @@
 
 use serde_json::json;
 
-use super::support::{Seed, Stack};
+use super::support::{Seed, SeededProject, Stack};
 
 /// Open the seeded project, run the zero-token inspection and open the Queue kind tab.
 fn open_queue() -> Stack {
@@ -65,12 +65,12 @@ fn g_goes_to_the_rules_header_and_esc_comes_back_to_the_grid() {
     stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
     // Open the first group and put the cursor on its first row, as a reviewer does.
     // The rule's group opens onto its file's group, which opens onto the rows.
-    stack.js("document.querySelectorAll('.chorale-group-toggle')[0].click()");
+    stack.click("tr.chorale-group-header[aria-level=\"1\"] .chorale-group-toggle", "");
     stack.wait_for(
         "the file group",
         "T.count('.queue-split-table .chorale-group-toggle') > 1",
     );
-    stack.js("document.querySelectorAll('.chorale-group-toggle')[1].click()");
+    stack.click("tr.chorale-group-header[aria-level=\"2\"] .chorale-group-toggle", "");
     stack.wait_for(
         "a data row",
         "T.count('.queue-split-table tbody tr:not(.chorale-group-header)') > 0",
@@ -84,6 +84,8 @@ fn g_goes_to_the_rules_header_and_esc_comes_back_to_the_grid() {
         "the focus on the header's rule id",
         "document.activeElement && document.activeElement.id.startsWith('queue-hdr-rule-')",
     );
+    // The rule the cursor was in: the first group, opened above.
+    assert_eq!(focused(&stack), "queue-hdr-rule-SEC-NO-HARDCODED-SECRETS-1");
     stack.key("Escape");
     stack.wait_for(
         "the focus back on the grid",
@@ -110,6 +112,180 @@ fn collapse_all_closes_every_group_and_expand_all_opens_them() {
     stack.wait_for(
         "every group shut",
         "T.count('.queue-split-table tr.chorale-group-header[aria-expanded=\"true\"]') === 0",
+    );
+    stack.assert_no_model_calls();
+}
+
+// ── The moved controls, on a seeded inspection that has them ─────────────────────────────────
+//
+// The zero-token inspection above finds only defects and no rule with alternatives, so the
+// header's rule-level buttons, the Option popover and the Rule options view are driven on a
+// saved inspection: the project's onboarding draft is written with a report that holds one
+// deviation rule (three sites), one defect, and two rules with alternatives, one of which no
+// finding violates. The app opens it as it opens any saved inspection.
+
+/// The seed: the base project plus a saved inspection with the controls above.
+pub const QUEUE_CONTROLS: Seed = Seed::variant("base").then(save_the_inspection);
+
+fn save_the_inspection(project: &SeededProject) {
+    let deviation = |line: u32| {
+        json!({
+            "repo": "acme/portal", "path": "src/api.rs", "line": line, "rule_id": "API-1",
+            "severity": "high", "snippet": format!("route at {line}"), "detail": "A route.",
+            "status": "active", "kind": "deviation", "deviating_sites": 3,
+            "assessed_sites": 40, "convention_label": "URI versioning"
+        })
+    };
+    let rule = |id: &str, title: &str| {
+        json!({
+            "id": id, "title": title, "kind": "semantic",
+            "options": [
+                {"id": "versioned", "label": "URI-versioned endpoints", "directive": "d", "why": ""},
+                {"id": "header", "label": "Header-versioned", "directive": "d", "why": ""},
+            ],
+        })
+    };
+    let recommendation = json!({
+        "repo": "", "recommended_option_id": "versioned",
+        "recommendation_reasoning": "Most endpoints already do.", "hallucinated": false,
+        "operator_chosen": false, "evidence": null, "applicable": true,
+    });
+    let report = json!({
+        "files_scanned": 12, "gated": false, "repos": ["acme/portal"],
+        "findings": [
+            deviation(10), deviation(20), deviation(30),
+            {
+                "repo": "acme/portal", "path": "src/db.rs", "line": 5, "rule_id": "SQL-1",
+                "severity": "high", "snippet": "format!(\"select {x}\")", "detail": "Concatenated SQL.",
+                "status": "active", "kind": "defect"
+            },
+        ],
+        "proposed_rules": [rule("API-1", "Version the API"), rule("CLEAN-1", "A rule nothing violates")],
+        "recommendations": { "API-1": recommendation, "CLEAN-1": recommendation },
+    });
+    project.post(
+        "/api/onboard/draft",
+        &json!({ "scan": report, "audit": report }),
+    );
+}
+
+/// Open the saved inspection's Queue.
+fn open_saved_queue() -> Stack {
+    let stack = Stack::open_app(QUEUE_CONTROLS);
+    stack.wait_text(".pg-card-name", "Acme Portal");
+    stack.open_project("Acme Portal", &super::full_app::INSPECTION);
+    stack.wait_for(
+        "the saved inspection's Queue tab",
+        "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
+    );
+    stack.click(".kind-tab", "Queue");
+    stack.wait_for(
+        "the deviation rule's header",
+        "T.count('.queue-hdr[data-rule=\"API-1\"]') > 0",
+    );
+    stack
+}
+
+#[test]
+fn the_header_buttons_the_option_popover_and_the_rule_options_view_work_in_the_browser() {
+    let stack = open_saved_queue();
+    let header = ".queue-hdr[data-rule=\"API-1\"]";
+    let text = stack.text(header);
+    for want in [
+        "API-1",
+        "3 rows",
+        "Review stacked",
+        "Confirm all 3",
+        "False positive all 3",
+        "Option: URI-versioned endpoints",
+    ] {
+        assert!(text.contains(want), "the header says {want:?}: {text}");
+    }
+
+    // Option: the popover opens, is fully visible (not cut by the table's scroll box), Change
+    // stages an override, Esc closes it and keeps the keyboard on the Option button.
+    stack.click(
+        "[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]",
+        "",
+    );
+    stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
+    assert!(
+        stack.js_bool(
+            "(() => { const s = document.querySelector('.queue-opt-pop select'); const r = s.getBoundingClientRect(); const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at === s; })()"
+        ),
+        "the open popover is not clipped: its Change select is the topmost element at its centre"
+    );
+    stack.js(
+        "(() => { const s = document.querySelector('.queue-opt-pop select'); s.value = 'header'; s.dispatchEvent(new Event('change', { bubbles: true })); })()",
+    );
+    stack.wait_for(
+        "the staged override's re-run bar",
+        "document.body.innerText.includes('Re-run inspection for 1 changed rule')",
+    );
+    stack.key("Escape");
+    stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
+    assert!(
+        stack.js_bool("document.activeElement.getAttribute('data-control') === 'queue-hdr-option'")
+    );
+
+    // A click outside closes it too.
+    stack.click(
+        "[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]",
+        "",
+    );
+    stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
+    stack.click(".queue-hdr-count", "");
+    stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
+
+    // The Rule options view lists both rules, the one nothing violates included, and its
+    // Change stages another override.
+    stack.click("[data-control=\"rule-options-tab\"]", "");
+    stack.wait_for(
+        "the view",
+        "T.count('[data-control=\"rule-options-view\"]') > 0",
+    );
+    let view = stack.text("[data-control=\"rule-options-view\"]");
+    assert!(view.contains("API-1") && view.contains("CLEAN-1"), "{view}");
+    stack.js(
+        "(() => { const s = document.querySelector('[data-control=\"rule-options-change\"][data-rule=\"CLEAN-1\"]'); s.value = 'header'; s.dispatchEvent(new Event('change', { bubbles: true })); })()",
+    );
+    stack.wait_for(
+        "two changed rules",
+        "document.body.innerText.includes('Re-run inspection for 2 changed rules')",
+    );
+    // Only one view button is lit while the view is open.
+    assert_eq!(stack.js("T.count('.triage-tab.active')").as_u64(), Some(1));
+    stack.click(".triage-tab", "Unresolved");
+    stack.wait_for(
+        "the Queue again",
+        "T.count('.queue-hdr[data-rule=\"API-1\"]') > 0",
+    );
+
+    // Review stacked opens the stacked view; Esc closes it.
+    stack.click("[data-control=\"queue-hdr-stack\"]", "");
+    stack.wait_for("the stacked view", "T.count('.sk-panel') > 0");
+    stack.key("Escape");
+    stack.wait_for("the stacked view closed", "T.count('.sk-panel') === 0");
+
+    // False positive all N asks for the reason first; nothing moves until it is written.
+    stack.click("[data-control=\"queue-hdr-false-positive-all\"]", "");
+    stack.wait_for("the reason prompt", "T.count('textarea') > 0");
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn confirm_all_on_the_header_moves_the_rules_rows_out_of_unresolved() {
+    let stack = open_saved_queue();
+    stack.click("[data-control=\"queue-hdr-confirm-all\"]", "");
+    stack.wait_for(
+        "the rule's rows left Unresolved",
+        "T.count('.queue-hdr[data-rule=\"API-1\"]') === 0",
+    );
+    // They are in Confirmed, and the button that undoes it is up.
+    assert!(
+        stack.js_bool("document.body.innerText.includes('Confirmed 3')"),
+        "the Confirmed view counts the three rows: {}",
+        stack.page_text()
     );
     stack.assert_no_model_calls();
 }

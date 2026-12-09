@@ -5,6 +5,16 @@ use crate::delivery_notice::Delivery;
 use camerata_api_types::cost_checkpoint::CostCheckpoint;
 
 /// The html id of the Review tab's button (an expression, so a test can find it by it).
+/// Whether the triage button for `st` is the lit one. The Rule options view is one more view of
+/// the same switch, so while it is open no triage view is lit.
+pub(in crate::cockpit) fn triage_tab_active(
+    current: TriageState,
+    st: TriageState,
+    rule_options_open: bool,
+) -> bool {
+    current == st && !rule_options_open
+}
+
 const REVIEW_OPEN_ID: &str = "review-open";
 
 /// Renders one brownfield scan's results: the audit summary, the findings table,
@@ -837,7 +847,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // multi-option AND the audit recorded a recommendation for it, which is the common case —
     // the hub must say nothing rather than render an empty line.
     //
-    // Built from exactly the three sources `RuleAlternativesPanel` joins, through the SAME
+    // Built from exactly the three sources the Rule options view joins, through the SAME
     // pure `alternative_controls_row`, so the hub and the panel cannot disagree about which
     // option a rule is evaluated against. `staged` is `None` here because the staged-override
     // map is the panel's own state: the hub reports what the scan did, and the panel is where
@@ -1971,7 +1981,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         for st in TriageState::all() {
                                             {
                                                 let count = triage_counts.of(st);
-                                                let active = triage_view() == st;
+                                                let active = triage_tab_active(triage_view(), st, rule_options_open());
                                                 rsx! {
                                                     button {
                                                         key: "{st.label()}",

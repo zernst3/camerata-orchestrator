@@ -968,7 +968,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    rule only, **Review stacked**, **Confirm all 12** and **False positive all 12** (the same
    decisions as the toolbar's, on every row of the rule in this table; false positive asks for
    its reason first), and, for a rule with more than one adopted alternative, **Option: \<name\>**
-   (see "Rule alternatives" below). Nothing wraps to a second line: when the window is narrow the
+   (see "Rule alternatives" below). When a column filter hides some of a rule's rows, the count reads "2 of 3 rows shown" while **Confirm all 3** still acts on all three (a filter never narrows a rule-level decision). Nothing wraps to a second line: when the window is narrow the
    sentence is cut first and the buttons never hide. A defect rule has no rule-level decision (each
    defect is its own accusation), so its header carries the rule id, the count and the Option
    button when it has one. A file's header carries its path and count. In the By file cut the rule
@@ -980,8 +980,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    table's grid focused (not a text field), press **G** to move the focus to the first control of
    the header of the rule the cursor is in (its rule id button), then Tab through that header's
    buttons. **Esc** from any control in a header puts the cursor on the first row under that
-   header and gives the keyboard back to the grid. Inside the Option popover, Esc closes the
-   popover first and returns to its Option button.
+   header and gives the keyboard back to the grid. Opening the Option popover moves the focus into it; Esc, from the popover or from the Option button, closes it and returns to the Option button, and a second Esc leaves the header.
 
    **Stacked group view ("same fix, many places").** When one rule has many findings and the
    question is the same for all of them (is this convention real, is this pattern a bug), read them
@@ -1015,7 +1014,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    back, also in the Queue's table. The same Undo now follows every way of deciding a finding in the Queue:
    the **Confirm all N** on a rule's group header, all the toolbar buttons (**Confirm**, **Save as tech
    debt**, the **Move to ...** buttons and their reason prompts), as well as the pane's keys. A
-   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group bars and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a critical or unsure finding, or one a rule raises to critical at export), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one), and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded, or hold no rule. **Move to Ignored** in the Tech debt
+   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group headers and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a critical or unsure finding, or one a rule raises to critical at export), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one), and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded, or hold no rule. **Move to Ignored** in the Tech debt
    table now asks for the reason Ignored requires. The cards the operator decided update in place and the stack stays open,
    so the operator can leave a few unchecked, confirm the rest and then deal with the exceptions one by
    one. A card the operator left unchecked stays Unresolved. If nothing is checked, a decision key says so

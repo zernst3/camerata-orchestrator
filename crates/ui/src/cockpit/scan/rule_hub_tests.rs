@@ -82,7 +82,7 @@ fn req_pass2_12_the_hub_states_the_whole_of_one_rule_in_one_strip() {
     );
     assert!(
         html.contains("evaluated against"),
-        "the Evaluated-against fact, relocated here from RuleAlternativesPanel; html=\n{html}"
+        "the Evaluated-against fact, relocated here from the old alternatives panel; html=\n{html}"
     );
     assert!(
         html.contains("Show in the Queue, filtered to this rule"),
@@ -378,6 +378,7 @@ fn req_pass2_12_the_group_header_is_how_a_deviation_group_reaches_the_hub() {
     fn Harness(info: RuleHeaderInfo, rows: usize) -> Element {
         rsx! {
             QueueRuleHeader {
+                group_slug: "g".to_string(),
                 info,
                 row_count: rows,
                 on_open_hub: Callback::new(|()| {}),

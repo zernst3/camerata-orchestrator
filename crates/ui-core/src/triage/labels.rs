@@ -33,7 +33,7 @@ pub const CALIBRATED_SEVERITIES: [&str; 4] = ["critical", "high", "medium", "low
 ///
 /// chorale orders a column by exactly the `CellValue` the column's accessor returns
 /// (`chorale_core::views::filtered_sorted_pairs` compares `(col.accessor)(a)` against
-/// `(col.accessor)(b)`), and `chorale-core` 0.2.3 exposes no separate sort-key hook on
+/// `(col.accessor)(b)`), and `chorale-core` exposes no separate sort-key hook on
 /// `ColumnDef` — `sortable` is a bool, not a comparator. So for a header click to produce a
 /// correct order, the cell value IS the sort key; there is nowhere else to put it.
 ///

@@ -44,7 +44,7 @@ pub(super) use camerata_ui_core::triage::RuleHubView;
 
 // Pass 2 step 2: the MANUAL column sort over the curated default. `severity_sort_value` is the
 // Severity column's cell value — the authored severity carrying its calibrated ladder position,
-// because chorale sorts a column by exactly that value and 0.2.3 offers no sort-key hook. See
+// because chorale sorts a column by exactly that value and chorale offers no sort-key hook. See
 // the function's docs in core for why that is not a second calibration layer.
 pub(super) use camerata_ui_core::triage::{severity_sort_value, severity_sort_values};
 
@@ -192,7 +192,7 @@ mod rule_index_refusal_banner_tests;
 //
 // SSR cannot type into an input or press a button, so everything here is a props-only
 // component rendered in a state and read back out of the HTML — the same discipline the detail
-// pane, the process gate and the bulk bar were built on.
+// pane, the process gate and the group header were built on.
 //
 // What the pure half already proves, in `camerata_ui_core::adopt`'s own suite: that the gate
 // refuses twelve near-misses, that the unopened count follows the open gesture one at a time,

@@ -583,40 +583,43 @@ pub(in crate::cockpit) const QUEUE_KEYS_JS: &str = r#"
     await new Promise(function () {});
 "#;
 
-/// The rule whose group header **G** should reach from the cursor's row: the rule of the data row
-/// the cursor is on, the rule of a rule header the cursor is on, or, from a file header, the rule
-/// of the first row under it. `None` when nothing is under the cursor.
-pub(in crate::cockpit) fn header_rule_for_cursor(
+/// The group key of the rule header **G** should reach from the cursor's row: the nearest header
+/// at the rule's depth at or above the cursor (the rule's own header when the cursor is on a
+/// data row or a deeper file header), the header itself when the cursor is on it, or, from an
+/// outer file header (By file), the first rule header under it. Keyed by group, not by rule, so
+/// under By file the second file's header is reached from the second file's rows.
+pub(in crate::cockpit) fn header_key_for_cursor(
     state: &chorale_core::TableState<FindingView>,
     preset: OrderPreset,
-) -> Option<String> {
+) -> Option<chorale_core::GroupKey> {
     use chorale_core::{visible_grouped_view, GroupedRow};
     let at = state.active_cell?.row_idx;
     let view = visible_grouped_view(state);
-    match view.get(at)? {
-        GroupedRow::Data(_, f) => Some(f.rule_id.clone()),
-        GroupedRow::Header { label, depth, .. } => {
-            if group_columns(preset).get(*depth) == Some(&RULE_COLUMN) {
-                Some(label.clone())
-            } else {
-                view.iter().skip(at + 1).find_map(|r| match r {
-                    GroupedRow::Data(_, f) => Some(f.rule_id.clone()),
-                    _ => None,
-                })
-            }
-        }
+    let columns = group_columns(preset);
+    let rule_depth = columns.iter().position(|c| *c == RULE_COLUMN)?;
+    let is_rule_header = |r: &GroupedRow<FindingView>| match r {
+        GroupedRow::Header { depth, key, .. } if *depth == rule_depth => Some(key.clone()),
         _ => None,
+    };
+    view.get(at)?;
+    // Back from the cursor to the nearest rule-depth header.
+    if let Some(key) = view[..=at].iter().rev().find_map(is_rule_header) {
+        return Some(key);
     }
+    // The cursor is on an outer header above any rule header: the first one under it.
+    view.iter().skip(at + 1).find_map(is_rule_header)
 }
 
-/// **G**: move the focus to the first control of the header of the cursor's rule.
+/// **G**: move the focus to the first control of the header of the cursor's rule group.
 pub(in crate::cockpit) fn go_to_group_header(
     handle: chorale_dioxus::UseTableHandle<FindingView>,
     preset: OrderPreset,
 ) {
-    let rule = header_rule_for_cursor(&handle.signal().peek(), preset);
-    if let Some(rule) = rule {
-        super::viewer::focus_element(&super::rule_options::header_first_control_id(&rule));
+    let key = header_key_for_cursor(&handle.signal().peek(), preset);
+    if let Some(key) = key {
+        super::viewer::focus_element(&super::rule_options::header_first_control_id(
+            &super::rule_options::group_slug(&key),
+        ));
     }
 }
 
@@ -669,6 +672,16 @@ pub(in crate::cockpit) fn focus_queue_grid() {
     );
 }
 
+/// What the header's count says. A column filter narrows the rows chorale shows in the group
+/// but not what **Confirm all N** acts on (a bulk decision covers the whole rule, as TECHNICAL
+/// documents), so when the two differ the header names both: "2 of 3 rows shown".
+pub(in crate::cockpit) fn header_count_text(shown: usize, bulk: Option<usize>) -> String {
+    match bulk {
+        Some(n) if n != shown => format!("{shown} of {n} rows shown"),
+        _ => rows_label(shown),
+    }
+}
+
 /// "12 rows" / "1 row": the group's row count, as the header says it.
 pub(in crate::cockpit) fn rows_label(n: usize) -> String {
     if n == 1 {
@@ -701,6 +714,9 @@ pub(in crate::cockpit) fn rows_label(n: usize) -> String {
 #[component]
 pub(in crate::cockpit) fn QueueRuleHeader(
     info: RuleHeaderInfo,
+    /// This header's id slug (its group key), so the ids of a rule's two headers under By file
+    /// differ.
+    group_slug: String,
     /// The rows of THIS group, as chorale counts them.
     row_count: usize,
     /// Open the RULE HUB on this rule (design §8).
@@ -721,10 +737,11 @@ pub(in crate::cockpit) fn QueueRuleHeader(
 ) -> Element {
     let rule = info.rule_id.clone();
     let sentence = info.sentence.clone();
-    let first_id = super::rule_options::header_first_control_id(&rule);
+    let first_id = super::rule_options::header_first_control_id(&group_slug);
+    let count_text = header_count_text(row_count, info.bulk.map(|(_, n)| n));
     rsx! {
         div {
-            id: "{super::rule_options::header_control_id(\"hdr\", &rule)}",
+            id: "{super::rule_options::header_control_id(\"hdr\", &group_slug)}",
             class: "queue-hdr",
             "data-rule": "{rule}",
             "data-control": "queue-hdr",
@@ -753,7 +770,7 @@ pub(in crate::cockpit) fn QueueRuleHeader(
             } else {
                 span { class: "queue-hdr-sentence" }
             }
-            span { class: "queue-hdr-count", "{rows_label(row_count)}" }
+            span { class: "queue-hdr-count", "{count_text}" }
             span { class: "queue-hdr-actions",
                 if let Some((index, n)) = info.bulk {
                     button {
@@ -765,7 +782,7 @@ pub(in crate::cockpit) fn QueueRuleHeader(
                         "Review stacked"
                     }
                     button {
-                        id: "{super::rule_options::header_control_id(\"confirm\", &rule)}",
+                        id: "{super::rule_options::header_control_id(\"confirm\", &group_slug)}",
                         class: "btn-run deviation-bulk-confirm",
                         "data-control": "queue-hdr-confirm-all",
                         title: "Confirm every one of this rule's {n} row(s) in this table in one act: the convention is real and these are genuine exceptions. Identical to selecting them and confirming each. No reason required.",
@@ -773,7 +790,7 @@ pub(in crate::cockpit) fn QueueRuleHeader(
                         "Confirm all {n}"
                     }
                     button {
-                        id: "{super::rule_options::header_control_id(\"fp\", &rule)}",
+                        id: "{super::rule_options::header_control_id(\"fp\", &group_slug)}",
                         class: "btn-restart deviation-bulk-fp",
                         "data-control": "queue-hdr-false-positive-all",
                         // The button RAISES the on-demand reason prompt, which names this
@@ -784,7 +801,7 @@ pub(in crate::cockpit) fn QueueRuleHeader(
                         "False positive all {n}"
                     }
                 }
-                super::rule_options::OptionPopover { rule_id: rule.clone() }
+                super::rule_options::OptionPopover { rule_id: rule.clone(), group_slug: group_slug.clone() }
             }
         }
     }

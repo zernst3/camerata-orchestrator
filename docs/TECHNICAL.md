@@ -9074,11 +9074,10 @@ untrusted: soundness uses no unchecked addition (`usize::MAX` is tested).
 `crates/ui/src/cockpit/stack.rs`, split into `stack/cards.rs`, `view.rs` and `host.rs`).
 The door is `PaneCommand::OpenStack` (`B`, scoped exactly like
 `O`; the viewer's map maps it to nothing) plus a "Stack" button in the pane and a "Review all N
-stacked" button per group in `DeviationBulkBar`, both calling the Queue's one `open_stack`
-callback with the group's header line (`rule_group_label`, the value the table groups by), where
+stacked" button on each deviation group's header (`QueueRuleHeader`), both calling the Queue's one `open_stack`
+callback with the group's header line (`rule_group_label`, the deviation sentence the header shows), where
 `rows_of_group` selects the rows of that group among the table's rows in the current order preset
-(`is_stackable`: deviation or defect; a column filter does not narrow it, the same as the bulk
-bar). The rows are a SNAPSHOT taken at open, held by `StackState` with the page, the card cursor
+(`is_stackable`: deviation or defect; a column filter does not narrow it, the same as the header's bulk buttons). The rows are a SNAPSHOT taken at open, held by `StackState` with the page, the card cursor
 and the curator's explicit checkbox choices; a card's status and checked state are derived from the
 disposition map every render (`is_checked`: the explicit choice, else checked while undecided), so
 a decision made in the stack, in the viewer or by an undo needs nothing else kept in step. An
@@ -11162,7 +11161,7 @@ chorale's CSS variables to match the app's warm terracotta palette.
 **Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
 uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
 old hidden `RULE_GROUP_COLUMN` (whose value was the deviation sentence, just to get the text onto
-chorale 0.2.3's header) and the `DeviationBulkBar` above the table are gone. The renderer
+chorale's old header) and the rule-level bar above the table are gone. The renderer
 (`FindingsTable`) draws, beside chorale's chevron and group checkbox, either `QueueRuleHeader` (the
 rule id as the hub link, the sentence from `deviation_groups`, the row count, the rule-level
 decisions and the Option button) or `QueueLabelHeader` (a file's path and count). A chorale
@@ -11174,6 +11173,16 @@ decisions are on a rule header only when the rule is the outer group (`RuleHeade
 under the By file cut a rule header is one file's share. One line is CSS (`.queue-hdr`: flex, the
 sentence `overflow: hidden; text-overflow: ellipsis`, the buttons `flex: none`).
 
+**A filter and the header's numbers.** The Queue's column filter narrows the rows chorale shows in a
+group, but a rule-level bulk decision covers the whole rule (as it always did: a column filter does
+not narrow a bulk act). So that one line never shows two different counts unexplained,
+`header_count_text` says "2 of 3 rows shown" when the shown count and the bulk count differ, and
+"N rows" when they agree.
+
+**Header ids.** Every header control id comes from the chorale group key (`group_slug`), not the
+rule id, because under By file one rule has a header under each file. **G** resolves the cursor's
+own enclosing rule-depth header (`header_key_for_cursor`) and focuses that group's id.
+
 **Keyboard path.** chorale's grid handler stops every key that reaches it and a Tab from a cell
 never enters a header, so **G** is heard by a capture-phase `keydown` listener at the document
 (`QUEUE_KEYS_JS`, the review bridge's pattern; it reports a bare "g" only from the grid's own
@@ -11182,7 +11191,7 @@ keyboard container), and `go_to_group_header` focuses the rule's first header co
 (`leave_group_header`) writes the active cell of the first row under the header into the table state
 and focuses the grid container.
 
-**Rule options.** The standalone `RuleAlternativesPanel` is gone. `RuleOptionsHost`
+**Rule options.** The standalone rule alternatives panel is gone. `RuleOptionsHost`
 (`scan/rule_options.rs`) owns the staged overrides, the accepted set, the Why? modal and the re-run
 flow, derives every multi-option rule's line once (`rule_option_entries`, pure) and provides it as
 `RuleOptionsCtx` to its two readers: `OptionPopover` on a rule's header and `RuleOptionsView`, the

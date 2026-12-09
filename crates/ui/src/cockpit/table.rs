@@ -20,9 +20,9 @@
 //!
 //! Before chorale 0.3.0, `collapse_all_groups` only saw the groups on the current page, so
 //! this wrapper raised the page size first. chorale 0.3.0 collapses every group on every
-//! page, so that bump is gone. A table that must show every row in one view (the Queue's
-//! keyboard cursor walks all of them) says so with `load_all`, which is a separate need and
-//! is not part of the collapse.
+//! page, so that bump is gone. Loading every row into one view is a separate need (a keyboard
+//! cursor walks all of them, and a paged select-all would select only a page), so a grouped
+//! table still does it, and an ungrouped one asks with `load_all`.
 
 use super::{ColumnId, PaginationMode, RowCellRenderers, RowClass, RowId, Table, Theme};
 use chorale_dioxus::{GroupHeaderContext, UseTableHandle};
@@ -102,7 +102,8 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     #[props(default)]
     group_by: Vec<ColumnId>,
     /// Load every row into one view (no pages) even when ungrouped, for a flat list a keyboard
-    /// cursor must be able to walk end to end. Grouped tables always do. Defaults to `false`.
+    /// cursor must be able to walk end to end. Grouped tables always do (a non-empty `group_by`
+    /// implies it). Defaults to `false`.
     #[props(default = false)]
     load_all: bool,
     /// Draws the content of every group header (chorale's `group_header_renderer`). The chevron
@@ -117,7 +118,9 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
         let group_by = group_by;
         use_hook(move || {
             if !group_by.is_empty() || load_all {
-                apply_grouping(handle, &group_by, load_all);
+                // A grouped table loads every row into one view, as it always did: a paged
+                // select-all would select only the current page.
+                apply_grouping(handle, &group_by, load_all || !group_by.is_empty());
             }
         });
     }
@@ -290,12 +293,35 @@ mod render_tests {
         }
     }
 
-    /// #800: chorale 0.3.0's Collapse all sees every group on every page, so Camerata no longer
+    /// The same 120 groups on a handle that keeps chorale's default paging (no `CamerataTable`
+    /// around it): the case a future paged grouped table would be in.
+    fn paged_groups_harness() -> Element {
+        let handle = use_table(|| {
+            let rows = (0..120)
+                .map(|i| {
+                    (
+                        RowId::new(),
+                        Row {
+                            name: format!("n{i}"),
+                            domain: format!("d{i:03}"),
+                        },
+                    )
+                })
+                .collect();
+            TableState::new(rows, columns())
+        });
+        use_hook(|| handle.set_grouping(vec![ColumnId("domain")]));
+        HANDLE.with(|h| *h.borrow_mut() = Some(handle));
+        rsx! {}
+    }
+
+    /// #800: guards the dependency, not a Queue screen (no Camerata table pages now). chorale
+    /// 0.3.0's Collapse all sees every group on every page, which is why Camerata no longer
     /// widens the page before collapsing. With the reader on page 3 and every group open,
     /// Collapse all collapses all 120 groups, the ones on pages 1, 2 and 3 included.
     #[test]
-    fn collapse_all_collapses_a_group_on_page_3() {
-        let mut vdom = VirtualDom::new(many_groups_harness);
+    fn chorale_collapse_all_collapses_a_group_on_page_3() {
+        let mut vdom = VirtualDom::new(paged_groups_harness);
         vdom.rebuild_in_place();
         let handle = HANDLE.with(|h| h.borrow().expect("harness stored the handle"));
         vdom.in_scope(ScopeId::APP, || {
@@ -312,6 +338,24 @@ mod render_tests {
                 120,
                 "every group collapsed, not only the page's"
             );
+        });
+    }
+
+    /// Item 1 (PR 934 round 1): a grouped table without `load_all` still loads every row into
+    /// one view, as it did before chorale 0.3.0 (a paged select-all would select only a page).
+    #[test]
+    fn a_grouped_table_without_load_all_loads_every_row_in_one_view() {
+        let mut vdom = VirtualDom::new(many_groups_harness);
+        vdom.rebuild_in_place();
+        let handle = HANDLE.with(|h| h.borrow().expect("harness stored the handle"));
+        vdom.in_scope(ScopeId::APP, || {
+            let sig = handle.signal();
+            let st = sig.read();
+            assert_eq!(
+                st.pagination_mode,
+                chorale_core::PaginationMode::InfiniteScroll
+            );
+            assert_eq!(st.page_size, super::LOAD_ALL_PAGE_SIZE);
         });
     }
 }

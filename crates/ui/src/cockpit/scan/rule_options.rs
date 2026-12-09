@@ -405,7 +405,7 @@ pub(in crate::cockpit) fn RuleOptionsTab(active: bool, on_click: Callback<()>) -
 ///
 /// Draws nothing for a rule that has no alternatives.
 #[component]
-pub(in crate::cockpit) fn OptionPopover(rule_id: String) -> Element {
+pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> Element {
     let Some(ctx) = try_use_context::<RuleOptionsCtx>() else {
         return rsx! {};
     };
@@ -413,13 +413,34 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String) -> Element {
     let Some(row) = ctx.entry(&rule_id) else {
         return rsx! {};
     };
-    let button_id = option_button_id(&rule_id);
+    let button_id = option_button_id(&group_slug);
+    let change_id = header_control_id("change", &rule_slug(&rule_id));
     let label = option_button_label(&row);
     let why_rule = rule_id.clone();
     let pick_rule = rule_id.clone();
     let button_for_focus = button_id.clone();
+    // Opening the popover moves the focus into it (its Change select), so a keyboard reviewer is
+    // inside it, not left on the button behind it.
+    {
+        let change_id = change_id.clone();
+        use_effect(move || {
+            if open() {
+                super::viewer::focus_element(&change_id);
+            }
+        });
+    }
     rsx! {
-        span { class: "queue-opt",
+        span {
+            class: "queue-opt",
+            // Esc anywhere in the Option control (the button or the popover) closes an open
+            // popover and returns to the button. Closed, it bubbles to the header (leave).
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape && open() {
+                    e.stop_propagation();
+                    open.set(false);
+                    super::viewer::focus_element(&button_for_focus);
+                }
+            },
             button {
                 id: "{button_id}",
                 class: "btn-edit-sm queue-opt-button",
@@ -434,23 +455,16 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String) -> Element {
             if open() {
                 // A click outside lands on the backdrop and closes the popover.
                 div {
-                    id: "{header_control_id(\"backdrop\", &rule_id)}",
+                    id: "{header_control_id(\"backdrop\", &group_slug)}",
                     class: "queue-opt-backdrop",
                     "data-control": "queue-hdr-option-backdrop",
                     onclick: move |_| open.set(false),
                 }
                 div {
-                    id: "{header_control_id(\"pop\", &rule_id)}",
+                    id: "{header_control_id(\"pop\", &group_slug)}",
                     class: "queue-opt-pop",
                     role: "dialog",
                     "aria-label": "Options for {rule_id}",
-                    onkeydown: move |e: KeyboardEvent| {
-                        if e.key() == Key::Escape {
-                            e.stop_propagation();
-                            open.set(false);
-                            super::viewer::focus_element(&button_for_focus);
-                        }
-                    },
                     RuleAlternativeControls {
                         row: row.clone(),
                         on_why: Callback::new(move |()| ctx.on_why.call(why_rule.clone())),
@@ -464,27 +478,40 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String) -> Element {
     }
 }
 
-/// The DOM id of a rule's Option button, safe for `getElementById`.
-pub(in crate::cockpit) fn option_button_id(rule_id: &str) -> String {
-    format!("queue-hdr-option-{}", dom_slug(rule_id))
+/// The DOM id of a group header's Option button, safe for `getElementById`. `slug` is the
+/// header's own [`group_slug`]: one per group, so a rule that has a header under two files
+/// (By file) never repeats an id.
+pub(in crate::cockpit) fn option_button_id(slug: &str) -> String {
+    format!("queue-hdr-option-{slug}")
 }
 
-/// The DOM id of one of a rule's group header controls (`kind`: `hdr`, `confirm`, `fp`, `pop`,
-/// `change`), safe for `getElementById`. Tests find the controls by these ids.
-pub(in crate::cockpit) fn header_control_id(kind: &str, rule_id: &str) -> String {
-    format!("queue-{kind}-{}", dom_slug(rule_id))
+/// The DOM id of one of a group header's controls (`kind`: `hdr`, `confirm`, `fp`, `pop`,
+/// `backdrop`, or, for the Change select, `change` with a rule slug), safe for
+/// `getElementById`. Tests find the controls by these ids.
+pub(in crate::cockpit) fn header_control_id(kind: &str, slug: &str) -> String {
+    format!("queue-{kind}-{slug}")
 }
 
-/// The DOM id of the first control of a rule's group header (its rule id button), the target of
-/// the **G** shortcut.
-pub(in crate::cockpit) fn header_first_control_id(rule_id: &str) -> String {
-    format!("queue-hdr-rule-{}", dom_slug(rule_id))
+/// The DOM id of the first control of a group header (its rule id button), the target of the
+/// **G** shortcut.
+pub(in crate::cockpit) fn header_first_control_id(slug: &str) -> String {
+    format!("queue-hdr-rule-{slug}")
 }
 
-/// `rule_id` with everything but ASCII letters, digits and dashes turned into a dash.
-fn dom_slug(rule_id: &str) -> String {
-    rule_id
-        .chars()
+/// The id slug of one group header: its chorale group key (which names the file too when the
+/// rule is the inner group), so two headers of one rule never share an id.
+pub(in crate::cockpit) fn group_slug(key: &chorale_core::GroupKey) -> String {
+    dom_slug(&key.to_string())
+}
+
+/// The id slug of a rule (the Change select of a rule, the Rule options view's controls).
+pub(in crate::cockpit) fn rule_slug(rule_id: &str) -> String {
+    dom_slug(rule_id)
+}
+
+/// `text` with everything but ASCII letters, digits and dashes turned into a dash.
+fn dom_slug(text: &str) -> String {
+    text.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
 }
@@ -632,7 +659,7 @@ fn RuleOptionChangeCell(rule_id: String) -> Element {
     let evaluated = row.evaluated_option_id.clone();
     rsx! {
         select {
-            id: "{header_control_id(\"viewchange\", &rule_id)}",
+            id: "{header_control_id(\"viewchange\", &rule_slug(&rule_id))}",
             class: "rec-select",
             "data-control": "rule-options-change",
             "data-rule": "{rule_id}",

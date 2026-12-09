@@ -91,7 +91,7 @@ pub(in crate::cockpit) fn stage_or_clear_override(
 ///
 /// Flat, owned, `PartialEq` data rather than the three sources it is joined from
 /// (`ProposedRuleView`, `RuleRecommendationView`, the staged-override map) — the same shape,
-/// and the same reason, as `DetailPaneRow` and `DeviationBulkRow`. Every judgement (which
+/// and the same reason, as `DetailPaneRow`. Every judgement (which
 /// option the rule is CURRENTLY evaluated against, which badge that earns, whether the
 /// override is staged) is made once in [`alternative_controls_row`] and unit-tested there;
 /// the component chooses words and pixels.
@@ -237,7 +237,7 @@ pub(in crate::cockpit) fn alternative_controls_row(
 ///
 /// Props-only, so SSR can render it in every badge state — including the two a click would be
 /// needed to reach through the panel (an override staged, and an accepted rule). That is the
-/// same discipline `ProcessGate`, `DeviationBulkBar` and `FindingDetailPane` are built on, and
+/// same discipline `ProcessGate`, `QueueRuleHeader` and `FindingDetailPane` are built on, and
 /// it is what makes §9.1's relocation checkable rather than hopeful: the line can now be
 /// rendered anywhere a rule id is, and asserted on wherever it lands.
 #[component]
@@ -284,7 +284,7 @@ pub(in crate::cockpit) fn RuleAlternativeControls(
                 span { class: "rec-evidence", "Evidence: {ev}" }
             }
             select {
-                id: "{super::rule_options::header_control_id(\"change\", &row.rule_id)}",
+                id: "{super::rule_options::header_control_id(\"change\", &super::rule_options::rule_slug(&row.rule_id))}",
                 class: "rec-select",
                 "data-rule": "{row.rule_id}",
                 value: "{evaluated_id}",

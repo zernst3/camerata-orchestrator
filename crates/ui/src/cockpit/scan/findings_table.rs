@@ -44,7 +44,7 @@ pub(in crate::cockpit) struct PaneSiteRow {
 /// THE FOCUSED FINDING, flattened into exactly what the pane renders.
 ///
 /// Flat, owned, `PartialEq` data rather than the `FindingView` itself — the same shape (and
-/// the same reason) as `DeviationBulkRow`: the pane is then a props-only component that
+/// the same reason) as the group header: the pane is then a props-only component that
 /// renders, and is therefore testable, without a chorale table, a disposition map, a network
 /// resource or a VirtualDom-minted handle. SSR cannot press a key; what it CAN do is read
 /// what the pane says about the row it is describing and about whether the keys are armed,
@@ -227,9 +227,9 @@ pub(in crate::cockpit) struct UndoBanner {
 /// ## chorale does not have this, and the design document says it does
 ///
 /// Design §13's 2026-10-12 dependency check recorded `detail_renderer` /
-/// `set_detail_column_enabled` / `detail_column_enabled` as "the docked pane" in chorale
-/// 0.2.3. Reading the installed source, they are not: `detail_renderer` is an EXPANDABLE
-/// INLINE ROW DETAIL, rendered by `detail_panel_tr` (chorale-dioxus 0.2.3
+/// `set_detail_column_enabled` / `detail_column_enabled` as "the docked pane" in chorale.
+/// Reading the installed source, they are not: `detail_renderer` is an EXPANDABLE
+/// INLINE ROW DETAIL, rendered by `detail_panel_tr` (chorale-dioxus
 /// `components.rs:1998`) as `<tr class="chorale-detail-panel"><td colspan=N>…</td></tr>`
 /// immediately beneath its parent row, with a chevron column to expand it. That is a
 /// different thing, and it would defeat the gesture this pane exists for: an inline panel
@@ -247,7 +247,7 @@ pub(in crate::cockpit) struct UndoBanner {
 /// Every judgment is made in `camerata_ui_core::triage` and arrives here as data: whether the
 /// keys are armed ([`pane_keys_armed`]), which disposition a key means ([`pane_command`]),
 /// what the undo will reverse. This component chooses words and pixels, nothing else — the
-/// same discipline `ProcessGate` and `DeviationBulkBar` are built on, and the reason SSR can
+/// same discipline `ProcessGate` and `QueueRuleHeader` are built on, and the reason SSR can
 /// verify the scoping at all.
 #[component]
 pub(in crate::cockpit) fn FindingDetailPane(
@@ -697,7 +697,7 @@ pub(in crate::cockpit) fn FindingsTable(
     order_preset: Signal<OrderPreset>,
     /// Open the RULE HUB (design §8). Raised from the two surfaces inside this table that
     /// carry a rule id and CAN carry a click: the docked detail pane (which is how a Queue row
-    /// reaches it) and the deviation bulk bar (which is how a deviation group header does).
+    /// reaches it) and the rule group header's rule-level buttons (which is how a deviation group header does).
     #[props(default)]
     on_open_hub: Callback<RuleHubRequest>,
     /// THE HUB'S QUEUE JUMP, arriving as state rather than as a call: "show me this rule in
@@ -983,8 +983,8 @@ pub(in crate::cockpit) fn FindingsTable(
     // Counts come free on every header. This is a PRESENTATION view of the flat finding
     // list; the CSV export stays flat + lossless (one row per finding), unchanged.
     // Grouping + collapse-by-default (rule → file → lines, all collapsed on mount) is
-    // owned by `CamerataTable` via `group_by` below; it applies the load-all-then-collapse
-    // order that works around chorale's paginated `collapse_all_groups`.
+    // owned by `CamerataTable` via `group_by` below; it loads every row into one view,
+    // then collapses every group.
     // ── THE ON-DEMAND REASON PROMPT (design §3, §9.2) ───────────────────────────────────
     //
     // REMOVED: `ignore_reason` and `fp_reason`, the two `use_signal(String)`s behind the two
@@ -1219,7 +1219,7 @@ pub(in crate::cockpit) fn FindingsTable(
     // where each came from is remembered so ONE undo puts all of them back on screen, not merely
     // in the map.
     // `group` is true for every door that decides rows the reviewer has not each opened (the
-    // toolbar, the group bars, the stacked view) and false for the focused row. A group action
+    // toolbar, the group headers, the stacked view) and false for the focused row. A group action
     // reads the release gate first: it leaves every row the gate lists as needing a decision of
     // its own, and with no gate read it decides nothing (#615).
     let apply_rows_for = use_callback(
@@ -1490,7 +1490,7 @@ pub(in crate::cockpit) fn FindingsTable(
 
     // ── COMMITTING A RAISED TOOLBAR REASON (design §3, §9.2) ───────────────────────────
     //
-    // ONE commit path for every raiser: the toolbar's per-selection buttons, the bulk bar's
+    // ONE commit path for every raiser: the toolbar's per-selection buttons, the group header's
     // `False positive all N`, and (by its own prompt) the stacked view. It is `apply_rows`, the
     // same function behind the pane's keys, so a prompted decision gets the same five-second
     // undo and the same single refusal wording as every other, and the rows leave the table by
@@ -1665,7 +1665,7 @@ pub(in crate::cockpit) fn FindingsTable(
 
     // ── THE STACKED GROUP VIEW's doors and link (work order B.2) ───────────────────────────
     //
-    // Two doors, one function: the pane's `B` and the bulk bar's "Review all N stacked" button
+    // Two doors, one function: the pane's `B` and the group header's "Review all N stacked" button
     // both ask for a rule by its header line. The rows are every row of that group in
     // THIS table, in the table's current order preset; the stack takes them as a snapshot, so a
     // card stays on screen after its row has been decided and has left the table.
@@ -1969,7 +1969,7 @@ pub(in crate::cockpit) fn FindingsTable(
 
     // SECURITY findings (the deterministic floor — the only tier ranked "critical") get a
     // red full-row highlight so they're unmistakable beyond the badge text. This now uses
-    // chorale 0.2.3's `row_class` hook on the Table (below), not a per-cell stripe renderer.
+    // chorale's `row_class` hook on the Table (below), not a per-cell stripe renderer.
     let row_renderers = {
         let mut m: std::collections::HashMap<ColumnId, RowCellRenderer<FindingView>> =
             std::collections::HashMap::new();
@@ -2109,8 +2109,9 @@ pub(in crate::cockpit) fn FindingsTable(
             let key = ctx.key.clone();
             rsx! {
                 QueueRuleHeader {
-                    key: "{rule_id}",
+                    key: "{key}",
                     info,
+                    group_slug: super::rule_options::group_slug(&key),
                     row_count: ctx.row_count,
                     on_open_hub: Callback::new({
                         let rule_id = rule_id.clone();
@@ -2366,7 +2367,7 @@ pub(in crate::cockpit) fn FindingsTable(
             }
         }
         // THE SPLIT: the Queue table and its docked detail pane, side by side. The pane is a
-        // SIBLING of the table rather than content inside it — chorale 0.2.3's
+        // SIBLING of the table rather than content inside it — chorale's
         // `detail_renderer` is an expandable inline row-detail `<tr>` beneath its parent row,
         // not a docked panel, so an inline detail would reflow the table under the cursor on
         // every cursor-down. See `FindingDetailPane`'s doc comment.
@@ -2387,11 +2388,11 @@ pub(in crate::cockpit) fn FindingsTable(
             group_header_renderer,
             // A flat cut has no groups, but the cursor must still walk every row.
             load_all: true,
-            // 0.2.3: an expand-all / collapse-all control in the grouped header (the
+            // chorale: an expand-all / collapse-all control in the grouped header (the
             // findings table groups by rule -> file), so a long audit collapses at once.
             group_expand_toggle: true,
             row_cell_renderers: row_renderers,
-            // Critical rows get a red full-row highlight via the 0.2.3 conditional
+            // Critical rows get a red full-row highlight via the conditional
             // row-styling hook. §9.5 removed the legend above the table and kept THIS, so the
             // predicate is a named pure function rather than an inline closure: "the
             // highlight stays" is then an assertion a test can make, instead of a claim about

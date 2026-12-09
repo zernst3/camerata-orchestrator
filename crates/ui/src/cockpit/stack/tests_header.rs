@@ -17,8 +17,8 @@ use camerata_ui_core::order_preset::OrderPreset;
 use dioxus::dioxus_core::ElementId;
 
 use super::super::scan::{
-    header_control_id, header_first_control_id, header_rule_for_cursor, option_button_id,
-    QUEUE_KEYS_JS,
+    header_control_id, header_count_text, header_first_control_id, header_key_for_cursor,
+    option_button_id, triage_tab_active, QUEUE_KEYS_JS,
 };
 
 fn change(vdom: &VirtualDom, id: ElementId, value: &str) {
@@ -172,16 +172,17 @@ async fn esc_closes_the_popover_and_returns_focus_to_the_option_button() {
         mount(deviations(3), OrderPreset::Curated, "ok").await;
     click(&vdom, seen.element(&option_button_id("API-1")));
     settle(&mut vdom, &mut seen).await;
-    key(
-        &vdom,
-        seen.element(&header_control_id("pop", "API-1")),
-        "Escape",
-    );
+    // The keyboard is inside the popover after it opens (the Change select).
+    assert_eq!(last_focus(), Some(header_control_id("change", "API-1")));
+    // Esc from the Option button itself (the focus a keyboard opener leaves behind) closes it
+    // and keeps the keyboard in the header: not the grid.
+    key(&vdom, seen.element(&option_button_id("API-1")), "Escape");
     settle(&mut vdom, &mut seen).await;
     assert!(
         !html(&vdom).contains("queue-opt-pop"),
-        "Esc closed the popover"
+        "Esc closed the popover and its backdrop"
     );
+    assert!(!html(&vdom).contains("queue-opt-backdrop"));
     assert_eq!(last_focus(), Some(option_button_id("API-1")));
 }
 
@@ -272,34 +273,100 @@ async fn the_rule_options_button_counts_the_rules() {
     );
 }
 
-#[test]
-fn g_goes_to_the_header_of_the_cursors_rule() {
-    use chorale_core::{set_grouping, ActiveCell, ColumnId};
+fn grouped_state(
+    rows: Vec<FindingView>,
+    preset: OrderPreset,
+) -> chorale_core::TableState<FindingView> {
     let rows = camerata_ui_core::order_preset::order_rows(
-        OrderPreset::Curated,
-        deviations(2)
-            .into_iter()
+        preset,
+        rows.into_iter()
             .map(|f| (chorale_core::RowId::new(), f))
             .collect(),
     );
-    let mut state =
-        super::super::scan::finding_table_state(rows, vec!["me/api".to_string()], false);
-    state = set_grouping(
-        &state,
-        super::super::scan::group_columns(OrderPreset::Curated),
-    );
+    let state = super::super::scan::finding_table_state(rows, vec!["me/api".to_string()], false);
+    chorale_core::set_grouping(&state, super::super::scan::group_columns(preset))
+}
+
+#[test]
+fn g_goes_to_the_header_of_the_cursors_rule() {
+    use chorale_core::{ActiveCell, ColumnId};
+    let mut state = grouped_state(deviations(2), OrderPreset::Curated);
     // Row 0 of the grouped view is the rule's header, row 1 its file's header, row 2 a data row.
     for at in [0usize, 1, 2] {
         state.active_cell = Some(ActiveCell::new(at, ColumnId("repo")));
         assert_eq!(
-            header_rule_for_cursor(&state, OrderPreset::Curated),
+            header_key_for_cursor(&state, OrderPreset::Curated).map(|k| k.to_string()),
             Some("API-1".to_string()),
             "from row {at}"
         );
     }
     state.active_cell = None;
-    assert_eq!(header_rule_for_cursor(&state, OrderPreset::Curated), None);
+    assert_eq!(header_key_for_cursor(&state, OrderPreset::Curated), None);
     assert_eq!(header_first_control_id("API-1"), "queue-hdr-rule-API-1");
+}
+
+/// By file: one rule with rows in two files has two rule headers. G from a row of the second
+/// file reaches the second file's header, whose id differs from the first's.
+#[test]
+fn by_file_g_reaches_the_header_of_the_cursors_own_file() {
+    use chorale_core::{visible_grouped_view, ActiveCell, ColumnId, GroupedRow};
+    let mut rows = deviations(4);
+    for f in rows.iter_mut().skip(2) {
+        f.path = "src/b.rs".to_string();
+    }
+    let mut state = grouped_state(rows, OrderPreset::ByFile);
+    let view = visible_grouped_view(&state);
+    let data_rows: Vec<usize> = view
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| matches!(r, GroupedRow::Data(..)))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(data_rows.len(), 4);
+    let slug_from = |state: &mut chorale_core::TableState<FindingView>, at: usize| {
+        state.active_cell = Some(ActiveCell::new(at, ColumnId("repo")));
+        header_key_for_cursor(state, OrderPreset::ByFile)
+            .map(|k| super::super::scan::group_slug(&k))
+            .expect("a header")
+    };
+    let first = slug_from(&mut state, data_rows[0]);
+    let second = slug_from(&mut state, data_rows[3]);
+    assert_ne!(first, second, "one id per group, not per rule");
+    assert!(
+        second.contains("src-b-rs"),
+        "the second file's header: {second}"
+    );
+    assert!(first.contains("src-a-rs"), "{first}");
+    assert_ne!(
+        header_first_control_id(&first),
+        header_first_control_id(&second)
+    );
+}
+
+#[test]
+fn a_filtered_group_header_says_how_many_rows_are_shown() {
+    assert_eq!(header_count_text(3, Some(3)), "3 rows");
+    assert_eq!(header_count_text(1, None), "1 row");
+    assert_eq!(header_count_text(2, Some(3)), "2 of 3 rows shown");
+}
+
+#[test]
+fn the_view_buttons_light_one_view_at_a_time() {
+    assert!(triage_tab_active(
+        TriageState::Unresolved,
+        TriageState::Unresolved,
+        false
+    ));
+    assert!(!triage_tab_active(
+        TriageState::Unresolved,
+        TriageState::Unresolved,
+        true
+    ));
+    assert!(!triage_tab_active(
+        TriageState::Unresolved,
+        TriageState::Confirmed,
+        false
+    ));
 }
 
 #[test]

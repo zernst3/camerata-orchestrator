@@ -18,6 +18,7 @@ fn req_pass2_10_rule_header_offers_confirm_all_alongside_false_positive_all() {
             for (i , (info , rows)) in infos.into_iter().enumerate() {
                 QueueRuleHeader {
                     key: "{i}",
+                    group_slug: "g".to_string(),
                     info,
                     row_count: rows,
                     on_open_hub: Callback::new(move |()| {}),
