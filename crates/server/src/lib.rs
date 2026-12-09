@@ -3615,7 +3615,9 @@ pub(crate) async fn start_audit_job(
             // producer the command line uses (#635), before the run is saved. A plan that cannot be
             // built stops the start, so the run never goes without the spend checkpoints the
             // command line's has. A resume starts from the checkpoint its earlier attempt left
-            // (`arm_checkpoint` below), as on the command line. No model call, no plan.
+            // (`arm_checkpoint` below), as on the command line. No model call, no plan. The same
+            // pre-flight gives the estimate the new run saves, as the command line's does (#852).
+            let mut preflight_estimate_usd = None;
             if resume_run.is_none()
                 && run_ai_review
                 && !matches!(
@@ -3623,15 +3625,29 @@ pub(crate) async fn start_audit_job(
                     crate::llm::BackendResolution::Blocked { .. }
                 )
             {
-                match Box::pin(crate::preflight::new_run_checkpoint_plan(
+                let calls = crate::preflight::NewRunCalls {
+                    backend: engagement_project
+                        .as_ref()
+                        .map(|p| p.backend)
+                        .unwrap_or_default(),
+                    batch: mode == crate::ai_audit::ScanMode::Batch,
+                    model: model.as_deref(),
+                    calibration_model: calibration_model.as_deref(),
+                    incremental: prior.is_some(),
+                };
+                match Box::pin(crate::preflight::new_run_preflight(
                     &run_controls,
                     &sources,
                     &selected,
                     corpus.as_ref(),
+                    &calls,
                 ))
                 .await
                 {
-                    Ok(plan) => run_controls.checkpoint.plan = plan,
+                    Ok(pf) => {
+                        run_controls.checkpoint.plan = pf.plan;
+                        preflight_estimate_usd = pf.estimate_usd;
+                    }
                     Err(why) => {
                         body_jobs.fail(&body_jid, why);
                         return;
@@ -3759,7 +3775,7 @@ pub(crate) async fn start_audit_job(
                     models: models_record,
                     ai_scan_key,
                     args: request_json,
-                    estimate_usd: None,
+                    estimate_usd: preflight_estimate_usd,
                     include_alternatives: corpus.is_some(),
                     origin: rs::RunOrigin::Cockpit,
                     restarted_from: restarted_from.clone(),
@@ -6097,6 +6113,9 @@ mod cockpit_stop_resume_tests;
 
 #[cfg(test)]
 mod app_preflight_plan_tests;
+
+#[cfg(test)]
+mod restart_spend_tests;
 
 #[cfg(test)]
 mod greenfield_lock_tests;

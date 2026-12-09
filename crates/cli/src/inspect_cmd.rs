@@ -2543,7 +2543,7 @@ pub async fn resume_inspect_controlled(
             many,
         )),
     };
-    let run_id = rs::resolve_run(run, project_key.as_deref(), rs::RunOrigin::Cli)
+    let run_id = rs::resolve_run_to_resume(run, project_key.as_deref(), rs::RunOrigin::Cli)
         .map_err(|e| InspectError::Failed(e.to_string()))?;
     let record = rs::read_record(&run_id).map_err(|e| InspectError::Failed(e.to_string()))?;
     // A run the cockpit started saved the cockpit's scan request, not these flags, and it needs
@@ -2629,7 +2629,7 @@ pub async fn rerun_deterministic_inspect(
             many,
         )),
     };
-    let run_id = rs::resolve_run(run, project_key.as_deref(), rs::RunOrigin::Cli)
+    let run_id = rs::resolve_run_to_resume(run, project_key.as_deref(), rs::RunOrigin::Cli)
         .map_err(|e| InspectError::Failed(e.to_string()))?;
     let record = rs::read_record(&run_id).map_err(|e| InspectError::Failed(e.to_string()))?;
     if record.origin == rs::RunOrigin::Cockpit {

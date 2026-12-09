@@ -192,13 +192,109 @@ pub async fn new_run_checkpoint_plan(
         return Ok(None);
     }
     let facts = gather_scan_facts(sources, selected, corpus, &controls.scope).await;
-    checkpoint_plan_for_run(controls, &facts).map_err(|why| {
-        format!(
-            "This inspection did not start: the plan its cost checkpoint projects from could not \
-             be built, because {why}. Nothing was saved and no model was called. Check that the \
-             repository's local folder is there and can be read, then start again."
-        )
+    checkpoint_plan_for_run(controls, &facts).map_err(plan_refusal)
+}
+
+/// The sentence a new app run fails with when its checkpoint plan cannot be built.
+fn plan_refusal(why: String) -> String {
+    format!(
+        "This inspection did not start: the plan its cost checkpoint projects from could not be \
+         built, because {why}. Nothing was saved and no model was called. Check that the \
+         repository's local folder is there and can be read, then start again."
+    )
+}
+
+/// What a new run started from the app takes from its pre-flight: the cost checkpoint's plan
+/// (#635) and the estimate of the whole run it saves with its record (#852), the estimate a
+/// resume of it prices its unfinished stages from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewRunPreflight {
+    pub plan: Option<crate::cost_checkpoint::CheckpointPlan>,
+    /// `None` when a model is unpriced or a repository could not be read (a repository counted
+    /// as empty would make the figure too low, so none is saved).
+    pub estimate_usd: Option<f64>,
+}
+
+/// How a new app run calls its models, as the job resolved it: what the estimate prices.
+pub struct NewRunCalls<'a> {
+    pub backend: crate::llm::ProjectBackend,
+    /// The scan runs as a Message Batch.
+    pub batch: bool,
+    /// The audit and calibration models picked (`None` or blank for the default).
+    pub model: Option<&'a str>,
+    pub calibration_model: Option<&'a str>,
+    /// The run builds on an earlier inspection's baseline.
+    pub incremental: bool,
+}
+
+/// [`new_run_checkpoint_plan`] and the run's pre-flight estimate (#852), from one gathering of
+/// the facts. The estimate is built by the functions `camerata inspect` and `--plan-only` build
+/// theirs with ([`wording::build`], [`wording::build_agent_finder`]) from the same inputs, with
+/// no exact token count (that is a network call), so the app saves the figure its own pre-flight
+/// showed. `Err` is [`new_run_checkpoint_plan`]'s refusal: the run does not start.
+pub async fn new_run_preflight(
+    controls: &crate::cost_cap::RunControls,
+    sources: &[(String, std::path::PathBuf)],
+    selected: &[SelectedRule],
+    corpus: Option<&camerata_rules::RuleSet>,
+    calls: &NewRunCalls<'_>,
+) -> Result<NewRunPreflight, String> {
+    let facts = gather_scan_facts(sources, selected, corpus, &controls.scope).await;
+    let plan = checkpoint_plan_for_run(controls, &facts).map_err(plan_refusal)?;
+    Ok(NewRunPreflight {
+        plan,
+        estimate_usd: new_run_estimate(controls, &facts, selected, calls),
     })
+}
+
+/// The pre-flight estimate of a new run over `facts`, as `--plan-only` builds it.
+fn new_run_estimate(
+    controls: &crate::cost_cap::RunControls,
+    facts: &[RepoScanFacts],
+    selected: &[SelectedRule],
+    calls: &NewRunCalls<'_>,
+) -> Option<f64> {
+    if facts.iter().any(|f| f.read_error.is_some()) {
+        return None;
+    }
+    let model = calls.model.filter(|m| !m.trim().is_empty());
+    let calibration_model = calls.calibration_model.filter(|m| !m.trim().is_empty());
+    let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
+    let judge_selected =
+        crate::cost_cap::models_the_run_will_use(model, calibration_model, false, &ids, controls)
+            .iter()
+            .any(|(roles, _)| roles.contains("the clone judge"));
+    let audit_model = crate::ai_audit::resolve_audit_model(model);
+    let inputs = wording::PreflightInputs {
+        backend: calls.backend,
+        batch: calls.batch,
+        fix_model: Some(crate::ai_audit::resolve_audit_model(
+            controls.fix_model_for(model, calibration_model),
+        )),
+        clone_judge_model: judge_selected.then(|| controls.clone_judge_model_for()),
+        calibration_model: crate::ai_audit::resolve_calibration_model(
+            calibration_model,
+            &audit_model,
+        ),
+        group_review_model: controls.group_review_model_for(),
+        model: audit_model,
+        repos: facts,
+        incremental: calls.incremental,
+        cap_usd: controls.max_cost_usd,
+        exact: None,
+        terse_output: controls.efficiency.terse_output,
+        consensus: controls.consensus,
+    };
+    let pf = if controls.finder == crate::ai_audit::agent_finder::FinderChoice::Agent {
+        wording::build_agent_finder(
+            &inputs,
+            controls.finder_force_pieces,
+            &crate::ai_audit::agent_finder::finder_model_for(controls),
+        )
+    } else {
+        wording::build(&inputs)
+    };
+    pf.estimate_usd
 }
 
 /// The facts of a repo that could not be read: nothing counted, the reason kept.

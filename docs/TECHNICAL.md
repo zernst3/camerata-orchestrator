@@ -6510,10 +6510,12 @@ complete, which says so and does nothing); 1 failure or a refused resume; 3 the 
 the export (nothing is written); 4 the spend limit stopped the run; 6 incomplete, `--resume` finishes
 it (a part failed after its retries and second try, or an outage stopped the run; the stop reason is
 in `run.json`); 130 the operator stopped it with Ctrl+C (or pressed it twice); 143 the operator
-stopped it with SIGTERM. Codes 5 and 7 are retired (owner's binding answer, 2026-11-30).
+stopped it with SIGTERM; 129 it was stopped by SIGHUP (the terminal was closed, #851). Codes 5 and 7 are retired (owner's binding answer, 2026-11-30).
 
-**Ctrl+C and SIGTERM** (`inspect_cmd/operator_stop.rs`). The listener runs on a thread of its own
-from the start of the command. The first signal calls `RunControl::stop`, the same stop as the app's
+**Ctrl+C, SIGTERM and SIGHUP** (`inspect_cmd/operator_stop.rs`). The listener runs on a thread of its
+own from the start of the command and hears all three; SIGHUP (a closed terminal, #851) is the same
+stop as SIGTERM, named "SIGHUP" in the stop note and exiting 129 (128 + 1). Left to its default,
+SIGHUP ended the process with no stop and no record of the live batches. The first signal calls `RunControl::stop`, the same stop as the app's
 Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
 at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
 in the failure report and in the run's notes. While the stop cancels, the pipeline is still
@@ -6552,7 +6554,11 @@ pipeline may hold. When the run's own path already settled, the forced exit leav
 waits out the full window, as before. A run that finishes after the forced exit took over is still
 reported as stopped, with the code the listener exits with (the second signal's, when one forced the
 exit). Should the listener's thread panic after a signal, it still exits the process with that code,
-so a run waiting on the forced exit is never left waiting. The listener prints from a blocking
+so a run waiting on the forced exit is never left waiting. A cancel that panics (a broken provider
+implementation) is caught per cancel in `RunControl::cancel_each` (#851): that batch is listed by id
+as not canceled with `CANCEL_PANICKED` ("cancel it in the provider console"; the panic's own text is
+not copied), and the other cancels, the report and the forced exit's note go on, on both the normal
+stop and the forced exit. The listener prints from a blocking
 thread and waits for the line no later than the window's end, so a pipeline thread blocked while it
 holds the stderr lock loses the line, never the exit. A cancel given no time at all (a second signal
 in the window's last instant) is listed as "no time was left before the exit to wait for the
@@ -6867,7 +6873,12 @@ spend limit has no checkpoint.
   `preflight::new_run_checkpoint_plan` before `RunStore::create`, whenever the AI review will run on
   the agent finder. A plan that cannot be built (a repository folder that cannot be read) fails the
   job with a plain sentence that names the repository: nothing is saved and no model is called. The
-  engine finder has no plan on either path. The plan's builder in `preflight::wording` is
+  engine finder has no plan on either path. The same gathering gives the new run's pre-flight
+  estimate (`preflight::new_run_preflight`, #852), built by `wording::build` or
+  `wording::build_agent_finder` from the inputs `--plan-only` and `POST /api/onboard/plan` use (no
+  exact token count), and the job saves it as `RunRecord.estimate_usd`, as the command line saves
+  its own; a resume's estimate of the stages that had not finished is priced from it. It is `None`
+  when a model is unpriced or a repository could not be read. The plan's builder in `preflight::wording` is
   crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
   handler does not set it; that route has no caller and is filed for deletion (#829).
 * **The cost panel** (`crates/ui/src/cockpit/scan/cost_panel.rs`): a "Cost" heading with "Spent $X of
@@ -11363,7 +11374,13 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
 
 A resume is also refused for a run started in the other place: a cockpit run is resumed in the
 cockpit (**Run what remains**), a command line run with `--resume`. `--resume latest` picks the newest
-run with work left that the asking place started (with `--repo`, of that project). When the resume
+run with work left that the asking place started (with `--repo`, of that project) and that a resume
+can take at all (`run_store::resolve_run_to_resume`, #622): it passes over a held run and a run with
+a released package, the two refusals `check_resume` makes whatever the folders and the build, and
+when every run with work left is one of those it refuses with a sentence naming each run and what to
+do (decide the held rows in the app; `--recheck-saved` with a new `--export` for a released one).
+`--rerun-deterministic latest` resolves the same way. `--recheck-saved latest` keeps
+`run_store::resolve_run`, which counts a held run: finishing a held run is what a recheck is for. When the resume
 starts it prints what remains, how many model calls are stored and will not be sent again, how many
 will be sent again, the upper estimate for the remaining work and what the stored calls cost (a spend
 limit counts it). A group review or an agent finder stored reply is replayed through the same code a
@@ -11403,7 +11420,10 @@ started on another commit is `other_build`: `resumable_here` is false, the row s
 known) in place of "Run what remains", and `POST /api/inspections/:id/resume` refuses it with 409
 before any job exists. "Start again on this build" calls `POST /api/inspections/:id/restart`, which
 starts the saved request again from scratch as a NEW run that records `RunRecord.restarted_from`,
-with the incremental cache off, so no stored reply of the other build is reused.
+with the incremental cache off, so no stored reply of the other build is reused. A restart is a
+fresh start, so it makes the spend checks of one (`AuditJobOptions::spend_checks`, #564 and #634):
+a client inspection whose saved request has no spend limit, or a limit under the projection, fails
+the job with Start's sentence before any run is saved or any model is called.
 
 **The builds in the package (issue #341).** The scan saves the build it ran on as
 `ScanProvenance.scanned_with` (`ScanBuild`: version, commit, dirty, rule library), from the run's pin,

@@ -75,10 +75,12 @@ pub mod figures;
 pub mod inspection_date;
 pub mod journal;
 pub mod recheck;
+mod resume_latest;
 pub mod rule_snapshot;
 pub mod store_only;
 
 pub use inspection_date::stamp_inspection_date;
+pub use resume_latest::resolve_run_to_resume;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -2515,7 +2517,9 @@ pub fn record_release_from_app(run_id: &str) -> Result<(), RunStoreError> {
 
 /// Resolve `run` (an id, or `latest`) to a run id. `latest` is the newest run that is not
 /// complete and was started from `origin` (the place asking can resume only its own); with
-/// `project_key` it is the newest of that project.
+/// `project_key` it is the newest of that project. A held run counts (a recheck finishes it); a
+/// resume or a rerun resolves with [`resolve_run_to_resume`], which passes over the runs it
+/// would refuse (#622).
 pub fn resolve_run(
     run: &str,
     project_key: Option<&str>,

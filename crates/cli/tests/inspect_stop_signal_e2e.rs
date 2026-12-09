@@ -180,3 +180,46 @@ fn one_sigterm_exits_143_within_ten_seconds_even_while_the_pipeline_is_blocked()
         "the stop took {took:?}, past its 10 second window"
     );
 }
+
+/// #851: closing the terminal sends SIGHUP, and SIGHUP is the same stop as SIGTERM: the first one
+/// starts the stop and never kills the process outright. Before #851 it ended the process at
+/// once, with no stop, so the live batches kept running and billing unrecorded.
+#[cfg(unix)]
+#[test]
+fn the_first_sighup_starts_the_stop_and_never_kills_the_process_outright() {
+    if std::env::var_os(CHILD).is_some() {
+        return;
+    }
+    let mut c = child("once");
+    signal(&c, "-HUP");
+    let status = exit_within(&mut c, Duration::from_secs(10)).expect("the stop came through");
+    assert_eq!(
+        status.code(),
+        Some(3),
+        "the stop future resolved: {status:?}"
+    );
+}
+
+/// #851: one SIGHUP while the pipeline's thread is blocked ends the process within the stop's
+/// window with 129, the shell's code for a process SIGHUP ends.
+#[cfg(unix)]
+#[test]
+fn one_sighup_exits_129_within_ten_seconds_even_while_the_pipeline_is_blocked() {
+    if std::env::var_os(CHILD).is_some() {
+        return;
+    }
+    let mut c = child("blocked");
+    let sent = Instant::now();
+    signal(&c, "-HUP");
+    let status = exit_within(&mut c, Duration::from_secs(15));
+    let took = sent.elapsed();
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(129),
+        "one SIGHUP ended the process with 129: {status:?} after {took:?}"
+    );
+    assert!(
+        took <= Duration::from_millis(10_500),
+        "the stop took {took:?}, past its 10 second window"
+    );
+}

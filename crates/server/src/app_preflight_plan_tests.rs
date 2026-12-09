@@ -331,3 +331,111 @@ fn a_job_whose_plan_cannot_be_built_fails_before_anything_is_saved_or_called() {
         assert!(saved.is_empty(), "nothing was saved: {saved:?}");
     });
 }
+
+/// `POST /api/onboard/plan` for `req` on the active project: the pre-flight's projected figure.
+async fn plan_route_projection(state: &AppState, req: &AuditReq) -> f64 {
+    let resp = crate::router(state.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/onboard/plan")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(serde_json::to_string(req).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+    assert_eq!(body["ok"], true, "{body}");
+    body["plan"]["projected_usd"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("the pre-flight projects the run: {body}"))
+}
+
+/// The one run the state folder holds.
+fn the_saved_run() -> crate::run_store::RunRecord {
+    let runs: Vec<String> = std::fs::read_dir(crate::run_store::runs_dir())
+        .expect("the job saved a run")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    crate::run_store::read_record(&runs[0]).unwrap()
+}
+
+/// #852: a fresh app inspection (the agent finder) saves its pre-flight estimate with its run, the
+/// figure the pre-flight showed for the same request, built by the same function from the same
+/// inputs as the command line's. Before #852 the app saved no estimate (`estimate_usd: None`), so a
+/// resume of an app run that stopped early priced its unfinished stages at nothing.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_fresh_app_inspection_saves_its_preflight_estimate_with_the_run() {
+    on_big_stacks(async {
+        if !camerata_test_env::python3_on_path_for(
+            "a_fresh_app_inspection_saves_its_preflight_estimate_with_the_run",
+        ) {
+            return;
+        }
+        let rig = rig();
+        let req = request(Some(100.0));
+        let projected = plan_route_projection(&rig.state, &req).await;
+        assert!(projected > 0.0, "{projected}");
+
+        let resp = crate::ai_audit::agent_finder::run::with_agent_override(
+            Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>,
+            crate::router(rig.state.clone()).oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/onboard/audit/start")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(serde_json::to_string(&req).unwrap()))
+                    .unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let job_id = body_json(resp).await["job_id"]
+            .as_str()
+            .expect("a job id")
+            .to_string();
+        let job = finished(&rig.state, &job_id).await;
+        assert_eq!(job.status, "done", "{:?}", job.message);
+
+        let record = the_saved_run();
+        assert_eq!(
+            record.estimate_usd,
+            Some(projected),
+            "the run carries the pre-flight estimate"
+        );
+    });
+}
+
+/// #852 on the engine finder: its run saves the pre-flight estimate the same way.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_engine_finder_app_inspection_saves_its_preflight_estimate_with_the_run() {
+    on_big_stacks(async {
+        if !camerata_test_env::python3_on_path_for(
+            "an_engine_finder_app_inspection_saves_its_preflight_estimate_with_the_run",
+        ) {
+            return;
+        }
+        let rig = crate::cockpit_resume_tests::app_rig("down", false);
+        let req = crate::cockpit_resume_tests::audit_request();
+        let projected = plan_route_projection(&rig.state, &req).await;
+        assert!(projected > 0.0, "{projected}");
+
+        let job_id = start_audit_job(&rig.state, req, AuditJobOptions::default()).await;
+        let job = finished(&rig.state, &job_id).await;
+        assert_ne!(job.status, "running", "{:?}", job.message);
+
+        let record = the_saved_run();
+        assert_eq!(
+            record.estimate_usd,
+            Some(projected),
+            "the run carries the pre-flight estimate"
+        );
+    });
+}

@@ -1,5 +1,5 @@
-//! The operator's stop (#583): Ctrl+C or SIGTERM on the command line, and the app's own stop
-//! (#567), end a run the same way.
+//! The operator's stop (#583): Ctrl+C, SIGTERM or SIGHUP (#851) on the command line, and the app's
+//! own stop (#567), end a run the same way.
 //!
 //! [`RunControl`] is the run's control handle. It rides on the run's model seam
 //! ([`crate::network_wait::run_model_seam`]), so it sees every send and every batch the run makes:
@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use camerata_llm::network_wait::NetworkWait;
+use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 
 use crate::ai_audit::BatchApi;
@@ -50,6 +51,11 @@ pub const STOPPED_TEXT: &str = "the operator stopped this inspection before this
 pub const OUTAGE_TEXT: &str =
     "the run stopped because the model provider could not be reached, so this part was not sent";
 
+/// Why a batch is not canceled when its cancel panicked inside Camerata (#851). The panic's own
+/// text is not copied: it is the code's, not the provider's.
+pub const CANCEL_PANICKED: &str = "the cancel failed inside Camerata before the provider \
+     answered, so the batch may still run and be billed; cancel it in the provider console";
+
 /// A batch the stop asked the provider to cancel and could not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UncanceledBatch {
@@ -63,7 +69,7 @@ pub struct UncanceledBatch {
 /// canceled the batches it could reach ([`RunControl::cancel_reachable`]) and wrote this note.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForcedExit {
-    /// The signal that stopped the run ("Ctrl+C" or "SIGTERM").
+    /// The signal that stopped the run ("Ctrl+C", "SIGTERM" or "SIGHUP").
     pub signal: String,
     /// Why the exit was forced, in plain words.
     pub reason: String,
@@ -437,12 +443,17 @@ impl RunControl {
         within: Duration,
     ) -> Vec<(String, Result<(), String>)> {
         let cancels = batches.into_iter().map(|(id, api)| async move {
-            let outcome = match tokio::time::timeout(within, api.cancel_batch(&id)).await {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(e)) => Err(crate::failure::scrub_message(
+            // A cancel that panics (a broken provider implementation) is this batch's failure,
+            // never the stop's (#851): the batch is listed by id, and the other cancels and the
+            // report go on.
+            let cancel = std::panic::AssertUnwindSafe(api.cancel_batch(&id)).catch_unwind();
+            let outcome = match tokio::time::timeout(within, cancel).await {
+                Ok(Ok(Ok(()))) => Ok(()),
+                Ok(Ok(Err(e))) => Err(crate::failure::scrub_message(
                     &crate::ai_audit::disclosable_error(&format!("{e:#}")),
                     crate::failure::MAX_RECORD_MESSAGE_CHARS,
                 )),
+                Ok(Err(_panic)) => Err(CANCEL_PANICKED.to_string()),
                 Err(_elapsed) => Err(unanswered_within(within)),
             };
             self.answered_lock().push((id.clone(), outcome.clone()));

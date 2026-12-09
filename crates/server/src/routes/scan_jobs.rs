@@ -1789,7 +1789,9 @@ pub(crate) async fn run_resume_start(
 /// started). The same job the scan button starts, with the request the inspection was saved with,
 /// as a NEW run that records `restarted_from`. It reuses no stored reply: the new run has its own
 /// journal, and the project's incremental cache is not read (its replies may come from the other
-/// build). Refused, with no job, for a run of another project or one not started from the app.
+/// build). Refused, with no job, for a run of another project or one not started from the app. It
+/// makes the spend checks of a fresh start (#634): the job fails with Start's sentence when a
+/// client inspection's saved request has no spend limit or its limit is under the projection.
 pub(crate) async fn run_restart_start(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1841,6 +1843,8 @@ pub(crate) async fn run_restart_start(
         req,
         AuditJobOptions {
             restarted_from: Some(id),
+            // A restart is a fresh start: the same spend checks as Start (#564, #634).
+            spend_checks: true,
             ..AuditJobOptions::default()
         },
     )
@@ -1953,7 +1957,8 @@ pub(crate) struct AuditJobOptions {
     pub resume_run: Option<String>,
     /// Make the spend checks of a fresh start (#564): a client inspection needs a spend limit,
     /// and a limit under the projection refuses ([`start_spend_refusal`]). Checked right after
-    /// the client lock, before any repository is located. Set by [`onboard_audit_start`] only.
+    /// the client lock, before any repository is located. Set by [`onboard_audit_start`] and by
+    /// the restart ([`run_restart_start`], #634).
     pub spend_checks: bool,
     /// The saved run this job starts again from scratch ("Start again on this build"), recorded
     /// on the new run ([`crate::run_store::RunRecord::restarted_from`]). Never set with

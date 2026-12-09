@@ -2106,7 +2106,11 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   continued here (and, when known, the folder of the build that can) in place of **Run what
   remains**. For one started in the app, **Start again on this build** starts it again from scratch
   as a new inspection on this build: nothing the other build stored is reused, so every call is paid
-  for again, and the old run is left as it was.
+  for again, and the old run is left as it was. It makes the same spend checks as **Start**: a
+  client inspection saved with no spend limit, or with a limit under the projection, is not started
+  again, and the message says why. Start it from the scan screen with a new limit instead.
+- A run started from the app saves its pre-flight estimate, as a command line run does, so the
+  estimate shown for **Run what remains** counts the stages that had not finished.
 
 **8. CLI backend or API backend.** The **API** backend calls the Anthropic Messages API directly,
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
@@ -3667,6 +3671,11 @@ camerata inspect --resume 20261029T101500Z-ab12cd
 camerata inspect --resume latest          # the newest run that still has work left
 ```
 
+`latest` passes over a run that can never be resumed: a held run (every part is done and only the
+release gate refused the export; decide the held rows in the app, then export there) and a run a
+client package was already released from. It takes the newest run below them. When every run with
+work left is one of those, it says so and names each run and what to do instead.
+
 A resume first prints what remains and what it should cost (only the remaining work, as an upper
 estimate), then sends only the model calls that were not stored as good and builds the report and
 the export from everything. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
@@ -3713,10 +3722,13 @@ command and has no button for it.
 | 6 | The run is incomplete and `--resume` finishes it: a part failed after its retries, or the AI service could not be reached (a call waited about 15 minutes for the network with no answer, three failed calls in a row or a login or billing failure). Why it stopped is written in the run's `run.json` (`incomplete_reasons`). A client export was refused. Resume when the service is back. A finding whose tailored fix never passed the checks does not cause this: it ships a Standard fix and the run is complete. |
 | 130 | The operator stopped the run with Ctrl+C, or pressed Ctrl+C a second time to exit sooner (the batches still running are canceled first). What finished is saved. Resume it to run what remains. |
 | 143 | The operator stopped the run with SIGTERM. What finished is saved. Resume it to run what remains. |
+| 129 | The run was stopped by SIGHUP: the terminal it ran in was closed. The same stop as SIGTERM. What finished is saved. Resume it to run what remains. |
 
 **Stopping a run from the command line.** Press **Ctrl+C** (or send SIGTERM) to stop `camerata
 inspect` cleanly, as the app's stop does: no further part is sent, every batch the AI service is
 still working on is canceled there so it stops costing money and what finished is already saved.
+Closing the terminal it runs in (SIGHUP) is the same stop as SIGTERM and exits with code 129; the
+failure report lists every batch by id, canceled or not.
 The command prints the run id and exits within 10 seconds, with code 130 after Ctrl+C or 143 after
 SIGTERM (the codes a shell gives a process those signals end); `camerata inspect --resume <ID>` runs
 what remains and gives the same result as an uninterrupted inspection. A batch the service would not
@@ -4917,7 +4929,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it). | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. |
 | "This scan was not saved, so it cannot be resumed. Run it again." | The run was never saved. | Run it again. |
 | "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**. |
-| Exit code 4 / 6 / 130 / 143 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / release gate refused (§11a). | See the table in §11a. |
+| Exit code 4 / 6 / 130 / 143 / 129 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / stopped by SIGHUP (the terminal was closed) / release gate refused (§11a). | See the table in §11a. |
 | "Pipeline bug: N rule(s) reached more than one kind surface in this scan" | A rule emitted two kinds, which it must never do. The counts are not trustworthy for it. | Report it; it is an upstream bug, not something to triage. |
 | "N unspecified" chip on the Queue tab | Rows reached the screen with no kind. | Report it (a gap in Camerata); the rows are in the Queue, never silently a defect. |
 

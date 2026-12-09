@@ -1,17 +1,19 @@
-//! Ctrl+C and SIGTERM on `camerata inspect` (#583).
+//! Ctrl+C, SIGTERM and SIGHUP on `camerata inspect` (#583, #851).
 //!
-//! The first SIGINT or SIGTERM stops the run the way the app's stop does, with the one server
+//! The first SIGINT, SIGTERM or SIGHUP (the terminal was closed) stops the run the way the app's stop does, with the one server
 //! function both call ([`camerata_server::operator_stop::RunControl::stop`]): no new part is sent,
 //! every live batch is canceled at the provider, and what finished is already saved in the run
 //! folder. The failure report beside the ledger records the stop and every batch that could not be
-//! canceled, by id. The command exits with [`EXIT_INTERRUPTED`] (130) after Ctrl+C and with
-//! [`EXIT_TERMINATED`] (143) after SIGTERM, the codes a shell gives a process those signals end,
+//! canceled, by id. The command exits with [`EXIT_INTERRUPTED`] (130) after Ctrl+C, with
+//! [`EXIT_TERMINATED`] (143) after SIGTERM and with [`EXIT_HANGUP`] (129) after SIGHUP, the codes a
+//! shell gives a process those signals end,
 //! and `--resume` runs what remains (owner's binding answer, 2026-11-30).
 //!
 //! The process is gone within [`STOP_EXIT_WINDOW`] (10 seconds) of the first signal: each cancel
 //! has [`camerata_server::operator_stop::CANCEL_TIMEOUT`], and should the stop still not be done
 //! (a pipeline thread that never yields), the listener's own thread exits with the same code. A
-//! second Ctrl+C while the stop is at work exits sooner with 130 (a second SIGTERM with 143).
+//! second Ctrl+C while the stop is at work exits sooner with 130 (a second SIGTERM with 143, a
+//! second SIGHUP with 129).
 //! Either forced exit first cancels the live batches it can reach and writes a stop note, within
 //! the window (#697, `operator_stop/listener.rs`).
 
@@ -37,7 +39,12 @@ pub const EXIT_INTERRUPTED: i32 = 130;
 /// SIGTERM. What finished is saved and `--resume` accepts the run.
 pub const EXIT_TERMINATED: i32 = 143;
 
-/// The longest the process lives after the first Ctrl+C or SIGTERM. The stop's cancels are each
+/// The exit code when the run was stopped by SIGHUP (#851), which a terminal sends when it is
+/// closed: 128 + 1, the shell's code for SIGHUP. The stop is SIGTERM's: what finished is saved,
+/// every live batch is canceled or listed by id and `--resume` accepts the run.
+pub const EXIT_HANGUP: i32 = 129;
+
+/// The longest the process lives after the first Ctrl+C, SIGTERM or SIGHUP. The stop's cancels are each
 /// bounded well inside it ([`camerata_server::operator_stop::CANCEL_TIMEOUT`]); in its last
 /// [`FORCED_EXIT_SHARE`] the listener's thread cancels what the stop left and exits the process
 /// itself.
@@ -50,6 +57,8 @@ pub enum StopSignal {
     Interrupt,
     /// SIGTERM.
     Terminate,
+    /// SIGHUP: the terminal the command ran in was closed (#851).
+    Hangup,
 }
 
 impl StopSignal {
@@ -58,6 +67,7 @@ impl StopSignal {
         match self {
             StopSignal::Interrupt => EXIT_INTERRUPTED,
             StopSignal::Terminate => EXIT_TERMINATED,
+            StopSignal::Hangup => EXIT_HANGUP,
         }
     }
 
@@ -66,6 +76,7 @@ impl StopSignal {
         match self {
             StopSignal::Interrupt => "Ctrl+C",
             StopSignal::Terminate => "SIGTERM",
+            StopSignal::Hangup => "SIGHUP",
         }
     }
 }
