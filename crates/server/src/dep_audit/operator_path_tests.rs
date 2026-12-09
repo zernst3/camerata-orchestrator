@@ -191,3 +191,97 @@ fn an_engine_reason_is_matched_whole_so_a_longer_reason_is_still_rewritten() {
         );
     }
 }
+
+// ---- the client text names the repository (#591) ----------------------------------------------
+
+fn osv_note_on(repo: Option<&str>, message: &str) -> CoverageNote {
+    CoverageNote {
+        tool: TOOL_NAME.to_string(),
+        message: message.to_string(),
+        repo: repo.map(str::to_string),
+        tool_failed: false,
+    }
+}
+
+#[test]
+fn the_client_text_names_the_repo_of_every_did_not_run_form() {
+    let cases = [
+        (
+            FIXED_WORDING,
+            "dependency audit (osv-scanner) did not run on acme/api",
+        ),
+        (
+            "dependency audit (osv-scanner) did not run: process exited with code 2: permission denied",
+            "dependency audit (osv-scanner) did not run on acme/api",
+        ),
+        (
+            "dependency audit (osv-scanner) could not parse output: bad token",
+            "dependency audit (osv-scanner) did not run on acme/api",
+        ),
+        (
+            "dependency audit (osv-scanner) did not run: no network",
+            "dependency audit (osv-scanner) did not run on acme/api: no network",
+        ),
+    ];
+    for repo_count in [1, 2] {
+        for (stored, wanted) in cases {
+            assert_eq!(
+                client_note_text(&osv_note_on(Some("acme/api"), stored), repo_count),
+                wanted,
+                "{stored} with {repo_count} repo(s)"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_note_that_is_not_a_did_not_run_form_is_unchanged() {
+    for kept in [
+        "dependency audit (osv-scanner) found no lockfiles in acme/api; no dependency exposure \
+         detected (or no supported lockfile present)",
+        "dependency audit (osv-scanner) timed out after 300 s for acme/api",
+        "Dependency manifests not audited (no lockfile): web/package.json.",
+    ] {
+        assert_eq!(
+            client_note_text(&osv_note_on(Some("acme/api"), kept), 2),
+            kept
+        );
+    }
+}
+
+#[test]
+fn a_note_without_its_repo_says_this_repo_alone_and_one_of_them_among_several() {
+    for (repo, count, wanted) in [
+        (None, 1, FIXED_WORDING.to_string()),
+        (None, 0, FIXED_WORDING.to_string()),
+        (Some(""), 1, FIXED_WORDING.to_string()),
+        (
+            None,
+            2,
+            "dependency audit (osv-scanner) did not run on one of the repos in this inspection"
+                .to_string(),
+        ),
+        (
+            Some("  "),
+            3,
+            "dependency audit (osv-scanner) did not run on one of the repos in this inspection"
+                .to_string(),
+        ),
+    ] {
+        assert_eq!(
+            client_note_text(&osv_note_on(repo, FIXED_WORDING), count),
+            wanted,
+            "{repo:?} with {count} repo(s)"
+        );
+    }
+}
+
+#[test]
+fn text_after_the_fixed_wording_stays_after_the_repo() {
+    let tail = ". Dependency files not copied: 2 files, so they may not have been checked.";
+    let stored = format!("{FIXED_WORDING}{tail}");
+    assert_eq!(
+        client_note_text(&osv_note_on(Some("acme/api"), &stored), 2),
+        format!("dependency audit (osv-scanner) did not run on acme/api{tail}")
+    );
+}
