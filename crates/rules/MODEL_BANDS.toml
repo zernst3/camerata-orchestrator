@@ -1,0 +1,137 @@
+# Capability band table of client models (#469, epic #385 AI spend review).
+#
+# Read by crates/rules/src/model_bands.rs and compiled into the binary. A spend rule asks this
+# table whether a model id the inspected app calls is in the strongest, balanced or fast band; it
+# never decides that itself. An id the table does not list is unknown, and no spend rule fires on
+# an unknown id.
+#
+# A capability band is not the engine's own "model tier" (the models Camerata itself runs). The
+# band words are the vendor-neutral ones the fleet already uses: strongest, balanced, fast.
+#
+# This file is NOT under principles/: the corpus loader reads every .toml there as a rule.
+#
+# Each [[model]] entry:
+#   ids       the base model ids exactly as the provider's model page lists them, lowercase.
+#             A dated or routed form resolves to its base (claude-x-20251001, claude-x@20251001,
+#             anthropic.claude-x-v1:0, us.anthropic.claude-x); see ModelBands::lookup.
+#   band      "strongest", "balanced" or "fast", relative to that provider's own current lineup.
+#   family    the provider's model family, so a rule can name a faster band of the same family.
+#   source    the https page the band was confirmed on: the provider's own model overview.
+#   confirmed the day the entry was checked against source, YYYY-MM-DD.
+# The loader refuses the whole table if an entry has no https source or no confirmed date, and
+# it refuses any other key, so this file holds bands and nothing else.
+#
+# Review: the product owner session re-confirms every entry monthly, with the corpus freshness
+# review. Confirming means opening the source page, checking each id and its band, adding new
+# models and setting confirmed to that day. An entry older than warn_after_days is reported
+# stale by ModelBands::stale.
+#
+# Not in the table yet (2026-12-09), so their ids stay unknown:
+#   Mistral: its models page shows no current API ids, only page slugs.
+#   OpenAI gpt-6.1-terra: the page does not place it on the Astra, Sol and Luna ladder.
+#   Google gemini-4-hydrogen: it sits between Neon and Flash-Lite on a four-step ladder, so a
+#     three-band choice would be ours, not the page's.
+#   Google previous-generation, preview and deprecated ids (gemini-3.8-flash, gemini-3.6-flash,
+#     gemini-3.1-*, gemini-3-flash-preview, gemini-4-argon, gemini-2.5-*).
+#   Specialized models (cyber, image, voice, transcription) and older Claude models.
+# The OpenAI and Google pages could not be reached from the cloud session that wrote this file;
+# the engineering manager read them on 2026-12-09 in a browser and the entries record those facts.
+
+# Days before an entry is stale: monthly.
+warn_after_days = 31
+
+# Anthropic. The overview page lists four current models. Band from the page's own description
+# of each:
+#   Claude Fable 5.2   "For demanding reasoning and long-horizon agentic work"           strongest
+#   Claude Opus 5.5    "For long-running agentic coding and knowledge work"              strongest
+#   Claude Sonnet 5.5  "The best combination of speed and intelligence"                  balanced
+#   Claude Haiku 5.5   "For high-volume, latency-sensitive tasks such as classification"  fast
+# Ids: the Claude API id and the Amazon Bedrock id from the page's Model IDs table (the Google
+# Cloud, Foundry and Claude Platform on AWS ids are the same as the Claude API id). Older models
+# the page lists without a description are not banded here (a band by line would be a guess).
+
+[[model]]
+ids = ["claude-fable-5-2", "global.anthropic.claude-fable-5-2"]
+band = "strongest"
+family = "claude"
+source = "https://platform.claude.com/docs/en/about-claude/models/overview"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["claude-opus-5-5", "anthropic.claude-opus-5-5"]
+band = "strongest"
+family = "claude"
+source = "https://platform.claude.com/docs/en/about-claude/models/overview"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["claude-sonnet-5-5", "anthropic.claude-sonnet-5-5"]
+band = "balanced"
+family = "claude"
+source = "https://platform.claude.com/docs/en/about-claude/models/overview"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["claude-haiku-5-5", "anthropic.claude-haiku-5-5"]
+band = "fast"
+family = "claude"
+source = "https://platform.claude.com/docs/en/about-claude/models/overview"
+confirmed = "2026-12-09"
+
+# OpenAI. The models page's "Choosing a model" paragraph: "use GPT-6.2 Astra, our flagship model
+# for complex reasoning and coding. Choose GPT-6.2 Sol to balance intelligence and cost, or GPT-6
+# Luna for cost-sensitive, high-volume workloads." The page lists no aliases or dated snapshots.
+#   gpt-6.2-astra  "Our most capable model for your hardest projects, from start to finish."   strongest
+#   gpt-6.2-sol    "Our go-to model for everyday work, from coding to powering agents at scale." balanced
+#   gpt-6-luna     "Our most efficient model for focused, high-volume tasks."                  fast
+
+[[model]]
+ids = ["gpt-6.2-astra"]
+band = "strongest"
+family = "gpt"
+source = "https://developers.openai.com/api/docs/models"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["gpt-6.2-sol"]
+band = "balanced"
+family = "gpt"
+source = "https://developers.openai.com/api/docs/models"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["gpt-6-luna"]
+band = "fast"
+family = "gpt"
+source = "https://developers.openai.com/api/docs/models"
+confirmed = "2026-12-09"
+
+# Google. The "Choosing a model" guide ranks the general models; its table orders speed as
+# Deliberate, Moderate, Fast and Fastest for gemini-4-carbon, gemini-4-neon, gemini-4-hydrogen and
+# gemini-3.5-flash-lite. The catalogue is https://aistudio.google.com/docs/models.
+#   gemini-4-carbon        catalogue: "Our strongest reasoning model, built for complex software
+#                          engineering ..."                                                   strongest
+#   gemini-4-neon          guide: "Neon delivers deeper reasoning than Hydrogen while finishing
+#                          faster with fewer output tokens than Carbon."                      balanced
+#   gemini-3.5-flash-lite  guide: "Our fastest, lowest-cost general model for high-volume tasks." fast
+
+[[model]]
+ids = ["gemini-4-carbon"]
+band = "strongest"
+family = "gemini"
+source = "https://aistudio.google.com/docs/choosing-a-model"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["gemini-4-neon"]
+band = "balanced"
+family = "gemini"
+source = "https://aistudio.google.com/docs/choosing-a-model"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["gemini-3.5-flash-lite"]
+band = "fast"
+family = "gemini"
+source = "https://aistudio.google.com/docs/choosing-a-model"
+confirmed = "2026-12-09"
