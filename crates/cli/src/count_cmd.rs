@@ -68,8 +68,12 @@ fn count_one(
     }
     let scope =
         ScanScope::from_patterns(&args.exclude).map_err(|e| anyhow::anyhow!("--exclude: {e}"))?;
-    let name = crate::inspect_cmd::source_name(repo, args.repo_name.as_deref())
-        .map_err(|e| anyhow::anyhow!(e))?;
+    // Named from the folder as `camerata inspect` saves it (#592), so `--repo .` is named alike.
+    let name = crate::inspect_cmd::source_name(
+        &crate::inspect_cmd::repo_folders::joined_to_current_folder(repo),
+        args.repo_name.as_deref(),
+    )
+    .map_err(|e| anyhow::anyhow!(e))?;
     let count = count_repo(repo, &scope.for_repo(&name))?;
     // A pattern that matches no file is an exclusion that never happened: refuse, naming it.
     if !count.unmatched_patterns.is_empty() {
