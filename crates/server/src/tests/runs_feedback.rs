@@ -2261,7 +2261,7 @@ async fn dev_run_tiered_path_starts_once_decisions_are_approved() {
 /// Intake → Investigating.
 #[tokio::test]
 async fn begin_investigation_is_model_aware_returns_run_id_and_transitions_stage() {
-    let state = AppState::seeded();
+    let state = seeded_internal();
     let story = "INV-1";
     assert_eq!(
         state.uow.get_or_create(story).stage,
@@ -2298,7 +2298,7 @@ async fn begin_investigation_is_model_aware_returns_run_id_and_transitions_stage
 async fn begin_investigation_accepts_absent_model_body() {
     // No body → defaults to the project's strongest tier; still returns a run id
     // and transitions the stage.
-    let state = AppState::seeded();
+    let state = seeded_internal();
     let story = "INV-2";
     let app = router(state.clone());
     let resp = app
@@ -2351,7 +2351,7 @@ async fn begin_investigation_409s_when_not_at_intake() {
 #[serial_test::serial(process_env)]
 async fn rerun_investigation_refuses_honestly_when_live_mode_off() {
     let _env = camerata_test_env::EnvGuard::remove("CAMERATA_LIVE_BUILD");
-    let state = AppState::seeded();
+    let state = seeded_internal();
     let story = "INV-RERUN-1";
     state.uow.begin_investigation(story).unwrap(); // now Investigating
 
@@ -2390,7 +2390,7 @@ async fn rerun_investigation_refuses_honestly_when_live_mode_off() {
 #[serial_test::serial(process_env)]
 async fn rerun_investigation_409s_when_still_at_intake() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_LIVE_BUILD", "1");
-    let state = AppState::seeded();
+    let state = seeded_internal();
     let story = "INV-RERUN-2";
     state.uow.get_or_create(story); // stays at Intake
 
@@ -2421,7 +2421,7 @@ async fn rerun_investigation_409s_when_still_at_intake() {
 #[serial_test::serial(process_env)]
 async fn rerun_investigation_spawns_run_for_investigating_story_without_409() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_LIVE_BUILD", "1");
-    let state = AppState::seeded();
+    let state = seeded_internal();
     let story = "INV-RERUN-3";
     state.uow.begin_investigation(story).unwrap(); // now Investigating
 
@@ -2466,6 +2466,15 @@ async fn rerun_investigation_spawns_run_for_investigating_story_without_409() {
 
 /// Build a synthetic run with `n_denies` deny events and `n_allows` allow events,
 /// store it in the given `RunStore`, and return the run id.
+/// The seeded state with an internal project active. Investigation runs refuse on a client
+/// engagement or with no active project (#913), so the tests that start one need this.
+fn seeded_internal() -> AppState {
+    let state = AppState::seeded();
+    let project = state.projects.create("Own project", Vec::new()).expect("create");
+    state.projects.update(&project.id, |p| p.client_engagement = false);
+    state
+}
+
 fn make_run(store: &RunStore, story: &str, n_allows: usize, n_denies: usize) -> String {
     let id = store.create(story, "scripted", crate::run::RunKind::Watched);
     for i in 0..n_denies {
