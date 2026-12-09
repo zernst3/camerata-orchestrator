@@ -234,3 +234,25 @@ fn a_package_whose_tree_was_not_read_keeps_the_package_upgrade() {
         assert!(action.starts_with("Upgrade to >= "), "{action:?}");
     }
 }
+
+#[test]
+fn a_row_whose_stored_override_names_another_package_never_states_that_override() {
+    // A stored action is read back from the row on a recheck. One that names another package (an
+    // edited or damaged capture) must not make the row tell the client to override that package.
+    let mut f = advisory("orphan@1.0.0", "1.1.0", "high", "GHSA-1");
+    f.captures.insert(
+        crate::dep_upgrade_groups::UPGRADE_CAPTURE.to_string(),
+        "override:lodash".to_string(),
+    );
+    assert_eq!(crate::dep_upgrade_groups::OverrideUpgrade::of(&f), None);
+    assert_eq!(crate::dep_upgrade_groups::row_action_text(&f), None);
+    // The row's own package is the override.
+    f.captures.insert(
+        crate::dep_upgrade_groups::UPGRADE_CAPTURE.to_string(),
+        "override:orphan".to_string(),
+    );
+    assert_eq!(
+        crate::dep_upgrade_groups::row_action_text(&f).as_deref(),
+        Some(OVERRIDE_FIX)
+    );
+}
