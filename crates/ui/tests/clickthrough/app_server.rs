@@ -60,6 +60,9 @@ const NO_FAULTS: Scale = Scale {
     ..APP_SMALL
 };
 
+/// The environment variable a lane sets to give the server a Claude Code session folder (#889).
+pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
+
 /// What stands in for the model: the two seams the job reads when it starts.
 #[derive(Clone)]
 struct Judgments {
@@ -217,6 +220,19 @@ impl AppServer {
         let tools = FakeTools::with_ruff_findings(TOOL_FINDING_EVERY, TOOL_FINDING_SEED);
         let state =
             AppState::from_data_dir(&data_dir.join("camerata")).with_tool_env(tools.env.clone());
+        // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
+        // own (#889), beside the state folder the run lives in. No other lane sets it, so their
+        // server keeps no storage roots, as before.
+        let state = match std::env::var_os(CLAUDE_DIR_ENV) {
+            Some(claude) => {
+                state.with_storage_roots(camerata_server::client_source::storage::StorageRoots {
+                    cli_state_dir: Some(camerata_server::scan_cache::state_dir::dir()),
+                    claude_projects_dir: Some(claude.into()),
+                    ..Default::default()
+                })
+            }
+            None => state,
+        };
         let app = camerata_server::router(state)
             .layer(middleware::from_fn_with_state(judgments, in_scope));
 

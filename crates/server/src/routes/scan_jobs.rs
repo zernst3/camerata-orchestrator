@@ -1062,11 +1062,13 @@ pub(crate) fn join_repo_previews(
 ///
 /// Three outcomes, decided per rule id:
 ///
-/// 1. **The tool ran (or wasn't needed) for every repo this scan touched** — no hard-failure
-///    `CoverageNote` names it. The entry is corrected to `ran = true` with the REAL emitted
-///    count (from `report.findings`, post-dedup, via [`finding_grounds_to`]) — never the
-///    hardcoded `0` the pre-pass loop guessed. A genuinely clean pass (tool ran, zero findings)
-///    is still honestly `verified_clean()` here.
+/// 1. **The tool ran for the repo**: it was invoked (`tools_attempted`) and either found
+///    something or no hard-failure `CoverageNote` names it. The entry is corrected to
+///    `ran = true` with the REAL emitted count (from `report.findings`, post-dedup, via
+///    [`finding_grounds_to`]), never the hardcoded `0` the pre-pass loop guessed. A genuinely
+///    clean pass (tool ran, zero findings) is still honestly `verified_clean()` here. A finding
+///    under the rule's id is never on its own evidence the tool ran (#888): without an
+///    invocation the entry takes outcome 2 or 3, keeping its finding count.
 /// 2. **The tool is absent or failed for every repo this scan touched** (a `CoverageNote` whose
 ///    `tool` matches names a hard failure, not merely "unrouted"). The entry is corrected to
 ///    `ran = false` with a disclosed reason ("commodity taint pass did not run: <reason>"), and
@@ -1087,10 +1089,12 @@ pub(crate) fn join_repo_previews(
 ///    as outcome 2 — the pass-level outcome is what's authoritative here, not the absence of a
 ///    per-finding failure note.
 ///
-/// A tool that failed for SOME repos but produced real findings for others is treated as
-/// outcome 1 (a nonzero `emitted` count wins) — the honest statement in that case is "ran, N
-/// findings", not "did not run", and the per-repo failure is still visible in
-/// `report.coverage_notes` either way (this function never removes a `CoverageNote`).
+/// A tool that was invoked, failed for SOME repos and produced real findings for others is
+/// treated as outcome 1 (a nonzero `emitted` count wins): the honest statement in that case
+/// is "ran, N findings", not "did not run", and the per-repo failure is still visible in
+/// `report.coverage_notes` either way (this function never removes a `CoverageNote`). The
+/// count wins only for an invoked tool: an outage-stopped attempt (#849), where no tool
+/// started, reads "did not run" for every rule, whatever findings carry its id (#888).
 /// Which external tool backs `rule_id`'s detector, for [`reconcile_external_tool_ledger`]'s
 /// per-rule disclosure text. Reuses `scan_tools::tool_for_rule` verbatim (the SAME function
 /// `group_by_tool`/`run_scan_tools` use to decide which tool actually drives a rule at scan
@@ -1191,17 +1195,21 @@ pub(crate) fn reconcile_external_tool_ledger(
             .filter(|f| (repo.is_empty() || f.repo == repo) && finding_grounds_to(f, &rule_id))
             .count();
 
-        if emitted > 0 {
+        // Which tool backs THIS rule id: "semgrep" unless the corpus says otherwise (see
+        // `external_tool_name_for_ledger_rule`'s doc comment for why that default is safe).
+        let tool_name = external_tool_name_for_ledger_rule(&rule_id, corpus);
+        let pass_label = pass_label_for_tool(tool_name);
+
+        // #888: a finding under the rule's id credits the rule as run only when its tool was
+        // invoked. A finding that reached the report another way (a deterministic row under the
+        // same id, or an attempt the outage stop ended before any tool started) is kept, and
+        // its count stays on the row, but the row falls through to "did not run" below.
+        if emitted > 0 && tools_attempted.invoked(&repo, tool_name) {
             report
                 .ledger
                 .correct_rule_after_external_pass(&repo, rule_id, true, None, emitted);
             continue;
         }
-
-        // Which tool backs THIS rule id — "semgrep" unless the corpus says otherwise (see
-        // `external_tool_name_for_ledger_rule`'s doc comment for why that default is safe).
-        let tool_name = external_tool_name_for_ledger_rule(&rule_id, corpus);
-        let pass_label = pass_label_for_tool(tool_name);
 
         // A note for this tool that names this repo, or names no repo at all. "unrouted" is a
         // ROUTING gap (a selected rule with no tool to drive it), never a tool-execution failure.
@@ -1221,7 +1229,7 @@ pub(crate) fn reconcile_external_tool_ledger(
                 rule_id.clone(),
                 false,
                 Some(format!("{pass_label} did not run: {reason}")),
-                0,
+                emitted,
             );
             if invoked_and_failed {
                 // The tool was started and then crashed or wrote nothing usable: a failed part.
@@ -1279,7 +1287,7 @@ pub(crate) fn reconcile_external_tool_ledger(
                 rule_id.clone(),
                 false,
                 Some(format!("{pass_label} did not run: {reason}")),
-                0,
+                emitted,
             );
             let disclosure = crate::ai_audit::FailedPass {
                 repo: repo_for_disclosure(report, &repo),
@@ -1570,9 +1578,43 @@ pub(crate) async fn list_saved_inspections(
     })
     .await
     .unwrap_or_default();
+    // A run imported into a project has its sessions on that project's inspection: the project's
+    // own "Delete source" reaches them, so the run offers no action of its own (#889).
+    let listed: Vec<_> = listed
+        .into_iter()
+        .map(|mut row| {
+            if row.can_delete_source && state.inspections.find_run(&row.id).is_some() {
+                row.can_delete_source = false;
+            }
+            row
+        })
+        .collect();
     Json(serde_json::json!({
         "project_id": project_id, "inspections": listed, "state_folder": state_folder
     }))
+}
+
+/// `POST /api/inspections/:id/delete-source`: "Delete source" for one saved run no project owns
+/// (#889). Removes the Claude Code sessions the run's list names, then the list; the run's
+/// findings, reports and exports stay. The words in `message` are the ones the app shows.
+pub(crate) async fn delete_run_source(
+    State(state): State<AppState>,
+    axum::extract::Path(run_id): axum::extract::Path<String>,
+) -> axum::response::Response {
+    match crate::client_source::run_sessions::delete_run_sessions(&state, &run_id).await {
+        Ok(done) => Json(serde_json::json!({
+            "ok": true,
+            "code": "deleted",
+            "message": done.message(),
+            "run_id": done.run_id,
+            "sessions": done.removed.sessions,
+            "files_removed": done.removed.files_removed,
+            "bytes_removed": done.removed.bytes_removed,
+            "already_gone": done.removed.already_gone,
+        }))
+        .into_response(),
+        Err(refusal) => refusal.into_response(),
+    }
 }
 
 /// How long the scan screen says how many saved runs the move brought over.

@@ -40,6 +40,8 @@ pub(super) const SCOPE: &[&str] = &[
     "crates/server/src/api_agent_driver.rs",
     "crates/server/src/api_agent_driver",
     "crates/server/src/dev_implement_run.rs",
+    "crates/server/src/run_engine.rs",
+    "crates/server/src/run_engine",
     "crates/server/src/live_fleet.rs",
     "crates/server/src/run.rs",
     "crates/server/src/run_target.rs",
@@ -211,5 +213,16 @@ pub(super) const INVENTORY: &[Entry] = &[
         file: "crates/server/src/routes/runs.rs",
         name: "SAFETY_TIMEOUT",
         class: Class::NotConsoleLimit(WAIT_BACKSTOP),
+    },
+    Entry {
+        file: "crates/server/src/run_engine.rs",
+        name: "pub(crate) fn single_pass",
+        // `passes: 1` in `RunBudget::single_pass`. Read by no loop: it records the run kinds that
+        // have none (the development run's passes come from the Loop guard).
+        class: Class::NotConsoleLimit(
+            "Records that the PR-resolve, update-branch and investigation runs run their agent \
+             once: they have no bounce loop, so no pass is counted against it. The development \
+             run's passes are the Loop guard.",
+        ),
     },
 ];

@@ -478,6 +478,16 @@ pub async fn run_repeatability_with(
     ) {
         return Err(why);
     }
+    // These runs are saved nowhere, so there is no list to keep the Claude Code sessions of a real
+    // cli run in (#889): refuse before any call rather than leave session files nobody can find.
+    if let Some(why) = camerata_server::session_lists::refusal_without_run_folder(
+        matches!(backend_resolution, BackendResolution::Cli),
+        seams.llm.is_some(),
+        false,
+        "use the API backend (this command saves no run)",
+    ) {
+        return Err(why);
+    }
 
     // ── Two runs, nothing carried between them ───────────────────────────────────────────
     let mut summaries = Vec::new();

@@ -148,6 +148,99 @@ fn other_build_block(
     }
 }
 
+/// "Delete source" for the saved run `run_id` no project owns (#889): the server removes the
+/// Claude Code sessions the run's list names (their prompts hold the client's source), then the
+/// list. `Ok` is the sentence to show; `Err` is the plain reason it could not.
+pub(super) async fn delete_run_source(run_id: &str) -> Result<String, String> {
+    let resp = reqwest::Client::new()
+        .post(format!(
+            "{}/api/inspections/{run_id}/delete-source",
+            crate::bff_base()
+        ))
+        .send()
+        .await
+        .map_err(|e| format!("could not reach the app's server: {e}"))?;
+    let ok = resp.status().is_success();
+    let body: serde_json::Value = resp.json().await.unwrap_or_default();
+    let message = body["message"].as_str().map(str::to_string);
+    if ok {
+        Ok(message.unwrap_or_else(|| {
+            "The Claude Code session files of this run were removed from this machine.".to_string()
+        }))
+    } else {
+        Err(message.unwrap_or_else(|| "The source code could not be removed.".to_string()))
+    }
+}
+
+/// The "Delete source" action on one saved run's row: the button, a confirmation naming what goes
+/// and what stays, and the result line. The words are the project action's
+/// ("Delete source code", "The source code was removed from this machine.").
+#[component]
+pub(super) fn RunDeleteSource(run_id: String) -> Element {
+    let mut confirming = use_signal(|| false);
+    let mut busy = use_signal(|| false);
+    let mut result = use_signal(|| Option::<Result<String, String>>::None);
+    let id = run_id.clone();
+    let confirm = move |_| {
+        let id = id.clone();
+        busy.set(true);
+        spawn(async move {
+            let outcome = delete_run_source(&id).await;
+            // A removed run's confirmation is done; a refused one can be tried again.
+            if outcome.is_ok() {
+                confirming.set(false);
+            }
+            result.set(Some(outcome));
+            busy.set(false);
+        });
+    };
+    let removed = matches!(result(), Some(Ok(_)));
+    rsx! {
+        div { class: "saved-run-delete",
+            if !removed && !confirming() {
+                button {
+                    class: "btn-danger-outline saved-run-delete-button",
+                    r#type: "button",
+                    title: "Remove the Claude Code session files this run left on this machine. Their prompts hold the client's source.",
+                    onclick: move |_| {
+                        result.set(None);
+                        confirming.set(true);
+                    },
+                    "Delete source"
+                }
+            }
+            if confirming() && !removed {
+                p { class: "onboard-gate-b saved-run-delete-confirm",
+                    "Camerata will remove the Claude Code session files this run left on this machine. Their prompts hold the client's source. The run's findings, reports and exports stay."
+                }
+                button {
+                    class: "btn-edit-sm",
+                    r#type: "button",
+                    disabled: busy(),
+                    onclick: move |_| confirming.set(false),
+                    "Cancel"
+                }
+                button {
+                    class: "btn-solid-danger saved-run-delete-confirm-button",
+                    r#type: "button",
+                    disabled: busy(),
+                    onclick: confirm,
+                    if busy() { "Deleting\u{2026}" } else { "Delete source code" }
+                }
+            }
+            match result() {
+                Some(Ok(line)) => rsx! {
+                    p { class: "onboard-gate-hint saved-run-delete-result", "{line}" }
+                },
+                Some(Err(why)) => rsx! {
+                    p { class: "src-refusal saved-run-delete-refusal", "{why}" }
+                },
+                None => rsx! {},
+            }
+        }
+    }
+}
+
 /// The offer: the newest unfinished inspection with "Run what remains", and the others listed.
 /// Renders nothing when there is nothing to offer or list.
 #[component]
@@ -167,7 +260,11 @@ pub(super) fn SavedInspectionsPanel(
     #[props(default)] state_folder: StateFolder,
 ) -> Element {
     let offer = camerata_ui_core::saved_inspections::offer(saved);
-    if offer.offered.is_none() && offer.others.is_empty() && state_folder.is_empty() {
+    if offer.offered.is_none()
+        && offer.others.is_empty()
+        && offer.deletable.is_empty()
+        && state_folder.is_empty()
+    {
         return rsx! {};
     }
     // The plan block of the inspection `id`, shown under its "Run what remains".
@@ -280,6 +377,19 @@ pub(super) fn SavedInspectionsPanel(
                     }
                 }
             }
+            if !offer.deletable.is_empty() {
+                div { class: "saved-inspection-sessions",
+                    p { class: "scan-section-sub", "Saved runs with Claude Code session files" }
+                    ul { class: "saved-inspection-list",
+                        for run in offer.deletable.iter() {
+                            li { key: "{run.id}",
+                                span { "{run.list_line()}" }
+                                RunDeleteSource { run_id: run.id.clone() }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -304,6 +414,7 @@ mod tests {
             built_from: None,
             other_build: false,
             build_refusal: None,
+            can_delete_source: false,
         }
     }
 
@@ -619,6 +730,191 @@ mod tests {
         let requests = server.received_requests().await.unwrap_or_default();
         let paths: Vec<String> = requests.iter().map(|r| r.url.path().to_string()).collect();
         assert_eq!(paths, vec!["/api/inspections/r1/restart".to_string()]);
+    }
+
+    /// A saved command line run no project owns, with Claude Code session files to delete.
+    fn run_with_sessions() -> SavedInspection {
+        SavedInspection {
+            can_delete_source: true,
+            origin: "cli".to_string(),
+            ..row("r9", "2026-12-01T10:00:00Z", SavedStatus::Complete)
+        }
+    }
+
+    /// #889: a run with session files to delete is listed with "Delete source" even when it is
+    /// complete (a complete run is otherwise never listed); a run without them shows nothing.
+    #[test]
+    fn a_run_with_sessions_is_listed_with_delete_source_and_one_without_is_not() {
+        let html = render(vec![run_with_sessions()], None);
+        assert!(
+            html.contains("Saved runs with Claude Code session files"),
+            "{html}"
+        );
+        assert!(
+            html.contains("2026-12-01T10:00:00Z on acme/one: complete"),
+            "{html}"
+        );
+        assert!(html.contains(">Delete source<"), "{html}");
+        assert!(
+            !html.contains("Delete source code"),
+            "the confirmation is not shown until the first click: {html}"
+        );
+        let plain = render(
+            vec![row("r8", "2026-12-01T10:00:00Z", SavedStatus::Complete)],
+            None,
+        );
+        assert!(!plain.contains("Delete source"), "{plain}");
+    }
+
+    /// Pump the virtual DOM for `ms` and return the click listeners its edits created.
+    async fn click_listeners_after(
+        vdom: &mut VirtualDom,
+        ms: u64,
+    ) -> Vec<dioxus::dioxus_core::ElementId> {
+        use dioxus::dioxus_core::Mutation;
+        let mut found = Vec::new();
+        let until = tokio::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while tokio::time::Instant::now() < until {
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_millis(10), vdom.wait_for_work())
+                    .await;
+            for edit in vdom.render_immediate_to_vec().edits {
+                if let Mutation::NewEventListener { name, id } = edit {
+                    if name == "click" {
+                        found.push(id);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    fn click(vdom: &mut VirtualDom, id: dioxus::dioxus_core::ElementId) {
+        use std::any::Any;
+        use std::rc::Rc;
+        let data: Box<dyn Any> = Box::new(dioxus::html::SerializedMouseData::default());
+        let platform: Rc<dyn Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+        vdom.runtime()
+            .handle_event("click", dioxus::dioxus_core::Event::new(platform, true), id);
+    }
+
+    thread_local! {
+        static DELETE_ROW: std::cell::RefCell<Vec<SavedInspection>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn panel_with_delete_row() -> Element {
+        let saved = DELETE_ROW.with(|r| r.borrow().clone());
+        rsx! {
+            SavedInspectionsPanel { saved }
+        }
+    }
+
+    /// The real row, clicked the way a person does: "Delete source" asks, "Delete source code"
+    /// sends `POST /api/inspections/r9/delete-source`, and the result line shows the server's
+    /// sentence. Asking sends nothing.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn clicking_delete_source_asks_then_sends_the_delete_and_shows_the_result() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let said = "The Claude Code session files of run r9 were removed from this machine. Its \
+                    findings, reports and any checkout stay.";
+        Mock::given(method("POST"))
+            .and(path("/api/inspections/r9/delete-source"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({ "ok": true, "code": "deleted", "message": said }),
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+        DELETE_ROW.with(|r| *r.borrow_mut() = vec![run_with_sessions()]);
+        let mut vdom = VirtualDom::new(panel_with_delete_row);
+        let first: Vec<_> = vdom
+            .rebuild_to_vec()
+            .edits
+            .into_iter()
+            .filter_map(|e| match e {
+                dioxus::dioxus_core::Mutation::NewEventListener { name, id } if name == "click" => {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(first.len(), 1, "only Delete source is clickable");
+
+        click(&mut vdom, first[0]);
+        let confirm = click_listeners_after(&mut vdom, 200).await;
+        let html = dioxus_ssr::render(&vdom);
+        assert!(
+            html.contains("Camerata will remove the Claude Code session files this run left"),
+            "{html}"
+        );
+        assert!(html.contains("Delete source code"), "{html}");
+        assert!(
+            server
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .is_empty(),
+            "asking sends nothing"
+        );
+        // Cancel, then Delete source code.
+        assert_eq!(confirm.len(), 2, "{html}");
+        click(&mut vdom, confirm[1]);
+        let _ = click_listeners_after(&mut vdom, 500).await;
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains(said), "{html}");
+        assert!(
+            !html.contains(">Delete source<") && !html.contains("Delete source code"),
+            "the action is gone once the sessions are: {html}"
+        );
+    }
+
+    /// A refusal is shown in plain words and the action stays, so it can be tried again.
+    #[tokio::test(flavor = "current_thread")]
+    #[serial_test::serial(process_env)]
+    async fn a_refused_delete_shows_the_reason_and_keeps_the_action() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/inspections/r9/delete-source"))
+            .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+                "ok": false, "code": "run_imported",
+                "message": "Run r9 was imported into a project. Delete the source from that project instead."
+            })))
+            .mount(&server)
+            .await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+        DELETE_ROW.with(|r| *r.borrow_mut() = vec![run_with_sessions()]);
+        let mut vdom = VirtualDom::new(panel_with_delete_row);
+        let first = vdom
+            .rebuild_to_vec()
+            .edits
+            .into_iter()
+            .find_map(|e| match e {
+                dioxus::dioxus_core::Mutation::NewEventListener { name, id } if name == "click" => {
+                    Some(id)
+                }
+                _ => None,
+            });
+        click(&mut vdom, first.expect("the button"));
+        let confirm = click_listeners_after(&mut vdom, 200).await;
+        click(&mut vdom, confirm[1]);
+        let _ = click_listeners_after(&mut vdom, 500).await;
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("was imported into a project"), "{html}");
+        assert!(!html.contains("were removed from this machine"), "{html}");
+        assert!(
+            html.contains("Delete source code"),
+            "the confirmation stays: {html}"
+        );
     }
 
     #[tokio::test]

@@ -13,8 +13,10 @@
 //!   "Upgrade the package to >= the highest fixed version of its advisories";
 //! * **via**: the package is transitive. The action is to upgrade the DIRECT dependency whose
 //!   dependency tree brings it in (the first by name when several do). The registry is never
-//!   asked, so the parent version that ships the fix is not named: the Fix states the minimum
-//!   fixed version of the transitive package instead;
+//!   asked, so the parent version that ships the fix is not named: the Fix says the parent, at
+//!   its version in the lockfile, must be upgraded to a version that pulls in the minimum fixed
+//!   version of the transitive package (#643, [`parent_upgrade`]). The row's own Fix says the
+//!   same, so no surface tells the client to install the transitive package itself;
 //! * **override**: transitive and no direct dependency reaches it in the lockfile's tree. The
 //!   action is an override or resolution entry, stated as such;
 //! * **package**: the lockfile's tree could not be read (a format this stage does not parse, or
@@ -40,6 +42,10 @@ use std::path::{Component, Path, PathBuf};
 use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::Finding;
 use crate::review_tree::TextSource;
+
+mod parent_upgrade;
+pub use parent_upgrade::PARENT_VERSION_CAPTURE;
+pub(crate) use parent_upgrade::{fix_text as parent_upgrade_fix, ParentUpgrade};
 
 /// The row capture that stores the upgrade action read from the lockfile's tree.
 pub const UPGRADE_CAPTURE: &str = "dep_upgrade";
@@ -132,6 +138,10 @@ fn version_key(v: &str) -> (u64, u64, u64, String) {
 #[derive(Debug)]
 pub(crate) struct Reach {
     map: BTreeMap<(String, String), BTreeSet<String>>,
+    /// For each installed `(package, version)` and each direct dependency that reaches it, the
+    /// versions of that direct dependency whose tree reaches it. Only those: a workspace member
+    /// at another version that does not bring the package in is not named (#643).
+    via_versions: BTreeMap<((String, String), String), BTreeSet<String>>,
     pub(crate) complete: bool,
 }
 
@@ -157,6 +167,38 @@ impl Reach {
             .get(&(package.to_string(), version.to_string()))
             .cloned()
     }
+
+    /// The versions of the direct dependency `direct` whose tree reaches `package` at `version`
+    /// (at any installed version when `version` is empty, as [`Self::parents_of`] reads it).
+    /// Empty when none does or the lockfile gives it no version.
+    ///
+    /// With a version this is one map lookup; only a row with no stored version scans the map,
+    /// so a large monorepo lockfile does not cost rows times map entries.
+    pub(crate) fn versions_of(
+        &self,
+        direct: &str,
+        package: &str,
+        version: &str,
+    ) -> BTreeSet<String> {
+        let non_empty = |vs: &BTreeSet<String>| -> BTreeSet<String> {
+            vs.iter().filter(|v| !v.is_empty()).cloned().collect()
+        };
+        if !version.is_empty() {
+            return self
+                .via_versions
+                .get(&(
+                    (package.to_string(), version.to_string()),
+                    direct.to_string(),
+                ))
+                .map(non_empty)
+                .unwrap_or_default();
+        }
+        self.via_versions
+            .iter()
+            .filter(|(((name, _), d), _)| name == package && d == direct)
+            .flat_map(|(_, vs)| non_empty(vs))
+            .collect()
+    }
 }
 
 /// Walk `edges` from each direct dependency and record what each one reaches.
@@ -167,6 +209,7 @@ fn reach_of(
     complete: bool,
 ) -> Reach {
     let mut out: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut via_versions: BTreeMap<((String, String), String), BTreeSet<String>> = BTreeMap::new();
     for (name, start) in direct.iter().map(|(n, s)| (n, *s)) {
         let mut seen = vec![false; nodes.len()];
         let mut queue = VecDeque::from([start]);
@@ -175,6 +218,10 @@ fn reach_of(
             out.entry(nodes[i].clone())
                 .or_default()
                 .insert(name.clone());
+            via_versions
+                .entry((nodes[i].clone(), name.clone()))
+                .or_default()
+                .insert(nodes[start].1.clone());
             for &next in &edges[i] {
                 if !seen[next] {
                     seen[next] = true;
@@ -183,7 +230,11 @@ fn reach_of(
             }
         }
     }
-    Reach { map: out, complete }
+    Reach {
+        map: out,
+        via_versions,
+        complete,
+    }
 }
 
 /// The direct dependency names of a `package.json`.
@@ -529,6 +580,27 @@ pub(crate) fn workspace_manifests(
 struct Row {
     idx: usize,
     action: Action,
+    /// A via row's parent versions read from the lockfile's tree, to store on the row. `None`
+    /// when the row already stores them or the tree was not read.
+    parent_versions: Option<BTreeSet<String>>,
+}
+
+/// The tree of the lockfile `f` is in, read once for each (repo, lockfile). `None` when the repo
+/// has no folder or the lockfile is not read here.
+fn reach_in<'a>(
+    cache: &'a mut BTreeMap<(String, String), Option<Reach>>,
+    sources: &[(String, PathBuf)],
+    f: &Finding,
+) -> Option<&'a Reach> {
+    cache
+        .entry((f.repo.clone(), f.path.clone()))
+        .or_insert_with(|| {
+            sources
+                .iter()
+                .find(|(name, _)| *name == f.repo)
+                .and_then(|(_, dir)| read_reach(dir, &f.path))
+        })
+        .as_ref()
 }
 
 /// Group the dependency rows of `report` by upgrade action, give each group its text, and rebuild
@@ -575,7 +647,13 @@ fn regroup(
             skipped.push(idx);
             continue;
         };
-        let fixed = f.captures.get("osv_fixed_version").cloned();
+        // A blank fixed version is no fixed version, as `ownership::ownership_of` and
+        // `ParentUpgrade::of` read it.
+        let fixed = f
+            .captures
+            .get("osv_fixed_version")
+            .filter(|v| !v.trim().is_empty())
+            .cloned();
         let action = if fixed.is_none() {
             Action::NoFix(package.clone())
         } else if let Some(stored) = f
@@ -585,15 +663,7 @@ fn regroup(
         {
             stored
         } else {
-            let reach = reach_cache
-                .entry((f.repo.clone(), f.path.clone()))
-                .or_insert_with(|| {
-                    sources
-                        .iter()
-                        .find(|(name, _)| *name == f.repo)
-                        .and_then(|(_, dir)| read_reach(dir, &f.path))
-                });
-            match reach {
+            match reach_in(&mut reach_cache, sources, f) {
                 None => Action::Package(package.clone()),
                 Some(reach) => match reach.parents_of(&package, &version) {
                     Some(parents) if parents.contains(&package) => Action::Direct(package.clone()),
@@ -607,7 +677,24 @@ fn regroup(
                 },
             }
         };
-        rows.push((f.repo.clone(), Row { idx, action }));
+        // A via row names its parent's current version. A row an earlier build regrouped stores
+        // the parent and not its version: the tree is read for it when the folder is there.
+        let parent_versions = match &action {
+            Action::Via(parent) if !f.captures.contains_key(PARENT_VERSION_CAPTURE) => {
+                reach_in(&mut reach_cache, sources, f)
+                    .map(|reach| reach.versions_of(parent, &package, &version))
+                    .filter(|vs| !vs.is_empty())
+            }
+            _ => None,
+        };
+        rows.push((
+            f.repo.clone(),
+            Row {
+                idx,
+                action,
+                parent_versions,
+            },
+        ));
     }
     // One group for each (repo, action). Ordinals follow the sorted keys, so they are the same
     // for the same rows on every run. The numbering is global over the sorted (repo, action) keys and so unique under the one rule node.
@@ -657,12 +744,32 @@ fn regroup(
                     .insert(UPGRADE_CAPTURE.to_string(), value);
             }
         }
+        if let Some(versions) = &row.parent_versions {
+            findings[row.idx].captures.insert(
+                PARENT_VERSION_CAPTURE.to_string(),
+                parent_upgrade::encode_versions(versions),
+            );
+        }
+        // A via row's own Fix names the parent upgrade (#643). The dependency check wrote
+        // "Upgrade <package>" before the tree was read, which the client cannot act on.
+        if let Some(text) =
+            ParentUpgrade::of(&findings[row.idx]).and_then(|up| parent_upgrade_fix(&[&up]))
+        {
+            if findings[row.idx].fix_specific.as_deref() != Some(text.as_str()) {
+                findings[row.idx].fix_specific = Some(text);
+            }
+        }
     }
     (moved, by_id)
 }
 
-/// What the Fix says, for one group: `(label, cause, summary)`.
-fn group_text(action: &Action, members: &[(&str, &str)]) -> (String, String, String) {
+/// What the Fix says, for one group: `(label, cause, summary)`. `ups` is the parent upgrade of
+/// each member row of a via group ([`ParentUpgrade::of`]).
+fn group_text(
+    action: &Action,
+    members: &[(&str, &str)],
+    ups: &[ParentUpgrade],
+) -> (String, String, String) {
     // `members`: (package, fixed version) of each advisory row, fixed version empty when none.
     let highest = |pkg: &str| -> String {
         members
@@ -688,27 +795,26 @@ fn group_text(action: &Action, members: &[(&str, &str)]) -> (String, String, Str
             )
         }
         Action::Via(parent) => {
-            let mut pkgs: BTreeMap<&str, String> = BTreeMap::new();
-            for (p, _) in members {
-                pkgs.entry(p).or_insert_with(|| highest(p));
+            // The one producer of the parent-upgrade sentence, so the Fix and each of its rows
+            // say the same thing (#643).
+            let refs: Vec<&ParentUpgrade> = ups.iter().collect();
+            match (
+                parent_upgrade::label(&refs),
+                parent_upgrade::cause(&refs),
+                parent_upgrade_fix(&refs),
+            ) {
+                (Some(label), Some(cause), Some(summary)) => (label, cause, summary),
+                // No member row states a fixed version (cannot happen for a via group, whose
+                // rows all have one): say the parent is the upgrade, with no version.
+                _ => {
+                    let label = format!("Upgrade {parent} to pull in fixed dependencies");
+                    let cause = format!(
+                        "{parent} brings in packages with known advisories, so {parent} is the \
+                         package to upgrade."
+                    );
+                    (label.clone(), cause, format!("{label}."))
+                }
             }
-            let named: Vec<String> = pkgs
-                .iter()
-                .take(NAMED_PACKAGES)
-                .map(|(p, v)| format!("{p} >= {v}"))
-                .collect();
-            let more = pkgs.len().saturating_sub(NAMED_PACKAGES);
-            let mut list = named.join(", ");
-            if more > 0 {
-                list.push_str(&format!(" and {more} more"));
-            }
-            let label = format!("Upgrade {parent} to a release that ships fixed dependencies");
-            let cause = format!(
-                "{parent} brings in packages with known advisories. The lowest fixed versions \
-                 needed are: {list}. The lockfile does not say which {parent} release ships \
-                 them, so check the newest {parent} release, or add an override for each package."
-            );
-            (label.clone(), cause, format!("{label}: {list}."))
         }
         Action::Override(p) => {
             let v = highest(p);
@@ -765,7 +871,13 @@ fn write_texts(
             .iter()
             .map(|(p, v)| (p.as_str(), v.as_str()))
             .collect();
-        let (label, cause, summary) = group_text(action, &refs);
+        let ups: Vec<ParentUpgrade> = node
+            .members
+            .iter()
+            .filter_map(|k| by_key.get(k.as_str()).copied())
+            .filter_map(ParentUpgrade::of)
+            .collect();
+        let (label, cause, summary) = group_text(action, &refs, &ups);
         node.label = label;
         node.cause = Some(cause);
         node.summary = Some(summary);
