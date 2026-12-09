@@ -97,13 +97,16 @@ fn g_goes_to_the_rules_header_and_esc_comes_back_to_the_grid() {
 fn collapse_all_closes_every_group_and_expand_all_opens_them() {
     let stack = open_queue();
     stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
-    stack.js("document.querySelector('.chorale-group-expand-all').click()");
-    eprintln!("PROBE {}", stack.js_string("(() => { const t = document.querySelector('.queue-split-table'); const rows = [...t.querySelectorAll('tr')]; return rows.length + ' rows; ' + document.querySelector('.chorale-group-expand-all').title + '; ' + rows.slice(0,8).map(r => r.className + '|' + r.getAttribute('aria-expanded') + '|' + r.textContent.slice(0,30)).join(' // '); })()"));
+    stack.click(".chorale-group-expand-all", "");
     stack.wait_for(
         "the groups open",
         "T.count('.queue-split-table tbody tr:not(.chorale-group-header)') > 0",
     );
-    stack.js("document.querySelector('.chorale-group-expand-all').click()");
+    assert_eq!(
+        stack.js_string("document.querySelector('.chorale-group-expand-all').title"),
+        "Collapse all groups"
+    );
+    stack.click(".chorale-group-expand-all", "");
     stack.wait_for(
         "every group shut",
         "T.count('.queue-split-table tbody tr:not(.chorale-group-header)') === 0",
