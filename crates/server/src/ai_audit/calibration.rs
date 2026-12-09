@@ -585,7 +585,8 @@ fn apply_verdict(mut f: Finding, verdict: &Stage1Verdict) -> Finding {
     // Cross-finding pointers ("same as [6]") the model still volunteers are batch-local and wrong;
     // the reason is redacted before it goes anywhere.
     let reason = strip_dedup_pointers(raw_reason.trim());
-    let reason = camerata_secrets::redact_str(&reason).into_owned();
+    let reason = crate::onboard::redact::mask_model_written(&camerata_secrets::redact_str(&reason))
+        .into_owned();
     let reason = reason.trim().to_string();
     f.captures.insert(
         STAGE1_CAPTURE.to_string(),

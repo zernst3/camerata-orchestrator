@@ -1249,7 +1249,7 @@ then never engages.
   `finding_detail` with "This value is <a:secret-kind>." Its kinds: `hardcoded credential`
   for every shape before #856, and for wallet key material (#856 story 3, set by
   `audit_content_with` from the shape on the row's line, with "Kind found: ..." on the raw
-  `detail`): `wallet private key` (64 hex next to wallet vocabulary), `BIP-39 recovery phrase`,
+  `detail`): `wallet private key` (64 hex next to wallet vocabulary), `wallet recovery phrase`,
   `Solana keypair` (a 64-byte array) and `encrypted wallet keystore` (Web3 Secret Storage). A
   model-tier row of the rule carries no capture and reads `hardcoded credential`. The formats
   and their sources are in `docs/TECHNICAL.md`, "Wallet key material".

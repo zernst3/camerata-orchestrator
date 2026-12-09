@@ -200,7 +200,7 @@ impl SecretShape {
             SecretShape::DockerAuthEntry => "Docker registry credential",
             SecretShape::PgPassPassword => "Postgres password-file entry",
             SecretShape::WalletPrivateKeyHex => "wallet private key",
-            SecretShape::Bip39RecoveryPhrase => "BIP-39 recovery phrase",
+            SecretShape::Bip39RecoveryPhrase => "wallet recovery phrase",
             SecretShape::SolanaKeypairBytes => "Solana keypair",
             SecretShape::EncryptedKeystore => "encrypted wallet keystore",
             SecretShape::NamedSecretLiteral => "hardcoded credential",

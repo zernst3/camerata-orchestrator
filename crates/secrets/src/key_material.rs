@@ -180,10 +180,10 @@ pub(crate) fn cannot_be_a_key(value: &str) -> bool {
 }
 
 /// Name segments that say a 64-hex value is public or a digest, never a private key, wherever
-/// they sit in the name: a hash or checksum, a transaction, receipt, block or proof, a public key
-/// or address, an event topic or selector, a role or storage slot id or a keystore's own
-/// parameters (salt, iv, ciphertext). A private word in the same name still wins
-/// ([`PRIVATE_SEGMENTS`]).
+/// they sit in the name: a hash or checksum, a public key or address, an event topic or
+/// selector or a keystore's own parameters (salt, iv, ciphertext). A private word in the same
+/// name still wins ([`PRIVATE_SEGMENTS`]). Domain words (a transaction, block, role or event)
+/// are in [`PUBLIC_DOMAIN_SEGMENTS`].
 const PUBLIC_SEGMENTS: &[&str] = &[
     "hash",
     "hashes",
@@ -319,7 +319,8 @@ fn without_public_env_prefix(identifier: &str) -> &str {
 }
 
 /// Whether `identifier` names a public value or a digest. In order: a private word wins
-/// ([`PRIVATE_SEGMENTS`]); a public word vetoes ([`PUBLIC_SEGMENTS`]); a name-only word vetoes
+/// ([`PRIVATE_SEGMENTS`]); a public word vetoes ([`PUBLIC_SEGMENTS`]); a domain word vetoes
+/// when the name holds no strong key word ([`PUBLIC_DOMAIN_SEGMENTS`]); a name-only word vetoes
 /// when the name holds no key word ([`NAME_ONLY_SEGMENTS`], [`KEY_SEGMENTS`]). A frontend
 /// public-env prefix is dropped first.
 fn is_named_public(identifier: &str) -> bool {

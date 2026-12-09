@@ -212,7 +212,7 @@ fn a_key_material_refusal_names_the_kind_and_the_way_on() {
         ),
         (
             SecretShape::Bip39RecoveryPhrase,
-            "This value is a BIP-39 recovery phrase.",
+            "This value is a wallet recovery phrase.",
         ),
         (
             SecretShape::SolanaKeypairBytes,

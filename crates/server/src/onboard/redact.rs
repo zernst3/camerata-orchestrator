@@ -52,7 +52,23 @@ pub(crate) fn redact_string(text: &mut String) -> usize {
     if count > 0 {
         *text = redacted.text;
     }
+    // Text a model wrote may quote a line of a raw file whose wallet word was on the line above
+    // (#856 story 3, review round 4).
+    if let Cow::Owned(masked) = mask_model_written(text) {
+        *text = masked;
+    }
     count
+}
+
+/// `text` written by a model, with every 64-hex run that could be a key masked as a fragment
+/// ([`camerata_secrets::redact_fragment_for_client`]) when model redaction is off, the only mode
+/// in which a model can have read such a key and quoted it. Borrows when model redaction is on
+/// (nothing changes) or nothing is masked. With it off a row may lose an unnamed digest.
+pub(crate) fn mask_model_written(text: &str) -> Cow<'_, str> {
+    if files_for_model_redaction_on() {
+        return Cow::Borrowed(text);
+    }
+    camerata_secrets::redact_fragment_for_client(text)
 }
 
 fn redact_option(text: &mut Option<String>) -> usize {

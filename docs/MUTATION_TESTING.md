@@ -295,7 +295,7 @@ are `spawns_real_server_waits_healthy_and_kills_on_drop` and
 
 ## Due decision and slot claim (#492)
 
-Four survivors are equivalent and are ledgered here (round 3 restated them against the current code):
+Two survivors are equivalent and are ledgered here:
 
 - In `next_slot_time` (`crates/app-core/src/schedule_due.rs`), `at > now` replaced with `at >=
   now`. The function is called only when no slot is pending. A month whose slot time is at or

@@ -728,3 +728,79 @@ fn the_display_set_is_redacted_whole_even_with_model_redaction_off() {
     assert!(!line.contains(&key[2..]), "the key is on the line");
     assert!(line.contains("private signing material"));
 }
+
+// ── model-written rows with model redaction off (#856 story 3, review round 4) ───────────────
+
+/// A line a model quotes from a raw file: the key's wallet word was on the line above, so the
+/// quoted line alone holds a bare name and a 64-hex value.
+fn quoted_key_line(key: &str) -> String {
+    format!("const k = \"{key}\";")
+}
+
+#[test]
+fn a_model_written_row_quoting_a_key_known_by_its_context_is_masked_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(520);
+    let quoted = quoted_key_line(&key);
+    let _off = RedactionOffOnThisThread::hold();
+    let mut f = Finding {
+        snippet: quoted.clone(),
+        detail: format!("The model quoted this line: {quoted}"),
+        fix_specific: Some(format!("Replace {quoted} with an environment read.")),
+        calibration_rationale: Some(format!("quoted: {quoted}")),
+        ..Finding::default()
+    };
+    redact_finding(&mut f);
+    for (field, text) in [
+        ("snippet", &f.snippet),
+        ("detail", &f.detail),
+        ("fix_specific", f.fix_specific.as_ref().expect("fix")),
+        (
+            "calibration_rationale",
+            f.calibration_rationale.as_ref().expect("rationale"),
+        ),
+    ] {
+        assert!(!text.contains(&key[2..]), "the key is in {field}");
+        assert!(
+            text.contains("private signing material"),
+            "{field} is not masked as signing material"
+        );
+    }
+}
+
+#[test]
+fn a_recommendation_evidence_quoting_such_a_key_is_masked_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(521);
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    let rec = crate::ai_audit::RuleRecommendation {
+        rule_id: "ARCH-X-1".to_string(),
+        evidence: Some(format!("src/pay.ts:3 {}", quoted_key_line(&key))),
+        ..crate::ai_audit::RuleRecommendation::default()
+    };
+    report.recommendations.insert("ARCH-X-1".to_string(), rec);
+    let _off = RedactionOffOnThisThread::hold();
+    redact_report_text(&mut report);
+    let evidence = report.recommendations["ARCH-X-1"]
+        .evidence
+        .clone()
+        .expect("evidence");
+    assert!(!evidence.contains(&key[2..]), "the key is in the evidence");
+    assert!(evidence.contains("private signing material"));
+}
+
+/// With model redaction on the model never saw the key, so nothing changes: an unnamed digest in
+/// a row stays readable.
+#[test]
+fn with_model_redaction_on_a_row_keeps_an_unnamed_digest() {
+    let digest = camerata_secrets::fixtures::hex64(522);
+    let quoted = quoted_key_line(&digest);
+    let mut f = Finding {
+        snippet: quoted.clone(),
+        detail: quoted.clone(),
+        fix_specific: Some(quoted.clone()),
+        ..Finding::default()
+    };
+    assert_eq!(redact_finding(&mut f), 0);
+    assert_eq!(f.snippet, quoted);
+    assert_eq!(f.detail, quoted);
+    assert_eq!(f.fix_specific.as_deref(), Some(quoted.as_str()));
+}

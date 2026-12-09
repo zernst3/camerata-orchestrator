@@ -1018,7 +1018,12 @@ pub(super) fn settle_fix_wording(
         if let Some(authored) =
             crate::report_export::resolve_fix(&findings[idx].rule_id, corpus, &findings[idx], None)
         {
-            findings[idx].fix_specific = Some(camerata_secrets::redact_str(&authored).into_owned());
+            findings[idx].fix_specific = Some(
+                crate::onboard::redact::mask_model_written(&camerata_secrets::redact_str(
+                    &authored,
+                ))
+                .into_owned(),
+            );
             crate::report_export::mark_standard_fix(&mut findings[idx], &best.reasons());
             return flags;
         }
@@ -1320,7 +1325,9 @@ impl stage_batch::StageItems for FixRound<'_> {
             };
             // The model's fix text is client-visible and often repeats the offending value:
             // redact it BEFORE the self-check, so grounding compares redacted to redacted.
-            let redacted_text = camerata_secrets::redact_str(text).into_owned();
+            let redacted_text =
+                crate::onboard::redact::mask_model_written(&camerata_secrets::redact_str(text))
+                    .into_owned();
             let evidence = fix_evidence_blob(&findings[orig_idx], files);
             let failures = fix_failures(&redacted_text, &findings[orig_idx], &evidence, repo_names);
             if failures.is_empty() {

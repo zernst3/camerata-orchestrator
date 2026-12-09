@@ -216,7 +216,7 @@ fn repo() -> (tempfile::TempDir, Vec<Site>, Vec<&'static str>) {
         },
         Site {
             path: "config/wallet.yaml",
-            kind: "BIP-39 recovery phrase",
+            kind: "wallet recovery phrase",
             value: phrase,
         },
         Site {
@@ -241,7 +241,7 @@ fn repo() -> (tempfile::TempDir, Vec<Site>, Vec<&'static str>) {
         },
         Site {
             path: "node_modules/acme-wallet/seed.js",
-            kind: "BIP-39 recovery phrase",
+            kind: "wallet recovery phrase",
             value: vendored_phrase,
         },
     ];
@@ -411,7 +411,7 @@ async fn key_material_is_found_once_per_site_named_and_never_leaves_redaction() 
     let report_json = &surfaces.iter().find(|(n, _)| n == "report json").unwrap().1;
     for kind in [
         "wallet private key",
-        "BIP-39 recovery phrase",
+        "wallet recovery phrase",
         "Solana keypair",
         "encrypted wallet keystore",
     ] {
