@@ -1,0 +1,7 @@
+# #786 twin: a Node worker thread is not a queue worker; nothing else shows where the file runs.
+id = "runtime-worker-threads-twin"
+issue = 786
+file = "js-service/src/thumbnail.ts"
+marker = "planted: runtime-worker-threads-twin"
+expect = "not determined"
+reason = "do not show"

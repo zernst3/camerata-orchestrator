@@ -1,0 +1,7 @@
+# #786 twin: a Vite package that also has a server framework is not a single-page app, so its src/ is not browser code by its path.
+id = "runtime-vite-with-server-twin"
+issue = 786
+file = "vite-ssr/src/render.ts"
+marker = "planted: runtime-vite-with-server-twin"
+expect = "not determined"
+reason = "do not show"

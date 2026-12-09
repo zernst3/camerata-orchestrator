@@ -1,0 +1,7 @@
+# #786: in an app router package, a src/components/ file without "use client" is not decided by its path.
+id = "runtime-app-router-component-undetermined"
+issue = 786
+file = "next-site/src/components/SiteHelper.tsx"
+marker = "planted: runtime-app-router-component-undetermined"
+expect = "not determined"
+reason = "app router"

@@ -1,0 +1,10 @@
+{
+  "name": "acme-ai-site",
+  "private": true,
+  "description": "Made-up Next.js app router package of the acme-ai-sample monorepo (#786).",
+  "dependencies": {
+    "next": "15.0.0",
+    "openai": "4.0.0",
+    "react": "19.0.0"
+  }
+}

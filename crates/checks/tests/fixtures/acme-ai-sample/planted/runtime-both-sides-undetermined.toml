@@ -1,0 +1,7 @@
+# #786: a file imported by both browser code and server code is not determined.
+id = "runtime-both-sides-undetermined"
+issue = 786
+file = "web/src/lib/replyDraft.ts"
+marker = "planted: runtime-both-sides-undetermined"
+expect = "not determined"
+reason = "both"
