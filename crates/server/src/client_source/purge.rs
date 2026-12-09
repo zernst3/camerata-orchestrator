@@ -624,6 +624,49 @@ pub(super) fn sessions_still_named(
     })
 }
 
+/// Why the saved run folder or session list at `path` must stay, checked just before it is removed
+/// (EM ruling on PR 930): [`sessions_still_named`] for the ids the plan read, and first the list
+/// read again. Since #902 a project's own list has live writers (the project chat, development
+/// console steps) that a delete does not stop, so a session can be listed after the plan read the
+/// list; removing the list then would lose its id while its file remains. A list that now names an
+/// id the plan did not read, or that can no longer be read, is kept and the item reads failed, so
+/// deleting again finds the id. `path` is the list itself, or a run folder holding one.
+pub(super) fn list_still_needed(
+    claude_dir: Option<&Path>,
+    path: &Path,
+    ids: &[String],
+    unreadable: Option<&str>,
+) -> Option<String> {
+    if unreadable.is_none() {
+        let list = if path.is_dir() {
+            crate::session_lists::run_list_path(path)
+        } else {
+            path.to_path_buf()
+        };
+        match crate::session_lists::read_list(&list) {
+            Ok(now) => {
+                let new = now
+                    .iter()
+                    .filter(|s| is_session_id(&s.session_id) && !ids.contains(&s.session_id))
+                    .count();
+                if new > 0 {
+                    return Some(format!(
+                        "it names {new} Claude Code session(s) started after this delete was \
+                         planned, so it is kept; delete again to remove them"
+                    ));
+                }
+            }
+            Err(why) => {
+                return Some(format!(
+                    "the session list {why} just before it was to be removed, so it is kept; fix \
+                     it or check the Claude Code sessions by hand"
+                ))
+            }
+        }
+    }
+    sessions_still_named(claude_dir, ids, unreadable)
+}
+
 /// The step that removes `path` (a saved run folder or a session list) once the sessions it names
 /// are clear, in place of a plain [`file_step`].
 pub(super) fn guarded_file_step(
@@ -811,7 +854,7 @@ pub async fn execute(state: &AppState, target: &GuardedTarget, plan: PurgePlan) 
             } => {
                 let claude = state.storage_roots.claude_projects_dir.clone();
                 run_blocking(move || {
-                    match sessions_still_named(claude.as_deref(), &ids, unreadable.as_deref()) {
+                    match list_still_needed(claude.as_deref(), &path, &ids, unreadable.as_deref()) {
                         Some(why) => PurgeOutcome::Failed {
                             error: format!("{}: {why}", path.display()),
                         },

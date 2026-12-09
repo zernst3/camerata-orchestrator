@@ -8765,7 +8765,7 @@ in-memory copies (transcripts, finished jobs). Both scan entry points (`start_au
 the inspection are saved, so the sessions of the rule fit judge, the group reviewer and the
 possible-duplicate check are recorded too (#831; `client_source/stage2_sessions_tests.rs` drives
 both paths over a stand-in `claude` that writes session files, then deletes). `camerata inspect`
-does the same after its stage 2 block (#890), so its saved `report.json` and export name stage 2's
+does the same after its stage 2 block (#890), so its saved `report.json` names stage 2's
 sessions (`cli/tests/inspect_session_list_e2e.rs`,
 `a_finished_command_line_run_records_its_stage_two_sessions_on_the_report`).
 
@@ -8784,7 +8784,7 @@ opened by the app's scan job, the resume, `camerata inspect` and the recheck's l
 file and keeps the earlier attempt's ids. A call with no run folder (the synchronous audit route,
 an alternatives rescan) uses `<state folder>/model-sessions/<project id>.jsonl` (`sink_for_loose`);
 with no project it gets `SessionSink::refusing`. `AppState::llm_for_project(Some(project))` on the
-`Cli` backend attaches the same project list (#902), so every Development console step built
+`Cli` backend attaches the same project list (#902), so every development console step built
 through it (`step_llm`, `step_llm_port`, `chat_llm_for(Some(_))`: decomposition, clarification,
 story and design authoring, the L3 and integration advisories, the project chat) lists its session
 before the spawn and is refused when the list cannot be written. `llm_for_project(None)` (the chat
@@ -8820,7 +8820,13 @@ left) settles every uncleared item of its id. A file at a path the record never 
 item of its own (#923), so its failure cannot be folded onto another file of the same id and then
 overwritten by that file's removal. A standing file whose id the retry walked but whose path it did
 not find settles as `AlreadyAbsent` only when `symlink_metadata` says nothing is at the path
-(`gone_from_disk`). `purge::find_session_paths` walks the Claude Code project folders in name
+(`gone_from_disk`), and a pattern item settles a standing file only on the same proof: the walk
+never follows a link and finds nothing in a folder it cannot read. Before an `AfterSessions` step
+removes a run folder or list, `purge::list_still_needed` reads the list again: a list that now names
+an id the plan did not read (the project chat or a development console step listed a session after
+the plan) or that can no longer be read is kept and the item reads failed, so deleting again finds
+the id (both deletes; `client_source/list_reread_tests.rs`). Two writers on one list in one process
+are not yet locked against each other (#940). `purge::find_session_paths` walks the Claude Code project folders in name
 order, so a record lists them the same way on every attempt
 (`client_source/session_id_fallback_tests.rs`); `later_attempts` holds the retry's date and
 `render_text` shows both attempts and the date of each. `RepoSourceStatus::Deleted.sessions_left` (the same test, `left_session_items`)

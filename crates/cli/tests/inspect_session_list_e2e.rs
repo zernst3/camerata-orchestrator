@@ -420,8 +420,7 @@ fn a_cli_run_whose_run_folder_cannot_be_made_does_not_start() {
     assert!(session_ids_on_disk(&w.projects).is_empty());
 }
 
-/// The ids the run's saved report records (`report.json` in the run folder): what an export and an
-/// import carry as the run's sessions.
+/// The ids the run's saved report records (`report.json` in the run folder).
 fn reported_ids(state: &Path) -> BTreeSet<String> {
     let runs = state.join("camerata/runs");
     let run = std::fs::read_dir(&runs)
@@ -465,7 +464,7 @@ fn stage_two_ids(projects: &Path) -> BTreeSet<String> {
 
 /// #890: a finished `camerata inspect` records every session it created on its saved report,
 /// stage 2's (the rule fit judge, the group reviewer, the duplicate check) included. The report was
-/// snapshotted after stage 1 only, so a run imported or exported from it named no stage 2 session.
+/// snapshotted after stage 1 only, so the saved report named no stage 2 session.
 #[test]
 #[serial_test::serial(process_env)]
 fn a_finished_command_line_run_records_its_stage_two_sessions_on_the_report() {

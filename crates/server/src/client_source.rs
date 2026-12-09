@@ -62,6 +62,8 @@ mod finding_context_batch_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod list_reread_tests;
+#[cfg(test)]
 mod read_tests;
 #[cfg(test)]
 mod readiness_tests;

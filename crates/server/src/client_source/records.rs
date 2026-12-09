@@ -215,7 +215,7 @@ pub const RESIDUAL_UNRECORDED_SESSIONS: &str =
 before Camerata recorded session ids were not removed; clear them in Claude Code by hand \
 (~/.claude/projects).";
 /// Residual sentence: present on the Cli backend (Camerata does not track these sessions). A
-/// project's chat and Development console steps are on the project's list since #902; the chat on
+/// project's chat and development console steps are on the project's list since #902; the chat on
 /// the projects home and those steps before that are not.
 pub const RESIDUAL_UNTRACKED_SESSIONS: &str = "Claude Code sessions started by governed-dev \
 agents, by the chat assistant on the projects home or by the chat assistant and Development \

@@ -183,3 +183,74 @@ async fn a_recorded_file_still_on_disk_is_never_settled_by_another_file_of_its_i
         record.items
     );
 }
+
+/// A pattern item (no file of the id found by the walk) never settles a recorded file that is
+/// still on disk (EM round 1, must-fix 1): here the file's folder sits behind a link the walk never
+/// follows, and no other file of the id exists.
+#[tokio::test]
+async fn a_pattern_item_never_settles_a_recorded_file_still_on_disk_behind_a_link() {
+    let fx = super::test_support::fixture();
+    let stuck = first_delete_leaves_a_session(&fx).await;
+    let folder = stuck.parent().unwrap().to_path_buf();
+    let moved = fx.root.join("outside-the-claude-folder");
+    std::fs::rename(&folder, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &folder).unwrap();
+    assert!(stuck.exists(), "the recorded file is still on disk");
+
+    let (partial, record) = finish_deleting(&fx).await;
+
+    assert!(stuck.exists());
+    assert!(
+        partial,
+        "the walk found no file of the id, yet the recorded one is still there: {:?}",
+        record.items
+    );
+    let old_path = stuck.to_string_lossy().into_owned();
+    assert!(
+        record
+            .items
+            .iter()
+            .any(|i| i.path == old_path && !i.outcome.is_clear()),
+        "{:?}",
+        record.items
+    );
+    assert!(sessions_left(&fx).await);
+}
+
+/// Make `dir` unreadable (mode 000) for as long as the guard lives.
+struct Unreadable(PathBuf);
+impl Unreadable {
+    fn new(dir: &std::path::Path) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        Self(dir.to_path_buf())
+    }
+}
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// The same with the Claude Code folder itself unreadable at retry time: the walk finds nothing,
+/// and nothing proves the recorded file gone, so the record stays failed.
+#[tokio::test]
+async fn a_pattern_item_never_settles_a_recorded_file_when_the_claude_folder_cannot_be_read() {
+    let fx = super::test_support::fixture();
+    let stuck = first_delete_leaves_a_session(&fx).await;
+    let claude = fx.roots().claude_projects_dir.unwrap();
+
+    let (partial, record) = {
+        let _unreadable = Unreadable::new(&claude);
+        finish_deleting(&fx).await
+    };
+
+    assert!(stuck.exists());
+    assert!(
+        partial,
+        "the Claude Code folder could not be read, so nothing is settled: {:?}",
+        record.items
+    );
+    assert!(sessions_left(&fx).await);
+}

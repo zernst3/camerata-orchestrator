@@ -129,9 +129,10 @@ fn forget_cleared_sessions(state: &AppState, project_id: &str, items: &[PurgedIt
 /// retry's date is added.
 ///
 /// A retried session file matches a standing item by its exact path only (#923). Only a pattern
-/// item (`<claude dir>/*/<id>.jsonl`, written when no file of the id is left) stands for every file
-/// of its id. A retried file at a path the record never listed is an item of its own: its failure
-/// can never land on another file of the same id and then be overwritten by that file's removal.
+/// item (`<claude dir>/*/<id>.jsonl`, written when the walk finds no file of the id) stands for every
+/// file of its id, and settles a recorded file only when nothing is at that file's path. A retried
+/// file at a path the record never listed is an item of its own: its failure can never land on
+/// another file of the same id and then be overwritten by that file's removal.
 /// A standing file the retry walked past (its id was retried, its path was not) settles as already
 /// gone only when nothing is at its path any more ([`gone_from_disk`]).
 fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String) -> DeletionRecord {
@@ -189,6 +190,8 @@ fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String)
         let hits: Vec<usize> = match exact {
             Some(i) => vec![i],
             None if new.kind == PurgedKind::ModelSessionFile && new.path.contains('*') => {
+                // The walk found no file of the id, but it never follows a link and cannot read a
+                // folder it may not open: a recorded file settles only when nothing is at its path.
                 let id = session_id(&new.path);
                 record
                     .items
@@ -198,6 +201,7 @@ fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String)
                         !o.outcome.is_clear()
                             && o.kind == PurgedKind::ModelSessionFile
                             && session_id(&o.path) == id
+                            && gone_from_disk(std::path::Path::new(&o.path))
                     })
                     .map(|(i, _)| i)
                     .collect()
