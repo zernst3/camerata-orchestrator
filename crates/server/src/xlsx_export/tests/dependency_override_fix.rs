@@ -176,12 +176,7 @@ fn an_override_row_names_the_override_on_every_surface() {
         .expect("the orphan Fix");
     assert_eq!(fix.label, "Add an override for orphan to >= 1.1.0");
     assert_eq!(fix.fix, OVERRIDE_FIX, "the Fix's fix");
-    assert!(
-        fix.worked_example
-            .starts_with("Add an override for orphan to >= "),
-        "the worked example: {:?}",
-        fix.worked_example
-    );
+    assert_eq!(fix.worked_example, OVERRIDE_FIX, "the worked example");
     for text in [&fix.label, &fix.summary, &fix.fix, &fix.worked_example] {
         assert!(!text.contains("Upgrade orphan"), "{text:?}");
         assert!(!text.contains("Upgrade each package"), "{text:?}");
@@ -255,4 +250,28 @@ fn a_row_whose_stored_override_names_another_package_never_states_that_override(
         crate::dep_upgrade_groups::row_action_text(&f).as_deref(),
         Some(OVERRIDE_FIX)
     );
+}
+
+/// The worked example of a Fix whose every row is an override row states the Fix's own sentence,
+/// the highest fixed version, even when the row with the lower version comes first.
+#[test]
+fn the_override_worked_example_names_the_highest_version_when_a_lower_row_comes_first() {
+    let dir = project();
+    let report = settled(
+        vec![
+            advisory("orphan@1.0.0", "1.0.5", "medium", "GHSA-2"),
+            advisory("orphan@1.0.0", "1.1.0", "high", "GHSA-1"),
+        ],
+        &sources(&dir),
+    );
+    let sealed = report.seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let (rows, deps) = partition_rows_for(&reviewed, None, &HashMap::new(), false);
+    let fixes = subgroups::fix_facts(&reviewed, &rows, &deps, None, true);
+    let fix = fixes
+        .iter()
+        .find(|f| f.to_do.iter().any(|s| s.headline.starts_with("orphan@")))
+        .expect("the orphan Fix");
+    assert_eq!(fix.fix, OVERRIDE_FIX, "the Fix's fix");
+    assert_eq!(fix.worked_example, OVERRIDE_FIX, "the worked example");
 }

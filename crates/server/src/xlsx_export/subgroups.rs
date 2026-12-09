@@ -383,15 +383,26 @@ fn subgroup_facts_with(
                             .flatten()
                     })
                     .unwrap_or_else(|| DEPENDENCY_FIX.to_string());
-                let example = dep_in_group
-                    .iter()
-                    .find_map(|d| match (&d.parent_upgrade, &d.override_upgrade) {
-                        (Some(up), _) => crate::dep_upgrade_groups::parent_upgrade_fix(&[up]),
-                        (None, Some(o)) => crate::dep_upgrade_groups::override_fix(&[o]),
-                        (None, None) => d
-                            .fixed_version
-                            .as_ref()
-                            .map(|v| format!("Upgrade {} to {v}.", d.package)),
+                // A Fix whose every row is an override row has one sentence, the highest fixed
+                // version: its worked example states that one, not whichever row sorts first
+                // (#828). Any other Fix shows its first row's own action.
+                let override_example = all_override
+                    .then(|| crate::dep_upgrade_groups::override_fix(&overrides))
+                    .flatten();
+                let example = override_example
+                    .or_else(|| {
+                        dep_in_group.iter().find_map(|d| {
+                            match (&d.parent_upgrade, &d.override_upgrade) {
+                                (Some(up), _) => {
+                                    crate::dep_upgrade_groups::parent_upgrade_fix(&[up])
+                                }
+                                (None, Some(o)) => crate::dep_upgrade_groups::override_fix(&[o]),
+                                (None, None) => d
+                                    .fixed_version
+                                    .as_ref()
+                                    .map(|v| format!("Upgrade {} to {v}.", d.package)),
+                            }
+                        })
                     })
                     .unwrap_or_default();
                 out.push(SubgroupFacts {
