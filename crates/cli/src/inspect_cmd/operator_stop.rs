@@ -25,6 +25,7 @@ use camerata_server::operator_stop::{run_until_stopped, Ended, RunControl, StopR
 
 use super::{InspectError, InspectOutcome};
 
+mod hangup;
 mod listener;
 pub use listener::{
     spawn_stop_listener, RunReach, StopListener, StopSource, FORCED_EXIT_SHARE, NOTE_SHARE,

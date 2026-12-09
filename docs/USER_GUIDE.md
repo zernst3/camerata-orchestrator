@@ -2167,8 +2167,10 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   for again, and the old run is left as it was. It makes the same spend checks as **Start**: a
   client inspection saved with no spend limit, or with a limit under the projection, is not started
   again, and the message says why. Start it from the scan screen with a new limit instead.
-- A run started from the app saves its pre-flight estimate, as a command line run does, so the
-  estimate shown for **Run what remains** counts the stages that had not finished.
+- A run started from the app saves its pre-flight estimate, as a command line run does. On the
+  engine finder the estimate shown for **Run what remains** is priced from it. On the agent finder
+  (the default) the saved estimate covers the finder stage only, so **Run what remains** prices the
+  finder's pieces still to run and the other stages from what the run stored instead.
 
 **8. CLI backend or API backend.** The **API** backend calls the Anthropic Messages API directly,
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
@@ -3833,7 +3835,9 @@ command and has no button for it.
 inspect` cleanly, as the app's stop does: no further part is sent, every batch the AI service is
 still working on is canceled there so it stops costing money and what finished is already saved.
 Closing the terminal it runs in (SIGHUP) is the same stop as SIGTERM and exits with code 129; the
-failure report lists every batch by id, canceled or not.
+failure report lists every batch by id, canceled or not. The run's own messages after that go
+nowhere because the terminal is gone; the stop still finishes. A run started with `nohup` keeps
+SIGHUP ignored: closing the terminal does not stop it.
 The command prints the run id and exits within 10 seconds, with code 130 after Ctrl+C or 143 after
 SIGTERM (the codes a shell gives a process those signals end); `camerata inspect --resume <ID>` runs
 what remains and gives the same result as an uninterrupted inspection. A batch the service would not

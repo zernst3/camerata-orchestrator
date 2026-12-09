@@ -56,6 +56,12 @@ dotenvy = "0.15"
 # Arg parsing (Phase F). Same version/features as tools/corpus-verifier's clap pin.
 clap = { version = "4", features = ["derive"] }
 
+# The stop listener (#851): on the first SIGHUP, point each standard stream that was a terminal
+# at /dev/null through rustix's safe dup2 calls (the workspace forbids unsafe code). The version
+# Cargo.lock already holds.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.4", features = ["stdio"] }
+
 [dev-dependencies]
 camerata-server = { path = "../server", features = ["test-support"] }
 tokio = { workspace = true }
@@ -86,3 +92,8 @@ regex = "1"
 axum = "0.7"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+
+# `tests/inspect_hangup_e2e.rs` (#851): a pseudo terminal for the child's stderr, through rustix's
+# safe pty calls (the workspace forbids unsafe code). The version Cargo.lock already holds.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1.4", features = ["pty"] }

@@ -6716,7 +6716,16 @@ stopped it with SIGTERM; 129 it was stopped by SIGHUP (the terminal was closed, 
 **Ctrl+C, SIGTERM and SIGHUP** (`inspect_cmd/operator_stop.rs`). The listener runs on a thread of its
 own from the start of the command and hears all three; SIGHUP (a closed terminal, #851) is the same
 stop as SIGTERM, named "SIGHUP" in the stop note and exiting 129 (128 + 1). Left to its default,
-SIGHUP ended the process with no stop and no record of the live batches. The first signal calls `RunControl::stop`, the same stop as the app's
+SIGHUP ended the process with no stop and no record of the live batches. Two edges
+(`operator_stop/hangup.rs`): a process started with SIGHUP ignored (`nohup`, `trap '' HUP`) keeps
+it ignored, so the listener does not install a SIGHUP handler. The workspace forbids unsafe code
+and no safe call reads a disposition, so it is read from the `SigIgn` mask of `/proc/self/status`
+on Linux and `ps -o sigignore=` elsewhere; when neither reads, the handler is installed as before.
+And on the first SIGHUP each standard stream that was a terminal at start is pointed at
+`/dev/null` (`rustix::stdio::dup2_*`) before the signal is handed on: a write to a hung up
+terminal fails with EIO and `eprintln!` panics on it, which could end the process with 101
+mid-cancel. Which streams are terminals is read at start, because `isatty` on a hung up terminal
+fails. A stream redirected to a file or a pipe is left alone. The first signal calls `RunControl::stop`, the same stop as the app's
 Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
 at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
 in the failure report and in the run's notes. While the stop cancels, the pipeline is still
@@ -7090,7 +7099,9 @@ spend limit has no checkpoint.
   estimate (`preflight::new_run_preflight`, #852), built by `wording::build` or
   `wording::build_agent_finder` from the inputs `--plan-only` and `POST /api/onboard/plan` use (no
   exact token count), and the job saves it as `RunRecord.estimate_usd`, as the command line saves
-  its own; a resume's estimate of the stages that had not finished is priced from it. It is `None`
+  its own. An engine finder run's resume prices the stages that had not finished from it
+  (`run_store::resume_cost`); an agent finder run's estimate covers the finder stage only, so its
+  resume prices the finder's pieces still to run instead and uses the estimate for nothing. It is `None`
   when a model is unpriced or a repository could not be read. The plan's builder in `preflight::wording` is
   crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
   handler does not set it; that route has no caller and is filed for deletion (#829).

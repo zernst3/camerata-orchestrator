@@ -503,8 +503,15 @@ struct Signals {
     interrupt: tokio::signal::unix::Signal,
     #[cfg(unix)]
     terminate: tokio::signal::unix::Signal,
+    /// `None` when SIGHUP was ignored at start (`nohup`): it stays ignored.
     #[cfg(unix)]
-    hangup: tokio::signal::unix::Signal,
+    hangup: Option<tokio::signal::unix::Signal>,
+    /// The standard streams that were terminals at start, pointed at `/dev/null` on the first
+    /// SIGHUP: the terminal is gone and a print to it would panic.
+    #[cfg(unix)]
+    terminals: super::hangup::TerminalStreams,
+    #[cfg(unix)]
+    quieted: bool,
 }
 
 impl Signals {
@@ -513,10 +520,20 @@ impl Signals {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{signal, SignalKind};
+            // Read before any handler is installed: the streams while they are still terminals,
+            // and SIGHUP's disposition before tokio's handler would replace an ignored one.
+            let terminals = super::hangup::TerminalStreams::now();
+            let hangup = if super::hangup::ignored_at_start() {
+                None
+            } else {
+                Some(signal(SignalKind::hangup()).ok()?)
+            };
             Some(Self {
                 interrupt: signal(SignalKind::interrupt()).ok()?,
                 terminate: signal(SignalKind::terminate()).ok()?,
-                hangup: signal(SignalKind::hangup()).ok()?,
+                hangup,
+                terminals,
+                quieted: false,
             })
         }
         #[cfg(not(unix))]
@@ -530,12 +547,24 @@ impl SignalSource for Signals {
     async fn next(&mut self) -> StopSignal {
         #[cfg(unix)]
         {
-            tokio::select! {
+            let hangup = self.hangup.as_mut();
+            let heard = tokio::select! {
                 Some(()) = self.interrupt.recv() => StopSignal::Interrupt,
                 Some(()) = self.terminate.recv() => StopSignal::Terminate,
-                Some(()) = self.hangup.recv() => StopSignal::Hangup,
+                Some(()) = async move {
+                    match hangup {
+                        Some(hangup) => hangup.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => StopSignal::Hangup,
                 else => std::future::pending::<StopSignal>().await,
+            };
+            // Before the signal is handed on: every print of the stop after this is safe.
+            if heard == StopSignal::Hangup && !self.quieted {
+                self.quieted = true;
+                self.terminals.quiet();
             }
+            heard
         }
         #[cfg(not(unix))]
         {

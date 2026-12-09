@@ -786,6 +786,7 @@ dependencies = [
  "http-body-util",
  "pdf-extract",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "serial_test",
