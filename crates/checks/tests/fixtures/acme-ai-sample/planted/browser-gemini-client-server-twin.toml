@@ -1,0 +1,7 @@
+# The twin: the same keyed Gemini client (@google/generative-ai) in an app router route handler, server code.
+id = "browser-gemini-client-server-twin"
+issue = 810
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/app/api/assist/route.ts"
+marker = "planted: browser-gemini-client-server-twin"
+expect = "no finding"

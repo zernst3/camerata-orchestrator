@@ -703,8 +703,8 @@ impl Llm {
         self
     }
 
-    fn messages_url(&self) -> &str {
-        self.messages_url.as_deref().unwrap_or(MESSAGES_URL)
+    fn messages_url(&self) -> String {
+        self.messages_url.clone().unwrap_or_else(messages_url)
     }
 
     fn sleeper(&self) -> &dyn crate::retry::Sleeper {
@@ -801,7 +801,7 @@ impl Llm {
                 // Streamed end to end: each text delta reaches `on_delta` as it arrives, so the
                 // listener is never handed the whole reply at once at the end.
                 let r = stamp_elapsed(
-                    self.complete_api_streaming(self.messages_url(), &req, &model, on_delta)
+                    self.complete_api_streaming(&self.messages_url(), &req, &model, on_delta)
                         .await,
                     started,
                 );

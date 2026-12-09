@@ -71,7 +71,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-intake` | lib | PO-mode intake form schema + LeadEngineer (architect-abstracted second level). |
 | `camerata-gateway` | lib + bin (`camerata-gateway`) | Layer-1 real-time governance gate. A Rust MCP server; also usable in-process. |
 | `camerata-agent` | lib | Agent runtime: drives `claude -p` subprocesses, parses stream-json. Implements `AgentDriver`. |
-| `camerata-rules` | lib | Rule corpus loader, rule-subset selection, and the corpus-load build gates. Carries two independent classification axes: `EnforcementKind` (prose / structured / mechanical / architectural - what kind of conformance check the rule needs) and, since 2026-10-09, `RuleKind` (defect / decision / default_with_exceptions, plus `decision_with_floor` since 2026-10-13 - whether the rule can accuse a codebase of a fault at all). Also owns `inspectable` (W16: whether a scan may assess the rule at all, or it is emit-only), the authored severity bounds (`max_severity`, `min_severity`, `deviation_ceiling`) and the `Verification` provenance ladder. Also owns the per-rule `version` / `last_reviewed`, `Rule::content_hash()` and the `CORPUS_LOCK.toml` lock gate, and the corpus-freshness watermark with its overdue / due-soon / never-confirmed report (see §5). Field-by-field reference: `docs/RULES_REFERENCE.md`. |
+| `camerata-rules` | lib | Rule corpus loader, rule-subset selection, and the corpus-load build gates. Carries two independent classification axes: `EnforcementKind` (prose / structured / mechanical / architectural - what kind of conformance check the rule needs) and, since 2026-10-09, `RuleKind` (defect / decision / default_with_exceptions, plus `decision_with_floor` since 2026-10-13 - whether the rule can accuse a codebase of a fault at all). Also owns `inspectable` (W16: whether a scan may assess the rule at all, or it is emit-only), the authored severity bounds (`max_severity`, `min_severity`, `deviation_ceiling`) and the `Verification` provenance ladder. Also owns the per-rule `version` / `last_reviewed`, `Rule::content_hash()` and the `CORPUS_LOCK.toml` lock gate, and the corpus-freshness watermark with its overdue / due-soon / never-confirmed report (see §5). Since #479 and #480 it also owns the `[[frameworks]]` mappings on a rule and the framework registry (`FRAMEWORKS.toml`) with its gates. Field-by-field reference: `docs/RULES_REFERENCE.md`. |
 | `camerata-orchestrator-core` | lib | The confidence-dial engine: a pure effect-signature decision-CLASS classifier that never relies on a model's self-report. Named `-core` to avoid colliding with the repo and binary name `camerata-orchestrator`. |
 | `camerata-check` | lib + bin (`camerata-check`) | Layer-3 CI-parity: a standalone binary distributing the native architectural-checker registry (`camerata_checks::arch_checker`) so a CLIENT's own CI can run the same checks with no Camerata server or cockpit. Depends on `camerata-checks` + `camerata-rules` only, NEVER on `camerata-server`. See `crates/camerata-check/README.md`. |
 | `camerata-preview` | lib | Local-first `dx serve` live-preview adapter: status parser, process manager, and the edit-verify fallback. See `crates/preview/README.md`. |
@@ -1645,7 +1645,8 @@ Every rule declares `version` (integer >= 1, required by a build gate) and may d
 (`crates/rules/src/lock.rs`) is `sha256:<hex>` over a canonical serialization of the whole rule,
 excluding `version` and `last_reviewed`: canonical JSON with sorted keys, hand-written string
 escaping and omit-when-empty fields, behind a `camerata-rule-hash/v1` tag, so it is stable across
-builds and dependency upgrades (a Python-oracle golden test pins the bytes).
+builds and dependency upgrades (a Python-oracle golden test pins the bytes). A `[[frameworks]]`
+mapping is part of the hash except its `confirmed` date (a review, like `last_reviewed`).
 `crates/rules/CORPUS_LOCK.toml` records `(version, hash)` per rule; the lock gate
 (`check_lock`, run as a rules-crate test) fails a rule whose content changed with no `version`
 bump, and any stale, missing or orphaned lock entry. `camerata corpus lock` is the only writer
@@ -1671,6 +1672,82 @@ count-only note for never-confirmed). It never blocks a scan or export, and a ga
 (`no_corpus_freshness_text_reaches_any_client_artifact` in `camerata-server`) asserts no
 freshness text reaches any client artifact. A rule's effective review date is the later of its
 own `last_reviewed` and its domain's watermark (`effective_review_date`).
+
+### Capability bands of client models (operator data, #469)
+
+The `ai-app` spend rules (epic #385) ask one reviewed table which capability band a model id the
+inspected app calls is in: `strongest`, `balanced` or `fast`, relative to its provider's current
+lineup. The table is `crates/rules/MODEL_BANDS.toml`, read by `crates/rules/src/model_bands.rs`.
+A capability band is not the engine's own model tier (`camerata_api_types::ModelTier`, the
+models Camerata runs); the band words are the vendor-neutral ones of
+`camerata_fleet::CapabilityBand`. The table sits beside `CORPUS_FRESHNESS.toml` rather than
+under `principles/ai-app/`, because the corpus loader reads every `.toml` under `principles/` as
+a rule. It is compiled into the binary (`bundled_model_bands()`), so a shipped app never reads
+it from the source tree.
+
+- **Entries.** Each `[[model]]` lists the base model ids a provider's own model page shows, a
+  `band`, a `family` (so a rule can name a faster band of the same family), an https `source`
+  (that page) and a `confirmed` date. `ModelBands::parse` is the one loader. It refuses the
+  whole table when an entry has no https source, no real `YYYY-MM-DD` confirmed date, no ids, no
+  family or an id that is not lowercase, when two entries claim the same id or one entry's id is
+  a dated or routed form of another's and on any unknown key (a typo or a price). The table
+  holds bands only: no prices, no benchmarks, no rule logic.
+- **Lookup.** `ModelBands::lookup(id)` trims and lowercases the id and returns
+  `BandLookup::Known { entry, base_id }` when it is a listed base id, optionally followed by a
+  snapshot date (`-20251001`, `@20251001` or `-2025-10-01`, a day that exists) and then a
+  platform revision (`-v1`, `-v1:0`), or the same with one routing label of letters before a
+  namespaced id, one whose first dot segment is also a label of letters
+  (`us.anthropic.claude-...`). A label before a dotted version (`local.gpt-6.2-astra`) is not a
+  routed form. Anything else is `BandLookup::Unknown`: a new release, a fine tune, a local
+  model, a `-latest` alias, a longer sibling id. A spend rule never fires on an unknown id.
+- **Freshness.** `warn_after_days` (31) is the window. `ModelBands::stale(today)` lists entries
+  confirmed longer ago than that, most stale first, with TODAY passed in (no clock read), the
+  way `CorpusFreshness::overdue` reports rule domains. It is not wired into a surface yet; it
+  joins the corpus freshness surfaces before the first spend rule ships (#470).
+- **Review cadence.** The product owner session re-confirms the table monthly, with the corpus
+  freshness review: it opens each source page, checks every id and band, adds new models and
+  sets `confirmed` to that day. Nothing refreshes the table from the web.
+- **Coverage today (2026-12-09).** Three providers, each from its own model page:
+  - Anthropic: Fable 5.2 and Opus 5.5 strongest, Sonnet 5.5 balanced, Haiku 5.5 fast (the
+    models overview page), with their Claude API and Amazon Bedrock ids.
+  - OpenAI: `gpt-6.2-astra` strongest, `gpt-6.2-sol` balanced, `gpt-6-luna` fast (the models
+    page's "Choosing a model" paragraph and each model's line).
+  - Google: `gemini-4-carbon` strongest, `gemini-4-neon` balanced, `gemini-3.5-flash-lite` fast
+    (the "Choosing a model" guide and the catalogue).
+  - Not banded, so unknown: Mistral (its page shows no current API ids), `gpt-6.1-terra` (off the
+    Astra, Sol and Luna ladder), `gemini-4-hydrogen` (between two bands on a four-step ladder),
+    previous-generation, preview and deprecated Gemini ids, specialized models and older Claude
+    models (a band by line would be a guess). The OpenAI and Google pages were read in a browser
+    by the engineering manager on 2026-12-09, because the cloud session could not reach them.
+
+### Framework mappings and the framework registry (#479, #480)
+
+A rule may carry `[[frameworks]]` mappings (`FrameworkRef`, `crates/rules/src/frameworks.rs`):
+which published framework item (an EU AI Act article, a NIST AI RMF subcategory, an OWASP Top 10
+entry) a finding under the rule is evidence for, with the item's title, the publisher's url, a
+relation (`evidence for` or `relates to`) and the date a person confirmed it. A mapping is kept
+apart from `[[sources]]`: the citation every export prints is built from the sources alone, and
+nothing in an export reads a mapping until feature C of epic #386 renders one. No corpus rule
+carries a mapping yet. The field is empty by default, left out of the hash input and of the
+serialized rule when empty, so `CORPUS_LOCK.toml` and every saved run's rule snapshot are
+unchanged for every rule without one.
+
+`crates/rules/FRAMEWORKS.toml` is the registry: each framework id with its name, edition,
+publisher hosts and reference forms (`Article {1..113}({n})`, `LLM{01..10}:2026`),
+`retired_by` for a retired edition (`owasp-llm-2025` is retired by `owasp-llm-2026`) and
+`confirmed`, the day its facts were last checked against the publisher (2026-12-09 for every
+initial entry). Two build gates run as rules-crate tests:
+`rules_with_invalid_framework_refs` (unknown or retired id, reference not one of the forms, url
+not https on a publisher host, no title, relation outside the vocabulary, a bad or future
+`confirmed`, a repeated reference) and `rules_with_stale_framework_refs` (`confirmed` older than
+the freshness window above for the rule's domain). Unlike the domain watermark, a stale mapping
+fails the build: a mapping is client-read evidence, so it must be confirmed again on schedule.
+`framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
+citation text in the PDF data, `json/inspection.json`, the workbook and the datasets against a
+snapshot taken before #479 and checks that an export with a mapping on every rule is byte
+identical to one without. The gates run on the bundled corpus only: whatever renders a mapping
+(feature C) must run `rules_with_invalid_framework_refs` on the rules it renders first, or
+refuse to render. Field reference: `docs/RULES_REFERENCE.md` 3.24.
 
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
@@ -5205,7 +5282,13 @@ language name reaches the panel or its copy.
 
 The rule is run to completion: a deliverable never holds a failed or unfinished part.
 
-* Every model call is retried inside the transport (`crates/llm/src/retry.rs`). What is left after
+* Every model call is retried inside the transport, through the one retry loop and the one policy
+  type (`camerata_llm::retry::run` and `RetryPolicy`, `crates/llm/src/retry/policy.rs`, #284). Every
+  wait table lives there, and a source pin (`crates/llm/tests/one_retry_loop_pin.rs`) fails a second
+  table, jitter or loop anywhere else. Three named policies cover every caller: `ENGINE` (the
+  transport's quick retries, `crates/llm/src/retry.rs` `drive`), `NETWORK_WAIT` (the long network
+  wait below) and `AGENT_FINDER` (the agent finder's API transport). The loop waits in one place,
+  `RetryControl::sleep`, which each caller supplies (the clock and sleeper seam of #286). What is left after
   the retries is a failure with a class (`camerata_llm::failure::FailureClass`): `transport`,
   `auth_or_billing`, `content`, `spend_limit`, `outage_stop`, `io` or `rate_limited`.
 * A status code in error text (401, 403, 429, 500 and the rest) counts only as a whole number
@@ -5240,7 +5323,7 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   every other call's wait. The wait sits on the run's model seam
   (`crates/server/src/network_wait.rs`, `run_model_seam`), so the finder, the fix stage, the clone
   check and the batch seam all wait the same way; the agent finder's own wire follows the same steps
-  (`agent_finder/api_agent.rs`). Three surfaces build that seam, each with its own
+  (`agent_finder/api_agent.rs`, the network steps of `RetryPolicy::AGENT_FINDER`). Three surfaces build that seam, each with its own
   `operator_stop::RunControl` in scope (`with_run_control`) for the audit and for the stages after
   it (rule fit, group reviewer, possible-duplicate check): `camerata inspect`, the app's scan job
   (`start_audit_job`) and the synchronous `POST /api/onboard/audit` (`onboard_audit`, #699). The
@@ -5548,7 +5631,7 @@ a problems list.
   ceiling is one per piece however many follow-ups it takes.
 
 The API transport waits out a rate limit (HTTP 429) or an overload (529 or 503) instead of counting
-tries. It waits for the provider's `retry-after` (up to 300 seconds, and never shorter, with up to 20
+tries (`RetryPolicy::AGENT_FINDER` in `camerata_llm::retry`, run by the one retry loop). It waits for the provider's `retry-after` (up to 300 seconds, and never shorter, with up to 20
 percent added so the pieces do not come back together), or 30 seconds with 30 percent jitter either
 way when none is given. One call waits at most 30 minutes in all. After that the call fails and the
 run stops cleanly, as it does for an outage, so the other pieces stop at their next check and no new
@@ -7319,7 +7402,7 @@ preview, the dependency audit, the finder, the fix stage or the group review.
    calls, one budget of `MAX_SECRET_ONLY_TOTAL_BYTES` across repos). It is skipped, with a plain line
    and no claim in the report, when the run's floor did not run on every repo or a tree moved. A row at
    the rule, path and line of a saved row (findings or set-aside rows) is not added. The plan is made in
-   `prepare`, so `--dry-run` prints, per class, the most rows the real run would add (counted before `post_judge_steps`; the real run counts the rows that step returned, by class, for `SecretSearchRedone::new_rows` and its lines, follow-up #647 covers a dry run that applies the steps). The saved run's floor must have run the secret-shaped rules (`SECRET_SHAPED_RULES`, the rules the recheck adds rows for) on every repo; another floor rule that a future build adds does not make an earlier saved run ineligible. A search failure is a failed pass (`secret_only::failed_pass`) that `coverage_gaps` lists although it records no file count; the recheck keeps it as saved. The new rows go
+   `prepare`, so `--dry-run` prints, per class, the rows the real run would add. Both count after `post_judge_steps` with one helper (`count_by_class`): the dry run runs the steps on a copy of the saved report (`count_after_merge_steps`, #647), and the real run counts the rows the steps returned, for `SecretSearchRedone::new_rows` and its lines. The steps' counts depend only on the new rows, the repo's stacks and the rule set, so the dry run's counts are the real run's. The saved run's floor must have run the secret-shaped rules (`SECRET_SHAPED_RULES`, the rules the recheck adds rows for) on every repo; another floor rule that a future build adds does not make an earlier saved run ineligible. A search failure is a failed pass (`secret_only::failed_pass`) that `coverage_gaps` lists although it records no file count; the recheck keeps it as saved. The new rows go
    through `post_judge_steps`, the rule ledger's emitted counts follow (`ScanLedger::add_rule_rows`), a
    stage `secret-search-recheck` records the rows added (`push_added("secret_only_findings", n)`) so the
    stage row accounting has nothing unaccounted, `record_secret_only_recheck` joins the per-class file
@@ -7343,7 +7426,11 @@ parser (`legacy_parse_verdicts`) and its store statuses are not trusted (#589: i
 judge reply to rejected). Every other build is read as `OriginalReader::Current`. The reader decides
 which stored verdicts were already in the saved rows, so a batch whose verdicts are already in the saved
 report is settled (`tie_to_saved_rows`) and never made again. Only replies made before the saved report
-was sealed count as the original's (`sealed_at`, `final_attempt`; #594).
+was sealed count as the original's (`sealed_at`, `final_attempt`; #594). The seal time is the saved
+report's `provenance.finished_at`. When a clone check part failed and that time is empty or not an RFC
+3339 time, `prepare` refuses (#617), naming the field, before any call or write and in the dry run
+alike: without it a later recheck's own re-ask cannot be told from the original answer, and there is
+no fallback to the rule that ignores the time.
 
 **`--reask-failed-judge[=COUNT]`.** Without it the recheck makes no model call at all. A batch whose
 stored reply cannot be read refuses the recheck, naming it. With it, each such batch is asked once, on
@@ -7355,7 +7442,27 @@ a batch whose stored reply the journal would hand back as its own (asking would 
 calls go through the run's journal, are recorded in the run, the ledger and the report. The model is a
 `LazyLlm`: the credential store is not touched until the first call, so a recheck that settles
 everything from stored replies reads no key (#604). The first call prints a line saying a key is needed
-and why.
+and why. The why comes from the recheck itself (#863): once `prepare` passes and before any call,
+`recheck_saved_run` fills `RecheckInputs::model_calls` with `ModelCalls` (the clone check parts asked
+again, counted as parts: a part with two unread batches is one part, though it takes two calls; and
+the finder-named ids the rule fit judge is asked about), and `key_notice` names a clone check
+re-ask, the rule fit calls or both from it. A recheck that filled nothing gets no named reason.
+
+**The rules it uses (#633).** `derive` (CLI) still loads the live library, only so that a library that
+does not load in full refuses the recheck as it refuses any start (#816). The rule set the recheck
+checks and exports with is the run's own: its rule snapshot (`rule_snapshot::read_run`, section 14),
+verified against the run's pin. The rule selection is made from the snapshot too, the way the scan
+makes it: each repository's stack mapped by `domains_for_stack`, then
+`curated_rule_selection(&propose_rules_from_library(&snapshot.rules, &repo_domains))`. A live library
+that adds a rule, drops one or moves one to another domain therefore never changes which rules are on
+a repository's checklist, and so never changes the clone check's armed rules or a rule fit
+(`settle_by_engine`, `fit_without_judge` and `fit_invented_rules` all read the selection). The pin the recheck compares (`EnginePin::for_run`) is computed over
+that set, so a live library changed since the run no longer refuses it, and the package reads the
+run's rules as every other export does. A run saved before snapshots (`RefusalKind::Missing`, or no
+pin or no rules) keeps the live library and its selection, which `check_pin_for_rerun` holds to the run's digest. Any
+other snapshot refusal (unreadable, a field this build drops, a digest that does not match) refuses
+the recheck with the snapshot's own sentence: the live library never stands in for a snapshot that is
+there.
 
 **What it refuses** (`prepare`, the one function the real run and the dry run share), in order: a run
 started from the app; a client run on a build with no commit or with
@@ -7366,8 +7473,8 @@ convention records the ledger says the run had); for a complete run, finder-name
 decision without `--judge-rule-fits`, or with it and no model to ask; for a run that is not complete, a
 report with nothing unfinished; for a client run,
 unfinished reasons the recheck cannot change (it refuses at once and lists them, because the export
-would be refused anyway); a run that recorded no clone judge model; a repo whose tree is not the one the
-run read; a failed part that names no known clone rule or a repo not given; a clone search that finds no
+would be refused anyway); a run that recorded no clone judge model; a saved report with no readable
+seal time (#617); a repo whose tree is not the one the run read; a failed part that names no known clone rule or a repo not given; a clone search that finds no
 candidates now; a batch the scan never sent or batched differently (no stored call under its rebuilt
 request); saved rows that cannot be tied to the rebuilt batches; a fresh row at the rule, path and line
 of a saved row (a place shown twice); and, when no re-ask is allowed, a part its stored reply does not
@@ -8461,6 +8568,8 @@ A pending slot is a month whose slot time is at or before `now`, after `counting
 **The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. A file the highlighter cannot read within its limits (time, line length and nesting depth) gives no view. `patterns::runtime` decides where a JavaScript or TypeScript file runs and answers with the map's own `Fact<Runtime>`: the `"use client"` and `"use server"` directives first; then server paths (Supabase and Netlify function folders are edge functions; `pages/api/`, `app/api/`, `route.*` under `app/`, any `server/` folder, a top-level `api/` folder and `*.server.*` files are server code); then browser paths (`pages/` outside `pages/api/`, and `src/components/` in a repo with no app router; in a repo with an app router, any `app/**/page.*` or `app/**/layout.*`, a `src/components/` file without `"use client"` is a server component unless a client component imports it, so its path decides nothing there); then imports, followed until nothing changes: a file left open that is imported only by browser files is browser code, and one imported only by server code is server code (imports from test files do not count). Anything else is not determined, with the reason. App router detection is repo-wide today: in a monorepo, one package's app router makes a sibling package's `src/components/` not determined (the safe direction, a `NotAssessed` row instead of a finding); scoping it per package is on #786. The call-site extractor (#458) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
 
 **`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` option, so a provider URL in the body of a call to the app's own endpoint is not a host. An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, OWASP LLM02:2025 and LLM10:2025, CWE-522) were confirmed against their published pages on 2026-12-06.
+
+**The Gemini case (#810).** The Gemini JavaScript SDKs (`@google/genai` and the archived `@google/generative-ai`) run in a browser with no opt-in switch, so case (1) never fires for them and case (2) sees only plain HTTP calls. A third case, `browser_provider/gemini.rs`, reads the client itself: `new GoogleGenAI(..)` with an `apiKey` option (bare, quoted or shorthand, in the call or a same-file binding it names, one step) and `new GoogleGenerativeAI(..)` with any first argument but an empty string are a key. The class is found three ways: by its name; by a local name a named import or a destructuring `require` or `import()` gives it (`{ GoogleGenAI as Gemini }`, `{ GoogleGenAI: Gemini }`); or through a namespace, default or whole-module binding of either package (`new genai.GoogleGenAI(..)`). The `.then` callback of an `import()` binds the same way, by its namespace parameter or a destructured one. In a file that names a Gemini package, `new x.GoogleGenAI(..)` through a receiver bound to no import may be a Gemini namespace the file does not show, so it is read as options not shown (a receiver bound to another package's import is decidable and silent). It takes exactly the rule's runtime decisions: a Defect at the constructor's first line in browser code (pointing to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1` when the key reads a public-prefixed variable, as the switch's finding does), nothing in server code or inside a `pages/` server data function and one `NotAssessed` row with the reason where the runtime is not determined. A client with no key is not reported anywhere: an empty call or options the file shows without an `apiKey` (a client pointed at the app's own proxy) hold no key, and in a browser the SDK has no server environment to read one from (`@google/genai` reads `GEMINI_API_KEY` and `GOOGLE_API_KEY` in Node.js only). A same-file options binding settles a client as keyless only when it is declared once and never written or shadowed (a property or index assigned later, `Object.assign`, a reassignment, a parameter of the same name); every other use of the name must be the only argument of a `new` call, or the options are not shown. Only inline literals count as shown: every `httpOptions` and `headers` value must be an object literal written at the call or in the options binding, with no spread, so a bound name there (even a chain of bound keyless literals), a spread, a call, a member, a parameter or an import makes the options not shown. A `GoogleGenAI` client whose options the file does not show (a parameter, a spread, a computed key, an `x-goog-api-key` header, a call or an import) is `NotAssessed` in browser code, never silent. The sample app's rule cases marked `not determined` now hold the rule to a `NotAssessed` row at the line (`planted_tests`), and a Defect anywhere but a planted finding still fails. Sources (the `@google/genai` README, the archived SDK's `src/gen-ai.ts` and `package.json`) were confirmed against their published pages on 2026-12-07.
 
 **On the map later.** The map slot `ai_app/checks/browser_provider.rs` (#371 in `CHECK_SLOTS`) stays empty: the map has no call sites until #458, and its `runtime` fact has no extractor yet, so a check over the map would report nothing today. When the wire-up story feeds the map, the browser rule can move onto it with the same runtime decision; until then the pattern checker answers the rule.
 
@@ -11386,6 +11495,40 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   refuses to start on a build with uncommitted changes, so the hook needs a committed build. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
+**The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
+models, the agent loop's Messages call) is built by `camerata_llm::api_base::anthropic_url`, which
+production resolves to `https://api.anthropic.com`. A test that sets the API backend with a test
+key, and so relies on a refusal before any model call, holds a `DeadApiGuard`
+(`camerata_llm::api_base::DeadApiGuard::set()`, re-exported as `camerata_server::api_base`).
+While one is alive, every Anthropic URL points at a local listener that answers each request at
+once with a 403 whose message names the call (`POST /v1/messages`) and prints that sentence to the
+test's stderr, so a regressed refusal fails in seconds instead of retrying a dead connection and
+waiting through the run's network wait for minutes, and no request leaves the machine. Guards
+nest; the last drop restores the production host. The shared rigs hold one (`app_rig` and the
+scan rigs in `cockpit_resume_tests.rs`, the rehearsal kit's `Rig`); a test outside them takes its
+own with `let _dead_api = crate::api_base::DeadApiGuard::set();`. The whole-app click-through
+server (`crates/ui/tests/clickthrough/app_server.rs`) is the router in the test's own process and
+holds one too, which is what covers the made-up key and API backend `ready_to_inspect` saves. The listener keeps every request it refused (`api_base::refused_calls`), and the click-throughs' `assert_no_model_calls` fails on any of them made after the stack opened, as it does for the refusing proxy: the proxy no longer sees an Anthropic call. A
+Camerata binary a test starts from `CARGO_BIN_EXE_*` is a test build and runs with
+`CAMERATA_OFFLINE` set (`camerata_test_env::offline_command`); in a test build that switch alone
+selects the same address. The one exception is the click-throughs' review mount: its
+`camerata-server` is a plain `cargo build`, without `test-support`, so it has no dead address. It
+starts with no provider key in its environment and no keychain, and `SeededProject::post` refuses
+a seed that saves an Anthropic key there, so it has nothing to send. A test build also reads the
+offline switch this way outside a test: a developer who runs `target/debug/camerata` built by a
+test run, with `CAMERATA_OFFLINE` set, gets the test rig's refusal for every Anthropic call (it
+fails closed); a plain `cargo build` has no such meaning. An explicit mock URL
+(`Llm::with_messages_url`, the `*_from` fetchers) still wins. The guard, the listener and the
+offline switch's second meaning are compiled only under `cfg(test)` or the `test-support` feature,
+so no production build has them. `crates/llm/tests/test_support_feature_guard.rs` fails when the
+root manifest's resolver is not 2 (or 3), when a manifest under `crates/` or `tools/` turns
+`test-support` on outside `[dev-dependencies]` (where the resolver keeps it out of product builds)
+or when a build line in `scripts/` or `.github/` builds a product with it, with `--all-features` or
+together with its tests (`--all-targets`, `--tests`, `--benches`). Since `anthropic_url(` and
+`ANTHROPIC_API_BASE` give the host with no literal, the model input guard
+(`crates/llm/tests/model_input_guard.rs`) counts both as send markers: a new file that calls them
+must be a listed send site.
+
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
 
@@ -12004,7 +12147,7 @@ A run whose every part is done and whose only unfinished step is the client rele
 - **Where it is set.** `finish_run(store, report, export_written, refusal)` takes an `ExportRefusal`: `None`, `HeldForDecisions` or `Other(reason)`. The CLI maps the export error with `export_refusal_of`: `HeldForDecisions` only when the refusal is `ReleaseBlocked` AND every blocking check is a missing reviewer decision (`CheckId::is_missing_decision`, `GateReport::only_missing_decisions`: evidence, merged, restored, split-out, engine-check correction, critical or unsure and split-rule decisions; a problem naming an unreadable Engine Check file, `ENGINE_CHECK_FILE_LOCATION`, never counts); any other gate check (a secret in a path) or error (a zip that cannot be written, the sealed report that could not be saved) is `Other` with a reason naming the checks, never their text. `finish_checked` writes the status, the incomplete reasons and the held flag in ONE `run.json` write and returns a write error (the CLI prints it, and the run then reads as before, never as held). The flag is stored only when the report has no incomplete reason and no export was written, and every later finish rewrites it.
 - **Pre-flag runs fail closed.** `RunRecord::export_held()` is the flag (on an incomplete run) and nothing else. A run saved before the flag whose export part failed alone, with no reason (`RunRecord::export_part_failed_alone()`), is NOT held: its gate refusal was never stored, so a secret in a path cannot be told from a missing decision. The import tells it to run `--recheck-saved`, which accepts that shape and records the gate's answer.
 - **Interrupted rechecks fail closed.** `RunStore::open` writes the run `running`, clears its reasons and bumps the attempt in one write, and in the SAME write records `RunRecord::reopened_from` (`Held`, or `ExportRefused` for a pre-flag run whose export part failed alone). While the run is `running` with no live process, `export_held()`, `export_part_failed_alone()` and `state()` read it by that settled state: a held run stays held (a resume is refused, a recheck accepted, the import takes it, the listing says held, not interrupted). Every finish clears the field. A run that was neither stays interrupted. `commit_recheck` and `try_add_note` return their write errors, and the CLI says (`record_not_saved_message`, one text per kind of run: held, export refused, other) that the attempt had already marked the run running and raised its attempt number, that the report in the run folder may be newer than the record, what the run reads as and which command to run next. A held run whose recheck gate refuses for another reason is demoted to `ExportRefused` in its own write (`demote_held_to_export_refused`) before the report is replaced. `finish` writes the whole record, so a failed `commit_recheck` followed by a good finish says nothing, and both failing say it once.
-- **A refused recheck of a pre-flag run.** `check_pin_for_rerun` refuses when the prompt schema or the rule library changed since the run's build. For a run in the pre-flag shape the recheck and the import both say so and name the way on (a matching build and library, or a new inspection) instead of pointing at the refused recheck.
+- **A refused recheck of a pre-flag run.** `check_pin_for_rerun` refuses when the prompt schema changed since the run's build, or the rule library did for a run with no rule snapshot (#633). For a run in the pre-flag shape the recheck and the import both say so and name the way on (a matching build and library, or a new inspection) instead of pointing at the refused recheck.
 - **Resume and rerun refuse it.** `check_resume_as` answers "every part is done; decide the held rows in the app, then export there".
 - **Recheck accepts it.** `recheck::prepare` stops with `AlreadyComplete` only when the report has nothing unfinished, the record carries no reason and the run is neither held nor in the pre-flag shape (`export_part_failed_alone`); a held run, a pre-flag run or one with a recorded reason, runs the final checks, the seal, the gate and the export again on the newer build with no model call. If the gate still refuses for decisions the run is saved held again with one more entry in `reruns`.
 - **Cleanup.** `prune_runs_in` counts only `RunStatus::Complete` as a complete run, so a held run never stands in for one; a client engagement's run is never pruned anyway.

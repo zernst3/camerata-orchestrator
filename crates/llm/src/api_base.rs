@@ -1,0 +1,191 @@
+//! Where every Anthropic API call is sent and the test rig's dead address for it (#887).
+//!
+//! Production sends to [`ANTHROPIC_API_BASE`]; every Anthropic URL in the workspace is built by
+//! [`anthropic_url`] from that base and the endpoint's path.
+//!
+//! TEST SUPPORT. A test that sets a project's backend to the API with a test key relies on a
+//! refusal happening before any model call. Were that refusal to regress, the call would go to the
+//! real API with the test key: a request off the machine and minutes of waiting (the transport
+//! retries a network error, and the run's network wait holds on through an outage). So the test
+//! rig holds a [`DeadApiGuard`]. While one is alive, every Anthropic URL points at a local address
+//! that answers each request at once with a refusal naming the call (`POST /v1/messages`), an
+//! error no retry or wait repeats. A Camerata binary a test starts gets the same address: a test
+//! starts every binary offline (`camerata_test_env::offline_command`), and a test build reads that
+//! switch as "the test rig's address" too.
+//!
+//! None of this exists in a production build: the guard, the address and the switch are compiled
+//! only for tests and the `test-support` feature, which is enabled from dev-dependencies alone
+//! (`crates/llm/tests/test_support_feature_guard.rs` holds every manifest to that).
+
+/// The Anthropic API host every production call goes to.
+pub const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
+
+/// The full URL of the Anthropic endpoint at `path` (for example `/v1/messages`).
+pub fn anthropic_url(path: &str) -> String {
+    format!("{}{path}", base())
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn base() -> &'static str {
+    ANTHROPIC_API_BASE
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn base() -> &'static str {
+    if dead::in_force() {
+        dead::address()
+    } else {
+        ANTHROPIC_API_BASE
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub use dead::{refused_calls, DeadApiGuard};
+
+#[cfg(any(test, feature = "test-support"))]
+mod dead {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// How many guards are alive in this process.
+    static HOLDERS: AtomicUsize = AtomicUsize::new(0);
+
+    /// Every request the listener refused, oldest first (`"POST /v1/messages"`), for the life of
+    /// the process. A caller that absorbs the 403 leaves no other trace; a harness reads this to
+    /// prove no model call was made.
+    static REFUSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    /// What the dead address has refused so far in this process, oldest first.
+    pub fn refused_calls() -> Vec<String> {
+        REFUSED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The variable a test sets on every Camerata binary it starts (the same name as
+    /// `camerata_test_env::OFFLINE_ENV` and the server's `pinned_tools::OFFLINE_ENV`).
+    const OFFLINE_ENV: &str = "CAMERATA_OFFLINE";
+
+    /// While alive, every Anthropic URL points at the test rig's dead address. Guards nest: the
+    /// address stays until the last one is dropped.
+    #[must_use = "the dead address ends when the guard is dropped"]
+    pub struct DeadApiGuard(());
+
+    impl DeadApiGuard {
+        /// Point every Anthropic API call in this process at the test rig's dead address.
+        pub fn set() -> Self {
+            // Start the listener now, so a guard that cannot have one fails here, in the rig.
+            let _ = address();
+            HOLDERS.fetch_add(1, Ordering::SeqCst);
+            Self(())
+        }
+    }
+
+    impl Drop for DeadApiGuard {
+        fn drop(&mut self) {
+            HOLDERS.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether this process sends to the dead address: a guard is alive, or the process is a
+    /// Camerata binary a test started offline.
+    pub(super) fn in_force() -> bool {
+        HOLDERS.load(Ordering::SeqCst) > 0
+            || std::env::var_os(OFFLINE_ENV).is_some_and(|v| !v.is_empty())
+    }
+
+    /// `http://127.0.0.1:<port>` of the local listener that refuses every request, started once
+    /// for the process. A port nothing listens on would be refused too, but a refused connection
+    /// is a network error the transport retries for minutes; an HTTP refusal is final at once.
+    pub(super) fn address() -> &'static str {
+        static ADDRESS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        ADDRESS.get_or_init(|| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")
+                .expect("the test rig could not open a local port for the dead API address");
+            let port = listener
+                .local_addr()
+                .expect("the test rig's local port has an address")
+                .port();
+            std::thread::Builder::new()
+                .name("dead-api-address".into())
+                .spawn(move || {
+                    for stream in listener.incoming().flatten() {
+                        // One thread for each connection, so a slow one holds up no other.
+                        let _ = std::thread::Builder::new()
+                            .name("dead-api-reply".into())
+                            .spawn(move || refuse(stream));
+                    }
+                })
+                .expect("the test rig could not start the dead API address");
+            format!("http://127.0.0.1:{port}")
+        })
+    }
+
+    /// Read one request and answer it with a 403 that names it. The whole request is read first:
+    /// closing a socket with unread bytes resets it, and a reset is a network error.
+    fn refuse(stream: std::net::TcpStream) {
+        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+        let Ok(reader_side) = stream.try_clone() else {
+            return;
+        };
+        let mut reader = BufReader::new(reader_side);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).is_err() {
+            return;
+        }
+        let mut length = 0usize;
+        loop {
+            let mut header = String::new();
+            match reader.read_line(&mut header) {
+                Ok(0) | Err(_) => break,
+                Ok(_) if header.trim().is_empty() => break,
+                Ok(_) => {
+                    if let Some((name, value)) = header.split_once(':') {
+                        if name.trim().eq_ignore_ascii_case("content-length") {
+                            length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+            }
+        }
+        let _ = std::io::copy(
+            &mut reader.by_ref().take(length as u64),
+            &mut std::io::sink(),
+        );
+        let call = request_line
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        REFUSED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(call.clone());
+        let message = format!(
+            "camerata test rig: this test called the Anthropic API ({call}) while the API is \
+             pointed at a dead local address. A test that sets the API backend with a test key \
+             must be refused before any model call; that refusal did not happen."
+        );
+        // Also on the test's own output: a caller that absorbs the refusal (a stage that carries
+        // on without its model) still leaves the attempted call in the failing test's log.
+        eprintln!("{message}");
+        let body = serde_json::json!({
+            "type": "error",
+            "error": { "type": "permission_error", "message": message },
+        })
+        .to_string();
+        let reply = format!(
+            "HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+             connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let mut stream = stream;
+        let _ = stream.write_all(reply.as_bytes());
+        let _ = stream.flush();
+    }
+}
+
+#[cfg(test)]
+#[path = "api_base_tests.rs"]
+mod tests;

@@ -1530,6 +1530,9 @@ pub struct Rig {
     /// The scan tools, served from memory as fakes (#587): the previews run offline, and the
     /// fake ruff reports [`expected_tool_findings`] (#719).
     pub tools: camerata_server::pinned_tools::fixtures::FakeTools,
+    /// The rehearsal's key is made up and every model is scripted: any Anthropic API call that
+    /// gets past the scripts goes to a local address that refuses it at once, naming it (#887).
+    _dead_api: camerata_server::api_base::DeadApiGuard,
     _work: tempfile::TempDir,
     _out: tempfile::TempDir,
 }
@@ -1592,6 +1595,7 @@ impl Rig {
                 TOOL_FINDING_EVERY,
                 TOOL_FINDING_SEED,
             ),
+            _dead_api: camerata_server::api_base::DeadApiGuard::set(),
             _work: work,
             _out: out,
         }

@@ -23,6 +23,8 @@ fn post_chat(body: &serde_json::Value) -> Request<Body> {
 #[serial_test::serial(process_env)]
 async fn the_chat_follows_the_projects_backend_like_the_inspection() {
     let _env = camerata_test_env::EnvGuard::set("ANTHROPIC_API_KEY", "sk-test-not-real");
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let p = state.projects.create("Acme client", vec![]).unwrap();
     assert!(p.client_engagement);
@@ -135,6 +137,8 @@ async fn the_step_models_route_sets_and_clears_the_chat_model_role() {
 #[serial_test::serial(process_env)]
 async fn the_chat_reads_its_model_from_the_projects_chat_model_role() {
     let _env = camerata_test_env::EnvGuard::set("ANTHROPIC_API_KEY", "sk-test-not-real");
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let p = state.projects.create("Acme client", vec![]).unwrap();
     state

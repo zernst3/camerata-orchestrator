@@ -102,6 +102,8 @@ async fn get_model_registry_serves_hardcoded_claude_on_cli_backend() {
 /// determines).
 #[tokio::test]
 async fn get_model_registry_serves_live_list_on_api_backend_with_key_and_cache() {
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     state
         .settings
@@ -157,6 +159,8 @@ async fn get_model_registry_serves_live_list_on_api_backend_with_key_and_cache()
 /// surfaced all the way through the HTTP handler.
 #[tokio::test]
 async fn get_model_registry_falls_back_to_hardcoded_when_api_backend_but_no_live_cache() {
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     state
         .settings
@@ -261,6 +265,8 @@ async fn set_anthropic_credential_does_not_mutate_process_env() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn key_saved_through_the_endpoint_reaches_the_gate_and_the_next_llm() {
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     let _env = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let llm_key = |state: &AppState| {
@@ -460,6 +466,8 @@ async fn the_cli_only_runs_are_refused_with_no_active_project() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_client_engagement_refuses_a_chat_on_the_cli_backend() {
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     let _env = camerata_test_env::EnvGuard::set("ANTHROPIC_API_KEY", "sk-test-not-real");
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     state
@@ -747,6 +755,8 @@ fn a_client_engagement_refuses_model_steps_on_the_cli_backend() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_client_engagement_refuses_a_non_anthropic_model_on_request_model_steps() {
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     let _env = camerata_test_env::EnvGuard::set("ANTHROPIC_API_KEY", "sk-test-not-real");
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let p = state.projects.create("Client", vec![]).unwrap();
@@ -1050,6 +1060,8 @@ async fn a_client_agent_project_is_refused_for_a_non_anthropic_finder_model_and_
 #[test]
 #[serial_test::serial(process_env)]
 fn step_llm_follows_the_active_projects_backend() {
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     use crate::project::ProjectBackend;
     let _env = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
 
@@ -1188,6 +1200,8 @@ async fn every_project_step_endpoint_refuses_an_api_project_with_no_key() {
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn models_endpoint_backend_label_follows_the_chat_setting() {
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     let _env = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let fetch = |state: AppState| async move {
