@@ -353,3 +353,60 @@ fn a_fragment_masks_a_hex_run_whose_wallet_word_it_lost_but_keeps_a_named_digest
     let once = crate::redact_fragment(&hit).into_owned();
     assert_eq!(crate::redact_fragment(&once), once);
 }
+
+// ── round 3 must-fix 1: a domain word beside a signer word does not hide the key ──────────────
+
+#[test]
+fn a_transaction_block_role_or_event_word_beside_a_signer_word_is_still_a_key() {
+    for (i, name) in [
+        "TX_SIGNER",
+        "txSigner",
+        "metaTxSigner",
+        "RELAYER_TX_SIGNER",
+        "blockSigner",
+        "transactionSigner",
+        "eventSignerWallet",
+        "ADMIN_ROLE_WALLET",
+        "proofSigner",
+        "TX_SIGNER_KEY",
+        "TRANSACTION_SIGNING_KEY",
+        "BLOCK_SIGNER_KEY",
+        "slotDeployer",
+        "receiptKeypair",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_key_named(name, 400 + i as u64);
+    }
+}
+
+#[test]
+fn a_value_word_beside_a_signer_word_still_names_a_public_value() {
+    for name in [
+        "txSignerAddress",
+        "signerTxHash",
+        "walletAddress",
+        "signerPublicKey",
+        "TX_SIGNER_PUBKEY",
+        "blockSignerDigest",
+        "walletSignature",
+        "signerTopic",
+    ] {
+        let text = format!(
+            "const wallet = makeWallet();\nconst {name} = \"0x{}\";\n",
+            hex64(420)
+        );
+        assert!(kinds(&text).is_empty(), "{name} names a public value");
+    }
+}
+
+#[test]
+fn a_fragment_masks_a_signer_key_whose_name_holds_a_transaction_word() {
+    let key = wallet_hex_key(430);
+    let hit = format!("src/relay.ts:9:  const txSigner = \"{key}\";");
+    let shown = crate::redact_fragment(&hit);
+    assert!(!shown.contains(&key[2..]), "the key is in the fragment");
+    let digest = format!("const txHash = \"{}\";", hex64(431));
+    assert_eq!(crate::redact_fragment(&digest), digest);
+}

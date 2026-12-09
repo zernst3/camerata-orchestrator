@@ -195,21 +195,7 @@ const PUBLIC_SEGMENTS: &[&str] = &[
     "checksum",
     "checksums",
     "integrity",
-    "tx",
-    "txs",
     "txid",
-    "transaction",
-    "transactions",
-    "receipt",
-    "receipts",
-    "block",
-    "blocks",
-    "proof",
-    "proofs",
-    "leaf",
-    "leaves",
-    "merkle",
-    "nonce",
     "salt",
     "iv",
     "cipher",
@@ -222,15 +208,41 @@ const PUBLIC_SEGMENTS: &[&str] = &[
     "addr",
     "topic",
     "topics",
+    "selector",
+    "etag",
+    "fingerprint",
+];
+
+/// Name segments that name a domain (a transaction, block, role or event) and not the value, so
+/// they veto only a name with no strong key word ([`STRONG_KEY_SEGMENTS`]): `txHash` and `roleId`
+/// are not keys, but `txSigner`, `TX_SIGNER_KEY` and `ADMIN_ROLE_WALLET` are.
+const PUBLIC_DOMAIN_SEGMENTS: &[&str] = &[
+    "tx",
+    "txs",
+    "transaction",
+    "transactions",
+    "receipt",
+    "receipts",
+    "block",
+    "blocks",
+    "proof",
+    "proofs",
+    "leaf",
+    "leaves",
+    "merkle",
+    "nonce",
     "event",
     "events",
-    "selector",
     "role",
     "roles",
     "slot",
     "commit",
-    "etag",
-    "fingerprint",
+];
+
+/// Name segments that name a signing key holder. A [`PUBLIC_DOMAIN_SEGMENTS`] word beside one
+/// does not veto.
+const STRONG_KEY_SEGMENTS: &[&str] = &[
+    "signer", "signers", "signing", "wallet", "wallets", "keypair", "deployer",
 ];
 
 /// Name segments that say a value is public only when the name holds no key word
@@ -317,6 +329,9 @@ fn is_named_public(identifier: &str) -> bool {
         return false;
     }
     if has(PUBLIC_SEGMENTS) {
+        return true;
+    }
+    if has(PUBLIC_DOMAIN_SEGMENTS) && !has(STRONG_KEY_SEGMENTS) {
         return true;
     }
     has(NAME_ONLY_SEGMENTS) && !has(KEY_SEGMENTS)
