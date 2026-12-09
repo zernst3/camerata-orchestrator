@@ -346,7 +346,10 @@ struct DepRow {
     /// W33 ownership tag: `client_owned` when a patch exists (upgrade is the fix) or
     /// `external_dependency` when none does (not-yet-fixable — the "outside your control" class).
     ownership: String,
-    /// W33: the realistic action when the CVE is not yet fixable; empty when it is (upgrade).
+    /// What the client does when it is not the plain package upgrade: the realistic action when
+    /// the CVE is not yet fixable (W33), or the parent upgrade when the package comes in through a
+    /// parent (#643, `dep_upgrade_groups::parent_upgrade`). Empty for a direct upgrade, which the
+    /// sheet states from `fixed_version`.
     action: String,
     /// The engine's status word for the row, the one the All problems rows carry as `status`
     /// (`carried-baseline` or `waived-inline` for a suppressed row). Left out while the row is
@@ -357,6 +360,10 @@ struct DepRow {
     /// exported: the Dependencies sheet has one row for each advisory in each lockfile.
     #[serde(skip)]
     advisory_id: String,
+    /// The parent upgrade of a package that comes in through a parent (#643); `None` for any other
+    /// row. Not exported: `action` carries its sentence.
+    #[serde(skip)]
+    parent_upgrade: Option<crate::dep_upgrade_groups::ParentUpgrade>,
 }
 
 fn status_is_active(status: &String) -> bool {
@@ -518,6 +525,14 @@ fn partition_rows_for(
     for f in &report.findings {
         if f.rule_id == DEP_AUDIT_RULE_ID {
             let ownership = crate::ownership::ownership_of(&f.rule_id, &f.captures);
+            let parent_upgrade = crate::dep_upgrade_groups::ParentUpgrade::of(f);
+            let action = match crate::ownership::ownership_action(ownership) {
+                Some(a) => a.to_string(),
+                None => parent_upgrade
+                    .as_ref()
+                    .and_then(|up| crate::dep_upgrade_groups::parent_upgrade_fix(&[up]))
+                    .unwrap_or_default(),
+            };
             dep_rows.push(DepRow {
                 package: f.snippet.clone(),
                 path: f.path.clone(),
@@ -529,15 +544,14 @@ fn partition_rows_for(
                 repo: f.repo.clone(),
                 fixed_version: f.captures.get("osv_fixed_version").cloned(),
                 ownership: ownership.tag().to_string(),
-                action: crate::ownership::ownership_action(ownership)
-                    .unwrap_or("")
-                    .to_string(),
+                action,
                 status: f.status.clone(),
                 advisory_id: f
                     .captures
                     .get(crate::dep_audit::ADVISORY_CAPTURE)
                     .cloned()
                     .unwrap_or_else(|| f.detail.clone()),
+                parent_upgrade,
             });
             continue;
         }
@@ -3234,6 +3248,7 @@ mod tests {
     use std::io::Read;
 
     mod dependency_place;
+    mod dependency_via_fix;
     mod export_scale;
     mod related_citation;
 
