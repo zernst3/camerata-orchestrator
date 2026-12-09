@@ -285,6 +285,7 @@ fn every_rule_has_a_plain_description() {
         ExclusionRule::SecretNamedFile,
         ExclusionRule::RegistryConfig,
         ExclusionRule::NameNotText,
+        ExclusionRule::DottedSecretPart,
         ExclusionRule::UnsureSecretName,
     ] {
         let text = rule.describe();

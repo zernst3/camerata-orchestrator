@@ -1,5 +1,6 @@
-//! #909: scripts named for credentials or secrets, and names with a dotted secret part, stay out
-//! of the container's copy. The names below are made up.
+//! #909: scripts named for credentials or secrets, names with a dotted secret or credentials
+//! part, and names whose first part is a secret word followed by a part that is not a code role,
+//! stay out of the container's copy. The names below are made up.
 
 use super::*;
 use crate::container_runner::record::ContainerRunRecord;
@@ -19,6 +20,14 @@ fn left_out(copy: &WorktreeCopy) -> Vec<(String, ExclusionRule)> {
         .collect();
     named.sort();
     named
+}
+
+fn record_lines(copy: &WorktreeCopy) -> Vec<String> {
+    ContainerRunRecord {
+        left_out: copy.left_out().to_vec(),
+        ..ContainerRunRecord::default()
+    }
+    .left_out_lines()
 }
 
 /// The shell and script-runner extensions the product owner took off the source list (#909).
@@ -67,7 +76,7 @@ fn the_issue_names_stay_out_and_are_named_while_deploy_and_source_are_copied() {
         vec![
             (
                 "config/prod.secret.exs".to_string(),
-                ExclusionRule::SecretNamedFile
+                ExclusionRule::DottedSecretPart
             ),
             ("credentials.sh".to_string(), ExclusionRule::CredentialsFile),
             (
@@ -76,28 +85,30 @@ fn the_issue_names_stay_out_and_are_named_while_deploy_and_source_are_copied() {
             ),
             (
                 "web/config.secrets.js".to_string(),
-                ExclusionRule::SecretNamedFile
+                ExclusionRule::DottedSecretPart
             ),
         ]
     );
     assert!(copy.path().join("deploy.sh").is_file());
     assert!(copy.path().join("src/credentials.rs").is_file());
     assert_eq!(copy.files(), 2);
-    // The run record's lines name each one with its rule.
-    let record = ContainerRunRecord {
-        left_out: copy.left_out().to_vec(),
-        ..ContainerRunRecord::default()
-    };
-    let lines = record.left_out_lines().join("\n");
-    for name in [
-        "credentials.sh",
-        "scripts/secrets.sh",
-        "config/prod.secret.exs",
-        "web/config.secrets.js",
-    ] {
-        assert!(lines.contains(name), "{name} not named: {lines}");
-    }
-    assert!(!lines.contains("deploy.sh"), "{lines}");
+    // Each reason in the run record is true of its file: the two with a source extension are
+    // not called files with no source code extension (EM ruling, round 1 of PR 928).
+    assert_eq!(
+        record_lines(&copy),
+        vec![
+            "Left out of the container's copy: config/prod.secret.exs (a name with \"secret\" or \
+             \"secrets\" as a dotted part, left out whatever its extension)"
+                .to_string(),
+            "Left out of the container's copy: credentials.sh (a credentials file)".to_string(),
+            "Left out of the container's copy: scripts/secrets.sh (a file with \"secret\" in its \
+             name and no source code extension)"
+                .to_string(),
+            "Left out of the container's copy: web/config.secrets.js (a name with \"secret\" or \
+             \"secrets\" as a dotted part, left out whatever its extension)"
+                .to_string(),
+        ]
+    );
 }
 
 #[test]
@@ -113,7 +124,23 @@ fn a_dotted_secret_part_stays_out_whatever_the_extension() {
     ] {
         assert_eq!(
             exclusion_rule(name),
-            Some(ExclusionRule::SecretNamedFile),
+            Some(ExclusionRule::DottedSecretPart),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_dotted_credentials_part_gets_the_hard_credentials_rule() {
+    for name in [
+        "aws.credentials.js",
+        "prod.credentials.exs",
+        "app.CREDENTIALS.ts",
+        ".credentials.py",
+    ] {
+        assert_eq!(
+            exclusion_rule(name),
+            Some(ExclusionRule::CredentialsFile),
             "{name}"
         );
     }
@@ -124,8 +151,7 @@ fn a_dotted_part_that_may_name_a_secret_stays_out_and_says_it_is_unsure() {
     for name in [
         "prod.secret_key.exs",
         "config.secrets-v2.js",
-        "aws.credentials.js",
-        "prod.credentials.exs",
+        "aws.credentials_v2.js",
         "app.client_secret.rb",
     ] {
         assert_eq!(
@@ -140,6 +166,39 @@ fn a_dotted_part_that_may_name_a_secret_stays_out_and_says_it_is_unsure() {
 }
 
 #[test]
+fn a_first_part_naming_a_secret_with_a_middle_part_that_is_not_a_code_role_is_unsure() {
+    let src = tempfile::tempdir().unwrap();
+    let unsure = [
+        "secrets.prod.js",
+        "config/secret.local.exs",
+        "credentials.prod.js",
+        "secret.config.js",
+        "secrets.service.prod.ts",
+    ];
+    for name in unsure {
+        write(src.path(), name, "module.exports = { key: \"made-up\" }");
+    }
+    for name in ["secrets.service.ts", "secrets.spec.ts"] {
+        write(src.path(), name, "export {}");
+    }
+    let copy = copy_worktree(src.path()).unwrap();
+    let mut expected: Vec<(String, ExclusionRule)> = unsure
+        .iter()
+        .map(|n| (n.to_string(), ExclusionRule::UnsureSecretName))
+        .collect();
+    expected.sort();
+    assert_eq!(left_out(&copy), expected);
+    assert!(copy.path().join("secrets.service.ts").is_file());
+    assert!(copy.path().join("secrets.spec.ts").is_file());
+    let lines = record_lines(&copy);
+    assert_eq!(lines.len(), unsure.len(), "{lines:?}");
+    let credentials_line = "Left out of the container's copy: credentials.prod.js (a name that \
+                            may name a secret or credentials file (unsure, so left out to be \
+                            safe; a job can opt it in if it is source code))";
+    assert!(lines.iter().any(|l| l == credentials_line), "{lines:?}");
+}
+
+#[test]
 fn source_files_whose_first_part_names_a_secret_are_still_copied() {
     for name in [
         "secret.go",
@@ -149,7 +208,11 @@ fn source_files_whose_first_part_names_a_secret_are_still_copied() {
         "credentials.rs",
         "credentials.service.ts",
         "credentials.spec.ts",
+        "credentials.test.ts",
         "secrets.service.ts",
+        "secrets.spec.ts",
+        "secrets.d.ts",
+        "secrets.service.spec.ts",
         "test_secret_rotation.py",
         "secretary.config.js",
     ] {
@@ -162,12 +225,12 @@ fn a_left_out_script_can_still_be_opted_in_per_job() {
     let src = tempfile::tempdir().unwrap();
     write(src.path(), "credentials.sh", "export ACME_TOKEN=made-up");
     write(src.path(), "config/prod.secret.exs", "config :acme, key: 1");
-    write(src.path(), "aws.credentials.js", "module.exports = {}");
+    write(src.path(), "secrets.prod.js", "module.exports = {}");
     let options = CopyOptions {
         opt_in: vec![
             "credentials.sh".to_string(),
             "config/prod.secret.exs".to_string(),
-            "aws.credentials.js".to_string(),
+            "secrets.prod.js".to_string(),
         ],
     };
     let copy = copy_worktree_with(src.path(), options).unwrap();
@@ -176,16 +239,16 @@ fn a_left_out_script_can_still_be_opted_in_per_job() {
         copy.opted_in(),
         &[
             LeftOutFile {
-                path: "aws.credentials.js".to_string(),
-                rule: ExclusionRule::UnsureSecretName
-            },
-            LeftOutFile {
                 path: "config/prod.secret.exs".to_string(),
-                rule: ExclusionRule::SecretNamedFile
+                rule: ExclusionRule::DottedSecretPart
             },
             LeftOutFile {
                 path: "credentials.sh".to_string(),
                 rule: ExclusionRule::CredentialsFile
+            },
+            LeftOutFile {
+                path: "secrets.prod.js".to_string(),
+                rule: ExclusionRule::UnsureSecretName
             },
         ]
     );
