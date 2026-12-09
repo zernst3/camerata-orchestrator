@@ -595,3 +595,25 @@ fn a_published_example_key_survives_the_model_side_redaction() {
     let out = crate::onboard::redact::files_for_model_with(&files, true);
     assert!(out[0].1.contains(&key), "{}", out[0].1);
 }
+
+#[tokio::test]
+async fn a_fix_text_quoting_a_key_known_by_its_context_is_masked_with_model_redaction_off() {
+    let p = secret();
+    let key = camerata_secrets::fixtures::wallet_hex_key(543);
+    let mut finding = raw_finding(&p, 3);
+    crate::onboard::redact::redact_finding(&mut finding);
+    finding.fix_specific = None;
+    let reply = serde_json::json!({"fixes": [{
+        "index": 0,
+        "fix": format!("Move `const k = \"{key}\";` on line 3 of `.env` into your secrets manager."),
+    }]})
+    .to_string();
+    let stub = Stub::new(&reply);
+    let files = vec![(".env".to_string(), format!("# top\n\n{}\n", p.text))];
+    let _off = crate::onboard::redact::RedactionOffOnThisThread::hold();
+    let (out, _) =
+        generate_fix_specifics(&stub, "acme/app", vec![finding], &files, None, None, None).await;
+    let fix = out[0].fix_specific.as_deref().expect("a fix was assigned");
+    assert!(!fix.contains(&key[2..]), "the key is in the fix");
+    assert!(fix.contains("private signing material"));
+}

@@ -804,3 +804,75 @@ fn with_model_redaction_on_a_row_keeps_an_unnamed_digest() {
     assert_eq!(f.detail, quoted);
     assert_eq!(f.fix_specific.as_deref(), Some(quoted.as_str()));
 }
+
+// ── recovery phrases quoted in model-written rows (#856 story 3, review round 5) ─────────────
+
+fn phrase_forms(phrase: &str) -> Vec<String> {
+    vec![
+        format!("src/.env:3 MNEMONIC={phrase}"),
+        format!("`MNEMONIC={phrase}` is committed in .env."),
+        format!("config/wallet.yaml:2 mnemonic: {phrase}"),
+    ]
+}
+
+#[test]
+fn a_model_written_row_quoting_a_recovery_phrase_is_masked_with_model_redaction_off() {
+    let phrase = camerata_secrets::fixtures::recovery_phrase(12, 550);
+    let _off = RedactionOffOnThisThread::hold();
+    for form in phrase_forms(&phrase) {
+        let mut f = Finding {
+            snippet: form.clone(),
+            detail: form.clone(),
+            fix_specific: Some(form.clone()),
+            ..Finding::default()
+        };
+        redact_finding(&mut f);
+        for text in [&f.snippet, &f.detail, f.fix_specific.as_ref().expect("fix")] {
+            assert!(!text.contains(&phrase), "the phrase is in a row field");
+            assert!(text.contains("recovery phrase"), "not masked: {text}");
+        }
+        let mut report = ScanReport::gated(&["acme/app".to_string()]);
+        let rec = crate::ai_audit::RuleRecommendation {
+            rule_id: "ARCH-X-1".to_string(),
+            evidence: Some(form),
+            ..crate::ai_audit::RuleRecommendation::default()
+        };
+        report.recommendations.insert("ARCH-X-1".to_string(), rec);
+        redact_report_text(&mut report);
+        let evidence = report.recommendations["ARCH-X-1"].evidence.clone();
+        let evidence = evidence.expect("evidence");
+        assert!(!evidence.contains(&phrase), "the phrase is in the evidence");
+        assert!(evidence.contains("recovery phrase"));
+    }
+}
+
+#[test]
+fn prose_of_twelve_or_more_words_is_unchanged_with_model_redaction_off_or_on() {
+    let prose = "The handler reads the configuration flag from the settings file and, when it is \
+                 false, calls the refund routine with no signature check at all, so an anonymous \
+                 caller can trigger a refund without any proof of who they are.";
+    for off in [true, false] {
+        let _hold = off.then(RedactionOffOnThisThread::hold);
+        let mut f = Finding {
+            detail: prose.to_string(),
+            ..Finding::default()
+        };
+        assert_eq!(redact_finding(&mut f), 0);
+        assert_eq!(f.detail, prose);
+    }
+}
+
+#[test]
+fn with_model_redaction_on_a_row_quoting_a_bare_phrase_form_is_left_to_the_normal_pass() {
+    let phrase = camerata_secrets::fixtures::recovery_phrase(12, 551);
+    let text = format!("`MNEMONIC={phrase}` is committed in .env.");
+    let mut f = Finding {
+        detail: text.clone(),
+        ..Finding::default()
+    };
+    redact_finding(&mut f);
+    assert_eq!(
+        f.detail, text,
+        "the fragment rule is off with the switch on"
+    );
+}

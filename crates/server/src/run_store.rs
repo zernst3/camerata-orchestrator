@@ -612,6 +612,14 @@ pub struct RunRecord {
     /// is read by this settled state instead (fail closed). Every finish clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reopened_from: Option<ReopenedFrom>,
+    /// Whether any stage of the run ran with model redaction off, so a model read raw code and
+    /// may have quoted a key in text it wrote. `Some(true)` is set on any start, resume, recheck
+    /// or import with the switch off and never cleared; `Some(false)` is a run every process of
+    /// which had it on; `None` is a run saved before this was recorded, which is treated as
+    /// marked. While a process works on a run that is not `Some(false)`, model-written text is
+    /// masked at the seal ([`crate::onboard::redact::mask_model_written`], #856 story 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_model_input: Option<bool>,
     /// The seal ([`report_seal`]) of the report whose package was last released from this run,
     /// once a recheck of the complete run opened it or a recheck's export was written (#646).
     /// Unlike the status it outlives a recheck that ends held, so every later recheck still knows
@@ -1555,6 +1563,7 @@ impl RunStore {
             segments: vec![session.segment_now()],
             export_held: false,
             reopened_from: None,
+            raw_model_input: crate::onboard::redact::note_run_model_redaction(Some(false)),
         };
         let lock = RunLock::acquire(&dir)?;
         let store = Arc::new(Self {
@@ -1626,6 +1635,8 @@ impl RunStore {
         } else {
             None
         };
+        record.raw_model_input =
+            crate::onboard::redact::note_run_model_redaction(record.raw_model_input);
         record.attempt += 1;
         record.status = RunStatus::Running;
         record.incomplete_reasons.clear();

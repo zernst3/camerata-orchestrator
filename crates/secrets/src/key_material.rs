@@ -447,6 +447,68 @@ pub(crate) fn recovery_phrases(text: &str) -> Vec<Candidate> {
     out
 }
 
+/// The fewest consecutive recovery phrase words a fragment must hold to be masked.
+const FRAGMENT_PHRASE_MIN_WORDS: usize = 12;
+
+/// Every run of [`FRAGMENT_PHRASE_MIN_WORDS`] or more consecutive words, in `text`, that are all on
+/// the BIP-39 English list (case ignored), wherever the run sits on its line: after `MNEMONIC=`,
+/// inside backticks or after a `path:line` prefix. A word is a run of ASCII letters; consecutive
+/// words are separated by whitespace only, so punctuation ends a run. The range is the whole
+/// run. For the redaction of fragments only ([`crate::redact_fragment`]): ordinary prose does not
+/// hold twelve list words in a row (`the`, `is`, `of` and `and` are not on the list), and a false
+/// mask only hides a word list.
+pub(crate) fn fragment_phrase_runs(text: &str) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut run: Option<(usize, usize, usize)> = None; // (start, end, words)
+    let mut i = 0;
+    let flush = |run: &mut Option<(usize, usize, usize)>, out: &mut Vec<Range<usize>>| {
+        if let Some((start, end, words)) = run.take() {
+            if words >= FRAGMENT_PHRASE_MIN_WORDS {
+                out.push(start..end);
+            }
+        }
+    };
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphabetic() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            // A word glued to a digit, `_` or another name character is not a list word.
+            let glued = start
+                .checked_sub(1)
+                .is_some_and(|p| bytes[p].is_ascii_alphanumeric() || bytes[p] == b'_')
+                || bytes
+                    .get(i)
+                    .is_some_and(|b| b.is_ascii_digit() || *b == b'_');
+            let word = text[start..i].to_ascii_lowercase();
+            if !glued && bip39_set().contains(word.as_str()) {
+                run = match run {
+                    Some((s0, _, n)) => Some((s0, i, n + 1)),
+                    None => Some((start, i, 1)),
+                };
+                // Whitespace between this word and the next keeps the run going.
+                let mut j = i;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r') {
+                    j += 1;
+                }
+                if j == i || j >= bytes.len() || !bytes[j].is_ascii_alphabetic() {
+                    flush(&mut run, &mut out);
+                }
+                i = j.max(i);
+                continue;
+            }
+            flush(&mut run, &mut out);
+        } else {
+            flush(&mut run, &mut out);
+            i += 1;
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
 // ── S33 ───────────────────────────────────────────────────────────────────────────────────────
 
 /// Whether `bytes` are a Solana keypair: a 32-byte Ed25519 seed followed by the public key that

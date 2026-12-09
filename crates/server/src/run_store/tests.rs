@@ -875,6 +875,7 @@ fn make_run(root: &std::path::Path, id: &str, project: &str, commit: &str, statu
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        raw_model_input: None,
         inspection_started_at: None,
     };
     std::fs::write(dir.join("run.json"), serde_json::to_vec(&record).unwrap()).unwrap();
@@ -4448,3 +4449,8 @@ mod prune_sessions;
 /// Issue 576: what a resume says it will cost, and what it counts as already spent.
 #[path = "tests/resume_cost.rs"]
 mod resume_cost;
+
+/// #856 story 3, review round 5: whether model-written text is masked follows the run, not only
+/// the switch of the process that seals.
+#[path = "tests/raw_model_input.rs"]
+mod raw_model_input;

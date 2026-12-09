@@ -60,12 +60,64 @@ pub(crate) fn redact_string(text: &mut String) -> usize {
     count
 }
 
-/// `text` written by a model, with every 64-hex run that could be a key masked as a fragment
-/// ([`camerata_secrets::redact_fragment_for_client`]) when model redaction is off, the only mode
-/// in which a model can have read such a key and quoted it. Borrows when model redaction is on
-/// (nothing changes) or nothing is masked. With it off a row may lose an unnamed digest.
+/// Whether a run this process works on, or has worked on, carries the raw model input mark (see
+/// [`note_run_model_redaction`]). Set once and never cleared. In a test the mark is per thread.
+#[cfg(not(test))]
+static RUN_MARKED_RAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static RUN_MARKED_RAW_ON_THIS_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn set_run_marked_raw() {
+    #[cfg(not(test))]
+    RUN_MARKED_RAW.store(true, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    RUN_MARKED_RAW_ON_THIS_THREAD.with(|m| m.set(true));
+}
+
+/// A new process: forgets the mark (test only).
+#[cfg(test)]
+pub(crate) fn forget_run_mark_for_test() {
+    RUN_MARKED_RAW_ON_THIS_THREAD.with(|m| m.set(false));
+}
+
+fn run_marked_raw() -> bool {
+    #[cfg(not(test))]
+    return RUN_MARKED_RAW.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    return RUN_MARKED_RAW_ON_THIS_THREAD.with(std::cell::Cell::get);
+}
+
+/// Called on every start, resume, recheck and import of a run with what its record holds
+/// (`recorded`: `Some(true)` a stage ran with model redaction off, `Some(false)` none did, `None`
+/// a run saved before this was recorded). Returns what the record must hold from now on: the mark
+/// is set when the switch is off now and never cleared, and a run with no record keeps no record
+/// (it is treated as marked). While the process works on a run that carries the mark, or on a
+/// run with no record, or while the switch is off, model-written text is masked
+/// ([`mask_model_written`]): a stored model reply replays in a process whose switch differs from
+/// the one the model ran under (#856 story 3, review round 5).
+pub(crate) fn note_run_model_redaction(recorded: Option<bool>) -> Option<bool> {
+    let off_now = !files_for_model_redaction_on();
+    if off_now || recorded != Some(false) {
+        set_run_marked_raw();
+    }
+    if off_now || recorded == Some(true) {
+        Some(true)
+    } else {
+        recorded
+    }
+}
+
+/// `text` written by a model, with every 64-hex run that could be a key and every run of 12 or
+/// more recovery phrase words masked as a fragment ([`camerata_secrets::redact_fragment_for_client`])
+/// when model redaction is off now or a run this process works on carries the raw model input
+/// mark ([`note_run_model_redaction`]): the only cases in which a model can have read such a key
+/// and quoted it. Borrows when neither holds (nothing changes) or nothing is masked. A masked
+/// row may lose an unnamed digest.
 pub(crate) fn mask_model_written(text: &str) -> Cow<'_, str> {
-    if files_for_model_redaction_on() {
+    if files_for_model_redaction_on() && !run_marked_raw() {
         return Cow::Borrowed(text);
     }
     camerata_secrets::redact_fragment_for_client(text)

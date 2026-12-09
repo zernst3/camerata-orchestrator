@@ -453,3 +453,104 @@ fn the_client_fragment_keeps_the_text_around_the_masked_key() {
         "no key here"
     );
 }
+
+// ── round 5 must-fix 2: a recovery phrase in a fragment, whatever surrounds it ─────────────────
+
+fn phrase_words(n: usize, seed: u64) -> String {
+    recovery_phrase(12, seed)
+        .split_ascii_whitespace()
+        .cycle()
+        .take(n)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn a_fragment_masks_twelve_or_more_recovery_phrase_words_wherever_they_sit() {
+    let phrase = recovery_phrase(12, 600);
+    let first = phrase.split_ascii_whitespace().next().expect("a word");
+    for text in [
+        format!("MNEMONIC={phrase}"),
+        format!("src/.env:3 MNEMONIC={phrase}"),
+        format!("`MNEMONIC={phrase}` is committed in .env."),
+        format!("config/wallet.yaml:2 mnemonic: {phrase}"),
+        format!("+MNEMONIC={phrase}"),
+        format!("the string \"{phrase}\" is committed"),
+    ] {
+        for shown in [
+            crate::redact_fragment(&text),
+            crate::redact_fragment_for_client(&text),
+        ] {
+            assert!(
+                shown.contains("(12-word recovery phrase)"),
+                "not masked: {shown}"
+            );
+            assert!(
+                !shown.contains(&phrase) && !shown.contains(&format!("{first} ")),
+                "a word of the phrase is in the text"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_fragment_phrase_needs_twelve_words_all_on_the_list_in_a_row() {
+    let eleven = phrase_words(11, 601);
+    assert_eq!(crate::redact_fragment(&eleven), eleven, "eleven words");
+    let twelve = phrase_words(12, 601);
+    assert!(crate::redact_fragment(&twelve).contains("(12-word recovery phrase)"));
+    // One word that is not on the list in the middle ends the run on both sides.
+    let words: Vec<&str> = twelve.split_ascii_whitespace().collect();
+    let broken = format!("{} zzzz {}", words[..6].join(" "), words[6..].join(" "));
+    assert_eq!(crate::redact_fragment(&broken), broken, "a non-list word");
+    // Punctuation between words ends a run too.
+    let comma = format!("{}, {}", words[..6].join(" "), words[6..].join(" "));
+    assert_eq!(crate::redact_fragment(&comma), comma, "a comma");
+    // More than twelve words are masked as one run.
+    let fifteen = phrase_words(15, 602);
+    assert!(crate::redact_fragment(&fifteen).contains("(15-word recovery phrase)"));
+}
+
+#[test]
+fn a_fragment_of_ordinary_prose_is_unchanged() {
+    let prose = "The handler reads the configuration flag from the settings file and, when it is \
+                 false, calls the refund routine with no signature check at all, so an anonymous \
+                 caller can trigger a refund without any proof of who they are.";
+    assert_eq!(crate::redact_fragment(prose), prose);
+    assert_eq!(crate::redact_fragment_for_client(prose), prose);
+}
+
+#[test]
+fn a_fragment_phrase_word_glued_to_a_name_character_is_not_a_list_word() {
+    let twelve = phrase_words(12, 603);
+    let words: Vec<&str> = twelve.split_ascii_whitespace().collect();
+    // A `_` or a digit touching a word makes it part of a name, which ends the run.
+    for glued in [
+        format!("_{}", twelve),
+        format!("{}_", twelve),
+        format!("{}7", twelve),
+        format!("7{}", twelve),
+        format!(
+            "{} {}_x {}",
+            words[..4].join(" "),
+            words[4],
+            words[5..].join(" ")
+        ),
+    ] {
+        assert_eq!(crate::redact_fragment(&glued), glued, "{glued}");
+    }
+}
+
+#[test]
+fn a_fragment_phrase_at_the_end_of_the_text_with_trailing_whitespace_is_masked() {
+    let twelve = phrase_words(12, 604);
+    for text in [
+        format!("{twelve} "),
+        format!("{twelve}\n"),
+        format!("x: {twelve}\t\n"),
+    ] {
+        let shown = crate::redact_fragment(&text);
+        assert!(shown.contains("(12-word recovery phrase)"), "{shown:?}");
+        assert!(shown.ends_with(char::is_whitespace) || text.starts_with("x:"));
+    }
+}

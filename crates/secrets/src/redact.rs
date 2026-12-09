@@ -221,18 +221,32 @@ pub fn redact_str_for_client(text: &str) -> Cow<'_, str> {
 }
 
 /// Mask, in already redacted `text`, every 64-hex run a fragment could hold as a key
-/// ([`crate::key_material::fragment_hex_runs`]).
+/// ([`crate::key_material::fragment_hex_runs`]) and every run of twelve or more recovery phrase
+/// words ([`crate::key_material::fragment_phrase_runs`]).
 fn mask_fragment_hex(text: Cow<'_, str>) -> Cow<'_, str> {
-    let runs = crate::key_material::fragment_hex_runs(&text);
+    let mut runs: Vec<(std::ops::Range<usize>, SecretShape)> =
+        crate::key_material::fragment_hex_runs(&text)
+            .into_iter()
+            .map(|r| (r, SecretShape::WalletPrivateKeyHex))
+            .collect();
+    runs.extend(
+        crate::key_material::fragment_phrase_runs(&text)
+            .into_iter()
+            .map(|r| (r, SecretShape::Bip39RecoveryPhrase)),
+    );
     if runs.is_empty() {
         return text;
     }
+    runs.sort_by_key(|(r, _)| r.start);
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
-    for run in runs {
+    for (run, shape) in runs {
+        if run.start < cursor {
+            continue;
+        }
         out.push_str(&text[cursor..run.start]);
         out.push_str(&crate::key_material::redacted_form(
-            SecretShape::WalletPrivateKeyHex,
+            shape,
             &text[run.clone()],
         ));
         cursor = run.end;

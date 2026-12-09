@@ -1112,3 +1112,20 @@ fn a_convention_rule_row_may_still_be_raised_to_high_and_a_security_row_to_criti
         );
     }
 }
+
+// ── a reason that quotes a key, with model redaction off (#856 story 3, review round 5) ────────
+
+#[test]
+fn a_calibration_reason_quoting_a_key_known_by_its_context_is_masked_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(540);
+    let reason = format!("the line `const k = \"{key}\";` holds the key");
+    let raw = serde_json::json!({"verdicts": [{
+        "index": 0, "severity": "high", "real": "yes", "effort": "low", "reason": reason
+    }]})
+    .to_string();
+    let _off = crate::onboard::redact::RedactionOffOnThisThread::hold();
+    let out = apply(&raw, vec![site("a.rs", 1)]);
+    let stored = out[0].captures.get(STAGE1_CAPTURE).expect("the verdict");
+    assert!(!stored.contains(&key[2..]), "the key is in the reason");
+    assert!(stored.contains("private signing material"));
+}

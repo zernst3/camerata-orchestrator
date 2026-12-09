@@ -874,13 +874,13 @@ pub(crate) fn conventions_observed_findings(
             }
             _ => (String::new(), 0, false),
         };
-        let snippet: String = rec
-            .evidence
-            .clone()
-            .unwrap_or_else(|| opt.label.clone())
-            .chars()
-            .take(200)
-            .collect();
+        // Redact, THEN cap: a cap must not cut a key in half and leave a partial run no rule
+        // knows (the same order as `snippet_from_line`).
+        let snippet: String = {
+            let mut whole = rec.evidence.clone().unwrap_or_else(|| opt.label.clone());
+            crate::onboard::redact::redact_string(&mut whole);
+            whole.chars().take(200).collect()
+        };
         let mut finding = Finding {
             repo: repo.to_string(),
             path,
