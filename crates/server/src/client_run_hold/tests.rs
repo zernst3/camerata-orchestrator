@@ -324,6 +324,13 @@ fn the_decision_reads_the_project_and_the_repositories() {
     assert_eq!(refuse(Some(&rig.internal), None), Ok(()));
     // A repository no project lists: the internal project decides (a run admits any repository).
     assert_eq!(refuse(Some(&rig.internal), Some("acme/scratch")), Ok(()));
+    // The project's own setting decides even when it lists no repository.
+    let bare = p.create("Example Client Ltd intake", Vec::new()).unwrap();
+    p.update(&bare.id, |p| p.client_engagement = true).unwrap();
+    assert_eq!(
+        refuse(Some(&bare.id), None),
+        Err(HoldCause::ClientEngagement)
+    );
     // A client engagement entry that does not parse makes every repository unknown.
     rig.state
         .projects
