@@ -32,8 +32,10 @@
 //!   `httpOptions` and `headers` value must be an object literal written at the call or in the
 //!   options binding, with no spread. A bound name, a spread, a call, a member, a parameter or
 //!   an import there is options the file does not show, so a chain of bound keyless literals is
-//!   not assessed too. `GoogleGenerativeAI` takes the key
-//!   as its first argument, so any argument but an empty string is a key.
+//!   not assessed too. The value must be the whole literal, with plain `key: value` or shorthand
+//!   entries only: a lookup, a member or an operator after it, a getter, a setter, a method or a
+//!   `__proto__` key reads a name the file does not show. `GoogleGenerativeAI` takes the key as
+//!   its first argument, so any argument but an empty string is a key.
 //!
 //! # The grades, with exactly the rule's runtime decisions ([`runtime`](super::super::runtime))
 //!
@@ -233,10 +235,7 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
         return Key::Absent;
     }
     let code = view.code.as_str();
-    let plain_object = |r: Range<usize>| {
-        let text = code[r].trim();
-        text.starts_with('{') && !text.contains("...")
-    };
+    let plain_object = |r: Range<usize>| is_plain_object(view, r);
     let text = code[first.clone()].trim();
     let single_identifier = !text.is_empty()
         && text
@@ -250,14 +249,12 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
             scopes.extend(with_bindings(view, init));
         }
     }
-    // An `httpOptions` or `headers` value is shown only when it is an inline object literal with
-    // no spread. A bound name, a call, a member, a parameter or an import is not read, so the
-    // options are not shown; that covers a write after a binding and a shadowing parameter
-    // without tracking either. It reads every scope above, so it errs toward not assessed.
-    let shown_object = |value: Range<usize>| {
-        let text = code[value].trim();
-        text.starts_with('{') && !text.contains("...")
-    };
+    // An `httpOptions` or `headers` value is shown only when it is one whole inline object
+    // literal of plain entries (see `is_plain_object`). A bound name, a call, a member, a lookup,
+    // a parameter or an import is not read, so the options are not shown; that covers a write
+    // after a binding and a shadowing parameter without tracking either. It reads every scope
+    // above, so it errs toward not assessed.
+    let shown_object = |value: Range<usize>| is_plain_object(view, value);
     let may_hold_key = scopes.iter().any(|scope| {
         has_computed_key(code[scope.clone()].trim())
             || view
@@ -278,6 +275,60 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
     } else {
         Key::NotShown
     }
+}
+
+/// Whether a range is one whole object literal of plain entries: the brace that closes its first
+/// `{` is its last code character (so no lookup, member or operator follows it), and every entry
+/// is `key: value` or a shorthand name, with no spread, computed key, getter, setter, method or
+/// `__proto__` (which would read a name the file does not show).
+fn is_plain_object(view: &CodeView<'_>, range: Range<usize>) -> bool {
+    let code = view.code.as_str();
+    let text = code[range.clone()].trim().trim_end_matches(';').trim_end();
+    if !text.starts_with('{') || !text.ends_with('}') || text.contains("...") {
+        return false;
+    }
+    if view
+        .strings_in(range)
+        .any(|s| s.text.eq_ignore_ascii_case("__proto__"))
+    {
+        return false;
+    }
+    let inner = &text[1..text.len() - 1];
+    let (mut depth, mut entry_start) = (0usize, 0usize);
+    let mut entries = Vec::new();
+    for (at, c) in inner.char_indices() {
+        match c {
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => match depth.checked_sub(1) {
+                Some(d) => depth = d,
+                None => return false, // the literal closed before its last character
+            },
+            ',' if depth == 0 => {
+                entries.push(&inner[entry_start..at]);
+                entry_start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return false;
+    }
+    entries.push(&inner[entry_start..]);
+    entries.iter().map(|e| e.trim()).all(|entry| {
+        if entry.is_empty() {
+            return true; // a trailing comma, or a quoted key masked to blanks before its colon
+        }
+        let key = match entry.split_once(':') {
+            // The key is what precedes the first colon: one name (or blanks, for a quoted key).
+            Some((key, _)) => key.trim(),
+            None => entry,
+        };
+        key != "__proto__"
+            && (key.is_empty()
+                || key
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$')))
+    })
 }
 
 /// Whether an object literal's code has a computed key (`{ [name]: v }`), which may be `apiKey`.

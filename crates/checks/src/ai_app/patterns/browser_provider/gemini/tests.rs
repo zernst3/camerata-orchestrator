@@ -903,6 +903,12 @@ fn only_inline_header_and_options_literals_count_as_shown() {
              export const ai = new GoogleGenAI(opts);\n",
         ),
         (
+            "a bound keyless header at the call",
+            "const headers = { \"X-Trace\": id };\n\
+             export const ai = new GoogleGenAI({ httpOptions: { headers } });\n",
+        ),
+        (
+            // A pin: this one was already not assessed before round 5.
             "a spread inside an inline header literal",
             "export const ai = new GoogleGenAI({ httpOptions: { headers: { ...extra } } });\n",
         ),
@@ -926,6 +932,99 @@ fn only_inline_header_and_options_literals_count_as_shown() {
             "inline in the options binding",
             "const opts = { httpOptions: { headers: { \"X-Trace\": id }, baseUrl: \"/api/gemini\" } };\n\
              export const ai = new GoogleGenAI(opts);\n",
+        ),
+    ] {
+        let src = format!(
+            "\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{body}"
+        );
+        let v = one(COMPONENT, &src);
+        assert!(v.is_empty(), "{what}: {v:?}");
+    }
+}
+
+/// A value counts as shown only when the whole expression is one object literal whose members
+/// are plain `key: value` or shorthand entries: a lookup, a member or an operator after the
+/// literal, a getter, a setter, a method and a `__proto__` key all read a name the file does not
+/// show. The inline twins stay silent.
+#[test]
+fn only_a_whole_plain_object_literal_counts_as_shown() {
+    for (what, body) in [
+        (
+            "a lookup table for the headers",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: { dev: devHeaders, prod: prodHeaders }[mode] } });\n",
+        ),
+        (
+            "a lookup table for httpOptions",
+            "export const ai = new GoogleGenAI({ httpOptions: { dev: devHttp, prod: prodHttp }[mode] });\n",
+        ),
+        (
+            "a lookup table for the whole options",
+            "export const ai = new GoogleGenAI({ dev: devOpts, prod: prodOpts }[mode]);\n",
+        ),
+        (
+            "a bound lookup table for the whole options",
+            "const opts = { dev: devOpts, prod: prodOpts }[mode];\n\
+             export const ai = new GoogleGenAI(opts);\n",
+        ),
+        (
+            "a member after the literal",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: { a: authHeaders }.a } });\n",
+        ),
+        (
+            "an operator after the literal",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: {} && authHeaders } });\n",
+        ),
+        (
+            "a getter for the key",
+            "export const ai = new GoogleGenAI({ get apiKey() { return import.meta.env.VITE_GEMINI_KEY; } });\n",
+        ),
+        (
+            "a getter for the headers",
+            "export const ai = new GoogleGenAI({ httpOptions: { get headers() { return authHeaders; } } });\n",
+        ),
+        (
+            "a method for the headers",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers() { return authHeaders; } } });\n",
+        ),
+        (
+            "a setter",
+            "export const ai = new GoogleGenAI({ set apiKey(v) { stash = v; } });\n",
+        ),
+        (
+            "a proto key",
+            "export const ai = new GoogleGenAI({ __proto__: authOpts });\n",
+        ),
+        (
+            "a quoted proto key in httpOptions",
+            "export const ai = new GoogleGenAI({ httpOptions: { \"__proto__\": authHttp } });\n",
+        ),
+    ] {
+        let src = format!(
+            "\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{body}"
+        );
+        let line = src
+            .lines()
+            .position(|l| l.contains("new GoogleGenAI"))
+            .unwrap()
+            + 1;
+        not_assessed_at(&src, line, what);
+    }
+    for (what, body) in [
+        (
+            "plain entries and a trailing comma",
+            "export const ai = new GoogleGenAI({ httpOptions: { baseUrl: \"/api/gemini\", }, });\n",
+        ),
+        (
+            "an empty headers literal",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: {} } });\n",
+        ),
+        (
+            "a conditional inside a value",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: { \"X-A\": ok ? a : b } } });\n",
+        ),
+        (
+            "a nested literal value",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: { \"X-A\": { n: 1 } } } });\n",
         ),
     ] {
         let src = format!(
