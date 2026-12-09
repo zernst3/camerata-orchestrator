@@ -348,6 +348,7 @@ graph TD
     checks --> secrets
     cli --> agent
     cli --> api_types
+    cli --> app_core
     cli --> checks
     cli --> client
     cli --> core

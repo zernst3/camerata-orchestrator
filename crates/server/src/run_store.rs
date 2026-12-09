@@ -612,6 +612,15 @@ pub struct RunRecord {
     /// is read by this settled state instead (fail closed). Every finish clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reopened_from: Option<ReopenedFrom>,
+    /// Whether any stage of the run ran with model redaction off, so a model read raw code and
+    /// may have quoted a key in text it wrote. `Some(true)` is set on any start, resume or recheck
+    /// with the switch off and never cleared (a refused attempt that restores `run.json` carries it
+    /// over); an import reads it and marks the importing process, and changes no record; `Some(false)` is a run every process of
+    /// which had it on; `None` is a run saved before this was recorded, which is treated as
+    /// marked. While a process works on a run that is not `Some(false)`, model-written text is
+    /// masked at the seal ([`crate::onboard::redact::mask_model_written`], #856 story 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_model_input: Option<bool>,
     /// The seal ([`report_seal`]) of the report whose package was last released from this run,
     /// once a recheck of the complete run opened it or a recheck's export was written (#646).
     /// Unlike the status it outlives a recheck that ends held, so every later recheck still knows
@@ -1555,6 +1564,7 @@ impl RunStore {
             segments: vec![session.segment_now()],
             export_held: false,
             reopened_from: None,
+            raw_model_input: crate::onboard::redact::note_run_model_redaction(Some(false)),
         };
         let lock = RunLock::acquire(&dir)?;
         let store = Arc::new(Self {
@@ -1626,6 +1636,8 @@ impl RunStore {
         } else {
             None
         };
+        record.raw_model_input =
+            crate::onboard::redact::note_run_model_redaction(record.raw_model_input);
         record.attempt += 1;
         record.status = RunStatus::Running;
         record.incomplete_reasons.clear();
@@ -2218,6 +2230,23 @@ impl Drop for RunStore {
             .take();
         if let Some(mut bytes) = saved {
             // The notes kept on every way out go back with the record ([`Self::keep_note`]).
+            // So does the mark that a stage of this process ran with model redaction off: it is
+            // never cleared, so a refused attempt that set it leaves it set (#856 story 3).
+            let marked = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .record
+                .raw_model_input
+                == Some(true);
+            if marked {
+                if let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    v["raw_model_input"] = serde_json::Value::Bool(true);
+                    if let Ok(with_mark) = serde_json::to_vec_pretty(&v) {
+                        bytes = with_mark;
+                    }
+                }
+            }
             let kept =
                 std::mem::take(&mut *self.kept_notes.lock().unwrap_or_else(|e| e.into_inner()));
             if !kept.is_empty() {

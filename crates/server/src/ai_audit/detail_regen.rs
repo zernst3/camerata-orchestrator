@@ -1000,7 +1000,9 @@ pub(super) fn check_entry(
     code_shown: &str,
     files: &[(String, String)],
 ) -> Checked {
-    let text = camerata_secrets::redact_str(&entry.detail).into_owned();
+    let text =
+        crate::onboard::redact::mask_model_written(&camerata_secrets::redact_str(&entry.detail))
+            .into_owned();
     let short = short_statement_of(&f.detail);
     let mut failures: Vec<Reject> = Vec::new();
     // Every path or identifier the statement named stays; a compound name stays as its parts.
@@ -1124,13 +1126,15 @@ fn settle_wording(f: &mut Finding, replies: &[FailedReply]) -> Vec<String> {
 
 /// The reply's fix direction, when it is one the fallback may ship: non-empty, secrets redacted,
 /// and itself free of an exploit precondition by the same reading the explanation gets.
-fn checked_fix_direction(entry: &Entry, code_shown: &str) -> Option<String> {
+pub(super) fn checked_fix_direction(entry: &Entry, code_shown: &str) -> Option<String> {
     let why = entry.why.as_deref()?;
     let direction = entry.detail.strip_prefix(why)?.trim();
     if direction.is_empty() {
         return None;
     }
-    let direction = camerata_secrets::redact_str(direction).into_owned();
+    let direction =
+        crate::onboard::redact::mask_model_written(&camerata_secrets::redact_str(direction))
+            .into_owned();
     let scope = precondition_scope(&direction, code_shown);
     if why_makes_exploit_precondition(&scope) {
         return None;
