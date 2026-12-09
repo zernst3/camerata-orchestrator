@@ -64,13 +64,20 @@ fn g_goes_to_the_rules_header_and_esc_comes_back_to_the_grid() {
     let stack = open_queue();
     stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
     // Open the first group and put the cursor on its first row, as a reviewer does.
-    stack.js("document.querySelector('.chorale-group-toggle').click()");
+    // The rule's group opens onto its file's group, which opens onto the rows.
+    stack.js("document.querySelectorAll('.chorale-group-toggle')[0].click()");
+    stack.wait_for(
+        "the file group",
+        "T.count('.queue-split-table .chorale-group-toggle') > 1",
+    );
+    stack.js("document.querySelectorAll('.chorale-group-toggle')[1].click()");
     stack.wait_for(
         "a data row",
         "T.count('.queue-split-table tbody tr:not(.chorale-group-header)') > 0",
     );
-    stack.js(
-        "document.querySelector('.queue-split-table tbody tr:not(.chorale-group-header) td:nth-child(2)').click()",
+    stack.click(
+        ".queue-split-table tbody tr:not(.chorale-group-header) td:nth-child(3)",
+        "",
     );
     stack.key("g");
     stack.wait_for(
@@ -91,6 +98,7 @@ fn collapse_all_closes_every_group_and_expand_all_opens_them() {
     let stack = open_queue();
     stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
     stack.js("document.querySelector('.chorale-group-expand-all').click()");
+    eprintln!("PROBE {}", stack.js_string("(() => { const t = document.querySelector('.queue-split-table'); const rows = [...t.querySelectorAll('tr')]; return rows.length + ' rows; ' + document.querySelector('.chorale-group-expand-all').title + '; ' + rows.slice(0,8).map(r => r.className + '|' + r.getAttribute('aria-expanded') + '|' + r.textContent.slice(0,30)).join(' // '); })()"));
     stack.wait_for(
         "the groups open",
         "T.count('.queue-split-table tbody tr:not(.chorale-group-header)') > 0",
