@@ -179,7 +179,8 @@ fn save_the_inspection(project: &SeededProject) {
 fn open_saved_queue() -> Stack {
     let stack = Stack::open_app(QUEUE_CONTROLS);
     stack.wait_text(".pg-card-name", "Acme Portal");
-    stack.open_project("Acme Portal", &super::full_app::INSPECTION);
+    // The saved draft asks whether to carry on with it.
+    stack.click("button", "Continue where you left off");
     stack.wait_for(
         "the saved inspection's Queue tab",
         "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
