@@ -27,6 +27,8 @@
 pub mod claude_version;
 pub mod credentials;
 pub mod failure;
+// Where every Anthropic API call is sent and the test rig's dead address for it (#887).
+pub mod api_base;
 pub mod key_reader;
 pub mod llm;
 pub mod model_input;

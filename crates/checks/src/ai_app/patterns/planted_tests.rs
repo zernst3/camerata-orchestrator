@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::checkers;
 use crate::ai_app::sample_tests::{planted_cases, sample_root, Expect, PlantedCase};
-use crate::arch_checker::{checker_applies, ArchViolation, RepoView};
+use crate::arch_checker::{checker_applies, ArchViolation, RepoView, ViolationGrade};
 
 /// Every source file of the sample app, as (path relative to the sample root, text). The key
 /// and the READMEs are not part of the app.
@@ -87,7 +87,9 @@ fn every_rule_case_of_a_pattern_rule_holds_in_the_sample_app() {
             Expect::Finding => {
                 let line = marker_line(&case);
                 assert!(
-                    in_file.iter().any(|v| v.line == line),
+                    in_file
+                        .iter()
+                        .any(|v| v.line == line && v.grade == ViolationGrade::Defect),
                     "{}: no {rule} finding at {}:{line}: {in_file:?}",
                     case.id,
                     case.file
@@ -96,7 +98,24 @@ fn every_rule_case_of_a_pattern_rule_holds_in_the_sample_app() {
             Expect::NoFinding => {
                 assert!(in_file.is_empty(), "{}: {in_file:?}", case.id);
             }
-            Expect::Entry | Expect::NotDetermined => {}
+            // A rule case the rule cannot decide: a Not assessed row at the line, never a Defect.
+            Expect::NotDetermined => {
+                let line = marker_line(&case);
+                assert!(
+                    in_file
+                        .iter()
+                        .any(|v| v.line == line && v.grade == ViolationGrade::NotAssessed),
+                    "{}: no {rule} Not assessed row at {}:{line}: {in_file:?}",
+                    case.id,
+                    case.file
+                );
+                assert!(
+                    in_file.iter().all(|v| v.grade != ViolationGrade::Defect),
+                    "{}: {in_file:?}",
+                    case.id
+                );
+            }
+            Expect::Entry => {}
         }
     }
 }
@@ -139,18 +158,25 @@ fn the_public_key_case_is_one_finding_that_points_to_the_other_rule() {
     );
 }
 
-/// No finding anywhere in the sample app that the key does not plant.
+/// No row anywhere in the sample app that the key does not plant: a Defect only at a planted
+/// finding, a Not assessed row only at a planted rule case marked not determined.
 #[test]
 fn the_sample_app_has_no_unplanted_pattern_finding() {
-    let planted: Vec<(String, usize)> = planted_cases()
-        .iter()
-        .filter(|c| c.expect == Expect::Finding)
-        .map(|c| (c.file.clone(), marker_line(c)))
-        .collect();
+    let planted = |expect: Expect| -> Vec<(String, usize)> {
+        planted_cases()
+            .iter()
+            .filter(|c| c.expect == expect && c.rule_id.is_some())
+            .map(|c| (c.file.clone(), marker_line(c)))
+            .collect()
+    };
+    let findings_planted = planted(Expect::Finding);
+    let undetermined_planted = planted(Expect::NotDetermined);
     for v in findings() {
-        assert!(
-            planted.contains(&(v.file.clone(), v.line)),
-            "unplanted finding: {v:?}"
-        );
+        let at = (v.file.clone(), v.line);
+        let allowed = match v.grade {
+            ViolationGrade::NotAssessed => undetermined_planted.contains(&at),
+            _ => findings_planted.contains(&at),
+        };
+        assert!(allowed, "unplanted row: {v:?}");
     }
 }
