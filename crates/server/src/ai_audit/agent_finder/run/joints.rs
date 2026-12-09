@@ -182,7 +182,10 @@ pub(super) fn unresolved_findings(
     numbers: &[u32],
     files: &[(String, String)],
 ) -> Vec<Finding> {
-    let by_path: BTreeMap<&str, Vec<&str>> = files
+    // A lead's line is cut from a file redacted as a whole, even when the operator switched model
+    // redaction off and `files` is raw (#856 story 3).
+    let shown = crate::onboard::redact::model_files_for_display(files);
+    let by_path: BTreeMap<&str, Vec<&str>> = shown
         .iter()
         .map(|(p, t)| (p.as_str(), t.lines().collect()))
         .collect();

@@ -450,3 +450,30 @@ async fn a_place_outside_the_part_is_a_lead_that_ends_as_a_row_needing_a_decisio
     assert!(held.needs_review);
     assert_eq!(held.severity, "high");
 }
+
+/// A lead nothing settled quotes its line from a file redacted as a whole, even with model
+/// redaction off (the model set is raw then): a key whose wallet word is on the line above does
+/// not reach the row (#856 story 3, review round 3).
+#[test]
+fn an_unsettled_lead_on_a_key_line_named_above_shows_no_key_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(510);
+    let raw = vec![(
+        "src/payout.ts".to_string(),
+        format!("// payout wallet\nconst k = \"{key}\";\n"),
+    )];
+    let _off = crate::onboard::redact::RedactionOffOnThisThread::hold();
+    let model = crate::onboard::redact::files_for_model(&raw);
+    assert!(model[0].1.contains(&key), "precondition: the set is raw");
+    let lead = crate::ai_audit::agent_finder::reply::Lead {
+        n: 1,
+        path: "src/payout.ts".to_string(),
+        line: 2,
+        what: "a key".to_string(),
+        source_problem: None,
+        severity: None,
+    };
+    let rows = super::super::joints::unresolved_findings("r", &[lead], &[1], &model);
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].snippet.contains(&key[2..]), "the key is in the row");
+    assert!(rows[0].snippet.contains("private signing material"));
+}
