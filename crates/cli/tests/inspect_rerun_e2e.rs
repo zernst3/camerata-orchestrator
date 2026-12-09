@@ -321,6 +321,19 @@ fn args(repo: &Path, export: &Path, client_engagement: bool) -> InspectArgs {
     }
 }
 
+/// The environment of every run in this file: its own state folder, the dependency audit off, and
+/// semgrep held off (#848). Every run passes `tools: None` and reads semgrep from the tooling
+/// folder, the shared per-user one unless a test names another, which another test or process can
+/// provision while these run. The switch keeps the real "did not run" disclosure the same in every
+/// order, as `inspect_resume_e2e`'s helper does (#637).
+fn env(state: &Path) -> Vec<camerata_test_env::EnvGuard> {
+    vec![
+        camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state),
+        camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
+        camerata_test_env::EnvGuard::set(camerata_server::scan_tools::DISABLE_SEMGREP_ENV_VAR, "1"),
+    ]
+}
+
 /// A saved run that failed its pipeline integrity check: the state folder, the fixture repo and
 /// the run's id. The run was made on this build with a lost-row defect injected, then its pin was
 /// rewritten to name another build, so "this build" is the newer, fixed one.
@@ -356,10 +369,7 @@ async fn saved_run_with(accepted_fixes: bool) -> Saved {
 
 async fn saved_run_full(accepted_fixes: bool, clones: bool) -> Saved {
     let state = tempfile::tempdir().unwrap();
-    let guards = vec![
-        camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path()),
-        camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
-    ];
+    let guards = env(state.path());
     let repo = tempfile::tempdir().unwrap();
     stage_fixture_with(repo.path(), clones);
     let out = tempfile::tempdir().unwrap();
@@ -1116,10 +1126,7 @@ fn a_normal_inspection_the_gate_blocks_for_a_key_or_whose_zip_is_not_written_is_
         }
         for case in ["key in a name", "zip not written"] {
             let state = tempfile::tempdir().unwrap();
-            let _guards = [
-                camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path()),
-                camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
-            ];
+            let _guards = env(state.path());
             let repo = tempfile::tempdir().unwrap();
             stage_fixture_with(repo.path(), false);
             if case == "key in a name" {
@@ -1201,6 +1208,39 @@ fn saved_files(saved: &Saved) -> Vec<Vec<u8>> {
     .iter()
     .map(|p| std::fs::read(p).unwrap())
     .collect()
+}
+
+/// #816: a recheck starts no run on a rule library that did not load in full either. It is
+/// refused with the app's sentence, names the file, asks no model and changes nothing the run saved.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_recheck_on_a_short_rule_library_refuses_before_changing_anything() {
+    on_a_big_stack(async {
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let before = saved_files(&saved);
+        let library = tempfile::tempdir().unwrap();
+        let folder = library.path().join("principles");
+        std::fs::create_dir_all(folder.join("made-up")).unwrap();
+        let broken = folder.join("made-up/made-up-raised-1.toml");
+        std::fs::write(
+            &broken,
+            "id = \"MADE-UP-RAISED-1\"\ntitle = \"T\nenforcement = \"prose\"\n",
+        )
+        .unwrap();
+        let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", &folder);
+        let export = saved.out.path().join("recheck.zip");
+        let (result, calls) = recheck(&saved, &export).await;
+        let err = result.expect_err("refused").to_string();
+        let lead = format!(
+            "Not started: the rule library could not be fully loaded. {}: it is not valid TOML",
+            broken.display()
+        );
+        assert!(err.starts_with(&lead), "{err}");
+        assert!(err.ends_with(" Fix it and start again."), "{err}");
+        assert_eq!(calls, 0, "no model call");
+        assert!(!export.exists(), "no export is written");
+        assert_eq!(saved_files(&saved), before, "the saved run is unchanged");
+    })
 }
 
 /// An export in a folder that does not exist is refused up front: nothing the run saved is changed.
@@ -1651,10 +1691,7 @@ struct ThreeBatchRun {
 /// reader reads, the third with one nothing reads.
 async fn saved_run_three_batches() -> ThreeBatchRun {
     let state = tempfile::tempdir().unwrap();
-    let guards = vec![
-        camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path()),
-        camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1"),
-    ];
+    let guards = env(state.path());
     let repo = tempfile::tempdir().unwrap();
     stage_fixture_with(repo.path(), false);
     for i in 0..22 {
@@ -2263,6 +2300,10 @@ fn a_run_that_released_a_package_is_neither_resumed_nor_rerun_by_the_command() {
         assert_eq!(std::fs::read(&released).unwrap(), b"the released package");
     })
 }
+
+/// The rerun tests hold semgrep off whatever the tooling folder holds (#848).
+#[path = "inspect_rerun_e2e/semgrep_held_off.rs"]
+mod semgrep_held_off;
 
 // ---- #780 round 2: a run saved before the inspection date was recorded --------------------
 

@@ -8,13 +8,8 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::cockpit_resume_tests::{app_rig, audit_request};
+use crate::cockpit_resume_tests::{app_rig, audit_request, NETWORK_WAIT_ONLY_STEP};
 use crate::network_wait::{NETWORK_WAIT_STEPS, NETWORK_WAIT_TOTAL};
-
-/// A step only the long network wait sleeps (one minute). Its first step, 30 seconds, is also the
-/// transport's last quick retry (2, 8 and 30 seconds, `camerata_llm::retry`), so a sleeper keyed
-/// on it would fire on a client with no network wait at all.
-const NETWORK_WAIT_ONLY_STEP: std::time::Duration = NETWORK_WAIT_STEPS[1];
 
 /// The model calls the fake answered, one line each (its stage), and `dropped <stage>` for each
 /// connection it dropped.
@@ -48,12 +43,12 @@ fn rows(report: &crate::onboard::ScanReport) -> Vec<(String, usize, String, Stri
 /// A sleeper for the long network wait that ends the outage (removes the fake's flag file) at the
 /// wait's one minute step, as a network that comes back within two minutes would. Every wait
 /// returns at once and is recorded.
-struct NetworkBackAtFirstStep {
+struct NetworkBackAtOneMinuteStep {
     outage_flag: std::path::PathBuf,
     waits: Mutex<Vec<std::time::Duration>>,
 }
 
-impl crate::network_wait::Sleeper for NetworkBackAtFirstStep {
+impl crate::network_wait::Sleeper for NetworkBackAtOneMinuteStep {
     fn sleep<'a>(
         &'a self,
         d: std::time::Duration,
@@ -109,7 +104,7 @@ async fn the_synchronous_route_waits_out_a_brief_drop_and_finishes_like_an_unint
     // The same scan with the fix stage's connections dropping until the wait's one minute step.
     std::fs::write(&rig.outage_flag, &flag_text).unwrap();
     std::fs::write(&rig.log, "").unwrap();
-    let sleeper = Arc::new(NetworkBackAtFirstStep {
+    let sleeper = Arc::new(NetworkBackAtOneMinuteStep {
         outage_flag: rig.outage_flag.clone(),
         waits: Mutex::new(Vec::new()),
     });
@@ -192,11 +187,11 @@ async fn a_long_drop_stops_the_synchronous_route_and_no_later_stage_runs() {
 /// A sleeper that, at the network wait's one minute step, says so once and then never returns:
 /// the caller stops the request while a call is waiting out the network. Every other wait
 /// returns at once.
-struct StopAtFirstWait {
+struct StopAtOneMinuteStep {
     waiting: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
-impl crate::network_wait::Sleeper for StopAtFirstWait {
+impl crate::network_wait::Sleeper for StopAtOneMinuteStep {
     fn sleep<'a>(
         &'a self,
         d: std::time::Duration,
@@ -223,7 +218,7 @@ async fn a_stop_during_the_synchronous_routes_network_wait_sends_nothing_more() 
     let rig = app_rig("drop:fix", false);
     let (tx, waiting) = tokio::sync::oneshot::channel();
     let _clear = ClearSleeper;
-    crate::network_wait::set_process_sleeper(Some(Arc::new(StopAtFirstWait {
+    crate::network_wait::set_process_sleeper(Some(Arc::new(StopAtOneMinuteStep {
         waiting: Mutex::new(Some(tx)),
     })));
     let request = tokio::spawn(onboard_audit(

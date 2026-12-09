@@ -353,8 +353,10 @@ pub async fn run_repeatability_with(
     let no_exclusions = camerata_server::onboard::scope::ScanScope::none();
     let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &no_exclusions).await;
     let selected = curated_rule_selection(&scan.proposed_rules);
-    let (_ai_only, _excluded, _preview, corpus, _load_failures) =
+    let (_ai_only, _excluded, _preview, corpus, load_failures) =
         camerata_server::split_scannable_rules(selected.clone()).await;
+    // #816: no run starts on a rule library that did not load in full.
+    camerata_server::refuse_short_rule_library(&load_failures).map_err(|r| r.message)?;
 
     let backend_resolution = resolve_backend(args.backend, has_api_key);
     if let BackendResolution::Blocked { message } = &backend_resolution {

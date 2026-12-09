@@ -103,22 +103,22 @@ fn broken_rule() -> Vec<crate::CorpusLoadFailure> {
     }]
 }
 
-/// Item 4: an agent finder run, client or internal, stops before any spend when a rule file did
-/// not load; the message names the rule, the file and the reason. An engine run goes on (the
-/// failure is recorded in the ledger and the integrity gate).
+/// Item 4, widened by #816: a rule file that did not load stops every run before any spend,
+/// whichever finder it uses and whether or not it calls a model. The message names the file and
+/// the reason. The agent finder's own check (which let an engine run go on) is gone: the start
+/// paths ask the one shared check before they get here.
 #[test]
 fn a_rule_file_that_did_not_load_stops_every_agent_run() {
-    let why = super::super::refuse_unloadable_rules(&agent_controls(), true, &broken_rule())
-        .expect_err("an agent run must not go on with a rule missing");
-    assert!(why.contains("SEC-EXAMPLE-1"), "{why}");
-    assert!(why.contains("sec-example-1.toml"), "{why}");
-    assert!(why.contains("unknown variant"), "{why}");
-    assert!(why.contains("Nothing was spent"), "{why}");
-    let ok = |c: &RunControls, ai: bool, f: &[crate::CorpusLoadFailure]| {
-        super::super::refuse_unloadable_rules(c, ai, f)
-    };
-    assert_eq!(ok(&RunControls::default(), true, &broken_rule()), Ok(()));
-    // A deterministic-only scan runs no finder, so it is not stopped.
-    assert_eq!(ok(&agent_controls(), false, &broken_rule()), Ok(()));
-    assert_eq!(ok(&agent_controls(), true, &[]), Ok(()));
+    let why = crate::refuse_short_rule_library(&broken_rule())
+        .expect_err("no run may go on with a rule missing");
+    assert_eq!(
+        why.message,
+        "Not started: the rule library could not be fully loaded. \
+         corpus/sec/sec-example-1.toml: unknown variant `typo`. Fix it and start again."
+    );
+    assert_eq!(
+        why.rule_file.map(|f| f.path),
+        Some("corpus/sec/sec-example-1.toml".to_string())
+    );
+    assert_eq!(crate::refuse_short_rule_library(&[]), Ok(()));
 }
