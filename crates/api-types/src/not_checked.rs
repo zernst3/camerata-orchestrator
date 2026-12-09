@@ -31,8 +31,17 @@ pub fn not_reviewed_with_findings_from_other_checks(pass: &str, findings: usize)
 /// Whether `text` is a row [`not_reviewed_with_findings_from_other_checks`] wrote. Read by the
 /// checks that sort a not run reason, so the text is matched where it is made.
 pub fn is_not_reviewed_with_findings_from_other_checks(text: &str) -> bool {
-    text.starts_with(NOT_REVIEWED_PREFIX)
-        && (text.ends_with(SINGULAR_TAIL) || text.ends_with(PLURAL_TAIL))
+    pass_of_not_reviewed_with_findings_from_other_checks(text).is_some()
+}
+
+/// The pass named in a row [`not_reviewed_with_findings_from_other_checks`] wrote, or `None` for
+/// any other text. Lets a row that joins several repositories write the text again with the
+/// findings of all of them, through the same builder.
+pub fn pass_of_not_reviewed_with_findings_from_other_checks(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix(NOT_REVIEWED_PREFIX)?;
+    rest.strip_suffix(SINGULAR_TAIL)
+        .or_else(|| rest.strip_suffix(PLURAL_TAIL))
+        .filter(|pass| !pass.is_empty())
 }
 
 #[cfg(test)]
@@ -66,5 +75,20 @@ mod tests {
         assert!(!is_not_reviewed_with_findings_from_other_checks(
             "commodity taint pass did not run: semgrep was never invoked"
         ));
+    }
+
+    #[test]
+    fn the_pass_is_read_back_from_the_text() {
+        for n in [1, 2] {
+            let text = not_reviewed_with_findings_from_other_checks("the eslint preview pass", n);
+            assert_eq!(
+                pass_of_not_reviewed_with_findings_from_other_checks(&text),
+                Some("the eslint preview pass")
+            );
+        }
+        assert_eq!(
+            pass_of_not_reviewed_with_findings_from_other_checks("Not reviewed: did not run"),
+            None
+        );
     }
 }

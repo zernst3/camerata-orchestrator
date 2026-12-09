@@ -3440,6 +3440,27 @@ fn repo_label(repo: &str) -> &str {
 /// repos it missed. A repo the rule ran in and that found nothing, beside a repo with
 /// nothing the rule covers, is still clean. Counters sum; a coverage note, a not-applicable
 /// finding or a partial reason from any repo is kept.
+/// #911 across repositories (PR 933 round 2): when a rule ran on no repository and any of its
+/// rows says its findings came from another check, the merged row says so for the findings of
+/// every not reviewed repository added up, written again by the shared builder. The first row's
+/// own text would miss it (that repository had none) or give the wrong count.
+fn merged_findings_from_other_checks(entries: &[&RuleLedgerEntry]) -> Option<String> {
+    use camerata_api_types::not_checked as nc;
+    let not_reviewed: Vec<&&RuleLedgerEntry> = entries
+        .iter()
+        .filter(|e| !e.ran && matches!(e.cell_state(), CellState::NotReviewed { .. }))
+        .collect();
+    let pass = not_reviewed.iter().find_map(|e| {
+        e.skip_reason
+            .as_deref()
+            .and_then(nc::pass_of_not_reviewed_with_findings_from_other_checks)
+    })?;
+    let findings: usize = not_reviewed.iter().map(|e| e.findings_emitted).sum();
+    Some(nc::not_reviewed_with_findings_from_other_checks(
+        pass, findings,
+    ))
+}
+
 fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
     let first = entries[0];
     let any_ran = entries.iter().any(|e| e.ran);
@@ -3466,11 +3487,13 @@ fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
     let skip_reason = if any_ran {
         None
     } else {
-        entries
-            .iter()
-            .find(|e| matches!(e.cell_state(), CellState::NotReviewed { .. }) && !e.ran)
-            .or_else(|| entries.iter().find(|e| e.skip_reason.is_some()))
-            .and_then(|e| e.skip_reason.clone())
+        merged_findings_from_other_checks(entries).or_else(|| {
+            entries
+                .iter()
+                .find(|e| matches!(e.cell_state(), CellState::NotReviewed { .. }) && !e.ran)
+                .or_else(|| entries.iter().find(|e| e.skip_reason.is_some()))
+                .and_then(|e| e.skip_reason.clone())
+        })
     };
 
     let mut parts: Vec<String> = Vec::new();

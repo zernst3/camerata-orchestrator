@@ -5149,7 +5149,11 @@ reconciles the external-tool rows before it returns that stop (`merge_scan_previ
 synchronous app route returns the stopped run's report to the screen, so every rule of a tool
 that never ran (on the repo it stopped on, on a repo it never reached or for the whole project)
 reads "did not run", never the CI-tier loop's "ran, 0 findings" placeholder. A tool on the repo
-the stop happened on counts as not run whatever it started, since none of its results were merged
+the stop happened on counts as not run whatever it started, since none of its results were merged.
+The reason names the stop (`PreviewStopped`, passed to the reconcile): on the repo it stopped on,
+every repo after it and the whole project a row reads "<pass> did not run: the inspection stopped:
+<tool> could not be provisioned while inspecting <repo>: <why>", which the integrity gate reads as
+a tool that did not run. A repo that finished before the stop keeps its own reason
 (`tests/provisioning_stop_tool_rows.rs`). The report export
 provisions Typst on first use as well (`pinned_tools::typst_for_report`), and the dev loop's
 Python check runs the pinned ruff through the provider the server's router registers
@@ -5376,8 +5380,13 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   `camerata_api_types::not_checked::not_reviewed_with_findings_from_other_checks`: "Not
   reviewed: <pass> did not run. The finding under this rule came from another check, so there
   may be more." (the plural for several findings). It is the ledger row's reason (the workbook's
-  Not checked sheet) and the rule's disclosure (the app's Incomplete list and the PDF's "Not run
-  this inspection" list, which prints it as "<Pass> for <repo>, <rule>: <text>"). The
+  Not checked sheet) and the rule's disclosure (the app's Incomplete banner and the PDF's "Not run
+  this inspection" list, which prints it as "<Pass> for <repo>, <rule>: <text>"). The workbook
+  and `rules_not_run` hold one row per rule: when the rule ran on no repository, that row is
+  written again by the same builder with the findings of every not reviewed repository added up
+  (`scan_ledger::merged_findings_from_other_checks`), so it never misses the text or gives one
+  repository's count; when the tool ran on some repositories, the row names each one it did not
+  run for with that repository's own text (`tests/other_check_row_text_repos.rs`). The
   integrity gate reads it as a tool that did not run (`SkipClass::ToolFailed`); the row's cell
   state drops the leading "Not reviewed: ", which the cell label adds back once
   (`tests/other_check_row_text.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
