@@ -1208,7 +1208,7 @@ fn no_project_limits() -> camerata_api_types::limits::Limits {
 }
 
 /// The development run's [`RunContext`] (#658): the `BrownfieldImplementer` role on `rules`, the
-/// write `scope`, and no parent run. The run itself sets the budget (its bounce ceiling and the
+/// write `scope` and no parent run. The run itself sets the budget (its bounce ceiling and the
 /// project's per-unit budget) and the transport (the project's backend) with
 /// [`RunContext::with_budget`] and [`RunContext::with_transport`].
 pub(crate) fn implement_context(
@@ -1231,17 +1231,6 @@ pub(crate) fn implement_context(
         model,
         scope,
     )
-}
-
-/// The sentence a development run fails with when the shared prepare step stops.
-fn prepare_failure(error: &PrepareError) -> String {
-    match error {
-        PrepareError::Gateway(e) => format!("gateway binary missing: {e}"),
-        PrepareError::Role(e) => format!("could not build the governed implementer role: {e}"),
-        PrepareError::Session { error, .. } => {
-            format!("could not prepare the implementer session: {error}")
-        }
-    }
 }
 
 /// Run the gated brownfield story-implementation on an existing local repo.
@@ -1543,7 +1532,7 @@ pub async fn execute_dev_implement_run(
             {
                 event(&runs, "info", line.clone());
             }
-            fail(&runs, &uow, prepare_failure(&e));
+            fail(&runs, &uow, e.sentence("implementer"));
             return;
         }
     };

@@ -43,9 +43,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use camerata_core::AgentDriver;
 
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
-use crate::run_engine::{
-    GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope,
-};
+use crate::run_engine::{GovernedRunKind, RoleRules, RunContext, RunRole, WriteScope};
 use crate::uow::UowStore;
 use crate::workspace::{self, MergeOutcome};
 
@@ -343,18 +341,6 @@ pub(crate) fn conflict_context(
     )
 }
 
-/// The sentence an update-branch run fails with (before the merge is aborted) when the shared
-/// prepare step stops.
-fn prepare_failure(error: &PrepareError) -> String {
-    match error {
-        PrepareError::Gateway(e) => format!("gateway binary missing: {e}"),
-        PrepareError::Role(e) => format!("could not build the governed resolver role: {e}"),
-        PrepareError::Session { error, .. } => {
-            format!("could not prepare the resolver session: {error}")
-        }
-    }
-}
-
 /// Spawn the single gated agent to resolve the conflicts, then have the SERVER complete the
 /// merge commit. Fail-closed: any failure aborts the merge and reports an error.
 #[allow(clippy::too_many_arguments)]
@@ -424,7 +410,7 @@ async fn resolve_conflicts_and_commit(
     let prepared = match crate::run_engine::prepare(&ctx, runs).await {
         Ok(p) => p,
         Err(e) => {
-            abort_and_fail(prepare_failure(&e)).await;
+            abort_and_fail(e.sentence("resolver")).await;
             return;
         }
     };

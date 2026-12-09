@@ -29,9 +29,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use camerata_core::AgentDriver;
 
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
-use crate::run_engine::{
-    GovernedRunKind, PrepareError, RoleRules, RunContext, RunRole, WriteScope,
-};
+use crate::run_engine::{GovernedRunKind, RoleRules, RunContext, RunRole, WriteScope};
 use crate::uow::UowStore;
 
 /// Build the resolve agent's task prompt from the PR feedback. Fix-oriented: address the
@@ -163,17 +161,6 @@ pub(crate) fn resolve_context(
         model,
         WriteScope::jailed_to(dir, read_dirs),
     )
-}
-
-/// The sentence a PR-resolve run fails with when the shared prepare step stops.
-fn prepare_failure(error: &PrepareError) -> String {
-    match error {
-        PrepareError::Gateway(e) => format!("gateway binary missing: {e}"),
-        PrepareError::Role(e) => format!("could not build the governed resolver role: {e}"),
-        PrepareError::Session { error, .. } => {
-            format!("could not prepare the resolver session: {error}")
-        }
-    }
 }
 
 /// Run the gated PR-feedback resolution for a UoW.
@@ -326,7 +313,7 @@ pub async fn execute_pr_resolve_run(
     let prepared = match crate::run_engine::prepare(&ctx, &runs).await {
         Ok(p) => p,
         Err(e) => {
-            fail(&runs, &uow, prepare_failure(&e));
+            fail(&runs, &uow, e.sentence("resolver"));
             return;
         }
     };

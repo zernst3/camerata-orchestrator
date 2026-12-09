@@ -256,6 +256,21 @@ pub(crate) enum PrepareError {
     },
 }
 
+impl PrepareError {
+    /// The sentence a run that writes fails with, naming its agent (`implementer` or
+    /// `resolver`). The development, PR-resolve and update-branch runs use it; the investigation
+    /// run words its own.
+    pub(crate) fn sentence(&self, agent: &str) -> String {
+        match self {
+            PrepareError::Gateway(e) => format!("gateway binary missing: {e}"),
+            PrepareError::Role(e) => format!("could not build the governed {agent} role: {e}"),
+            PrepareError::Session { error, .. } => {
+                format!("could not prepare the {agent} session: {error}")
+            }
+        }
+    }
+}
+
 /// The prepare step every governed run kind shares: find the gateway binary, build the governed
 /// role, prepare the gated session jailed to `ctx.scope` and wire the run's heartbeat.
 pub(crate) async fn prepare(ctx: &RunContext, runs: &RunStore) -> Result<Prepared, PrepareError> {

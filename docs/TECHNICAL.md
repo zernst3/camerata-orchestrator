@@ -1079,7 +1079,7 @@ issue.
 also advances the clock.
 
 **Every agent-driving runner wires the heartbeat (LIFECYCLE-7).** `investigation_run`,
-`update_branch_run`, `dev_implement_run`, and `pr_resolve_run` all get it from the shared prepare
+`update_branch_run`, `dev_implement_run` and `pr_resolve_run` all get it from the shared prepare
 step (`run_engine::prepare`, see "One governed run engine") as
 `Arc::new(move || runs.touch_activity(&run_id, None))` and pass it onto their driver.
 `build_agent_driver` / `build_claude_driver` take an `Option<HeartbeatFn>` and wire it onto
@@ -1245,7 +1245,9 @@ keeps the value. A setting saved while a run is going applies from the next run 
   the gateway binary builds with no injected factory (not the server path) keeps the CLI's own
   defaults.
 - **Per-unit budget.** The dev run and the greenfield run read it through
-  `Limits::per_unit_budget_dollars()` into the run's one spend meter.
+  `Limits::per_unit_budget_dollars()` into the run's one spend meter. The dev run reads it in
+  `RunBudget::from_limits` (`run_engine.rs`, #658) onto its run context, and the meter is built
+  from `ctx.budget.dollars`.
 - **Inspection stage effort.** Both inspection starts (`start_audit_job` and the synchronous
   `onboard_audit`) read the project's stage efforts with `inspection_stage_efforts` and run the
   inspection inside `ai_audit::with_run_stage_efforts` (a tokio task-local around the job's
@@ -9950,8 +9952,9 @@ chooses it, which stays the authority (it refuses an API backend with no key).
 The first step, `run_engine::prepare(&ctx, &runs)`, is shared by all four kinds: find the gateway
 binary, build the governed role, prepare the gated session jailed to `ctx.scope` and wire the run's
 heartbeat. It returns `Prepared { role, rule_source, session, on_activity }` or a `PrepareError`
-(gateway, role or session) that each run words in its own failure sentence, so every message on
-a run's trail is unchanged. A test (`run_engine/shared_prepare_tests.rs`) fails if a run does that
+(gateway, role or session). The development, PR-resolve and update-branch runs word it with
+`PrepareError::sentence` naming their agent (`implementer`, `resolver`); the investigation run
+words its own. Every message on a run's trail is unchanged. A test (`run_engine/shared_prepare_tests.rs`) fails if a run does that
 setup itself again. The development run then builds its driver (`build_agent_driver_with`, API or
 command line); the other three take the prepared command line driver.
 

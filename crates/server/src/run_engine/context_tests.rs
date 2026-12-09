@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! #658: every governed run kind builds one [`RunContext`] carrying the parent run id, role,
 //! brief, write scope, budget and transport; and the prepare step runs on its own from a context.
+//!
+//! The tests set the parent with `with_parent` themselves: they prove the context carries it, not
+//! that a run sets it. No run sets a parent until the coordinator's `start_agent` (#664).
 
 use std::path::{Path, PathBuf};
 
@@ -343,7 +346,7 @@ async fn the_prepared_heartbeat_marks_the_run_active() {
         .expect("prepare runs with a context");
 
     let before = runs.get(&run_id).unwrap().tracker.last_activity_ms();
-    std::thread::sleep(std::time::Duration::from_millis(10));
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     (prepared.on_activity)();
     let after = runs.get(&run_id).unwrap().tracker.last_activity_ms();
     assert!(
