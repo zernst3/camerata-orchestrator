@@ -63,6 +63,8 @@ pub(in crate::cockpit) fn UowUpdateBranchControl(
     // Its own active run + busy flag (independent of the lifecycle run control).
     let active_run = use_signal(|| Option::<RunView>::None);
     let mut updating = use_signal(|| false);
+    // The notice under Update branch when a client engagement refuses it (#913).
+    let mut update_notice = use_signal(|| Option::<String>::None);
 
     let has_branches = !all_options.is_empty();
     // A stable datalist id derived from the story_id + repo_label to avoid collisions
@@ -91,6 +93,7 @@ pub(in crate::cockpit) fn UowUpdateBranchControl(
                     div { class: "uow-branch-combobox",
                         input {
                             class: "uow-branch-input",
+                            "data-control": crate::run_hold_notice::CTRL_UPDATE_BRANCH_INPUT,
                             r#type: "text",
                             list: "{datalist_id}",
                             placeholder: "Search or choose a branch…",
@@ -104,8 +107,10 @@ pub(in crate::cockpit) fn UowUpdateBranchControl(
                         }
                     }
                     ModelSelect { models: models.clone(), selected: model }
+                    div { class: "delivery-control",
                     button {
                         class: "btn-run",
+                        "data-control": crate::run_hold_notice::CTRL_UPDATE_BRANCH,
                         disabled: updating() || input_text().trim().is_empty(),
                         onclick: move |_| {
                             let raw = input_text().trim().to_string();
@@ -120,6 +125,7 @@ pub(in crate::cockpit) fn UowUpdateBranchControl(
                             let sid = story_id.clone();
                             let md = model();
                             updating.set(true);
+                            update_notice.set(None);
                             spawn(async move {
                                 let _guard = crate::loading::LoadingGuard::new();
                                 match start_update_branch_run(&sid, &branch, &source, &md).await {
@@ -131,6 +137,7 @@ pub(in crate::cockpit) fn UowUpdateBranchControl(
                                         crate::toast::ToastKind::Warning,
                                         reason,
                                     ),
+                                    StartRunOutcome::Refused(notice) => update_notice.set(Some(notice)),
                                     StartRunOutcome::Failed => crate::toast::push_toast(
                                         toasts,
                                         crate::toast::ToastKind::Warning,
@@ -141,6 +148,10 @@ pub(in crate::cockpit) fn UowUpdateBranchControl(
                             });
                         },
                         if updating() { "Updating…" } else { "▶ Update branch" }
+                    }
+                    if let Some(notice) = update_notice() {
+                        crate::run_hold_notice::RunHoldNotice { notice, control: crate::run_hold_notice::CTRL_UPDATE_BRANCH.to_string() }
+                    }
                     }
                 }
                 // The gated run's live activity (conflict-resolution agent), when running.
@@ -209,6 +220,8 @@ pub(in crate::cockpit) fn UowPrControl(
     let mut open_notice = use_signal(|| Option::<String>::None);
     let mut pulling = use_signal(|| false);
     let mut resolving = use_signal(|| false);
+    // The notice under Resolve with agent when a client engagement refuses it (#913).
+    let mut resolve_notice = use_signal(|| Option::<String>::None);
     let active_run = use_signal(|| Option::<RunView>::None);
     // The PR comment composer.
     let mut pr_comment = use_signal(String::new);
@@ -383,13 +396,16 @@ pub(in crate::cockpit) fn UowPrControl(
             // ── Resolve PR feedback with a gated agent ─────────────────────────
             div { class: "run-control-row",
                 ModelSelect { models: models.clone(), selected: resolve_model }
+                div { class: "delivery-control",
                 button {
                     class: "btn-run",
+                    "data-control": crate::run_hold_notice::CTRL_RESOLVE_PR,
                     disabled: resolving(),
                     onclick: move |_| {
                         let sid = sid_resolve.clone();
                         let md = resolve_model();
                         resolving.set(true);
+                        resolve_notice.set(None);
                         spawn(async move {
                             let _guard = crate::loading::LoadingGuard::new();
                             match start_pr_resolve_run(&sid, &md).await {
@@ -399,6 +415,7 @@ pub(in crate::cockpit) fn UowPrControl(
                                 StartRunOutcome::Blocked(reason) => crate::toast::push_toast(
                                     toasts, crate::toast::ToastKind::Warning, reason,
                                 ),
+                                StartRunOutcome::Refused(notice) => resolve_notice.set(Some(notice)),
                                 StartRunOutcome::Failed => crate::toast::push_toast(
                                     toasts,
                                     crate::toast::ToastKind::Warning,
@@ -409,6 +426,10 @@ pub(in crate::cockpit) fn UowPrControl(
                         });
                     },
                     if resolving() { "Resolving…" } else { "▶ Resolve with agent (gated)" }
+                }
+                if let Some(notice) = resolve_notice() {
+                    crate::run_hold_notice::RunHoldNotice { notice, control: crate::run_hold_notice::CTRL_RESOLVE_PR.to_string() }
+                }
                 }
             }
             p { class: "section-hint",

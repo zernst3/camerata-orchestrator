@@ -49,6 +49,7 @@ pub mod clarify_resume;
 pub mod client_delivery;
 pub mod client_lock;
 pub mod client_provenance;
+pub mod client_run_hold;
 pub mod client_source;
 pub mod client_text;
 pub mod connections;

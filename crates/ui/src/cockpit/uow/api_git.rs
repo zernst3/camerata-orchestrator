@@ -57,6 +57,14 @@ pub(in crate::cockpit) async fn start_update_branch_run(
         Ok(r) => r,
         Err(_) => return StartRunOutcome::Failed,
     };
+    if resp.status().as_u16() == 409 {
+        // #913: a client engagement refuses the run; its sentence goes under the control.
+        let body = resp.json::<serde_json::Value>().await.unwrap_or_default();
+        return match crate::run_hold_notice::refusal_notice(&body) {
+            Some(notice) => StartRunOutcome::Refused(notice),
+            None => StartRunOutcome::Failed,
+        };
+    }
     if resp.status().as_u16() == 400 {
         let reason = resp
             .json::<serde_json::Value>()

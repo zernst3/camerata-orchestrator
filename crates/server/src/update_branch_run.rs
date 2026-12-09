@@ -151,6 +151,8 @@ pub async fn execute_update_branch_run(
     // GAP-2: the active project's VCS-action process rules, used to gate the server-side
     // merge commit at its chokepoint. Defaulted by callers with no active project.
     vcs_config: camerata_checks::vcs_action::ProcessRuleConfig,
+    // #913: the run's project and repository. A client engagement refuses at the start.
+    engagement: crate::client_run_hold::RunEngagement,
 ) {
     runs.set_status(&run_id, RunStatus::Executing, false);
     let seq = AtomicUsize::new(0);
@@ -209,6 +211,14 @@ pub async fn execute_update_branch_run(
     // Honor a cancel that arrived before the executor got scheduled.
     if runs.is_cancelled(&run_id) {
         cancelled_stop(&runs, &uow, "before start");
+        return;
+    }
+
+    // #913: client engagements run only the development run until the governed path lands. The
+    // run's project and repository are read now, before the checkout, the fetch and the merge (a
+    // clean merge commits with no model at all).
+    if let Err(refusal) = engagement.refuse(crate::client_run_hold::HeldRun::UpdateBranch) {
+        fail(&runs, &uow, refusal.notice());
         return;
     }
 
@@ -632,6 +642,7 @@ mod tests {
             None,
             Vec::new(),
             camerata_checks::vcs_action::ProcessRuleConfig::default(),
+            crate::client_run_hold::RunEngagement::internal_for_test(),
         )
         .await;
 
@@ -698,6 +709,7 @@ mod tests {
             None,
             Vec::new(),
             camerata_checks::vcs_action::ProcessRuleConfig::default(),
+            crate::client_run_hold::RunEngagement::internal_for_test(),
         )
         .await;
 
@@ -768,6 +780,7 @@ mod tests {
             None,
             Vec::new(),
             camerata_checks::vcs_action::ProcessRuleConfig::default(),
+            crate::client_run_hold::RunEngagement::internal_for_test(),
         )
         .await;
 

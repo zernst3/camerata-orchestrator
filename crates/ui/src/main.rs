@@ -36,6 +36,7 @@ pub mod md;
 mod provider_safety;
 mod readiness_gate;
 mod routines;
+mod run_hold_notice;
 mod server_process;
 mod source_ui;
 mod style;

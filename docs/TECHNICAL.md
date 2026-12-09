@@ -6030,6 +6030,10 @@ the operator turns it off, and every `camerata inspect` unless `--internal` is g
   work." The command line adds "Run it with `--backend api` and Anthropic models (`--model
   claude-...`), or pass `--internal` if this is your own development and not client work."
 * A scan with no active project is refused as a client engagement with no opt-in.
+* PR feedback resolution, the branch update and the investigation always run on the `claude`
+  command line with the corpus rule subset, so a client engagement refuses them until the governed
+  path lands (#913, #663, #662): a client engagement runs only the development run. See "Client
+  engagement run hold (#913)" in section 10.
 * A client's own tooling is separate: a step that executes the client's code (in an inspection, only the
   `cargo clippy` preview; the governed dev loop's layer 2 checks are the other such step in the code) runs on a client engagement only with the operator's opt-in
   (`client_tooling_opt_in` in the app, `--run-client-tooling` on the command line). The decision is
@@ -10400,6 +10404,54 @@ stop). The Ship and Open PR controls show the notice under the control
 triage Ignore and Tech debt and the two comment controls show the notice sentence in a message
 (`delivery_notice::Delivery` tells a refusal from a failure so a refusal never reads as a missing
 token permission).
+
+### Client engagement run hold (#913)
+
+PR feedback resolution (`pr_resolve_run.rs`), the branch update (`update_branch_run.rs`) and the
+investigation (`investigation_run.rs`) always build their agent with the `claude` command line
+driver and `RoleRules::Corpus`, whatever the project's backend and rule selection. A client project
+stays API only (#663), so on a client engagement each refuses at start until #663 and #662 build
+the governed path; only the development run runs on a client engagement.
+
+The one decision is `RunEngagement::refuse(run)` in `crates/server/src/client_run_hold.rs`. A
+`RunEngagement` holds the project store, the run's project (captured when the run is asked for:
+an id, no active project or a store that could not be read) and the unit's repository. It fails
+closed: no active project, an unreadable store, an unknown project id and a client engagement
+refuse; on an internal project the run refuses when the unit's repository or any repository the
+project lists is listed by a client engagement or when `ProjectStore::repo_listing` cannot tell
+(a client engagement entry that does not parse, a poisoned lock). A unit repository that is not a
+plain `owner/repo` after `client_delivery::normalize_repo` refuses. An unlisted repository on an
+internal project does not refuse: a run admits any repository, a delivery does not (#785).
+
+It is asked at every entry point, before any model call or git write:
+
+| Entry point | Where | Refusal |
+| --- | --- | --- |
+| `POST /api/uow/:story_id/begin-investigation` | `uow_begin_investigation`, before the Intake to Investigating transition | 409 |
+| `POST /api/uow/:story_id/rerun-investigation` | `uow_rerun_investigation`, before the live-mode check | 409 |
+| `POST /api/uow/:story_id/update-branch` | `uow_update_branch`, first | 409 |
+| `POST /api/uow/:story_id/pr/resolve` | `uow_pr_resolve`, before the PR lookup on the code host | 409 |
+| Any other caller of `spawn_investigation_agent_run` | after the run is created | the run fails with the notice |
+| `execute_pr_resolve_run`, `execute_update_branch_run`, `execute_investigation_run` | after the cancel check, before the live-mode check, the checkout, the merge and `run_engine::prepare` | the run fails with the notice |
+| `resume_investigation_after_clarification` (answering a clarification) | first, with the project read when the answer came in | the run fails with the notice |
+
+The routes ask `refuse_held_run` with the active project and the unit's repository (read with
+`UowStore::get`, so a refusal creates no unit). Each route hands its `RunEngagement` to the run,
+which asks again at its start, so turning Client engagement on between the request and the run
+still refuses. The refusal has the shape of #785's: `409` with `{ ok: false, refused:
+"client_engagement_run", message, error, reason, run }`, where `reason` is `client_engagement`,
+`no_active_project` or `engagement_unknown` and `run` is `investigation`, `update_branch` or
+`pr_resolve`. The message (`client_run_hold::notice`) names the run, says client engagements run
+only the development run until the governed path lands and names the way on. There is no command
+line verb for these runs; the command line reaches them only through the server.
+
+In the UI (`crates/ui/src/run_hold_notice.rs`) the four controls (Begin investigation, Re-run
+investigation, Update branch and Resolve with agent) map the refusal to `Refused(message)` on
+`StartRunOutcome` or `BeginInvestigationOutcome` and show the server's sentence under the control
+(`RunHoldNotice`, marked `run-hold-notice:<control>`), not as a toast. Tests:
+`crates/server/src/client_run_hold/tests.rs` (each route, each run start, the resume and the
+decision), `crates/ui/src/cockpit/uow/tests/run_hold_click_tests.rs` (a real click on each control)
+and `crates/ui/tests/clickthrough/client_run_hold.rs` (Begin investigation in the whole app).
 
 ### Structured clarifications (auto-saved + resumable)
 

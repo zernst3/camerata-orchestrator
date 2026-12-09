@@ -53,6 +53,8 @@ pub(in crate::cockpit) fn UowStepRunControls(
     // begin request is in flight, so a double-click can't fire a SECOND begin (the first
     // already advanced the stage server-side, and the second would 409).
     let mut starting = use_signal(|| false);
+    // The notice under Begin investigation when a client engagement refuses it (#913).
+    let mut begin_notice = use_signal(|| Option::<String>::None);
 
     rsx! {
         // ── Begin investigation: model select + run button ─────────────────────
@@ -68,8 +70,10 @@ pub(in crate::cockpit) fn UowStepRunControls(
                 div { class: "uow-step-control",
                     p { class: "uow-step-h", "Investigation" }
                     div { class: "run-control-row",
+                        div { class: "delivery-control",
                         button {
                             class: "btn-run",
+                            "data-control": crate::run_hold_notice::CTRL_BEGIN_INVESTIGATION,
                             disabled: starting(),
                             onclick: move |_| {
                                 // Guard: ignore re-clicks while a begin is already in flight.
@@ -77,6 +81,7 @@ pub(in crate::cockpit) fn UowStepRunControls(
                                     return;
                                 }
                                 starting.set(true);
+                                begin_notice.set(None);
                                 let sid = sid_begin.clone();
                                 let md = invest_model();
                                 let mut uow_refresh = uow_refresh;
@@ -114,6 +119,12 @@ pub(in crate::cockpit) fn UowStepRunControls(
                                                 reason,
                                             );
                                         }
+                                        // #913: a client engagement refused it. The stage did not
+                                        // move, so nothing to refresh: the notice goes under the
+                                        // button.
+                                        crate::cockpit::BeginInvestigationOutcome::Refused(notice) => {
+                                            begin_notice.set(Some(notice));
+                                        }
                                         crate::cockpit::BeginInvestigationOutcome::Failed => {
                                             crate::toast::push_toast(
                                                 toasts,
@@ -130,6 +141,10 @@ pub(in crate::cockpit) fn UowStepRunControls(
                             } else {
                                 "\u{25b6} Begin investigation"
                             }
+                        }
+                        if let Some(notice) = begin_notice() {
+                            crate::run_hold_notice::RunHoldNotice { notice, control: crate::run_hold_notice::CTRL_BEGIN_INVESTIGATION.to_string() }
+                        }
                         }
                         ModelSelect { models, selected: invest_model }
                     }

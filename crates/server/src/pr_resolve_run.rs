@@ -264,6 +264,17 @@ pub async fn execute_pr_resolve_run(
         return;
     }
 
+    // #913: client engagements run only the development run until the governed path lands. The
+    // run's project and the PR's repository are read now, before the live-mode check, the branch
+    // checkout and the driver.
+    if let Err(refusal) =
+        crate::client_run_hold::RunEngagement::of(&projects, project_id.as_deref(), Some(&repo))
+            .refuse(crate::client_run_hold::HeldRun::PrResolve)
+    {
+        fail(&runs, &uow, refusal.notice());
+        return;
+    }
+
     event(
         &runs,
         "info",
@@ -613,6 +624,10 @@ mod tests {
         let runs = RunStore::new();
         let uow = UowStore::new();
         let run_id = runs.create("o/r#1", "pr-resolve", crate::run::RunKind::Watched);
+        // An internal project in its own repository: the run gets past the client-engagement
+        // check (#913) to the live-mode check.
+        let projects = crate::project::ProjectStore::with_internal_repos_for_test(&["o/r"]);
+        let project_id = projects.active().map(|p| p.id);
         execute_pr_resolve_run(
             runs.clone(),
             uow.clone(),
@@ -629,8 +644,8 @@ mod tests {
             None,
             Vec::new(),
             camerata_checks::vcs_action::ProcessRuleConfig::default(),
-            crate::project::ProjectStore::default(),
-            None,
+            projects,
+            project_id,
         )
         .await;
 

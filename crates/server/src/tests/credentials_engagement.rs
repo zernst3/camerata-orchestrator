@@ -430,13 +430,17 @@ fn state_with_active_project(backend: crate::project::ProjectBackend) -> AppStat
 async fn the_cli_only_runs_are_refused_with_no_active_project() {
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     assert!(state.projects.active().is_none());
+    // #913: the runs' guard is `client_run_hold`; its own tests cover each route and run.
+    use crate::client_run_hold::{HeldRun, RunEngagement};
     for run in [
-        "the investigation",
-        "the branch update",
-        "PR feedback resolution",
+        HeldRun::Investigation,
+        HeldRun::UpdateBranch,
+        HeldRun::PrResolve,
     ] {
-        let why = cli_only_run_client_lock_refusal(&state, run)
-            .unwrap_or_else(|| panic!("{run} with no project must be refused"));
+        let why = RunEngagement::active(&state.projects, None)
+            .refuse(run)
+            .expect_err("a run with no project must be refused")
+            .notice();
         assert!(why.contains("no active project"), "{why}");
     }
     let run_id = spawn_investigation_agent_run(&state, "story-1", None).await;
@@ -696,9 +700,16 @@ fn chat_with_project_layers_but_no_project_is_refused() {
 async fn a_client_engagement_refuses_the_cli_only_runs() {
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let p = state.projects.create("Client", vec![]).unwrap();
-    let why = cli_only_run_client_lock_refusal(&state, "the investigation")
-        .expect("a new project is a client engagement");
-    assert!(why.contains("Claude Code subscription"), "{why}");
+    // #913: the runs' guard is `client_run_hold`.
+    use crate::client_run_hold::{HeldRun, RunEngagement};
+    let why = RunEngagement::active(&state.projects, None)
+        .refuse(HeldRun::Investigation)
+        .expect_err("a new project is a client engagement")
+        .notice();
+    assert!(
+        why.contains("client engagements run only the development run"),
+        "{why}"
+    );
 
     let run_id = spawn_investigation_agent_run(&state, "story-1", None).await;
     let run = state.runs.get(&run_id).expect("the run exists");
@@ -716,10 +727,9 @@ async fn a_client_engagement_refuses_the_cli_only_runs() {
         .projects
         .set_client_engagement(&p.id, false, false)
         .unwrap();
-    assert_eq!(
-        cli_only_run_client_lock_refusal(&state, "the investigation"),
-        None
-    );
+    assert!(RunEngagement::active(&state.projects, None)
+        .refuse(HeldRun::Investigation)
+        .is_ok());
 }
 
 /// H2: a client engagement's model steps never run on the subscription.

@@ -2689,7 +2689,8 @@ bottom:
 
 A **▶ Begin investigation** button (with a model select) starts the investigation run from Intake.
 The model defaults to the project's strongest tier. Clicking it transitions the UoW to
-**Investigating** and starts a single gated investigation agent.
+**Investigating** and starts a single gated investigation agent. On a client engagement it refuses
+and the stage stays at Intake (see "Runs a client engagement does not start yet" below).
 
 Without `CAMERATA_LIVE_BUILD=1` the run completes with a placeholder note; with it set and `claude`
 connected, a real gated investigation agent runs.
@@ -2815,7 +2816,8 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
     gated agent that edits the worktree to address the feedback. Same gate as the dev run; the
     agent cannot commit or push itself. Camerata commits the fix locally and pushes it under the
     same rule as the dev run: on your own project with a GitHub token it pushes so the PR re-runs
-    its checks, and on a client engagement it never pushes on its own.
+    its checks. On a client engagement it does not start at all (see "Runs a client engagement
+    does not start yet" below).
   - **Comment**: posts a comment on the PR/issue from the console.
 
   On a client engagement **Push & open PR** refuses when clicked and sends nothing (see "Delivery
@@ -2837,7 +2839,9 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
   Camerata agent (gated tools only, no `git`, can't spawn sub-agents); it never commits or pushes
   itself. It's **fail-closed**: with live build off, conflicts abort the merge with an honest "needs the
   AI resolver" message (a clean merge still succeeds); and any path left conflicted aborts the whole
-  merge (`git merge --abort`), so a model claiming success without resolving is caught.
+  merge (`git merge --abort`), so a model claiming success without resolving is caught. On a client
+  engagement it does not start, not even for a clean merge (see "Runs a client engagement does not
+  start yet" below).
 - **Pull latest work item**: re-pull just this one item from the tracker (a full refresh, no cache).
 - **Sign off this run**: review the run's diff + gate results (rules in force, deny/allow tallies,
   total bounces) and **✓ Sign off this run**; provenance is written back. Sign-off also triggers
@@ -2857,6 +2861,35 @@ and as `camerata gate-probe` on the CLI.
 > **Note on enforcement transparency:** today the gate blocks and bounces the agent without a
 > human-visible audit log of each denial. A visible enforcement record (showing which rule fired, on
 > which file, during which run) is planned but not yet built.
+
+---
+
+## Runs a client engagement does not start yet
+
+Three runs in Governed Development always use the Claude Code subscription (the `claude` command
+line) and Camerata's general rule set, whatever the project's **Backend** and rule selection say.
+A client engagement runs only on the Anthropic API, so until the governed path for these runs is
+built, **a client engagement runs only the development run** (**Begin Development**). These refuse:
+
+- **Begin investigation** and **Re-run investigation**, and the resume of an investigation after
+  you answer its clarifying question;
+- **Update branch (AI-assisted)**, even for a clean merge that would need no model;
+- **Resolve with agent (gated)** in the pull request panel.
+
+**What you see.** The buttons stay visible and enabled, so each one explains itself. Click one and
+a notice appears directly under it, for example: "Not run. On a client engagement, the
+investigation waits for the governed path, which is not built yet: until it is, client engagements
+run only the development run. No model was called and nothing was written. To go on, use the
+development run, or turn off Client engagement in this project's Settings if this is your own
+development." No run starts, the unit's stage does not move and nothing is merged, committed or
+pushed. A resumed investigation that is refused ends as failed with the same sentence on its trail.
+
+**It is decided by the project and the repositories.** The run refuses when the open project is a
+client engagement, when the unit's repository or any repository the open project lists is also
+listed by a client engagement, when there is no open project and when the project list cannot be
+read. A unit repository that is not written as `owner/repo` refuses too.
+
+**Your own projects** (Client engagement turned off) work as before.
 
 ---
 

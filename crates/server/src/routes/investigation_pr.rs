@@ -248,6 +248,22 @@ pub(crate) async fn uow_delete(
     Json(serde_json::json!({ "ok": state.uow.delete(&story_id) }))
 }
 
+/// #913: may `run` start for unit `story_id`? Asked first thing by each route that starts PR
+/// feedback resolution, the branch update or the investigation, before a stage moves, a run is
+/// created or the code host is asked anything. The project is the active one; the repository is
+/// the unit's, when it names one. Read only: it creates no unit.
+fn refuse_held_run(
+    state: &AppState,
+    story_id: &str,
+    run: crate::client_run_hold::HeldRun,
+) -> Result<(), crate::client_run_hold::RunRefusal> {
+    let unit_repo = state
+        .uow
+        .get(story_id)
+        .and_then(|u| u.repo().map(str::to_string));
+    crate::client_run_hold::RunEngagement::active(&state.projects, unit_repo.as_deref()).refuse(run)
+}
+
 /// Shared machinery for kicking ONE single gated investigation-agent run: resolve the
 /// model, pull the story context, ground the agent in the project + repo, and spawn
 /// [`crate::investigation_run::execute_investigation_run`] in the background. Returns the
@@ -293,15 +309,23 @@ pub(crate) async fn spawn_investigation_agent_run(
     // window for the investigation agent (cwd stays the primary `repo_dir`; each repo is
     // added read-only via `--add-dir`).
     let read_dirs = state.active_repo_dirs();
+    // #913: the run's project and the unit's repository, checked again at the run's start.
+    let unit_repo = state
+        .uow
+        .get(story_id)
+        .and_then(|u| u.repo().map(str::to_string));
+    let engagement =
+        crate::client_run_hold::RunEngagement::active(&state.projects, unit_repo.as_deref());
 
     // Create a run the UI can poll, then kick the single gated investigation agent.
     let run_id = state
         .runs
         .create(story_id, "investigation", crate::run::RunKind::Watched);
-    // The client-engagement lock: this run has only the Claude Code CLI driver, so on a client
-    // engagement it fails at once with the reason and no agent starts.
-    if let Some(why) = cli_only_run_client_lock_refusal(state, "the investigation") {
-        state.runs.fail_with_reason(&run_id, why);
+    // #913: client engagements run only the development run until the governed path lands, so
+    // on one this run fails at once with the notice and no agent starts. The routes refuse
+    // before this; the check here covers every other caller.
+    if let Err(refusal) = engagement.refuse(crate::client_run_hold::HeldRun::Investigation) {
+        state.runs.fail_with_reason(&run_id, refusal.notice());
         return run_id;
     }
     {
@@ -329,6 +353,7 @@ pub(crate) async fn spawn_investigation_agent_run(
                 grounding,
                 repo_dir,
                 read_dirs,
+                engagement,
             )
             .await;
             runs_for_clear.clear_abort(&rid_for_clear);
@@ -344,6 +369,14 @@ pub(crate) async fn uow_begin_investigation(
     Path(story_id): Path<String>,
     req: Option<Json<BeginInvestigationReq>>,
 ) -> Response {
+    // #913: a client engagement refuses before the stage moves or a run is created.
+    if let Err(refusal) = refuse_held_run(
+        &state,
+        &story_id,
+        crate::client_run_hold::HeldRun::Investigation,
+    ) {
+        return refusal.into_response();
+    }
     // Transition the stage first; if it is illegal, surface the reason and start nothing.
     if let Err(err) = state.uow.begin_investigation(&story_id) {
         let body = Json(serde_json::json!({
@@ -381,6 +414,14 @@ pub(crate) async fn uow_rerun_investigation(
     Path(story_id): Path<String>,
     req: Option<Json<BeginInvestigationReq>>,
 ) -> Response {
+    // #913: a client engagement refuses first, whatever else would refuse.
+    if let Err(refusal) = refuse_held_run(
+        &state,
+        &story_id,
+        crate::client_run_hold::HeldRun::Investigation,
+    ) {
+        return refusal.into_response();
+    }
     if !crate::run::live_mode_enabled() {
         return (
             StatusCode::CONFLICT,
@@ -617,9 +658,13 @@ pub(crate) async fn uow_update_branch(
         )
             .into_response()
     };
-    // The client-engagement lock: this run has only the Claude Code CLI driver.
-    if let Some(why) = cli_only_run_client_lock_refusal(&state, "the branch update") {
-        return bad(why);
+    // #913: a client engagement refuses first, before any check that could read a clone.
+    if let Err(refusal) = refuse_held_run(
+        &state,
+        &story_id,
+        crate::client_run_hold::HeldRun::UpdateBranch,
+    ) {
+        return refusal.into_response();
     }
 
     let Some(source_kind) = crate::update_branch_run::MergeSourceKind::from_wire(&req.source)
@@ -701,6 +746,9 @@ pub(crate) async fn uow_update_branch(
             .active()
             .map(|p| p.process_rule_config)
             .unwrap_or_default();
+        // #913: the run's project and repository, checked again at the run's start.
+        let engagement =
+            crate::client_run_hold::RunEngagement::active(&state.projects, Some(&repo));
         // LIFECYCLE-1: register the abort handle so a Stop can reap a run blocked inside the
         // live agent subprocess (kill_on_drop). Cleared when the run finishes.
         let runs_for_clear = state.runs.clone();
@@ -721,6 +769,7 @@ pub(crate) async fn uow_update_branch(
                 grounding,
                 read_dirs,
                 vcs_config,
+                engagement,
             )
             .await;
             runs_for_clear.clear_abort(&rid_for_clear);
@@ -981,9 +1030,13 @@ pub(crate) async fn uow_pr_resolve(
         )
             .into_response()
     };
-    // The client-engagement lock: this run has only the Claude Code CLI driver.
-    if let Some(why) = cli_only_run_client_lock_refusal(&state, "PR feedback resolution") {
-        return bad(why);
+    // #913: a client engagement refuses first, before the code host is asked for the PR.
+    if let Err(refusal) = refuse_held_run(
+        &state,
+        &story_id,
+        crate::client_run_hold::HeldRun::PrResolve,
+    ) {
+        return refusal.into_response();
     }
     let Some(token) = state.github_token() else {
         return bad(

@@ -468,6 +468,8 @@ pub async fn execute_investigation_run(
     // has several repos; the investigation agent runs with `repo_dir` (the primary) as its
     // cwd but must be able to READ across all of them, so each is added via `--add-dir`.
     read_dirs: Vec<std::path::PathBuf>,
+    // #913: the run's project and repository. A client engagement refuses at the start.
+    engagement: crate::client_run_hold::RunEngagement,
 ) {
     // Honor a cancel that arrived before the executor got scheduled: leave the run in its
     // terminal Cancelled state (set by RunStore::cancel) and do nothing.
@@ -478,6 +480,13 @@ pub async fn execute_investigation_run(
     runs.set_status(&run_id, RunStatus::Executing, false);
     let seq = AtomicUsize::new(0);
     let next_seq = || seq.fetch_add(1, Ordering::SeqCst) + 1;
+
+    // #913: client engagements run only the development run until the governed path lands. The
+    // run's project is read now, before the live-mode check and the driver.
+    if let Err(refusal) = engagement.refuse(crate::client_run_hold::HeldRun::Investigation) {
+        refuse_held_investigation(&runs, &uow, &run_id, &story_id, &refusal, next_seq());
+        return;
+    }
 
     if !live_mode_enabled() {
         // HONESTY GATE (NO placeholders): without a live agent there is no analysis to record, so
@@ -532,6 +541,36 @@ pub async fn execute_investigation_run(
     .await;
 }
 
+/// Fail an investigation run refused on a client engagement (#913): the notice on the run's trail,
+/// in the unit's history and as the run's failure reason. Nothing else is touched.
+fn refuse_held_investigation(
+    runs: &RunStore,
+    uow: &UowStore,
+    run_id: &str,
+    story_id: &str,
+    refusal: &crate::client_run_hold::RunRefusal,
+    seq: usize,
+) {
+    let notice = refusal.notice();
+    runs.push_event(
+        run_id,
+        GateEvent {
+            seq,
+            layer: "investigation".to_string(),
+            verdict: "error".to_string(),
+            rule: None,
+            detail: notice.clone(),
+            content_hash: None,
+        },
+    );
+    uow.append_history(
+        story_id,
+        "note",
+        &format!("Investigation refused: {notice}"),
+    );
+    runs.fail_with_reason(run_id, notice);
+}
+
 /// Resume an investigation run that was PAUSED on a clarification, now that the human has
 /// answered. Re-spawns the SAME gated agent (same governed role, gate intact) with the
 /// original task + the asked question + the answer appended, and runs another pass.
@@ -552,9 +591,26 @@ pub async fn resume_investigation_after_clarification(
     repo_dir: Option<std::path::PathBuf>,
     // MULTI-REPO READ scope: ALL the active project's local repo clones (read-only --add-dir).
     read_dirs: Vec<std::path::PathBuf>,
+    // #913: the run's project and repository, read when the answer came in. A client
+    // engagement refuses the resume before the driver.
+    engagement: crate::client_run_hold::RunEngagement,
 ) {
     let seq = AtomicUsize::new(usize::MAX / 2); // resume events sort after the originals
     let next_seq = || seq.fetch_add(1, Ordering::SeqCst) + 1;
+
+    // #913: the resume starts the driver again, so it asks the same question the start did, with
+    // the project as it is now: a client engagement refuses before the driver.
+    if let Err(refusal) = engagement.refuse(crate::client_run_hold::HeldRun::Investigation) {
+        refuse_held_investigation(
+            &runs,
+            &uow,
+            &ctx.run_id,
+            &ctx.story_id,
+            &refusal,
+            next_seq(),
+        );
+        return;
+    }
 
     runs.set_status(&ctx.run_id, RunStatus::Executing, false);
     runs.push_event(
@@ -1537,6 +1593,7 @@ mod tests {
             None,
             None,
             Vec::new(),
+            crate::client_run_hold::RunEngagement::internal_for_test(),
         )
         .await;
 
@@ -1575,6 +1632,7 @@ mod tests {
             None,
             None,
             Vec::new(),
+            crate::client_run_hold::RunEngagement::internal_for_test(),
         )
         .await;
 

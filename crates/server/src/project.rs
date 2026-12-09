@@ -257,6 +257,12 @@ impl ProjectStore {
         .join();
     }
 
+    /// Whether the store can be read at all (its lock is not poisoned). A caller that found no
+    /// active project uses it to tell "none" from "cannot tell" (#913).
+    pub fn readable(&self) -> bool {
+        self.inner.lock().is_ok()
+    }
+
     /// Look up a project by id.
     pub fn get(&self, id: &str) -> Option<Project> {
         let s = self.inner.lock().ok()?;
