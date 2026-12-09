@@ -105,6 +105,7 @@ Kept, deep tier, Engine-only and test support are the reachability classes above
 | `crates/server/src/ai_audit/stage_batch.rs` | 2,928 | 0 | keep | 2,928 | 0 | 0 | 0 | The shared batch runner of every post-scan stage, the duplicate check and the rule fit judge. The alternatives, calibration and detail routes in it lose their callers in #526. |  |
 | `crates/server/src/ai_audit/token_caps.rs` | 134 | 0 | keep | 103 | 0 | 31 | 0 | The output caps of the stages that stay. Engine-only: `scan_max_tokens`, `alternatives_max_tokens` and `ALTERNATIVES_BATCH_SIZE`. | #526 (trim) |
 | `crates/server/src/ai_audit/usage_meter.rs` | 1,182 | 1 | keep | 1,061 | 29 | 72 | 20 | The meter, the spend limit and the stage names; every stage and the Agent finder use it. Engine-only: `admit_pass`, `batch_estimate_usd` and `warn_terse_needs_meter`. The scan and calibration model lookups and stage names lose their last users in #526 and #527. | #526 (trim), #527 |
+| `crates/server/src/ai_audit/usage_meter/app_signals.rs` | 101 | 0 | keep | 101 | 0 | 0 | 0 | What the meter tells the app's scan job: activity for the stall warning (#195), the spend the cost panel shows and the calls the usage meter in the nav must hear of (#197). The Agent finder and every stage use it. |  |
 | `crates/server/src/ai_audit/usage_meter/checkpoint.rs` | 284 | 0 | keep | 284 | 0 | 0 | 0 | The cost checkpoint; the Agent finder's piece tally lives here. |  |
 
 ## Test files
