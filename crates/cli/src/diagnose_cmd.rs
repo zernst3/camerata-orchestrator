@@ -120,13 +120,16 @@ pub fn valid_run_id(id: &str) -> bool {
     diagnostic_bundle::valid_run_id(id)
 }
 
-/// The run `run` names. `latest` is the newest saved run of any state and origin: a bundle is
-/// for the run that just went wrong, whether it ended incomplete or was started in the cockpit.
+/// The run `run` names. `latest` is the newest saved inspection of any state and origin: a bundle
+/// is for the run that just went wrong, whether it ended incomplete or was started in the
+/// cockpit. A pass of `camerata repeatability` (#907) is passed over: it is a measurement with no
+/// ledger of its own, so `latest` after one still names the inspection; name a pass by its id.
 pub fn resolve_run_id(run: &str, runs: &[RunSummary]) -> Result<String, String> {
     let run = run.trim();
     if run == "latest" {
         return runs
-            .first()
+            .iter()
+            .find(|r| r.origin != run_store::RunOrigin::Repeatability)
             .map(|r| r.run_id.clone())
             .ok_or_else(|| "there is no saved run".to_string());
     }
@@ -141,6 +144,11 @@ pub fn resolve_run_id(run: &str, runs: &[RunSummary]) -> Result<String, String> 
 /// Where `camerata inspect` keeps the ledger of the run in `run` (its repos' folders): the one
 /// repo's own ledger, or the project's ledger for several repos.
 pub fn default_ledger(run: &Value) -> Option<PathBuf> {
+    // A pass of `camerata repeatability` writes no ledger; the one in its repo's folder belongs
+    // to the last `camerata inspect` of that repo, another run (#907).
+    if run.get("origin").and_then(Value::as_str) == Some("repeatability") {
+        return None;
+    }
     let dirs: Vec<PathBuf> = run
         .get("repos")?
         .as_array()?
@@ -457,5 +465,56 @@ mod tests {
         let p = tmp.path().join("x.json");
         std::fs::write(&p, "{}").unwrap();
         assert!(run_preview(&p).is_err());
+    }
+
+    fn listed(id: &str, origin: run_store::RunOrigin) -> RunSummary {
+        RunSummary {
+            run_id: id.to_string(),
+            created_at: String::new(),
+            state: run_store::RunState::Incomplete,
+            origin,
+            project_id: None,
+            note: None,
+            project_key: "k".to_string(),
+            repos: Vec::new(),
+            attempt: 1,
+            remaining: Vec::new(),
+            incomplete_reasons: Vec::new(),
+        }
+    }
+
+    /// #907: `latest` passes over the passes of `camerata repeatability` (newest first in the
+    /// listing) to the newest inspection; an explicit pass id is still taken as given.
+    #[test]
+    fn latest_passes_over_repeatability_passes() {
+        use run_store::RunOrigin::{Cli, Repeatability};
+        let runs = [
+            listed("20261209T120002Z-bbbbbb", Repeatability),
+            listed("20261209T120001Z-aaaaaa", Repeatability),
+            listed("20261208T090000Z-cccccc", Cli),
+        ];
+        assert_eq!(
+            resolve_run_id("latest", &runs),
+            Ok("20261208T090000Z-cccccc".to_string())
+        );
+        assert_eq!(
+            resolve_run_id("latest", &runs[..2]),
+            Err("there is no saved run".into())
+        );
+        assert_eq!(
+            resolve_run_id("20261209T120002Z-bbbbbb", &runs),
+            Ok("20261209T120002Z-bbbbbb".to_string())
+        );
+    }
+
+    /// #907: a repeatability pass writes no ledger, so the bundle does not borrow the one in its
+    /// repo's folder (the last `camerata inspect`'s).
+    #[test]
+    fn a_repeatability_pass_has_no_default_ledger() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = run_record(dir.path());
+        assert!(default_ledger(&run).is_some(), "an inspection has one");
+        run["origin"] = json!("repeatability");
+        assert_eq!(default_ledger(&run), None);
     }
 }

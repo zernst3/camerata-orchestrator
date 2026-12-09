@@ -2345,7 +2345,7 @@ pub struct RunSummary {
     #[serde(default)]
     pub project_id: Option<String>,
     /// Why the cockpit may not list the run under a project, in plain words: set for a cockpit run
-    /// saved before runs recorded their project.
+    /// saved before runs recorded their project, and for a pass of `camerata repeatability`.
     #[serde(default)]
     pub note: Option<String>,
     pub project_key: String,

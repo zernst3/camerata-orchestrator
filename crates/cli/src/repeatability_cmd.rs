@@ -521,19 +521,7 @@ pub async fn run_repeatability_with(
             },
             2,
         );
-        match made {
-            Ok(runs) => runs,
-            Err(e) => {
-                let why = camerata_server::session_lists::refusal_without_run_folder(
-                    true,
-                    false,
-                    false,
-                    "make the state folder writable, then start again",
-                )
-                .unwrap_or_default();
-                return Err(format!("{why} ({e})"));
-            }
-        }
+        made?
     } else {
         Vec::new()
     };
@@ -603,7 +591,6 @@ pub async fn run_repeatability_with(
                     )
                     .await;
                 report.provenance.model_sessions = sessions.snapshot();
-                pass_run::finish_pass_run(store);
                 (report, manifest)
             }
             (None, None) => {
@@ -653,6 +640,9 @@ pub async fn run_repeatability_with(
                 .failed_passes
                 .iter()
                 .all(|p| FINDING_NEUTRAL_PASSES.contains(&p.pass.as_str()));
+        if let Some(store) = pass_store {
+            pass_run::finish_pass_run(store, complete, &notes);
+        }
         summaries.push(RunSummary {
             run,
             run_id: pass_store.map(|s| s.run_id()),

@@ -4143,16 +4143,25 @@ the passes never take a slot of the repo's saved inspections in
 of its own run, so each session goes on that run's `model-sessions.jsonl`
 before its call is made. The pass journals no model reply (every answer cache
 stays bypassed); at its end `finish_pass_run` marks the run incomplete with
-the reason `PASS_RUN_REASON` (no report by design). When a run folder cannot
-be made the command is refused before any model call with
-`session_lists::refusal_without_run_folder` and the fix "make the state folder
-writable, then start again". `RunSummary.run_id` names each pass's run (text:
+the reason `PASS_RUN_REASON` (no report by design), then each failed pass as
+the report lists it, and only a pass that completed marks its parts done. When
+a run folder cannot be written the command is refused before any model call
+with `session_lists::refusal_without_run_folder` and the fix "make the state
+folder writable, then start again"; any other refusal from `RunStore::create`
+(a test clock that cannot be read, rules that do not match the build) is given
+as the store said it (`pass_run::creation_refusal`). A pass run made before the
+one that failed is finished with `NOT_STARTED_REASON`. `RunSummary.run_id` names each pass's run (text:
 "saved as run <id>", then one line on `camerata run delete-source --run
 <id>`). On the API backend and with a scripted test model nothing is saved:
 no session file exists. A `Repeatability` run is no inspection:
 `resolve_run` (so `inspect --resume latest`, the rerun and the recheck) never
-takes it, `routes::run_belongs_to_project` lists it under no project, and
-`list_runs` gives it the note `REPEATABILITY_PASS_NOTE`. Its sessions are
+takes it, `routes::run_belongs_to_project` lists it under no project,
+`list_runs` gives it the note `REPEATABILITY_PASS_NOTE` and
+`camerata diagnose bundle --run latest` passes over it (by id it is bundled
+with no default ledger: the one in the repo's folder is the last inspection's).
+The diagnostic bundle keeps the origin value (`decisions::enums::RUN_ORIGIN`).
+An explicit pass id given to `inspect --resume`, `--rerun-deterministic` or
+`--recheck-saved` is refused because its saved arguments are not `inspect`'s. Its sessions are
 removed like any run's: `camerata run delete-source --run <id>`, or a
 project's "Delete source", whose `runs_of_project` and `runs_covering` go by
 the checkouts a run covers, whatever its origin. A build from before this

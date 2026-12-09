@@ -14,7 +14,9 @@
 
 use std::sync::Arc;
 
-use camerata_server::run_store::{FinishOutcome, ModelsRecord, NewRun, RunOrigin, RunStore};
+use camerata_server::run_store::{
+    FinishOutcome, ModelsRecord, NewRun, RunOrigin, RunStore, RunStoreError,
+};
 
 /// The reason a pass's saved run gives for having no report.
 pub const PASS_RUN_REASON: &str = "a repeatability pass: it measures drift and writes no \
@@ -44,9 +46,32 @@ pub fn project_key(repo: &std::path::Path) -> String {
     )
 }
 
+/// Why the command stops when a pass's run cannot be saved, in plain words, from the store's
+/// error: a run folder that cannot be written has its own fix; any other refusal (a test clock
+/// that cannot be read, rules that do not match the build) is given as the store said it.
+pub fn creation_refusal(e: &RunStoreError) -> String {
+    match e {
+        RunStoreError::Io(_) => format!(
+            "{} ({e})",
+            camerata_server::session_lists::refusal_without_run_folder(
+                true,
+                false,
+                false,
+                "make the state folder writable, then start again",
+            )
+            .unwrap_or_default()
+        ),
+        other => format!(
+            "This run cannot start: the saved run that keeps the list of its Claude Code \
+             sessions was refused ({other}). Nothing was sent to the model."
+        ),
+    }
+}
+
 /// One saved run per pass (`passes` of them), all made before the first pass starts, so a state
-/// folder that cannot hold them refuses the command before any model call. `Err` is the reason
-/// a run folder could not be made.
+/// folder that cannot hold them refuses the command before any model call. `Err` is the refusal
+/// ([`creation_refusal`]); a run made before the one that failed is finished as never started,
+/// so it is not left looking interrupted.
 pub fn create_pass_runs(
     inputs: &PassRunInputs<'_>,
     passes: usize,
@@ -89,25 +114,43 @@ pub fn create_pass_runs(
             project_id: None,
             pin: pin.clone(),
             rules: inputs.corpus,
-        })
-        .map_err(|e| e.to_string())?;
-        runs.push(store);
+        });
+        match store {
+            Ok(store) => runs.push(store),
+            Err(e) => {
+                for made in &runs {
+                    made.finish(&outcome(false, vec![NOT_STARTED_REASON.to_string()]));
+                }
+                return Err(creation_refusal(&e));
+            }
+        }
     }
     Ok(runs)
 }
 
-/// Record the end of a pass: the scan reached its end and no report was written; the record says
-/// why ([`PASS_RUN_REASON`]). The session list stays in the folder.
-pub fn finish_pass_run(store: &RunStore) {
-    store.finish(&FinishOutcome {
+/// The reason a pass's run gives when the command was refused before it started.
+pub const NOT_STARTED_REASON: &str = "the repeatability command was refused before any model \
+    call, so this pass never ran";
+
+fn outcome(scan_reached_end: bool, incomplete_reasons: Vec<String>) -> FinishOutcome {
+    FinishOutcome {
         failures: Vec::new(),
         not_run: Vec::new(),
-        scan_reached_end: true,
+        scan_reached_end,
         export_written: false,
         complete: false,
-        incomplete_reasons: vec![PASS_RUN_REASON.to_string()],
+        incomplete_reasons,
         export_held: false,
-    });
+    }
+}
+
+/// Record the end of a pass. No report was written, so the record says why
+/// ([`PASS_RUN_REASON`]), then each failed pass of the audit (`notes`, as the report lists them).
+/// Only a pass that `completed` marks its parts done. The session list stays in the folder.
+pub fn finish_pass_run(store: &RunStore, completed: bool, notes: &[String]) {
+    let mut reasons = vec![PASS_RUN_REASON.to_string()];
+    reasons.extend(notes.iter().cloned());
+    store.finish(&outcome(completed, reasons));
 }
 
 #[cfg(test)]
@@ -178,5 +221,75 @@ mod tests {
             key,
             camerata_server::scan_cache::state_dir::repo_state_key(repo.path())
         );
+    }
+
+    /// A run folder that cannot be written says to make the state folder writable; any other
+    /// refusal from the store is given as the store said it, never with that fix.
+    #[test]
+    fn the_refusal_names_the_fix_that_fits_the_error() {
+        use camerata_server::run_store::RunStoreError;
+        let io = super::creation_refusal(&RunStoreError::Io("permission denied".into()));
+        assert!(
+            io.contains("cannot start on the Claude Code backend"),
+            "{io}"
+        );
+        assert!(io.contains("make the state folder writable"), "{io}");
+        assert!(io.contains("Nothing was sent to the model"), "{io}");
+        let clock = super::creation_refusal(&RunStoreError::Refused(
+            "the test clock cannot be read".into(),
+        ));
+        assert!(clock.contains("the test clock cannot be read"), "{clock}");
+        assert!(clock.contains("Nothing was sent to the model"), "{clock}");
+        assert!(!clock.contains("state folder writable"), "{clock}");
+    }
+
+    /// A pass whose audit failed is recorded with the pass reason, then each failure, and its
+    /// parts are not marked done; a pass that completed marks them done. Both stay incomplete:
+    /// no report is written.
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn a_finished_pass_records_its_failures_and_only_a_complete_pass_marks_its_parts_done() {
+        use camerata_server::run_store::{read_record, PartKind, PartStatus, RunStatus};
+        let state = tempfile::tempdir().unwrap();
+        let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+        let repo = tempfile::tempdir().unwrap();
+        let sources = vec![("acme/app".to_string(), repo.path().to_path_buf())];
+        let controls = camerata_server::cost_cap::RunControls::default();
+        let runs = super::create_pass_runs(
+            &super::PassRunInputs {
+                repo: repo.path(),
+                sources: &sources,
+                selected: &[],
+                model: None,
+                calibration_model: None,
+                controls: &controls,
+                corpus: None,
+                estimate_usd: None,
+                client_engagement: false,
+            },
+            2,
+        )
+        .expect("both runs");
+        let failure = "acme/app: scan: the model is unavailable".to_string();
+        super::finish_pass_run(&runs[0], false, std::slice::from_ref(&failure));
+        super::finish_pass_run(&runs[1], true, &[]);
+
+        let failed = read_record(&runs[0].run_id()).unwrap();
+        assert_eq!(failed.status, RunStatus::Incomplete);
+        assert_eq!(
+            failed.incomplete_reasons,
+            [super::PASS_RUN_REASON.to_string(), failure]
+        );
+        let scan = |r: &camerata_server::run_store::RunRecord| {
+            r.plan
+                .iter()
+                .find(|p| p.kind == PartKind::Scan)
+                .map(|p| p.status)
+        };
+        assert_ne!(scan(&failed), Some(PartStatus::Done), "{:?}", failed.plan);
+        let done = read_record(&runs[1].run_id()).unwrap();
+        assert_eq!(done.status, RunStatus::Incomplete);
+        assert_eq!(done.incomplete_reasons, [super::PASS_RUN_REASON]);
+        assert_eq!(scan(&done), Some(PartStatus::Done), "{:?}", done.plan);
     }
 }
