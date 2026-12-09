@@ -277,12 +277,13 @@ Four survivors are equivalent and are ledgered here (round 3 restated them again
 
 Round 5 added `fragment_phrase_runs` (twelve or more BIP-39 words in a fragment). Of its 40 mutants
 22 were caught, 7 unviable and 6 timed out (a mutated loop step that never ends, which counts as
-caught). Five survived the first run; the tests `a_fragment_phrase_word_glued_to_a_name_character_is_not_a_list_word`
-and `a_fragment_phrase_at_the_end_of_the_text_with_trailing_whitespace_is_masked` killed three. Two
-survivors are equivalent and are ledgered here: `||` becoming `&&` in the end-of-run condition
-`j == i || j >= bytes.len() || !bytes[j].is_ascii_alphabetic()`. A word's end is never followed by a
-letter, so `j == i` already implies the last term, and when the run is not closed there the next
-non-letter byte closes it with the same range.
+caught). Five survived the first run. Three were killed by
+`a_fragment_phrase_word_glued_to_a_name_character_is_not_a_list_word`. The other two, `||` becoming
+`&&` in the end-of-run condition `j == i || j >= bytes.len() || !bytes[j].is_ascii_alphabetic()`, are
+not equivalent: they read past the end of the text when a list word is followed by whitespace that
+runs to the end. Round 5's test did not reach the rule (the whole-line pattern masks that phrase first).
+`the_phrase_run_ends_at_the_last_word_when_whitespace_runs_to_the_end_of_the_text` calls the rule
+directly and fails (an index panic) with the first `||` changed by hand. No survivor of this function is left.
 
 ## Child process reaping
 

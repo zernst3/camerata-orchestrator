@@ -554,3 +554,21 @@ fn a_fragment_phrase_at_the_end_of_the_text_with_trailing_whitespace_is_masked()
         assert!(shown.ends_with(char::is_whitespace) || text.starts_with("x:"));
     }
 }
+
+/// The rule itself, past `redact_str`'s own whole-line pattern: a list word followed by whitespace
+/// that runs to the end of the text ends the run at the last word.
+#[test]
+fn the_phrase_run_ends_at_the_last_word_when_whitespace_runs_to_the_end_of_the_text() {
+    let twelve = phrase_words(12, 605);
+    for tail in [" \n", "\t", " ", "\n\n"] {
+        let text = format!("x {twelve}{tail}");
+        let runs = crate::key_material::fragment_phrase_runs(&text);
+        assert_eq!(runs, vec![2..2 + twelve.len()], "{text:?}");
+    }
+    assert!(crate::key_material::fragment_phrase_runs("zoo \n").is_empty());
+    // Through the fragment function, with a prefix the whole-line pattern cannot take.
+    let line = format!("src/.env:3 MNEMONIC={twelve} \n");
+    let shown = crate::redact_fragment(&line);
+    assert!(shown.contains("(12-word recovery phrase)"), "{shown:?}");
+    assert!(shown.ends_with(" \n"), "{shown:?}");
+}

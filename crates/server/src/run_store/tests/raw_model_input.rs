@@ -105,3 +105,44 @@ fn a_run_recorded_as_always_on_resumes_as_before() {
     assert!(!is_masked(&line, &key));
     assert_eq!(mask_model_written(&line), line);
 }
+
+/// A refused attempt puts `run.json` back as it was found; the mark that attempt set is carried
+/// over, so "never cleared" holds on every way out.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_refused_attempt_that_restores_the_record_keeps_the_mark_it_set() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    assert_eq!(store.record().raw_model_input, Some(false));
+    let id = store.run_id();
+    drop(store);
+    {
+        let _off = RedactionOffOnThisThread::hold();
+        let store = RunStore::open(&id).unwrap();
+        store.restore_run_json_as_opened_on_drop();
+        assert_eq!(store.record().raw_model_input, Some(true));
+    }
+    let on_disk = read_record(&id).unwrap();
+    assert_eq!(
+        on_disk.raw_model_input,
+        Some(true),
+        "the restore put back the record as found and kept the mark"
+    );
+}
+
+/// The guard: an attempt with the switch on, restored, leaves the record as found.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_refused_attempt_with_the_switch_on_restores_the_record_as_found() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    let store = new_run(&repo);
+    let id = store.run_id();
+    drop(store);
+    forget_run_mark_for_test();
+    let store = RunStore::open(&id).unwrap();
+    store.restore_run_json_as_opened_on_drop();
+    drop(store);
+    assert_eq!(read_record(&id).unwrap().raw_model_input, Some(false));
+}
