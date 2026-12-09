@@ -421,10 +421,22 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
     let button_for_focus = button_id.clone();
     // Opening the popover moves the focus into it (its Change select), so a keyboard reviewer is
     // inside it, not left on the button behind it.
+    // The popover is `position: fixed` (the table's scroll box would clip an absolute one), so it
+    // is placed from the button's rect: right edges aligned, below the button, or above it when
+    // there is not room below.
     {
         let change_id = change_id.clone();
+        let button_id = button_id.clone();
+        let pop_id = header_control_id("pop", &group_slug);
         use_effect(move || {
             if open() {
+                dioxus::document::eval(&format!(
+                    "var b=document.getElementById('{button_id}'),p=document.getElementById('{pop_id}');\
+                     if(b&&p){{var r=b.getBoundingClientRect(),h=p.offsetHeight,w=p.offsetWidth;\
+                     var top=r.bottom+4;if(top+h>window.innerHeight&&r.top-4-h>=0)top=r.top-4-h;\
+                     p.style.top=Math.max(0,top)+'px';\
+                     p.style.left=Math.max(0,Math.min(r.right-w,window.innerWidth-w))+'px';}}"
+                ));
                 super::viewer::focus_element(&change_id);
             }
         });

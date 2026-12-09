@@ -1232,11 +1232,11 @@ html, body {
 /* Both rule-level buttons keep their intrinsic width; Confirm renders first because it is the
    far more common answer for a deviation group (see `QueueRuleHeader`'s docs). */
 .deviation-bulk-stack, .deviation-bulk-confirm, .deviation-bulk-fp, .queue-opt-button { flex: none; white-space: nowrap; }
-/* The Option popover: anchored under its button, closed by Esc or a click on the backdrop. */
+/* The Option popover: placed from its button's rect (fixed, so no scroll box clips it), closed by Esc or a click on the backdrop. */
 .queue-opt { position: relative; display: inline-flex; }
 .queue-opt-backdrop { position: fixed; inset: 0; z-index: 19; background: transparent; }
 .queue-opt-pop {
-  position: absolute; right: 0; top: 100%; z-index: 20; width: 360px; margin-top: 4px;
+  position: fixed; top: 0; left: 0; z-index: 20; width: 360px;
   padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--paper); box-shadow: 0 6px 20px rgba(0,0,0,0.25); white-space: normal;
 }

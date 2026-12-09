@@ -65,12 +65,18 @@ fn g_goes_to_the_rules_header_and_esc_comes_back_to_the_grid() {
     stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
     // Open the first group and put the cursor on its first row, as a reviewer does.
     // The rule's group opens onto its file's group, which opens onto the rows.
-    stack.click("tr.chorale-group-header[aria-level=\"1\"] .chorale-group-toggle", "");
+    stack.click(
+        "tr.chorale-group-header[aria-level=\"1\"] .chorale-group-toggle",
+        "",
+    );
     stack.wait_for(
         "the file group",
         "T.count('.queue-split-table .chorale-group-toggle') > 1",
     );
-    stack.click("tr.chorale-group-header[aria-level=\"2\"] .chorale-group-toggle", "");
+    stack.click(
+        "tr.chorale-group-header[aria-level=\"2\"] .chorale-group-toggle",
+        "",
+    );
     stack.wait_for(
         "a data row",
         "T.count('.queue-split-table tbody tr:not(.chorale-group-header)') > 0",
