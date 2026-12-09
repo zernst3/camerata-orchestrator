@@ -1,17 +1,33 @@
 //! The packages of a repository, for the runtime decision: each `package.json` folder, with
-//! whether it has an app router and whether it is a single-page app (#786).
+//! whether it has an app router, whether an app router package depends on it and whether it is
+//! a single-page app (#786).
 //!
 //! A file belongs to the package of the nearest `package.json` above it; a file with none above
 //! it belongs to the repository root. Vendored and built folders never make a package.
+//!
+//! A package is a single-page app only when the code shows all three: a build tool in
+//! `dependencies` or `devDependencies` (`vite`, or `react-scripts`), the tool's HTML entry
+//! (`<root>/index.html` for Vite, `<root>/public/index.html` for Create React App) and no server
+//! framework in any dependency list. A Vite plugin, a library built in Vite's library mode or a
+//! Node package that uses Vite only for its tests has no HTML entry, so its `src/` is not read as
+//! browser code (EM ruling on PR 908).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ai_app::patterns::{skipped_path, JS_TS_GLOBS};
 use crate::arch_checker::matches_any_glob;
 use crate::extract::paths::is_test_path;
 
-/// Build tools that make a package a single-page app when no server framework is beside them.
-const SPA_BUILDERS: &[&str] = &["vite", "react-scripts"];
+/// Build tools that make a package a single-page app when their HTML entry is there and no
+/// server framework is beside them: the tool, and its entry relative to the package root.
+const SPA_BUILDERS: &[(&str, &str)] = &[
+    ("vite", "index.html"),
+    ("react-scripts", "public/index.html"),
+];
+
+/// The dependency lists a build tool is read from. A tool only in `peerDependencies` or
+/// `optionalDependencies` (a plugin, a library) does not build the package.
+const BUILD_LISTS: &[&str] = &["dependencies", "devDependencies"];
 
 /// Dependencies that put server code in a package, so its `src/` is not all browser code: full
 /// stack frameworks, server frameworks and desktop shells whose main process runs in Node.
@@ -45,9 +61,22 @@ const SERVER_FRAMEWORKS: &[&str] = &[
     "@nestjs/core",
     "@hapi/hapi",
     "electron",
+    // The EM ruling on PR 908 adds these.
+    "wrangler",
+    "@cloudflare/vite-plugin",
+    "vinxi",
+    "@hono/vite-dev-server",
+    "vite-plugin-node",
+    "@vercel/node",
+    "firebase-functions",
+    "@remix-run/express",
+    "@react-router/express",
+    "@analogjs/platform",
+    "@angular/ssr",
 ];
 
-/// The dependency lists of a `package.json` that name what the package builds with.
+/// The dependency lists of a `package.json` read for a server framework and for what the
+/// package depends on.
 const DEPENDENCY_LISTS: &[&str] = &[
     "dependencies",
     "devDependencies",
@@ -62,8 +91,11 @@ pub struct Package {
     pub root: String,
     /// It holds an app router page or layout (`app/**/page.*`, `app/**/layout.*`).
     pub app_router: bool,
-    /// Its `package.json` builds with Vite or Create React App and lists no server framework.
-    /// A `package.json` that cannot be read is not a single-page app.
+    /// A package with an app router depends on it by its `name` (a workspace component
+    /// package), so its components may be rendered as server components.
+    pub app_router_dependency: bool,
+    /// It is a single-page app (see the module): a build tool, its HTML entry and no server
+    /// framework. A `package.json` that cannot be read is not a single-page app.
     pub single_page_app: bool,
 }
 
@@ -73,6 +105,7 @@ impl Package {
         Package {
             root: root.to_string(),
             app_router: false,
+            app_router_dependency: false,
             single_page_app: false,
         }
     }
@@ -97,7 +130,9 @@ pub(super) struct Packages {
 
 impl Packages {
     pub(super) fn new(files: &[(String, String)]) -> Self {
+        let paths: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
         let mut by_root = BTreeMap::new();
+        let mut manifests: BTreeMap<String, Manifest> = BTreeMap::new();
         by_root.insert(String::new(), Package::plain(""));
         for (path, content) in files {
             if skipped_path(path) {
@@ -106,9 +141,11 @@ impl Packages {
             let Some(root) = manifest_root(path) else {
                 continue;
             };
+            let manifest = Manifest::read(content);
             let mut package = Package::plain(root);
-            package.single_page_app = is_single_page_app(content);
+            package.single_page_app = manifest.single_page_app(root, &paths);
             by_root.insert(root.to_string(), package);
+            manifests.insert(root.to_string(), manifest);
         }
         let mut packages = Packages { by_root };
         let routers: Vec<String> = files
@@ -117,9 +154,23 @@ impl Packages {
             .filter(|(path, _)| !skipped_path(path) && is_app_router_file(path))
             .map(|(path, _)| packages.of(path).root.clone())
             .collect();
-        for root in routers {
-            if let Some(package) = packages.by_root.get_mut(&root) {
+        for root in &routers {
+            if let Some(package) = packages.by_root.get_mut(root) {
                 package.app_router = true;
+            }
+        }
+        let used_by_routers: BTreeSet<&str> = routers
+            .iter()
+            .filter_map(|root| manifests.get(root))
+            .flat_map(|m| m.depends_on.iter().map(String::as_str))
+            .collect();
+        for (root, manifest) in &manifests {
+            let used = manifest
+                .name
+                .as_deref()
+                .is_some_and(|name| used_by_routers.contains(name));
+            if let Some(package) = packages.by_root.get_mut(root) {
+                package.app_router_dependency = used && !package.app_router;
             }
         }
         packages
@@ -146,18 +197,56 @@ fn manifest_root(path: &str) -> Option<&str> {
     path.strip_suffix("/package.json")
 }
 
-/// Whether a `package.json` builds with a single-page app tool and lists no server framework.
-fn is_single_page_app(manifest: &str) -> bool {
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(manifest) else {
-        return false;
-    };
-    let names: Vec<&str> = DEPENDENCY_LISTS
-        .iter()
-        .filter_map(|list| json.get(*list).and_then(|v| v.as_object()))
-        .flat_map(|deps| deps.keys().map(String::as_str))
-        .collect();
-    names.iter().any(|n| SPA_BUILDERS.contains(n))
-        && !names.iter().any(|n| SERVER_FRAMEWORKS.contains(n))
+/// What the runtime decision reads from one `package.json`. One that cannot be read holds
+/// nothing, so it is never a single-page app and names no dependency.
+#[derive(Debug, Default)]
+struct Manifest {
+    name: Option<String>,
+    /// Every name in any dependency list.
+    depends_on: BTreeSet<String>,
+    /// The names in `dependencies` and `devDependencies`.
+    builds_with: BTreeSet<String>,
+}
+
+impl Manifest {
+    fn read(text: &str) -> Self {
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(text) else {
+            return Manifest::default();
+        };
+        let names = |lists: &[&str]| -> BTreeSet<String> {
+            lists
+                .iter()
+                .filter_map(|list| json.get(*list).and_then(|v| v.as_object()))
+                .flat_map(|deps| deps.keys().cloned())
+                .collect()
+        };
+        Manifest {
+            name: json
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+            depends_on: names(DEPENDENCY_LISTS),
+            builds_with: names(BUILD_LISTS),
+        }
+    }
+
+    /// Whether the package at `root` is a single-page app: a build tool with its HTML entry in
+    /// `paths`, and no server framework.
+    fn single_page_app(&self, root: &str, paths: &BTreeSet<&str>) -> bool {
+        let built = SPA_BUILDERS.iter().any(|(tool, entry)| {
+            let entry = if root.is_empty() {
+                (*entry).to_string()
+            } else {
+                format!("{root}/{entry}")
+            };
+            self.builds_with.contains(*tool) && paths.contains(entry.as_str())
+        });
+        built
+            && !self
+                .depends_on
+                .iter()
+                .any(|n| SERVER_FRAMEWORKS.contains(&n.as_str()))
+    }
 }
 
 /// Whether `path` is an app router page or layout (`app/**/page.*`, `app/**/layout.*`).

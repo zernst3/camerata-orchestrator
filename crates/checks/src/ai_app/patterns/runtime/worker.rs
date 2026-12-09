@@ -7,8 +7,8 @@
 //! - **Python:** a Celery task (`@shared_task`, or `@<app>.task` in a file that imports Celery)
 //!   or a Dramatiq actor (`@dramatiq.actor`, or `@actor` in a file that imports Dramatiq).
 //!
-//! Python run in the browser (Pyodide, PyScript) is flagged too, so the caller never calls such
-//! a file server code.
+//! Python run in the browser (Pyodide, PyScript, Brython) is flagged too, so the caller never
+//! calls such a file server code.
 
 use crate::ai_app::patterns::code::{word_boundary, CodeView};
 
@@ -52,7 +52,7 @@ fn view_words(code: &str, word: &str) -> Vec<usize> {
 pub(super) struct PythonSignals {
     /// It defines a Celery task or a Dramatiq actor.
     pub queue_task: bool,
-    /// It imports Pyodide, PyScript or the browser's `js` module.
+    /// It imports Pyodide, PyScript, Brython's `browser` module or the browser's `js` module.
     pub in_browser: bool,
 }
 
@@ -67,6 +67,7 @@ pub(super) fn python_signals(path: &str, content: &str) -> Option<PythonSignals>
         "pyscript",
         "import js",
         "from js",
+        "browser",
     ];
     if !HINTS.iter().any(|h| content.contains(h)) {
         return Some(PythonSignals::default());
@@ -77,11 +78,32 @@ pub(super) fn python_signals(path: &str, content: &str) -> Option<PythonSignals>
     let decorated = |name: &str| statements.iter().any(|s| decorator_is(s, name));
     let celery = decorated("shared_task") || (imports("celery") && decorated(".task"));
     let dramatiq = decorated("dramatiq.actor") || (imports("dramatiq") && decorated("actor"));
-    let in_browser = ["js", "pyodide", "pyscript"].iter().any(|m| imports(m));
+    let in_browser = BROWSER_MODULES
+        .iter()
+        .any(|m| statements.iter().any(|s| imports_top_level(s, m)));
     Some(PythonSignals {
         queue_task: celery || dramatiq,
         in_browser,
     })
+}
+
+/// The top-level Python modules that only exist in a browser: the browser's `js` module, Pyodide,
+/// PyScript and Brython's `browser` module.
+const BROWSER_MODULES: &[&str] = &["js", "pyodide", "pyscript", "browser"];
+
+/// Whether a statement imports the top-level module `module` or a submodule of it
+/// (`from browser.html import DIV`), never a module of that name inside a package.
+fn imports_top_level(statement: &str, module: &str) -> bool {
+    let top = |path: &str| path.split('.').next() == Some(module);
+    let words: Vec<&str> = statement
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+        .collect();
+    match words.as_slice() {
+        ["import", names @ ..] => names.iter().any(|n| top(n)),
+        ["from", name, "import", ..] => top(name),
+        _ => false,
+    }
 }
 
 /// Whether a statement imports `module` (or a submodule of it, or a local module of that name:

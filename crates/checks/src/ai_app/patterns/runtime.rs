@@ -21,8 +21,11 @@
 //!    in a package with no app router. In a package with an app router (any `app/**/page.*` or
 //!    `app/**/layout.*` in that package), a `src/components/` file without `"use client"` is a
 //!    server component unless a client component imports it, so its path decides nothing there.
-//!    In a single-page app package (built with Vite or Create React App, with no server
-//!    framework, see [`Package`]), every file under the package's `src/` is browser code.
+//!    In a single-page app package (Vite or Create React App in `dependencies` or
+//!    `devDependencies`, the tool's HTML entry and no server framework, see [`Package`]), every
+//!    file under the package's `src/` is browser code. A package an app router package depends
+//!    on by name (a workspace component package) is read like an app router package: neither its
+//!    `src/components/` nor its `src/` is browser code by path.
 //! 5. **Imports.** A file the steps above leave open is settled by its importers, repeated until
 //!    nothing changes. Imported only by browser code, it is browser code. Imported only by code
 //!    of one other runtime, it runs there. Imported only by server-side code of several runtimes,
@@ -40,7 +43,8 @@
 //!
 //! Python runs on the product owner's side: a file that defines a Celery task or a Dramatiq actor
 //! runs as a worker, any other file is server code. Two cases are not determined: a file that
-//! imports Pyodide or PyScript (Python in the browser), and a file the highlighter cannot read.
+//! imports Pyodide, PyScript or Brython's `browser` module (Python in the browser), and a file
+//! the highlighter cannot read.
 
 mod packages;
 mod worker;
@@ -78,8 +82,8 @@ pub const BOTH_SIDES: &str = "the file is imported by both browser code and serv
      may run on both sides";
 
 /// Why a Python file that imports Pyodide or PyScript is not determined.
-pub const PYTHON_IN_BROWSER: &str = "the file imports Pyodide or PyScript, so it may run in the \
-     browser; the code does not show which";
+pub const PYTHON_IN_BROWSER: &str = "the file imports Pyodide, PyScript or Brython's browser \
+     module, so it may run in the browser; the code does not show which";
 
 /// Why a Python file the highlighter could not read is not determined.
 pub const PYTHON_UNREADABLE: &str = "the file could not be read within the highlighter's limits \
@@ -120,14 +124,20 @@ pub fn path_runtime_in(path: &str, content: &str, package: &Package) -> Fact<Run
         return Fact::determined(Runtime::Server);
     }
     let components = pair("src", "components");
+    // A package an app router package depends on may hold server components: neither its
+    // components folder nor its src/ is browser code by path.
+    let open_by_path = package.app_router || package.app_router_dependency;
     let browser = dirs.contains(&"pages")
-        || (!package.app_router && components)
-        || (package.single_page_app && package.in_src(path));
+        || (!open_by_path && components)
+        || (!open_by_path && package.single_page_app && package.in_src(path));
     if browser {
         return Fact::determined(Runtime::Browser);
     }
     if package.app_router && components {
         return because(APP_ROUTER_COMPONENT);
+    }
+    if package.app_router_dependency && components {
+        return because(APP_ROUTER_DEPENDENCY);
     }
     not_shown()
 }
