@@ -2235,8 +2235,8 @@ pub async fn audit_repos_controlled(
     // session file; the sink remembers each session id so source deletion can remove exactly
     // those files. The Api backend never spawns `claude`, so it records nothing.
     // This entry point has no run folder and no project, so its sessions have no list on disk to
-    // keep (#889): a caller that can reach the Claude Code backend through it must refuse that
-    // backend first (`camerata repeatability` does; every other caller keeps its own list).
+    // keep (#889): a caller that can reach the Claude Code backend through it must keep its own
+    // list instead (`camerata repeatability` builds its model with a saved run's list, #907).
     let sessions = crate::llm::SessionSink::new();
     let llm = build_llm(creds, llm_backend, ledger).with_session_sink(sessions.clone());
     let (mut report, manifest) = audit_repos_with_llm_controlled(
