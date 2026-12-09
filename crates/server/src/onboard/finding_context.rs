@@ -429,10 +429,13 @@ fn describe(
     };
 
     // The block goes to the operator's screen (and screen shares), so it is redacted like every
-    // other surface that shows client code: the whole block at once (a multi-line key body is
-    // only recognisable as a block), then re-split. The `\n` count is preserved, so line
-    // numbers hold.
-    let lines = redact_block(&slice_lines(&source, block.start_line, block.end_line));
+    // other surface that shows client code: the WHOLE FILE at once, then the block is cut from
+    // it. A multi-line key body is only recognisable as a block, and a wallet key whose wallet
+    // word sits above the block only with the file (#856 story 3). The `\n` count is preserved,
+    // so line numbers hold.
+    let all: Vec<String> = source.lines().map(str::to_string).collect();
+    let redacted = redact_block(&all).join("\n");
+    let lines = slice_lines(&redacted, block.start_line, block.end_line);
     // The staleness check compares the line AS DISPLAYED (redacted with its block): a caller's
     // `expect` must not be able to probe text the display hides.
     let displayed = line
@@ -713,5 +716,29 @@ mod tests {
         let never_created = tmp.path().join("not-a-real-checkout");
         let outcome = lookup(&never_created, "src/lib.rs", 1, None).await;
         assert_eq!(outcome, FindingContextOutcome::FileMissing);
+    }
+
+    /// A wallet key whose wallet word sits above its enclosing block (#856 story 3, review round
+    /// 2): the block is cut from the file redacted as a whole, so the key never shows.
+    #[tokio::test]
+    async fn a_key_named_only_above_its_block_is_masked_in_the_block() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = camerata_secrets::fixtures::wallet_hex_key(420);
+        write(
+            tmp.path(),
+            "src/payout.ts",
+            &format!("// payout wallet\nfunction k() {{\n  return \"{key}\";\n}}\n"),
+        );
+        match lookup(tmp.path(), "src/payout.ts", 3, None).await {
+            FindingContextOutcome::Ok {
+                lines, start_line, ..
+            } => {
+                assert_eq!(start_line, 2, "the block starts below the wallet word");
+                let shown = lines.join("\n");
+                assert!(!shown.contains(&key[2..]), "the key showed");
+                assert!(shown.contains("(64 hex chars, private signing material)"));
+            }
+            other => panic!("expected Ok, got {other:?}"),
+        }
     }
 }
