@@ -429,7 +429,8 @@ impl ModelsRecord {
     /// pieces are replayed under the check they were answered under: a piece answered from the
     /// whole checklist read no rule file, so checking it with the index on would leave every
     /// rule of it not completed on every resume. A run saved before the setting was recorded
-    /// reads as off.
+    /// reads as off. Call it after [`Self::hold_finder`]: a run held to the engine reads no
+    /// checklist, so the value is held but no note is returned (#885).
     pub fn hold_finder_rule_index(
         &self,
         controls: &mut crate::cost_cap::RunControls,
@@ -437,7 +438,9 @@ impl ModelsRecord {
         let recorded = self.finder_rule_index;
         let differs = controls.review.finder_rule_index != recorded;
         controls.review.finder_rule_index = recorded;
-        differs.then(|| {
+        let reads_a_checklist =
+            controls.finder == crate::ai_audit::agent_finder::FinderChoice::Agent;
+        (differs && reads_a_checklist).then(|| {
             format!(
                 "The rule index stays {}, the setting this run started with.",
                 if recorded { "on" } else { "off" }

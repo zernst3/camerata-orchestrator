@@ -5617,13 +5617,45 @@ or any model is called. On the command line `--finder-rule-index` is refused wit
 `client_lock::rule_index_refusal` (agent finder and setting on and client engagement) runs in
 `client_lock_refusal_for_scan` on both audit routes and in `refusal_for_run_models` on every resume,
 and the step-models route refuses turning it on for a client engagement (turning it off is always
-allowed). The text is `client_lock::RULE_INDEX_REFUSAL`; it starts with the prefix the desktop
-matches and names the fix on both surfaces.
+allowed). The text of a fresh start is `client_lock::RULE_INDEX_REFUSAL`: the reason
+(`client_lock::RULE_INDEX_REASON`) and the fix "Set Rule index to Off in Inspection settings (on the
+command line, leave out --finder-rule-index), or turn off Client engagement ...". Both start with the
+prefix the desktop matches.
+
+**A resume refused for the rule index gives a resume's fix (#885).** A resume keeps the setting the
+run started with, and with the project's Rule index On the lock at the start of the job refuses
+first, so the resume check is reached with the project already Off, or on the Engine finder (where
+`hold_finder` puts the run back on the Agent finder): "set Rule index to Off" would be the wrong
+advice, and so would the backend and models fix. So `refusal_for_run_models`
+says which kind it refused (`RunModelsRefusal::Models` with its reason, or
+`RunModelsRefusal::RuleIndex`), and both resume callers word it with
+`RunModelsRefusal::worded(model_fix, rule_index_fix)`. A model refusal gets the model fix (the
+cockpit's `APP_CLIENT_LOCK_FIX`, the command line's `RESUME_MODEL_LOCK_FIX`). A rule index refusal
+gets `RULE_INDEX_REASON` and the resume's own fix: in the cockpit
+`client_lock::APP_RESUME_RULE_INDEX_FIX` ("The run being resumed keeps the rule index it started
+with (on). Start a new inspection with Rule index Off, or turn off Client engagement if this is
+your own development and not client work."), on the command line `RESUME_RULE_INDEX_FIX` ("... Start
+a new run without `--finder-rule-index`, or with `--internal` ...", since a resume reloads the saved
+arguments). Models are checked first, so a resume with a refused model and the index on gets the
+model refusal and its fix. On the command line the rule index refusal cannot reach the resume today
+(the saved `--finder-rule-index` of a client run is refused by `checked_rule_index` before it), so
+`inspect_cmd::resume_client_lock_refusal` is tested directly
+(`inspect_cmd::resume_lock_tests`); the cockpit is tested through a whole resume
+(`a_cockpit_resume_refused_for_the_rule_index_shows_only_that_refusals_fix`).
+
+**The banner adds no hint to a rule index refusal (#885).** The cockpit's failure banner matches a
+client lock refusal by its prefix and normally adds the backend and models hint under it. A rule
+index refusal starts with `RULE_INDEX_REASON`, which the banner matches first
+(`RULE_INDEX_PREFIX`, pinned to the server text by a test) and gives no hint, since the server text
+already carries its own fix. A model refusal keeps the hint. The banner is tested with the real
+component (`rule_index_refusal_banner_tests`).
 
 **The run holds the setting it started with.** `ModelsRecord::finder_rule_index` (`run_store.rs`,
 serde default `false`) records it for an agent finder run, and a cockpit resume holds the controls to
 it with `hold_finder_rule_index`, beside `hold_finder`, and notes "The rule index stays off (on), the
-setting this run started with." when the project now says otherwise. A run saved before the field
+setting this run started with." when the project now says otherwise. A run held to the engine
+finder (by `hold_finder`, which runs first) gets no such note: the engine reads no checklist, so
+the setting changes nothing it does. The value is still held (#885). A run saved before the field
 existed reads as off, which every such run ran with. The command line holds it through the saved
 arguments. So a stored piece is always replayed under the check it was answered under: a piece
 answered from the whole checklist read no rule file, and checking it with the index on would leave
@@ -5685,10 +5717,15 @@ logs it when the run has no meter).
 **What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
 as `not_applicable` while their file was not read whole: answered from the index line alone. The
 piece report carries the same list, `FinderExtras::rule_index_answers` adds them up for the
-repository (rules asked, `not_applicable` answers and those from the index alone), and
-`FinderExtras::note_after_rules` writes one operator line to the ledger's runner notes:
-"<repo>: rule index: N of M rule answers were not applicable from the index line alone, without
-reading the rule's file (K not applicable in all)." Nothing is recorded with the index off.
+repository (rules asked, `not_applicable` answers and those from the index alone) and
+`FinderExtras::note_after_rules` records them in the scan ledger's own field for it,
+`finder_rule_index` (`ScanLedger::record_finder_rule_index`, one `FinderRuleIndexRecord` for each
+repository with `repo`, `rules_asked`, `not_applicable` and `not_applicable_from_index`), beside the
+finder's coverage block. It is operator only, like the coverage block: the diagnostic bundle
+carries it with the repository as a label and the counts as numbers, and no client package reads
+it. It no longer rides in the runner notes, a section for spend the ledger cannot count (#885).
+Nothing is recorded with the index off, and a ledger saved before the field existed reads as
+having none.
 
 **Not changed by it.** The plan only figures (`run/plan.rs`) still size the room with the whole
 checklist, so the estimate stays on the safe side while the setting is experimental; it is re-priced

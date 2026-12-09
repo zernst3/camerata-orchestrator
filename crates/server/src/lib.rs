@@ -3737,7 +3737,15 @@ pub(crate) async fn start_audit_job(
                             &run_controls,
                         ) {
                             store.discard_segment();
-                            body_jobs.fail(&body_jid, format!("{why} {APP_CLIENT_LOCK_FIX}"));
+                            // The app's model fix for a model refusal; the resume's own fix for
+                            // the rule index the run keeps (#885).
+                            body_jobs.fail(
+                                &body_jid,
+                                why.worded(
+                                    APP_CLIENT_LOCK_FIX,
+                                    crate::client_lock::APP_RESUME_RULE_INDEX_FIX,
+                                ),
+                            );
                             return;
                         }
                         // The version check, on the models the resumed run will call (the kept
