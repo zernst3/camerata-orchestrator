@@ -8,6 +8,7 @@ use base64::Engine;
 use regex::Regex;
 
 use crate::firebase::{TwinContext, LINE_PREFIX_CAP, WINDOW};
+use crate::key_material;
 use crate::shapes::{self, is_supabase_dsn, shapes_for_rule, SecretShape};
 use crate::twins::{classify, is_sealed_ciphertext, names_a_secret, Twin};
 
@@ -172,6 +173,18 @@ fn collect_group(
             whole.range()
         };
         push(out, text, shape, span, group.range(), None);
+    }
+}
+
+/// Key material shapes ([`crate::key_material`]): the finder already chose span and value.
+fn collect_candidates(
+    out: &mut Vec<SecretMatch>,
+    text: &str,
+    shape: SecretShape,
+    candidates: Vec<key_material::Candidate>,
+) {
+    for (span, value) in candidates {
+        push(out, text, shape, span, value, None);
     }
 }
 
@@ -510,6 +523,18 @@ fn collect(out: &mut Vec<SecretMatch>, text: &str, shapes: &[SecretShape], path:
             }
             SecretShape::PgPassPassword => {
                 collect_group(out, text, shape, shapes::re_pgpass(), false)
+            }
+            SecretShape::WalletPrivateKeyHex => {
+                collect_candidates(out, text, shape, key_material::wallet_hex_keys(text))
+            }
+            SecretShape::Bip39RecoveryPhrase => {
+                collect_candidates(out, text, shape, key_material::recovery_phrases(text))
+            }
+            SecretShape::SolanaKeypairBytes => {
+                collect_candidates(out, text, shape, key_material::solana_keypairs(text))
+            }
+            SecretShape::EncryptedKeystore => {
+                collect_candidates(out, text, shape, key_material::keystore_ciphertexts(text))
             }
             SecretShape::NamedSecretLiteral => {
                 collect_group(out, text, shape, shapes::re_named_literal(), false);

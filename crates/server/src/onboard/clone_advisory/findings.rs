@@ -38,7 +38,9 @@ pub fn violating_option_id(rule: CloneRule) -> &'static str {
 
 /// A token text safe to put between backticks in a sentence.
 fn quoted(text: &str) -> String {
-    let flat: String = text
+    // A token is a fragment cut from a client file, so it is redacted as one BEFORE the cut to 40
+    // characters: a 64-hex key cut short is no longer recognisable (#856 story 3).
+    let flat: String = camerata_secrets::redact_fragment_for_client(text)
         .chars()
         .map(|c| if c == '`' || c.is_control() { '\'' } else { c })
         .take(40)
@@ -99,17 +101,19 @@ fn bare(concept: &str) -> &str {
     concept
 }
 
-/// The first source line of a site, trimmed and capped, or empty when the file is missing.
+/// The first source line of a site, trimmed and capped, or empty when the file is missing. The
+/// line is cut from the file redacted as a whole, so a key known only by its context (a wallet
+/// word on the line above) never shows (#856 story 3).
 fn first_line(site: &Site, files: &[(String, String)]) -> String {
     files
         .iter()
         .find(|(path, _)| *path == site.path)
         .and_then(|(_, content)| {
-            content
+            crate::onboard::redact::redact_visible_for_client(content)
                 .lines()
                 .nth((site.start_line as usize).saturating_sub(1))
+                .map(|line| crate::onboard::redact::snippet_from_line(line, 200))
         })
-        .map(|line| crate::onboard::redact::snippet_from_line(line, 200))
         .unwrap_or_default()
 }
 
@@ -438,4 +442,43 @@ pub fn not_assessed_row(
     };
     crate::onboard::redact::redact_finding(&mut finding);
     finding
+}
+
+#[cfg(test)]
+mod key_context_tests {
+    //! A clone finding quotes single tokens and a site's first line, each cut from the client's
+    //! files. Neither may carry a wallet key whose wallet word is elsewhere (#856 story 3, review
+    //! round 2). Every key here is made up at runtime by `camerata_secrets::fixtures`.
+
+    use super::*;
+
+    /// Whether `text` holds any 12-character run of `key`'s hex body: a cut key still leaks.
+    fn holds_part_of(text: &str, key: &str) -> bool {
+        let body = &key[2..];
+        (0..=body.len() - 12).any(|i| text.contains(&body[i..i + 12]))
+    }
+
+    #[test]
+    fn a_quoted_token_that_is_a_key_is_masked_before_it_is_cut() {
+        let key = camerata_secrets::fixtures::wallet_hex_key(460);
+        let shown = quoted(&format!("\"{key}\""));
+        assert!(!holds_part_of(&shown, &key), "part of the key shows");
+    }
+
+    #[test]
+    fn a_first_line_whose_key_is_named_above_shows_no_key() {
+        let key = camerata_secrets::fixtures::wallet_hex_key(461);
+        let files = vec![(
+            "src/payout.ts".to_string(),
+            format!("// payout wallet\nexport const k = () =>\n  \"{key}\";\n"),
+        )];
+        let site = Site {
+            path: "src/payout.ts".to_string(),
+            start_line: 3,
+            end_line: 3,
+        };
+        let shown = first_line(&site, &files);
+        assert!(!holds_part_of(&shown, &key), "part of the key shows");
+        assert!(shown.contains("private signing material"));
+    }
 }

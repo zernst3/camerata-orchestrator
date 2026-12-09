@@ -95,6 +95,30 @@ fn const_name(line: &str) -> Option<&str> {
     rest.split(':').next().map(str::trim)
 }
 
+/// Whether a `const` line declares a text constant (`&str`), which cannot hold a wait table.
+fn is_text_const(line: &str) -> bool {
+    let Some((_, ty)) = line.split_once(':') else {
+        return false;
+    };
+    let ty = ty.split('=').next().unwrap_or("").trim();
+    ty == "&str" || ty == "&'static str"
+}
+
+#[test]
+fn a_text_constant_is_not_a_wait_table_but_a_number_or_list_is() {
+    assert!(is_text_const("pub const NO_SCHEDULE: &str ="));
+    assert!(is_text_const(
+        "pub const SCHEDULED_SPEND_HELP: &'static str = \"x\";"
+    ));
+    assert!(!is_text_const(
+        "pub const BACKOFF_SCHEDULE: [u64; 3] = [2, 8, 30];"
+    ));
+    assert!(!is_text_const(
+        "const WAIT_OUT: Duration = Duration::from_secs(1800);"
+    ));
+    assert!(!is_text_const("pub const JITTER: u8 = 20;"));
+}
+
 #[test]
 fn only_the_retry_module_declares_a_wait_table() {
     const TABLE_WORDS: [&str; 7] = [
@@ -113,6 +137,11 @@ fn only_the_retry_module_declares_a_wait_table() {
         }
         for (n, line) in text.lines().enumerate() {
             if let Some(name) = const_name(line) {
+                // A text constant (a message, a help line) is never a wait table, so a name like
+                // `NO_SCHEDULE` for the schedule command's message does not count.
+                if is_text_const(line) {
+                    continue;
+                }
                 if TABLE_WORDS.iter().any(|w| name.contains(w)) {
                     hits.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
                 }

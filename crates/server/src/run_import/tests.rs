@@ -12,6 +12,7 @@ use super::*;
 use crate::onboard::{AuditedRef, CoverageNote, Finding, ScanReport};
 
 mod parity;
+mod raw_model_input;
 mod real_run;
 
 pub(super) const RUN: &str = "run-acme-20261126-0001";

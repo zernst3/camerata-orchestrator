@@ -12,11 +12,19 @@
 //! the `.env` family, key and certificate files, private SSH keys, `.git-credentials` (always),
 //! `.netrc` and `.pypirc`; the package registry configs (`.npmrc`, `.yarnrc.yml`); and any file
 //! with "secret" or "credentials" in its name UNLESS it has a known source code extension
-//! ([`SOURCE_EXTENSIONS`], one list for both words): `config/secrets.yml`, `secrets.tfvars`, a bare
-//! `secrets` and `credentials.json` stay out, while `src/secrets_manager.rs`, `credentials.rs` and
-//! `credentials.spec.ts` are copied (leaving them out would break the build or skip the test
-//! without a word). The rule leaves out what it does not know: a name with one of those words and
-//! an extension nobody listed is out, and the run record shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
+//! ([`SOURCE_EXTENSIONS`], one list for both words, with no shell or script-runner extension on
+//! it): `config/secrets.yml`, `secrets.tfvars`, a bare `secrets`, `credentials.json`,
+//! `credentials.sh` and `secrets.sh` stay out, while `src/secrets_manager.rs`, `credentials.rs`
+//! and `credentials.spec.ts` are copied (leaving them out would break the build or skip the test
+//! without a word). A name with a dotted `secret` or `secrets` part stays out whatever the
+//! extension (`prod.secret.exs`, `config.secrets.js`; #909), a dotted `credentials` part is a
+//! credentials file whatever the extension (`aws.credentials.js`), and a name the rules cannot
+//! settle stays out as unsure: a dotted part that merely holds one of the words
+//! (`prod.secret_key.exs`), or a first part that is exactly one of the words followed by a middle
+//! part that is not a code role (`secrets.prod.js`; `secrets.service.ts` and `secrets.spec.ts`
+//! are copied). The rule
+//! leaves out what it does not know: a name with one of those words and an extension nobody
+//! listed is out, and the run record shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
 //! really needs it; the record lists every opt-in. Every file left out is named, with the rule that
 //! matched ([`WorktreeCopy::left_out`]), so it never happens silently.
 //!
@@ -55,18 +63,32 @@ pub enum ExclusionRule {
     KeyOrCertificate,
     /// A private SSH key (`id_rsa`, `id_ed25519`).
     SshKey,
-    /// A credentials file: `.git-credentials` always, and any name with "credentials" in it and
-    /// no known source code extension (`credentials`, `credentials.json`).
+    /// A credentials file: `.git-credentials` always, any name with "credentials" in it and no
+    /// known source code extension (`credentials`, `credentials.json`, `credentials.sh`), and any
+    /// name with a dotted part that is exactly `credentials`, whatever the extension
+    /// (`aws.credentials.js`; EM ruling on PR 928).
     CredentialsFile,
     /// A login file for a package host (`.netrc`, `.pypirc`).
     PackageLogin,
     /// A file with "secret" in its name and no known source code extension (`config/secrets.yml`,
-    /// `secrets.tfvars`, `secrets`).
+    /// `secrets.tfvars`, `secrets`, `secrets.sh`).
     SecretNamedFile,
     /// A package registry config (`.npmrc`, `.yarnrc.yml`), which often holds a registry token.
     RegistryConfig,
     /// A name that is not valid text cannot be checked against the rules above.
     NameNotText,
+    /// A name with a dotted part (see [`dotted_parts`]) that is exactly `secret` or `secrets`,
+    /// whatever the extension (`prod.secret.exs`, `config.secrets.js`; #909). Kept apart from
+    /// [`ExclusionRule::SecretNamedFile`] so the run record never says such a file has no source
+    /// code extension when it has one.
+    DottedSecretPart,
+    /// A name the rules cannot tell from source code, so it stays out and the run record says the
+    /// rule was unsure (#909, fail closed): a dotted part that holds "secret" or "credentials"
+    /// without being exactly one of the words (`prod.secret_key.exs`, `aws.credentials_v2.js`),
+    /// or a first part that is exactly `secret`, `secrets` or `credentials` followed by a middle
+    /// part that is not a code role (`secrets.prod.js`, `secret.local.exs`; see
+    /// [`CODE_ROLE_PARTS`]).
+    UnsureSecretName,
 }
 
 impl ExclusionRule {
@@ -85,6 +107,14 @@ impl ExclusionRule {
                 "a package registry config (.npmrc or .yarnrc.yml), which often holds a token"
             }
             ExclusionRule::NameNotText => "a name that is not valid text and cannot be checked",
+            ExclusionRule::DottedSecretPart => {
+                "a name with \"secret\" or \"secrets\" as a dotted part, left out whatever its \
+                 extension"
+            }
+            ExclusionRule::UnsureSecretName => {
+                "a name that may name a secret or credentials file (unsure, so left out to be \
+                 safe; a job can opt it in if it is source code)"
+            }
         }
     }
 }
@@ -249,12 +279,44 @@ struct Counts {
 /// secret manager module, a test of secret rotation). Any other extension, none at all included,
 /// leaves the file out. A file the list does not know is out and named in the run record, which
 /// is the safe side: leaving too much out is visible, copying too much is not.
+///
+/// No shell or script-runner extension is on it (`sh`, `bash`, `zsh`, `fish`, `ksh`, `ps1`,
+/// `psm1`, `bat`, `cmd`; the product owner's ruling on #909): a `credentials.sh` or `secrets.sh`
+/// very often holds `export ACME_API_KEY=...` lines, and the install step has network.
 pub const SOURCE_EXTENSIONS: &[&str] = &[
     "rs", "py", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "go", "java", "kt", "kts",
     "scala", "groovy", "rb", "php", "cs", "fs", "vb", "c", "h", "cc", "cpp", "cxx", "hpp", "hh",
     "m", "mm", "swift", "dart", "lua", "pl", "pm", "ex", "exs", "erl", "hs", "ml", "clj", "cljs",
-    "r", "jl", "vue", "svelte", "sh", "bash", "zsh",
+    "r", "jl", "vue", "svelte",
 ];
+
+/// The dotted parts of a lower-case name: every part between two dots, or after a leading dot,
+/// but never the first part of a name that does not start with a dot and never the extension.
+/// `prod.secret.exs` gives `secret`; `.secrets.ts` gives `secrets`; `secret.go` gives nothing.
+fn dotted_parts(base: &str) -> impl Iterator<Item = &str> {
+    let parts: Vec<&str> = base.split('.').collect();
+    let last = parts.len().saturating_sub(1);
+    parts.into_iter().take(last).skip(1)
+}
+
+/// The middle parts that mark a file as code in a role, not as config: `secrets.service.ts`,
+/// `secrets.spec.ts`, `credentials.test.ts` and the type file `secrets.d.ts` are copied (the
+/// product owner's round 3 ruling on #671 for code-role names; EM ruling on PR 928).
+pub const CODE_ROLE_PARTS: &[&str] = &["spec", "test", "service", "d"];
+
+/// Whether the first part of `base` is exactly `secret`, `secrets` or `credentials` and is
+/// followed by at least one middle part that is not in [`CODE_ROLE_PARTS`] (`secrets.prod.js`,
+/// `secret.local.exs`, `credentials.prod.js`). Such a name may be per-environment config written
+/// in a source language, so it fails closed. `secret.go` (no middle part) is not matched.
+fn secret_first_part_with_config_role(base: &str) -> bool {
+    let parts: Vec<&str> = base.split('.').collect();
+    let [first, middle @ .., _extension] = parts.as_slice() else {
+        return false;
+    };
+    matches!(*first, "secret" | "secrets" | "credentials")
+        && !middle.is_empty()
+        && !middle.iter().all(|part| CODE_ROLE_PARTS.contains(part))
+}
 
 /// The rule that keeps the file named `name` out of the copy, or `None` when it is copied. Letter
 /// case is ignored. The install step has network, so a secret in the copy could leave the
@@ -264,6 +326,7 @@ pub const SOURCE_EXTENSIONS: &[&str] = &[
 pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
     let base = name.to_ascii_lowercase();
     let extension = base.rsplit_once('.').map(|(_, ext)| ext);
+    let has_source_extension = extension.is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext));
     if base == ".env" || base.starts_with(".env.") {
         Some(ExclusionRule::EnvFile)
     } else if matches!(extension, Some("pem" | "key" | "p12" | "pfx")) {
@@ -271,18 +334,26 @@ pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
     } else if base == "id_rsa" || base == "id_ed25519" {
         Some(ExclusionRule::SshKey)
     } else if base == ".git-credentials"
-        || (base.contains("credentials")
-            && !extension.is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext)))
+        || dotted_parts(&base).any(|part| part == "credentials")
+        || (base.contains("credentials") && !has_source_extension)
     {
+        // A dotted `credentials` part is the hard rule, as for `secret` (EM ruling on PR 928).
         Some(ExclusionRule::CredentialsFile)
     } else if base == ".netrc" || base == ".pypirc" {
         Some(ExclusionRule::PackageLogin)
     } else if base == ".npmrc" || base == ".yarnrc.yml" {
         Some(ExclusionRule::RegistryConfig)
-    } else if base.contains("secret")
-        && !extension.is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
-    {
+    } else if dotted_parts(&base).any(|part| part == "secret" || part == "secrets") {
+        // A dotted `secret` or `secrets` part leaves the name out whatever the extension (#909).
+        Some(ExclusionRule::DottedSecretPart)
+    } else if base.contains("secret") && !has_source_extension {
         Some(ExclusionRule::SecretNamedFile)
+    } else if dotted_parts(&base)
+        .any(|part| part.contains("secret") || part.contains("credentials"))
+        || secret_first_part_with_config_role(&base)
+    {
+        // Fail closed: the name may name a secret file and the rules cannot settle it.
+        Some(ExclusionRule::UnsureSecretName)
     } else {
         None
     }
@@ -406,3 +477,7 @@ fn copy_link(_source: &Path, _target: &Path) -> io::Result<()> {
 #[cfg(test)]
 #[path = "copy_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "copy_script_tests.rs"]
+mod script_tests;
