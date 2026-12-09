@@ -11788,6 +11788,21 @@ and the server's `POST /api/inspections/:id/resume` (the cockpit's **Run what re
 cockpit's scan job are two pipelines that call the same steps; the resume logic, the journal, the
 checks and the estimate are shared, not copied.
 
+*The lock is free before the job reads its end (#942).* The cockpit's scan job (`start_audit_job`)
+lets go of the run's lock before the job reads done or failed, on every way out of its body. The
+body ends by calling `JobStore::finish` or `JobStore::fail`, but what it holds is let go only when
+its future ends: the run store (the lock, and the end of its segment written to `run.json` on drop),
+the model seam that shares it and the run control it is attached to. So the job's runner holds the
+end (`JobStore::hold_end`) while the body runs and applies it (`JobStore::release_end`) once the
+body's future has ended, and the run control lets go of the store when the body ends
+(`ReleaseStoreOnDrop`), since the cancel watch's task can hold the control a moment longer. A
+plan of "Run what remains" made the instant the job reads its end is therefore never refused as
+busy, and the `run.json` it reads already holds the segment's end. This holds for a panic too: the
+panic guard's own `fail` is held the same way. The synchronous route (`onboard_audit_in_run`) saves
+no run, so it holds no lock. The cockpit's Stop is the one exception: `JobStore::cancel` marks the
+job cancelled at the click, while the body is still on its way out, so a resume asked in that
+moment can still be refused as busy and goes ahead when asked again.
+
 **Resume rules** (`run_store::check_resume`, the one function behind both the command line and the
 cockpit; each refusal is a plain sentence naming what differs). In the order the code checks them:
 

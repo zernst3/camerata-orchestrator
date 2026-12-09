@@ -1,0 +1,244 @@
+//! A job's end, held until the job's body has let go of what it held (#942).
+//!
+//! The scan job's body ends by calling [`JobStore::finish`] or [`JobStore::fail`], on every way
+//! out it has. What the body holds is let go only after that call, when its future ends: the run
+//! store, which holds the run's lock and writes the end of its segment to `run.json` when it is
+//! dropped, and the model seam and the session list that share it. A job that read done or failed
+//! before that had "Run what remains" refused as busy ("being worked on right now"), and a test
+//! that planned the resume at that instant failed now and then. So the job's runner holds the end
+//! ([`JobStore::hold_end`]) while the body runs and applies it ([`JobStore::release_end`]) once
+//! the body's future has ended: the job reads its end only after the run's lock is free. This
+//! holds for every way out of the body, the ones added later included, and for a panic (the
+//! panic guard's own `fail` is held the same way).
+//!
+//! The cockpit's Stop is not one of these ends: [`JobStore::cancel`] marks the job cancelled at
+//! the click, while the body is still on its way out.
+
+#[cfg(test)]
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
+use std::sync::PoisonError;
+
+#[cfg(test)]
+use super::JobState;
+use super::{JobStore, ScanReport};
+
+/// The end a job's body asked for while its end was held.
+#[derive(Debug, Clone)]
+pub(super) enum HeldEnd {
+    /// [`JobStore::finish`], with the report.
+    Finish(Box<ScanReport>),
+    /// [`JobStore::fail`], with the reason.
+    Fail(String),
+}
+
+/// Called with the job's id and state the instant a job reads its end (done or failed).
+#[cfg(test)]
+pub(crate) type EndHook = Arc<dyn Fn(&str, &JobState) + Send + Sync>;
+
+/// The hooks installed, each with the job store it watches (by the address of the store's jobs).
+#[cfg(test)]
+static END_HOOKS: Mutex<Vec<(usize, EndHook)>> = Mutex::new(Vec::new());
+
+/// Removes the hooks of one job store when dropped.
+#[cfg(test)]
+pub(crate) struct EndHookGuard(usize);
+
+#[cfg(test)]
+impl Drop for EndHookGuard {
+    fn drop(&mut self) {
+        END_HOOKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(key, _)| *key != self.0);
+    }
+}
+
+impl JobStore {
+    /// Hold the end of job `id` while its body runs: [`Self::finish`] and [`Self::fail`] keep it
+    /// until [`Self::release_end`]. The last end asked for is the one applied, as it would have
+    /// been had each been applied in turn.
+    pub(crate) fn hold_end(&self, id: &str) {
+        if let Some(meta) = self
+            .job_meta
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(id)
+        {
+            meta.end_held = true;
+        }
+    }
+
+    /// The body of job `id` has ended and let go of what it held: stop holding its end and apply
+    /// the end it asked for, if any.
+    pub(crate) fn release_end(&self, id: &str) {
+        let held = self
+            .job_meta
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(id)
+            .and_then(|meta| {
+                meta.end_held = false;
+                meta.held_end.take()
+            });
+        match held {
+            Some(HeldEnd::Finish(report)) => self.finish(id, *report),
+            Some(HeldEnd::Fail(message)) => self.fail(id, message),
+            None => {}
+        }
+    }
+
+    /// `end` kept on job `id` when its end is held (`None` comes back); otherwise `end` comes back,
+    /// to be applied now.
+    pub(super) fn keep_if_held(&self, id: &str, end: HeldEnd) -> Option<HeldEnd> {
+        let mut meta = self.job_meta.lock().unwrap_or_else(PoisonError::into_inner);
+        match meta.get_mut(id) {
+            Some(m) if m.end_held => {
+                m.held_end = Some(end);
+                None
+            }
+            _ => Some(end),
+        }
+    }
+
+    /// Which job store this is: every clone of a store shares its jobs, so they share the key.
+    #[cfg(test)]
+    fn store_key(&self) -> usize {
+        Arc::as_ptr(&self.inner).cast::<()>() as usize
+    }
+
+    /// Call `hook` each time a job of this store reads its end, until the guard is dropped. A test
+    /// checks what is true at that instant (the run's lock let go) without racing for it.
+    #[cfg(test)]
+    pub(crate) fn on_end_for_tests(&self, hook: EndHook) -> EndHookGuard {
+        let key = self.store_key();
+        END_HOOKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((key, hook));
+        EndHookGuard(key)
+    }
+
+    /// The job `id` now reads its end: the tests' hooks see it.
+    pub(super) fn ended(&self, id: &str) {
+        #[cfg(test)]
+        {
+            let key = self.store_key();
+            let hooks: Vec<EndHook> = END_HOOKS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, hook)| hook.clone())
+                .collect();
+            if let Some(job) = self.get(id) {
+                for hook in hooks {
+                    hook(id, &job);
+                }
+            }
+        }
+        #[cfg(not(test))]
+        let _ = id;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report() -> ScanReport {
+        ScanReport::gated(&["acme/api".to_string()])
+    }
+
+    #[test]
+    fn a_held_finish_reads_running_until_the_end_is_released() {
+        let store = JobStore::new();
+        let id = store.create("scan", None);
+        store.hold_end(&id);
+        store.finish(&id, report());
+        let job = store.get(&id).unwrap();
+        assert_eq!(job.status, "running");
+        assert!(job.report.is_none());
+        store.release_end(&id);
+        let job = store.get(&id).unwrap();
+        assert_eq!(job.status, "done");
+        assert!(job.report.is_some());
+    }
+
+    #[test]
+    fn a_held_fail_reads_running_until_the_end_is_released() {
+        let store = JobStore::new();
+        let id = store.create("scan", None);
+        store.hold_end(&id);
+        store.fail(&id, "the tool could not be provisioned");
+        assert_eq!(store.get(&id).unwrap().status, "running");
+        store.release_end(&id);
+        let job = store.get(&id).unwrap();
+        assert_eq!(job.status, "failed");
+        assert_eq!(
+            job.message.as_deref(),
+            Some("the tool could not be provisioned")
+        );
+    }
+
+    /// The panic guard fails a job whose body panicked after it finished: the last end wins, as
+    /// it did when each end was applied in turn.
+    #[test]
+    fn the_last_end_asked_for_is_the_one_applied() {
+        let store = JobStore::new();
+        let id = store.create("scan", None);
+        store.hold_end(&id);
+        store.finish(&id, report());
+        store.fail(&id, "The scan crashed unexpectedly");
+        store.release_end(&id);
+        assert_eq!(store.get(&id).unwrap().status, "failed");
+    }
+
+    #[test]
+    fn a_job_whose_end_is_not_held_reads_its_end_at_once() {
+        let store = JobStore::new();
+        let id = store.create("scan", None);
+        store.finish(&id, report());
+        assert_eq!(store.get(&id).unwrap().status, "done");
+        // Releasing with nothing held changes nothing.
+        store.release_end(&id);
+        assert_eq!(store.get(&id).unwrap().status, "done");
+    }
+
+    /// The cockpit's Stop marks the job cancelled at the click, held end or not, and an end the
+    /// body asks for afterwards never takes it back.
+    #[test]
+    fn a_cancel_is_not_held_and_stays_cancelled() {
+        let store = JobStore::new();
+        let id = store.create("scan", None);
+        store.hold_end(&id);
+        store.cancel(&id);
+        assert_eq!(store.get(&id).unwrap().status, "cancelled");
+        store.finish(&id, report());
+        store.release_end(&id);
+        assert_eq!(store.get(&id).unwrap().status, "cancelled");
+    }
+
+    /// The hook sees the job at the instant it reads its end, and only then.
+    #[test]
+    fn the_end_hook_sees_the_job_when_it_reads_its_end() {
+        let store = JobStore::new();
+        let id = store.create("scan", None);
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let _hook = {
+            let seen = seen.clone();
+            store.on_end_for_tests(Arc::new(move |_, job| {
+                seen.lock().unwrap().push(job.status.clone());
+            }))
+        };
+        store.hold_end(&id);
+        store.finish(&id, report());
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "a held end is not read yet"
+        );
+        store.release_end(&id);
+        assert_eq!(*seen.lock().unwrap(), vec!["done".to_string()]);
+    }
+}
