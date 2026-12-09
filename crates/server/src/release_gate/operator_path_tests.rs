@@ -34,7 +34,7 @@ fn osv_note(message: &str) -> CoverageNote {
 }
 
 /// A package from a report whose dependency audit ran (so the only dependency text is the notes).
-fn package_of(
+pub(super) fn package_of(
     notes: Vec<CoverageNote>,
     options: &ReportOptions,
     edit: impl FnOnce(&mut crate::onboard::ScanReport),
@@ -62,7 +62,7 @@ fn package_of(
 
 /// Every text a client of the package can read, by file: the PDF's data, every archive member's
 /// text, and every workbook string.
-fn client_texts(data_json: String, zip: &[u8]) -> BTreeMap<String, String> {
+pub(super) fn client_texts(data_json: String, zip: &[u8]) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     out.insert("PDF data".to_string(), data_json);
     let entries = read_zip_entries(zip).expect("the package is a zip");
@@ -80,7 +80,7 @@ fn client_texts(data_json: String, zip: &[u8]) -> BTreeMap<String, String> {
 }
 
 /// The PDF's data and the released zip of `package`.
-fn released(package: ProductPackage) -> (String, Vec<u8>) {
+pub(super) fn released(package: ProductPackage) -> (String, Vec<u8>) {
     let data_json = package.data_json.clone();
     let zip = release(package)
         .unwrap_or_else(|e| panic!("a package with fixed wording clears the gate: {e}"))
