@@ -1,26 +1,30 @@
-# Model tier table (#469, epic #385 AI spend review).
+# Capability band table of client models (#469, epic #385 AI spend review).
 #
-# Read by crates/rules/src/model_tiers.rs and compiled into the binary. A spend rule asks this
-# table whether a model id is top, mid or small tier; it never decides that itself. An id the
-# table does not list is unknown, and no spend rule fires on an unknown id.
+# Read by crates/rules/src/model_bands.rs and compiled into the binary. A spend rule asks this
+# table whether a model id the inspected app calls is in the strongest, balanced or fast band; it
+# never decides that itself. An id the table does not list is unknown, and no spend rule fires on
+# an unknown id.
+#
+# A capability band is not the engine's own "model tier" (the models Camerata itself runs). The
+# band words are the vendor-neutral ones the fleet already uses: strongest, balanced, fast.
 #
 # This file is NOT under principles/: the corpus loader reads every .toml there as a rule.
 #
 # Each [[model]] entry:
 #   ids       the base model ids exactly as the provider's model page lists them, lowercase.
 #             A dated or routed form resolves to its base (claude-x-20251001, claude-x@20251001,
-#             anthropic.claude-x-v1:0, us.anthropic.claude-x); see ModelTiers::lookup.
-#   tier      "top", "mid" or "small", relative to that provider's own current lineup.
-#   family    the provider's model family, so a rule can name a smaller tier of the same family.
-#   source    the https page the tier was confirmed on: the provider's own model overview.
+#             anthropic.claude-x-v1:0, us.anthropic.claude-x); see ModelBands::lookup.
+#   band      "strongest", "balanced" or "fast", relative to that provider's own current lineup.
+#   family    the provider's model family, so a rule can name a faster band of the same family.
+#   source    the https page the band was confirmed on: the provider's own model overview.
 #   confirmed the day the entry was checked against source, YYYY-MM-DD.
 # The loader refuses the whole table if an entry has no https source or no confirmed date, and
-# it refuses any other key, so this file holds tiers and nothing else.
+# it refuses any other key, so this file holds bands and nothing else.
 #
 # Review: the product owner session re-confirms every entry monthly, with the corpus freshness
-# review. Confirming means opening the source page, checking each id and its tier, adding new
+# review. Confirming means opening the source page, checking each id and its band, adding new
 # models and setting confirmed to that day. An entry older than warn_after_days is reported
-# stale by ModelTiers::stale.
+# stale by ModelBands::stale.
 #
 # Providers not yet in the table (2026-12-09): OpenAI, Google and Mistral. Their model pages
 # could not be reached from the session that built this table, so their ids stay unknown until
@@ -29,40 +33,40 @@
 # Days before an entry is stale: monthly.
 warn_after_days = 31
 
-# Anthropic. The overview page lists four current models. Tier from the page's own description
+# Anthropic. The overview page lists four current models. Band from the page's own description
 # of each:
-#   Claude Fable 5.2   "For demanding reasoning and long-horizon agentic work"           top
-#   Claude Opus 5.5    "For long-running agentic coding and knowledge work"              top
-#   Claude Sonnet 5.5  "The best combination of speed and intelligence"                  mid
-#   Claude Haiku 5.5   "For high-volume, latency-sensitive tasks such as classification"  small
+#   Claude Fable 5.2   "For demanding reasoning and long-horizon agentic work"           strongest
+#   Claude Opus 5.5    "For long-running agentic coding and knowledge work"              strongest
+#   Claude Sonnet 5.5  "The best combination of speed and intelligence"                  balanced
+#   Claude Haiku 5.5   "For high-volume, latency-sensitive tasks such as classification"  fast
 # Ids: the Claude API id and the Amazon Bedrock id from the page's Model IDs table (the Google
 # Cloud, Foundry and Claude Platform on AWS ids are the same as the Claude API id). Older models
-# the page lists without a description are not tiered here yet.
+# the page lists without a description are not banded here (a band by line would be a guess).
 
 [[model]]
 ids = ["claude-fable-5-2", "global.anthropic.claude-fable-5-2"]
-tier = "top"
+band = "strongest"
 family = "claude"
 source = "https://platform.claude.com/docs/en/about-claude/models/overview"
 confirmed = "2026-12-09"
 
 [[model]]
 ids = ["claude-opus-5-5", "anthropic.claude-opus-5-5"]
-tier = "top"
+band = "strongest"
 family = "claude"
 source = "https://platform.claude.com/docs/en/about-claude/models/overview"
 confirmed = "2026-12-09"
 
 [[model]]
 ids = ["claude-sonnet-5-5", "anthropic.claude-sonnet-5-5"]
-tier = "mid"
+band = "balanced"
 family = "claude"
 source = "https://platform.claude.com/docs/en/about-claude/models/overview"
 confirmed = "2026-12-09"
 
 [[model]]
 ids = ["claude-haiku-5-5", "anthropic.claude-haiku-5-5"]
-tier = "small"
+band = "fast"
 family = "claude"
 source = "https://platform.claude.com/docs/en/about-claude/models/overview"
 confirmed = "2026-12-09"

@@ -1,21 +1,26 @@
-//! The reviewed model tier table (#469, epic #385 AI spend review).
+//! The reviewed capability band table of client models (#469, epic #385 AI spend review).
 //!
-//! A spend rule such as "a top tier model is doing a simple job" has to know which model ids are
-//! top tier. That knowledge changes every few months, so it lives in one reviewed data file,
-//! `crates/rules/MODEL_TIERS.toml`, never in rule logic. Each entry maps the base model ids a
-//! provider's own model documentation page lists to a tier ([`ModelTier`]) and a `family`, with
-//! that page as its `source` and the day it was checked as `confirmed`.
+//! A spend rule such as "the strongest model is doing a simple job" has to know which model ids
+//! are in the strongest band. That knowledge changes every few months, so it lives in one reviewed
+//! data file, `crates/rules/MODEL_BANDS.toml`, never in rule logic. Each entry maps the base model
+//! ids a provider's own model documentation page lists to a capability band ([`ModelBand`]) and a
+//! `family`, with that page as its `source` and the day it was checked as `confirmed`.
+//!
+//! A capability band is how capable a model the inspected app calls is, relative to its
+//! provider's lineup. It is not the engine's own "model tier" (`camerata_api_types::ModelTier`,
+//! the models Camerata itself runs); the band words are the vendor-neutral ones of
+//! `camerata_fleet::CapabilityBand` (strongest, balanced, fast).
 //!
 //! The file is NOT under `principles/`: the corpus loader reads every `.toml` there as a rule,
 //! so the table sits beside `CORPUS_FRESHNESS.toml` and `CORPUS_LOCK.toml` instead. It is compiled
-//! into the binary ([`bundled_model_tiers`]), so a shipped app never depends on the source tree.
+//! into the binary ([`bundled_model_bands`]), so a shipped app never depends on the source tree.
 //!
-//! [`ModelTiers::lookup`] turns a model id as code writes it into [`TierLookup::Known`] or
-//! [`TierLookup::Unknown`]. Unknown is the answer for anything the table does not list (a new
+//! [`ModelBands::lookup`] turns a model id as code writes it into [`BandLookup::Known`] or
+//! [`BandLookup::Unknown`]. Unknown is the answer for anything the table does not list (a new
 //! release, a fine tune, a local model, an alias the table has not confirmed): a spend rule never
-//! guesses a tier, so it stays silent on an unknown id.
+//! guesses a band, so it stays silent on an unknown id.
 //!
-//! [`ModelTiers::stale`] reports entries whose `confirmed` date is older than the table's window,
+//! [`ModelBands::stale`] reports entries whose `confirmed` date is older than the table's window,
 //! the same way [`crate::CorpusFreshness::overdue`] reports rule domains. Like that module, it
 //! takes TODAY as a `(year, month, day)` argument and never reads a clock.
 
@@ -25,65 +30,66 @@ use std::collections::BTreeMap;
 use std::fmt;
 use thiserror::Error;
 
-/// The table as it ships, compiled in from `crates/rules/MODEL_TIERS.toml`.
-const BUNDLED_TABLE: &str = include_str!("../MODEL_TIERS.toml");
+/// The table as it ships, compiled in from `crates/rules/MODEL_BANDS.toml`.
+const BUNDLED_TABLE: &str = include_str!("../MODEL_BANDS.toml");
 
 /// The default freshness window in days: monthly, the product owner's re-confirmation cadence.
 const DEFAULT_WARN_AFTER_DAYS: u64 = 31;
 
-/// How capable a model is, relative to the other models its provider offers today.
+/// The capability band of a client app's model: how capable it is, relative to the other models
+/// its provider offers today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum ModelTier {
+pub enum ModelBand {
     /// The provider's most capable models.
-    Top,
-    /// The provider's balanced models.
-    Mid,
-    /// The provider's smallest and fastest models.
-    Small,
+    Strongest,
+    /// The provider's models that balance capability against speed.
+    Balanced,
+    /// The provider's fastest and most efficient models.
+    Fast,
 }
 
-impl fmt::Display for ModelTier {
+impl fmt::Display for ModelBand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            ModelTier::Top => "top",
-            ModelTier::Mid => "mid",
-            ModelTier::Small => "small",
+            ModelBand::Strongest => "strongest",
+            ModelBand::Balanced => "balanced",
+            ModelBand::Fast => "fast",
         })
     }
 }
 
 /// One reviewed row of the table.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelTierEntry {
+pub struct ModelBandEntry {
     /// The base model ids, lowercase, as the provider's page lists them (the API id and any
-    /// platform id). A dated or routed form of one resolves to it (see [`ModelTiers::lookup`]).
+    /// platform id). A dated or routed form of one resolves to it (see [`ModelBands::lookup`]).
     pub ids: Vec<String>,
-    pub tier: ModelTier,
-    /// The provider's model family (`claude`), so a rule can suggest a smaller tier of the same
+    pub band: ModelBand,
+    /// The provider's model family (`claude`), so a rule can suggest a faster band of the same
     /// family.
     pub family: String,
-    /// The https page the tier was confirmed on.
+    /// The https page the band was confirmed on.
     pub source: String,
     /// The day the entry was last confirmed against `source`, `YYYY-MM-DD`.
     pub confirmed: String,
 }
 
-/// The loaded table. Built only by [`ModelTiers::parse`], which refuses an entry it cannot vouch
+/// The loaded table. Built only by [`ModelBands::parse`], which refuses an entry it cannot vouch
 /// for, so every entry here has an https source, a real confirmed date and ids no other entry
 /// claims.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelTiers {
+pub struct ModelBands {
     warn_after_days: u64,
-    entries: Vec<ModelTierEntry>,
+    entries: Vec<ModelBandEntry>,
 }
 
 /// What the table says about one model id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TierLookup<'a> {
+pub enum BandLookup<'a> {
     /// The id is a listed base id, or a dated or routed form of one.
     Known {
-        entry: &'a ModelTierEntry,
+        entry: &'a ModelBandEntry,
         /// The listed base id the model id resolved to.
         base_id: &'a str,
     },
@@ -91,27 +97,27 @@ pub enum TierLookup<'a> {
     Unknown,
 }
 
-impl<'a> TierLookup<'a> {
-    /// The tier, or `None` for an unknown id.
-    pub fn tier(&self) -> Option<ModelTier> {
+impl<'a> BandLookup<'a> {
+    /// The band, or `None` for an unknown id.
+    pub fn band(&self) -> Option<ModelBand> {
         match self {
-            TierLookup::Known { entry, .. } => Some(entry.tier),
-            TierLookup::Unknown => None,
+            BandLookup::Known { entry, .. } => Some(entry.band),
+            BandLookup::Unknown => None,
         }
     }
 
-    /// The page the tier was confirmed on, or `None` for an unknown id.
+    /// The page the band was confirmed on, or `None` for an unknown id.
     pub fn source(&self) -> Option<&'a str> {
         match self {
-            TierLookup::Known { entry, .. } => Some(entry.source.as_str()),
-            TierLookup::Unknown => None,
+            BandLookup::Known { entry, .. } => Some(entry.source.as_str()),
+            BandLookup::Unknown => None,
         }
     }
 }
 
 /// An entry whose confirmation is older than the table's window.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StaleModelTier {
+pub struct StaleModelBand {
     /// The entry's first id, which names it.
     pub id: String,
     /// The recorded confirmed date, verbatim.
@@ -125,26 +131,26 @@ pub struct StaleModelTier {
 /// Why the table was refused. Each message names the entry (its position and first id) and the
 /// problem in a plain sentence.
 #[derive(Debug, Error, PartialEq)]
-pub enum ModelTiersError {
-    #[error("the model tier table is not valid TOML or has an unknown key: {0}")]
+pub enum ModelBandsError {
+    #[error("the model band table is not valid TOML or has an unknown key: {0}")]
     Toml(String),
-    #[error("the model tier table's warn_after_days must be at least 1")]
+    #[error("the model band table's warn_after_days must be at least 1")]
     ZeroWindow,
-    #[error("model tier entry {entry} has no ids")]
+    #[error("model band entry {entry} has no ids")]
     NoIds { entry: String },
-    #[error("model tier entry {entry} has the id {id:?}, which is not a lowercase model id")]
+    #[error("model band entry {entry} has the id {id:?}, which is not a lowercase model id")]
     BadId { entry: String, id: String },
-    #[error("model tier entry {entry} has no family")]
+    #[error("model band entry {entry} has no family")]
     NoFamily { entry: String },
-    #[error("model tier entry {entry} has no source; every tier needs the provider page it was confirmed on")]
+    #[error("model band entry {entry} has no source; every band needs the provider page it was confirmed on")]
     NoSource { entry: String },
-    #[error("model tier entry {entry} has the source {source_url:?}, which is not an https URL")]
+    #[error("model band entry {entry} has the source {source_url:?}, which is not an https URL")]
     SourceNotHttps { entry: String, source_url: String },
     #[error(
-        "model tier entry {entry} has no confirmed date; every tier needs the day it was checked"
+        "model band entry {entry} has no confirmed date; every band needs the day it was checked"
     )]
     NoConfirmed { entry: String },
-    #[error("model tier entry {entry} has the confirmed date {confirmed:?}, which is not a YYYY-MM-DD date")]
+    #[error("model band entry {entry} has the confirmed date {confirmed:?}, which is not a YYYY-MM-DD date")]
     ConfirmedNotADate { entry: String, confirmed: String },
     #[error("the model id {id:?} is listed by entry {first} and again by entry {second}")]
     DuplicateId {
@@ -177,7 +183,7 @@ struct RawTable {
 struct RawEntry {
     #[serde(default)]
     ids: Vec<String>,
-    tier: ModelTier,
+    band: ModelBand,
     #[serde(default)]
     family: String,
     source: Option<String>,
@@ -189,27 +195,27 @@ fn default_warn_after_days() -> u64 {
 }
 
 /// The shipped table, parsed. An error here is a broken release, so callers fail closed on it.
-pub fn bundled_model_tiers() -> Result<ModelTiers, ModelTiersError> {
-    ModelTiers::parse(BUNDLED_TABLE)
+pub fn bundled_model_bands() -> Result<ModelBands, ModelBandsError> {
+    ModelBands::parse(BUNDLED_TABLE)
 }
 
-impl ModelTiers {
+impl ModelBands {
     /// Parse and check table text. This is the one loader: it refuses the whole table if any
     /// entry lacks an https source or a confirmed date, has no ids or a malformed id or claims
     /// an id another entry already resolves. A partly trusted table is worse than none: a spend
-    /// rule would fire on a tier nobody confirmed.
-    pub fn parse(text: &str) -> Result<Self, ModelTiersError> {
+    /// rule would fire on a band nobody confirmed.
+    pub fn parse(text: &str) -> Result<Self, ModelBandsError> {
         let raw: RawTable =
-            toml::from_str(text).map_err(|e| ModelTiersError::Toml(e.to_string()))?;
+            toml::from_str(text).map_err(|e| ModelBandsError::Toml(e.to_string()))?;
         if raw.warn_after_days == 0 {
-            return Err(ModelTiersError::ZeroWindow);
+            return Err(ModelBandsError::ZeroWindow);
         }
         let mut entries = Vec::with_capacity(raw.model.len());
         for (index, raw_entry) in raw.model.into_iter().enumerate() {
             entries.push(check_entry(index + 1, raw_entry)?);
         }
         check_ids_are_unique(&entries)?;
-        Ok(ModelTiers {
+        Ok(ModelBands {
             warn_after_days: raw.warn_after_days,
             entries,
         })
@@ -221,45 +227,45 @@ impl ModelTiers {
     }
 
     /// Every entry, in file order.
-    pub fn entries(&self) -> &[ModelTierEntry] {
+    pub fn entries(&self) -> &[ModelBandEntry] {
         &self.entries
     }
 
-    /// The tier of `model_id` as code writes it.
+    /// The capability band of `model_id` as code writes it.
     ///
     /// The id is trimmed and lowercased, then it is known when it is a listed base id, optionally
     /// followed by a version suffix: a snapshot date
     /// (`-20251001`, `@20251001` or `-2025-10-01`, a day that exists) and then, optionally, a
     /// platform revision (`-v1` or `-v1:0`). A single routing label of letters before a
     /// namespaced id (`global.` or `us.` before `anthropic.claude-...`) is also accepted, as the
-    /// inference profile form of that id. Anything else is [`TierLookup::Unknown`]: a longer
+    /// inference profile form of that id. Anything else is [`BandLookup::Unknown`]: a longer
     /// sibling id (`-5` after `claude-opus-5`), a `-latest` alias, a fine tune and a local model
     /// are never matched by prefix alone. Formats: the provider pages each entry cites, and
     /// Anthropic's "Model IDs and versioning" page
     /// (<https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions>).
-    pub fn lookup(&self, model_id: &str) -> TierLookup<'_> {
+    pub fn lookup(&self, model_id: &str) -> BandLookup<'_> {
         let id = model_id.trim().to_ascii_lowercase();
         match resolve(&self.entries, &id, None) {
-            Some((index, base_id)) => TierLookup::Known {
+            Some((index, base_id)) => BandLookup::Known {
                 entry: &self.entries[index],
                 base_id,
             },
-            None => TierLookup::Unknown,
+            None => BandLookup::Unknown,
         }
     }
 
     /// Entries confirmed more than `warn_after_days` before `today`, most stale first. A
     /// confirmation dated after `today` is not stale. Pure: TODAY is an argument.
-    pub fn stale(&self, today: (i64, u32, u32)) -> Vec<StaleModelTier> {
+    pub fn stale(&self, today: (i64, u32, u32)) -> Vec<StaleModelBand> {
         let today_days = days_from_civil(today.0, today.1, today.2);
-        let mut out: Vec<StaleModelTier> = self
+        let mut out: Vec<StaleModelBand> = self
             .entries
             .iter()
             .filter_map(|entry| {
                 // The loader refused any entry whose date does not parse.
                 let (y, m, d) = parse_ymd(&entry.confirmed)?;
                 let days_since = today_days - days_from_civil(y, m, d);
-                (days_since > self.warn_after_days as i64).then(|| StaleModelTier {
+                (days_since > self.warn_after_days as i64).then(|| StaleModelBand {
                     id: entry.ids[0].clone(),
                     confirmed: entry.confirmed.clone(),
                     days_since,
@@ -281,40 +287,40 @@ fn entry_name(index: usize, ids: &[String]) -> String {
 }
 
 /// Check one entry as written, or say what is wrong with it.
-fn check_entry(index: usize, raw: RawEntry) -> Result<ModelTierEntry, ModelTiersError> {
+fn check_entry(index: usize, raw: RawEntry) -> Result<ModelBandEntry, ModelBandsError> {
     let entry = entry_name(index, &raw.ids);
     if raw.ids.is_empty() {
-        return Err(ModelTiersError::NoIds { entry });
+        return Err(ModelBandsError::NoIds { entry });
     }
     if let Some(bad) = raw.ids.iter().find(|id| !is_model_id(id)) {
-        return Err(ModelTiersError::BadId {
+        return Err(ModelBandsError::BadId {
             entry,
             id: bad.clone(),
         });
     }
     if raw.family.trim().is_empty() {
-        return Err(ModelTiersError::NoFamily { entry });
+        return Err(ModelBandsError::NoFamily { entry });
     }
     let source = match raw.source {
         Some(s) if !s.trim().is_empty() => s,
-        _ => return Err(ModelTiersError::NoSource { entry }),
+        _ => return Err(ModelBandsError::NoSource { entry }),
     };
     if !is_https_url(&source) {
-        return Err(ModelTiersError::SourceNotHttps {
+        return Err(ModelBandsError::SourceNotHttps {
             entry,
             source_url: source,
         });
     }
     let confirmed = match raw.confirmed {
         Some(c) if !c.trim().is_empty() => c,
-        _ => return Err(ModelTiersError::NoConfirmed { entry }),
+        _ => return Err(ModelBandsError::NoConfirmed { entry }),
     };
     if parse_ymd(&confirmed).is_none() || confirmed.trim() != confirmed {
-        return Err(ModelTiersError::ConfirmedNotADate { entry, confirmed });
+        return Err(ModelBandsError::ConfirmedNotADate { entry, confirmed });
     }
-    Ok(ModelTierEntry {
+    Ok(ModelBandEntry {
         ids: raw.ids,
-        tier: raw.tier,
+        band: raw.band,
         family: raw.family,
         source,
         confirmed,
@@ -323,7 +329,7 @@ fn check_entry(index: usize, raw: RawEntry) -> Result<ModelTierEntry, ModelTiers
 
 /// A model id as the table must spell it: not empty, and only lowercase ASCII letters, digits
 /// and the punctuation provider ids use (`-`, `.`, `_`, `:`, `@`, `/`). Lowercase, because
-/// [`ModelTiers::lookup`] lowercases what it is given.
+/// [`ModelBands::lookup`] lowercases what it is given.
 fn is_model_id(id: &str) -> bool {
     !id.is_empty()
         && id.chars().all(|c| {
@@ -342,12 +348,12 @@ fn is_https_url(source: &str) -> bool {
 
 /// Refuse an id listed twice, and an id that is a dated or routed form of another entry's id:
 /// either would make the answer depend on the order of the file.
-fn check_ids_are_unique(entries: &[ModelTierEntry]) -> Result<(), ModelTiersError> {
+fn check_ids_are_unique(entries: &[ModelBandEntry]) -> Result<(), ModelBandsError> {
     let mut owner: BTreeMap<&str, usize> = BTreeMap::new();
     for (index, entry) in entries.iter().enumerate() {
         for id in &entry.ids {
             if let Some(first) = owner.insert(id.as_str(), index) {
-                return Err(ModelTiersError::DuplicateId {
+                return Err(ModelBandsError::DuplicateId {
                     id: id.clone(),
                     first: entry_name(first + 1, &entries[first].ids),
                     second: entry_name(index + 1, &entry.ids),
@@ -358,7 +364,7 @@ fn check_ids_are_unique(entries: &[ModelTierEntry]) -> Result<(), ModelTiersErro
     for (index, entry) in entries.iter().enumerate() {
         for id in &entry.ids {
             if let Some((other, base)) = resolve(entries, id, Some(index)) {
-                return Err(ModelTiersError::OverlappingId {
+                return Err(ModelBandsError::OverlappingId {
                     id: id.clone(),
                     entry: entry_name(index + 1, &entry.ids),
                     base: base.to_string(),
@@ -374,7 +380,7 @@ fn check_ids_are_unique(entries: &[ModelTierEntry]) -> Result<(), ModelTiersErro
 /// it matched, skipping the entry at `skip`. The id is tried as written, then without one
 /// routing label.
 fn resolve<'a>(
-    entries: &'a [ModelTierEntry],
+    entries: &'a [ModelBandEntry],
     id: &str,
     skip: Option<usize>,
 ) -> Option<(usize, &'a str)> {

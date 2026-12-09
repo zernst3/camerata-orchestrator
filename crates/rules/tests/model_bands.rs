@@ -1,39 +1,39 @@
-//! The model tier table and its lookup (#469).
+//! The model band table and its lookup (#469).
 //!
 //! The fixture tables here use made-up `acme-*` model ids and `example.com` sources, so these tests
 //! pin the matcher and the loader, not today's provider lineup. The bundled table's own facts are
 //! checked at the bottom.
 
 use camerata_rules::{
-    bundled_model_tiers, ModelTier, ModelTiers, ModelTiersError, StaleModelTier, TierLookup,
+    bundled_model_bands, BandLookup, ModelBand, ModelBands, ModelBandsError, StaleModelBand,
 };
 
 const SOURCE: &str = "https://example.com/acme/models";
 
-/// A table with one entry per tier, plus a sibling id that extends another's base
+/// A table with one entry per band, plus a sibling id that extends another's base
 /// (`acme-big-5` and `acme-big-5-5`) and a provider-namespaced platform id.
-fn fixture() -> ModelTiers {
-    ModelTiers::parse(
+fn fixture() -> ModelBands {
+    ModelBands::parse(
         r#"
 warn_after_days = 31
 
 [[model]]
 ids = ["acme-big-5-5", "acmecloud.acme-big-5-5"]
-tier = "top"
+band = "strongest"
 family = "acme"
 source = "https://example.com/acme/models"
 confirmed = "2026-11-01"
 
 [[model]]
 ids = ["acme-big-5"]
-tier = "mid"
+band = "balanced"
 family = "acme"
 source = "https://example.com/acme/older"
 confirmed = "2026-11-20"
 
 [[model]]
 ids = ["acme-tiny-5-5"]
-tier = "small"
+band = "fast"
 family = "acme"
 source = "https://example.com/acme/models"
 confirmed = "2026-12-01"
@@ -42,41 +42,41 @@ confirmed = "2026-12-01"
     .expect("the fixture table loads")
 }
 
-fn tier_of(table: &ModelTiers, id: &str) -> Option<ModelTier> {
-    table.lookup(id).tier()
+fn band_of(table: &ModelBands, id: &str) -> Option<ModelBand> {
+    table.lookup(id).band()
 }
 
 // ── Lookup ──────────────────────────────────────────────────────────────────────────────────
 
 #[test]
-fn a_top_id_returns_tier_top_and_its_source() {
+fn a_strongest_id_returns_band_strongest_and_its_source() {
     let table = fixture();
     let found = table.lookup("acme-big-5-5");
-    assert_eq!(found.tier(), Some(ModelTier::Top));
+    assert_eq!(found.band(), Some(ModelBand::Strongest));
     assert_eq!(found.source(), Some(SOURCE));
     match found {
-        TierLookup::Known { entry, base_id } => {
+        BandLookup::Known { entry, base_id } => {
             assert_eq!(base_id, "acme-big-5-5");
             assert_eq!(entry.family, "acme");
             assert_eq!(entry.confirmed, "2026-11-01");
         }
-        TierLookup::Unknown => panic!("acme-big-5-5 is listed"),
+        BandLookup::Unknown => panic!("acme-big-5-5 is listed"),
     }
 }
 
 #[test]
-fn each_tier_is_returned_with_its_own_source() {
+fn each_band_is_returned_with_its_own_source() {
     let table = fixture();
-    assert_eq!(tier_of(&table, "acme-big-5"), Some(ModelTier::Mid));
+    assert_eq!(band_of(&table, "acme-big-5"), Some(ModelBand::Balanced));
     assert_eq!(
         table.lookup("acme-big-5").source(),
         Some("https://example.com/acme/older")
     );
-    assert_eq!(tier_of(&table, "acme-tiny-5-5"), Some(ModelTier::Small));
+    assert_eq!(band_of(&table, "acme-tiny-5-5"), Some(ModelBand::Fast));
 }
 
 #[test]
-fn an_id_the_table_does_not_list_is_unknown_with_no_tier_or_source() {
+fn an_id_the_table_does_not_list_is_unknown_with_no_band_or_source() {
     let table = fixture();
     for id in [
         // A new release, a fine tune, a local model, a different line.
@@ -95,8 +95,8 @@ fn an_id_the_table_does_not_list_is_unknown_with_no_tier_or_source() {
         "   ",
     ] {
         let found = table.lookup(id);
-        assert_eq!(found, TierLookup::Unknown, "{id:?} must be unknown");
-        assert_eq!(found.tier(), None, "{id:?}");
+        assert_eq!(found, BandLookup::Unknown, "{id:?} must be unknown");
+        assert_eq!(found.band(), None, "{id:?}");
         assert_eq!(found.source(), None, "{id:?}");
     }
 }
@@ -110,7 +110,7 @@ fn case_and_surrounding_whitespace_do_not_change_the_answer() {
         "  acme-big-5-5\n",
         "\tACME-big-5-5 ",
     ] {
-        assert_eq!(tier_of(&table, id), Some(ModelTier::Top), "{id:?}");
+        assert_eq!(band_of(&table, id), Some(ModelBand::Strongest), "{id:?}");
     }
 }
 
@@ -125,11 +125,11 @@ fn a_dated_id_resolves_to_its_base() {
         "ACME-BIG-5-5-20261201",
     ] {
         let found = table.lookup(id);
-        assert_eq!(found.tier(), Some(ModelTier::Top), "{id:?}");
+        assert_eq!(found.band(), Some(ModelBand::Strongest), "{id:?}");
         assert!(
             matches!(
                 found,
-                TierLookup::Known {
+                BandLookup::Known {
                     base_id: "acme-big-5-5",
                     ..
                 }
@@ -138,8 +138,8 @@ fn a_dated_id_resolves_to_its_base() {
         );
     }
     assert_eq!(
-        tier_of(&table, "acme-tiny-5-5-2026-12-01"),
-        Some(ModelTier::Small)
+        band_of(&table, "acme-tiny-5-5-2026-12-01"),
+        Some(ModelBand::Fast)
     );
 }
 
@@ -152,7 +152,7 @@ fn a_platform_revision_suffix_resolves_to_its_base_with_or_without_a_date() {
         "acmecloud.acme-big-5-5-20261201-v1:0",
         "acmecloud.acme-big-5-5-v12:34",
     ] {
-        assert_eq!(tier_of(&table, id), Some(ModelTier::Top), "{id:?}");
+        assert_eq!(band_of(&table, id), Some(ModelBand::Strongest), "{id:?}");
     }
 }
 
@@ -182,19 +182,22 @@ fn a_suffix_that_is_not_a_real_date_or_revision_is_unknown() {
     ] {
         assert_eq!(
             table.lookup(id),
-            TierLookup::Unknown,
+            BandLookup::Unknown,
             "{id:?} must be unknown"
         );
     }
 }
 
 #[test]
-fn a_shorter_sibling_id_never_takes_a_longer_ones_tier() {
+fn a_shorter_sibling_id_never_takes_a_longer_ones_band() {
     let table = fixture();
     // `acme-big-5-5` starts with `acme-big-5`, but `-5` is not a version suffix.
-    assert_eq!(tier_of(&table, "acme-big-5-5"), Some(ModelTier::Top));
-    assert_eq!(tier_of(&table, "acme-big-5"), Some(ModelTier::Mid));
-    assert_eq!(tier_of(&table, "acme-big-5-20261201"), Some(ModelTier::Mid));
+    assert_eq!(band_of(&table, "acme-big-5-5"), Some(ModelBand::Strongest));
+    assert_eq!(band_of(&table, "acme-big-5"), Some(ModelBand::Balanced));
+    assert_eq!(
+        band_of(&table, "acme-big-5-20261201"),
+        Some(ModelBand::Balanced)
+    );
 }
 
 #[test]
@@ -205,7 +208,7 @@ fn a_routing_prefix_before_a_namespaced_id_resolves_to_it() {
         "us.acmecloud.acme-big-5-5",
         "EU.acmecloud.acme-big-5-5-v1:0",
     ] {
-        assert_eq!(tier_of(&table, id), Some(ModelTier::Top), "{id:?}");
+        assert_eq!(band_of(&table, id), Some(ModelBand::Strongest), "{id:?}");
     }
     for id in [
         // The prefix only applies before an id that is itself namespaced (holds a dot).
@@ -220,7 +223,7 @@ fn a_routing_prefix_before_a_namespaced_id_resolves_to_it() {
     ] {
         assert_eq!(
             table.lookup(id),
-            TierLookup::Unknown,
+            BandLookup::Unknown,
             "{id:?} must be unknown"
         );
     }
@@ -228,35 +231,38 @@ fn a_routing_prefix_before_a_namespaced_id_resolves_to_it() {
 
 #[test]
 fn an_id_with_a_dot_in_its_version_is_not_mistaken_for_a_routing_prefix() {
-    let table = ModelTiers::parse(
+    let table = ModelBands::parse(
         r#"
 [[model]]
 ids = ["acme-4.1"]
-tier = "mid"
+band = "balanced"
 family = "acme"
 source = "https://example.com/acme"
 confirmed = "2026-12-01"
 "#,
     )
     .expect("loads");
-    assert_eq!(tier_of(&table, "acme-4.1"), Some(ModelTier::Mid));
-    assert_eq!(tier_of(&table, "acme-4.1-2026-12-01"), Some(ModelTier::Mid));
+    assert_eq!(band_of(&table, "acme-4.1"), Some(ModelBand::Balanced));
+    assert_eq!(
+        band_of(&table, "acme-4.1-2026-12-01"),
+        Some(ModelBand::Balanced)
+    );
     // A dotted version is not a namespace: a routing label before it is not a routed form.
-    assert_eq!(table.lookup("us.acme-4.1"), TierLookup::Unknown);
-    assert_eq!(table.lookup("local.acme-4.1"), TierLookup::Unknown);
-    assert_eq!(table.lookup("acme-4.10"), TierLookup::Unknown);
-    assert_eq!(table.lookup("acme-4"), TierLookup::Unknown);
+    assert_eq!(table.lookup("us.acme-4.1"), BandLookup::Unknown);
+    assert_eq!(table.lookup("local.acme-4.1"), BandLookup::Unknown);
+    assert_eq!(table.lookup("acme-4.10"), BandLookup::Unknown);
+    assert_eq!(table.lookup("acme-4"), BandLookup::Unknown);
 }
 
 // ── Loader refusals ─────────────────────────────────────────────────────────────────────────
 
 /// One entry with `fields` as its body.
-fn one_entry(fields: &str) -> Result<ModelTiers, ModelTiersError> {
-    ModelTiers::parse(&format!("[[model]]\n{fields}\n"))
+fn one_entry(fields: &str) -> Result<ModelBands, ModelBandsError> {
+    ModelBands::parse(&format!("[[model]]\n{fields}\n"))
 }
 
 const GOOD: &str = r#"ids = ["acme-big-5-5"]
-tier = "top"
+band = "strongest"
 family = "acme"
 source = "https://example.com/acme"
 confirmed = "2026-12-01""#;
@@ -281,7 +287,7 @@ fn a_well_formed_entry_loads_with_its_fields() {
     assert_eq!(table.entries().len(), 1);
     let entry = &table.entries()[0];
     assert_eq!(entry.ids, vec!["acme-big-5-5".to_string()]);
-    assert_eq!(entry.tier, ModelTier::Top);
+    assert_eq!(entry.band, ModelBand::Strongest);
     assert_eq!(entry.family, "acme");
     assert_eq!(entry.source, "https://example.com/acme");
     assert_eq!(entry.confirmed, "2026-12-01");
@@ -293,18 +299,18 @@ fn the_loader_refuses_an_entry_without_a_source() {
     let err = one_entry(&without("source")).unwrap_err();
     assert_eq!(
         err,
-        ModelTiersError::NoSource {
+        ModelBandsError::NoSource {
             entry: "1 (acme-big-5-5)".into()
         }
     );
     assert_eq!(
         err.to_string(),
-        "model tier entry 1 (acme-big-5-5) has no source; every tier needs the provider page it \
+        "model band entry 1 (acme-big-5-5) has no source; every band needs the provider page it \
          was confirmed on"
     );
     let blank = one_entry(&replaced("source", "source = \"  \"")).unwrap_err();
     assert!(
-        matches!(blank, ModelTiersError::NoSource { .. }),
+        matches!(blank, ModelBandsError::NoSource { .. }),
         "{blank:?}"
     );
 }
@@ -314,13 +320,13 @@ fn the_loader_refuses_an_entry_without_a_confirmed_date() {
     let err = one_entry(&without("confirmed")).unwrap_err();
     assert_eq!(
         err,
-        ModelTiersError::NoConfirmed {
+        ModelBandsError::NoConfirmed {
             entry: "1 (acme-big-5-5)".into()
         }
     );
     let blank = one_entry(&replaced("confirmed", "confirmed = \"\"")).unwrap_err();
     assert!(
-        matches!(blank, ModelTiersError::NoConfirmed { .. }),
+        matches!(blank, ModelBandsError::NoConfirmed { .. }),
         "{blank:?}"
     );
 }
@@ -337,7 +343,7 @@ fn the_loader_refuses_a_source_that_is_not_https() {
         let err = one_entry(&replaced("source", &format!("source = \"{source}\""))).unwrap_err();
         assert_eq!(
             err,
-            ModelTiersError::SourceNotHttps {
+            ModelBandsError::SourceNotHttps {
                 entry: "1 (acme-big-5-5)".into(),
                 source_url: source.into()
             },
@@ -359,7 +365,7 @@ fn the_loader_refuses_a_confirmed_date_that_is_not_a_day() {
             one_entry(&replaced("confirmed", &format!("confirmed = \"{date}\""))).unwrap_err();
         assert_eq!(
             err,
-            ModelTiersError::ConfirmedNotADate {
+            ModelBandsError::ConfirmedNotADate {
                 entry: "1 (acme-big-5-5)".into(),
                 confirmed: date.into()
             },
@@ -371,18 +377,18 @@ fn the_loader_refuses_a_confirmed_date_that_is_not_a_day() {
 #[test]
 fn the_loader_refuses_an_entry_without_ids_or_family() {
     let err = one_entry(&without("ids")).unwrap_err();
-    assert_eq!(err, ModelTiersError::NoIds { entry: "1".into() });
+    assert_eq!(err, ModelBandsError::NoIds { entry: "1".into() });
     let err = one_entry(&replaced("ids", "ids = []")).unwrap_err();
-    assert_eq!(err, ModelTiersError::NoIds { entry: "1".into() });
+    assert_eq!(err, ModelBandsError::NoIds { entry: "1".into() });
     let err = one_entry(&without("family")).unwrap_err();
     assert_eq!(
         err,
-        ModelTiersError::NoFamily {
+        ModelBandsError::NoFamily {
             entry: "1 (acme-big-5-5)".into()
         }
     );
     let err = one_entry(&replaced("family", "family = \" \"")).unwrap_err();
-    assert!(matches!(err, ModelTiersError::NoFamily { .. }), "{err:?}");
+    assert!(matches!(err, ModelBandsError::NoFamily { .. }), "{err:?}");
 }
 
 #[test]
@@ -390,33 +396,33 @@ fn the_loader_refuses_an_id_that_is_not_a_lowercase_model_id() {
     for id in ["Acme-Big-5-5", "acme big", " acme-big", "acme-big\t", ""] {
         let err = one_entry(&replaced("ids", &format!("ids = [{id:?}]"))).unwrap_err();
         assert!(
-            matches!(&err, ModelTiersError::BadId { id: bad, .. } if bad == id),
+            matches!(&err, ModelBandsError::BadId { id: bad, .. } if bad == id),
             "{id:?}: {err:?}"
         );
     }
 }
 
 #[test]
-fn the_loader_refuses_an_unknown_tier_or_key() {
-    let err = one_entry(&replaced("tier", "tier = \"huge\"")).unwrap_err();
-    assert!(matches!(err, ModelTiersError::Toml(_)), "{err:?}");
+fn the_loader_refuses_an_unknown_band_or_key() {
+    let err = one_entry(&replaced("band", "band = \"huge\"")).unwrap_err();
+    assert!(matches!(err, ModelBandsError::Toml(_)), "{err:?}");
     // A typo, and a field the table must never hold.
     for extra in ["confimed = \"2026-12-01\"", "price = \"1\""] {
         let err = one_entry(&format!("{GOOD}\n{extra}")).unwrap_err();
-        assert!(matches!(err, ModelTiersError::Toml(_)), "{extra}: {err:?}");
+        assert!(matches!(err, ModelBandsError::Toml(_)), "{extra}: {err:?}");
     }
-    let err = ModelTiers::parse("warn_after_days = 31\nrefresh = true\n").unwrap_err();
-    assert!(matches!(err, ModelTiersError::Toml(_)), "{err:?}");
+    let err = ModelBands::parse("warn_after_days = 31\nrefresh = true\n").unwrap_err();
+    assert!(matches!(err, ModelBandsError::Toml(_)), "{err:?}");
 }
 
 #[test]
 fn the_loader_refuses_a_zero_window() {
     assert_eq!(
-        ModelTiers::parse("warn_after_days = 0\n").unwrap_err(),
-        ModelTiersError::ZeroWindow
+        ModelBands::parse("warn_after_days = 0\n").unwrap_err(),
+        ModelBandsError::ZeroWindow
     );
     assert_eq!(
-        ModelTiers::parse("warn_after_days = 1\n")
+        ModelBands::parse("warn_after_days = 1\n")
             .expect("loads")
             .warn_after_days(),
         1
@@ -430,8 +436,8 @@ fn the_loader_refuses_an_id_two_entries_claim() {
         replaced("ids", "ids = [\"acme-other\", \"acme-big-5-5\"]")
     );
     assert_eq!(
-        ModelTiers::parse(&text).unwrap_err(),
-        ModelTiersError::DuplicateId {
+        ModelBands::parse(&text).unwrap_err(),
+        ModelBandsError::DuplicateId {
             id: "acme-big-5-5".into(),
             first: "1 (acme-big-5-5)".into(),
             second: "2 (acme-other)".into(),
@@ -444,7 +450,7 @@ fn the_loader_refuses_an_id_two_entries_claim() {
     ))
     .unwrap_err();
     assert!(
-        matches!(err, ModelTiersError::DuplicateId { .. }),
+        matches!(err, ModelBandsError::DuplicateId { .. }),
         "{err:?}"
     );
 }
@@ -456,8 +462,8 @@ fn the_loader_refuses_an_id_that_is_a_dated_form_of_another_entrys_id() {
         replaced("ids", "ids = [\"acme-big-5-5-20261201\"]")
     );
     assert_eq!(
-        ModelTiers::parse(&text).unwrap_err(),
-        ModelTiersError::OverlappingId {
+        ModelBands::parse(&text).unwrap_err(),
+        ModelBandsError::OverlappingId {
             id: "acme-big-5-5-20261201".into(),
             entry: "2 (acme-big-5-5-20261201)".into(),
             base: "acme-big-5-5".into(),
@@ -470,8 +476,8 @@ fn the_loader_refuses_an_id_that_is_a_dated_form_of_another_entrys_id() {
         replaced("ids", "ids = [\"acme-big-5-5-v1\"]")
     );
     assert!(matches!(
-        ModelTiers::parse(&text).unwrap_err(),
-        ModelTiersError::OverlappingId { .. }
+        ModelBands::parse(&text).unwrap_err(),
+        ModelBandsError::OverlappingId { .. }
     ));
 }
 
@@ -481,10 +487,10 @@ fn the_loader_refuses_an_id_that_is_a_dated_form_of_another_entrys_id() {
 fn an_entry_older_than_the_window_is_reported_stale() {
     let table = fixture();
     // 2026-11-01 + 31 days = 2026-12-02: the last day inside the window.
-    assert_eq!(table.stale((2026, 12, 2)), Vec::<StaleModelTier>::new());
+    assert_eq!(table.stale((2026, 12, 2)), Vec::<StaleModelBand>::new());
     assert_eq!(
         table.stale((2026, 12, 3)),
-        vec![StaleModelTier {
+        vec![StaleModelBand {
             id: "acme-big-5-5".into(),
             confirmed: "2026-11-01".into(),
             days_since: 32,
@@ -513,7 +519,7 @@ fn a_confirmation_dated_after_today_is_not_stale() {
 
 #[test]
 fn the_window_comes_from_the_file() {
-    let table = ModelTiers::parse(&format!("warn_after_days = 7\n[[model]]\n{GOOD}\n")).unwrap();
+    let table = ModelBands::parse(&format!("warn_after_days = 7\n[[model]]\n{GOOD}\n")).unwrap();
     assert!(table.stale((2026, 12, 8)).is_empty());
     let stale = table.stale((2026, 12, 9));
     assert_eq!(stale.len(), 1);
@@ -525,7 +531,7 @@ fn the_window_comes_from_the_file() {
 
 #[test]
 fn the_bundled_table_loads_and_every_entry_is_sourced_and_dated() {
-    let table = bundled_model_tiers().expect("MODEL_TIERS.toml must load");
+    let table = bundled_model_bands().expect("MODEL_BANDS.toml must load");
     assert!(!table.entries().is_empty(), "the shipped table has entries");
     assert_eq!(table.warn_after_days(), 31, "re-confirmed monthly");
     for entry in table.entries() {
@@ -538,48 +544,48 @@ fn the_bundled_table_loads_and_every_entry_is_sourced_and_dated() {
 }
 
 #[test]
-fn the_bundled_table_tiers_the_current_claude_models_as_their_page_describes() {
-    let table = bundled_model_tiers().expect("loads");
-    for (id, tier) in [
-        ("claude-fable-5-2", ModelTier::Top),
-        ("claude-opus-5-5", ModelTier::Top),
-        ("claude-sonnet-5-5", ModelTier::Mid),
-        ("claude-haiku-5-5", ModelTier::Small),
+fn the_bundled_table_bands_the_current_claude_models_as_their_page_describes() {
+    let table = bundled_model_bands().expect("loads");
+    for (id, band) in [
+        ("claude-fable-5-2", ModelBand::Strongest),
+        ("claude-opus-5-5", ModelBand::Strongest),
+        ("claude-sonnet-5-5", ModelBand::Balanced),
+        ("claude-haiku-5-5", ModelBand::Fast),
         // The Bedrock ids the page lists, and the inference profile form.
-        ("global.anthropic.claude-fable-5-2", ModelTier::Top),
-        ("anthropic.claude-opus-5-5", ModelTier::Top),
-        ("us.anthropic.claude-sonnet-5-5", ModelTier::Mid),
-        ("anthropic.claude-haiku-5-5", ModelTier::Small),
+        ("global.anthropic.claude-fable-5-2", ModelBand::Strongest),
+        ("anthropic.claude-opus-5-5", ModelBand::Strongest),
+        ("us.anthropic.claude-sonnet-5-5", ModelBand::Balanced),
+        ("anthropic.claude-haiku-5-5", ModelBand::Fast),
     ] {
         let found = table.lookup(id);
-        assert_eq!(found.tier(), Some(tier), "{id}");
-        let TierLookup::Known { entry, .. } = found else {
+        assert_eq!(found.band(), Some(band), "{id}");
+        let BandLookup::Known { entry, .. } = found else {
             unreachable!()
         };
         assert_eq!(entry.family, "claude", "{id}");
     }
-    // An older model the table has not confirmed a tier for stays unknown.
+    // An older model the table has not confirmed a band for stays unknown.
     assert_eq!(
         table.lookup("claude-opus-4-1-20250805"),
-        TierLookup::Unknown
+        BandLookup::Unknown
     );
 }
 
 #[test]
 fn the_bundled_table_holds_no_price() {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/MODEL_TIERS.toml"))
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/MODEL_BANDS.toml"))
         .expect("the table file exists");
     for marker in ["$", "€", "£", "MTok", "price", "pricing", "cost"] {
         assert!(
             !text.to_lowercase().contains(&marker.to_lowercase()),
-            "MODEL_TIERS.toml must hold no price figure or pricing text: found {marker:?}"
+            "MODEL_BANDS.toml must hold no price figure or pricing text: found {marker:?}"
         );
     }
 }
 
 #[test]
-fn a_tier_prints_as_the_word_the_table_uses() {
-    assert_eq!(ModelTier::Top.to_string(), "top");
-    assert_eq!(ModelTier::Mid.to_string(), "mid");
-    assert_eq!(ModelTier::Small.to_string(), "small");
+fn a_band_prints_as_the_word_the_table_uses() {
+    assert_eq!(ModelBand::Strongest.to_string(), "strongest");
+    assert_eq!(ModelBand::Balanced.to_string(), "balanced");
+    assert_eq!(ModelBand::Fast.to_string(), "fast");
 }

@@ -33,10 +33,10 @@ pub use lock::{
 };
 
 mod freshness;
-mod model_tiers;
-pub use model_tiers::{
-    bundled_model_tiers, ModelTier, ModelTierEntry, ModelTiers, ModelTiersError, StaleModelTier,
-    TierLookup,
+mod model_bands;
+pub use model_bands::{
+    bundled_model_bands, BandLookup, ModelBand, ModelBandEntry, ModelBands, ModelBandsError,
+    StaleModelBand,
 };
 pub mod severity_bounds;
 pub use freshness::{
