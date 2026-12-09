@@ -121,8 +121,9 @@ pub struct RecheckInputs<'a> {
 /// The model calls a recheck makes, known before the first one (#863).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ModelCalls {
-    /// Clone check parts asked again (`--reask-failed-judge`): their stored replies cannot be
-    /// read.
+    /// Clone check parts asked again (`--reask-failed-judge`): parts, not batches. A part with at
+    /// least one batch whose stored reply cannot be read counts once, however many of its
+    /// batches are asked.
     pub clone_parts: usize,
     /// Finder-named ids the rule fit judge is asked about (`--judge-rule-fits`).
     pub rule_fit_ids: usize,
@@ -1072,7 +1073,10 @@ pub async fn recheck_saved_run(
             0
         };
         let _ = cell.set(ModelCalls {
-            clone_parts: parts.iter().map(|p| p.plan.unread().count()).sum(),
+            clone_parts: parts
+                .iter()
+                .filter(|p| p.plan.unread().next().is_some())
+                .count(),
             rule_fit_ids,
         });
     }

@@ -7311,16 +7311,22 @@ calls go through the run's journal, are recorded in the run, the ledger and the 
 everything from stored replies reads no key (#604). The first call prints a line saying a key is needed
 and why. The why comes from the recheck itself (#863): once `prepare` passes and before any call,
 `recheck_saved_run` fills `RecheckInputs::model_calls` with `ModelCalls` (the clone check parts asked
-again and the finder-named ids the rule fit judge is asked about), and `key_notice` names a clone check
+again, counted as parts: a part with two unread batches is one part, though it takes two calls; and
+the finder-named ids the rule fit judge is asked about), and `key_notice` names a clone check
 re-ask, the rule fit calls or both from it. A recheck that filled nothing gets no named reason.
 
 **The rules it uses (#633).** `derive` (CLI) still loads the live library, only so that a library that
 does not load in full refuses the recheck as it refuses any start (#816). The rule set the recheck
 checks and exports with is the run's own: its rule snapshot (`rule_snapshot::read_run`, section 14),
-verified against the run's pin. The pin the recheck compares (`EnginePin::for_run`) is computed over
+verified against the run's pin. The rule selection is made from the snapshot too, the way the scan
+makes it: each repository's stack mapped by `domains_for_stack`, then
+`curated_rule_selection(&propose_rules_from_library(&snapshot.rules, &repo_domains))`. A live library
+that adds a rule, drops one or moves one to another domain therefore never changes which rules are on
+a repository's checklist, and so never changes the clone check's armed rules or a rule fit
+(`settle_by_engine`, `fit_without_judge` and `fit_invented_rules` all read the selection). The pin the recheck compares (`EnginePin::for_run`) is computed over
 that set, so a live library changed since the run no longer refuses it, and the package reads the
 run's rules as every other export does. A run saved before snapshots (`RefusalKind::Missing`, or no
-pin or no rules) keeps the live library, which `check_pin_for_rerun` holds to the run's digest. Any
+pin or no rules) keeps the live library and its selection, which `check_pin_for_rerun` holds to the run's digest. Any
 other snapshot refusal (unreadable, a field this build drops, a digest that does not match) refuses
 the recheck with the snapshot's own sentence: the live library never stands in for a snapshot that is
 there.

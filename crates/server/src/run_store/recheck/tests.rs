@@ -1801,6 +1801,8 @@ enum Third {
     QuarantinedAnsweredAfterSeal,
     /// Prose nothing reads.
     Unreadable,
+    /// Prose nothing reads, for batch 2 as well: one failed part with two batches unread.
+    TwoUnreadable,
     /// A reply the current reader reads, for every candidate.
     Readable,
     /// A reply the current reader reads for all but one of its candidates.
@@ -1959,6 +1961,7 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
                 Third::QuarantinedUnreadableDelta
                     | Third::QuarantinedEarliestReads
                     | Third::QuarantinedAnsweredAfterSeal
+                    | Third::TwoUnreadable
             ) {
             None
         } else if *want == batches[1] {
@@ -2314,6 +2317,36 @@ async fn a_re_asked_reply_that_is_still_partial_refuses_naming_the_count_left() 
         "{why}"
     );
     assert_eq!(saved_bytes(&run.saved), before);
+}
+
+/// #863: the API key line counts clone check PARTS. One failed part with two batches no stored
+/// reply settles is one part, though the recheck asks it in two calls (the dry run says
+/// "ask 2 batch(es)").
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_key_line_counts_one_part_with_two_unread_batches_as_one_part() {
+    let run = three_batch_run(Third::TwoUnreadable).await;
+    let plan = plan_text(&run.saved, ReaskFlag::Allow { max_parts: 5 }).await;
+    assert!(plan.contains("ask 2 batch(es) once each"), "{plan}");
+    let llm = Counting::with(|req| disjoint_objects(&asked(req)));
+    let calls = std::sync::OnceLock::new();
+    let c = ctx(&run.saved);
+    let inputs = RecheckInputs {
+        model_calls: Some(&calls),
+        ..inputs(&run.saved, &c, ReaskFlag::Allow { max_parts: 5 }, false)
+    };
+    recheck_saved_run(&inputs, Some(&llm), &mut |_| {})
+        .await
+        .expect("the two batches settle the part");
+    assert_eq!(llm.calls(), 2, "one call for each unread batch");
+    assert_eq!(
+        calls.get().copied(),
+        Some(ModelCalls {
+            clone_parts: 1,
+            rule_fit_ids: 0
+        }),
+        "the key line counts parts, not batches"
+    );
 }
 
 /// The scan batched only the candidates its verdict cache did not hold; the run does not record

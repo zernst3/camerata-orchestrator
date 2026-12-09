@@ -1583,9 +1583,8 @@ fn a_recheck_that_reads_the_key_for_rule_fit_calls_alone_says_so() {
 
 // ── #633: a recheck checks and exports with the run's own rule library ─────────────────────────
 
-/// A copy of the bundled rule library with the title of the SQL rule changed: a library that
-/// loads in full and is not the library the run ran with.
-fn changed_library(title: &str) -> tempfile::TempDir {
+/// A copy of the bundled rule library, changed by `edit` (given the copy's root folder).
+fn library_copy(edit: impl FnOnce(&Path)) -> tempfile::TempDir {
     let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rules/principles");
     let library = tempfile::tempdir().unwrap();
     fn copy(src: &Path, dest: &Path) {
@@ -1601,21 +1600,27 @@ fn changed_library(title: &str) -> tempfile::TempDir {
         }
     }
     copy(&bundled, library.path());
-    let rule = library
-        .path()
-        .join("universal/sec-no-raw-sql-concat-1.toml");
-    let text = std::fs::read_to_string(&rule).unwrap();
-    let old_title = text
-        .lines()
-        .find(|l| l.starts_with("title = "))
-        .unwrap()
-        .to_string();
-    std::fs::write(
-        &rule,
-        text.replacen(&old_title, &format!("title = \"{title}\""), 1),
-    )
-    .unwrap();
+    edit(library.path());
     library
+}
+
+/// A copy of the bundled rule library with the title of the SQL rule changed: a library that
+/// loads in full and is not the library the run ran with.
+fn changed_library(title: &str) -> tempfile::TempDir {
+    library_copy(|root| {
+        let rule = root.join("universal/sec-no-raw-sql-concat-1.toml");
+        let text = std::fs::read_to_string(&rule).unwrap();
+        let old_title = text
+            .lines()
+            .find(|l| l.starts_with("title = "))
+            .unwrap()
+            .to_string();
+        std::fs::write(
+            &rule,
+            text.replacen(&old_title, &format!("title = \"{title}\""), 1),
+        )
+        .unwrap();
+    })
 }
 
 /// Every cell of every sheet of every workbook in the package.
@@ -1681,6 +1686,105 @@ fn a_recheck_after_the_rule_library_changed_exports_with_the_runs_own_rules() {
             pinned,
             "the run's pin still names its own library"
         );
+    })
+}
+
+/// The Python rule the selection test moves, and the finder-named id the engine fits to it by name.
+const MOVED_RULE: &str = "PYTHON-SETTINGS-FROM-ENV-1";
+const MOVED_RULE_FINDER_ID: &str = "AI-PYTHON-SETTINGS-FROM-ENV";
+
+/// The rule fit line of a recheck's dry run.
+fn rule_fit_line(plan: &str) -> String {
+    plan.lines()
+        .find(|l| l.contains("rule fit:"))
+        .unwrap_or_else(|| panic!("no rule fit line in the plan: {plan}"))
+        .trim()
+        .to_string()
+}
+
+/// #633: the live rule library moved a rule into a domain the scanned repository matches, so the
+/// live library would select a rule the run never selected. The recheck uses the run's own
+/// selection, made from the run's own rules: the dry run's rule fit line and the rechecked
+/// report's rule fit decision are those of the run's own library. The finder-named id's words are
+/// the moved rule's, so the engine fits it by name only while the rule is NOT on the repository's
+/// checklist (as in the run); on the live library's checklist it would go to the judge instead.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_recheck_after_the_live_library_moved_a_rule_keeps_the_runs_own_selection() {
+    on_a_big_stack(async {
+        if !typst_available("a_recheck_after_the_live_library_moved_a_rule") {
+            return;
+        }
+        let _no_keychain = camerata_test_env::EnvGuard::set("CAMERATA_NO_KEYCHAIN", "1");
+        let _no_key = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+        // The model program a call would start does not exist, so no model is ever run.
+        let _no_model = camerata_test_env::EnvGuard::set(
+            "CAMERATA_CLAUDE_PROGRAM",
+            "/nonexistent/camerata-recheck-test/claude",
+        );
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        patch_report(&saved, |v| {
+            let rows = v["findings"].as_array_mut().unwrap();
+            let mut row = rows[0].clone();
+            row["rule_id"] = json!(MOVED_RULE_FINDER_ID);
+            row["category"] = Value::Null;
+            row["line"] = json!(3);
+            row["detail"] = json!("a setting is read from a constant, not the environment");
+            rows.push(row);
+        });
+        let repos = [saved.repo.path().to_path_buf()];
+        let own = camerata::inspect_cmd::plan_saved_inspect(&saved.run_id, &repos, None, true)
+            .await
+            .expect("a plan on the run's own library");
+        assert!(
+            rule_fit_line(&own).contains("(1 fitted, 0 with no fit); 0 to ask the judge about"),
+            "the engine fits the id by name on the run's own library: {own}"
+        );
+
+        // The live library now files the Python rule under `universal/`, so it would be armed on
+        // this Rust repository.
+        let library = library_copy(|root| {
+            let file = "python-settings-from-env-1.toml";
+            std::fs::rename(
+                root.join("python").join(file),
+                root.join("universal").join(file),
+            )
+            .unwrap();
+        });
+        let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", library.path());
+        let live = camerata::inspect_cmd::plan_saved_inspect(&saved.run_id, &repos, None, true)
+            .await
+            .expect("a plan with the live library moved");
+        assert_eq!(
+            rule_fit_line(&live),
+            rule_fit_line(&own),
+            "the dry run's rule fit follows the live library's selection"
+        );
+
+        let export = saved.out.path().join("recheck.zip");
+        let (result, calls) = recheck(&saved, &export).await;
+        result.expect("the recheck uses the run's own selection");
+        assert_eq!(calls, 0, "no model call");
+        let report: Value = serde_json::from_slice(
+            &std::fs::read(
+                runs_dir()
+                    .join(&saved.run_id)
+                    .join(camerata_server::run_store::REPORT_FILE),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let decision = report["ledger"]["rule_fit"]["decisions"]
+            .as_array()
+            .and_then(|d| {
+                d.iter()
+                    .find(|d| d["invented_id"] == json!(MOVED_RULE_FINDER_ID))
+            })
+            .unwrap_or_else(|| panic!("no rule fit decision: {}", report["ledger"]["rule_fit"]))
+            .clone();
+        assert_eq!(decision["outcome"], json!("fit"), "{decision}");
+        assert_eq!(decision["rule_id"], json!(MOVED_RULE), "{decision}");
+        assert_eq!(decision["by"], json!("engine"), "{decision}");
     })
 }
 

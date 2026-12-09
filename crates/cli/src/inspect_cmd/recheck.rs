@@ -235,18 +235,38 @@ async fn derive(
     // The rules the run selected, derived the way the inspection derived them (the tree is
     // unchanged, which the recheck verifies before it relies on this).
     let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
-    let selected = super::curated_rule_selection(&scan.proposed_rules);
-    let (_ai_only, _excluded, _preview_rules, corpus, load_failures) =
-        camerata_server::split_scannable_rules(selected.clone()).await;
+    let live_selected = super::curated_rule_selection(&scan.proposed_rules);
+    let (_ai_only, _excluded, _preview_rules, live_corpus, load_failures) =
+        camerata_server::split_scannable_rules(live_selected.clone()).await;
     // #816: a recheck starts no run on a rule library that did not load in full either.
     camerata_server::refuse_short_rule_library(&load_failures)
         .map_err(|refusal| InspectError::Failed(refusal.message))?;
     // #633: the recheck checks and exports with the run's own rules as sealed (its rule
-    // snapshot), never the live library. A run saved before snapshots were kept has none and is
+    // snapshot), never the live library, and selects from them the way the inspection selected:
+    // a rule the live library added, dropped or moved to another domain never changes which rules
+    // the run had on its checklist. A run saved before snapshots were kept has none and is
     // checked against the live library, which the pin check holds to the run's own digest. A
     // snapshot that is there and does not verify refuses: the live library never stands in for it.
-    let corpus = match rs::rule_snapshot::read_run(&run_id) {
-        Ok(snapshot) => Some(snapshot.rules),
+    let (selected, corpus) = match rs::rule_snapshot::read_run(&run_id) {
+        Ok(snapshot) => {
+            let repo_domains: Vec<(String, Vec<String>)> = scan
+                .stacks
+                .iter()
+                .map(|s| {
+                    (
+                        s.repo.clone(),
+                        camerata_server::onboard::propose::domains_for_stack(s),
+                    )
+                })
+                .collect();
+            let selected = super::curated_rule_selection(
+                &camerata_server::onboard::propose_rules_from_library(
+                    &snapshot.rules,
+                    &repo_domains,
+                ),
+            );
+            (selected, Some(snapshot.rules))
+        }
         Err(refusal)
             if matches!(
                 refusal.kind,
@@ -255,7 +275,7 @@ async fn derive(
                     | rs::rule_snapshot::RefusalKind::NoRules
             ) =>
         {
-            corpus
+            (live_selected, live_corpus)
         }
         Err(refusal) => {
             // The refusal names its own fix when it has one (a build that reads the field).
