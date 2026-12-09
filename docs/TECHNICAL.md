@@ -1673,8 +1673,10 @@ serialized rule when empty, so `CORPUS_LOCK.toml` and every saved run's rule sna
 unchanged for every rule without one.
 
 `crates/rules/FRAMEWORKS.toml` is the registry: each framework id with its name, edition,
-publisher hosts and reference forms (`Article {1..113}({n})`, `LLM{01..10}:2025`), and
-`retired_by` for a retired edition. Two build gates run as rules-crate tests:
+publisher hosts and reference forms (`Article {1..113}({n})`, `LLM{01..10}:2026`),
+`retired_by` for a retired edition (`owasp-llm-2025` is retired by `owasp-llm-2026`) and
+`confirmed`, the day its facts were last checked against the publisher (2026-12-09 for every
+initial entry). Two build gates run as rules-crate tests:
 `rules_with_invalid_framework_refs` (unknown or retired id, reference not one of the forms, url
 not https on a publisher host, no title, relation outside the vocabulary, a bad or future
 `confirmed`, a repeated reference) and `rules_with_stale_framework_refs` (`confirmed` older than
@@ -1683,7 +1685,9 @@ fails the build: a mapping is client-read evidence, so it must be confirmed agai
 `framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
 citation text in the PDF data, `json/inspection.json`, the workbook and the datasets against a
 snapshot taken before #479 and checks that an export with a mapping on every rule is byte
-identical to one without. Field reference: `docs/RULES_REFERENCE.md` 3.24.
+identical to one without. The gates run on the bundled corpus only: whatever renders a mapping
+(feature C) must run `rules_with_invalid_framework_refs` on the rules it renders first, or
+refuse to render. Field reference: `docs/RULES_REFERENCE.md` 3.24.
 
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 

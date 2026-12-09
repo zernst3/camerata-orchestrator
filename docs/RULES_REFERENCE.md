@@ -1133,23 +1133,29 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
   of it is unchanged and an older snapshot reads back with none.
 - **The registry.** `crates/rules/FRAMEWORKS.toml` (#480), outside `principles/` so the loader
   never reads it as a rule, lists each framework id with its `name`, `edition`, publisher
-  `hosts` and reference `forms`, and `retired_by` for a retired edition. A form is literal text
+  `hosts` and reference `forms`, `retired_by` for a retired edition and `confirmed`, the day its
+  facts were last checked against the publisher. A form is literal text
   plus number tokens: `{n}` is a whole number from 1 with no leading zero, `{a..b}` a number in
   that range, written with exactly `a`'s digit count when `a` has a leading zero (`{01..10}`).
   A number may not be followed straight away by a digit or another number, so a match is one
   left to right pass. `FrameworkRegistry::parse` refuses an unknown key, a bad id, a missing
-  name or edition, a host that is not a plain lower case name, a form that does not parse and a
-  `retired_by` that does not name another current entry. Initial ids:
+  name or edition, a host that is not a plain lower case name, a form that does not parse, a
+  `confirmed` that is not a real `YYYY-MM-DD` date and a `retired_by` that does not name another
+  current entry. Initial ids, every one checked against its publisher on 2026-12-09:
 
   | id | Framework | Edition | Forms |
   |---|---|---|---|
-  | `eu-ai-act` | EU AI Act | Regulation (EU) 2024/1689 | `Article {1..113}`, `Article {1..113}({n})` |
-  | `nist-ai-rmf` | NIST AI Risk Management Framework | 1.0 (NIST AI 100-1) | `GOVERN {n}.{n}`, `MAP {n}.{n}`, `MEASURE {n}.{n}`, `MANAGE {n}.{n}` |
-  | `nist-ai-600-1` | NIST AI RMF Generative AI Profile | NIST AI 600-1 | `GV-{n}.{n}-{001..999}` and the `MP`, `MS`, `MG` forms |
-  | `iso-iec-42001` | ISO/IEC 42001 | 2023 | `Clause {4..10}` (and `.{n}`, `.{n}.{n}`), `A.{2..10}.{n}` |
-  | `owasp-llm-2025` | OWASP Top 10 for LLM Applications | 2025 | `LLM{01..10}:2025` |
-  | `owasp-llm-2026` | OWASP Top 10 for LLM Applications | 2026 | `LLM{01..10}:2026` |
-  | `owasp-agentic-2026` | OWASP Top 10 for Agentic Applications | 2026 | `ASI{01..10}:2026` |
+  | `eu-ai-act` | EU AI Act | Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744 | `Article {1..113}`, `Article {1..113}({n})` and the six articles the amendment inserts, `Article 4a`, `60a`, `75a`, `75b`, `75c`, `75d`, each also with `({n})` |
+  | `nist-ai-rmf` | Artificial Intelligence Risk Management Framework (AI RMF 1.0) | 1.0 (NIST AI 100-1) | one form per category up to its last subcategory: `GOVERN 1.{1..7}`, `2.{1..3}`, `3.{1..2}`, `4.{1..3}`, `5.{1..2}`, `6.{1..2}`; `MAP 1.{1..6}`, `2.{1..3}`, `3.{1..5}`, `4.{1..2}`, `5.{1..2}`; `MEASURE 1.{1..3}`, `2.{1..13}`, `3.{1..3}`, `4.{1..3}`; `MANAGE 1.{1..4}`, `2.{1..4}`, `3.{1..2}`, `4.{1..3}` |
+  | `nist-ai-600-1` | Artificial Intelligence Risk Management Framework: Generative Artificial Intelligence Profile | NIST AI 600-1 | `GV-{1..6}.{n}-{001..999}`, `MP-{1..5}.{n}-{001..999}`, `MS-{1..4}.{n}-{001..999}`, `MG-{1..4}.{n}-{001..999}` (the category is bounded, the subcategory is not: the profile skips many) |
+  | `iso-iec-42001` | ISO/IEC 42001 | 2023 | `Clause {4..10}` (and `.{n}`, `.{n}.{n}`), `A.{2..5}.{n}`, `A.6.{1..2}.{n}`, `A.{7..10}.{n}` (A.6 is the only Annex A group whose controls have four parts) |
+  | `owasp-llm-2025` | OWASP Top 10 for LLM Applications | 2025 | `LLM{01..10}:2025`; retired by `owasp-llm-2026` (the publisher archived it and 2026 renumbers the entries) |
+  | `owasp-llm-2026` | OWASP GenAI LLM Top 10 2026 | 2026 | `LLM{01..10}:2026` |
+  | `owasp-agentic-2026` | OWASP Top 10 for Agentic Applications | 2026 | `ASI{01..10}` (the publisher writes no year) |
+
+  Out of scope for now, so the gate refuses them (fail closed until a mapping needs one): the
+  lettered paragraphs Regulation (EU) 2026/1744 adds inside existing articles (in Article 6 and
+  Article 99, for example) and every annex reference of the EU AI Act.
 
 - **Gates.** `rules_with_invalid_framework_refs` (registry checks) and
   `rules_with_stale_framework_refs` (freshness), both in `crates/rules/src/frameworks.rs` and

@@ -147,17 +147,91 @@ fn the_bundled_registry_lists_the_seven_initial_frameworks() {
     );
     let eu = reg.get("eu-ai-act").expect("the EU AI Act");
     assert_eq!(eu.name, "EU AI Act");
-    assert_eq!(eu.edition, "Regulation (EU) 2024/1689");
+    assert_eq!(
+        eu.edition,
+        "Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744"
+    );
     assert_eq!(eu.hosts, ["eur-lex.europa.eu"]);
+    // Display names are the publishers' exact titles (EM ruling, round 1).
+    for (id, name) in [
+        (
+            "nist-ai-rmf",
+            "Artificial Intelligence Risk Management Framework (AI RMF 1.0)",
+        ),
+        (
+            "nist-ai-600-1",
+            "Artificial Intelligence Risk Management Framework: Generative Artificial \
+             Intelligence Profile",
+        ),
+        ("owasp-llm-2026", "OWASP GenAI LLM Top 10 2026"),
+    ] {
+        assert_eq!(reg.get(id).expect("listed").name, name, "{id}");
+    }
     for id in reg.ids() {
         let entry = reg.get(id).expect("listed");
         assert!(!entry.name.is_empty() && !entry.edition.is_empty(), "{id}");
         assert!(!entry.hosts.is_empty() && !entry.forms.is_empty(), "{id}");
-        assert!(
-            entry.retired_by.is_none(),
-            "{id}: no initial edition is retired"
+        // The publisher calls the 2026 list the current release and 2025 the archived one, and
+        // 2026 renumbers the entries, so a 2025 mapping never carries over.
+        let retired_by = if id == "owasp-llm-2025" {
+            Some("owasp-llm-2026")
+        } else {
+            None
+        };
+        assert_eq!(entry.retired_by.as_deref(), retired_by, "{id}");
+    }
+}
+
+/// Every entry records the day its facts were last checked against the publisher. The bundled
+/// file is read as plain TOML so the check does not depend on the parsed shape.
+#[test]
+fn every_bundled_registry_entry_records_when_it_was_checked() {
+    let text = std::fs::read_to_string(frameworks_registry_path()).expect("the registry");
+    let raw: toml::Value = toml::from_str(&text).expect("the registry is TOML");
+    let entries = raw
+        .get("frameworks")
+        .and_then(toml::Value::as_table)
+        .expect("a [frameworks] table");
+    assert_eq!(entries.len(), 7);
+    for (id, entry) in entries {
+        assert_eq!(
+            entry.get("confirmed").and_then(toml::Value::as_str),
+            Some("2026-12-09"),
+            "{id}: checked against the publisher on 2026-12-09"
         );
     }
+}
+
+#[test]
+fn a_registry_confirmed_date_must_be_a_real_date() {
+    let entry = |confirmed: &str| {
+        format!(
+            "[frameworks.a]\nname = \"A\"\nedition = \"1\"\nhosts = [\"a.example\"]\n\
+             forms = [\"A{{n}}\"]\nconfirmed = {confirmed:?}\n"
+        )
+    };
+    let reg = FrameworkRegistry::parse(&entry("2026-12-09")).expect("a real date parses");
+    assert_eq!(
+        reg.get("a").expect("listed").confirmed.as_deref(),
+        Some("2026-12-09")
+    );
+    for bad in ["2026-13-01", "2026-02-30", "09/12/2026", "", "soon"] {
+        let err = FrameworkRegistry::parse(&entry(bad))
+            .expect_err(&format!("confirmed {bad:?} is refused"))
+            .to_string();
+        assert!(err.contains("a:") && err.contains("confirmed"), "{err}");
+    }
+    // Leaving it out is allowed: a registry a test builds need not carry one.
+    let bare = "[frameworks.a]\nname = \"A\"\nedition = \"1\"\nhosts = [\"a.example\"]\n\
+                forms = [\"A{n}\"]\n";
+    assert_eq!(
+        FrameworkRegistry::parse(bare)
+            .expect("no confirmed")
+            .get("a")
+            .expect("listed")
+            .confirmed,
+        None
+    );
 }
 
 #[tokio::test]
@@ -340,13 +414,134 @@ fn owasp_and_nist_references_take_their_own_forms() {
     assert!(!profile.reference_matches("GV-1.1-1"));
     assert!(!profile.reference_matches("GV-1.1-000"));
     let iso = reg.get("iso-iec-42001").expect("listed");
-    assert!(iso.reference_matches("A.6.2"));
+    assert!(iso.reference_matches("A.6.2.4"));
     assert!(iso.reference_matches("Clause 6.1.2"));
     assert!(!iso.reference_matches("A.1.2"));
     assert!(!iso.reference_matches("Clause 3"));
     let agentic = reg.get("owasp-agentic-2026").expect("listed");
-    assert!(agentic.reference_matches("ASI01:2026"));
-    assert!(!agentic.reference_matches("ASI11:2026"));
+    assert!(agentic.reference_matches("ASI01"));
+    assert!(!agentic.reference_matches("ASI11"));
+}
+
+// ── Round 2: the registry facts the EM checked against the publishers on 2026-12-09 ──────
+
+fn assert_forms(id: &str, good: &[&str], bad: &[&str]) {
+    let reg = registry();
+    let entry = reg.get(id).expect("listed");
+    for r in good {
+        assert!(entry.reference_matches(r), "{r:?} is a form of {id}");
+    }
+    for r in bad {
+        assert!(!entry.reference_matches(r), "{r:?} is not a form of {id}");
+    }
+}
+
+/// ISO/IEC 42001:2023 Annex A: A.6 is the only group whose controls have four parts
+/// (A.6.1.2, A.6.2.2 to A.6.2.8); every other group has three. A heading such as `A.6.2` is not
+/// a control.
+#[test]
+fn iso_42001_annex_a_takes_four_part_controls_in_a6_only() {
+    assert_forms(
+        "iso-iec-42001",
+        &["A.6.2.4", "A.6.1.2", "A.7.4", "A.2.2", "A.10.3"],
+        &[
+            "A.6.2",
+            "A.6.2.4.1",
+            "A.11.1",
+            "A.6.3.1",
+            "A.7.4.1",
+            "A.1.1",
+        ],
+    );
+}
+
+/// The publisher writes the agentic ids `ASI01` to `ASI10`, with no year.
+#[test]
+fn owasp_agentic_ids_carry_no_year() {
+    assert_forms(
+        "owasp-agentic-2026",
+        &["ASI01", "ASI10"],
+        &["ASI01:2026", "ASI11", "ASI1", "ASI00"],
+    );
+}
+
+/// Regulation (EU) 2026/1744 inserts exactly Articles 4a, 60a, 75a, 75b, 75c and 75d and keeps
+/// Article 113 last. Lettered paragraphs and annex points stay out of scope: refused.
+#[test]
+fn the_eu_ai_act_takes_the_articles_the_2026_amendment_inserts() {
+    assert_forms(
+        "eu-ai-act",
+        &[
+            "Article 4a",
+            "Article 4a(1)",
+            "Article 60a",
+            "Article 75a",
+            "Article 75b(3)",
+            "Article 75c",
+            "Article 75d(2)",
+            "Article 113",
+        ],
+        &[
+            "Article 4b",
+            "Article 75e",
+            "Article 114",
+            "Article 60b",
+            "Article 6a",
+            "Article 4a(0)",
+            "Article 4a (1)",
+            "Article 6(2a)",
+            "Annex III",
+        ],
+    );
+}
+
+/// NIST AI 100-1 Tables 1 to 4: each category stops at its last subcategory. AI 600-1 action
+/// ids bound the category only, since the profile skips many subcategories.
+#[test]
+fn nist_references_stop_at_each_categorys_last_subcategory() {
+    let last: [(&str, &[u32]); 4] = [
+        ("GOVERN", &[7, 3, 2, 3, 2, 2]),
+        ("MAP", &[6, 3, 5, 2, 2]),
+        ("MEASURE", &[3, 13, 3, 3]),
+        ("MANAGE", &[4, 4, 2, 3]),
+    ];
+    let mut good = Vec::new();
+    let mut bad = Vec::new();
+    for (function, tops) in last {
+        for (i, top) in tops.iter().enumerate() {
+            let category = i + 1;
+            good.push(format!("{function} {category}.1"));
+            good.push(format!("{function} {category}.{top}"));
+            bad.push(format!("{function} {category}.{}", top + 1));
+            bad.push(format!("{function} {category}.0"));
+        }
+        bad.push(format!("{function} {}.1", tops.len() + 1));
+    }
+    let good: Vec<&str> = good.iter().map(String::as_str).collect();
+    let bad: Vec<&str> = bad.iter().map(String::as_str).collect();
+    assert_forms("nist-ai-rmf", &good, &bad);
+    assert_forms(
+        "nist-ai-rmf",
+        &["GOVERN 1.7", "MEASURE 2.13", "MANAGE 4.3"],
+        &["GOVERN 1.8", "GOVERN 7.1", "MAP 6.1", "MEASURE 2.14"],
+    );
+    assert_forms(
+        "nist-ai-600-1",
+        &[
+            "GV-1.1-001",
+            "GV-6.2-007",
+            "MP-5.1-002",
+            "MS-4.2-001",
+            "MG-4.3-003",
+        ],
+        &[
+            "GV-7.1-001",
+            "MP-6.1-001",
+            "MS-5.1-001",
+            "MG-5.1-001",
+            "GV-0.1-001",
+        ],
+    );
 }
 
 // ── The gates, each proven to fire ─────────────────────────────────────────────
@@ -449,15 +644,7 @@ async fn the_same_reference_twice_on_one_rule_fails() {
 
 #[tokio::test]
 async fn a_mapping_to_a_retired_edition_fails_naming_the_current_one() {
-    let reg = FrameworkRegistry::parse(
-        &std::fs::read_to_string(frameworks_registry_path())
-            .expect("the registry")
-            .replace(
-                "[frameworks.owasp-llm-2025]",
-                "[frameworks.owasp-llm-2025]\nretired_by = \"owasp-llm-2026\"",
-            ),
-    )
-    .expect("the edited registry parses");
+    let reg = registry();
     let old = mapping(
         "owasp-llm-2025",
         "LLM01:2025",
@@ -474,7 +661,7 @@ async fn a_mapping_to_a_retired_edition_fails_naming_the_current_one() {
             "retired",
             "owasp-llm-2025",
             "owasp-llm-2026",
-            "OWASP Top 10 for LLM Applications 2026",
+            "OWASP GenAI LLM Top 10 2026, edition 2026",
         ],
     );
 }

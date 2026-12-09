@@ -305,6 +305,8 @@ struct EntryToml {
     forms: Vec<String>,
     #[serde(default)]
     retired_by: Option<String>,
+    #[serde(default)]
+    confirmed: Option<String>,
 }
 
 /// One framework a mapping may name.
@@ -322,6 +324,8 @@ pub struct FrameworkEntry {
     pub forms: Vec<ReferenceForm>,
     /// For a retired edition, the id of the edition that replaced it.
     pub retired_by: Option<String>,
+    /// The day this entry's facts were last checked against the publisher (`YYYY-MM-DD`).
+    pub confirmed: Option<String>,
 }
 
 impl FrameworkEntry {
@@ -358,7 +362,8 @@ impl FrameworkRegistry {
 
     /// Parse and check registry text: every id is lower case letters, digits and hyphens; every
     /// entry has a name, an edition, at least one lower case host and at least one form that
-    /// parses; and a retired edition names a current one other than itself.
+    /// parses; a `confirmed` day, when given, is a real `YYYY-MM-DD` date; and a retired edition
+    /// names a current one other than itself.
     pub fn parse(text: &str) -> Result<Self, FrameworkRegistryError> {
         let raw: RegistryToml = toml::from_str(text)?;
         let invalid = |m: String| Err(FrameworkRegistryError::Invalid(m));
@@ -399,6 +404,13 @@ impl FrameworkRegistry {
                 .map(|f| ReferenceForm::parse(f))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|m| FrameworkRegistryError::Invalid(format!("{id}: {m}")))?;
+            if let Some(day) = &e.confirmed {
+                if parse_ymd(day).is_none() {
+                    return invalid(format!(
+                        "{id}: confirmed {day:?} is not a real date written YYYY-MM-DD"
+                    ));
+                }
+            }
             entries.insert(
                 id.clone(),
                 FrameworkEntry {
@@ -408,6 +420,7 @@ impl FrameworkRegistry {
                     hosts: e.hosts,
                     forms,
                     retired_by: e.retired_by,
+                    confirmed: e.confirmed,
                 },
             );
         }
@@ -478,7 +491,7 @@ fn mapping_problems(
             if let Some(current) = entry.retired_by.as_deref().and_then(|c| registry.get(c)) {
                 out.push(format!(
                     "framework {:?} is the retired edition {} of {}; map to the current one, \
-                     {:?} ({} {})",
+                     {:?} ({}, edition {})",
                     entry.id, entry.edition, entry.name, current.id, current.name, current.edition
                 ));
             }
