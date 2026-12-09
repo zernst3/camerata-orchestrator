@@ -1782,9 +1782,19 @@ fn a_recheck_after_the_live_library_moved_a_rule_keeps_the_runs_own_selection() 
             })
             .unwrap_or_else(|| panic!("no rule fit decision: {}", report["ledger"]["rule_fit"]))
             .clone();
-        assert_eq!(decision["outcome"], json!("fit"), "{decision}");
-        assert_eq!(decision["rule_id"], json!(MOVED_RULE), "{decision}");
-        assert_eq!(decision["by"], json!("engine"), "{decision}");
+        let decision: camerata_server::rule_fit::RuleFitDecision =
+            serde_json::from_value(decision).unwrap();
+        assert_eq!(
+            decision.outcome,
+            camerata_server::rule_fit::FitOutcome::Fit,
+            "{decision:?}"
+        );
+        assert_eq!(decision.rule_id, MOVED_RULE, "{decision:?}");
+        assert_eq!(
+            decision.by,
+            camerata_server::rule_fit::FitBy::Engine,
+            "{decision:?}"
+        );
     })
 }
 
