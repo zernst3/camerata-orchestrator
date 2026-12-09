@@ -45,9 +45,11 @@ pub const SAVED_MESSAGE: &str = "Limits saved. They apply from the next run star
 /// The question the Reset to defaults button asks before it resets.
 pub const RESET_QUESTION: &str = "Reset all limits on this project to their defaults?";
 
-/// Shown under the reset question: the budgets have no default, so a reset clears them.
-pub const RESET_BUDGETS_NOTE: &str = "The engagement and per-unit budgets are cleared. A client \
-     engagement starts no development run until a per-unit budget is set again.";
+/// Shown under the reset question: the budgets and the scheduled inspection spend limit have no
+/// default, so a reset clears them.
+pub const RESET_BUDGETS_NOTE: &str = "The engagement and per-unit budgets and the scheduled \
+     inspection spend limit are cleared. A client engagement starts no development run until a \
+     per-unit budget is set again, and no scheduled inspection runs until its limit is set again.";
 
 /// The Loop guard row's help line (PO ruling on #673): the Loop guard is a different count from
 /// Review rounds.
@@ -62,6 +64,11 @@ pub const AGENTS_AT_ONCE_HELP: &str = "Counts runs. A run that starts helper age
 pub const RENAME_LIMIT_HELP: &str = "The most removed and added files git pairs up to find \
      renamed files when a re-inspection compares two commits. Past it the re-inspection refuses: \
      compare closer commits.";
+
+/// Help for the Scheduled inspection spend limit row: why it alone has no default.
+pub const SCHEDULED_SPEND_HELP: &str = "The most one scheduled inspection may spend on model \
+     calls. It has no default on purpose: no schedule is saved and no scheduled inspection runs \
+     until it is set.";
 
 /// The story that reads Automatic effort and the effort per model tier (the coordinator).
 pub const TIER_EFFORT_STORY: &str = "#661";
@@ -91,6 +98,7 @@ pub enum LimitKey {
     EscalationSteps,
     EngagementBudgetDollars,
     PerUnitBudgetDollars,
+    ScheduledInspectionSpendDollars,
     ContainerTimeoutMinutes,
     WorkInProgress,
     UsageLinePercent,
@@ -117,7 +125,8 @@ pub struct LimitSpec {
     /// What the number counts, shown after the field.
     pub unit: &'static str,
     /// The default. `None` = not set by default (the limit is optional and a blank field means
-    /// no limit). Only the budgets are optional.
+    /// no limit). Only the budgets are optional; for the scheduled inspection spend limit a blank
+    /// field means not set, and scheduling refuses until it is.
     pub default: Option<u64>,
     /// The smallest value allowed (always at least 1).
     pub min: u64,
@@ -176,7 +185,7 @@ impl LimitSpec {
 
 impl LimitKey {
     /// Every run limit, in the order Settings lists them.
-    pub const ALL: [LimitKey; 17] = [
+    pub const ALL: [LimitKey; 18] = [
         LimitKey::AgentsAtOnce,
         LimitKey::CompilingAgents,
         LimitKey::ReviewRounds,
@@ -190,6 +199,7 @@ impl LimitKey {
         LimitKey::EscalationSteps,
         LimitKey::EngagementBudgetDollars,
         LimitKey::PerUnitBudgetDollars,
+        LimitKey::ScheduledInspectionSpendDollars,
         LimitKey::ContainerTimeoutMinutes,
         LimitKey::WorkInProgress,
         LimitKey::UsageLinePercent,
@@ -212,6 +222,7 @@ impl LimitKey {
             LimitKey::EscalationSteps => "escalation_steps",
             LimitKey::EngagementBudgetDollars => "engagement_budget_dollars",
             LimitKey::PerUnitBudgetDollars => "per_unit_budget_dollars",
+            LimitKey::ScheduledInspectionSpendDollars => "scheduled_inspection_spend_dollars",
             LimitKey::ContainerTimeoutMinutes => "container_timeout_minutes",
             LimitKey::WorkInProgress => "work_in_progress",
             LimitKey::UsageLinePercent => "usage_line_percent",
@@ -352,6 +363,16 @@ impl LimitKey {
                     "crates/server/src/dev_implement_run.rs",
                     "crates/server/src/live_fleet.rs",
                 ]),
+            ),
+            // The one limit with no default amount, on purpose (PO reconciliation on #271,
+            // 2026-12-05): unattended spend fails closed until the owner sets it.
+            LimitKey::ScheduledInspectionSpendDollars => spec(
+                "Scheduled inspection spend limit",
+                SCHEDULED_SPEND_HELP,
+                "US dollars",
+                None,
+                1_000_000,
+                ReadBy::Code(&["crates/cli/src/schedule_cmd/record.rs"]),
             ),
             LimitKey::ContainerTimeoutMinutes => spec(
                 "Container timeout",
@@ -728,6 +749,7 @@ struct RunValues {
     escalation_steps: u64,
     engagement_budget_dollars: Option<u64>,
     per_unit_budget_dollars: Option<u64>,
+    scheduled_inspection_spend_dollars: Option<u64>,
     container_timeout_minutes: u64,
     work_in_progress: u64,
     usage_line_percent: u64,
@@ -762,6 +784,9 @@ impl RunValues {
             escalation_steps: d(LimitKey::EscalationSteps),
             engagement_budget_dollars: LimitKey::EngagementBudgetDollars.spec().default,
             per_unit_budget_dollars: LimitKey::PerUnitBudgetDollars.spec().default,
+            scheduled_inspection_spend_dollars: LimitKey::ScheduledInspectionSpendDollars
+                .spec()
+                .default,
             container_timeout_minutes: d(LimitKey::ContainerTimeoutMinutes),
             work_in_progress: d(LimitKey::WorkInProgress),
             usage_line_percent: d(LimitKey::UsageLinePercent),
@@ -784,6 +809,7 @@ impl RunValues {
             LimitKey::EscalationSteps => Some(self.escalation_steps),
             LimitKey::EngagementBudgetDollars => self.engagement_budget_dollars,
             LimitKey::PerUnitBudgetDollars => self.per_unit_budget_dollars,
+            LimitKey::ScheduledInspectionSpendDollars => self.scheduled_inspection_spend_dollars,
             LimitKey::ContainerTimeoutMinutes => Some(self.container_timeout_minutes),
             LimitKey::WorkInProgress => Some(self.work_in_progress),
             LimitKey::UsageLinePercent => Some(self.usage_line_percent),
@@ -811,6 +837,9 @@ impl RunValues {
             LimitKey::EscalationSteps => self.escalation_steps = need(value)?,
             LimitKey::EngagementBudgetDollars => self.engagement_budget_dollars = value,
             LimitKey::PerUnitBudgetDollars => self.per_unit_budget_dollars = value,
+            LimitKey::ScheduledInspectionSpendDollars => {
+                self.scheduled_inspection_spend_dollars = value
+            }
             LimitKey::ContainerTimeoutMinutes => self.container_timeout_minutes = need(value)?,
             LimitKey::WorkInProgress => self.work_in_progress = need(value)?,
             LimitKey::UsageLinePercent => self.usage_line_percent = need(value)?,
@@ -957,6 +986,13 @@ impl Limits {
     }
 
     /// The per-unit budget in whole US dollars, when set.
+    /// The most one scheduled inspection may spend, or `None` while it is not set. It has no
+    /// default: a schedule is not saved while it is `None` (#491), and a scheduled run with no
+    /// limit is "Not run" (#496).
+    pub fn scheduled_inspection_spend_dollars(&self) -> Option<u64> {
+        self.run.scheduled_inspection_spend_dollars
+    }
+
     pub fn per_unit_budget_dollars(&self) -> Option<u64> {
         self.run.per_unit_budget_dollars
     }

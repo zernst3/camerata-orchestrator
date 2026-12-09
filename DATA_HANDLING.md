@@ -185,6 +185,8 @@ Apart from the model API, an inspection contacts these services. None of them re
 **Rule snapshots.** Each saved run keeps the rules it loaded as `rules/sha256-<hex>.json` in its run folder, and the app keeps a copy beside its inspections (`inspections/rule-snapshots/`), so a report is always rendered from the rules the inspection ran with. They hold Camerata's own rule library only, never client code.
 <!-- crates/server/src/run_store/rule_snapshot.rs; crates/server/src/inspections/rule_snapshots.rs -->
 
+**Inspection schedule.** `schedules/<project>.json` beside the app's stores holds one project's schedule: the run kind, the day, the local time, the release tag pattern and the paused flag. It holds no model, no rule, no spend figure, no secret and no client data, and its keys are a closed set. Saving or resuming a schedule checks that the API key can be read without a prompt; the check keeps only which outcome came back (pass, prompt needed, no key, no key reader) and drops the key at once, never storing, logging or printing it. Operator only, never in a client file or any export.
+
 **Schedule history.** `schedule-history/<project>.jsonl` beside the app's stores records each scheduled slot's claim and outcome with one reason sentence (which can name a repository, never quote code), for the operator only: it is never part of a client file or any export.
 <!-- crates/server/src/schedule_history.rs; crates/server/src/release_gate/schedule_history_zip_tests.rs -->
 

@@ -559,6 +559,61 @@ enum ScheduleAction {
         /// The project id.
         project: String,
     },
+    /// Set a project's schedule (#491): monthly on a day from 1 to 28 at a local time. Refused,
+    /// with one sentence and nothing written, when the project has no released inspection, the
+    /// day is outside 1 to 28, the "Scheduled inspection spend limit" is not set (Settings, This
+    /// project, Limits; there is no limit flag) or the API key cannot be read without a prompt.
+    /// Setting a paused schedule again keeps it paused.
+    Set {
+        /// The project id.
+        project: String,
+        /// Day of the month, 1 to 28.
+        #[arg(long)]
+        day: u32,
+        /// Local time of day, HH:MM.
+        #[arg(long, value_name = "HH:MM")]
+        time: String,
+        /// When to run. Only `monthly` can be saved until the release trigger (#498) lands.
+        #[arg(long, value_enum, default_value_t = ScheduleRunArg::Monthly)]
+        run: ScheduleRunArg,
+        /// Git tag pattern for the release run kinds (#498).
+        #[arg(long, value_name = "PATTERN")]
+        release_tag_pattern: Option<String>,
+    },
+    /// Print a project's schedule, its next due time (or "paused") and its spend limit.
+    /// A schedule file that cannot be read is reported and treated as no schedule.
+    Show {
+        /// The project id.
+        project: String,
+    },
+    /// Pause a project's schedule: nothing runs and nothing is recorded as missed.
+    Pause {
+        /// The project id.
+        project: String,
+    },
+    /// Resume a paused schedule, after the same API key check as a save.
+    Resume {
+        /// The project id.
+        project: String,
+    },
+}
+
+/// `camerata schedule set --run`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum ScheduleRunArg {
+    Monthly,
+    AfterEachRelease,
+    Both,
+}
+
+impl From<ScheduleRunArg> for camerata_app_core::inspection_schedule::RunKind {
+    fn from(arg: ScheduleRunArg) -> Self {
+        match arg {
+            ScheduleRunArg::Monthly => Self::Monthly,
+            ScheduleRunArg::AfterEachRelease => Self::AfterEachRelease,
+            ScheduleRunArg::Both => Self::Both,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -1122,15 +1177,63 @@ async fn main() -> anyhow::Result<()> {
                 .await
             }
         },
-        Command::Schedule { action } => match action {
-            ScheduleAction::History { project } => {
-                let rendered = camerata::schedule_cmd::run_history(&project).await?;
-                print!("{}", rendered.stdout);
-                eprint!("{}", rendered.stderr);
-                Ok(())
-            }
-        },
+        Command::Schedule { action } => run_schedule(action).await,
     }
+}
+
+/// `schedule`'s handler. `history` (#493) prints its table and notes. `set | show | pause |
+/// resume` (#491) print what the command printed, and a refusal exits 1.
+async fn run_schedule(action: ScheduleAction) -> anyhow::Result<()> {
+    use camerata::schedule_cmd::record;
+    use camerata_server::schedule_facts::live_key_check;
+
+    let now = chrono::Local::now().naive_local();
+    let outcome = match action {
+        ScheduleAction::History { project } => {
+            let rendered = camerata::schedule_cmd::run_history(&project).await?;
+            print!("{}", rendered.stdout);
+            eprint!("{}", rendered.stderr);
+            return Ok(());
+        }
+        ScheduleAction::Set {
+            project,
+            day,
+            time,
+            run,
+            release_tag_pattern,
+        } => {
+            let args = record::SetArgs {
+                project,
+                run: run.into(),
+                day,
+                time,
+                release_tag_pattern,
+            };
+            record::set(
+                &record::ScheduleDirs::in_data_dir()?,
+                args,
+                now,
+                live_key_check,
+            )
+            .await
+        }
+        ScheduleAction::Show { project } => {
+            record::show(&record::ScheduleDirs::in_data_dir()?, &project, now).await
+        }
+        ScheduleAction::Pause { project } => {
+            record::pause(&record::ScheduleDirs::in_data_dir()?, &project, now).await
+        }
+        ScheduleAction::Resume { project } => {
+            let dirs = record::ScheduleDirs::in_data_dir()?;
+            record::resume(&dirs, &project, now, live_key_check).await
+        }
+    };
+    print!("{}", outcome.stdout);
+    eprint!("{}", outcome.stderr);
+    if outcome.refused {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 /// `release-gate`'s handler: the verdict to stdout (a refusal is the gate's own block, redacted),

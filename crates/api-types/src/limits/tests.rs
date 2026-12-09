@@ -41,8 +41,52 @@ fn only_the_budgets_are_not_set_by_default() {
         optional,
         vec![
             LimitKey::EngagementBudgetDollars,
-            LimitKey::PerUnitBudgetDollars
+            LimitKey::PerUnitBudgetDollars,
+            LimitKey::ScheduledInspectionSpendDollars,
         ]
+    );
+}
+
+/// The PO reconciliation (#271, 2026-12-05): the scheduled inspection spend limit is the one
+/// limit with no default amount, on purpose, and Settings says so beside it. A schedule cannot be
+/// saved while it is not set (#491).
+#[test]
+fn the_scheduled_inspection_spend_limit_has_no_default_and_says_why() {
+    let s = LimitKey::ScheduledInspectionSpendDollars.spec();
+    assert_eq!(s.label, "Scheduled inspection spend limit");
+    assert_eq!(s.key.id(), "scheduled_inspection_spend_dollars");
+    assert_eq!(s.default, None);
+    assert_eq!(s.unit, "US dollars");
+    assert_eq!(s.default_text(), "Default: not set");
+    assert!(s.help.contains("no default"), "{}", s.help);
+    assert!(s.help.contains("scheduled"), "{}", s.help);
+    // It is a spend figure, read where a schedule is saved (#491); the spend guard (#496)
+    // reads the amount later.
+    assert_eq!(
+        s.read_by,
+        ReadBy::Code(&["crates/cli/src/schedule_cmd/record.rs"])
+    );
+    // Nothing saved: not set. Saved: read back.
+    assert_eq!(registry_limits().scheduled_inspection_spend_dollars(), None);
+    let mut req = SaveLimitsReq::defaults();
+    req.run
+        .insert(LimitKey::ScheduledInspectionSpendDollars, Some(250));
+    assert_eq!(
+        req.resolve().unwrap().scheduled_inspection_spend_dollars(),
+        Some(250)
+    );
+    let saved = SavedLimits {
+        run: [("scheduled_inspection_spend_dollars".to_string(), json!(40))]
+            .into_iter()
+            .collect(),
+        ..SavedLimits::default()
+    };
+    assert_eq!(
+        saved
+            .resolve_for_project(None, 1)
+            .unwrap()
+            .scheduled_inspection_spend_dollars(),
+        Some(40)
     );
 }
 
@@ -82,6 +126,7 @@ fn the_settings_rows_follow_the_po_flow_order() {
             "Escalation steps",
             "Engagement budget",
             "Per-unit budget",
+            "Scheduled inspection spend limit",
             "Container timeout",
             "Work in progress",
             "Usage line",

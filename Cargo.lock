@@ -765,6 +765,7 @@ dependencies = [
  "axum 0.7.9",
  "camerata-agent",
  "camerata-api-types",
+ "camerata-app-core",
  "camerata-checks",
  "camerata-client",
  "camerata-core",

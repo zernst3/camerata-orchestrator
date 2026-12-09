@@ -9,8 +9,12 @@
 //! only; nothing here goes into a client file.
 //!
 //! A line cut off part way (a write that never finished, wherever it sits) or a line that
-//! cannot be read is skipped and named on stderr; the rows that read are still printed. #491,
-//! #499 and #505 add their subcommands beside this one.
+//! cannot be read is skipped and named on stderr; the rows that read are still printed.
+//!
+//! `set`, `show`, `pause` and `resume` (#491) are in [`record`]. #499 and #505 add their
+//! subcommands beside these.
+
+pub mod record;
 
 use std::path::Path;
 
