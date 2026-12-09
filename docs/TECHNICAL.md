@@ -1693,10 +1693,18 @@ it from the source tree.
 - **Review cadence.** The product owner session re-confirms the table monthly, with the corpus
   freshness review: it opens each source page, checks every id and band, adds new models and
   sets `confirmed` to that day. Nothing refreshes the table from the web.
-- **Coverage today (2026-12-09).** Anthropic's four current models (Fable 5.2 and Opus 5.5
-  strongest, Sonnet 5.5 balanced, Haiku 5.5 fast, from the descriptions on the models overview
-  page), with their Claude API and Amazon Bedrock ids. OpenAI, Google and Mistral are not in the
-  table yet. Older Claude models stay unknown: a band by line would be a guess.
+- **Coverage today (2026-12-09).** Three providers, each from its own model page:
+  - Anthropic: Fable 5.2 and Opus 5.5 strongest, Sonnet 5.5 balanced, Haiku 5.5 fast (the
+    models overview page), with their Claude API and Amazon Bedrock ids.
+  - OpenAI: `gpt-6.2-astra` strongest, `gpt-6.2-sol` balanced, `gpt-6-luna` fast (the models
+    page's "Choosing a model" paragraph and each model's line).
+  - Google: `gemini-4-carbon` strongest, `gemini-4-neon` balanced, `gemini-3.5-flash-lite` fast
+    (the "Choosing a model" guide and the catalogue).
+  - Not banded, so unknown: Mistral (its page shows no current API ids), `gpt-6.1-terra` (off the
+    Astra, Sol and Luna ladder), `gemini-4-hydrogen` (between two bands on a four-step ladder),
+    previous-generation, preview and deprecated Gemini ids, specialized models and older Claude
+    models (a band by line would be a guess). The OpenAI and Google pages were read in a browser
+    by the engineering manager on 2026-12-09, because the cloud session could not reach them.
 
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 

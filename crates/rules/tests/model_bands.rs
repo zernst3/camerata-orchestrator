@@ -575,7 +575,9 @@ fn the_bundled_table_bands_the_current_claude_models_as_their_page_describes() {
 fn the_bundled_table_holds_no_price() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/MODEL_BANDS.toml"))
         .expect("the table file exists");
-    for marker in ["$", "€", "£", "MTok", "price", "pricing", "cost"] {
+    // Figures and pricing words only: the providers' own descriptions say "cost-efficient" or
+    // "balance intelligence and cost", which is wording, not a price.
+    for marker in ["$", "€", "£", "MTok", "per million", "price", "pricing"] {
         assert!(
             !text.to_lowercase().contains(&marker.to_lowercase()),
             "MODEL_BANDS.toml must hold no price figure or pricing text: found {marker:?}"
@@ -588,4 +590,73 @@ fn a_band_prints_as_the_word_the_table_uses() {
     assert_eq!(ModelBand::Strongest.to_string(), "strongest");
     assert_eq!(ModelBand::Balanced.to_string(), "balanced");
     assert_eq!(ModelBand::Fast.to_string(), "fast");
+}
+
+/// Each bundled id with its band, the family and source every one of them must carry, and ids of
+/// the same provider that must stay unknown.
+fn assert_provider(family: &str, source: &str, banded: &[(&str, ModelBand)], unknown: &[&str]) {
+    let table = bundled_model_bands().expect("loads");
+    for (id, band) in banded {
+        let found = table.lookup(id);
+        assert_eq!(found.band(), Some(*band), "{id}");
+        assert_eq!(found.source(), Some(source), "{id}");
+        let BandLookup::Known { entry, base_id } = found else {
+            unreachable!()
+        };
+        assert_eq!(entry.family, family, "{id}");
+        assert_eq!(entry.confirmed, "2026-12-09", "{id}");
+        assert_eq!(base_id, *id, "{id} is a listed base id");
+    }
+    for id in unknown {
+        assert_eq!(
+            table.lookup(id),
+            BandLookup::Unknown,
+            "{id} must be unknown"
+        );
+    }
+}
+
+#[test]
+fn the_bundled_table_bands_the_current_openai_models_as_their_page_describes() {
+    assert_provider(
+        "gpt",
+        "https://developers.openai.com/api/docs/models",
+        &[
+            ("gpt-6.2-astra", ModelBand::Strongest),
+            ("gpt-6.2-sol", ModelBand::Balanced),
+            ("gpt-6-luna", ModelBand::Fast),
+        ],
+        &[
+            // A sibling the page does not list, a model off the ladder and a routing label
+            // before a dotted version.
+            "gpt-6.2-astra-preview",
+            "gpt-6.1-terra",
+            "local.gpt-6.2-astra",
+            "us.gpt-6.2-sol",
+            "gpt-6.2",
+        ],
+    );
+}
+
+#[test]
+fn the_bundled_table_bands_the_current_gemini_models_as_their_page_describes() {
+    assert_provider(
+        "gemini",
+        "https://aistudio.google.com/docs/choosing-a-model",
+        &[
+            ("gemini-4-carbon", ModelBand::Strongest),
+            ("gemini-4-neon", ModelBand::Balanced),
+            ("gemini-3.5-flash-lite", ModelBand::Fast),
+        ],
+        &[
+            // A sibling the page does not list, the model between two bands, older and
+            // preview ids and a routing label before a dotted version.
+            "gemini-4-carbon-lite",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-3-flash-preview",
+            "gemini-3.5-flash",
+            "local.gemini-3.5-flash-lite",
+        ],
+    );
 }

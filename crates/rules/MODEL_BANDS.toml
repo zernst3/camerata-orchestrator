@@ -26,9 +26,16 @@
 # models and setting confirmed to that day. An entry older than warn_after_days is reported
 # stale by ModelBands::stale.
 #
-# Providers not yet in the table (2026-12-09): OpenAI, Google and Mistral. Their model pages
-# could not be reached from the session that built this table, so their ids stay unknown until
-# someone confirms them on those pages.
+# Not in the table yet (2026-12-09), so their ids stay unknown:
+#   Mistral: its models page shows no current API ids, only page slugs.
+#   OpenAI gpt-6.1-terra: the page does not place it on the Astra, Sol and Luna ladder.
+#   Google gemini-4-hydrogen: it sits between Neon and Flash-Lite on a four-step ladder, so a
+#     three-band choice would be ours, not the page's.
+#   Google previous-generation, preview and deprecated ids (gemini-3.8-flash, gemini-3.6-flash,
+#     gemini-3.1-*, gemini-3-flash-preview, gemini-4-argon, gemini-2.5-*).
+#   Specialized models (cyber, image, voice, transcription) and older Claude models.
+# The OpenAI and Google pages could not be reached from the cloud session that wrote this file;
+# the engineering manager read them on 2026-12-09 in a browser and the entries record those facts.
 
 # Days before an entry is stale: monthly.
 warn_after_days = 31
@@ -69,4 +76,62 @@ ids = ["claude-haiku-5-5", "anthropic.claude-haiku-5-5"]
 band = "fast"
 family = "claude"
 source = "https://platform.claude.com/docs/en/about-claude/models/overview"
+confirmed = "2026-12-09"
+
+# OpenAI. The models page's "Choosing a model" paragraph: "use GPT-6.2 Astra, our flagship model
+# for complex reasoning and coding. Choose GPT-6.2 Sol to balance intelligence and cost, or GPT-6
+# Luna for cost-sensitive, high-volume workloads." The page lists no aliases or dated snapshots.
+#   gpt-6.2-astra  "Our most capable model for your hardest projects, from start to finish."   strongest
+#   gpt-6.2-sol    "Our go-to model for everyday work, from coding to powering agents at scale." balanced
+#   gpt-6-luna     "Our most efficient model for focused, high-volume tasks."                  fast
+
+[[model]]
+ids = ["gpt-6.2-astra"]
+band = "strongest"
+family = "gpt"
+source = "https://developers.openai.com/api/docs/models"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["gpt-6.2-sol"]
+band = "balanced"
+family = "gpt"
+source = "https://developers.openai.com/api/docs/models"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["gpt-6-luna"]
+band = "fast"
+family = "gpt"
+source = "https://developers.openai.com/api/docs/models"
+confirmed = "2026-12-09"
+
+# Google. The "Choosing a model" guide ranks the general models; its table orders speed as
+# Deliberate, Moderate, Fast and Fastest for gemini-4-carbon, gemini-4-neon, gemini-4-hydrogen and
+# gemini-3.5-flash-lite. The catalogue is https://aistudio.google.com/docs/models.
+#   gemini-4-carbon        catalogue: "Our strongest reasoning model, built for complex software
+#                          engineering ..."                                                   strongest
+#   gemini-4-neon          guide: "Neon delivers deeper reasoning than Hydrogen while finishing
+#                          faster with fewer output tokens than Carbon."                      balanced
+#   gemini-3.5-flash-lite  guide: "Our fastest, lowest-cost general model for high-volume tasks." fast
+
+[[model]]
+ids = ["gemini-4-carbon"]
+band = "strongest"
+family = "gemini"
+source = "https://aistudio.google.com/docs/choosing-a-model"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["gemini-4-neon"]
+band = "balanced"
+family = "gemini"
+source = "https://aistudio.google.com/docs/choosing-a-model"
+confirmed = "2026-12-09"
+
+[[model]]
+ids = ["gemini-3.5-flash-lite"]
+band = "fast"
+family = "gemini"
+source = "https://aistudio.google.com/docs/choosing-a-model"
 confirmed = "2026-12-09"
