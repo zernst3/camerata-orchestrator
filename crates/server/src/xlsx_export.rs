@@ -2560,7 +2560,7 @@ pub fn build_workbook_with_counts(
         .coverage_notes
         .iter()
         .filter(|n| n.tool == "osv-scanner")
-        .map(|n| crate::dep_audit::client_note_message(&n.message))
+        .map(|n| crate::dep_audit::client_note_text(n, report.repos.len()))
         .collect();
     let gaps = crate::report_export::coverage_gaps::CoverageGapsJson {
         rules_applied: crate::report_export::coverage_gaps::rules_applied(report, corpus),

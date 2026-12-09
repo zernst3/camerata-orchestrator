@@ -4395,6 +4395,21 @@ Three coverage-honesty properties are easy to lose and are each pinned by a test
   other 3 were checked and found clean" on exactly the healthy-codebase case a
   client sees most often.
 
+A dependency audit that did not run names its repository in client text (#591).
+The scan stores fixed wording for it (`dep_audit::DID_NOT_RUN_FIXED`, "did not
+run on this repo", since #557) and puts the repository on the note
+(`CoverageNote::repo`). Every client surface that prints an `osv-scanner` note
+(the PDF's dependency notes and coverage gaps, `json/inspection.json` and the
+workbook) goes through `dep_audit::client_note_text`, which first applies the
+#557 rewrite (`client_note_message`) and then names the note's repository in
+every "did not run" form: "dependency audit (osv-scanner) did not run on
+acme/api", and "did not run on acme/api: no network" for a reason the engine
+owns. A one-repo package names its repository too, as the "found no lockfiles
+in" and "timed out after N s for" notes already do. A note stored before notes
+carried their repository keeps "this repo" in a one-repo package; in a package
+of several it reads "did not run on one of the repos in this inspection", never
+a guessed repository. Pinned by `release_gate/dep_note_repo_tests.rs`.
+
 #### Related standards: what a keyword-matched citation claims
 
 The AI tier invents its own rule id for each finding, so no corpus rule carries

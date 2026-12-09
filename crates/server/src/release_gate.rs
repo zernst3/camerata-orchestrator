@@ -1194,6 +1194,10 @@ mod operator_only_tests;
 #[cfg(test)]
 mod operator_path_tests;
 
+// A dependency audit that did not run names its repository in every client file (#591).
+#[cfg(test)]
+mod dep_note_repo_tests;
+
 #[cfg(test)]
 mod published_example_tests;
 
