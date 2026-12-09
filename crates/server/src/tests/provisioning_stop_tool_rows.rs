@@ -16,6 +16,8 @@ const STOPPED: &str = "acme/api";
 /// A repo after it, which the stopped run never reaches.
 const NOT_REACHED: &str = "acme/web";
 const RULE: &str = "PY-SQL-1";
+/// A repo before the stop with Go code and no Python file, so ruff is never asked to run there.
+const BEFORE: &str = "acme/docs";
 
 /// A corpus of one ruff-backed mechanical rule.
 fn corpus() -> camerata_rules::RuleSet {
@@ -126,4 +128,99 @@ async fn a_provisioning_stop_returns_a_report_with_no_ran_row_for_a_tool_that_ne
         "{RULE} is listed as not run: {:?}",
         report.ledger.excluded_rules()
     );
+}
+
+/// Round 2 (PR 933, EM ruling round 1, must-fix 2): the reason names the stop. The stop happens on
+/// the second repository: the repository before it finished (ruff had nothing to check there) and
+/// keeps its own reason; the repository the run stopped on, the one it never reached and the
+/// whole project say the inspection stopped, with the stop's own words, and still read as a tool
+/// that did not run.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_reason_names_the_stop_on_every_row_it_left_unchecked() {
+    let corpus = corpus();
+    let before = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        before.path().join("main.go"),
+        "package main\n\nfunc main() {}\n",
+    )
+    .expect("write");
+    let stopped = python_repo();
+    let not_reached = python_repo();
+    let sources = [
+        (BEFORE.to_string(), before.path().to_path_buf()),
+        (STOPPED.to_string(), stopped.path().to_path_buf()),
+        (NOT_REACHED.to_string(), not_reached.path().to_path_buf()),
+    ];
+    let tools = FakeTools::new();
+    tools
+        .source
+        .fail_everything("network unreachable (fixture)");
+    let preview_rules = [crate::onboard::SelectedRule {
+        id: RULE.to_string(),
+        directive: "never build SQL by concatenation".to_string(),
+        repos: Vec::new(),
+    }];
+    let mut report = crate::onboard::ScanReport::gated(&[
+        BEFORE.to_string(),
+        STOPPED.to_string(),
+        NOT_REACHED.to_string(),
+    ]);
+    for repo in [BEFORE, STOPPED, NOT_REACHED, ""] {
+        report
+            .ledger
+            .record_rule(repo, RULE, RuleTier::ExternalTool, true, None, 1, 0);
+    }
+
+    let stop = crate::merge_scan_preview(
+        &mut report,
+        &sources,
+        &preview_rules,
+        Some(&corpus),
+        None,
+        crate::client_lock::ClientTooling::INTERNAL,
+        &crate::onboard::scope::ScanScope::none(),
+        &tools.env,
+    )
+    .await
+    .expect_err("ruff cannot be provisioned on the second repository, so the run stops");
+    assert_eq!(stop.repo, STOPPED);
+    let stop_words = stop.to_string();
+
+    let reason_of = |repo: &str| {
+        report
+            .ledger
+            .rules()
+            .find(|r| r.rule_id == RULE && r.repo == repo)
+            .and_then(|r| r.skip_reason.clone())
+            .unwrap_or_else(|| panic!("{RULE} has a reason for {repo:?}"))
+    };
+    for repo in [STOPPED, NOT_REACHED, ""] {
+        let reason = reason_of(repo);
+        assert_eq!(
+            reason,
+            format!("the ruff preview pass did not run: {stop_words}"),
+            "{repo:?}"
+        );
+        assert!(!reason.contains("was never invoked"), "{repo:?}: {reason}");
+        assert_eq!(
+            crate::integrity_gate::SkipClass::classify(Some(&reason)),
+            crate::integrity_gate::SkipClass::ToolFailed,
+            "{repo:?}: {reason}"
+        );
+        assert!(
+            report
+                .failed_passes
+                .iter()
+                .any(|f| f.reason == format!("{RULE}: {reason}")),
+            "{repo:?} is disclosed with the stop: {:?}",
+            report.failed_passes
+        );
+    }
+    let before_reason = reason_of(BEFORE);
+    assert!(
+        !before_reason.contains(&stop_words),
+        "the repository before the stop keeps its own reason: {before_reason}"
+    );
+    assert!(before_reason.contains("did not run:"), "{before_reason}");
 }
