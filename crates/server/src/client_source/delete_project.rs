@@ -4,9 +4,16 @@
 //!
 //! It reuses the per-repo purge (worktrees, checkout, the CLI cache and ledger of the checkout)
 //! and adds the project-wide stores: inspections, the onboarding draft entry, decisions, edits,
-//! the Engine Check, every scan-cache slice, saved runs (with their finder rooms and traces),
-//! finder run files, Claude Code session files recorded for the project, in-memory copies, the
-//! stray `.tmp` and `.corrupt` files of those stores, and finally the project record itself.
+//! the Engine Check, every scan-cache slice, Claude Code session files recorded for the project,
+//! then saved runs (with their finder rooms and traces) and session lists, finder run files,
+//! in-memory copies, the stray `.tmp` and `.corrupt` files of those stores, and finally the
+//! project record itself.
+//!
+//! The order is the point (#889): the session files go FIRST, and a saved run folder or a session
+//! list is removed only when every Claude Code session it names is clear, because that list is
+//! where a retry finds a file that could not be removed. The project's own runs and lists are
+//! the only ones read: another run's or project's sessions are never touched. A run folder or
+//! list that could not be read is kept and named, never read as empty.
 //!
 //! Never touched: anything outside Camerata's own folders and this project's own checkouts, and
 //! any other project's data. A checkout, run or multi-repo cache set that another project also
@@ -26,7 +33,10 @@ use serde::{Deserialize, Serialize};
 
 use super::guard::{guard, run_in_flight_refusal, GuardedTarget, Intent};
 use super::ops::OpGuard;
-use super::purge::{execute, find_session_paths, is_session_id, plan, remove_path, walk_totals};
+use super::purge::{
+    execute, find_session_paths, is_session_id, plan, remove_path, sessions_still_named,
+    walk_totals,
+};
 use super::records::{
     format_bytes, group_thousands, now_rfc3339, PurgeOutcome, PurgedItem, PurgedKind,
 };
@@ -218,6 +228,14 @@ enum Action {
     Dev(Dev, Vec<String>),
     /// Forget the stores' in-memory copies and the scan transcripts, jobs and last scans.
     Memory,
+    /// A saved run folder or a session list, removed only when every Claude Code session it names
+    /// is clear (#889): it holds the ids a retry needs to find a file that could not be removed.
+    /// `unreadable` is why its list could not be read.
+    AfterSessions {
+        path: PathBuf,
+        ids: Vec<String>,
+        unreadable: Option<String>,
+    },
     /// A decision, edit or engine-check file (after the memory copies are forgotten).
     StoreFile(PathBuf),
     /// An inspection file: kept until every other item is clear, because the Claude Code
@@ -230,7 +248,11 @@ impl Action {
     fn phase(&self) -> u8 {
         match self {
             Action::Path(_) => 0,
-            Action::ScanCache | Action::Draft | Action::StripShared(_) | Action::Dev(..) => 1,
+            Action::ScanCache
+            | Action::Draft
+            | Action::StripShared(_)
+            | Action::Dev(..)
+            | Action::AfterSessions { .. } => 1,
             Action::Memory => 2,
             Action::StoreFile(_) => 3,
             Action::Inspection(_) | Action::ProjectRecord => 4,
@@ -281,6 +303,9 @@ struct Built {
     kept: Vec<KeptItem>,
     /// Work that exists only in a checkout and goes with it.
     losses: Vec<Loss>,
+    /// Ids of saved command line runs of the same checkouts that belong to no project: the
+    /// delete removes them too, and the confirmation says so before anything is deleted (#889).
+    extra_runs: Vec<String>,
     not_reached: Vec<String>,
 }
 
@@ -302,6 +327,22 @@ impl Loss {
             if n == 1 { "change" } else { "changes" },
             if m == 1 { "commit" } else { "commits" },
         )
+    }
+}
+
+/// The confirmation's line about the command line runs the delete takes along: those of the same
+/// checkouts that belong to no project. Empty when there are none.
+pub fn extra_runs_sentence(runs: &[String]) -> Vec<String> {
+    match runs.len() {
+        0 => Vec::new(),
+        1 => vec![format!(
+            "This also removes 1 command line run of the same checkout ({}), with its Claude Code session files.",
+            runs[0]
+        )],
+        n => vec![format!(
+            "This also removes {n} command line runs of the same checkout ({}), with their Claude Code session files.",
+            runs.join(", ")
+        )],
     }
 }
 
@@ -390,6 +431,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
     let mut blocked = Vec::new();
     let mut kept = Vec::new();
     let mut losses: Vec<Loss> = Vec::new();
+    let mut extra_runs: Vec<String> = Vec::new();
     let mut blocked_repos: HashSet<String> = HashSet::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
 
@@ -440,6 +482,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
                         PurgedKind::ServerScanCache
                             | PurgedKind::SavedRun
                             | PurgedKind::ModelSessionFile
+                            | PurgedKind::ModelSessionList
                             | PurgedKind::InMemory
                     ) && !is_set_file(&s.item.path)
                 });
@@ -496,6 +539,10 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         }
     };
 
+    // The lists of sessions that runs and calls kept on disk as they made their calls (#889):
+    // the folder or file each one removes, and the list it is read from. Session files come
+    // first; these go only once every session they name is clear.
+    let mut session_lists: Vec<(String, PathBuf, PathBuf)> = Vec::new();
     for cli in &cli_dirs {
         // Per-checkout bookkeeping that is not already in a repo plan.
         let canon = |p: &Path| crate::onboard::finding_context::canonicalize_existing_prefix(p);
@@ -566,7 +613,16 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
             ));
         }
         for dir in runs.mine {
-            add(&mut extras, path_step("saved run", dir));
+            if let Ok(record) = crate::run_store::read_record_in(&dir) {
+                if record.project_id.is_none() {
+                    extra_runs.push(record.run_id);
+                }
+            }
+            let list = crate::session_lists::run_list_path(&dir);
+            session_lists.push(("saved run".to_string(), dir, list));
+        }
+        for list in crate::session_lists::loose_lists_for(cli, &project.id) {
+            session_lists.push(("model session list".to_string(), list.clone(), list));
         }
         for dir in runs.shared {
             kept.push(KeptItem {
@@ -586,23 +642,61 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         }
     }
 
-    // Claude Code session files recorded on the project's inspections.
+    // Claude Code session files recorded on the project's inspections and on the lists of its
+    // runs and calls (#889). They come FIRST: the run folders and lists that hold the ids are
+    // removed after, and only when every session they name is clear.
+    let mut ids: Vec<String> = state
+        .inspections
+        .list(&project.id)
+        .into_iter()
+        .flat_map(|e| e.model_sessions)
+        .map(|s| s.session_id)
+        .filter(|id| is_session_id(id))
+        .collect();
+    let mut guarded: Vec<(String, PathBuf, Vec<String>, Option<String>)> = Vec::new();
+    for (category, removes, list) in session_lists {
+        match crate::session_lists::read_list(&list) {
+            Ok(sessions) => {
+                let named: Vec<String> = sessions
+                    .into_iter()
+                    .map(|s| s.session_id)
+                    .filter(|id| is_session_id(id))
+                    .collect();
+                ids.extend(named.iter().cloned());
+                guarded.push((category, removes, named, None));
+            }
+            // Never read as empty: the record says sessions may remain, and the run folder that
+            // holds the list stays.
+            Err(why) => {
+                not_reached.push(format!(
+                    "The session list {why}; check the Claude Code sessions of this project by hand."
+                ));
+                guarded.push((category, removes, Vec::new(), Some(why)));
+            }
+        }
+    }
     if let Some(claude) = &state.storage_roots.claude_projects_dir {
-        let mut ids: Vec<String> = state
-            .inspections
-            .list(&project.id)
-            .into_iter()
-            .flat_map(|e| e.model_sessions)
-            .map(|s| s.session_id)
-            .filter(|id| is_session_id(id))
-            .collect();
         ids.sort();
         ids.dedup();
-        for id in ids {
-            for (path, _) in find_session_paths(claude, &id) {
+        for id in &ids {
+            for (path, _) in find_session_paths(claude, id) {
                 add(&mut extras, path_step("model session file", path));
             }
         }
+    }
+    for (category, path, named, unreadable) in guarded {
+        let item = path_step(&category, path.clone());
+        add(
+            &mut extras,
+            Step {
+                item: item.item,
+                action: Action::AfterSessions {
+                    path,
+                    ids: named,
+                    unreadable,
+                },
+            },
+        );
     }
 
     // Scan cache, draft entry.
@@ -790,6 +884,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         blocked,
         kept,
         losses,
+        extra_runs,
         not_reached,
     })
 }
@@ -1172,6 +1267,7 @@ pub async fn delete_all(
         blocked,
         kept,
         losses,
+        extra_runs: _,
         not_reached,
     } = built;
 
@@ -1255,6 +1351,22 @@ pub async fn delete_all(
                     remove_dev(state, dev, &ids, &data)
                 };
                 dev_failed |= !item.outcome.is_clear();
+            }
+            Action::AfterSessions {
+                path,
+                ids,
+                unreadable,
+            } => {
+                let claude = state.storage_roots.claude_projects_dir.clone();
+                item.outcome = run_blocking(move || {
+                    match sessions_still_named(claude.as_deref(), &ids, unreadable.as_deref()) {
+                        Some(why) => PurgeOutcome::Failed {
+                            error: format!("{}: {why}", path.display()),
+                        },
+                        None => remove_path(&path),
+                    }
+                })
+                .await;
             }
             Action::Memory => {
                 if !memory_forgotten {
@@ -1392,6 +1504,8 @@ pub async fn delete_all_preview(
             "kept": built.kept,
             "losses": built.losses,
             "loss_sentences": built.losses.iter().map(Loss::sentence).collect::<Vec<_>>(),
+            "extra_runs": built.extra_runs,
+            "extra_run_sentences": extra_runs_sentence(&built.extra_runs),
             "warnings": built.blocked.iter().map(|b| match &b.outcome {
                 PurgeOutcome::Failed { error } => format!("{}: {error}", b.path),
                 _ => b.path.clone(),

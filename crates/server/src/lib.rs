@@ -140,6 +140,7 @@ pub mod review_view;
 pub mod routine;
 pub mod run;
 pub mod run_clock;
+pub(crate) mod run_engine;
 pub mod run_health;
 pub mod run_import;
 pub mod run_plan;
@@ -155,6 +156,7 @@ pub mod schedule_history;
 pub mod schedules;
 pub mod scope_registration;
 pub mod seed;
+pub mod session_lists;
 pub mod severity_bounds;
 pub mod stage_models;
 pub mod stage_telemetry;
@@ -1822,6 +1824,10 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/:id/reviewed-report",
             get(crate::edits::routes::get_reviewed_report),
         )
+        .route(
+            "/api/inspections/:id/delete-source",
+            post(delete_run_source),
+        )
         .route("/api/inspections/:id/figures", get(inspection_figures))
         .route("/api/inspections/:id/plan", get(run_resume_plan))
         .route("/api/inspections/:id/resume", post(run_resume_start))
@@ -2903,7 +2909,9 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
         // the run's control, so a short drop costs minutes, never the run, and a long one trips
         // the outage stop and no later stage sends. This route saves no run, so the seam has no
         // journal, and it never runs a batch (`synchronous_scan_mode`).
-        let sessions = crate::llm::SessionSink::new();
+        // Each session goes on this project's list on disk before its call is made (#889), so a
+        // run that returns early or crashes still leaves the ids "Delete source" needs.
+        let sessions = crate::session_lists::sink_for_loose(project_id.as_deref());
         let real = crate::onboard::build_llm(
             state.credential_store.as_ref(),
             review_backend,
@@ -3429,18 +3437,17 @@ pub(crate) async fn start_audit_job(
     // A test's stand-in finder agent, read here and carried into the job's own task (production
     // sets none).
     let agent_override = crate::ai_audit::agent_finder::run::current_agent_override();
-    let job_body =
-        async move {
-            // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
-            // rationale): everything below runs the entire AI + deterministic pipeline in this
-            // detached background task. `body_jobs` / `body_jid` are clones moved into the
-            // body itself so it can report progress and its own terminal state; the outer
-            // `jobs` / `jid` stay behind for the guard to fail the job on a panic the body
-            // never got to handle.
-            let body_jobs = jobs.clone();
-            let body_jid = jid.clone();
-            let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
-            run_job_body_with_panic_guard(&jobs, &jid, async move {
+    let job_body = async move {
+        // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
+        // rationale): everything below runs the entire AI + deterministic pipeline in this
+        // detached background task. `body_jobs` / `body_jid` are clones moved into the
+        // body itself so it can report progress and its own terminal state; the outer
+        // `jobs` / `jid` stay behind for the guard to fail the job on a panic the body
+        // never got to handle.
+        let body_jobs = jobs.clone();
+        let body_jid = jid.clone();
+        let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
+        run_job_body_with_panic_guard(&jobs, &jid, async move {
             // Held to the end of the body (normal end, cancel, panic): closes any row left running.
             let _sweep = sweep;
             if sources.is_empty() {
@@ -3730,7 +3737,15 @@ pub(crate) async fn start_audit_job(
                             &run_controls,
                         ) {
                             store.discard_segment();
-                            body_jobs.fail(&body_jid, format!("{why} {APP_CLIENT_LOCK_FIX}"));
+                            // The app's model fix for a model refusal; the resume's own fix for
+                            // the rule index the run keeps (#885).
+                            body_jobs.fail(
+                                &body_jid,
+                                why.worded(
+                                    APP_CLIENT_LOCK_FIX,
+                                    crate::client_lock::APP_RESUME_RULE_INDEX_FIX,
+                                ),
+                            );
                             return;
                         }
                         // The version check, on the models the resumed run will call (the kept
@@ -3781,18 +3796,38 @@ pub(crate) async fn start_audit_job(
                         if let Some(p) = &prior {
                             store.save_prior_manifest(p);
                         }
-                        let _ = rs::prune_runs(&project_key, rs::DEFAULT_KEEP_RUNS);
+                        let _ = rs::prune_runs(
+                            &project_key,
+                            rs::DEFAULT_KEEP_RUNS,
+                            state.storage_roots.claude_projects_dir.as_deref(),
+                        );
                         Some(store)
                     }
                     Err(e) => {
                         eprintln!(
-                            "[camerata-server] this scan cannot be saved ({e}); it runs, but it \
-                             cannot be resumed"
+                            "[camerata-server] this scan cannot be saved ({e}); on the API backend it \
+                             runs but cannot be resumed, on the Claude Code backend it does not \
+                             start"
                         );
                         None
                     }
                 },
             };
+            // On the Claude Code backend a run with no folder has no place for the list of its
+            // sessions (#889): it does not start, and says why in plain words.
+            #[cfg(any(test, feature = "test-support"))]
+            let scripted = test_run_model.is_some();
+            #[cfg(not(any(test, feature = "test-support")))]
+            let scripted = false;
+            if let Some(why) = crate::session_lists::refusal_without_run_folder(
+                matches!(backend_resolution, crate::llm::BackendResolution::Cli),
+                scripted,
+                run_store.is_some(),
+                "make the state folder writable, then start again",
+            ) {
+                body_jobs.fail(&body_jid, why);
+                return;
+            }
             // The cost checkpoint records into the run's folder, and a resume starts its projection
             // from the checkpoint the earlier attempt left there, as on the command line.
             if let Some(store) = &run_store {
@@ -3800,7 +3835,11 @@ pub(crate) async fn start_audit_job(
             }
             // The run's own delimiter seed, carried with the audit future below (never global).
             let token_seed = run_store.as_ref().map(|s| s.nonce_seed());
-            let sessions = crate::llm::SessionSink::new();
+            // Each session goes on the run's list in its folder before its call is made (#889):
+            // a job that fails after stage 1, a run that is killed and the attempt a resume
+            // continues all leave their ids where "Delete source" reads them. A run that could
+            // not be saved has no list, so its CLI calls are refused.
+            let sessions = crate::session_lists::sink_for_run(run_store.as_deref());
             let llm_backend = match &backend_resolution {
                 crate::llm::BackendResolution::Api => crate::llm::Backend::Api,
                 _ => crate::llm::Backend::Cli,
@@ -3947,6 +3986,17 @@ pub(crate) async fn start_audit_job(
                     .await;
             // Stage 1's sessions; taken again after stage 2, before the run is saved (#831).
             report.provenance.model_sessions = sessions.snapshot();
+            // TEST SUPPORT (#889): the job fails here, after stage 1's model calls and before any
+            // inspection is saved, the way a preview or dependency audit tool that cannot be
+            // provisioned ends it. Production builds have no such seam.
+            #[cfg(any(test, feature = "test-support"))]
+            if std::env::var_os("CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE").is_some() {
+                body_jobs.fail(
+                    &body_jid,
+                    "a tool could not be provisioned (test seam)".to_string(),
+                );
+                return;
+            }
             // A repo that could not be read is on the report as not inspected, never just
             // absent, and the manifest is corrected for it before it is stored.
             record_unresolved_repos_before_storing(
@@ -4277,7 +4327,7 @@ pub(crate) async fn start_audit_job(
             body_jobs.finish(&body_jid, report);
         })
         .await;
-        };
+    };
     tokio::spawn(crate::ai_audit::with_run_stage_efforts(
         stage_efforts,
         crate::ai_audit::agent_finder::run::with_carried_agent_override(agent_override, job_body),

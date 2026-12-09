@@ -35,10 +35,10 @@ const GROUP_REVIEWER: &str = "Rule group node:";
 /// The made-up client file the stand-in flags.
 const CLIENT_FILE: &str = "src/leak.ts";
 
-struct Rig {
-    fx: Fx,
+pub(super) struct Rig {
+    pub(super) fx: Fx,
     /// The sandboxed Claude Code projects folder the stand-in writes its session files into.
-    projects_dir: PathBuf,
+    pub(super) projects_dir: PathBuf,
     _tools: TempDir,
     _guards: Vec<EnvGuard>,
 }
@@ -78,7 +78,7 @@ fn install_session_writing_claude(dir: &Path, projects_dir: &Path) {
 
 /// A project of one repo with a made-up client file, on the command line backend with the
 /// engine's finder, and the stand-in first on PATH.
-fn rig() -> Rig {
+pub(super) fn rig() -> Rig {
     let fx = fixture();
     let projects_dir = fx
         .roots()
@@ -140,7 +140,7 @@ fn rig() -> Rig {
 
 /// The inspection both entry points run: the fixture's repository, the stand-in's rule, the AI
 /// review on.
-fn scan_request() -> crate::AuditReq {
+pub(super) fn scan_request() -> crate::AuditReq {
     serde_json::from_value(serde_json::json!({
         "repos": [REPO],
         "rules": [{
@@ -156,7 +156,7 @@ fn scan_request() -> crate::AuditReq {
 }
 
 /// Inspect through the job the scan button starts, and wait for it to finish.
-async fn inspect_with_job(fx: &Fx) {
+pub(super) async fn inspect_with_job(fx: &Fx) {
     let job = start_audit_job(
         &fx.state,
         scan_request(),
@@ -171,7 +171,7 @@ async fn inspect_with_job(fx: &Fx) {
 }
 
 /// Inspect through the synchronous audit route.
-async fn inspect_synchronously(fx: &Fx) {
+pub(super) async fn inspect_synchronously(fx: &Fx) {
     let axum::Json(report) = crate::onboard_audit(
         axum::extract::State(fx.state.clone()),
         axum::Json(scan_request()),
@@ -185,7 +185,7 @@ async fn inspect_synchronously(fx: &Fx) {
 }
 
 /// Every session file under `projects_dir`: session id to the file's path and text.
-fn session_files(projects_dir: &Path) -> BTreeMap<String, (PathBuf, String)> {
+pub(super) fn session_files(projects_dir: &Path) -> BTreeMap<String, (PathBuf, String)> {
     let mut out = BTreeMap::new();
     let Ok(folders) = std::fs::read_dir(projects_dir) else {
         return out;

@@ -1224,8 +1224,9 @@ issue.
 also advances the clock.
 
 **Every agent-driving runner wires the heartbeat (LIFECYCLE-7).** `investigation_run`,
-`update_branch_run`, `dev_implement_run`, and `pr_resolve_run` all pass
-`Arc::new(move || runs.touch_activity(&run_id, None))` onto their driver.
+`update_branch_run`, `dev_implement_run` and `pr_resolve_run` all get it from the shared prepare
+step (`run_engine::prepare`, see "One governed run engine") as
+`Arc::new(move || runs.touch_activity(&run_id, None))` and pass it onto their driver.
 `build_agent_driver` / `build_claude_driver` take an `Option<HeartbeatFn>` and wire it onto
 whichever concrete driver they build. The **CLI driver** beats per streamed output line; the
 **`ApiAgentDriver`** (OpenRouter / Anthropic-API in-process loop) has no line stream, so it
@@ -1389,7 +1390,9 @@ keeps the value. A setting saved while a run is going applies from the next run 
   the gateway binary builds with no injected factory (not the server path) keeps the CLI's own
   defaults.
 - **Per-unit budget.** The dev run and the greenfield run read it through
-  `Limits::per_unit_budget_dollars()` into the run's one spend meter.
+  `Limits::per_unit_budget_dollars()` into the run's one spend meter. The dev run reads it in
+  `RunBudget::from_limits` (`run_engine.rs`, #658) onto its run context, and the meter is built
+  from `ctx.budget.dollars`.
 - **Inspection stage effort.** Both inspection starts (`start_audit_job` and the synchronous
   `onboard_audit`) read the project's stage efforts with `inspection_stage_efforts` and run the
   inspection inside `ai_audit::with_run_stage_efforts` (a tokio task-local around the job's
@@ -5614,13 +5617,45 @@ or any model is called. On the command line `--finder-rule-index` is refused wit
 `client_lock::rule_index_refusal` (agent finder and setting on and client engagement) runs in
 `client_lock_refusal_for_scan` on both audit routes and in `refusal_for_run_models` on every resume,
 and the step-models route refuses turning it on for a client engagement (turning it off is always
-allowed). The text is `client_lock::RULE_INDEX_REFUSAL`; it starts with the prefix the desktop
-matches and names the fix on both surfaces.
+allowed). The text of a fresh start is `client_lock::RULE_INDEX_REFUSAL`: the reason
+(`client_lock::RULE_INDEX_REASON`) and the fix "Set Rule index to Off in Inspection settings (on the
+command line, leave out --finder-rule-index), or turn off Client engagement ...". Both start with the
+prefix the desktop matches.
+
+**A resume refused for the rule index gives a resume's fix (#885).** A resume keeps the setting the
+run started with, and with the project's Rule index On the lock at the start of the job refuses
+first, so the resume check is reached with the project already Off, or on the Engine finder (where
+`hold_finder` puts the run back on the Agent finder): "set Rule index to Off" would be the wrong
+advice, and so would the backend and models fix. So `refusal_for_run_models`
+says which kind it refused (`RunModelsRefusal::Models` with its reason, or
+`RunModelsRefusal::RuleIndex`), and both resume callers word it with
+`RunModelsRefusal::worded(model_fix, rule_index_fix)`. A model refusal gets the model fix (the
+cockpit's `APP_CLIENT_LOCK_FIX`, the command line's `RESUME_MODEL_LOCK_FIX`). A rule index refusal
+gets `RULE_INDEX_REASON` and the resume's own fix: in the cockpit
+`client_lock::APP_RESUME_RULE_INDEX_FIX` ("The run being resumed keeps the rule index it started
+with (on). Start a new inspection with Rule index Off, or turn off Client engagement if this is
+your own development and not client work."), on the command line `RESUME_RULE_INDEX_FIX` ("... Start
+a new run without `--finder-rule-index`, or with `--internal` ...", since a resume reloads the saved
+arguments). Models are checked first, so a resume with a refused model and the index on gets the
+model refusal and its fix. On the command line the rule index refusal cannot reach the resume today
+(the saved `--finder-rule-index` of a client run is refused by `checked_rule_index` before it), so
+`inspect_cmd::resume_client_lock_refusal` is tested directly
+(`inspect_cmd::resume_lock_tests`); the cockpit is tested through a whole resume
+(`a_cockpit_resume_refused_for_the_rule_index_shows_only_that_refusals_fix`).
+
+**The banner adds no hint to a rule index refusal (#885).** The cockpit's failure banner matches a
+client lock refusal by its prefix and normally adds the backend and models hint under it. A rule
+index refusal starts with `RULE_INDEX_REASON`, which the banner matches first
+(`RULE_INDEX_PREFIX`, pinned to the server text by a test) and gives no hint, since the server text
+already carries its own fix. A model refusal keeps the hint. The banner is tested with the real
+component (`rule_index_refusal_banner_tests`).
 
 **The run holds the setting it started with.** `ModelsRecord::finder_rule_index` (`run_store.rs`,
 serde default `false`) records it for an agent finder run, and a cockpit resume holds the controls to
 it with `hold_finder_rule_index`, beside `hold_finder`, and notes "The rule index stays off (on), the
-setting this run started with." when the project now says otherwise. A run saved before the field
+setting this run started with." when the project now says otherwise. A run held to the engine
+finder (by `hold_finder`, which runs first) gets no such note: the engine reads no checklist, so
+the setting changes nothing it does. The value is still held (#885). A run saved before the field
 existed reads as off, which every such run ran with. The command line holds it through the saved
 arguments. So a stored piece is always replayed under the check it was answered under: a piece
 answered from the whole checklist read no rule file, and checking it with the index on would leave
@@ -5682,10 +5717,15 @@ logs it when the run has no meter).
 **What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
 as `not_applicable` while their file was not read whole: answered from the index line alone. The
 piece report carries the same list, `FinderExtras::rule_index_answers` adds them up for the
-repository (rules asked, `not_applicable` answers and those from the index alone), and
-`FinderExtras::note_after_rules` writes one operator line to the ledger's runner notes:
-"<repo>: rule index: N of M rule answers were not applicable from the index line alone, without
-reading the rule's file (K not applicable in all)." Nothing is recorded with the index off.
+repository (rules asked, `not_applicable` answers and those from the index alone) and
+`FinderExtras::note_after_rules` records them in the scan ledger's own field for it,
+`finder_rule_index` (`ScanLedger::record_finder_rule_index`, one `FinderRuleIndexRecord` for each
+repository with `repo`, `rules_asked`, `not_applicable` and `not_applicable_from_index`), beside the
+finder's coverage block. It is operator only, like the coverage block: the diagnostic bundle
+carries it with the repository as a label and the counts as numbers, and no client package reads
+it. It no longer rides in the runner notes, a section for spend the ledger cannot count (#885).
+Nothing is recorded with the index off, and a ledger saved before the field existed reads as
+having none.
 
 **Not changed by it.** The plan only figures (`run/plan.rs`) still size the room with the whole
 checklist, so the estimate stays on the safe side while the setting is experimental; it is re-priced
@@ -8631,7 +8671,74 @@ in-memory copies (transcripts, finished jobs). Both scan entry points (`start_au
 `onboard_audit`) take the run's `SessionSink` snapshot again after stage 2, just before the run and
 the inspection are saved, so the sessions of the rule fit judge, the group reviewer and the
 possible-duplicate check are recorded too (#831; `client_source/stage2_sessions_tests.rs` drives
-both paths over a stand-in `claude` that writes session files, then deletes). Kept on purpose: the
+both paths over a stand-in `claude` that writes session files, then deletes).
+
+**The session list on disk (#889).** A saved inspection holds a run's session ids only when the run
+finishes, so every Claude Code spawn is also recorded on a list on disk BEFORE the call is made
+(`camerata_llm::session_sink`: `SessionSink::journaled(path)`, and `try_record` called by
+`cli_attempt` ahead of the spawn). A line is one JSON `ModelSession` (`session_id`, `cwd`,
+`created_at`), appended, flushed and `sync_all`ed, with the folder synced when the file is new. Before
+a line is appended `repair_tail` ends a file that does not end in a newline: a fragment that is a
+whole record keeps its record and gets its newline, any other fragment (a write cut short) is cut
+off. `read_session_list` returns an error for an unreadable line anywhere but a last line with no
+newline, so a damaged list is never read as shorter than it is. Every run has its OWN list, with no
+list shared by runs: `model-sessions.jsonl` in the run's folder (`session_lists::run_list_path`),
+opened by the app's scan job, the resume, `camerata inspect` and the recheck's lazy model
+(`inspect_cmd/recheck.rs::LazyLlm`, through `sink_for_run_dir`), so a resume appends to the same
+file and keeps the earlier attempt's ids. A call with no run folder (the synchronous audit route,
+an alternatives rescan) uses `<state folder>/model-sessions/<project id>.jsonl` (`sink_for_loose`);
+with no project it gets `SessionSink::refusing`. Fail closed: when the list cannot be written,
+`try_record` returns an error and `cli_attempt` stops before the spawn with "This call was not
+made: ... Nothing was sent to the model."; a run with no run folder is refused up front by
+`session_lists::refusal_without_run_folder` (the scan job, `camerata inspect` for an internal run
+whose folder cannot be made, and `camerata repeatability`, whose `audit_repos_controlled` call
+keeps an in-memory sink because it saves no run).
+
+Order of removal. The purge (`purge::plan`) and the project delete (`delete_project::build`) plan the
+session-file steps FIRST, from the inspections' ids and the lists of the project's own runs
+(`runs_covering` / `runs_of_project`: a run that covered none of the project's checkouts is never
+read) and the project's own loose list (`loose_lists_for`, which never reads another project's).
+A saved-run folder and a loose list are `Action::AfterSessions` steps: at execute time
+`purge::sessions_still_named` checks that no session file named by that list is left (an
+unreadable list or an unconfigured Claude Code folder keeps it too), and only then removes the
+path. A session file that cannot be removed therefore leaves its list and run folder, and a retry
+finds the ids again. `delete_source` re-plans when the recorded deletion left such an item
+(`guard::leftovers_target`): that target applies R1, R9 (the typed name), R12 and the operation claim,
+and takes its path from the standing record. `purge::plan_leftovers` then plans from that record
+alone: its uncleared saved-run, list and session items (each rechecked as inside a state folder)
+and the ids on the project's inspections. Nothing is keyed on the repo's folder setting of today, so
+a changed path, a folder now standing at the old path or an unresolvable folder changes nothing, and
+no worktree, checkout, cache, mirror or old copy is planned. The retry does not write a second
+record: `delete::carry_forward` folds its items into the standing record
+(`SourceRecordStore::replace_deletion` keeps the id and `seq`), keeps the checkout line and every
+other item with its outcome, replaces only the items it finished, and records for each
+(`DeletionRecord::retried`) how the first attempt ended; `later_attempts` holds the retry's date and
+`render_text` shows both attempts and the date of each. `RepoSourceStatus::Deleted.sessions_left` (the same test, `left_session_items`)
+drives the card's "Finish deleting" (`source_ui::FinishDeleting`); `delete_all` always re-plans, and its
+preview carries `extra_run_sentences` (the command line runs of the same checkouts it removes too). The saved-run cleanup
+(`run_store::prune_runs_in_with`) calls `client_source::run_sessions::remove_listed_sessions` under
+the run's lock before it removes `run.json`, and keeps the run when that fails. A run no project
+owns has its own delete: `run_sessions::delete_run_sessions` (route
+`POST /api/inspections/:id/delete-source`, `camerata run delete-source --run <id>`) refuses a run
+that belongs to a project, was imported (`InspectionStore::find_run`), is live or has a list that cannot
+be read, removes the listed sessions, then the list. The run's record and findings stay.
+Its sentence (`RunSourceDeleted::message`) says what was done: "The Claude Code session files of run X
+were removed from this machine. Its findings, reports and any checkout stay.", with no session
+listed "Run X had no Claude Code session files on this machine. Nothing was removed.", and with
+sessions listed but no file removed "The N Claude Code sessions listed for run X had no files left
+on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). The app list of runs outside
+projects is follow-up #906 and a saved run per `camerata repeatability` pass is #907.
+`InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
+an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
+merges the run's list into the report's `provenance.model_sessions`
+(`session_lists::merge_run_sessions`) so the project's inspection carries it. The server's test
+seam `CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE` (compiled only under `test`/`test-support`) fails the
+job after stage 1 for `session_list_tests.rs`; the round 2 tests are in
+`client_source/session_list_round2_tests.rs`, `run_store/tests/prune_sessions.rs` and
+`crates/ui/tests/clickthrough_run_delete_source.rs` and
+`crates/ui/tests/clickthrough_finish_deleting.rs`.
+
+Kept on purpose: the
 review draft and the inspection, both of which hold finding excerpts that are part of the delivered
 product. Everything checked and found to hold no client code is listed in
 `storage::DATA_DIR_ENTRIES`; a test proves it covers every store `AppState` opens.
@@ -9882,8 +9989,8 @@ project's `tier_map.strongest`).
    `investigation_run::execute_investigation_run(...)` is spawned.
 
 The investigation runner (`crates/server/src/investigation_run.rs`) drives a **single** gated
-`claude -p` agent built from the same fleet machinery as the dev run
-(`camerata_fleet::governed_role("Investigator")`). It is NOT the multi-stage development fleet. The
+`claude -p` agent built by the same shared prepare step as the dev run (`run_engine::prepare`
+with the `Investigator` role on the corpus rule subset). It is NOT the multi-stage development fleet. The
 agent's allowed tools are `gated_write` only; `Task`, `Write`, `Bash`, etc. are on the disallowed
 list. The agent reads the issue/story, surfaces decisions and tradeoffs, and records its output
 verbatim as an `InvestigationArtifact` note on the UoW. Decision-record extraction from that note
@@ -10050,9 +10157,9 @@ Two endpoints + one per-UoW UI control (`crates/server/src/update_branch_run.rs`
 fetch's transient authenticated URL, per the `workspace.rs` token rule); `git merge --no-edit
 <ref>` (`merge_source`). A clean merge auto-commits and reports success; a conflict spawns ONE
 gated agent to resolve the markers and `git add` — the agent does NOT commit or push; the SERVER
-completes the merge commit. The gated agent is built from the SAME
-`camerata_fleet::governed_role` + `camerata_agent::prepare_session` machinery the investigation
-runner uses, so it carries the identical `--allowedTools` = `gated_write` only and the identical
+completes the merge commit. The gated agent is built by the SAME shared prepare step
+(`run_engine::prepare`: `camerata_fleet::governed_role` + `camerata_agent::prepare_session`) the
+investigation runner uses, so it carries the identical `--allowedTools` = `gated_write` only and the identical
 denylist (`Task`, `Write`, `Bash`, ...); its only mutation path is layer-1, it cannot spawn
 sub-agents, and the repo dir jails its writes. None of `crates/agent`, `crates/gateway`, or
 `crates/fleet` internals were modified.
@@ -10120,6 +10227,44 @@ PR read/write lives in `crates/server/src/pr.rs`.
 
 See `docs/decisions/2026-06-22_per_uow_worktrees_and_pr_lifecycle.md`.
 
+### One governed run engine (#658)
+
+A governed run is one agent working on a unit under the gate. There are four kinds: the
+development run (`dev_implement_run.rs`), the PR-resolve run (`pr_resolve_run.rs`), the
+update-branch run's conflict resolver (`update_branch_run.rs`) and the investigation run
+(`investigation_run.rs`). Each builds one `RunContext` (`crates/server/src/run_engine.rs`) through
+its own builder (`implement_context`, `resolve_context`, `conflict_context`,
+`investigation_context`):
+
+| Field | What it holds | Development | PR-resolve, update-branch, investigation |
+|---|---|---|---|
+| `kind` | which run | `Implement` | `PrResolve`, `UpdateBranch`, `Investigation` |
+| `run_id`, `parent_run_id` | the run and the run that started it | parent `None` | parent `None` |
+| `unit` | the unit's story id | | |
+| `role` | role name and where its rules come from | `BrownfieldImplementer`, the project's selected rules for the repository plus the unit's focus rules | `PrFeedbackResolver`, `ConflictResolver`, `Investigator`, the corpus subset |
+| `brief` | the task on the first pass | `implement_prompt` | `resolve_prompt`, `conflict_prompt`, `investigation_prompt` |
+| `scope` | write jail and read-only folders | the worktree; the other clones readable | the same; investigation keeps every clone listed |
+| `budget` | agent passes and dollars | `max_iterations` passes, the project's per-unit budget | one pass, no budget of its own |
+| `transport` | `Cli` or `Api` | the project's backend (an OpenRouter model is always `Api`) | `Cli`: these three always run the `claude` command line driver |
+
+The parent run id is `None` for every run today; the coordinator's `start_agent` (#664) sets it and
+the saved run record (#660) keeps it. The transport is recorded the way `build_agent_driver_with`
+chooses it, which stays the authority (it refuses an API backend with no key).
+
+The first step, `run_engine::prepare(&ctx, &runs)`, is shared by all four kinds: find the gateway
+binary, build the governed role, prepare the gated session jailed to `ctx.scope` and wire the run's
+heartbeat. It returns `Prepared { role, rule_source, session, on_activity }` or a `PrepareError`
+(gateway, role or session). The development, PR-resolve and update-branch runs word it with
+`PrepareError::sentence` naming their agent (`implementer`, `resolver`); the investigation run
+words its own. Every message on a run's trail is unchanged. A test (`run_engine/shared_prepare_tests.rs`) fails if a run does that
+setup itself again. The development run then builds its driver (`build_agent_driver_with`, API or
+command line); the other three take the prepared command line driver.
+
+The development run's later steps (agent loop, checks, review, local commit) still run inside
+`execute_dev_implement_run`; they move into `run_engine` as steps on the same context in the second
+branch of #658. The checks step is where #659 plugs in the container check runner (#671): today
+the bounce loop calls `camerata_checks::runner_for_worktree(&dir)`.
+
 ### Brownfield in-place dev run vs. greenfield scaffold
 
 `start_governed_run` (`lib.rs`) dispatches on `is_brownfield(worktree: Option<&Path>)`:
@@ -10136,9 +10281,10 @@ See `docs/decisions/2026-06-22_per_uow_worktrees_and_pr_lifecycle.md`.
 every APPROVED `DecisionRecord` (Pending and Rejected are excluded). The agent is
 explicitly forbidden from committing or pushing; the server does both.
 
-Gate for the brownfield run: `camerata_fleet::governed_role("BrownfieldImplementer")` +
-`camerata_agent::prepare_session(..., Some(worktree_path))` — identical machinery
-as `pr_resolve_run` and `update_branch_run`. `gated_write` is the only write path;
+Gate for the brownfield run: the shared prepare step `run_engine::prepare` builds the
+`BrownfieldImplementer` role on the project's selected rules (`governed_rules::project_governed_role`)
+and `camerata_agent::prepare_session(..., Some(worktree_path))`, the identical step
+`pr_resolve_run`, `update_branch_run` and `investigation_run` call. `gated_write` is the only write path;
 `Task`/`Write`/`Bash`/`Edit`/`MultiEdit`/`NotebookEdit` are disallowed.
 
 See `docs/decisions/2026-06-22_brownfield_dev_run.md`.

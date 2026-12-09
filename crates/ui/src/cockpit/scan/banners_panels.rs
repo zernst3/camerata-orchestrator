@@ -118,6 +118,10 @@ pub(in crate::cockpit) const CTRL_SHOW_RULE_FILE: &str = "show-rule-file";
 pub(in crate::cockpit) enum JobFailureKind {
     /// The server refused the scan for a client engagement (its own text says why).
     ClientLock,
+    /// The start or the resume was refused for the agent finder's rule index (#885). The heading
+    /// is the client lock's, but the server's text already carries its own fix, so the screen adds
+    /// no backend and models hint: that advice would be wrong here.
+    RuleIndex,
     /// The scan's status could not be read; it may still be running.
     LostContact,
     /// The server answered that it no longer knows the job (it restarted): the scan is dead and
@@ -135,7 +139,7 @@ pub(in crate::cockpit) enum JobFailureKind {
 impl JobFailureKind {
     pub(in crate::cockpit) fn heading(self) -> &'static str {
         match self {
-            Self::ClientLock => "Refused for a client engagement",
+            Self::ClientLock | Self::RuleIndex => "Refused for a client engagement",
             Self::RuleLibrary => "Inspection not started",
             Self::LostContact => "Lost contact with the scan",
             Self::Gone => "Scan no longer running",
@@ -148,7 +152,7 @@ impl JobFailureKind {
             Self::ClientLock => Some(
                 "Set this project to the Anthropic API with Anthropic models in its settings, then run the scan again.",
             ),
-            Self::LostContact | Self::Gone | Self::RuleLibrary | Self::Other => None,
+            Self::LostContact | Self::Gone | Self::RuleLibrary | Self::RuleIndex | Self::Other => None,
             Self::Failed => Some(
                 "The background scan stopped before it could finish. Check your project's backend setup (Claude CLI on PATH, or an Anthropic API key), then retry the scan.",
             ),
@@ -159,6 +163,12 @@ impl JobFailureKind {
 /// How every client-lock refusal of a scan begins (`camerata_server::client_lock::refusal`; a
 /// server test pins it). The screen matches it to show the server's text under its own heading.
 const CLIENT_LOCK_PREFIX: &str = "This is a client engagement";
+
+/// How every rule index refusal begins (`camerata_server::client_lock::RULE_INDEX_REASON`, which
+/// both the fresh start's and a resume's text start with; a test pins the two together). It is
+/// matched before [`CLIENT_LOCK_PREFIX`], which every refusal text also starts with.
+pub(in crate::cockpit) const RULE_INDEX_PREFIX: &str =
+    "This is a client engagement, so the agent finder's rule index is refused:";
 
 /// How every refusal of a start on a short rule library begins (#816,
 /// `camerata_server::RULE_LIBRARY_REFUSAL_PREFIX`; a test pins the two together).
@@ -178,6 +188,8 @@ pub(in crate::cockpit) fn job_failure_kind(message: &str) -> JobFailureKind {
         JobFailureKind::LostContact
     } else if message == super::JOB_GONE_MESSAGE {
         JobFailureKind::Gone
+    } else if message.starts_with(RULE_INDEX_PREFIX) {
+        JobFailureKind::RuleIndex
     } else if message.starts_with(CLIENT_LOCK_PREFIX) {
         JobFailureKind::ClientLock
     } else if message.starts_with(RULE_LIBRARY_REFUSAL_PREFIX) {

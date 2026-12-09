@@ -130,13 +130,15 @@ pub struct RuleIndexAnswers {
 }
 
 impl RuleIndexAnswers {
-    /// The ledger line for `repo`: operator only, beside the run's other runner notes.
-    pub fn ledger_note(&self, repo: &str) -> String {
-        format!(
-            "{repo}: rule index: {} of {} rule answers were not applicable from the index line \
-             alone, without reading the rule's file ({} not applicable in all).",
-            self.not_applicable_from_index, self.rules_asked, self.not_applicable
-        )
+    /// The ledger's record of these figures for `repo` (#885): a field of its own beside the
+    /// finder's coverage, operator only.
+    pub fn ledger_record(&self, repo: &str) -> crate::scan_ledger::FinderRuleIndexRecord {
+        crate::scan_ledger::FinderRuleIndexRecord {
+            repo: repo.to_string(),
+            rules_asked: self.rules_asked,
+            not_applicable: self.not_applicable,
+            not_applicable_from_index: self.not_applicable_from_index,
+        }
     }
 }
 
@@ -170,7 +172,7 @@ impl FinderExtras {
     pub fn note_after_rules(&self, ledger: &mut ScanLedger, repo: &str) {
         ledger.record_finder_coverage(repo, self.coverage.iter().map(finder_coverage_record));
         if let Some(answers) = &self.rule_index_answers {
-            ledger.record_runner_notes(vec![answers.ledger_note(repo)]);
+            ledger.record_finder_rule_index(answers.ledger_record(repo));
         }
         for p in &self.partial_rules {
             ledger.note_partial_rule(&p.rule_id, repo, p.reason.clone());

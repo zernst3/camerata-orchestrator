@@ -180,6 +180,9 @@ mod rule_hub_tests;
 // #816: a start refused on a short rule library, its Show and the Rules screen it opens.
 #[cfg(test)]
 mod rule_library_refusal_click_tests;
+// #885: a rule index refusal shows its own fix and no backend and models hint.
+#[cfg(test)]
+mod rule_index_refusal_banner_tests;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // req_pass2_14 — THE GATED CONVENTION COMMIT, rendered (design §3; Q3 + Q4)
