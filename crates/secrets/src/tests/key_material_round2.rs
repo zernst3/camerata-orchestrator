@@ -410,3 +410,46 @@ fn a_fragment_masks_a_signer_key_whose_name_holds_a_transaction_word() {
     let digest = format!("const txHash = \"{}\";", hex64(431));
     assert_eq!(crate::redact_fragment(&digest), digest);
 }
+
+// ── round 3: a key whose line starts after a long first line is read from its own line ────────
+
+/// A made-up text whose first line is longer than the line prefix cap, then a line ending in a
+/// public name, then a bare quoted `key`: the key's own line holds no name.
+fn long_first_line_then_a_public_name_then(key: &str, wallet_word: &str) -> String {
+    format!(
+        "{}\n// {wallet_word} checksum:\n  \"{key}\"",
+        "z".repeat(220)
+    )
+}
+
+#[test]
+fn a_key_on_a_line_after_a_long_line_is_not_hidden_by_a_public_name_on_the_line_above() {
+    let key = wallet_hex_key(440);
+    let text = long_first_line_then_a_public_name_then(&key, "deployer wallet");
+    assert_eq!(kinds(&text), vec![SecretShape::WalletPrivateKeyHex]);
+}
+
+#[test]
+fn a_fragment_after_a_long_line_masks_a_key_the_public_name_above_does_not_describe() {
+    let key = wallet_hex_key(441);
+    let text = long_first_line_then_a_public_name_then(&key, "notes");
+    let shown = crate::redact_fragment(&text);
+    assert!(!shown.contains(&key[2..]), "the key is in the fragment");
+}
+
+#[test]
+fn the_client_fragment_keeps_the_text_around_the_masked_key() {
+    let key = wallet_hex_key(442);
+    let hit = format!("src/payout.ts:12:  k: \"{key}\", // note");
+    let shown = crate::redact_fragment_for_client(&hit);
+    assert!(
+        shown.starts_with("src/payout.ts:12:  k: \"") && shown.ends_with("\", // note"),
+        "the text around the key is kept"
+    );
+    assert!(shown.contains("(64 hex chars, private signing material)"));
+    assert!(!shown.contains(&key[2..]), "the key is in the fragment");
+    assert_eq!(
+        crate::redact_fragment_for_client("no key here"),
+        "no key here"
+    );
+}
