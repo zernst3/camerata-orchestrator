@@ -174,3 +174,13 @@ fn only_macos_with_the_real_keychain_asks_the_reader() {
     assert_eq!(key_source(false, false), KeySource::Store);
     assert_eq!(key_source(false, true), KeySource::Store);
 }
+
+/// Found by mutation testing: the seam's value decides whether the key reader runs at all.
+#[test]
+fn the_no_keychain_seam_is_on_only_for_the_value_one() {
+    assert!(no_keychain_seam(Some("1")));
+    assert!(no_keychain_seam(Some(" 1\n")));
+    for off in [None, Some(""), Some("0"), Some("true"), Some("11")] {
+        assert!(!no_keychain_seam(off), "{off:?}");
+    }
+}

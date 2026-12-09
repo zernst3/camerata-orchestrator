@@ -120,11 +120,20 @@ pub fn key_source(on_macos: bool, no_keychain: bool) -> KeySource {
     }
 }
 
+/// Whether the no-keychain seam is on: its value is `1` (surrounding whitespace ignored), the
+/// same rule the credential store applies. Unset, empty or anything else is the real keychain.
+pub fn no_keychain_seam(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim() == "1")
+}
+
 /// Run the key check here, now. Blocking work (the reader may take up to its time limit) runs
 /// off the async executor; a task that did not finish is a failed read, never a pass.
 pub async fn live_key_check() -> KeyCheck {
-    let no_keychain =
-        std::env::var(camerata_llm::credentials::NO_KEYCHAIN_ENV).is_ok_and(|v| v.trim() == "1");
+    let no_keychain = no_keychain_seam(
+        std::env::var(camerata_llm::credentials::NO_KEYCHAIN_ENV)
+            .ok()
+            .as_deref(),
+    );
     let source = key_source(cfg!(target_os = "macos"), no_keychain);
     tokio::task::spawn_blocking(move || match source {
         KeySource::Reader => key_check_from_reader(camerata_llm::key_reader::run_reader(
