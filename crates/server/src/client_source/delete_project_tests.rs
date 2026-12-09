@@ -1547,6 +1547,16 @@ async fn deleting_an_onboarding_only_project_removes_its_inspected_checkout_and_
 }
 
 pub(super) fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBuf {
+    put_run_covering(fx, run_id, project_id, &fx.checkout)
+}
+
+/// A saved run that inspected the folder `dir`.
+pub(super) fn put_run_covering(
+    fx: &Fx,
+    run_id: &str,
+    project_id: Option<&str>,
+    dir: &std::path::Path,
+) -> PathBuf {
     let cli = fx.roots().cli_state_dir.unwrap();
     let run_dir = cli.join("runs").join(run_id);
     let record = RunRecord {
@@ -1566,7 +1576,7 @@ pub(super) fn put_run(fx: &Fx, run_id: &str, project_id: Option<&str>) -> PathBu
         project_key: "k".to_string(),
         repos: vec![crate::run_store::RepoRecord {
             name: REPO.to_string(),
-            dir: fx.checkout.to_string_lossy().into_owned(),
+            dir: dir.to_string_lossy().into_owned(),
             commit: None,
             clean: true,
             tree_at_start: String::new(),

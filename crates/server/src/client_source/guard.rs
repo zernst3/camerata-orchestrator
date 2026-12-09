@@ -66,9 +66,6 @@ pub struct GuardedTarget {
     pub unpushed: Vec<Unpushed>,
     /// Registered worktrees other than the checkout itself, as git lists them.
     pub worktrees: Vec<PathBuf>,
-    /// Set for the retry of a deletion that left Claude Code session files, session lists or
-    /// saved runs behind: the plan holds only those, never a worktree or a checkout (#889).
-    pub leftovers_only: bool,
     _claim: OpGuard,
 }
 
@@ -277,21 +274,21 @@ pub async fn guard(
         stashes,
         unpushed,
         worktrees,
-        leftovers_only: false,
         _claim: claim,
     })
 }
 
 /// The target for finishing a deletion whose checkout is already gone but whose Claude Code
 /// session files, run folders or session lists were not all removed (#889). There is no checkout
-/// to guard, so the plan finds only the leftovers: R1 (the repo is the project's), R9 (the typed name), R12
-/// (nothing is running) and the repo's operation claim apply, and the plan never holds a
-/// worktree or a checkout, whatever now stands at the old path.
+/// to guard: R1 (the repo is the project's), R9 (the typed name), R12 (nothing is running) and
+/// the repo's operation claim apply. The target's path is the one the standing record names, never
+/// the repo's folder setting of today, and `purge::plan_leftovers` plans from that record alone.
 pub async fn leftovers_target(
     state: &AppState,
     project_id: &str,
     repo_param: &str,
     confirm: &str,
+    standing_path: &str,
 ) -> Result<GuardedTarget, Refusal> {
     let (project, repo) = project_and_repo(state, project_id, repo_param)?;
     // R9 still applies: the typed name must be the repo's, byte for byte.
@@ -310,20 +307,16 @@ pub async fn leftovers_target(
             format!("Another operation on {repo} is already running. Wait for it to finish."),
         ));
     };
-    let path = resolve_dir(state, &repo)
-        .map(|p| canonicalize_existing_prefix(&p))
-        .unwrap_or_default();
     Ok(GuardedTarget {
         project_id: project.id.clone(),
         repo,
-        path,
+        path: PathBuf::from(standing_path),
         origin_url: None,
         head_sha: None,
         dirty_files: 0,
         stashes: 0,
         unpushed: Vec::new(),
         worktrees: Vec::new(),
-        leftovers_only: true,
         _claim: claim,
     })
 }

@@ -17,7 +17,7 @@ use camerata_llm::session_sink::{ModelSession, SessionSink};
 
 use super::delete::{delete_source, DeleteOutcome, DeleteRequest};
 use super::delete_project::{delete_all, DeleteAllRequest};
-use super::delete_project_tests::put_run;
+use super::delete_project_tests::{put_run, put_run_covering};
 use super::records::PurgedKind;
 use super::run_sessions::delete_run_sessions;
 use super::test_support::{fixture, Fx, REPO};
@@ -424,14 +424,14 @@ async fn the_retry_never_removes_a_plain_folder_that_now_stands_at_the_checkout_
     );
     assert!(!stuck.exists(), "the stuck session is removed");
     if let DeleteOutcome::Done { record, .. } = second {
-        assert!(
-            record
-                .items
-                .iter()
-                .all(|i| !matches!(i.kind, PurgedKind::Checkout | PurgedKind::Worktree)),
-            "{:?}",
-            record.items
-        );
+        // The one record still shows the first attempt's checkout line as removed.
+        let checkout: Vec<_> = record
+            .items
+            .iter()
+            .filter(|i| matches!(i.kind, PurgedKind::Checkout | PurgedKind::Worktree))
+            .collect();
+        assert_eq!(checkout.len(), 1, "{:?}", record.items);
+        assert_eq!(checkout[0].outcome, super::records::PurgeOutcome::Removed);
     }
 }
 
@@ -526,4 +526,209 @@ async fn the_source_status_says_when_a_deleted_repo_still_has_sessions_left() {
         panic!("the repo reads as deleted");
     };
     assert!(!sessions_left, "nothing is left to finish");
+}
+
+/// A run whose list names sessions that had no file left says so in a sentence of its own.
+#[tokio::test]
+async fn a_run_level_delete_of_listed_sessions_with_no_files_left_says_so() {
+    let fx = fixture();
+    let two = put_run(&fx, "run-qqqqqqqqqqqq", None);
+    list_sessions(&two, &[S1, S2]);
+    let done = delete_run_sessions(&fx.state, "run-qqqqqqqqqqqq")
+        .await
+        .unwrap();
+    assert_eq!(done.removed.sessions, 2);
+    assert_eq!(done.removed.files_removed, 0);
+    assert_eq!(
+        done.message(),
+        "The 2 Claude Code sessions listed for run run-qqqqqqqqqqqq had no files left on this machine. Nothing was removed."
+    );
+
+    let one = put_run(&fx, "run-rrrrrrrrrrrr", None);
+    list_sessions(&one, &[S3]);
+    let done = delete_run_sessions(&fx.state, "run-rrrrrrrrrrrr")
+        .await
+        .unwrap();
+    assert_eq!(
+        done.message(),
+        "The Claude Code session listed for run run-rrrrrrrrrrrr had no file left on this machine. Nothing was removed."
+    );
+}
+
+/// Build a mirror of `real` at `run_root` as a scan does, then leave it behind as a killed scan.
+fn leave_mirror(real: &Path, run_root: &Path) {
+    let mirror = crate::scan_mirror::Mirror::build_blocking(
+        real,
+        &["src/main.rs".to_string()],
+        run_root,
+        "other_lib",
+        &|_| None,
+    )
+    .unwrap();
+    std::mem::forget(mirror);
+}
+
+/// A folder that is not the repo's clone, with a saved run that covers it (and a session file on
+/// the run's list) and a named scan mirror of it: things a retry keyed on the repo's folder
+/// setting of today would take.
+struct Bystander {
+    run_dir: PathBuf,
+    session: PathBuf,
+    mirror: PathBuf,
+    folder: PathBuf,
+}
+
+fn plant_a_bystander(fx: &Fx) -> Bystander {
+    let folder = fx.root.join("work").join("somewhere-else");
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/main.rs"), "pub fn not_this_repo() {}\n").unwrap();
+    let run = put_run_covering(fx, "run-ssssssssssss", None, &folder);
+    let session = session_file(fx, "bystander", S3);
+    let run_dir = list_sessions(&run, &[S3]);
+    let mirror = fx
+        .root
+        .join("cli-state")
+        .join("camerata")
+        .join("scan-mirrors/scan-9-9-0");
+    leave_mirror(&folder, &mirror);
+    Bystander {
+        run_dir,
+        session,
+        mirror,
+        folder,
+    }
+}
+
+fn assert_bystander_untouched(b: &Bystander) {
+    assert!(b.run_dir.exists(), "the other run's folder stays");
+    assert!(b.session.exists(), "the other run's session file stays");
+    assert!(b.mirror.exists(), "the unrelated scan mirror stays");
+    assert!(b.folder.join("src/main.rs").exists(), "the folder stays");
+}
+
+#[tokio::test]
+async fn the_retry_ignores_a_repo_path_that_was_changed_after_the_first_delete() {
+    let fx = fixture();
+    let stuck = a_partial_delete(&fx).await;
+    let b = plant_a_bystander(&fx);
+    // The repo's local path now points at the other folder.
+    fx.state
+        .settings
+        .set_repo_path(REPO, Some(b.folder.to_string_lossy().into_owned()));
+
+    delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+
+    assert!(!stuck.exists(), "the first run's stuck session is removed");
+    assert_bystander_untouched(&b);
+}
+
+#[tokio::test]
+async fn the_retry_ignores_an_unresolvable_folder_and_never_matches_every_mirror() {
+    let fx = fixture();
+    let stuck = a_partial_delete(&fx).await;
+    let b = plant_a_bystander(&fx);
+    // No workspace root and no override: the folder cannot be resolved at all.
+    fx.state.settings.set_workspace_root(None);
+    fx.state.settings.set_repo_path(REPO, None);
+
+    delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+
+    assert!(!stuck.exists(), "the first run's stuck session is removed");
+    assert_bystander_untouched(&b);
+}
+
+#[tokio::test]
+async fn finishing_a_delete_carries_the_one_record_forward_and_keeps_both_attempts() {
+    let fx = fixture();
+    let stuck = a_partial_delete(&fx).await;
+    let first = fx
+        .state
+        .source_records
+        .latest_deletion(&fx.project_id, REPO)
+        .expect("the first record");
+    let first_files = first.total_files;
+
+    let second = delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+    let DeleteOutcome::Done { partial, .. } = second else {
+        panic!("the retry ran");
+    };
+    assert!(!partial);
+    assert!(!stuck.exists());
+
+    let all = fx.state.source_records.deletions(&fx.project_id);
+    assert_eq!(all.len(), 1, "no second record is written: {all:?}");
+    let record = &all[0];
+    assert_eq!(record.id, first.id, "it is the same record");
+    assert_eq!(record.seq, first.seq);
+    // The checkout line survived, and so did everything else the first attempt recorded.
+    let checkout = record
+        .items
+        .iter()
+        .find(|i| i.kind == PurgedKind::Checkout)
+        .expect("the checkout line");
+    assert_eq!(checkout.outcome, super::records::PurgeOutcome::Removed);
+    assert_eq!(record.path, first.path);
+    assert_eq!(record.head_sha_at_deletion, first.head_sha_at_deletion);
+    assert!(record.total_files >= first_files, "{record:?}");
+    // The retried session shows both attempts, and the header has the second attempt's date.
+    assert_eq!(record.later_attempts.len(), 1);
+    assert_eq!(record.retried.len(), 2, "{:?}", record.retried);
+    let text = record.render_text();
+    assert!(text.contains("First attempt "), "{text}");
+    assert!(text.contains("not removed ("), "{text}");
+    assert!(text.contains(": removed."), "{text}");
+    assert!(text.contains("Finished again"), "{text}");
+    assert!(!text.contains("NOT REMOVED"), "{text}");
+}
+
+#[tokio::test]
+async fn a_checkout_the_first_delete_could_not_remove_still_reads_failed_after_the_retry() {
+    let fx = fixture();
+    let _stuck = a_partial_delete(&fx).await;
+    let mut standing = fx
+        .state
+        .source_records
+        .latest_deletion(&fx.project_id, REPO)
+        .unwrap();
+    for item in standing
+        .items
+        .iter_mut()
+        .filter(|i| i.kind == PurgedKind::Checkout)
+    {
+        item.outcome = super::records::PurgeOutcome::Failed {
+            error: "a folder is locked".to_string(),
+        };
+    }
+    fx.state
+        .source_records
+        .replace_deletion(&fx.project_id, standing)
+        .unwrap();
+
+    delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+
+    let record = fx
+        .state
+        .source_records
+        .latest_deletion(&fx.project_id, REPO)
+        .unwrap();
+    let checkout = record
+        .items
+        .iter()
+        .find(|i| i.kind == PurgedKind::Checkout)
+        .expect("the checkout line is still there");
+    assert!(
+        matches!(&checkout.outcome, super::records::PurgeOutcome::Failed { error } if error == "a folder is locked"),
+        "{checkout:?}"
+    );
+    assert!(record
+        .render_text()
+        .contains("NOT REMOVED: a folder is locked"));
 }

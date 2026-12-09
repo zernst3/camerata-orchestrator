@@ -7,9 +7,9 @@
 //! seeded repository with a list of two sessions and a session file for each, makes the folder of
 //! the second unwritable and deletes the repo's source through the server: the checkout goes, the
 //! second session stays, and the deletion record says so. The test then makes the folder writable
-//! again, opens the Repository Workspace, reads the card, clicks **Finish deleting**, types a
-//! wrong name and then the right one, clicks the confirm, reads the result line, and checks the
-//! files on disk. Run it with `scripts/clickthrough.sh`.
+//! again and opens the Repository Workspace. It reads the card and clicks **Finish deleting**. It
+//! types the repository name and clicks the confirm. It then reads the line the card keeps after
+//! it reloads and checks the files on disk. Run it with `scripts/clickthrough.sh`.
 
 // The shared harness: this binary uses part of it, the other lanes use the rest.
 #[allow(dead_code)]
@@ -162,8 +162,9 @@ fn finish_deleting_removes_the_session_file_the_first_delete_left() {
         "document.querySelector('.finish-deleting-confirm-button').disabled === false",
     );
     stack.click(".finish-deleting-confirm-button", "Finish deleting");
+    // The card reloads (the control is gone once nothing is left) and keeps the line.
     stack.wait_text(
-        ".finish-deleting-result",
+        ".ws-repo-msg",
         "The remaining Claude Code session files were removed from this machine.",
     );
     assert!(
@@ -174,6 +175,9 @@ fn finish_deleting_removes_the_session_file_the_first_delete_left() {
         !stack.js_bool("!!document.querySelector('.finish-deleting-button')"),
         "the action is gone once nothing is left"
     );
+    // The card's record is still the first one, with its checkout line, now showing both attempts.
+    let record_link = stack.text(".ws-repo-source-summary");
+    assert!(record_link.contains("record del-"), "{record_link}");
     let posts: Vec<String> = stack
         .requests_since(before)
         .into_iter()

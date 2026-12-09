@@ -125,15 +125,29 @@ pub struct RunSourceDeleted {
 impl RunSourceDeleted {
     /// The one plain sentence the result line and the command line print.
     pub fn message(&self) -> String {
-        if self.removed.sessions == 0 {
+        let run = &self.run_id;
+        let n = self.removed.sessions;
+        if n == 0 {
             return format!(
-                "Run {} had no Claude Code session files on this machine. Nothing was removed.",
-                self.run_id
+                "Run {run} had no Claude Code session files on this machine. Nothing was removed."
             );
         }
+        // Keyed on the files actually removed: sessions that were listed but had no file left
+        // are said to be that, not "removed".
+        if self.removed.files_removed == 0 {
+            return if n == 1 {
+                format!(
+                    "The Claude Code session listed for run {run} had no file left on this machine. Nothing was removed."
+                )
+            } else {
+                format!(
+                    "The {n} Claude Code sessions listed for run {run} had no files left on this machine. Nothing was removed."
+                )
+            };
+        }
         format!(
-            "The Claude Code session files of run {} were removed from this machine. Its findings, reports and any checkout stay.",
-            self.run_id
+            "The Claude Code session files of run {run} were removed from this machine. Its \
+             findings, reports and any checkout stay."
         )
     }
 }

@@ -156,6 +156,29 @@ pub struct DeletionRecord {
     pub camerata_version: String,
     /// The machine's host name, for the client's record.
     pub machine: String,
+    /// When each later "Finish deleting" ran (RFC3339 UTC, oldest first). The record stays ONE
+    /// record: the retry carries the checkout and every item forward and replaces only the items
+    /// it finished (#889).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later_attempts: Vec<String>,
+    /// The items a later attempt retried, with how the first attempt ended, so the record tells
+    /// the truth about both.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retried: Vec<RetriedItem>,
+}
+
+/// An item a later attempt retried: how the attempt before it ended and when the retry ran. The
+/// item itself, in [`DeletionRecord::items`], carries the retry's outcome.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RetriedItem {
+    pub kind: PurgedKind,
+    pub path: String,
+    /// When the attempt that left the item ran.
+    pub first_attempt_at: String,
+    /// Why that attempt did not remove it.
+    pub first_reason: String,
+    /// When the retry ran.
+    pub retried_at: String,
 }
 
 /// A successful re-fetch, appended so the deleted state can be told from a later fetch.
@@ -315,6 +338,29 @@ impl SourceRecordStore {
         }
     }
 
+    /// Replace the deletion record with the same id (a later "Finish deleting" carries it forward),
+    /// keeping its `seq`. Appends it when no record has that id.
+    pub fn replace_deletion(
+        &self,
+        project_id: &str,
+        mut record: DeletionRecord,
+    ) -> Result<DeletionRecord, Box<RecordNotSaved>> {
+        let mut map = self.lock();
+        let entry = map.entry(project_id.to_string()).or_default();
+        if let Some(existing) = entry.deletions.iter_mut().find(|d| d.id == record.id) {
+            record.seq = existing.seq;
+            *existing = record.clone();
+        } else {
+            entry.next_seq += 1;
+            record.seq = entry.next_seq;
+            entry.deletions.push(record.clone());
+        }
+        match self.persist_locked(&map) {
+            Ok(()) => Ok(record),
+            Err(error) => Err(Box::new(RecordNotSaved { record, error })),
+        }
+    }
+
     /// Append a re-fetch record, stamping its `seq`.
     pub fn add_refetch(
         &self,
@@ -416,6 +462,13 @@ impl DeletionRecord {
             display_time(&self.requested_at),
             display_time(&self.completed_at)
         ));
+        for at in &self.later_attempts {
+            out.push_str(&format!(
+                "{}{}\n",
+                label("Finished again"),
+                display_time(at)
+            ));
+        }
         out.push_str("Removed\n");
         for item in &self.items {
             let counts = item.counts_text();
@@ -431,6 +484,39 @@ impl DeletionRecord {
                 item.kind.label(),
                 item.path
             ));
+            // An item a later attempt retried keeps both attempts.
+            for r in self
+                .retried
+                .iter()
+                .filter(|r| r.kind == item.kind && r.path == item.path)
+            {
+                let now = match &item.outcome {
+                    PurgeOutcome::Removed => {
+                        format!("Finished {}: removed.", display_time(&r.retried_at))
+                    }
+                    PurgeOutcome::AlreadyAbsent => {
+                        format!("Finished {}: already absent.", display_time(&r.retried_at))
+                    }
+                    PurgeOutcome::Failed { error } => {
+                        format!(
+                            "Retried {}: not removed ({error}).",
+                            display_time(&r.retried_at)
+                        )
+                    }
+                    PurgeOutcome::Skipped { reason } => {
+                        format!(
+                            "Retried {}: not removed ({reason}).",
+                            display_time(&r.retried_at)
+                        )
+                    }
+                    PurgeOutcome::Planned => String::new(),
+                };
+                out.push_str(&format!(
+                    "    First attempt {}: not removed ({}). {now}\n",
+                    display_time(&r.first_attempt_at),
+                    r.first_reason
+                ));
+            }
         }
         out.push_str(&format!(
             "{}{} files, {}\n",
@@ -555,6 +641,8 @@ mod tests {
             residuals: vec![RESIDUAL_BACKUPS.to_string(), RESIDUAL_EXCERPTS.to_string()],
             camerata_version: "0.4.0".to_string(),
             machine: "MacBook-Pro.local".to_string(),
+            later_attempts: Vec::new(),
+            retried: Vec::new(),
         }
     }
 

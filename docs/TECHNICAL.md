@@ -8466,8 +8466,16 @@ unreadable list or an unconfigured Claude Code folder keeps it too), and only th
 path. A session file that cannot be removed therefore leaves its list and run folder, and a retry
 finds the ids again. `delete_source` re-plans when the recorded deletion left such an item
 (`guard::leftovers_target`): that target applies R1, R9 (the typed name), R12 and the operation claim,
-sets `leftovers_only`, and `purge::plan` then holds no worktree and no checkout step, whatever now
-stands at the old path. `RepoSourceStatus::Deleted.sessions_left` (the same test, `left_session_items`)
+and takes its path from the standing record. `purge::plan_leftovers` then plans from that record
+alone: its uncleared saved-run, list and session items (each rechecked as inside a state folder)
+and the ids on the project's inspections. Nothing is keyed on the repo's folder setting of today, so
+a changed path, a folder now standing at the old path or an unresolvable folder changes nothing, and
+no worktree, checkout, cache, mirror or old copy is planned. The retry does not write a second
+record: `delete::carry_forward` folds its items into the standing record
+(`SourceRecordStore::replace_deletion` keeps the id and `seq`), keeps the checkout line and every
+other item with its outcome, replaces only the items it finished, and records for each
+(`DeletionRecord::retried`) how the first attempt ended; `later_attempts` holds the retry's date and
+`render_text` shows both attempts and the date of each. `RepoSourceStatus::Deleted.sessions_left` (the same test, `left_session_items`)
 drives the card's "Finish deleting" (`source_ui::FinishDeleting`); `delete_all` always re-plans, and its
 preview carries `extra_run_sentences` (the command line runs of the same checkouts it removes too). The saved-run cleanup
 (`run_store::prune_runs_in_with`) calls `client_source::run_sessions::remove_listed_sessions` under
@@ -8475,10 +8483,13 @@ the run's lock before it removes `run.json`, and keeps the run when that fails. 
 owns has its own delete: `run_sessions::delete_run_sessions` (route
 `POST /api/inspections/:id/delete-source`, `camerata run delete-source --run <id>`) refuses a run
 that belongs to a project, was imported (`InspectionStore::find_run`), is live or has a list that cannot
-be read, removes the listed sessions, then the list, and leaves the run's record and findings.
+be read, removes the listed sessions then the list and leaves the run's record and findings.
 Its sentence (`RunSourceDeleted::message`) says what was done: "The Claude Code session files of run X
-were removed from this machine. Its findings, reports and any checkout stay.", or with no session
-"Run X had no Claude Code session files on this machine. Nothing was removed.".
+were removed from this machine. Its findings, reports and any checkout stay.", with no session
+listed "Run X had no Claude Code session files on this machine. Nothing was removed.", and with
+sessions listed but no file removed "The N Claude Code sessions listed for run X had no files left
+on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). The app list of runs outside
+projects is follow-up #906 and a saved run per `camerata repeatability` pass is #907.
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
 merges the run's list into the report's `provenance.model_sessions`

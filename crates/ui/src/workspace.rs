@@ -977,7 +977,14 @@ fn RepoCard(
                     }
                 }
                 if sessions_left {
-                    FinishDeleting { project_id: project_id.clone(), repo: repo.clone() }
+                    FinishDeleting {
+                        project_id: project_id.clone(),
+                        repo: repo.clone(),
+                        on_done: move |line: String| {
+                            msg.set(line);
+                            on_linked.call(());
+                        },
+                    }
                 }
                 if !msg().is_empty() {
                     p { class: "ws-repo-msg", "{msg}" }

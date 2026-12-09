@@ -880,7 +880,13 @@ pub fn RefetchFlow(
 /// name, as the first delete did, and sends the same delete; the server then plans only what was
 /// left, never a checkout.
 #[component]
-pub fn FinishDeleting(project_id: String, repo: String) -> Element {
+pub fn FinishDeleting(
+    project_id: String,
+    repo: String,
+    /// Called with the result line once the rest is removed, so the card can reload and keep the
+    /// line (this control is gone then).
+    on_done: EventHandler<String>,
+) -> Element {
     let mut confirming = use_signal(|| false);
     let mut typed = use_signal(String::new);
     let mut busy = use_signal(|| false);
@@ -891,6 +897,10 @@ pub fn FinishDeleting(project_id: String, repo: String) -> Element {
         let (pid, rp) = (project_id, repo.clone());
         move |_| {
             let (pid, rp, text) = (pid.clone(), rp.clone(), typed());
+            // The button is disabled until the name matches; the handler holds the same line.
+            if text != rp || busy() {
+                return;
+            }
             busy.set(true);
             spawn(async move {
                 let outcome = match delete_source(&pid, &rp, &text, false).await {
@@ -903,8 +913,12 @@ pub fn FinishDeleting(project_id: String, repo: String) -> Element {
                 if outcome.is_ok() {
                     confirming.set(false);
                 }
+                let line = outcome.clone();
                 result.set(Some(outcome));
                 busy.set(false);
+                if let Ok(line) = line {
+                    on_done.call(line);
+                }
             });
         }
     };
@@ -1944,9 +1958,19 @@ mod tests {
             .handle_event("input", dioxus::dioxus_core::Event::new(platform, true), id);
     }
 
+    thread_local! {
+        static FINISHED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
     fn finish_deleting_card() -> Element {
         rsx! {
-            FinishDeleting { project_id: "p1".to_string(), repo: "acme/app".to_string() }
+            FinishDeleting {
+                project_id: "p1".to_string(),
+                repo: "acme/app".to_string(),
+                on_done: move |line: String| {
+                    FINISHED.with(|f| f.borrow_mut().push(line));
+                },
+            }
         }
     }
 
@@ -1973,9 +1997,12 @@ mod tests {
         // A wrong name leaves the confirm disabled and a click sends nothing.
         type_into(&vdom, marks.get("fd-name"), "acme/other");
         pump_marks(&mut vdom, &mut marks, 100).await;
-        let html = dioxus_ssr::render(&vdom);
-        assert!(html.contains("disabled"), "{html}");
-        assert!(server.received_requests().await.unwrap().is_empty());
+        click_on(&vdom, marks.get("fd-confirm"));
+        pump_marks(&mut vdom, &mut marks, 100).await;
+        assert!(
+            server.received_requests().await.unwrap().is_empty(),
+            "a click with the wrong name sends nothing"
+        );
 
         type_into(&vdom, marks.get("fd-name"), "acme/app");
         pump_marks(&mut vdom, &mut marks, 100).await;

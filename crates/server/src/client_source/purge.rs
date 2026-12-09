@@ -23,7 +23,7 @@
 use std::path::{Path, PathBuf};
 
 use super::guard::GuardedTarget;
-use super::records::{PurgeOutcome, PurgedItem, PurgedKind};
+use super::records::{DeletionRecord, PurgeOutcome, PurgedItem, PurgedKind};
 use super::storage::ensure_not_real_location_in_test;
 use crate::scan_cache::state_dir::{project_files_covering, repo_state_files_in};
 use crate::scan_mirror::{mirror_runs_of, owner_is_alive, MIRRORS_DIR};
@@ -158,17 +158,118 @@ pub(super) fn find_session_paths(claude_dir: &Path, id: &str) -> Vec<(PathBuf, b
     out
 }
 
+/// The plan for finishing a deletion that left Claude Code session files, session lists or saved
+/// runs behind (#889), built from the STANDING RECORD alone: its uncleared saved-run, list and
+/// session items, plus the ids on the project's own inspections. Nothing is keyed on the repo's
+/// folder setting of today, so a folder that now stands at the old path, a changed path or an
+/// unresolvable one changes nothing, and no checkout, worktree, cache, mirror or old copy is
+/// planned. Each run folder or list is rechecked as inside a state folder; it is removed only once
+/// every session it names is clear.
+pub async fn plan_leftovers(
+    state: &AppState,
+    target: &GuardedTarget,
+    record: &DeletionRecord,
+) -> PurgePlan {
+    struct Guarded {
+        kind: PurgedKind,
+        removes: PathBuf,
+        state_dir: PathBuf,
+        ids: Vec<String>,
+        unreadable: Option<String>,
+    }
+    let mut steps = Vec::new();
+    let state_dirs = checked_state_dirs(state.storage_roots.state_dirs(), &mut steps);
+    let mut ids: Vec<String> = state
+        .inspections
+        .list(&target.project_id)
+        .into_iter()
+        .flat_map(|e| e.model_sessions)
+        .map(|s| s.session_id)
+        .collect();
+    let mut guards: Vec<Guarded> = Vec::new();
+    for item in record.items.iter().filter(|i| !i.outcome.is_clear()) {
+        let path = PathBuf::from(&item.path);
+        match item.kind {
+            PurgedKind::ModelSessionFile => {
+                // A session file the first attempt could not remove: its id is the file's name.
+                // (An unreadable list is a refused item of this kind too; its saved run or list
+                // item is what retries it.)
+                if let Some(id) = path
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .filter(|n| is_session_id(n))
+                {
+                    ids.push(id.to_string());
+                }
+            }
+            PurgedKind::SavedRun | PurgedKind::ModelSessionList => {
+                let list = if item.kind == PurgedKind::SavedRun {
+                    crate::session_lists::run_list_path(&path)
+                } else {
+                    path.clone()
+                };
+                let Some(state_dir) = state_dirs.iter().find(|d| path.starts_with(d)) else {
+                    steps.push(refused_step(
+                        item.kind,
+                        &path,
+                        "it is not inside a Camerata state folder".to_string(),
+                    ));
+                    continue;
+                };
+                match crate::session_lists::read_list(&list) {
+                    Ok(sessions) => {
+                        let named: Vec<String> =
+                            sessions.into_iter().map(|s| s.session_id).collect();
+                        ids.extend(named.iter().cloned());
+                        guards.push(Guarded {
+                            kind: item.kind,
+                            removes: path,
+                            state_dir: state_dir.clone(),
+                            ids: named,
+                            unreadable: None,
+                        });
+                    }
+                    Err(why) => {
+                        steps.push(refused_step(
+                            PurgedKind::ModelSessionFile,
+                            &list,
+                            why.clone(),
+                        ));
+                        guards.push(Guarded {
+                            kind: item.kind,
+                            removes: path,
+                            state_dir: state_dir.clone(),
+                            ids: Vec::new(),
+                            unreadable: Some(why),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(claude_dir) = &state.storage_roots.claude_projects_dir {
+        session_steps(claude_dir, ids, &mut steps).await;
+    }
+    for g in guards {
+        steps.push(guarded_file_step(
+            g.kind,
+            g.removes,
+            &g.state_dir,
+            g.ids,
+            g.unreadable,
+        ));
+    }
+    PurgePlan { steps }
+}
+
 /// Build the plan for a guarded target. Reads the disk and the stores; removes nothing.
 pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
     let mut steps = Vec::new();
 
     // Worktrees, then the checkout. A worktree that lives inside the checkout is counted by its
     // own step and skipped by the checkout's walk, so no file is counted twice.
-    let worktrees = if target.leftovers_only {
-        Vec::new()
-    } else {
-        target.worktrees.clone()
-    };
+    let worktrees = target.worktrees.clone();
     for wt in &worktrees {
         let wt = wt.clone();
         let totals = tokio::task::spawn_blocking({
@@ -188,26 +289,24 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
             action: Action::Worktree(wt),
         });
     }
+    let inside = worktrees_inside(&target.path, &worktrees);
     let checkout = target.path.clone();
-    if !target.leftovers_only {
-        let inside = worktrees_inside(&target.path, &worktrees);
-        let totals = tokio::task::spawn_blocking({
-            let checkout = checkout.clone();
-            move || walk_totals(&checkout, &inside)
-        })
-        .await
-        .unwrap_or((0, 0));
-        steps.push(PurgeStep {
-            item: PurgedItem {
-                kind: PurgedKind::Checkout,
-                path: checkout.to_string_lossy().into_owned(),
-                files: totals.0,
-                bytes: totals.1,
-                outcome: PurgeOutcome::Planned,
-            },
-            action: Action::Checkout(checkout.clone()),
-        });
-    }
+    let totals = tokio::task::spawn_blocking({
+        let checkout = checkout.clone();
+        move || walk_totals(&checkout, &inside)
+    })
+    .await
+    .unwrap_or((0, 0));
+    steps.push(PurgeStep {
+        item: PurgedItem {
+            kind: PurgedKind::Checkout,
+            path: checkout.to_string_lossy().into_owned(),
+            files: totals.0,
+            bytes: totals.1,
+            outcome: PurgeOutcome::Planned,
+        },
+        action: Action::Checkout(checkout.clone()),
+    });
 
     // The server's incremental-scan cache.
     let cached = state.scan_cache.peek_repo(&target.project_id, &target.repo);
