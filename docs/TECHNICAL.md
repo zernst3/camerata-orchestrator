@@ -1275,6 +1275,13 @@ fields alongside the run's normal state:
 cancel_requested: bool }` (the `JobStatusEnvelope` shape). The UI polls both
 endpoints and renders stall state from the response fields.
 
+An inspection job's activity clock (#195) is touched by every deterministic tool that starts or
+ends, every stage that moves on and the run's `UsageMeter`: each meter the job's stages use
+follows the job (`UsageMeter::follow_job`, `usage_meter/app_signals.rs`), and every call it records
+(a reply, a timed-out call, a stored reply replayed) and every agent finder call that starts or
+ends (`Shared::run_shown` and `follow_up_shown` in `agent_finder/run/piece.rs`) counts as
+activity. A call still waiting on the provider does not, so a hung call still reads as a stall.
+
 ### Stall policy: alert vs. cancel
 
 `StallPolicy` (defined in `crates/server/src/`) is keyed off `RunKind`:
@@ -2920,10 +2927,18 @@ when AI review is off.
 **Deterministic-scan progress.** Only the AI agents previously showed progress during a scan. The
 async job (`JobState`, `crates/server/src/jobs.rs`) gained a `deterministic: DetProgress` section
 separate from the AI `done`/`total`: `DetProgress { tools: Vec<DetToolProgress>, done, total }`,
-each `DetToolProgress { tool, status, findings }` with status `starting | running | done`
-(`det_status` constants). `JobStore` drives it: `det_register_tool` (add-if-missing, grows
-`total`, idempotent), `det_tool_running`, `det_tool_done(tool, findings)` (increments `done` once,
-idempotent). The floor is one tool row; each preview linter is another; `unrouted` collects rules
+each `DetToolProgress { tool, status, findings, reason }` with status `starting | running | done |
+not_checked` (`det_status` constants). `JobStore` drives it: `det_register_tool` (add-if-missing,
+grows `total`, idempotent), `det_tool_running`, `det_tool_done(tool, findings)` (increments `done`
+once, idempotent), `det_tool_not_checked(tool, reason)` (#198: the tool ended without checking
+anything; counts once toward `done`, findings 0, `reason` is the coverage note the run records).
+A preview tool that failed or was skipped by client tooling, the `unrouted` row (a count of rules,
+never findings; `routing::unrouted_progress_reason`) and a dependency audit that checked nothing
+(`dep_audit::dep_audit_progress`: a note that does not mean it scanned, or no dependency file read)
+end `not_checked`. The dependency audit's row is marked running before osv-scanner starts, not
+after it ends. The UI shows `starting` as queued and `not_checked` as "not checked" with the reason
+and no findings count (`det_tool_row`), and the count line adds ", N not checked"
+(`det_progress_count`). The floor is one tool row; each preview linter is another; `unrouted` collects rules
 with no driveable tool. The floor reports progress from `audit_repos`; `run_scan_tools` takes a
 `progress: Option<(&JobStore, &str)>` arg that pre-registers every tool (accurate denominator)
 then streams each running → done with its findings count; `merge_scan_preview` threads the job
@@ -11021,6 +11036,17 @@ successful response and run the rate-limit detector on every failure — one
 chokepoint, so the ledger sees all call paths. It accumulates across ALL model
 calls (audit, calibration, chat, story authoring, decomposition, escalation,
 clarification).
+
+Two kinds of paid call never pass through `Llm` (#197): the agent finder's own calls (its API
+transport posts its own requests; its command line transport spawns its own program) and the rows
+of a Message Batch (fetched as a results file). The run's `UsageMeter` hands exactly those to the
+ledger when it follows an app job (`UsageMeter::follow_job`; the ledger reaches it through
+`JobStore::with_usage_ledger`): `record_stage` and `record_unanswered` for `Stage::Finder`, and
+`record_batch_row` for batch rows. A call through `Llm` is left to `Llm`, and a stored reply a
+resume replays (`record_resumed`) is not passed on, so nothing is counted twice. After every
+recorded call the meter also brings the job's cost checkpoint `spent_usd` up to the run's whole
+spend (`JobStore::note_spent`), so the cost panel no longer lags behind calls made after the last
+piece ended.
 
 **Provider-agnostic cost fallback:**
 1. `cost_usd` present (Anthropic CLI) → add verbatim.

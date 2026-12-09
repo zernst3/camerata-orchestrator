@@ -836,16 +836,85 @@ pub(in crate::cockpit) async fn fetch_audit_models() -> Option<AuditModelsResp> 
     })
 }
 
+/// The live deterministic panel over a moving job (#198), from the real inspection screen.
+#[cfg(test)]
+#[path = "det_panel_truth_tests.rs"]
+mod det_panel_truth_tests;
+
 /// One deterministic-scan tool's live progress (mirror of the server's `DetToolProgress`).
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize, Default)]
 pub(in crate::cockpit) struct DetToolProgressView {
     #[serde(default)]
     pub tool: String,
-    /// `starting` | `running` | `done`.
+    /// `starting` (queued) | `running` | `done` | `not_checked`.
     #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub findings: usize,
+    /// Why a `not_checked` tool checked nothing, in the run record's words (#198).
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// How one tool's row reads on the deterministic panel (#198): its class, its glyph and the
+/// words beside its name. A tool the server has not started is queued; a tool that ended without
+/// checking anything says so and never shows a findings count, so it cannot read as a clean
+/// zero.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::cockpit) struct DetToolRow {
+    pub class: &'static str,
+    pub glyph: &'static str,
+    pub state: String,
+    pub reason: Option<String>,
+}
+
+pub(in crate::cockpit) fn det_tool_row(t: &DetToolProgressView) -> DetToolRow {
+    match t.status.as_str() {
+        "done" => DetToolRow {
+            class: "det-tool det-tool-done",
+            glyph: "\u{2713}",
+            state: format!("{} finding(s)", t.findings),
+            reason: None,
+        },
+        "running" => DetToolRow {
+            class: "det-tool det-tool-running",
+            glyph: "\u{2026}",
+            state: "running".to_string(),
+            reason: None,
+        },
+        "not_checked" => DetToolRow {
+            class: "det-tool det-tool-not-checked",
+            glyph: "\u{25cb}",
+            state: "not checked".to_string(),
+            reason: t.reason.clone().filter(|r| !r.trim().is_empty()),
+        },
+        // `starting` is the server's word for a tool registered and not started yet; any word
+        // this build does not know is not shown as progress either.
+        _ => DetToolRow {
+            class: "det-tool det-tool-starting",
+            glyph: "\u{00b7}",
+            state: "queued".to_string(),
+            reason: None,
+        },
+    }
+}
+
+/// The panel's count: the tools that ended out of all of them, and how many of those checked
+/// nothing (#198), so "2/2 tools" never hides a tool that did not check anything.
+pub(in crate::cockpit) fn det_progress_count(progress: &DetProgressView) -> String {
+    let not_checked = progress
+        .tools
+        .iter()
+        .filter(|t| t.status == "not_checked")
+        .count();
+    if not_checked == 0 {
+        format!("{}/{} tools", progress.done, progress.total)
+    } else {
+        format!(
+            "{}/{} tools, {not_checked} not checked",
+            progress.done, progress.total
+        )
+    }
 }
 
 /// The deterministic pass's progress (mirror of the server's `DetProgress`): per-tool rows
@@ -1336,7 +1405,7 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
         div { class: "det-progress",
             div { class: "det-progress-head",
                 span { class: "det-progress-title", "Deterministic scan" }
-                span { class: "det-progress-count", "{progress.done}/{progress.total} tools" }
+                span { class: "det-progress-count", "{det_progress_count(&progress)}" }
             }
             div { class: "det-progress-track",
                 div { class: "det-progress-fill", style: "width: {pct}%" }
@@ -1345,24 +1414,18 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
                 for t in progress.tools.iter() {
                     {
                         let label = det_tool_label(&t.tool);
-                        let status_class = match t.status.as_str() {
-                            "done" => "det-tool det-tool-done",
-                            "running" => "det-tool det-tool-running",
-                            _ => "det-tool det-tool-starting",
-                        };
-                        let glyph = match t.status.as_str() {
-                            "done" => "\u{2713}",   // ✓
-                            "running" => "\u{2026}", // …
-                            _ => "\u{00b7}",         // ·
-                        };
+                        let row = det_tool_row(t);
                         rsx! {
-                            div { key: "{t.tool}", class: "{status_class}",
-                                span { class: "det-tool-glyph", "{glyph}" }
+                            div { key: "{t.tool}", class: "{row.class}", "data-status": "{t.status}",
+                                span { class: "det-tool-glyph", "{row.glyph}" }
                                 span { class: "det-tool-name", "{label}" }
                                 if t.status == "done" {
-                                    span { class: "det-tool-findings", "{t.findings} finding(s)" }
+                                    span { class: "det-tool-findings", "{row.state}" }
                                 } else {
-                                    span { class: "det-tool-state", "{t.status}" }
+                                    span { class: "det-tool-state", "{row.state}" }
+                                }
+                                if let Some(reason) = row.reason {
+                                    span { class: "det-tool-reason", "{reason}" }
                                 }
                             }
                         }
@@ -1370,7 +1433,7 @@ pub(in crate::cockpit) fn DeterministicProgress(progress: DetProgressView) -> El
                 }
             }
             span { class: "det-progress-note",
-                "Deterministic scans run locally — no LLM, no tokens. The security floor is always-on; preview tools (clippy/ruff/eslint/semgrep) run for your selected mechanical rules."
+                "Deterministic scans run locally: no model call and no tokens. The security floor is always on; preview tools (clippy, ruff, eslint and semgrep) run for your selected mechanical rules. A tool that checked nothing says so, with the reason the run records."
             }
         }
     }

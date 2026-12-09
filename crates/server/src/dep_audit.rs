@@ -1210,6 +1210,53 @@ pub fn record_audited_files(
     }
 }
 
+/// What the live view's deterministic panel shows for one repository's dependency audit (#198).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DepAuditProgress {
+    /// The audit checked dependency files: its findings count is a result, zero included.
+    Checked(usize),
+    /// The audit checked nothing: it did not run, or it found no dependency file it could check.
+    /// The reason is the coverage note the run records, so the panel says what the record says.
+    NotChecked(String),
+}
+
+/// The panel's state for one repository's dependency audit, from what the audit returned: its
+/// findings, its coverage note and how many dependency files osv-scanner was given. A count of
+/// zero is shown as zero findings only when files were checked; an audit that did not run or had
+/// nothing to check never reads as zero findings (#198).
+pub fn dep_audit_progress(
+    findings: usize,
+    note: Option<&CoverageNote>,
+    files_checked: usize,
+) -> DepAuditProgress {
+    if findings > 0 {
+        return DepAuditProgress::Checked(findings);
+    }
+    if let Some(note) = note.filter(|n| !note_means_scanned(n)) {
+        return DepAuditProgress::NotChecked(note.message.clone());
+    }
+    if files_checked == 0 {
+        return DepAuditProgress::NotChecked(note.map_or_else(
+            || "no dependency file was given to the dependency audit".to_string(),
+            |n| n.message.clone(),
+        ));
+    }
+    DepAuditProgress::Checked(0)
+}
+
+/// Show one repository's dependency audit on the job's deterministic panel under `key`.
+pub fn show_dep_audit_progress(
+    jobs: &crate::jobs::JobStore,
+    job: &str,
+    key: &str,
+    progress: &DepAuditProgress,
+) {
+    match progress {
+        DepAuditProgress::Checked(n) => jobs.det_tool_done(job, key, *n),
+        DepAuditProgress::NotChecked(why) => jobs.det_tool_not_checked(job, key, why.as_str()),
+    }
+}
+
 /// [`run_dep_audit_listed`] under a time limit for the SCAN (the app's 60 s bound).
 ///
 /// osv-scanner is provisioned FIRST, outside the limit: a slow first download is never cut short

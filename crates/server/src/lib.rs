@@ -424,6 +424,8 @@ impl AppState {
     /// provider.
     pub fn new(stories: Arc<dyn StoryStore>) -> Self {
         let inspections = crate::inspections::InspectionStore::new();
+        // One ledger: the usage meter reads it, and each scan job's meter feeds it (#197).
+        let usage_ledger = Arc::new(crate::usage_ledger::UsageLedger::new());
         Self {
             stories,
             runs: RunStore::new(),
@@ -436,7 +438,7 @@ impl AppState {
             projects: crate::project::ProjectStore::new(),
             settings: crate::settings::SettingsStore::new(),
             transcripts: crate::transcript::TranscriptStore::new(),
-            jobs: crate::jobs::JobStore::new(),
+            jobs: crate::jobs::JobStore::new().with_usage_ledger(usage_ledger.clone()),
             draft: crate::draft::DraftStore::new(),
             uow: crate::uow::UowStore::new(),
             escalations: crate::escalation::EscalationStore::new(),
@@ -456,7 +458,7 @@ impl AppState {
             recent_scan: std::sync::Arc::new(std::sync::Mutex::new(None)),
             artifacts: None,
             feature_flags: crate::feature_flags::FeatureFlags::default(),
-            usage_ledger: Arc::new(crate::usage_ledger::UsageLedger::new()),
+            usage_ledger,
             // Tests and in-process runs start without a ledger (no-op; fail-soft).
             enforcement_ledger: crate::enforcement_ledger::EnforcementLedger::none(),
             // Tests and in-process runs start without a governance log (no-op; fail-soft).
@@ -4064,6 +4066,10 @@ pub(crate) async fn start_audit_job(
                 for (spec, dir) in crate::dep_audit::sources_to_audit(&mut report, &sources) {
                     let spec = spec.as_str();
                     let repo_scope = scan_scope.for_repo(spec);
+                    let dep_key =
+                        crate::jobs::progress_tool_key(spec, "dep-audit", sources.len() > 1);
+                    // Running from the moment it starts, not queued until it has ended (#198).
+                    body_jobs.det_tool_running(&body_jid, &dep_key);
                     // osv-scanner is provisioned outside the 60 s bound; a failure there stops the run
                     // (#587, the run-integrity rule). Only the scan is bounded.
                     let run = Box::pin(crate::dep_audit::run_dep_audit_bounded(
@@ -4084,11 +4090,17 @@ pub(crate) async fn start_audit_job(
                         note.repo.get_or_insert_with(|| spec.to_string());
                         note
                     });
-                    let dep_count = dep_findings.len();
-                    let dep_key =
-                        crate::jobs::progress_tool_key(spec, "dep-audit", sources.len() > 1);
-                    body_jobs.det_tool_running(&body_jid, &dep_key);
-                    body_jobs.det_tool_done(&body_jid, &dep_key, dep_count);
+                    // An audit that checked nothing never reads as zero findings (#198).
+                    crate::dep_audit::show_dep_audit_progress(
+                        &body_jobs,
+                        &body_jid,
+                        &dep_key,
+                        &crate::dep_audit::dep_audit_progress(
+                            dep_findings.len(),
+                            dep_note.as_ref(),
+                            dep_files.len(),
+                        ),
+                    );
                     osv_runs.push(crate::vuln_intel::OsvRun::from_note(
                         spec,
                         dep_note.as_ref(),
@@ -6154,6 +6166,12 @@ mod cockpit_resume_tests;
 
 #[cfg(test)]
 mod cockpit_stop_resume_tests;
+
+#[cfg(test)]
+mod live_scan_view_tests;
+
+#[cfg(test)]
+mod det_panel_truth_tests;
 
 #[cfg(test)]
 mod app_preflight_plan_tests;

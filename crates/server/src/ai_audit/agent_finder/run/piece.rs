@@ -54,7 +54,9 @@ impl Shared<'_> {
         if let Some(a) = &self.activity {
             a.begin(&session, &self.role_for(stage), brief);
         }
+        self.note_activity();
         let result = self.agent.run(room, brief, limits).await;
+        self.note_activity();
         if let Some(a) = &self.activity {
             a.end(&session, &result);
         }
@@ -79,11 +81,21 @@ impl Shared<'_> {
             }
             a.begin(&session, &self.role_for(stage), &prompt);
         }
+        self.note_activity();
         let result = self.agent.follow_up(room, prior, turn, limits).await;
+        self.note_activity();
         if let Some(a) = &self.activity {
             a.end(&session, &result);
         }
         result
+    }
+
+    /// A finder call starting or ending is progress on the scan job (#195): the stall warning
+    /// reads it through the run's meter. The turns in between count as each one is metered.
+    fn note_activity(&self) {
+        if let Some(m) = self.meter {
+            m.note_activity();
+        }
     }
 
     fn session_for(&self, stage: &str) -> String {

@@ -1521,7 +1521,7 @@ fn settle_rows<S: StageItems>(
             }) => {
                 repricer.apply(&mut resp);
                 if let Some(m) = ctx.meter {
-                    m.record_stage(stage, &resp);
+                    m.record_batch_row(stage, &resp);
                 }
                 if let Settled::Retry(again) =
                     settle_reply(stage, s, ctx, book, &work, resp, Some(batch_id))
@@ -1539,7 +1539,7 @@ fn settle_rows<S: StageItems>(
                 let refused = billed.is_some();
                 if let (Some(m), Some(mut billed)) = (ctx.meter, billed) {
                     repricer.apply(&mut billed);
-                    m.record_stage(stage, &billed);
+                    m.record_batch_row(stage, &billed);
                 }
                 if refused {
                     book.fail(&work.id, FailureClass::Content, &error, None);
@@ -1756,7 +1756,7 @@ fn meter_stale_rows(
         };
         repricer.apply(&mut resp);
         if let Some(m) = ctx.meter {
-            m.record_stage(stage, &resp);
+            m.record_batch_row(stage, &resp);
             m.record_wasted(stage, &resp);
         }
     }
@@ -2199,7 +2199,7 @@ fn read_held_rows<H: HeldRows>(
             }) => {
                 repricer.apply(&mut resp);
                 if let Some(m) = ctx.meter {
-                    m.record_stage(stage, &resp);
+                    m.record_batch_row(stage, &resp);
                 }
                 if let Some(cp) = ctx.checkpoint {
                     let mut line = line_for(&key, &resp);
@@ -2226,7 +2226,7 @@ fn read_held_rows<H: HeldRows>(
                 {
                     repricer.apply(&mut billed);
                     if let Some(m) = ctx.meter {
-                        m.record_stage(stage, &billed);
+                        m.record_batch_row(stage, &billed);
                     }
                 }
                 unanswered += members

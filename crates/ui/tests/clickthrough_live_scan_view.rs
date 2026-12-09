@@ -1,0 +1,185 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! #195, #197 and #198, clicked through on the whole-app harness (#757): the live scan view tells
+//! the truth while an inspection started by a click runs, and after it ends.
+//!
+//! Before **Start inspection** the test puts a watcher in the page that writes down every state
+//! the live view shows: each row of the deterministic panel and its count, and whether the stall
+//! warning ever came up. The inspection runs on the recorded judgments (the finder's turns over
+//! the real API transport and its scripted wire, the other passes behind the fake batch API), so
+//! no model is called. Then the test reads what was shown:
+//!
+//! * #198: no row ever shows the server's raw word `starting` (a tool not started reads queued);
+//!   every row that reads "not checked" says why and shows no findings count; the count line
+//!   names the tools that checked nothing whenever a row does.
+//! * #195: the stall warning never came up over a run that was working.
+//! * #197: the usage meter in the nav counts the finder's calls and the batch rows: before the fix
+//!   it read zero calls after an inspection whose report shows what it spent.
+//!
+//! Run it with `scripts/clickthrough.sh`.
+
+// The shared harness: this binary uses part of it, the other lanes use the rest.
+#[allow(dead_code)]
+#[path = "clickthrough/support.rs"]
+mod support;
+
+/// The whole-app server: the router in this process, with the recorded judgments in scope.
+#[allow(dead_code)]
+#[path = "clickthrough/app_server.rs"]
+mod app_server;
+
+/// The command line's zero-token rehearsal kit (#568), shared, not copied.
+#[path = "../../cli/tests/rehearsal/mod.rs"]
+mod rehearsal;
+
+use std::sync::atomic::Ordering;
+
+use serde_json::{json, Value};
+
+use support::{get_json, Screen, Seed, Stack};
+
+/// The Inspection tab, where the seeded project lands (`full_app.rs` holds the same screen).
+const INSPECTION: Screen = Screen {
+    tab: "Inspection",
+    shows: (".onboard-title", "Inspection"),
+    boot_reads: &["/api/inspections", "/api/corpus-rules"],
+};
+
+/// The watcher: on every change to the page, it notes each deterministic row (name, state words,
+/// reason, `data-status`), the panel's count line and whether the stall warning shows.
+const WATCH: &str = r#"(() => {
+  window.__liveView = { rows: [], counts: [], stall: false };
+  const seen = new Set();
+  const look = () => {
+    const v = window.__liveView;
+    if (document.querySelector('.scan-stall-warning')) { v.stall = true; }
+    const count = document.querySelector('.det-progress-count');
+    if (count && !v.counts.includes(count.textContent)) { v.counts.push(count.textContent); }
+    for (const row of document.querySelectorAll('.det-tool')) {
+      const name = (row.querySelector('.det-tool-name') || {}).textContent || '';
+      const state = ((row.querySelector('.det-tool-state') || row.querySelector('.det-tool-findings') || {}).textContent) || '';
+      const reason = ((row.querySelector('.det-tool-reason') || {}).textContent) || '';
+      const status = row.getAttribute('data-status') || '';
+      const key = [name, state, reason, status].join('|');
+      if (!seen.has(key)) { seen.add(key); v.rows.push({ name, state, reason, status }); }
+    }
+  };
+  new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  look();
+  return true;
+})()"#;
+
+#[test]
+#[serial_test::serial(process_env)]
+fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spend() {
+    let stack = Stack::open_app(Seed::Inspect);
+    stack.open_project("Acme Portal", &INSPECTION);
+
+    // Start an inspection as a person does: browse to the seeded repository, propose rules,
+    // inspect, read the pre-flight and press Start, with the watcher in place.
+    stack.script_platform(&json!({ "folders": [stack.clone] }));
+    stack.click("[data-tour='repo-add']", "");
+    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
+    stack.click(".onboard-cta", "Propose rules");
+    stack.click(
+        "[data-tour='run-inspection']",
+        "Inspect code against selected rules",
+    );
+    stack.wait_for(
+        "the pre-flight's Start to be on",
+        "!!document.querySelector('#preflight-start:not([disabled])')",
+    );
+    assert_eq!(stack.js(WATCH), json!(true), "the watcher is in place");
+    stack.click("#preflight-start", "Start inspection");
+
+    // The run ends on its results, with the actual cost the run's own meter recorded.
+    stack.wait_for(
+        "the run's actual cost on the results",
+        "!!document.querySelector('.audit-cost-val')",
+    );
+    let shown: Value = stack.js("window.__liveView");
+    let rows = shown["rows"].as_array().cloned().unwrap_or_default();
+    let counts: Vec<String> = shown["counts"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|c| c.as_str().unwrap_or_default().to_string())
+        .collect();
+
+    // #198: the deterministic panel showed, and every state it showed was true.
+    assert!(
+        !rows.is_empty(),
+        "the deterministic panel showed while the run worked: {shown}"
+    );
+    for row in &rows {
+        let state = row["state"].as_str().unwrap_or_default();
+        assert_ne!(
+            state, "starting",
+            "a tool not started reads queued, never the server's raw word: {row}"
+        );
+        if row["status"] == "not_checked" {
+            assert_eq!(state, "not checked", "{row}");
+            assert!(
+                !row["reason"].as_str().unwrap_or_default().trim().is_empty(),
+                "a tool that checked nothing says why: {row}"
+            );
+        }
+        if state.contains("finding") {
+            assert_eq!(
+                row["status"], "done",
+                "only a tool that checked shows a findings count: {row}"
+            );
+        }
+    }
+    let any_not_checked = rows.iter().any(|r| r["status"] == "not_checked");
+    if any_not_checked {
+        assert!(
+            counts.iter().any(|c| c.contains("not checked")),
+            "the count line names the tools that checked nothing: {counts:?}"
+        );
+    }
+
+    // #195: the run worked the whole time, so the stall warning never came up.
+    assert_eq!(
+        shown["stall"],
+        json!(false),
+        "the stall warning came up over a working run: {shown}"
+    );
+
+    // #197: the usage meter in the nav counts the finder's calls and the batch rows. Here the
+    // other passes' real-time calls go to the rehearsal's model, which stands in for the shared
+    // client that feeds the meter in the app, so those are the only calls the meter cannot hear
+    // of in this harness.
+    let server = stack.app_server();
+    let finder_turns = server.finder.turns.load(Ordering::SeqCst);
+    let batch_rows = server
+        .batches
+        .accepted
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len();
+    assert!(
+        finder_turns > 0,
+        "the recorded finder answered: the run went elsewhere"
+    );
+    let usage = get_json(&format!("{}/api/usage", stack.server));
+    let calls = usage["calls"].as_u64().unwrap_or_default() as usize;
+    assert!(
+        calls >= finder_turns + batch_rows,
+        "the usage meter heard of {calls} calls; the finder made {finder_turns} and the batches \
+         returned {batch_rows} rows: {usage}"
+    );
+    stack.wait_for(
+        "the nav's usage meter to show the calls the server counted",
+        &format!(
+            "[...document.querySelectorAll('.usage-meter .usage-num')].map(e => \
+             e.textContent.trim()).pop() === {}",
+            support::js_str(&calls.to_string())
+        ),
+    );
+    let nav = stack.text(".usage-meter");
+    assert!(
+        !nav.contains("$0.00"),
+        "the usage meter shows what the run spent: {nav}"
+    );
+}

@@ -179,7 +179,13 @@ pub async fn run_scan_tools<'r>(
     }
     if let Some((jstore, jid)) = progress {
         if !ungrouped.is_empty() {
-            jstore.det_tool_done(jid, &progress_key("unrouted"), ungrouped.len());
+            // These rules have no tool here, so nothing checked them: the count is of rules, not
+            // findings, and the panel must not read it as findings (#198).
+            jstore.det_tool_not_checked(
+                jid,
+                &progress_key("unrouted"),
+                unrouted_progress_reason(ungrouped.len()),
+            );
         }
     }
 
@@ -195,10 +201,12 @@ pub async fn run_scan_tools<'r>(
 
     for (tool, rules) in by_tool {
         if tool.executes_repo_code() && !tooling.allowed() {
-            coverage_notes.push(client_tooling_skipped_note(tool, rules.len()));
+            let note = client_tooling_skipped_note(tool, rules.len());
             if let Some((jstore, jid)) = progress {
-                jstore.det_tool_done(jid, &progress_key(tool.name()), 0);
+                // It did not run: never zero findings on the panel (#198).
+                jstore.det_tool_not_checked(jid, &progress_key(tool.name()), note.message.as_str());
             }
+            coverage_notes.push(note);
             continue;
         }
         if tool.executes_repo_code() && tooling.client_engagement {
@@ -230,7 +238,7 @@ pub async fn run_scan_tools<'r>(
             }
             Err(e) if e.downcast_ref::<ProvisioningFailed>().is_some() => {
                 if let Some((jstore, jid)) = progress {
-                    jstore.det_tool_done(jid, &progress_key(tool.name()), 0);
+                    jstore.det_tool_not_checked(jid, &progress_key(tool.name()), e.to_string());
                 }
                 return Err(ToolProvisioningStop {
                     repo: repo.to_string(),
@@ -239,7 +247,7 @@ pub async fn run_scan_tools<'r>(
                 });
             }
             Err(e) => {
-                coverage_notes.push(CoverageNote {
+                let note = CoverageNote {
                     tool_failed: tool_invoked_and_failed(&e),
                     repo: None,
                     tool: tool.name().to_string(),
@@ -248,8 +256,17 @@ pub async fn run_scan_tools<'r>(
                         rules.len(),
                         tool.name()
                     ),
-                });
-                0
+                };
+                // It checked nothing: never zero findings on the panel (#198).
+                if let Some((jstore, jid)) = progress {
+                    jstore.det_tool_not_checked(
+                        jid,
+                        &progress_key(tool.name()),
+                        note.message.as_str(),
+                    );
+                }
+                coverage_notes.push(note);
+                continue;
             }
         };
         if let Some((jstore, jid)) = progress {

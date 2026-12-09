@@ -47,6 +47,10 @@ pub mod det_status {
     pub const RUNNING: &str = "running";
     /// The tool finished (findings counted).
     pub const DONE: &str = "done";
+    /// The tool ended without checking anything (#198): it did not run, failed or found nothing
+    /// it could check. Its findings count is not a result, so the panel never reads it as zero
+    /// findings; [`super::DetToolProgress::reason`] says why, in the run record's own words.
+    pub const NOT_CHECKED: &str = "not_checked";
 }
 
 /// One deterministic-scan tool's live progress: which tool, its lifecycle status, and how
@@ -57,10 +61,13 @@ pub mod det_status {
 pub struct DetToolProgress {
     /// The tool name (`floor`, `clippy`, `ruff`, `eslint`, `semgrep`, …).
     pub tool: String,
-    /// `starting` | `running` | `done` (see [`det_status`]).
+    /// `starting` | `running` | `done` | `not_checked` (see [`det_status`]).
     pub status: String,
     /// Findings this tool has produced so far.
     pub findings: usize,
+    /// Why a `not_checked` tool checked nothing: the coverage note the run records for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The deterministic pass's overall progress: every tool's per-row state plus an aggregate
@@ -158,6 +165,9 @@ pub struct JobStore {
     inner: Arc<Mutex<HashMap<String, JobState>>>,
     counter: Arc<AtomicU64>,
     job_meta: Arc<Mutex<HashMap<String, JobMeta>>>,
+    /// The app's usage ledger (the usage meter in the nav), when these are the app's jobs: a
+    /// job's meter passes it the paid calls that skip the shared model client (#197).
+    usage_ledger: Option<Arc<crate::usage_ledger::UsageLedger>>,
 }
 
 /// The key a deterministic tool is tracked under in a job's progress. A one-repo scan keeps the
@@ -179,7 +189,20 @@ impl JobStore {
             inner: Arc::new(Mutex::new(HashMap::new())),
             counter: Arc::new(AtomicU64::new(0)),
             job_meta: Arc::new(Mutex::new(HashMap::new())),
+            usage_ledger: None,
         }
+    }
+
+    /// These jobs are the app's: each job's meter reports to `ledger` too (#197).
+    #[must_use]
+    pub fn with_usage_ledger(mut self, ledger: Arc<crate::usage_ledger::UsageLedger>) -> Self {
+        self.usage_ledger = Some(ledger);
+        self
+    }
+
+    /// The app's usage ledger, when these are the app's jobs.
+    pub(crate) fn usage_ledger(&self) -> Option<Arc<crate::usage_ledger::UsageLedger>> {
+        self.usage_ledger.clone()
     }
 
     /// Create a fresh `running` job and return its id.
@@ -311,6 +334,7 @@ impl JobStore {
                 tool: tool.to_string(),
                 status: det_status::STARTING.to_string(),
                 findings: 0,
+                reason: None,
             });
             j.deterministic.total += 1;
         });
@@ -335,10 +359,32 @@ impl JobStore {
         self.det_register_tool(id, tool);
         self.with(id, |j| {
             if let Some(t) = j.deterministic.tools.iter_mut().find(|t| t.tool == tool) {
-                let was_done = t.status == det_status::DONE;
+                let was_done = t.status == det_status::DONE || t.status == det_status::NOT_CHECKED;
                 t.status = det_status::DONE.to_string();
                 t.findings = findings;
+                t.reason = None;
                 if !was_done {
+                    j.deterministic.done += 1;
+                }
+            }
+        });
+        self.touch_activity(id);
+    }
+
+    /// Mark a deterministic tool as ended without checking anything (#198), with `reason` in the
+    /// run record's own words. It counts toward the deterministic `done` aggregate once, like a
+    /// finished tool (it will not run again in this job), but it never reads as zero findings.
+    /// Registers the tool first if unseen.
+    pub fn det_tool_not_checked(&self, id: &str, tool: &str, reason: impl Into<String>) {
+        self.det_register_tool(id, tool);
+        let reason = reason.into();
+        self.with(id, |j| {
+            if let Some(t) = j.deterministic.tools.iter_mut().find(|t| t.tool == tool) {
+                let was_ended = t.status == det_status::DONE || t.status == det_status::NOT_CHECKED;
+                t.status = det_status::NOT_CHECKED.to_string();
+                t.findings = 0;
+                t.reason = Some(reason);
+                if !was_ended {
                     j.deterministic.done += 1;
                 }
             }
@@ -463,6 +509,22 @@ impl JobStore {
     /// The stage is no longer waiting on a batch: drop its progress line.
     pub fn clear_stage_progress(&self, id: &str) {
         self.with(id, |j| j.stage_progress = None);
+    }
+
+    /// The run behind the job has spent `spent_usd` in all (the figure its spend limit is checked
+    /// against): the cost panel's "Spent" is brought up to it (#197). The panel otherwise hears
+    /// the spend only when a piece ends or a pause is recorded, so it fell behind every call made
+    /// after that. Only ever raised: a later stage's meter starts from the run's figure, and a
+    /// reading never goes back. Nothing without a cost checkpoint (a run with no spend limit).
+    pub fn note_spent(&self, id: &str, spent_usd: f64) {
+        self.with(id, |j| {
+            if let Some(cp) = j.cost_checkpoint.as_mut() {
+                if spent_usd > cp.spent_usd {
+                    cp.spent_usd = spent_usd;
+                    cp.projected_usd = cp.projected_usd.max(spent_usd);
+                }
+            }
+        });
     }
 
     /// Request cancellation of a job by setting its cancel flag. The background worker is

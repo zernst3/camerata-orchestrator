@@ -54,8 +54,12 @@ pub struct UsageMeter {
     /// Which cached prefixes the batch runner has already warmed this run (#240), so a follow
     /// round or a second stage call does not warm the same prefix again.
     warm: super::stage_batch::WarmBook,
+    /// The app's scan job this meter follows, if any: its stall clock, its cost panel and the
+    /// app's usage ledger hear of each call (#195, #197; see [`app_signals`]).
+    job_link: std::sync::Mutex<Option<app_signals::JobLink>>,
 }
 
+mod app_signals;
 mod checkpoint;
 
 /// Why a pass was not admitted.
@@ -848,6 +852,10 @@ impl UsageMeter {
         self.record(stage, r);
         // A reply came back: the provider is reachable, so the outage streak starts over.
         self.health.note_success();
+        if app_signals::stage_bypasses_shared_client(stage) {
+            self.forward_to_app_usage(r);
+        }
+        self.tell_job_after_call();
     }
 
     /// A turn after the first of a finder piece missed the prompt cache
@@ -869,6 +877,11 @@ impl UsageMeter {
     pub fn record_unanswered(&self, stage: Stage, r: &crate::llm::LlmResponse) {
         self.stages.record(stage, r);
         self.record(stage, r);
+        // The run counts it at this cost, so the app's usage meter does too.
+        if app_signals::stage_bypasses_shared_client(stage) {
+            self.forward_to_app_usage(r);
+        }
+        self.tell_job_after_call();
     }
 
     /// [`Self::record_stage`] for a reply a checkpoint holds from an earlier attempt of this run:
@@ -879,7 +892,9 @@ impl UsageMeter {
         let micro = self.record(stage, r);
         self.resumed_micro_usd.fetch_add(micro, Ordering::Relaxed);
         // No `note_success`: a stored reply came off disk, not from the provider, so it proves
-        // nothing about the provider being reachable.
+        // nothing about the provider being reachable. Not passed to the app's usage meter either:
+        // the attempt that paid for it was counted there when it paid.
+        self.tell_job_after_call();
     }
 
     /// Mark a completion already passed to [`Self::record_stage`] as one whose output was
