@@ -529,7 +529,7 @@ async fn call_anthropic_with_tools(
     // minute one ([`post_anthropic_body`]).
     post_anthropic_body_to(
         agent_http_client(),
-        ANTHROPIC_MESSAGES_URL,
+        &anthropic_messages_url(),
         api_key,
         &body,
         use_caching,
@@ -583,8 +583,11 @@ fn status_text(status: u16) -> String {
     reqwest::StatusCode::from_u16(status).map_or_else(|_| status.to_string(), |s| s.to_string())
 }
 
-/// The Messages endpoint.
-const ANTHROPIC_MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
+/// The Messages endpoint: production's, or the test rig's dead address while a test holds
+/// `camerata_llm::api_base::DeadApiGuard`.
+fn anthropic_messages_url() -> String {
+    camerata_llm::api_base::anthropic_url("/v1/messages")
+}
 
 /// POST an already built Messages `body` and read the reply: the second half of
 /// [`call_anthropic_with_tools`], reachable on its own so a caller that builds the body itself
@@ -596,7 +599,7 @@ pub(crate) async fn post_anthropic_body(
 ) -> Result<LlmResponse, AnthropicPostError> {
     post_anthropic_body_to(
         finder_http_client(),
-        ANTHROPIC_MESSAGES_URL,
+        &anthropic_messages_url(),
         api_key,
         body,
         use_caching,

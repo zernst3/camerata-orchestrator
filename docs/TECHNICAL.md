@@ -11376,6 +11376,40 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   refuses to start on a build with uncommitted changes, so the hook needs a committed build. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
+**The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
+models, the agent loop's Messages call) is built by `camerata_llm::api_base::anthropic_url`, which
+production resolves to `https://api.anthropic.com`. A test that sets the API backend with a test
+key, and so relies on a refusal before any model call, holds a `DeadApiGuard`
+(`camerata_llm::api_base::DeadApiGuard::set()`, re-exported as `camerata_server::api_base`).
+While one is alive, every Anthropic URL points at a local listener that answers each request at
+once with a 403 whose message names the call (`POST /v1/messages`) and prints that sentence to the
+test's stderr, so a regressed refusal fails in seconds instead of retrying a dead connection and
+waiting through the run's network wait for minutes, and no request leaves the machine. Guards
+nest; the last drop restores the production host. The shared rigs hold one (`app_rig` and the
+scan rigs in `cockpit_resume_tests.rs`, the rehearsal kit's `Rig`); a test outside them takes its
+own with `let _dead_api = crate::api_base::DeadApiGuard::set();`. The whole-app click-through
+server (`crates/ui/tests/clickthrough/app_server.rs`) is the router in the test's own process and
+holds one too, which is what covers the made-up key and API backend `ready_to_inspect` saves. The listener keeps every request it refused (`api_base::refused_calls`), and the click-throughs' `assert_no_model_calls` fails on any of them made after the stack opened, as it does for the refusing proxy: the proxy no longer sees an Anthropic call. A
+Camerata binary a test starts from `CARGO_BIN_EXE_*` is a test build and runs with
+`CAMERATA_OFFLINE` set (`camerata_test_env::offline_command`); in a test build that switch alone
+selects the same address. The one exception is the click-throughs' review mount: its
+`camerata-server` is a plain `cargo build`, without `test-support`, so it has no dead address. It
+starts with no provider key in its environment and no keychain, and `SeededProject::post` refuses
+a seed that saves an Anthropic key there, so it has nothing to send. A test build also reads the
+offline switch this way outside a test: a developer who runs `target/debug/camerata` built by a
+test run, with `CAMERATA_OFFLINE` set, gets the test rig's refusal for every Anthropic call (it
+fails closed); a plain `cargo build` has no such meaning. An explicit mock URL
+(`Llm::with_messages_url`, the `*_from` fetchers) still wins. The guard, the listener and the
+offline switch's second meaning are compiled only under `cfg(test)` or the `test-support` feature,
+so no production build has them. `crates/llm/tests/test_support_feature_guard.rs` fails when the
+root manifest's resolver is not 2 (or 3), when a manifest under `crates/` or `tools/` turns
+`test-support` on outside `[dev-dependencies]` (where the resolver keeps it out of product builds)
+or when a build line in `scripts/` or `.github/` builds a product with it, with `--all-features` or
+together with its tests (`--all-targets`, `--tests`, `--benches`). Since `anthropic_url(` and
+`ANTHROPIC_API_BASE` give the host with no literal, the model input guard
+(`crates/llm/tests/model_input_guard.rs`) counts both as send markers: a new file that calls them
+must be a listed send site.
+
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
 

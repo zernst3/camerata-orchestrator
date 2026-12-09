@@ -2027,6 +2027,8 @@ async fn a_client_inspection_is_refused_at_start_on_a_dirty_or_commitless_build(
     }
     // A made-up key, so the key check (which comes first) passes and the build check is reached.
     let _key = camerata_test_env::EnvGuard::set("ANTHROPIC_API_KEY", "sk-ant-test-not-a-real-key");
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = camerata_server::api_base::DeadApiGuard::set();
     let err = camerata::inspect_cmd::run_inspect_with_store(
         args(&[repo.path()], &["acme/one"], &out.path().join("x.zip")),
         &store(),

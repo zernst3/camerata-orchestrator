@@ -35,6 +35,9 @@ const SEND_MARKERS: &[&str] = &[
     "/v1/messages",
     "/chat/completions",
     "v1beta/models",
+    // The one builder of Anthropic URLs and its base (#887): a caller names no host literal.
+    "anthropic_url(",
+    "ANTHROPIC_API_BASE",
 ];
 
 /// Whether `code` (a file's source without its comment lines) holds a send marker, and which.
@@ -192,6 +195,18 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "test module: runs its own recording fake `claude` script once to warm it; the request \
          itself goes through the chat handler and the transports",
         &["reqwest::", "api."],
+    ),
+    (
+        "crates/llm/src/api_base.rs",
+        "builds the Anthropic URLs from the production host, and in test builds runs the test \
+         rig's local listener that refuses every request (#887); it sends nothing itself",
+        &["reqwest::", ".post(", "Command::new", ".output(", "x-api-key"],
+    ),
+    (
+        "crates/llm/src/api_base_tests.rs",
+        "the dead API address's tests: one model call through the transports, to the local \
+         listener that refuses it",
+        &["reqwest::", ".post(", "Command::new", ".spawn(", ".output("],
     ),
     (
         "crates/llm/src/claude_version.rs",
@@ -567,6 +582,28 @@ fn every_kind_of_send_marker_is_caught_in_an_unlisted_file() {
         let found = violations(&files);
         assert_eq!(found.len(), 1, "{what}: {found:?}");
         assert!(found[0].contains("new_sender.rs"), "{what}: {found:?}");
+    }
+}
+
+/// The one builder of Anthropic URLs (`camerata_llm::api_base`, #887) gives the host with no
+/// literal in the caller, so calling it, or reading its base, is itself a send marker: a new file
+/// that sends to any Anthropic path through it is a new model send site.
+#[test]
+fn a_new_send_through_the_anthropic_url_builder_is_caught() {
+    for planted in [
+        "async fn go(c: &Client, body: &Value) { c.post(anthropic_url(\"/v1/files\")).json(body).send().await; }",
+        "fn url(kind: &str) -> String { camerata_server::api_base::anthropic_url(&format!(\"/v1/{kind}\")) }",
+        "fn url() -> String { format!(\"{}/v1/complete\", camerata_llm::api_base::ANTHROPIC_API_BASE) }",
+        "use camerata_llm::api_base::ANTHROPIC_API_BASE as HOST;\nfn url() -> String { format!(\"{HOST}/v1/complete\") }",
+    ] {
+        let mut files = workspace_sources();
+        files.push((
+            "crates/somewhere/src/url_builder_send.rs".to_string(),
+            planted.to_string(),
+        ));
+        let found = violations(&files);
+        assert_eq!(found.len(), 1, "{planted}: {found:?}");
+        assert!(found[0].contains("url_builder_send.rs"), "{planted}: {found:?}");
     }
 }
 
