@@ -34,6 +34,7 @@ tests would not catch a real bug.
 | AI pattern rules (#371: `crates/checks/src/ai_app/patterns/`) | 2026-12-06 | 230 mutants: 141 caught, 53 missed, 36 unviable, 0 timeouts. Rerun of the 53 after the kill tests: 49 caught, 4 missed, all four ledgered as equivalent below (190 caught over 194 caught and missed, 97.9%) 2026-12-06 rerun after the round 2 and 3 changes (server data bodies, the call destination, the `apiKey` value, the runtime fact): 386 mutants in `browser_provider.rs`, `code.rs` and `runtime.rs`, each tested. 11 missed, all ledgered as equivalent below; 5 timeouts, each a mutant that makes a scan loop forever; the rest caught or unviable | cargo-mutants 27.1.0, about 22 minutes, `--in-place` on `runtime.rs`, `browser_provider.rs`, `code.rs` and `mod.rs`, the `ai_app::patterns` tests only. Every `runtime.rs` mutant was caught in the first run. The rerun took about three hours on a loaded machine in three passes (a first run stopped before its deadline, then two `--iterate` runs that test only what is missed or untested). Every `runtime.rs` mutant was caught again |
 | cross-run pairing (#534) | 2026-12-07 | `repeatability::pair_runs` and the agent finder note's `run_diff::diff_runs`: 18 mutants, 18 caught, 0 missed, 0 timeouts, 0 unviable | cargo-mutants 27.1.0 with `--file` on `repeatability.rs` and `run_diff.rs`, `-F 'pair_runs|run_diff.rs.*diff_runs'` and the server lib tests filtered to `run_diff`, `repeatability` and `match_runs`. Finding identity is the risk class: every operator of the site pass (same repo, path and rule, the window bound) and the note's pair bookkeeping is killed by a named test |
 | re-inspection diff map (#427: `crates/server/src/reinspection/diff_map`) | 2026-12-08 | The hunk arithmetic and the readers: `map_line`, `place_changed`, `check_hunks`, `Reader::hunk`, `hunk_header`, `from_git_text`, `expected_blocks`, `parse_numstat_z` and `Counts::plus`. 138 mutants: 133 caught, 0 missed, 0 timeouts, 5 unviable. The first pass missed 6: five in the hunk order check (an insertion's place on the doubled line, the end of a deleted run) and one in the list of files a line count error names. The second missed 3: the guards that refuse `A`, `D` and `T` with digits after them. Tests in `diff_map_cut_tests.rs` and `raw.rs` kill all nine | cargo-mutants 27.1.0, `--in-place`, `--file` on `diff_map.rs` and its three readers, the server lib tests named `reinspection::` only. About 4 hours in three passes (two stopped at the two hour limit, then `--iterate` runs that test only what is missed or untested); each mutant costs a two minute build |
+| AI map runtime fact (#786 part 1: `patterns/runtime.rs`, `runtime/packages.rs`, `runtime/worker.rs`, `extractors/call_context.rs`, `inventory/context.rs`) | 2026-12-09 | 142 mutants: 111 caught, 9 missed, 22 unviable, 0 timeouts. Kill tests then caught 5 of the 9; 3 were in a redundant identifier check in `constructs`, which was removed; 1 is ledgered as equivalent below. Rerun of `worker.rs` after the change: 44 mutants, 43 caught, 1 missed (the equivalent one) | cargo-mutants 27.1.0, `--in-place` on the five files, the `ai_app` tests only, about 15 minutes; `--iterate` for the misses, then `worker.rs` again in about 6 minutes |
 
 The raw cargo-mutants output (`mutants.out/`) is not kept in the repository. The camerata-checks
 totals above are the ones recorded from that run's summary when it finished; they cannot be
@@ -248,6 +249,21 @@ One survivor is equivalent and is ledgered here:
   any other error from that create (a missing folder, no permission to create) means the file is
   not there, so the mutant's open of an existing file fails too and the append still returns an
   error. Only the error's wording can differ, and no caller reads it beyond showing it.
+
+## AI map runtime fact (#786, part 1)
+
+The first run missed 9 mutants. `extractors/call_context/tests.rs` kills the `enrich` mutant with
+a map built without the entry point's own fill, and `runtime/tests.rs` kills the rest: a file of
+an app router package outside `src/components/` keeps the general reason, a file with one importer
+settled and one open is not "imported from both sides" (on either side), and a file that imports
+Celery or Dramatiq but defines no task is server code. Three mutants were in a check in
+`constructs` that refused a longer class name (`WorkerHost`, `Worker_2`). That check could never
+change the answer, because a longer name leaves an identifier character where the next line needs
+a `(` or a `<`, so it was removed. One survivor is equivalent:
+
+- `||` becoming `&&` in the first line of `starts_js_queue_worker`. That line only skips the parse
+  of a file that cannot be a worker. With the mutant such a file is parsed, and the parsed checks
+  (a `bullmq` string and `new Worker`) still give the same answer.
 
 ## Child process reaping
 
