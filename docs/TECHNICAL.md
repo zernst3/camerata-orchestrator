@@ -5067,7 +5067,13 @@ are listed as "not provisioned". `camerata inspect --plan-only` and the pre-flig
 `== TOOLS ==` with each component's state (`tool_set_report`, which reads the disk only). The run
 provisions it before its first model call (`provision_tool_set`); a client run that needs a
 component with no build for this machine, or any run whose download or checksum fails, is refused
-before any model call. A provisioning failure mid-run stops the run (#582). The report export
+before any model call. A provisioning failure mid-run stops the run (#582). The preview pass
+reconciles the external-tool rows before it returns that stop (`merge_scan_preview`, #910): the
+synchronous app route returns the stopped run's report to the screen, so every rule of a tool
+that never ran (on the repo it stopped on, on a repo it never reached or for the whole project)
+reads "did not run", never the CI-tier loop's "ran, 0 findings" placeholder. A tool on the repo
+the stop happened on counts as not run whatever it started, since none of its results were merged
+(`tests/provisioning_stop_tool_rows.rs`). The report export
 provisions Typst on first use as well (`pinned_tools::typst_for_report`), and the dev loop's
 Python check runs the pinned ruff through the provider the server's router registers
 (`register_ruff_for_layer2_checks`).
@@ -5281,7 +5287,17 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   runs any tool, so without it the saved report, the integrity gate and the internal export of
   the stopped attempt said a tool ran that never started. Each row now reads "did not run" with
   its reason, disclosed once however often the stopped pass is reached
-  (`tests/outage_tool_rows.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
+  (`tests/outage_tool_rows.rs`).
+  A rule whose tool did not run but which holds findings under its id from another check (#911)
+  keeps those findings and is listed as not run with one text, from
+  `camerata_api_types::not_checked::not_reviewed_with_findings_from_other_checks`: "Not
+  reviewed: <pass> did not run. The finding under this rule came from another check, so there
+  may be more." (the plural for several findings). It is the ledger row's reason (the workbook's
+  Not checked sheet) and the rule's disclosure (the app's Incomplete list and the PDF's "Not run
+  this inspection" list, which prints it as "<Pass> for <repo>, <rule>: <text>"). The
+  integrity gate reads it as a tool that did not run (`SkipClass::ToolFailed`); the row's cell
+  state drops the leading "Not reviewed: ", which the cell label adds back once
+  (`tests/other_check_row_text.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
   and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
   (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
   billing refusal.

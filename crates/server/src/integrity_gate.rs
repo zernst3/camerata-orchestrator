@@ -140,6 +140,12 @@ impl SkipClass {
         if reason.starts_with(crate::scan_ledger::REPO_UNREADABLE_MARKER) {
             return SkipClass::Unrecognised;
         }
+        // #911: a tool rule that did not run but has findings from another check. Matched where
+        // the text is made, never by a retyped phrase.
+        if camerata_api_types::not_checked::is_not_reviewed_with_findings_from_other_checks(reason)
+        {
+            return SkipClass::ToolFailed;
+        }
         let lower = reason.to_ascii_lowercase();
 
         // ── Defect phrases first. See property 2 above. ──────────────────────────────────

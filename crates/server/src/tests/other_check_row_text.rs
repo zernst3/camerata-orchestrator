@@ -131,10 +131,7 @@ fn the_pdf_prints_the_text() {
                 .iter()
                 .find(|l| l.contains(RULE))
                 .unwrap_or_else(|| {
-                    panic!(
-                        "the PDF names {RULE}: {:?}",
-                        json.methodology.failed_passes
-                    )
+                    panic!("the PDF names {RULE}: {:?}", json.methodology.failed_passes)
                 });
             assert_eq!(
                 line,
@@ -170,6 +167,62 @@ fn the_workbook_prints_the_text_on_the_not_checked_sheet() {
         assert!(
             shared.contains(&expected),
             "the Not checked sheet carries {expected:?}"
+        );
+    }
+}
+
+/// A tool that was started on another repo and failed (a note that names no repo) is one failed
+/// part for the pass; a rule here with findings from another check still gets its own line with
+/// the row's text, so the app and the PDF carry it too.
+#[test]
+fn a_failed_tool_keeps_its_failed_part_and_the_rule_gets_its_own_line() {
+    for n in [1, 2] {
+        let expected = not_reviewed_with_findings_from_other_checks(PASS, n);
+        let mut report = crate::onboard::ScanReport::gated(&[REPO.to_string()]);
+        report
+            .ledger
+            .record_rule(REPO, RULE, RuleTier::ExternalTool, true, None, 3, 0);
+        for line in 1..=n {
+            report.findings.push(crate::onboard::Finding {
+                repo: REPO.to_string(),
+                path: "app.py".to_string(),
+                line,
+                rule_id: RULE.to_string(),
+                severity: "high".to_string(),
+                ..crate::onboard::Finding::default()
+            });
+        }
+        report.coverage_notes.push(crate::onboard::CoverageNote {
+            tool_failed: true,
+            repo: None,
+            tool: "semgrep".to_string(),
+            message: "semgrep produced no output".to_string(),
+        });
+        let nothing_invoked: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        crate::reconcile_external_tool_ledger(&mut report, &nothing_invoked, None);
+
+        let row = report
+            .ledger
+            .rules()
+            .find(|r| r.rule_id == RULE && r.repo == REPO)
+            .expect("the rule's row");
+        assert!(!row.ran, "{row:?}");
+        assert_eq!(row.skip_reason.as_deref(), Some(expected.as_str()));
+        assert!(
+            report
+                .failed_passes
+                .iter()
+                .any(|f| !f.scope_note && f.reason.starts_with(&format!("{PASS} failed"))),
+            "the failed part stays: {:?}",
+            report.failed_passes
+        );
+        assert!(
+            report
+                .failed_passes
+                .iter()
+                .any(|f| f.scope_note && f.reason == format!("{RULE}: {expected}")),
+            "the rule gets its own line: {:?}",
+            report.failed_passes
         );
     }
 }

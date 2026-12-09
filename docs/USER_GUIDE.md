@@ -677,7 +677,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      match ("this client inspection did not start: ruff 0.17.5 could not be provisioned: ... Nothing was
      sent to a model."). Fix the network and start again.
    - **During a run:** if a tool has to be installed again mid-run (the folder was deleted) and that
-     fails, the inspection stops. It is never reported as a coverage note.
+     fails, the inspection stops. It is never reported as a coverage note. When the app still shows
+     what the stopped run found, every rule of a tool that did not run reads as not run, never as
+     checked and clean.
    - **A damaged install is installed again, never run.** Each install records the SHA-256 of the files
      it runs, and a tool is used only while they still match. A changed or damaged file means the tool
      is downloaded and checked again (offline, it is a refusal). A download or archive that is cut short
@@ -3605,7 +3607,7 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Rules checked** | Every rule that ran and what it found, clean rules included. |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
-| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. |
+| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete list and the PDF's "Not run this inspection" list use the same words. |
 | **All source rows** | The raw record, where a problem can be listed more than once. |
 | **Reviewer decisions** | Every decision a reviewer recorded. |
 | **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. |

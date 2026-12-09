@@ -283,6 +283,12 @@ impl RuleLedgerEntry {
             return if is_out_of_scope_skip(self.skip_reason.as_deref()) {
                 CellState::NotApplicable { reason }
             } else {
+                // A reason that already says "Not reviewed: " (#911) loses it here: the state
+                // says it, and the cell's label adds it back once.
+                let reason = reason
+                    .strip_prefix(camerata_api_types::not_checked::NOT_REVIEWED_PREFIX)
+                    .map(str::to_string)
+                    .unwrap_or(reason);
                 CellState::NotReviewed { reason }
             };
         }

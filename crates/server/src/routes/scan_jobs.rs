@@ -958,11 +958,17 @@ pub async fn merge_scan_preview(
                 )
                 .await;
                 // A tool that could not be provisioned mid-run stops the run (#587, #582): the
-                // mirror is removed, nothing more is merged, and the caller ends the run.
+                // mirror is removed, nothing more is merged and the caller ends the run. The
+                // ledger is reconciled first (#910): the synchronous app route still returns this
+                // report, and the CI-tier loop's "ran, 0 findings" placeholders must not survive
+                // for a tool that never ran. This repo is not in `tools_attempted` (none of its
+                // results were merged, whatever it started), so its rules read "did not run", as
+                // do those of every repo after it.
                 let (previews, mut notes, attempted) = match ran {
                     Ok(outcome) => outcome,
                     Err(stop) => {
                         mirror.finish().await;
+                        finish_preview_pass(report, rows_in, &tools_attempted, corpus);
                         return Err(stop);
                     }
                 };
@@ -1002,9 +1008,21 @@ pub async fn merge_scan_preview(
             }
         }
     }
+    finish_preview_pass(report, rows_in, &tools_attempted, corpus);
+    Ok(())
+}
+
+/// The end of the preview pass, on every way out of it that has run the loop: the run that
+/// finished and the run a provisioning stop ended (#910).
+fn finish_preview_pass(
+    report: &mut crate::onboard::ScanReport,
+    rows_in: usize,
+    tools_attempted: &std::collections::HashMap<String, std::collections::HashSet<&'static str>>,
+    corpus: Option<&camerata_rules::RuleSet>,
+) {
     // Pass-1 W1 seal fix: one ledger stage entry for every row this pass ADDED (net of its own
     // internal `dedup_scan_previews` collapsing), a no-op when nothing was added this run. See
-    // the `rows_in` snapshot at the top of this function and
+    // the `rows_in` snapshot at the top of `merge_scan_preview` and
     // `crate::scan_ledger::record_addition_stage`'s doc comment.
     let rows_out = report.findings.len();
     crate::scan_ledger::record_addition_stage(
@@ -1021,8 +1039,7 @@ pub async fn merge_scan_preview(
     // on the strength of "a semgrep rule maps to this corpus rule" — BEFORE this pass (the one
     // that actually runs the tool) executed at all. See `reconcile_external_tool_ledger`'s doc
     // comment for why this correction can't happen earlier.
-    reconcile_external_tool_ledger(report, &tools_attempted, corpus);
-    Ok(())
+    reconcile_external_tool_ledger(report, tools_attempted, corpus);
 }
 
 /// Join one repo's external-tool preview rows to the report: collapse those that overlap rows
@@ -1211,6 +1228,23 @@ pub(crate) fn reconcile_external_tool_ledger(
             continue;
         }
 
+        // #911 (the PO ruling on PR 899): from here on the rule did not run. With findings under
+        // its id from another check, it is in the findings and in the Not checked list, and its
+        // row says the findings do not mean the rule was checked, in the one shared text. The
+        // reason a tool did not run stays on the rules of it with no such finding and on the
+        // tool's own note.
+        let other_checks = (emitted > 0).then(|| {
+            camerata_api_types::not_checked::not_reviewed_with_findings_from_other_checks(
+                &pass_label,
+                emitted,
+            )
+        });
+        let row_reason = |reason: &str| {
+            other_checks
+                .clone()
+                .unwrap_or_else(|| format!("{pass_label} did not run: {reason}"))
+        };
+
         // A note for this tool that names this repo, or names no repo at all. "unrouted" is a
         // ROUTING gap (a selected rule with no tool to drive it), never a tool-execution failure.
         let failure = report
@@ -1228,7 +1262,7 @@ pub(crate) fn reconcile_external_tool_ledger(
                 &repo,
                 rule_id.clone(),
                 false,
-                Some(format!("{pass_label} did not run: {reason}")),
+                Some(row_reason(&reason)),
                 emitted,
             );
             if invoked_and_failed {
@@ -1252,11 +1286,26 @@ pub(crate) fn reconcile_external_tool_ledger(
                         scope_note: false,
                     });
                 }
+                // The failed part is one entry per pass; a rule with findings from another check
+                // also gets its own line, so every surface carries the row's text (#911).
+                if let Some(text) = &other_checks {
+                    let disclosure = crate::ai_audit::FailedPass {
+                        repo: repo_for_disclosure(report, &repo),
+                        pass: pass_label.clone(),
+                        reason: format!("{rule_id}: {text}"),
+                        files_not_reviewed: 0,
+                        class: crate::ai_audit::FailureClass::Content,
+                        files: Vec::new(),
+                        attempts: Vec::new(),
+                        scope_note: true,
+                    };
+                    push_disclosure_once(report, disclosure);
+                }
             } else {
                 let disclosure = crate::ai_audit::FailedPass {
                     repo: repo_for_disclosure(report, &repo),
                     pass: pass_label.clone(),
-                    reason: format!("{rule_id}: {pass_label} did not run: {reason}"),
+                    reason: format!("{rule_id}: {}", row_reason(&reason)),
                     files_not_reviewed: 0,
                     class: crate::ai_audit::FailureClass::Content,
                     files: Vec::new(),
@@ -1286,13 +1335,13 @@ pub(crate) fn reconcile_external_tool_ledger(
                 &repo,
                 rule_id.clone(),
                 false,
-                Some(format!("{pass_label} did not run: {reason}")),
+                Some(row_reason(&reason)),
                 emitted,
             );
             let disclosure = crate::ai_audit::FailedPass {
                 repo: repo_for_disclosure(report, &repo),
                 pass: pass_label.clone(),
-                reason: format!("{rule_id}: {pass_label} did not run: {reason}"),
+                reason: format!("{rule_id}: {}", row_reason(&reason)),
                 files_not_reviewed: 0,
                 class: crate::ai_audit::FailureClass::Content,
                 files: Vec::new(),

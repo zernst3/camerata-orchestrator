@@ -859,6 +859,15 @@ pub(crate) fn failed_pass_disclosures(
             // A client export is refused for a run with a failed part, so this wording reaches
             // only an internal export; the client-facing form carries no failure wording.
             if f.scope_note {
+                // #911: a rule whose tool did not run but which has findings from another check
+                // prints the shared row text as written, as the app and the workbook do.
+                if let Some((rule_id, text)) = f.reason.split_once(": ") {
+                    if camerata_api_types::not_checked::is_not_reviewed_with_findings_from_other_checks(
+                        text,
+                    ) {
+                        return format!("{pass} for {}, {rule_id}: {text}", f.repo);
+                    }
+                }
                 // A disclosed limit of the scope (a tool not run), not a failed part.
                 return format!("{pass} for {}: not run ({}).", f.repo, f.reason);
             }
