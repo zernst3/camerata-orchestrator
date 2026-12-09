@@ -71,7 +71,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-intake` | lib | PO-mode intake form schema + LeadEngineer (architect-abstracted second level). |
 | `camerata-gateway` | lib + bin (`camerata-gateway`) | Layer-1 real-time governance gate. A Rust MCP server; also usable in-process. |
 | `camerata-agent` | lib | Agent runtime: drives `claude -p` subprocesses, parses stream-json. Implements `AgentDriver`. |
-| `camerata-rules` | lib | Rule corpus loader, rule-subset selection, and the corpus-load build gates. Carries two independent classification axes: `EnforcementKind` (prose / structured / mechanical / architectural - what kind of conformance check the rule needs) and, since 2026-10-09, `RuleKind` (defect / decision / default_with_exceptions, plus `decision_with_floor` since 2026-10-13 - whether the rule can accuse a codebase of a fault at all). Also owns `inspectable` (W16: whether a scan may assess the rule at all, or it is emit-only), the authored severity bounds (`max_severity`, `min_severity`, `deviation_ceiling`) and the `Verification` provenance ladder. Also owns the per-rule `version` / `last_reviewed`, `Rule::content_hash()` and the `CORPUS_LOCK.toml` lock gate, and the corpus-freshness watermark with its overdue / due-soon / never-confirmed report (see §5). Field-by-field reference: `docs/RULES_REFERENCE.md`. |
+| `camerata-rules` | lib | Rule corpus loader, rule-subset selection, and the corpus-load build gates. Carries two independent classification axes: `EnforcementKind` (prose / structured / mechanical / architectural - what kind of conformance check the rule needs) and, since 2026-10-09, `RuleKind` (defect / decision / default_with_exceptions, plus `decision_with_floor` since 2026-10-13 - whether the rule can accuse a codebase of a fault at all). Also owns `inspectable` (W16: whether a scan may assess the rule at all, or it is emit-only), the authored severity bounds (`max_severity`, `min_severity`, `deviation_ceiling`) and the `Verification` provenance ladder. Also owns the per-rule `version` / `last_reviewed`, `Rule::content_hash()` and the `CORPUS_LOCK.toml` lock gate, and the corpus-freshness watermark with its overdue / due-soon / never-confirmed report (see §5). Since #479 and #480 it also owns the `[[frameworks]]` mappings on a rule and the framework registry (`FRAMEWORKS.toml`) with its gates. Field-by-field reference: `docs/RULES_REFERENCE.md`. |
 | `camerata-orchestrator-core` | lib | The confidence-dial engine: a pure effect-signature decision-CLASS classifier that never relies on a model's self-report. Named `-core` to avoid colliding with the repo and binary name `camerata-orchestrator`. |
 | `camerata-check` | lib + bin (`camerata-check`) | Layer-3 CI-parity: a standalone binary distributing the native architectural-checker registry (`camerata_checks::arch_checker`) so a CLIENT's own CI can run the same checks with no Camerata server or cockpit. Depends on `camerata-checks` + `camerata-rules` only, NEVER on `camerata-server`. See `crates/camerata-check/README.md`. |
 | `camerata-preview` | lib | Local-first `dx serve` live-preview adapter: status parser, process manager, and the edit-verify fallback. See `crates/preview/README.md`. |
@@ -1487,7 +1487,8 @@ Every rule declares `version` (integer >= 1, required by a build gate) and may d
 (`crates/rules/src/lock.rs`) is `sha256:<hex>` over a canonical serialization of the whole rule,
 excluding `version` and `last_reviewed`: canonical JSON with sorted keys, hand-written string
 escaping and omit-when-empty fields, behind a `camerata-rule-hash/v1` tag, so it is stable across
-builds and dependency upgrades (a Python-oracle golden test pins the bytes).
+builds and dependency upgrades (a Python-oracle golden test pins the bytes). A `[[frameworks]]`
+mapping is part of the hash except its `confirmed` date (a review, like `last_reviewed`).
 `crates/rules/CORPUS_LOCK.toml` records `(version, hash)` per rule; the lock gate
 (`check_lock`, run as a rules-crate test) fails a rule whose content changed with no `version`
 bump, and any stale, missing or orphaned lock entry. `camerata corpus lock` is the only writer
@@ -1513,6 +1514,31 @@ count-only note for never-confirmed). It never blocks a scan or export, and a ga
 (`no_corpus_freshness_text_reaches_any_client_artifact` in `camerata-server`) asserts no
 freshness text reaches any client artifact. A rule's effective review date is the later of its
 own `last_reviewed` and its domain's watermark (`effective_review_date`).
+
+### Framework mappings and the framework registry (#479, #480)
+
+A rule may carry `[[frameworks]]` mappings (`FrameworkRef`, `crates/rules/src/frameworks.rs`):
+which published framework item (an EU AI Act article, a NIST AI RMF subcategory, an OWASP Top 10
+entry) a finding under the rule is evidence for, with the item's title, the publisher's url, a
+relation (`evidence for` or `relates to`) and the date a person confirmed it. A mapping is kept
+apart from `[[sources]]`: the citation every export prints is built from the sources alone, and
+nothing in an export reads a mapping until feature C of epic #386 renders one. No corpus rule
+carries a mapping yet. The field is empty by default, left out of the hash input and of the
+serialized rule when empty, so `CORPUS_LOCK.toml` and every saved run's rule snapshot are
+unchanged for every rule without one.
+
+`crates/rules/FRAMEWORKS.toml` is the registry: each framework id with its name, edition,
+publisher hosts and reference forms (`Article {1..113}({n})`, `LLM{01..10}:2025`), and
+`retired_by` for a retired edition. Two build gates run as rules-crate tests:
+`rules_with_invalid_framework_refs` (unknown or retired id, reference not one of the forms, url
+not https on a publisher host, no title, relation outside the vocabulary, a bad or future
+`confirmed`, a repeated reference) and `rules_with_stale_framework_refs` (`confirmed` older than
+the freshness window above for the rule's domain). Unlike the domain watermark, a stale mapping
+fails the build: a mapping is client-read evidence, so it must be confirmed again on schedule.
+`framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
+citation text in the PDF data, `json/inspection.json`, the workbook and the datasets against a
+snapshot taken before #479 and checks that an export with a mapping on every rule is byte
+identical to one without. Field reference: `docs/RULES_REFERENCE.md` 3.24.
 
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 

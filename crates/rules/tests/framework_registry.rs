@@ -537,3 +537,60 @@ async fn the_freshness_gate_leaves_a_bad_date_to_the_format_gate() {
     let set = corpus_of(&[("FW-OLD-1", eu("confirmed", "someday"))]).await;
     assert!(rules_with_stale_framework_refs(&set, &freshness(""), TODAY).is_empty());
 }
+
+// ── Mutation kills (cargo-mutants on `frameworks.rs`, first run) ────────────────
+
+#[test]
+fn a_range_end_must_be_plain_digits_not_a_signed_number() {
+    // `u64::from_str` accepts a leading `+`, so the digit check is what refuses these.
+    for form in ["LLM{+1..10}", "LLM{1..+10}", "LLM{..10}", "LLM{1..}"] {
+        assert!(ReferenceForm::parse(form).is_err(), "{form:?} is refused");
+    }
+}
+
+#[test]
+fn range_edges_parse_and_match_as_written() {
+    // An unpadded range whose ends differ in width.
+    let wide = ReferenceForm::parse("S{10..113}").expect("an unpadded range of two widths");
+    assert!(wide.matches("S10") && wide.matches("S113"));
+    assert!(!wide.matches("S9") && !wide.matches("S114") && !wide.matches("S010"));
+    // A padded range whose top starts with zero.
+    let padded = ReferenceForm::parse("S{01..09}").expect("a padded range below ten");
+    assert!(padded.matches("S01") && padded.matches("S09"));
+    assert!(!padded.matches("S1") && !padded.matches("S10"));
+    // A single value range.
+    let one = ReferenceForm::parse("S{5..5}").expect("a range of one value");
+    assert!(one.matches("S5") && !one.matches("S4") && !one.matches("S6"));
+    // Backwards, or an unpadded low end with a zero padded top.
+    for form in ["S{9..1}", "S{1..010}", "S{2..01}"] {
+        assert!(ReferenceForm::parse(form).is_err(), "{form:?} is refused");
+    }
+}
+
+#[test]
+fn a_registry_id_must_be_lower_case_letters_digits_and_hyphens() {
+    let entry = |id: &str| {
+        format!(
+            "[frameworks.{id:?}]\nname = \"A\"\nedition = \"1\"\nhosts = [\"a.example\"]\n\
+             forms = [\"A{{n}}\"]\n"
+        )
+    };
+    FrameworkRegistry::parse(&entry("a-1")).expect("a plain id parses");
+    for id in ["", "A-1", "a_1", "a 1", "a.1"] {
+        assert!(
+            FrameworkRegistry::parse(&entry(id)).is_err(),
+            "id {id:?} is refused"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_url_with_an_empty_or_non_numeric_port_is_refused() {
+    for url in [
+        "https://eur-lex.europa.eu:/eli/reg/2024/1689/oj",
+        "https://eur-lex.europa.eu:abc/eli/reg/2024/1689/oj",
+        "https://eur-lex.europa.eu:44x3/eli",
+    ] {
+        assert_one(&problems_of(&eu("url", url)).await, &["url"]);
+    }
+}
