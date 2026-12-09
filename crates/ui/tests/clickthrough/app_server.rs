@@ -405,12 +405,26 @@ fn a_call_to_the_dead_address_after_the_stack_opened_is_reported_as_a_model_call
     call();
     server.opened();
     let (after_open, during_seed) = server.provider_connections();
-    assert!(after_open.is_empty(), "nothing after open yet: {after_open:?}");
-    assert_eq!(during_seed.len(), 1, "the seed's call is counted: {during_seed:?}");
+    assert!(
+        after_open.is_empty(),
+        "nothing after open yet: {after_open:?}"
+    );
+    assert_eq!(
+        during_seed.len(),
+        1,
+        "the seed's call is counted: {during_seed:?}"
+    );
     // A call after the stack opened is the test's.
     call();
     let (after_open, _) = server.provider_connections();
-    assert_eq!(after_open.len(), 1, "the call after open must be reported: {after_open:?}");
-    assert!(after_open[0].contains("POST /v1/messages"), "{after_open:?}");
+    assert_eq!(
+        after_open.len(),
+        1,
+        "the call after open must be reported: {after_open:?}"
+    );
+    assert!(
+        after_open[0].contains("POST /v1/messages"),
+        "{after_open:?}"
+    );
     drop(server);
 }
