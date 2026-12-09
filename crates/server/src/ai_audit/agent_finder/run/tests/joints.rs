@@ -474,6 +474,9 @@ fn an_unsettled_lead_on_a_key_line_named_above_shows_no_key_with_model_redaction
     };
     let rows = super::super::joints::unresolved_findings("r", &[lead], &[1], &model);
     assert_eq!(rows.len(), 1);
-    assert!(!rows[0].snippet.contains(&key[2..]), "the key is in the row");
+    assert!(
+        !rows[0].snippet.contains(&key[2..]),
+        "the key is in the row"
+    );
     assert!(rows[0].snippet.contains("private signing material"));
 }
