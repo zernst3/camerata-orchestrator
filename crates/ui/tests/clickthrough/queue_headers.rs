@@ -100,7 +100,7 @@ fn collapse_all_closes_every_group_and_expand_all_opens_them() {
     stack.click(".chorale-group-expand-all", "");
     stack.wait_for(
         "the groups open",
-        "T.count('.queue-split-table tbody tr:not(.chorale-group-header)') > 0",
+        "T.count('.queue-split-table tr.chorale-group-header[aria-expanded=\"true\"]') > 0",
     );
     assert_eq!(
         stack.js_string("document.querySelector('.chorale-group-expand-all').title"),
@@ -109,7 +109,7 @@ fn collapse_all_closes_every_group_and_expand_all_opens_them() {
     stack.click(".chorale-group-expand-all", "");
     stack.wait_for(
         "every group shut",
-        "T.count('.queue-split-table tbody tr:not(.chorale-group-header)') === 0",
+        "T.count('.queue-split-table tr.chorale-group-header[aria-expanded=\"true\"]') === 0",
     );
     stack.assert_no_model_calls();
 }
