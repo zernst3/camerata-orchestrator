@@ -32,6 +32,8 @@ fn deletion(repo: &str, path: &str) -> DeletionRecord {
         residuals: Vec::new(),
         camerata_version: "9.9.9".to_string(),
         machine: "test-machine".to_string(),
+        later_attempts: Vec::new(),
+        retried: Vec::new(),
     }
 }
 

@@ -1398,7 +1398,8 @@ pub(crate) async fn rescan_alternatives_handler(
 
     // Same session bookkeeping as `audit_repos`: this rescan re-reads client source into model
     // prompts, so the Claude Code sessions it spawns belong on the inspection entry too.
-    let model_sessions = crate::llm::SessionSink::new();
+    // Each session goes on the project's list on disk before its call is made (#889).
+    let model_sessions = crate::session_lists::sink_for_loose(Some(&project.id));
     let llm = crate::onboard::build_llm(
         state.credential_store.as_ref(),
         llm_backend,

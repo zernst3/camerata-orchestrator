@@ -536,6 +536,15 @@ pub fn import_cli_run(
         return Err(ImportRefusal::RunBusy { run_id });
     }
     check_report_is_the_runs(&record, pin, &snapshot.rules, &report)?;
+    // The sessions the run listed on disk as it made its calls (#889) go onto the inspection, so
+    // stage 2's, an earlier attempt's and those of a run that had no project are all deleted
+    // with the project's source. An unreadable list refuses the import: ids are never dropped.
+    crate::session_lists::merge_run_sessions(&mut report, request.run_dir).map_err(|why| {
+        ImportRefusal::RunUnreadable {
+            run_id: run_id.clone(),
+            why,
+        }
+    })?;
     // #616: a run saved before rule fit existed has finder-named ids nobody judged. That is
     // recorded on the report as it comes in, so the run reads as unfinished (below, and at every
     // export from the app) until a recheck with `--judge-rule-fits` has had them judged.
