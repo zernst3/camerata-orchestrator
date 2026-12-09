@@ -179,6 +179,7 @@ fn save_the_inspection(project: &SeededProject) {
 fn open_saved_queue() -> Stack {
     let stack = Stack::open_app(QUEUE_CONTROLS);
     stack.wait_text(".pg-card-name", "Acme Portal");
+    stack.click("[data-test='open-project']", "");
     // The saved draft asks whether to carry on with it.
     stack.click("button", "Continue where you left off");
     stack.wait_for(
