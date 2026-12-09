@@ -167,34 +167,73 @@ fn clean_path(path: &str) -> String {
 struct IndexedFile<'a> {
     text: Cow<'a, str>,
     starts: Vec<usize>,
+    /// The file redacted AS A WHOLE, client side then model side, built the first time a window
+    /// does not match raw. A row's snippet is cut from the file redacted whole, and a key known
+    /// only by its context (a wallet word above the window) is masked only there (#856 story 3).
+    redacted: std::cell::OnceCell<[IndexedText; 2]>,
+}
+
+/// A text and the byte start of each of its lines.
+struct IndexedText {
+    text: String,
+    starts: Vec<usize>,
+}
+
+/// The byte start of each line of `text`.
+fn line_starts(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    for (i, b) in text.bytes().enumerate() {
+        if b == b'\n' {
+            starts.push(i + 1);
+        }
+    }
+    starts
+}
+
+/// The text of lines `from..to` (0-based, `to` exclusive) of `text`, clamped to it.
+fn lines_of<'t>(text: &'t str, starts: &[usize], from: usize, to: usize) -> &'t str {
+    let n = starts.len();
+    let from = from.min(n);
+    let to = to.min(n);
+    if from >= to {
+        return "";
+    }
+    let start = starts[from];
+    let end = if to >= n { text.len() } else { starts[to] };
+    &text[start..end]
 }
 
 impl<'a> IndexedFile<'a> {
     fn new(text: Cow<'a, str>) -> Self {
-        let mut starts = vec![0];
-        for (i, b) in text.bytes().enumerate() {
-            if b == b'\n' {
-                starts.push(i + 1);
-            }
+        let starts = line_starts(&text);
+        Self {
+            text,
+            starts,
+            redacted: std::cell::OnceCell::new(),
         }
-        Self { text, starts }
+    }
+
+    /// The lines `from..to` of the file redacted as a whole: `[client, model]`.
+    fn redacted_lines(&self, from: usize, to: usize) -> [&str; 2] {
+        let [client, model] = self.redacted.get_or_init(|| {
+            let index = |text: String| IndexedText {
+                starts: line_starts(&text),
+                text,
+            };
+            [
+                index(crate::onboard::redact::redact_visible_for_client(&self.text).into_owned()),
+                index(crate::onboard::redact::redact_visible(&self.text).into_owned()),
+            ]
+        });
+        [
+            lines_of(&client.text, &client.starts, from, to),
+            lines_of(&model.text, &model.starts, from, to),
+        ]
     }
 
     /// The text of lines `from..to` (0-based, `to` exclusive), clamped to the file.
     fn lines(&self, from: usize, to: usize) -> &str {
-        let n = self.starts.len();
-        let from = from.min(n);
-        let to = to.min(n);
-        if from >= to {
-            return "";
-        }
-        let start = self.starts[from];
-        let end = if to >= n {
-            self.text.len()
-        } else {
-            self.starts[to]
-        };
-        &self.text[start..end]
+        lines_of(&self.text, &self.starts, from, to)
     }
 }
 
@@ -221,13 +260,20 @@ fn snippet_near_line_indexed(file: &IndexedFile<'_>, snippet: &str, line: usize)
     }
     // Two redactions: the client one (every secret and a documentation key masked) and the model
     // one (a documentation key left readable). A snippet that mixes a masked real secret with a
-    // readable documentation key, as an older stored row does, only matches the second.
+    // readable documentation key, as an older stored row does, only matches the second. The
+    // window is first redacted alone (an older row was cut that way), then cut from the file
+    // redacted as a whole (a row's snippet is cut that way now).
     let for_client = crate::onboard::redact::redact_visible_for_client(window);
     if normalise(&for_client).contains(&needle) {
         return true;
     }
     let for_model = crate::onboard::redact::redact_visible(window);
-    normalise(&for_model).contains(&needle)
+    if normalise(&for_model).contains(&needle) {
+        return true;
+    }
+    file.redacted_lines(from, to)
+        .iter()
+        .any(|whole| normalise(whole).contains(&needle))
 }
 
 /// The rule ids the scan's deterministic passes emit: the content floor, the architectural

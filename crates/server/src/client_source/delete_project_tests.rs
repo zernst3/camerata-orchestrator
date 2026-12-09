@@ -265,6 +265,7 @@ fn seed(
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        raw_model_input: None,
         inspection_started_at: None,
     };
     put(
@@ -1606,6 +1607,7 @@ pub(super) fn put_run_covering(
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        raw_model_input: None,
         inspection_started_at: None,
     };
     let run_json = run_dir.join("run.json");

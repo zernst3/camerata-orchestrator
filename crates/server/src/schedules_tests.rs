@@ -433,3 +433,44 @@ async fn a_write_failure_is_an_io_error() {
         Err(ScheduleError::Io(_))
     ));
 }
+
+/// The app and the command line both write schedules (PO ruling on #491, 2026-12-07): a change
+/// holds an OS file lock, so a second process waits instead of losing the first one's write.
+/// `flock` conflicts between two separate opens even inside one process, so the test holds it
+/// through its own open of the same file.
+#[tokio::test]
+async fn a_change_waits_while_another_writer_holds_the_os_lock() {
+    use fs2::FileExt;
+
+    let (_tmp, store) = store();
+    store.save(PROJECT, monthly(3), all_good()).await.unwrap();
+    let lock_path = store.lock_file();
+    assert_eq!(lock_path.parent(), store.dir().parent());
+    assert!(
+        !lock_path.starts_with(store.dir()),
+        "the lock file stays out of the schedule folder"
+    );
+    let other = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .unwrap();
+    other.lock_exclusive().unwrap();
+
+    let pausing = {
+        let store = store.clone();
+        tokio::spawn(async move { store.pause(PROJECT).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        !pausing.is_finished(),
+        "the pause did not wait for the lock"
+    );
+    assert!(!store.load(PROJECT).await.schedule().unwrap().paused);
+
+    FileExt::unlock(&other).unwrap();
+    let paused = pausing.await.unwrap().unwrap();
+    assert!(paused.paused);
+    assert!(store.load(PROJECT).await.schedule().unwrap().paused);
+}

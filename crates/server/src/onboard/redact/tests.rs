@@ -637,3 +637,242 @@ fn redact_deep_report_covers_every_model_written_string_and_is_idempotent() {
     assert!(!leaked(&json, &p), "{json}");
     assert_eq!(redact_deep_report(&mut deep), 0, "idempotent");
 }
+
+// ── snippet_around_masked (#856 story 3) ─────────────────────────────────────────────────────
+
+/// A value masked only by the whole-file pass is not found again in its masked line, so the
+/// window centres on where the masked line first differs from the raw one, and still shows only
+/// masked text.
+#[test]
+fn a_masked_value_past_the_head_of_a_long_line_is_centred_in_the_window() {
+    let value = camerata_secrets::fixtures::hex64(71);
+    let form = "\u{2026} (64 hex chars, private signing material)";
+    let raw = format!("{}{value}{}", "x".repeat(5_000), "y".repeat(5_000));
+    let masked = format!("{}{form}{}", "x".repeat(5_000), "y".repeat(5_000));
+    let snippet = snippet_around_masked(&raw, &masked, 160);
+    assert!(snippet.contains(form), "snippet: {snippet}");
+    assert!(!snippet.contains(&value));
+    assert_eq!(snippet.chars().count(), 160);
+    // The form sits in the middle: as many characters of padding before it as after it, give or
+    // take one.
+    let before = snippet.find(form).expect("form");
+    let after = snippet.len() - before - form.len();
+    assert!(
+        before.abs_diff(after) <= 1,
+        "{before} before, {after} after"
+    );
+}
+
+/// A value at the very head or the very tail of the long line keeps the whole form in the window.
+#[test]
+fn a_masked_value_at_either_end_of_a_long_line_keeps_its_whole_form() {
+    let value = camerata_secrets::fixtures::hex64(72);
+    let form = "\u{2026} (64 hex chars, private signing material)";
+    let pad = "z".repeat(5_000);
+    for (raw, masked) in [
+        (format!("{value}{pad}"), format!("{form}{pad}")),
+        (format!("{pad}{value}"), format!("{pad}{form}")),
+    ] {
+        let snippet = snippet_around_masked(&raw, &masked, 160);
+        assert!(snippet.contains(form), "snippet: {snippet}");
+        assert!(snippet.chars().count() <= 160);
+    }
+}
+
+/// When the whole-file pass masked nothing on the line, the line-alone path decides: a vendor
+/// token past character 5,000 is still found, masked and centred.
+#[test]
+fn a_long_line_the_whole_file_pass_left_alone_falls_back_to_the_line_alone_window() {
+    let token = planted(SecretShape::GitHubToken).value;
+    let line = format!("{}t=\"{token}\";{}", "x".repeat(5_000), "y".repeat(5_000));
+    let snippet = snippet_around_masked(&line, &line, 160);
+    assert!(!snippet.contains(&token));
+    assert!(
+        snippet.contains('y'),
+        "the window is around the token: {snippet}"
+    );
+    assert!(snippet.chars().count() <= 160);
+}
+
+/// A short masked line is the masked line, trimmed and redacted once more.
+#[test]
+fn a_short_masked_line_is_returned_whole() {
+    let value = camerata_secrets::fixtures::hex64(73);
+    let raw = format!("  k: \"{value}\",  ");
+    let masked = "  k: \"\u{2026} (64 hex chars, private signing material)\",  ";
+    assert_eq!(
+        snippet_around_masked(&raw, masked, 160),
+        "k: \"\u{2026} (64 hex chars, private signing material)\","
+    );
+}
+
+// ── model_files_for_display (#856 story 3, review round 2) ───────────────────────────────────
+
+/// A client-visible line cut from the model-side file set carries no context-only key even when
+/// the operator switched model redaction off (the model set is raw then).
+#[test]
+fn the_display_set_is_redacted_whole_even_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(500);
+    let raw = vec![(
+        "src/payout.ts".to_string(),
+        format!("// payout wallet\nconst k = \"{key}\";\n"),
+    )];
+    let _off = RedactionOffOnThisThread::hold();
+    let model = files_for_model(&raw);
+    assert!(
+        model[0].1.contains(&key),
+        "precondition: the model set is raw"
+    );
+    let shown = model_files_for_display(&model);
+    let line = shown[0].1.lines().nth(1).expect("line 2");
+    assert!(!line.contains(&key[2..]), "the key is on the line");
+    assert!(line.contains("private signing material"));
+}
+
+// ── model-written rows with model redaction off (#856 story 3, review round 4) ───────────────
+
+/// A line a model quotes from a raw file: the key's wallet word was on the line above, so the
+/// quoted line alone holds a bare name and a 64-hex value.
+fn quoted_key_line(key: &str) -> String {
+    format!("const k = \"{key}\";")
+}
+
+#[test]
+fn a_model_written_row_quoting_a_key_known_by_its_context_is_masked_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(520);
+    let quoted = quoted_key_line(&key);
+    let _off = RedactionOffOnThisThread::hold();
+    let mut f = Finding {
+        snippet: quoted.clone(),
+        detail: format!("The model quoted this line: {quoted}"),
+        fix_specific: Some(format!("Replace {quoted} with an environment read.")),
+        calibration_rationale: Some(format!("quoted: {quoted}")),
+        ..Finding::default()
+    };
+    redact_finding(&mut f);
+    for (field, text) in [
+        ("snippet", &f.snippet),
+        ("detail", &f.detail),
+        ("fix_specific", f.fix_specific.as_ref().expect("fix")),
+        (
+            "calibration_rationale",
+            f.calibration_rationale.as_ref().expect("rationale"),
+        ),
+    ] {
+        assert!(!text.contains(&key[2..]), "the key is in {field}");
+        assert!(
+            text.contains("private signing material"),
+            "{field} is not masked as signing material"
+        );
+    }
+}
+
+#[test]
+fn a_recommendation_evidence_quoting_such_a_key_is_masked_with_model_redaction_off() {
+    let key = camerata_secrets::fixtures::wallet_hex_key(521);
+    let mut report = ScanReport::gated(&["acme/app".to_string()]);
+    let rec = crate::ai_audit::RuleRecommendation {
+        rule_id: "ARCH-X-1".to_string(),
+        evidence: Some(format!("src/pay.ts:3 {}", quoted_key_line(&key))),
+        ..crate::ai_audit::RuleRecommendation::default()
+    };
+    report.recommendations.insert("ARCH-X-1".to_string(), rec);
+    let _off = RedactionOffOnThisThread::hold();
+    redact_report_text(&mut report);
+    let evidence = report.recommendations["ARCH-X-1"]
+        .evidence
+        .clone()
+        .expect("evidence");
+    assert!(!evidence.contains(&key[2..]), "the key is in the evidence");
+    assert!(evidence.contains("private signing material"));
+}
+
+/// With model redaction on the model never saw the key, so nothing changes: an unnamed digest in
+/// a row stays readable.
+#[test]
+fn with_model_redaction_on_a_row_keeps_an_unnamed_digest() {
+    let digest = camerata_secrets::fixtures::hex64(522);
+    let quoted = quoted_key_line(&digest);
+    let mut f = Finding {
+        snippet: quoted.clone(),
+        detail: quoted.clone(),
+        fix_specific: Some(quoted.clone()),
+        ..Finding::default()
+    };
+    assert_eq!(redact_finding(&mut f), 0);
+    assert_eq!(f.snippet, quoted);
+    assert_eq!(f.detail, quoted);
+    assert_eq!(f.fix_specific.as_deref(), Some(quoted.as_str()));
+}
+
+// ── recovery phrases quoted in model-written rows (#856 story 3, review round 5) ─────────────
+
+fn phrase_forms(phrase: &str) -> Vec<String> {
+    vec![
+        format!("src/.env:3 MNEMONIC={phrase}"),
+        format!("`MNEMONIC={phrase}` is committed in .env."),
+        format!("config/wallet.yaml:2 mnemonic: {phrase}"),
+    ]
+}
+
+#[test]
+fn a_model_written_row_quoting_a_recovery_phrase_is_masked_with_model_redaction_off() {
+    let phrase = camerata_secrets::fixtures::recovery_phrase(12, 550);
+    let _off = RedactionOffOnThisThread::hold();
+    for form in phrase_forms(&phrase) {
+        let mut f = Finding {
+            snippet: form.clone(),
+            detail: form.clone(),
+            fix_specific: Some(form.clone()),
+            ..Finding::default()
+        };
+        redact_finding(&mut f);
+        for text in [&f.snippet, &f.detail, f.fix_specific.as_ref().expect("fix")] {
+            assert!(!text.contains(&phrase), "the phrase is in a row field");
+            assert!(text.contains("recovery phrase"), "not masked: {text}");
+        }
+        let mut report = ScanReport::gated(&["acme/app".to_string()]);
+        let rec = crate::ai_audit::RuleRecommendation {
+            rule_id: "ARCH-X-1".to_string(),
+            evidence: Some(form),
+            ..crate::ai_audit::RuleRecommendation::default()
+        };
+        report.recommendations.insert("ARCH-X-1".to_string(), rec);
+        redact_report_text(&mut report);
+        let evidence = report.recommendations["ARCH-X-1"].evidence.clone();
+        let evidence = evidence.expect("evidence");
+        assert!(!evidence.contains(&phrase), "the phrase is in the evidence");
+        assert!(evidence.contains("recovery phrase"));
+    }
+}
+
+#[test]
+fn prose_of_twelve_or_more_words_is_unchanged_with_model_redaction_off_or_on() {
+    let prose = "The handler reads the configuration flag from the settings file and, when it is \
+                 false, calls the refund routine with no signature check at all, so an anonymous \
+                 caller can trigger a refund without any proof of who they are.";
+    for off in [true, false] {
+        let _hold = off.then(RedactionOffOnThisThread::hold);
+        let mut f = Finding {
+            detail: prose.to_string(),
+            ..Finding::default()
+        };
+        assert_eq!(redact_finding(&mut f), 0);
+        assert_eq!(f.detail, prose);
+    }
+}
+
+#[test]
+fn with_model_redaction_on_a_row_quoting_a_bare_phrase_form_is_left_to_the_normal_pass() {
+    let phrase = camerata_secrets::fixtures::recovery_phrase(12, 551);
+    let text = format!("`MNEMONIC={phrase}` is committed in .env.");
+    let mut f = Finding {
+        detail: text.clone(),
+        ..Finding::default()
+    };
+    redact_finding(&mut f);
+    assert_eq!(
+        f.detail, text,
+        "the fragment rule is off with the switch on"
+    );
+}

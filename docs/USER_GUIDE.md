@@ -201,7 +201,14 @@ convention stay out of the copy: `.env` files, keys and certificates, private SS
 `.git-credentials`, `.netrc`, `.pypirc`, the registry configs `.npmrc` and `.yarnrc.yml` (they
 often hold a registry token) and any file with "secret" or "credentials" in its name unless it
 has a source code extension (`config/secrets.yml`, `secrets.tfvars`, `credentials.json` and a
-bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). A job can opt a named left-out file back
+bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). Shell and
+other script files are not source code for this rule, so `credentials.sh` and `secrets.sh` stay out
+(`deploy.sh` is copied). A name with a dotted `secret`, `secrets` or `credentials` part stays out
+whatever its extension (`prod.secret.exs`, `config.secrets.js`, `aws.credentials.js`). A name the
+rule cannot tell from code stays out too, and the run record says the rule was unsure, so you can
+opt it in if it is code: a dotted part that only holds one of the words (`prod.secret_key.exs`),
+or a name whose first part is exactly one of the words, followed by a part that does not mark code
+in a role (`secrets.prod.js`; `secrets.service.ts`, `secrets.spec.ts` and `secrets.d.ts` are copied). A job can opt a named left-out file back
 in, for a private registry or a test fixture that really needs it. The run record names every file
 left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
 and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A
@@ -4565,7 +4572,8 @@ and **Review table**. One panel shows at a time; the selected button has the acc
 N" and one sentence of help. A zero or anything that is not a whole number shows "Type a whole
 number above 0." under the row and **Save limits** stays off until it is fixed; a number past the
 limit's bounds shows "Type a whole number from 1 to N." The two budgets may be left blank, which
-means no budget.
+means no budget. The scheduled inspection spend limit may be left blank too, which means not set:
+no schedule is saved and no scheduled inspection runs until it is.
 
 | Limit | Default | What it bounds |
 |---|---|---|
@@ -4582,13 +4590,15 @@ means no budget.
 | Escalation steps | 2 | How many times work may move to a stronger model before it comes to you. |
 | Engagement budget | not set | The most the whole engagement may spend on model calls. |
 | Per-unit budget | not set | The most one development run may spend on model calls, in whole US dollars. A client engagement needs it set. It is the same setting as the development run spend limit. |
+| Scheduled inspection spend limit | not set | The most one scheduled inspection may spend on model calls, in whole US dollars. It has no default on purpose: `camerata schedule set` refuses until it is set, and so will a scheduled run. |
 | Container timeout | 120 minutes | The longest a cloud container may run one piece of work. |
 | Work in progress | 5 | The most pieces of work started and not yet finished at once. |
 | Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
 | Rename limit | 1000 files | The most removed and added files git pairs up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. |
 
 Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
-Camerata starts today. The others are saved now and say "Takes effect when #N lands." under the
+Camerata starts today. The scheduled inspection spend limit is read when a schedule is saved
+(`camerata schedule set`). The others are saved now and say "Takes effect when #N lands." under the
 row: the console story that uses each one reads it when it lands.
 
 **Save limits** saves the whole set and shows "Limits saved. They apply from the next run start." A
