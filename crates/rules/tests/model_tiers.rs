@@ -241,7 +241,9 @@ confirmed = "2026-12-01"
     .expect("loads");
     assert_eq!(tier_of(&table, "acme-4.1"), Some(ModelTier::Mid));
     assert_eq!(tier_of(&table, "acme-4.1-2026-12-01"), Some(ModelTier::Mid));
-    assert_eq!(tier_of(&table, "us.acme-4.1"), Some(ModelTier::Mid));
+    // A dotted version is not a namespace: a routing label before it is not a routed form.
+    assert_eq!(table.lookup("us.acme-4.1"), TierLookup::Unknown);
+    assert_eq!(table.lookup("local.acme-4.1"), TierLookup::Unknown);
     assert_eq!(table.lookup("acme-4.10"), TierLookup::Unknown);
     assert_eq!(table.lookup("acme-4"), TierLookup::Unknown);
 }

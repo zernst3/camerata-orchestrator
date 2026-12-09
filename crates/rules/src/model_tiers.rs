@@ -394,12 +394,21 @@ fn resolve<'a>(
 }
 
 /// The id without one leading routing label, when it has one: `us.anthropic.claude-x` gives
-/// `anthropic.claude-x`. The label is ASCII letters only, and what follows must itself hold a
-/// dot (a namespaced platform id), so a dotted version such as `gpt-4.1` is never cut.
+/// `anthropic.claude-x`. The label is ASCII letters only, and what follows must itself be a
+/// namespaced platform id: its first dot segment is also a label of letters (`anthropic.`). So a
+/// dotted version is never taken for a namespace: `local.gpt-4.1` does not give `gpt-4.1`,
+/// because `gpt-4` is not a label.
 fn without_routing_label(id: &str) -> Option<&str> {
     let (label, rest) = id.split_once('.')?;
-    let is_label = !label.is_empty() && label.chars().all(|c| c.is_ascii_lowercase());
-    (is_label && rest.contains('.')).then_some(rest)
+    let namespaced = rest
+        .split_once('.')
+        .is_some_and(|(namespace, _)| is_label(namespace));
+    (is_label(label) && namespaced).then_some(rest)
+}
+
+/// A routing label or a platform namespace: one or more ASCII lowercase letters.
+fn is_label(segment: &str) -> bool {
+    !segment.is_empty() && segment.chars().all(|c| c.is_ascii_lowercase())
 }
 
 /// Whether `rest`, what follows a listed base id, is a version suffix: nothing, a snapshot date,
