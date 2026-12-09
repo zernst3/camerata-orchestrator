@@ -112,6 +112,20 @@ pub struct RecheckInputs<'a> {
     /// that have no recorded decision. Off (the default), the recheck applies the engine's own
     /// match and the decisions the run already records, and asks nothing.
     pub judge_rule_fits: bool,
+    /// Where the recheck says which model calls it makes, once its checks have passed and before
+    /// its first call (#863), so a caller that reads a credential for them names the real reason.
+    /// `None`: nobody asks.
+    pub model_calls: Option<&'a std::sync::OnceLock<ModelCalls>>,
+}
+
+/// The model calls a recheck makes, known before the first one (#863).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ModelCalls {
+    /// Clone check parts asked again (`--reask-failed-judge`): their stored replies cannot be
+    /// read.
+    pub clone_parts: usize,
+    /// Finder-named ids the rule fit judge is asked about (`--judge-rule-fits`).
+    pub rule_fit_ids: usize,
 }
 
 /// A recheck that reached its end: the report to export and the open run to finish.
@@ -407,7 +421,8 @@ enum SecretStep {
 struct SecretPlan {
     repos: Vec<RepoSecrets>,
     totals: SecretOnlyTotals,
-    /// New rows by class: found there and not already a saved row at the same place.
+    /// New rows by class: found there and not already a saved row at the same place. Counted as
+    /// found; the dry run and the real run count them again after the merge steps (#647).
     new_rows: SecretOnlyRows,
 }
 
@@ -565,6 +580,23 @@ async fn prepare(
                  check cannot be redone",
             );
         }
+        // The clone check tells the first build's answers from a later recheck's own re-ask by
+        // the saved report's seal time (#617). Without a readable one it cannot, so it refuses
+        // rather than fall back to a rule that could take a re-ask for the original answer.
+        let sealed_at = report.provenance.finished_at.trim();
+        if chrono::DateTime::parse_from_rfc3339(sealed_at).is_err() {
+            let read = if sealed_at.is_empty() {
+                "it is empty".to_string()
+            } else {
+                format!("it reads `{sealed_at}`, which is not a time")
+            };
+            return refused(format!(
+                "the saved report of run {run_id} does not record when it was sealed \
+                 (provenance.finished_at: {read}), so the failed clone check cannot tell the \
+                 first build's answers from a later recheck's own re-ask. Nothing was asked and \
+                 no export was written. Run a new inspection to finish this work."
+            ));
+        }
         let trees = inputs
             .sources
             .iter()
@@ -605,8 +637,7 @@ async fn prepare(
                     run_dir: &run_dir,
                     original: redo::OriginalReader::for_build(saved_pin.build.commit.as_deref()),
                     final_attempt: Some(record.attempt).filter(|a| *a > 0),
-                    sealed_at: Some(report.provenance.finished_at.as_str())
-                        .filter(|s| !s.is_empty()),
+                    sealed_at: Some(sealed_at),
                 })
             })
             .await;
@@ -902,14 +933,7 @@ async fn plan_secret_search(
         found.findings.retain(|f| {
             !saved.contains(&(f.repo.clone(), f.rule_id.clone(), f.path.clone(), f.line))
         });
-        for f in &found.findings {
-            match secret_only::class_of_searched_path(&f.path) {
-                Some(SecretOnlyClass::Generated) => plan.new_rows.generated += 1,
-                Some(SecretOnlyClass::Vendored) => plan.new_rows.vendored += 1,
-                Some(SecretOnlyClass::Lockfile) => plan.new_rows.lockfile += 1,
-                None => {}
-            }
-        }
+        count_by_class(&mut plan.new_rows, &found.findings);
         plan.totals.add(found.totals);
         plan.repos.push(RepoSecrets {
             repo: name.clone(),
@@ -919,6 +943,43 @@ async fn plan_secret_search(
         });
     }
     SecretStep::Planned(plan)
+}
+
+/// Add `rows` to `counts` by the class of the path each was found at.
+fn count_by_class(counts: &mut SecretOnlyRows, rows: &[crate::onboard::Finding]) {
+    for f in rows {
+        match secret_only::class_of_searched_path(&f.path) {
+            Some(SecretOnlyClass::Generated) => counts.generated += 1,
+            Some(SecretOnlyClass::Vendored) => counts.vendored += 1,
+            Some(SecretOnlyClass::Lockfile) => counts.lockfile += 1,
+            None => {}
+        }
+    }
+}
+
+/// The rows the secret search would add, by class, counted after the scan's own merge steps the
+/// way the real run counts what it added (#647): the steps run on a copy of the saved report, so
+/// a collapse or a stack exception that joins or sets aside a row found is counted as the real
+/// run counts it. Read-only: the saved report is not changed.
+fn count_after_merge_steps(
+    report: &ScanReport,
+    plan: &SecretPlan,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> SecretOnlyRows {
+    let mut scratch = report.clone();
+    let mut counts = SecretOnlyRows::default();
+    for repo in &plan.repos {
+        let rows = post_judge_steps(
+            &mut scratch,
+            &repo.repo,
+            &repo.files,
+            &repo.dir,
+            repo.rows.clone(),
+            corpus,
+        );
+        count_by_class(&mut counts, &rows);
+    }
+    counts
 }
 
 /// The operator's lines on the secret search: what it would add (dry run) or added.
@@ -933,12 +994,12 @@ fn secret_lines(step: &SecretStep, done: bool) -> Vec<String> {
             "secret search over build output, vendored code and lockfiles: {why}"
         )],
         SecretStep::Planned(plan) => {
-            // A dry run counts the rows found, before the scan's own merge steps (a collapse can
-            // join two of them); the real run counts the rows it added.
+            // Both count after the scan's own merge steps (#647): the dry run on a copy of the
+            // saved report, the real run the rows it added.
             let (verb, note) = if done {
                 ("added", "")
             } else {
-                ("would add up to", " (counted before the merge steps)")
+                ("would add", " (counted after the merge steps)")
             };
             let mut lines = vec![format!(
                 "secret search over build output, vendored code and lockfiles, on this build, no \
@@ -996,6 +1057,25 @@ pub async fn recheck_saved_run(
         replaces,
         saved_is_released,
     } = prepare(inputs, llm.is_some(), Some(announce)).await?;
+    // Which model calls this recheck makes, said before the first (#863).
+    if let (Some(cell), Some(_)) = (inputs.model_calls, llm) {
+        let rule_fit_ids = if inputs.judge_rule_fits {
+            crate::rule_fit::settle_by_engine(
+                &report.findings,
+                &mut report.ledger.rule_fit().clone(),
+                inputs.corpus,
+                inputs.selected,
+                Some(&report.ledger),
+            )
+            .len()
+        } else {
+            0
+        };
+        let _ = cell.set(ModelCalls {
+            clone_parts: parts.iter().map(|p| p.plan.unread().count()).sum(),
+            rule_fit_ids,
+        });
+    }
     // A complete run's report before the recheck, to tell whether the recheck changed anything
     // (#646): a recheck that changes nothing makes no new version.
     let complete = record.settled_complete();
@@ -1214,14 +1294,7 @@ pub async fn recheck_saved_run(
                 inputs.corpus,
             );
             let added = rows.len();
-            for f in &rows {
-                match secret_only::class_of_searched_path(&f.path) {
-                    Some(SecretOnlyClass::Generated) => plan.new_rows.generated += 1,
-                    Some(SecretOnlyClass::Vendored) => plan.new_rows.vendored += 1,
-                    Some(SecretOnlyClass::Lockfile) => plan.new_rows.lockfile += 1,
-                    None => {}
-                }
-            }
+            count_by_class(&mut plan.new_rows, &rows);
             // The rule ledger counts what each rule emitted at detection, as the scan does.
             let mut per_rule: std::collections::BTreeMap<&str, usize> =
                 std::collections::BTreeMap::new();
@@ -1396,6 +1469,10 @@ pub async fn plan_saved_run(inputs: &RecheckInputs<'_>) -> Result<String, Rechec
              released, and a new export needs a file name that does not exist yet\n",
             v.number
         ));
+    }
+    let mut secret = secret;
+    if let SecretStep::Planned(plan) = &mut secret {
+        plan.new_rows = count_after_merge_steps(&report, plan, inputs.corpus);
     }
     for line in secret_lines(&secret, false) {
         out.push_str(&line);

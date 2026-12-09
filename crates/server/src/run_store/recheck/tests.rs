@@ -444,6 +444,8 @@ async fn saved_run(spec: Spec) -> Saved {
     report.conventions = records;
     report.failed_passes = failed;
     report.ledger = ledger;
+    // Sealed now, after every call the first build made, as a real run stamps its report (#617).
+    report.provenance.finished_at = chrono::Utc::now().to_rfc3339();
     let sealed = report.seal();
     crate::run_store::write_report(&store.dir().join(REPORT_FILE), &sealed).unwrap();
     let ledger_file = state.0.path().join("o-r.ledger.json");
@@ -499,6 +501,7 @@ fn inputs<'a>(saved: &'a Saved, c: &'a Ctx, reask: ReaskFlag, client: bool) -> R
         ledger_file: &saved.ledger_file,
         reask,
         judge_rule_fits: false,
+        model_calls: None,
     }
 }
 
@@ -2014,10 +2017,13 @@ async fn three_batch_run_with(third: Third, finder: usize, borrow_family: bool) 
     let mut report = report_of(&rows);
     report.failed_passes = outcome.failed.clone();
     report.ledger = ledger;
-    if quarantined {
+    report.provenance.finished_at = if quarantined {
         // The first build's last attempt (day 26) sealed the report on day 27.
-        report.provenance.finished_at = "2026-11-27T10:00:00Z".to_string();
-    }
+        "2026-11-27T10:00:00Z".to_string()
+    } else {
+        // Sealed now, after every call the first build made, as a real run stamps it (#617).
+        chrono::Utc::now().to_rfc3339()
+    };
     // Sealed twice: a saved report's rows already carry the roles the seal's grouping gave them,
     // so the recheck's own seal leaves them as they are.
     let sealed = report.seal().into_inner().seal();
@@ -2739,6 +2745,47 @@ async fn an_answer_recorded_after_the_seal_is_applied_as_the_delta_not_the_origi
     assert_rows_as_saved(&rows_of_families(&done.report, &run.batches[2][..1]), &held);
 }
 
+/// Set the saved report's seal time (`provenance.finished_at`) in place, leaving everything else
+/// as saved.
+fn set_saved_seal_time(saved: &Saved, finished_at: &str) {
+    let path = crate::run_store::runs_dir()
+        .join(&saved.run_id)
+        .join(REPORT_FILE);
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    v["provenance"]["finished_at"] = serde_json::json!(finished_at);
+    std::fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+}
+
+/// #617: a saved report whose seal time is empty or cannot be read gives the clone check no way
+/// to tell a later recheck's own re-ask from the original build's answer. The recheck refuses,
+/// naming the cause and what to do, before any call and with no saved file changed, and the dry
+/// run says the same refusal. It never falls back to the older rule.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_saved_report_with_no_readable_seal_time_refuses_the_clone_check() {
+    for seal in ["", "   ", "not a time"] {
+        let run = three_batch_run(Third::QuarantinedAnsweredAfterSeal).await;
+        set_saved_seal_time(&run.saved, seal);
+        let before = saved_bytes(&run.saved);
+        let llm = Counting::garbage();
+        let Err(RecheckError::Refused(why)) =
+            recheck(&run.saved, ReaskFlag::Allow { max_parts: 5 }, &llm).await
+        else {
+            panic!("a report with seal time {seal:?} must refuse");
+        };
+        assert!(
+            why.contains("does not record when it was sealed")
+                && why.contains("provenance.finished_at")
+                && why.contains("Run a new inspection"),
+            "{why}"
+        );
+        assert_eq!(llm.calls(), 0, "nothing was asked");
+        assert_eq!(saved_bytes(&run.saved), before, "nothing was changed");
+        assert_plan_says_what_the_real_run_refuses(&run.saved, ReaskFlag::Allow { max_parts: 5 })
+            .await;
+    }
+}
+
 /// No entry of the delta batch reads: refused without the flag, naming it; one re-ask with it.
 #[tokio::test]
 #[serial_test::serial(process_env)]
@@ -3366,22 +3413,20 @@ async fn the_dry_run_prints_the_new_rows_per_class_and_the_real_run_adds_exactly
         .unwrap();
     assert!(
         plan.contains(
-            "generated files (by name or folder): 1 file(s) met, 1 opened, would add up to 2 new row(s)"
+            "generated files (by name or folder): 1 file(s) met, 1 opened, would add 2 new row(s)"
         ),
         "{plan}"
     );
     assert!(
-        plan.contains("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add up to 4 new row(s)"),
+        plan.contains("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add 4 new row(s)"),
         "{plan}"
     );
     assert!(
-        plan.contains("lockfiles: 1 file(s) met, 1 opened, would add up to 2 new row(s)"),
+        plan.contains("lockfiles: 1 file(s) met, 1 opened, would add 2 new row(s)"),
         "{plan}"
     );
     assert!(
-        plan.contains(
-            "4 file(s) opened, would add up to 8 new row(s) (counted before the merge steps)"
-        ),
+        plan.contains("4 file(s) opened, would add 8 new row(s) (counted after the merge steps)"),
         "{plan}"
     );
     let done = recheck(&saved, ReaskFlag::Off, &Counting::garbage())
@@ -3627,6 +3672,54 @@ async fn the_rows_added_are_counted_after_the_scans_own_steps_set_some_aside() {
         done.lines.iter().any(|l| l.contains(&said)),
         "{:?}",
         done.lines
+    );
+}
+
+/// #647: the dry run counts the new secret search rows after the scan's own merge steps, the
+/// way the real run counts what it added, so neither its total nor a class's count can be more
+/// than the real run then adds.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_dry_run_counts_the_new_secret_rows_after_the_merge_steps() {
+    let saved = saved_run(Spec {
+        planted_secrets: true,
+        stack_exception: true,
+        ..NORMAL
+    })
+    .await;
+    let corpus = rules_excepting_dist();
+    let c = ctx(&saved);
+    let mut inp = inputs(&saved, &c, ReaskFlag::Off, false);
+    inp.corpus = Some(&corpus);
+    let plan = plan_saved_run(&inp).await.unwrap();
+    let done = recheck_saved_run(&inp, Some(&Counting::garbage()), &mut |_| {})
+        .await
+        .expect("the recheck passes");
+    let added = done.record.recheck.as_ref().unwrap().secret_search.unwrap();
+    assert_eq!(added.new_rows.generated, 1, "one row was set aside");
+    let line_of = |label: &str| {
+        plan.lines()
+            .find(|l| l.trim_start().starts_with(label))
+            .unwrap_or_else(|| panic!("no {label} line in {plan}"))
+            .to_string()
+    };
+    for (label, n) in [
+        ("generated files", added.new_rows.generated),
+        ("vendored code", added.new_rows.vendored),
+        ("lockfiles", added.new_rows.lockfile),
+    ] {
+        let line = line_of(label);
+        assert!(
+            line.ends_with(&format!("would add {n} new row(s)")),
+            "the dry run said {line:?}; the real run added {n}"
+        );
+    }
+    assert!(
+        plan.contains(&format!(
+            "would add {} new row(s) (counted after the merge steps)",
+            added.new_rows.total()
+        )),
+        "{plan}"
     );
 }
 

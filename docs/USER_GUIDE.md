@@ -2170,9 +2170,10 @@ review as if it only needed decisions. The reason is written in the same record 
 so an interrupted write cannot leave a run that looks held. A run saved by an older build, which did
 not record why its export was refused, is not offered either: `camerata run import` tells you to run
 `camerata inspect --recheck-saved <RUN-ID>` once on this build, which runs the gate again and
-records the answer. That recheck is refused when the questions Camerata asks the model or the
-rule library changed since the build that made the run (a recheck never asks a model again), and
-then both the import and the recheck say so and name the way on: run the recheck on a build and
+records the answer. That recheck is refused when the questions Camerata asks the model changed
+since the build that made the run, or, for a run saved before runs kept their rules, the rule
+library changed (a recheck never asks a model again), and then both the import and the recheck say
+so and name the way on: run the recheck on a build and
 rule library that match the run's, then import it again, or run a new inspection. An unreadable
 Engine Check file is a file to restore, not a decision, and is never a held run.
 
@@ -3750,9 +3751,18 @@ A whole rerun cannot finish a run when the newer build changes anything a model 
 
 - The final checks run again on the rows as saved: the convention accounting, the seal and the release gate. Only the convention accounting is run again, and the failure the first build stored for it is replaced by this build's result of the same check. The stored stage checks (the row accounting of each stage) are not run again: their stored result stands.
 - The delta: each clone check part that failed because the judge's reply could not be read. Its request is rebuilt exactly as the inspection built it from the unchanged repository, its stored reply is read with the current reader, and no model is asked. A confirmed clone gets the rule's standard fix text at export.
-- The secret search over build output, vendored code and lockfiles, when the saved run was made by a build without it. It opens the files of those three classes in the inspected clones, at the commits the run recorded, with no model call, and a new row joins the report through the same deterministic steps as the rows of a redone clone check. A row at the rule, path and line of a saved row is not added. "How this was done" names the classes of file that were searched on the newer build, the number of files opened and the rows added. `--dry-run` prints, before the real run, the most new rows it would add for each class ("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add up to 4 new row(s)"); it counts the rows found, before the same merge steps the real run applies, and the real run reports the rows it added. A run whose security floor did not run, or a clone that is no longer at the recorded commit, is not searched, and the command says so; the report then claims nothing about those files.
+- The secret search over build output, vendored code and lockfiles, when the saved run was made by a build without it. It opens the files of those three classes in the inspected clones, at the commits the run recorded, with no model call, and a new row joins the report through the same deterministic steps as the rows of a redone clone check. A row at the rule, path and line of a saved row is not added. "How this was done" names the classes of file that were searched on the newer build, the number of files opened and the rows added. `--dry-run` prints, before the real run, the new rows it would add for each class ("vendored code and installed dependencies: 2 file(s) met, 2 opened, would add 4 new row(s)"); it counts them after the same merge steps the real run applies (a collapse or a stack exception can join or set aside a row found), so it says what the real run then adds, and the real run reports the rows it added. A run whose security floor did not run, or a clone that is no longer at the recorded commit, is not searched, and the command says so; the report then claims nothing about those files.
 - Rule fit (below): the engine's own match and the decisions the run already holds are applied with no model call. With `--judge-rule-fits` the rule fit judge is asked about the finder-named ids that have no decision yet, ten ids a call.
 - Nothing else runs: no tool preview, dependency audit, finder, fix stage or group review.
+
+**The rules it uses.** A recheck checks and exports with the rules the run ran with, as saved with the
+run (its rule snapshot), never the rule library installed now. A later change to the library does not
+stop a recheck and does not reach its package. The installed library must still load in full, or the
+recheck is refused as any run is. A run saved before runs kept their rules is checked against the
+installed library, which must then be the run's own (the same digest); otherwise the recheck is refused
+and names the cause. If the run's saved rules are there but do not read back as the rules it ran with,
+the recheck is refused, nothing is changed and the installed library is never used in their place: run
+a new inspection.
 
 **A complete run.** A run that finished and wrote its package can be rechecked too, so it picks up
 what a newer build's checks add (for example the secret search above, or a change to dependency
@@ -3790,7 +3800,7 @@ scope or upgrade grouping). It runs the deterministic checks only and asks no mo
 
 A held run (every part done, and only the client release gate refused for reviewer decisions not made yet) is accepted too: with no failed clone check part left, only the final checks and the export run again, with no model call, and the run is saved held again if the gate still refuses for decisions. A run whose gate refused for any other reason (for example a key in a file name) is incomplete with the refusing checks named, and is accepted the same way.
 
-If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. If the release gate refuses, no export is written (the rechecked report is saved on the run). No API key is read unless a part is asked again. `--dry-run` prints what the recheck would do (per failed clone check part: its rows, candidates, batches rebuilt and whether it would read again, ask again or refuse) and the refusal a real recheck would make, then stops: no call, no credential, nothing written. The run, the ledger and "How this was done" name both builds and what ran again.
+If a stored reply still cannot be read, the command refuses and names the part. With `--reask-failed-judge` (or `--reask-failed-judge=<COUNT>`, default 5) it lists each such part, then asks it once on the clone check model the run recorded, within `--max-cost-usd`. It refuses if the saved report or ledger is missing or unreadable, the repository is not the tree the run read, the rules or prompts differ, a part was judged in part, or (client run) the build has uncommitted changes. It also refuses when a clone check part failed and the saved report does not record when it was sealed: the time tells the first build's answers from a later recheck's own re-ask, and without it the recheck cannot tell them apart, so it asks nothing and writes nothing (run a new inspection). If the release gate refuses, no export is written (the rechecked report is saved on the run). No API key is read unless a part is asked again or the rule fit judge is asked (`--judge-rule-fits`). The line printed when the key is read names what it is read for: a clone check re-ask, the rule fit calls or both. `--dry-run` prints what the recheck would do (per failed clone check part: its rows, candidates, batches rebuilt and whether it would read again, ask again or refuse) and the refusal a real recheck would make, then stops: no call, no credential, nothing written. The run, the ledger and "How this was done" name both builds and what ran again.
 
 ```
 camerata inspect --recheck-saved <RUN-ID> --repo <PATH> --export <ZIP>

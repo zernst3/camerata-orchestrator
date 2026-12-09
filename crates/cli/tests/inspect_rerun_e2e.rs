@@ -1516,6 +1516,197 @@ fn a_recheck_that_makes_no_call_never_asks_the_credential_store() {
     })
 }
 
+/// #863: a recheck whose only model calls are the rule fit judge's says, on the line that reads the
+/// API key, that the key is read for the rule fit calls, never for a clone check part. The saved
+/// run has no failed clone check part and one finder-named id with no rule fit decision.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_recheck_that_reads_the_key_for_rule_fit_calls_alone_says_so() {
+    on_a_big_stack(async {
+        let _no_keychain = camerata_test_env::EnvGuard::set("CAMERATA_NO_KEYCHAIN", "1");
+        let _no_key = camerata_test_env::EnvGuard::remove("ANTHROPIC_API_KEY");
+        // The model program the call would start does not exist, so no model is ever run.
+        let _no_model = camerata_test_env::EnvGuard::set(
+            "CAMERATA_CLAUDE_PROGRAM",
+            "/nonexistent/camerata-recheck-test/claude",
+        );
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        patch_report(&saved, |v| {
+            let rows = v["findings"].as_array_mut().unwrap();
+            let mut row = rows[0].clone();
+            row["rule_id"] = json!("AI-SQL-QUERY-STRING-CONCATENATION");
+            row["line"] = json!(3);
+            row["detail"] = json!("SQL query built by string concatenation");
+            rows.push(row);
+        });
+        let repos = [saved.repo.path().to_path_buf()];
+        let plan = camerata::inspect_cmd::plan_saved_inspect(&saved.run_id, &repos, None, true)
+            .await
+            .expect("a plan");
+        assert!(plan.contains("no failed clone check part"), "{plan}");
+        assert!(
+            plan.contains("1 to ask the judge about, 1 call(s)"),
+            "the judge has one id to be asked about: {plan}"
+        );
+        let said: std::sync::Mutex<Vec<String>> = std::sync::Mutex::default();
+        let sink = |text: &str| said.lock().unwrap().push(text.to_string());
+        let store = CountingStore {
+            asked: AtomicUsize::new(0),
+        };
+        let _ = Box::pin(camerata::inspect_cmd::recheck_saved_inspect(
+            &saved.run_id,
+            &repos,
+            Some(saved.out.path().join("recheck.zip")),
+            None,
+            None,
+            true,
+            &store,
+            Seams {
+                resume: None,
+                llm: None,
+                preflight_sink: &sink,
+                tools: None,
+            },
+        ))
+        .await;
+        assert!(
+            store.asked.load(Ordering::SeqCst) > 0,
+            "the key was read for the judge's call"
+        );
+        let said = said.lock().unwrap();
+        let first = said.first().expect("a line was printed");
+        assert!(first.contains("API key"), "{first}");
+        assert!(first.contains("for the rule fit calls"), "{first}");
+        assert!(!first.contains("clone check"), "{first}");
+    })
+}
+
+// ── #633: a recheck checks and exports with the run's own rule library ─────────────────────────
+
+/// A copy of the bundled rule library with the title of the SQL rule changed: a library that
+/// loads in full and is not the library the run ran with.
+fn changed_library(title: &str) -> tempfile::TempDir {
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rules/principles");
+    let library = tempfile::tempdir().unwrap();
+    fn copy(src: &Path, dest: &Path) {
+        std::fs::create_dir_all(dest).unwrap();
+        for entry in std::fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let to = dest.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy(&entry.path(), &to);
+            } else {
+                std::fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    copy(&bundled, library.path());
+    let rule = library
+        .path()
+        .join("universal/sec-no-raw-sql-concat-1.toml");
+    let text = std::fs::read_to_string(&rule).unwrap();
+    let old_title = text
+        .lines()
+        .find(|l| l.starts_with("title = "))
+        .unwrap()
+        .to_string();
+    std::fs::write(
+        &rule,
+        text.replacen(&old_title, &format!("title = \"{title}\""), 1),
+    )
+    .unwrap();
+    library
+}
+
+/// Every cell of every sheet of every workbook in the package.
+fn workbook_cells(zip: &[u8]) -> Vec<String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).unwrap();
+    let mut cells = Vec::new();
+    for i in 0..archive.len() {
+        let mut f = archive.by_index(i).unwrap();
+        if !f.name().unwrap_or_default().ends_with(".xlsx") {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut f, &mut bytes).unwrap();
+        for sheet in camerata_server::release_gate::xlsx_sheet_names(&bytes).unwrap() {
+            let grid = camerata_server::release_gate::xlsx_sheet_grid(&bytes, &sheet).unwrap();
+            cells.extend(grid.into_iter().flatten());
+        }
+    }
+    cells
+}
+
+/// #633: the rule library changed since the run was made. The recheck is not refused for it: it
+/// checks and exports with the run's own rule library as sealed (its snapshot), and the package
+/// names the rule as the run's library named it, never as the live library does.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_recheck_after_the_rule_library_changed_exports_with_the_runs_own_rules() {
+    on_a_big_stack(async {
+        if !typst_available("a_recheck_after_the_rule_library_changed") {
+            return;
+        }
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let pinned = read_record(&saved.run_id)
+            .unwrap()
+            .pin
+            .unwrap()
+            .corpus_version;
+        let live_title = "Live library title the run never ran with";
+        let library = changed_library(live_title);
+        let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", library.path());
+        let export = saved.out.path().join("recheck.zip");
+        let (result, calls) = recheck(&saved, &export).await;
+        let outcome = result.expect("the recheck uses the run's own rules");
+        assert_eq!(calls, 0, "no model call");
+        assert!(outcome.release_gate.starts_with("release gate: passed"));
+        let cells = workbook_cells(&std::fs::read(&export).unwrap());
+        assert!(
+            !cells.iter().any(|c| c.contains(live_title)),
+            "the live library's title reached the package"
+        );
+        assert!(
+            cells
+                .iter()
+                .any(|c| c.contains("SQL queries are never built by string concatenation")),
+            "the run's own title is in the package"
+        );
+        assert_eq!(
+            read_record(&saved.run_id)
+                .unwrap()
+                .pin
+                .unwrap()
+                .corpus_version,
+            pinned,
+            "the run's pin still names its own library"
+        );
+    })
+}
+
+/// #633: a run's saved rules that do not verify are never replaced by the live library: the
+/// recheck refuses, naming the cause, and changes nothing.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_recheck_of_a_run_whose_saved_rules_do_not_verify_refuses() {
+    on_a_big_stack(async {
+        let saved = saved_run_with_a_bookkeeping_defect().await;
+        let rules = runs_dir().join(&saved.run_id).join("rules");
+        for entry in std::fs::read_dir(&rules).unwrap() {
+            std::fs::write(entry.unwrap().path(), b"{ not a snapshot").unwrap();
+        }
+        let before = saved_files(&saved);
+        let export = saved.out.path().join("recheck.zip");
+        let (result, calls) = recheck(&saved, &export).await;
+        let err = result.expect_err("refused").to_string();
+        assert!(err.contains("saved rules of run"), "{err}");
+        assert!(err.contains("cannot be read"), "{err}");
+        assert_eq!(calls, 0);
+        assert!(!export.exists());
+        assert_eq!(saved_files(&saved), before);
+    })
+}
+
 // ── #594: a clone check part judged in part, three judge batches, through the release gate ──────
 
 const JUDGED_RULE: &str = "ARCH-SINGLE-SOURCE-LOGIC-1";
