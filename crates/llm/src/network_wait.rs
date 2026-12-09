@@ -33,37 +33,24 @@
 //! virtual clock with `set_process_sleeper` and an hour of outage passes in milliseconds.
 
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::failure::{classify_error, FailureClass};
-use crate::retry::{ProcessSleeper, Sleeper};
+use crate::failure::{classify_error, AttemptRecord, FailureClass};
+use crate::retry::{
+    Attempt, Failure, GiveUp, Moment, Outcome, ProcessSleeper, RetryControl, RetryPolicy,
+    RetryReason, Sleeper,
+};
 
-/// The waits between sends of a request whose network is down, in order. Their sum is
-/// [`NETWORK_WAIT_TOTAL`].
-pub const NETWORK_WAIT_STEPS: [Duration; 5] = [
-    Duration::from_secs(30),
-    Duration::from_secs(60),
-    Duration::from_secs(2 * 60),
-    Duration::from_secs(4 * 60),
-    Duration::from_secs(8 * 60),
-];
+// The waits between sends of a request whose network is down live with every other wait table
+// in the one retry policy ([`crate::retry::RetryPolicy::NETWORK_WAIT`], #284).
+pub use crate::retry::NETWORK_WAIT_STEPS;
 
 /// The longest one request waits for the network, in all, before the run's outage stop: 15
 /// and a half minutes ("about 15 minutes" in the owner's words).
 pub const NETWORK_WAIT_TOTAL: Duration = Duration::from_secs(30 + 15 * 60);
-
-// The steps and the total are one schedule: a change to one without the other fails the build.
-const _: () = {
-    let mut sum = 0;
-    let mut i = 0;
-    while i < NETWORK_WAIT_STEPS.len() {
-        sum += NETWORK_WAIT_STEPS[i].as_secs();
-        i += 1;
-    }
-    assert!(sum == NETWORK_WAIT_TOTAL.as_secs());
-};
 
 /// The tag on an error whose request waited [`NETWORK_WAIT_TOTAL`] for the network and still
 /// failed. The run's health record trips the outage stop on it unless a real call succeeded
@@ -178,58 +165,105 @@ impl NetworkWait {
         Fut: Future<Output = anyhow::Result<T>> + Send,
     {
         let started = Instant::now();
-        let mut waited = Duration::ZERO;
-        let mut step = 0usize;
-        loop {
-            let e = match SEND_STOP.scope(self.stopped.clone(), attempt()).await {
-                Ok(v) => return Ok(v),
-                Err(e) => e,
-            };
-            match classify_error(&e) {
-                FailureClass::Transport => {}
-                FailureClass::AuthOrBilling => {
-                    // Nothing a wait does fixes the key or the account.
-                    self.stop();
-                    return Err(e);
+        let control = WaitControl { wait: self };
+        let outcome = crate::retry::run(&RetryPolicy::NETWORK_WAIT, &control, |_n| {
+            let sent = SEND_STOP.scope(self.stopped.clone(), attempt());
+            async move {
+                let e = match sent.await {
+                    Ok(v) => return Attempt::Done(v),
+                    Err(e) => e,
+                };
+                // This wait keeps no attempt trail of its own: the transport's records are on
+                // the error.
+                let stop = |e| Attempt::Stop {
+                    record: AttemptRecord::default(),
+                    last: e,
+                };
+                match classify_error(&e) {
+                    FailureClass::Transport => {}
+                    FailureClass::AuthOrBilling => {
+                        // Nothing a wait does fixes the key or the account.
+                        self.stop();
+                        return stop(e);
+                    }
+                    _ => return stop(e),
                 }
-                _ => return Err(e),
+                // Only a dropped connection waits: a stalled stream or a reply that timed out may
+                // be billed, and an HTTP answer is the provider answering.
+                if !crate::failure::is_dropped_connection(&e) {
+                    return stop(e);
+                }
+                if self.is_stopped() || !may_retry() {
+                    return stop(e);
+                }
+                Attempt::Retry {
+                    failure: Failure {
+                        reason: RetryReason::Network,
+                        retry_after: None,
+                        long_wait: true,
+                    },
+                    record: AttemptRecord::default(),
+                    last: e,
+                }
             }
-            // Only a dropped connection waits: a stalled stream or a reply that timed out may
-            // be billed, and an HTTP answer is the provider answering.
-            if !crate::failure::is_dropped_connection(&e) {
-                return Err(e);
-            }
-            if self.is_stopped() || !may_retry() {
-                return Err(e);
-            }
-            let Some(&delay) = NETWORK_WAIT_STEPS.get(step) else {
-                return Err(e.context(NetworkWaitExhausted { waited, started }));
-            };
-            step += 1;
-            eprintln!(
-                "[camerata] the model provider could not be reached; waiting {} for the network \
-                 before sending the request again ({} of about {} minutes waited so far)",
-                spoken_wait(delay),
-                spoken_wait(waited),
-                NETWORK_WAIT_TOTAL.as_secs() / 60
-            );
+        })
+        .await;
+        match outcome {
+            Outcome::Done { value, .. } => Ok(value),
+            Outcome::GaveUp {
+                last,
+                why: GiveUp::NetworkWaitSpent,
+                waited,
+                ..
+            } => Err(last.context(NetworkWaitExhausted { waited, started })),
+            Outcome::GaveUp { last, .. } | Outcome::Stopped { last, .. } => Err(last),
+        }
+    }
+}
+
+/// How the long wait waits and stops: on the process sleeper, woken at once by a stop, and each
+/// step announced to the operator.
+struct WaitControl<'a> {
+    wait: &'a NetworkWait,
+}
+
+impl RetryControl for WaitControl<'_> {
+    type Stop = ();
+
+    fn sleep<'a>(&'a self, d: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
             // Registered before the stop is checked, so a stop between the check and the sleep
             // still wakes it.
-            let woken = self.wake.notified();
+            let woken = self.wait.wake.notified();
             tokio::pin!(woken);
             woken.as_mut().enable();
-            if self.is_stopped() {
-                return Err(e);
+            if self.wait.is_stopped() {
+                return;
             }
             tokio::select! {
-                () = ProcessSleeper.sleep(delay) => {}
-                () = woken => return Err(e),
+                () = ProcessSleeper.sleep(d) => {}
+                () = woken => {}
             }
-            waited += delay;
-            if self.is_stopped() {
-                return Err(e);
-            }
-        }
+        })
+    }
+
+    fn stop(&self, _at: Moment) -> Option<()> {
+        self.wait.is_stopped().then_some(())
+    }
+
+    fn random(&self) -> u64 {
+        // The network wait has no jitter, so nothing draws this.
+        0
+    }
+
+    fn on_wait(&self, _record: &AttemptRecord, _attempt: u32, delay: Duration, waited: Duration) {
+        eprintln!(
+            "[camerata] the model provider could not be reached; waiting {} for the network \
+             before sending the request again ({} of about {} minutes waited so far)",
+            spoken_wait(delay),
+            spoken_wait(waited),
+            NETWORK_WAIT_TOTAL.as_secs() / 60
+        );
     }
 }
 
