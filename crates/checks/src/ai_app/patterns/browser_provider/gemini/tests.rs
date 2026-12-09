@@ -1034,3 +1034,27 @@ fn only_a_whole_plain_object_literal_counts_as_shown() {
         assert!(v.is_empty(), "{what}: {v:?}");
     }
 }
+
+/// The shape check itself, on bare text: each guard and the entry split decide on their own, so a
+/// text no whole plain literal can be is refused even when the other guards would let it through.
+#[test]
+fn the_shape_check_refuses_each_malformed_text_on_its_own() {
+    use super::is_plain_object;
+    use crate::ai_app::patterns::code::CodeView;
+    let shown = |text: &str| {
+        let view = CodeView::new("web/src/a.ts", text).expect("a script");
+        is_plain_object(&view, 0..view.code.len())
+    };
+    for text in [
+        "a, b}",
+        "{ a: 1",
+        "{ a: 1, get b() {} }",
+        "{ a: 1 }.a",
+        "{ a: 1 } || x",
+    ] {
+        assert!(!shown(text), "{text}");
+    }
+    for text in ["{ a: 1, b, \"c\": 2, }", "{}"] {
+        assert!(shown(text), "{text}");
+    }
+}
