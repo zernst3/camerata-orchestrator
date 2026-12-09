@@ -47,10 +47,6 @@ const OTHER_SCANS: &[(&str, &str)] = &[
     ),
     ("narrow a scan", "a database's own table scan"),
     ("full table scan", "a database's own table scan"),
-    (
-        "verify by scanning the test project",
-        "a person reading the test names",
-    ),
 ];
 
 /// Whether `word` (lowercase) is a form of re-scan.

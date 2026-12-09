@@ -678,7 +678,8 @@ pub enum FpReason {
     /// The row is in test code only, and its rule is not a secret rule (a real secret committed in
     /// a test is still a real secret).
     TestCodeOnly,
-    /// A style or convention rule, not a security rule, rated the row medium or higher.
+    /// The model judged the row a departure from a convention the codebase follows (a
+    /// `Deviation`) and rated it medium or higher. A deterministic check's Defect never carries it.
     ConventionRuleAtMediumOrHigher,
     /// The quoted code was not found near the cited line of the file.
     EvidenceNotFound,
@@ -752,7 +753,9 @@ impl FpReason {
                 "It is in test code only. A secret committed in a test is never flagged for this."
             }
             Self::ConventionRuleAtMediumOrHigher => {
-                "A style or convention rule, not a security rule, rated it medium or higher."
+                "The model judged that it departs from a convention the codebase follows, and \
+                 rated it medium or higher. A row from a deterministic check is a Defect and \
+                 never carries this reason."
             }
             Self::EvidenceNotFound => {
                 "The quoted code could not be found near the cited line of the file."
@@ -1555,5 +1558,21 @@ mod tests {
         }
         assert_eq!(ReviewLevel::parse("reviewed_as_pattern:"), None);
         assert_eq!(ReviewLevel::parse("reviewed"), None);
+    }
+
+    /// The convention reason says what it now means (#184): a model-judged departure from the
+    /// codebase's own convention. A deterministic check writes a Defect, which never carries it.
+    #[test]
+    fn the_convention_reason_says_it_is_a_model_judged_departure() {
+        assert_eq!(
+            FpReason::ConventionRuleAtMediumOrHigher.sentence(),
+            "The model judged that it departs from a convention the codebase follows, and rated \
+             it medium or higher. A row from a deterministic check is a Defect and never carries \
+             this reason."
+        );
+        assert_eq!(
+            FpReason::ConventionRuleAtMediumOrHigher.label(),
+            "Convention rule at medium or higher"
+        );
     }
 }

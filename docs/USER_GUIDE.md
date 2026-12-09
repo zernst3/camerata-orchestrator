@@ -1537,9 +1537,9 @@ aid for the operator and nothing else: it never hides, drops, merges or lowers a
 a severity, a kind, an escalation or a count, never holds an export; a client package carries
 none of it. The reasons, in the screen's words (hover the chip or read the detail): **Group reviewer
 doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a test is never
-flagged for this); **Convention rule at medium or higher** (a style rule, not a security rule, rated
-it medium or higher, and the row departs from a convention the codebase follows; a fault that a
-correctness rule found is not flagged for this); **Evidence not found**; **Severity from the rule minimum**; **Model only**
+flagged for this); **Convention rule at medium or higher** (the model judged that the row departs
+from a convention the codebase follows, and rated it medium or higher; a row from a deterministic
+check is a Defect and is never flagged for this); **Evidence not found**; **Severity from the rule minimum**; **Model only**
 (only the model reported it, no deterministic check found the same place and its confidence is low);
 **Finder unsure** (the agent finder marked it unsure; the model's own sentence follows). Some reasons
 add the row's own sentence after the standard one. A flagged row stays a problem until the operator
