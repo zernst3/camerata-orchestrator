@@ -780,6 +780,13 @@
       "new_since_decision": "number",
       "stale_decisions": "number",
       "stale_edits": "number"
+    },
+    "tasks": {
+      "critical": "number",
+      "high": "number",
+      "low": "number",
+      "medium": "number",
+      "total": "number"
     }
   },
   "sites": {
