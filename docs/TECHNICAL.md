@@ -7309,7 +7309,7 @@ preview, the dependency audit, the finder, the fix stage or the group review.
    calls, one budget of `MAX_SECRET_ONLY_TOTAL_BYTES` across repos). It is skipped, with a plain line
    and no claim in the report, when the run's floor did not run on every repo or a tree moved. A row at
    the rule, path and line of a saved row (findings or set-aside rows) is not added. The plan is made in
-   `prepare`, so `--dry-run` prints, per class, the most rows the real run would add (counted before `post_judge_steps`; the real run counts the rows that step returned, by class, for `SecretSearchRedone::new_rows` and its lines, follow-up #647 covers a dry run that applies the steps). The saved run's floor must have run the secret-shaped rules (`SECRET_SHAPED_RULES`, the rules the recheck adds rows for) on every repo; another floor rule that a future build adds does not make an earlier saved run ineligible. A search failure is a failed pass (`secret_only::failed_pass`) that `coverage_gaps` lists although it records no file count; the recheck keeps it as saved. The new rows go
+   `prepare`, so `--dry-run` prints, per class, the rows the real run would add. Both count after `post_judge_steps` with one helper (`count_by_class`): the dry run runs the steps on a copy of the saved report (`count_after_merge_steps`, #647), and the real run counts the rows the steps returned, for `SecretSearchRedone::new_rows` and its lines. The steps' counts depend only on the new rows, the repo's stacks and the rule set, so the dry run's counts are the real run's. The saved run's floor must have run the secret-shaped rules (`SECRET_SHAPED_RULES`, the rules the recheck adds rows for) on every repo; another floor rule that a future build adds does not make an earlier saved run ineligible. A search failure is a failed pass (`secret_only::failed_pass`) that `coverage_gaps` lists although it records no file count; the recheck keeps it as saved. The new rows go
    through `post_judge_steps`, the rule ledger's emitted counts follow (`ScanLedger::add_rule_rows`), a
    stage `secret-search-recheck` records the rows added (`push_added("secret_only_findings", n)`) so the
    stage row accounting has nothing unaccounted, `record_secret_only_recheck` joins the per-class file
@@ -7333,7 +7333,11 @@ parser (`legacy_parse_verdicts`) and its store statuses are not trusted (#589: i
 judge reply to rejected). Every other build is read as `OriginalReader::Current`. The reader decides
 which stored verdicts were already in the saved rows, so a batch whose verdicts are already in the saved
 report is settled (`tie_to_saved_rows`) and never made again. Only replies made before the saved report
-was sealed count as the original's (`sealed_at`, `final_attempt`; #594).
+was sealed count as the original's (`sealed_at`, `final_attempt`; #594). The seal time is the saved
+report's `provenance.finished_at`. When a clone check part failed and that time is empty or not an RFC
+3339 time, `prepare` refuses (#617), naming the field, before any call or write and in the dry run
+alike: without it a later recheck's own re-ask cannot be told from the original answer, and there is
+no fallback to the rule that ignores the time.
 
 **`--reask-failed-judge[=COUNT]`.** Without it the recheck makes no model call at all. A batch whose
 stored reply cannot be read refuses the recheck, naming it. With it, each such batch is asked once, on
@@ -7345,7 +7349,27 @@ a batch whose stored reply the journal would hand back as its own (asking would 
 calls go through the run's journal, are recorded in the run, the ledger and the report. The model is a
 `LazyLlm`: the credential store is not touched until the first call, so a recheck that settles
 everything from stored replies reads no key (#604). The first call prints a line saying a key is needed
-and why.
+and why. The why comes from the recheck itself (#863): once `prepare` passes and before any call,
+`recheck_saved_run` fills `RecheckInputs::model_calls` with `ModelCalls` (the clone check parts asked
+again, counted as parts: a part with two unread batches is one part, though it takes two calls; and
+the finder-named ids the rule fit judge is asked about), and `key_notice` names a clone check
+re-ask, the rule fit calls or both from it. A recheck that filled nothing gets no named reason.
+
+**The rules it uses (#633).** `derive` (CLI) still loads the live library, only so that a library that
+does not load in full refuses the recheck as it refuses any start (#816). The rule set the recheck
+checks and exports with is the run's own: its rule snapshot (`rule_snapshot::read_run`, section 14),
+verified against the run's pin. The rule selection is made from the snapshot too, the way the scan
+makes it: each repository's stack mapped by `domains_for_stack`, then
+`curated_rule_selection(&propose_rules_from_library(&snapshot.rules, &repo_domains))`. A live library
+that adds a rule, drops one or moves one to another domain therefore never changes which rules are on
+a repository's checklist, and so never changes the clone check's armed rules or a rule fit
+(`settle_by_engine`, `fit_without_judge` and `fit_invented_rules` all read the selection). The pin the recheck compares (`EnginePin::for_run`) is computed over
+that set, so a live library changed since the run no longer refuses it, and the package reads the
+run's rules as every other export does. A run saved before snapshots (`RefusalKind::Missing`, or no
+pin or no rules) keeps the live library and its selection, which `check_pin_for_rerun` holds to the run's digest. Any
+other snapshot refusal (unreadable, a field this build drops, a digest that does not match) refuses
+the recheck with the snapshot's own sentence: the live library never stands in for a snapshot that is
+there.
 
 **What it refuses** (`prepare`, the one function the real run and the dry run share), in order: a run
 started from the app; a client run on a build with no commit or with
@@ -7356,8 +7380,8 @@ convention records the ledger says the run had); for a complete run, finder-name
 decision without `--judge-rule-fits`, or with it and no model to ask; for a run that is not complete, a
 report with nothing unfinished; for a client run,
 unfinished reasons the recheck cannot change (it refuses at once and lists them, because the export
-would be refused anyway); a run that recorded no clone judge model; a repo whose tree is not the one the
-run read; a failed part that names no known clone rule or a repo not given; a clone search that finds no
+would be refused anyway); a run that recorded no clone judge model; a saved report with no readable
+seal time (#617); a repo whose tree is not the one the run read; a failed part that names no known clone rule or a repo not given; a clone search that finds no
 candidates now; a batch the scan never sent or batched differently (no stored call under its rebuilt
 request); saved rows that cannot be tied to the rebuilt batches; a fresh row at the rule, path and line
 of a saved row (a place shown twice); and, when no re-ask is allowed, a part its stored reply does not
@@ -12030,7 +12054,7 @@ A run whose every part is done and whose only unfinished step is the client rele
 - **Where it is set.** `finish_run(store, report, export_written, refusal)` takes an `ExportRefusal`: `None`, `HeldForDecisions` or `Other(reason)`. The CLI maps the export error with `export_refusal_of`: `HeldForDecisions` only when the refusal is `ReleaseBlocked` AND every blocking check is a missing reviewer decision (`CheckId::is_missing_decision`, `GateReport::only_missing_decisions`: evidence, merged, restored, split-out, engine-check correction, critical or unsure and split-rule decisions; a problem naming an unreadable Engine Check file, `ENGINE_CHECK_FILE_LOCATION`, never counts); any other gate check (a secret in a path) or error (a zip that cannot be written, the sealed report that could not be saved) is `Other` with a reason naming the checks, never their text. `finish_checked` writes the status, the incomplete reasons and the held flag in ONE `run.json` write and returns a write error (the CLI prints it, and the run then reads as before, never as held). The flag is stored only when the report has no incomplete reason and no export was written, and every later finish rewrites it.
 - **Pre-flag runs fail closed.** `RunRecord::export_held()` is the flag (on an incomplete run) and nothing else. A run saved before the flag whose export part failed alone, with no reason (`RunRecord::export_part_failed_alone()`), is NOT held: its gate refusal was never stored, so a secret in a path cannot be told from a missing decision. The import tells it to run `--recheck-saved`, which accepts that shape and records the gate's answer.
 - **Interrupted rechecks fail closed.** `RunStore::open` writes the run `running`, clears its reasons and bumps the attempt in one write, and in the SAME write records `RunRecord::reopened_from` (`Held`, or `ExportRefused` for a pre-flag run whose export part failed alone). While the run is `running` with no live process, `export_held()`, `export_part_failed_alone()` and `state()` read it by that settled state: a held run stays held (a resume is refused, a recheck accepted, the import takes it, the listing says held, not interrupted). Every finish clears the field. A run that was neither stays interrupted. `commit_recheck` and `try_add_note` return their write errors, and the CLI says (`record_not_saved_message`, one text per kind of run: held, export refused, other) that the attempt had already marked the run running and raised its attempt number, that the report in the run folder may be newer than the record, what the run reads as and which command to run next. A held run whose recheck gate refuses for another reason is demoted to `ExportRefused` in its own write (`demote_held_to_export_refused`) before the report is replaced. `finish` writes the whole record, so a failed `commit_recheck` followed by a good finish says nothing, and both failing say it once.
-- **A refused recheck of a pre-flag run.** `check_pin_for_rerun` refuses when the prompt schema or the rule library changed since the run's build. For a run in the pre-flag shape the recheck and the import both say so and name the way on (a matching build and library, or a new inspection) instead of pointing at the refused recheck.
+- **A refused recheck of a pre-flag run.** `check_pin_for_rerun` refuses when the prompt schema changed since the run's build, or the rule library did for a run with no rule snapshot (#633). For a run in the pre-flag shape the recheck and the import both say so and name the way on (a matching build and library, or a new inspection) instead of pointing at the refused recheck.
 - **Resume and rerun refuse it.** `check_resume_as` answers "every part is done; decide the held rows in the app, then export there".
 - **Recheck accepts it.** `recheck::prepare` stops with `AlreadyComplete` only when the report has nothing unfinished, the record carries no reason and the run is neither held nor in the pre-flag shape (`export_part_failed_alone`); a held run, a pre-flag run or one with a recorded reason, runs the final checks, the seal, the gate and the export again on the newer build with no model call. If the gate still refuses for decisions the run is saved held again with one more entry in `reruns`.
 - **Cleanup.** `prune_runs_in` counts only `RunStatus::Complete` as a complete run, so a held run never stands in for one; a client engagement's run is never pruned anyway.
