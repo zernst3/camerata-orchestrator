@@ -1514,6 +1514,41 @@ count-only note for never-confirmed). It never blocks a scan or export, and a ga
 freshness text reaches any client artifact. A rule's effective review date is the later of its
 own `last_reviewed` and its domain's watermark (`effective_review_date`).
 
+### Model tier table (operator data, #469)
+
+The `ai-app` spend rules (epic #385) ask one reviewed table which model ids are top, mid or small
+tier: `crates/rules/MODEL_TIERS.toml`, read by `crates/rules/src/model_tiers.rs`. It sits beside
+`CORPUS_FRESHNESS.toml` rather than under `principles/ai-app/`, because the corpus loader reads
+every `.toml` under `principles/` as a rule. It is compiled into the binary
+(`bundled_model_tiers()`), so a shipped app never reads it from the source tree.
+
+- **Entries.** Each `[[model]]` lists the base model ids a provider's own model page shows, a
+  `tier` (`top`, `mid`, `small`, relative to that provider's current lineup), a `family` (so a
+  rule can name a smaller tier of the same family), an https `source` (that page) and a
+  `confirmed` date. `ModelTiers::parse` is the one loader. It refuses the whole table when an
+  entry has no https source, no real `YYYY-MM-DD` confirmed date, no ids, no family or an id
+  that is not lowercase, when two entries claim the same id or one entry's id is a dated or
+  routed form of another's and on any unknown key (a typo or a price). The table holds tiers
+  only: no prices, no benchmarks, no rule logic.
+- **Lookup.** `ModelTiers::lookup(id)` trims and lowercases the id and returns
+  `TierLookup::Known { entry, base_id }` when it is a listed base id, optionally followed by a
+  snapshot date (`-20251001`, `@20251001` or `-2025-10-01`, a day that exists) and then a
+  platform revision (`-v1`, `-v1:0`), or the same with one routing label of letters before a
+  namespaced id (`us.anthropic.claude-...`). Anything else is `TierLookup::Unknown`: a new
+  release, a fine tune, a local model, a `-latest` alias, a longer sibling id. A spend rule
+  never fires on an unknown id.
+- **Freshness.** `warn_after_days` (31) is the window. `ModelTiers::stale(today)` lists entries
+  confirmed longer ago than that, most stale first, with TODAY passed in (no clock read), the
+  way `CorpusFreshness::overdue` reports rule domains. It is not wired into a surface yet.
+- **Review cadence.** The product owner session re-confirms the table monthly, with the corpus
+  freshness review: it opens each source page, checks every id and tier, adds new models and
+  sets `confirmed` to that day. Nothing refreshes the table from the web.
+- **Coverage today (2026-12-09).** Anthropic's four current models (Fable 5.2 and Opus 5.5 top,
+  Sonnet 5.5 mid, Haiku 5.5 small, from the descriptions on the models overview page), with
+  their Claude API and Amazon Bedrock ids. OpenAI, Google and Mistral are not in the table: their
+  model pages could not be reached when it was built, so their ids are unknown until confirmed.
+  Older Claude models stay unknown until a review tiers them.
+
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
 `RuleToml` and the public `Rule` (`crates/rules/src/lib.rs`) carry two rule-level

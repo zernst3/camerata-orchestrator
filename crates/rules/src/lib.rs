@@ -33,6 +33,11 @@ pub use lock::{
 };
 
 mod freshness;
+mod model_tiers;
+pub use model_tiers::{
+    bundled_model_tiers, ModelTier, ModelTierEntry, ModelTiers, ModelTiersError, StaleModelTier,
+    TierLookup,
+};
 pub mod severity_bounds;
 pub use freshness::{
     client_rules_last_reviewed, confirm_domain, confirm_in_text, corpus_freshness_path,
