@@ -1658,7 +1658,7 @@ pub fn build_report_json_with_counts(
         .coverage_notes
         .iter()
         .filter(|n| n.tool == "osv-scanner")
-        .map(|n| crate::dep_audit::client_note_message(&n.message))
+        .map(|n| crate::dep_audit::client_note_text(n, report.repos.len()))
         .collect();
     // M11: "clean" means checked and nothing found. A dependency audit that did not run (no
     // network, a timeout, an unreadable result) or that left manifests unaudited used to leave

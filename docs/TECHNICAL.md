@@ -623,6 +623,151 @@ deterministic process rules (`PROCESS-*`) over commit/PR/branch metadata — the
 fourth enforcement point distinct from the content-layer `CheckRunner`. This gates
 the metadata of the commit or PR Camerata is about to perform.
 
+### The container check runner (`crates/checks/src/container_runner.rs`, #671)
+
+A second `CheckRunner` for client code. The host runners (the manifest runner and the language
+runners above) run `sh -c` in the worktree with the inherited environment; on a client engagement
+that would run the client's install scripts and tests on the operator's machine with the
+operator's variables. `ContainerCheckRunner` runs the same three steps in a container instead,
+with any Docker-compatible command line (`docker` from OrbStack, Colima or Docker Desktop,
+`podman` or `nerdctl`, set by the container command setting).
+
+- **Copy, not mount** (`container_runner/copy.rs`). The worktree is copied to a temporary folder
+  that is deleted when the check ends (on the blocking pool; a failed deletion is logged and
+  recorded in the run record's cleanup warnings).
+  `.git` (a folder, or the file of a linked worktree), `node_modules`, `target`, `.venv`,
+  `__pycache__` and Camerata's own shared target and worktree folders are left out, at any depth.
+  Files that are secret by convention are left out too, because the install step has network
+  (`exclusion_rule`, the product owner's list for #671 rounds 2 and 3): `.env` and `.env.*`;
+  `.pem`, `.key`, `.p12` and `.pfx`; `id_rsa` and `id_ed25519`; `.git-credentials` (always);
+  `.netrc` and `.pypirc`; the registry configs `.npmrc` and `.yarnrc.yml`; and any file with
+  `secret` or `credentials` in its name UNLESS its extension is in `SOURCE_EXTENSIONS`, one list
+  for both words (so `config/secrets.yml`, `secrets.tfvars`, `.secrets`, `credentials.json` and a
+  bare `secrets` stay out, and `src/secrets_manager.rs`, `src/credentials.rs`,
+  `credentials.spec.ts` and `tests/test_secret_rotation.py` are copied, so a build does not
+  break and a test is not skipped without a word). The rule leaves out what it does not know. A
+  job opts any named left-out file back in with `ContainerJob::opt_in_files` (a path from the
+  worktree root, or a bare name matched at any depth); `CopyOptions::opt_in` carries it to the
+  copy. Every file left out is named with the rule that matched (`WorktreeCopy::left_out`, sorted
+  by path), every file opted in is listed the same way (`WorktreeCopy::opted_in`) and every entry
+  that opted nothing in (a typo, a wrong folder) is named (`WorktreeCopy::opt_in_unmatched`). Grounding keeps its own, wider list out of prompts
+  (`grounding.rs`). Links are copied as links and never followed, so a link to a file outside the
+  worktree copies nothing of it. The copy carries a marker file (`.camerata-copy-check`).
+- **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>
+  --network <bridge|none> --pull <missing|never> --memory <cap> --memory-swap <cap> --cpus <cap>
+  --pids-limit <limit> --security-opt no-new-privileges --mount type=bind,source=<copy>,target=/workspace --workdir
+  /workspace --entrypoint sh <image> -c <script>`. No `--env`, `--env-file` or host variable is
+  ever passed. Install runs on the bridge network; build and tests run with `--network none`. The
+  job's first phase may pull the image (`--pull missing`; pulling is the engine's request, so an
+  offline first phase can still pull), the later phases use it as it is (`--pull never`). The
+  script first joins stderr to stdout (`exec 2>&1`, so the output keeps its order), then checks
+  the marker is visible (exit 97 with a fixed line when it is not, so an engine that mounts an
+  empty folder in place of the copy is a "could not run", never a pass), then runs the job's
+  command. `forbidden_arg` reads the finished option list before every spawn and refuses any
+  option `run_args` does not emit (so `-e`, `--env*`, `-v`, `--privileged`, `--user`,
+  `--cap-add` and the rest are refused wherever they stand before the image), a network other
+  than `none` or `bridge`, a security option other than `no-new-privileges`, a process limit
+  that is missing or not a whole number above zero (`-1` and `0` mean no limit to the engines),
+  and a second mount or one not shaped `type=bind,source=<absolute path>,target=/workspace`. `cli_env` gives the command line itself only `PATH`, `HOME`,
+  `TMPDIR`, `XDG_RUNTIME_DIR` and the engine address variables (`DOCKER_HOST`, `DOCKER_CONTEXT`,
+  `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `CONTAINER_HOST`,
+  `CONTAINER_CONNECTION`, `CONTAINERD_ADDRESS`, `CONTAINERD_NAMESPACE`).
+- **The process seam** (`container_runner/process.rs`). `ContainerCli` is the one place the
+  command line starts; tests hand in a fake. `SystemContainerCli` clears the environment, closes
+  stdin, sets `kill_on_drop` and keeps the tail of each stream within the output cap while still
+  draining it (`TailBuffer`). It also pushes each chunk to the invocation's `LiveTail` as it
+  arrives, so a phase stopped early still leaves its output so far. Two more seam methods serve the
+  stop path and the readiness probe. `start_remove` starts `<command> rm -f <name>` as a plain
+  `std::process::Command` child and returns a `PendingRemoval` (the caller waits on it later), so
+  it can be called from `Drop`, where nothing can be awaited and where a child started now
+  outlives the app. `probe` runs a short question under the version probe deadline.
+- **The engine probe** (`process::ask_engine`, `policy::engine_answer`). Before any copy or
+  container, `check()` asks the container command `info --format '{{.ServerVersion}}'` and, when
+  that gives no version, `version --format '{{.Server.Version}}'` (Podman's own field). Only an
+  answer whose first line is a version (digits and dots, an optional leading `v` and a suffix)
+  counts. `true` (no output) and `echo` (its own arguments) exit 0 for every question and give no
+  version, so a mis-set command is refused with "Could not run: ... not a container engine"
+  before a copy is made, where it would have exited 0 for every phase and "passed" a check that
+  never ran. `probe_container_tool` (the Readiness row) uses the same two questions, and the row's
+  `Found` carries the engine version. Pinned by
+  `echo_and_true_as_the_container_command_are_refused_by_the_real_probe` and
+  `a_container_command_that_is_not_an_engine_is_refused_before_a_copy_or_a_container`.
+- **One container per phase: the install contract.** Each phase is a new container started with
+  `--rm`; the only thing one phase hands the next is `/workspace`. So install must write what
+  build and tests need under `/workspace` (`npm ci` does; `pip install` into site-packages,
+  `~/.cargo`, Go's module cache, `~/.m2`, Bundler's gem home and `apt-get` do not, and the later
+  phase then fails as the client's code failing). The `ContainerJob` doc comment lists the
+  switches that point each tool at the project folder. Pinned by
+  `each_phase_is_a_fresh_container_that_shares_only_the_copy`. One container per job, with its
+  network removed after install, is decided in #659.
+- **Stopping a phase** (`container_runner/stop.rs`). Each phase races its command line against
+  its timeout (install: the install timeout; build and tests: the test timeout) and against a
+  watch that measures the copy at least a second apart (`copy::dir_size`, links not followed, an entry
+  that vanishes while read skipped, any other read error a stop: an unread size is never taken
+  as small). Past the timeout, or past the copy size cap, the wait is dropped, which kills the
+  command line, and `<command> rm -f <name>` removes the container the engine may still be
+  running (asked twice, two seconds apart, when the engine first says it has no such container:
+  a create request still in flight can make one a moment later). The check returns
+  `Err("Could not run: timed out after N minutes. ...")` or `Err("Could not run: the <phase>
+  step wrote past the copy size cap of 10 GiB ...")`; when the removal fails the sentence names
+  the command to remove it by hand. The output so far is the operator's: it goes, redacted, to
+  the run record and the log; the sentence never quotes it. A check dropped mid-phase (an
+  operator stop, a forced stop, a task abort, any quit that drops the running check) or a panic in it still removes
+  the container: `RemoveOnDrop` is armed for each phase until its command line ends on its own
+  (when `--rm` removes it) and, when dropped armed, STARTS the `rm -f` child process right in
+  `Drop` through `ContainerCli::start_remove` (a started child outlives the app; a thread would
+  not), and hands the pending removal to `CopyGuard`. `CopyGuard` owns the check's copy: on a
+  normal end `finish` deletes it on the blocking pool; when the check is dropped it deletes it on
+  its own thread only AFTER the pending removals have answered, so a container still running
+  cannot write into a folder being deleted. A failed delete, and a removal that failed, are
+  logged and added to the run record's `cleanup_warnings`. Pinned by
+  `a_dropped_check_deletes_its_copy_only_after_the_container_removal_answers` (the copy exists
+  when the removal is asked for and is gone after it answers), `a_copy_that_cannot_be_deleted_...`
+  (both ends) and `a_removal_started_in_drop_outlives_a_process_that_exits_at_once` (a helper
+  process drops the guard and exits at once; the removal it started still finishes). An app that
+  quits while a removal is under way keeps the removal but not the copy deletion: HARDENING.md
+  section 5 lists that and the process killed outright, which runs no code at all (an app that exits without dropping its running check is the same case; #659 must make the quit path drop it). The size
+  watch measures the copy only (at least a second apart); the container's own filesystem is not
+  measured, an open item there.
+- **The run record** (`container_runner/record.rs`). `ContainerCheckRunner::last_record` is the
+  operator's record of the last check, cleared when the next check starts. It names every file
+  left out with its rule, lists every file the job opted in, names the engine command and the
+  version it reported and keeps any cleanup warning, any opt-in entry that matched nothing and the phase that was stopped, with its
+  redacted tail. When a phase fails, the left-out files are also added to the
+  diagnostics, one line each ("Left out of the container's copy: <path> (<rule>)", the first 20,
+  then a count), so the agent can tell a test that read a left-out file from its own failure.
+  Part c (#659) saves the record with the run.
+- **Outcome.** A phase that exits 0 passes. A phase that runs and fails is a violation under
+  `LAYER2-CONTAINER-INSTALL-1`, `LAYER2-CONTAINER-BUILD-1` or `LAYER2-CONTAINER-TEST-1` with its
+  output as diagnostics, followed by the phase line (`$ tests in <image> (exit N)`, last so the
+  capped tail keeps it), and the phases after it are not run. Exit 137 adds "killed, possibly at
+  the memory cap". Every way the check cannot run is an `Err` (fail closed): unusable settings,
+  a command line that cannot start, an engine error (`is_engine_error`: exit 125, a first line
+  with "Error response from daemon" or nerdctl's `level=fatal`, or exit 126 or 127 when the
+  runtime could not execute `sh`), the copy not visible, a command line ended by a signal, a
+  timeout, a copy past the copy size cap or one whose size cannot be read. All output, in diagnostics and in
+  error sentences, passes `camerata_secrets::model_input::redact_for_model`, the one redaction
+  checkpoint for text bound for a model.
+- **Policy and readiness** (`container_runner/policy.rs`, pure). `select_check_runner` gives a
+  client (or unknown) engagement the container runner or a refusal, never the host runner: asking
+  for the host is refused with "Client tests run only in a container.", and a container tool that
+  is not ready is a refusal with its reason, not a move to the host. `container_tool_ready` turns
+  the answers of `<command> --version` and the engine probe into the Readiness row (found, with the
+  command, its version line and the engine's version; or blocked, with the install sentence,
+  "engine is not running", "did not answer" or "not a container engine"). `probe_container_tool` does that probing (each under the version probe
+  deadline; a container command that is empty or holds arguments is blocked with the Settings
+  sentence before anything runs) and starts no container and calls no model.
+- **Settings** (`container_runner/settings.rs`). Container command (`docker`), install timeout
+  (10 minutes), test timeout (15 minutes), output size cap (1 MiB), memory cap (4096 MiB, at least
+  256), CPU cap (2), process limit (512) and copy size cap (10 GiB), each with help text
+  (`setting_help`); a zero value is refused before any container starts. The limits registry
+  (#673, `camerata_api_types::limits`) holds the limits a run reads at its start; these move into
+  it with the run policy wiring (#659), when a run first reads them.
+
+Not wired yet: the run policy (#659) selects this runner for a client Fix run and shows the
+Readiness row and the Settings rows. The real arm64 container run is checked on the Mac gate; the
+tests here use a fake command line and `sh`.
+
 ### Layer-2 bootstrap bypass (`skip_layer2`)
 
 Layer 2 is fail-closed: a repo with a manifest but no lint/test wired returns
@@ -4250,6 +4395,21 @@ Three coverage-honesty properties are easy to lose and are each pinned by a test
   other 3 were checked and found clean" on exactly the healthy-codebase case a
   client sees most often.
 
+A dependency audit that did not run names its repository in client text (#591).
+The scan stores fixed wording for it (`dep_audit::DID_NOT_RUN_FIXED`, "did not
+run on this repo", since #557) and puts the repository on the note
+(`CoverageNote::repo`). Every client surface that prints an `osv-scanner` note
+(the PDF's dependency notes and coverage gaps, `json/inspection.json` and the
+workbook) goes through `dep_audit::client_note_text`, which first applies the
+#557 rewrite (`client_note_message`) and then names the note's repository in
+every "did not run" form: "dependency audit (osv-scanner) did not run on
+acme/api", and "did not run on acme/api: no network" for a reason the engine
+owns. A one-repo package names its repository too, as the "found no lockfiles
+in" and "timed out after N s for" notes already do. A note stored before notes
+carried their repository keeps "this repo" in a one-repo package; in a package
+of several it reads "did not run on one of the repos in this inspection", never
+a guessed repository. Pinned by `release_gate/dep_note_repo_tests.rs`.
+
 #### Related standards: what a keyword-matched citation claims
 
 The AI tier invents its own rule id for each finding, so no corpus rule carries
@@ -4592,7 +4752,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
 | 19 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
 | 20 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
-| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders, or a repo's clone folder. A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
+| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 
 **Which checks an internal package skips.** The gate has one rule: every problem blocks, and there is no
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
@@ -5683,6 +5843,7 @@ Operator side only. None of these is in any export.
 | `finder-rooms/` | the run folder | the CLI transport's rooms |
 | `finder-traces/` | the run folder, internal CLI runs only | the stream records of each call |
 | `cost_checkpoint.json` | the run folder | the latest cost checkpoint |
+| `preflight_plan.json` | the run folder | the plan the pre-flight priced, kept once when the run starts; a resume prices the pieces it leaves from it |
 
 `--compare-with <state folder>` reads every `*.finder-run.json` in that folder, or when there is none
 the findings of every `*.cache.json` (the other finder's scan cache), and matches the two runs'
@@ -6692,6 +6853,7 @@ canonical path>` for one repo and `project-<count>-<hash of the sorted paths>` f
 | `runs/<run-id>/rules/sha256-<hex>.json` | the rule snapshot: the parsed rules the run loaded, named by its pinned rule digest (section 14) |
 | `runs/<run-id>/checkpoints/` | stage checkpoints: `finder_<repo>`, `alternatives_<repo>`, `fix_<repo>`, `duplicate-check` and the others |
 | `runs/<run-id>/cost_checkpoint.json` | the latest cost checkpoint |
+| `runs/<run-id>/preflight_plan.json` | the agent finder's pre-flight plan (pieces, cost of one piece, joints calls), kept when the run starts so a resume can count and price the pieces it leaves (#576). Figures only |
 | `runs/<run-id>/duplicate_checks.json` | the duplicate check's answers |
 | `runs/<run-id>/rule-candidates.json` | the rule candidate list (section 6p): written beside `report.json` every time the report is saved. Operator-only, never in an export |
 | `runs/<run-id>/finder-rooms/`, `finder-traces/` | agent finder, CLI transport |
@@ -6829,10 +6991,21 @@ loudly: a run that stops early is incomplete, and says so everywhere.
   resume prints "spend limit: $X. The limit counts the whole run, stored replies included: $Y is
   already spent, so $Z remain for what is left to do", or that no further call will be sent when the
   stored replies already pass the limit. Set the limit to the stored spend plus what you will allow
-  for the rest. The stored spend (`journal::stored_spend`) reads `calls/`, `batches/` and the agent
-  finder's stage checkpoint (`checkpoints/finder_<repo>.jsonl`, the last line of each key, as the
-  replay reads it), because a finished finder piece is kept there and not in `calls/`. Other stages'
-  checkpoint lines are not added: their replies are already under `calls/` or `batches/` (#567).
+  for the rest. The stored spend (`run_store/resume_cost.rs`, `stored_spend`) reads `calls/`,
+  `batches/` and the agent finder's stage checkpoint (`checkpoints/finder_<repo>.jsonl`, the last
+  line of each key, as the replay reads it), because a finished finder piece is kept there and not in
+  `calls/`. Other stages' checkpoint lines are not added: their replies are already under `calls/` or
+  `batches/` (#567). A stored reply that recorded no dollar figure is priced from its tokens at the
+  model's list prices, as the usage meter prices a live one (#576).
+* **A stored cost that cannot be priced refuses a resume under a limit (#576).** A stored reply with
+  no dollar figure whose model has no list price cannot be counted, and counting it as nothing would
+  let the resume spend past the limit. `RunStore::stored_usd_for_limit` then refuses the resume
+  before any call, in both the command line and the app: "Run <id> cannot be resumed under its spend
+  limit of $X: N stored replies recorded no cost, and <model> has no list price to price their tokens
+  from, so the limit cannot count what the run already spent. Nothing was sent to a model. Start the
+  inspection again to run it under a limit." The cockpit's preview (`preview_resume`) shows the same
+  refusal under the limit the run saved. With no limit the figure only informs, and the resume's
+  stored line says what it leaves out.
 
 ### The live cost panel and Approve and continue
 
@@ -7617,12 +7790,21 @@ Each row gets an action, and one repo plus one action is one rule group and so o
 | Action | When | Fix text |
 |---|---|---|
 | direct | the package is a direct dependency of the lockfile's project | "Upgrade P to >= the highest fixed version among its advisories" |
-| via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to a release that ships fixed dependencies", with the minimum fixed version of each transitive package |
+| via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to pull in P V or later" (or "fixed dependencies" for several packages), stating that D at its lockfile version must be upgraded to a version that pulls in each transitive package's minimum fixed version |
 | override | transitive and no direct dependency reaches it | "Add an override for P to >= V" |
 | package | the lockfile tree could not be read | "Upgrade P to >= V" |
 | no fix | the advisory has no fixed version | "No fixed version of P yet", one group for each package |
 
-The registry is never asked, so a via Fix states the minimum fixed version of the transitive package and not the parent version that carries it. Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
+The registry is never asked, so a via Fix names no parent version to upgrade to (#624 is that later feature).
+
+**Via Fix text (#643).** The client can only act on the parent, so no surface tells them to install the transitive package's fixed version. `dep_upgrade_groups::parent_upgrade` is the one producer of the sentence: "Upgrade D from version C to a version that pulls in P V or later. P is not a direct dependency. It comes in through D, so D is the package to upgrade." It reads only stored row captures: the action (`dep_upgrade` = `via:D`), the parent's version in the lockfile (`dep_upgrade_parent_version`: only the versions of the parent whose tree reaches the package, sorted and comma separated when workspace members install it at several) and `osv_fixed_version`. Several packages under one parent are listed by name with the highest minimum of each, the first five named and the rest counted. A row's own text names only its advisory's minimum, so two advisories of P fixed in V1 and V2 have rows naming V1 and V2 and a Fix naming the higher. `Reach::versions_of` finds the parent versions for a row with a stored version in one map lookup and scans the map only for a row with no version. Where it is used:
+
+- the row's `fix_specific`, rewritten by the regroup for every via row (the dependency check wrote "Upgrade P to >= V (the patched version)." before the tree was read). The app's detail Fix field and the overlay read it;
+- the Fix node's label, cause and summary, written by `write_texts`. The cause adds that the inspection does not look up which D version does that, that updating the lockfile is enough when the version ranges inside D's dependency tree already allow the fix and that an override is the fallback when no D release does yet. D is the direct dependency whose tree reaches P at any depth (`reach_of` walks the whole tree), so for D -> B -> P the range that decides P is B's, and D may ask for no range of P at all: the cause names the ranges inside D's tree, never D's own range. Testing those ranges offline from the lockfile is #827;
+- the Dependencies sheet's What to do cell and `json/dependencies.json` `action` (empty only for a direct upgrade, which the sheet states from `fixed_version`);
+- the workbook Fix's `fix` and worked example, which the Fix plan and the PDF's data read.
+
+Direct, override, package and no fix rows keep their text. A blank `osv_fixed_version` is no fixed version, as the ownership split reads it. A reviewer's Fix edit changes the row's Fix only (the overlay sets `fix_specific`), as before: the Dependencies sheet, its dataset and the workbook Fix keep the generated sentence. A row an earlier build regrouped stores `via:D` and no parent version: the regroup reads the tree for it when the folder is there, and otherwise the sentence leaves out "from version C". Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
 
 **Saved runs.** The package, version, fixed version and advisory are on every row, so the package and no fix classes and every highest fixed version regroup from stored rows alone. Direct or transitive status needs the lockfile tree, which a saved report does not hold. The stage reads it from the inspected folder (the recheck already requires the folders to match the run) and then stores the action on the row (`dep_upgrade` capture). A later regroup of a saved report needs no folder, and a fresh run and a regrouped run give the same groups. Tree formats read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3) and classic `yarn.lock`, each with the `package.json` beside it. Other lockfiles group by package.
 
@@ -11379,13 +11561,94 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
 8. The way the scan asks the model changed (prompt layout, measures or models; `AiScanKey`).
 9. The run is being worked on right now (a live lock): "wait for it to finish".
 
+**The repo folders a command line run saves (#592).** `--repo` may be typed relative to the folder
+the command runs in. Before anything reads or saves a folder, a new run joins every relative
+`--repo` to that folder (`inspect_cmd/repo_folders.rs`, `pinned`), so `run.json` holds each repo
+folder as an absolute path. Joined, not resolved: a symbolic link is kept, and the folder's own
+name, which names the repo when `--repo-name` is not given, is the last part as typed. The one
+change: `--repo .` has no last part and was named `repo`; it is now named for the folder it names,
+and `camerata count` names it the same way (`repo_folders::joined_to_current_folder`), so an
+exclusion pattern means the same files in both. `--plan-only` joins the folders the same way, so
+a plan names each repo as the run does. A pattern written against the old name matches nothing, so
+the start (and the plan) is refused as for any such pattern, and the refusal adds how to rewrite it
+(`repo_folders::with_rename_advice`, only for a lone repo typed as `.` with no `--repo-name`):
+`"repo/src/**" names the repo repo, but --repo . is now named for its folder, acme-repo. Write it
+as "acme-repo/src/**"`. All three restore paths, a resume, a rerun
+(`--rerun-deterministic`) and a recheck (`--recheck-saved`), restore the saved arguments through
+`repo_folders::saved_args` and read those folders as saved, wherever they are run from, so the
+clone folder the run read stays an operator root of the release gate (check 21) and none of them
+reads another folder of the same name. Fail closed: each of the three refuses a saved folder that
+is relative (a run saved by an older build), "run <id> saved its repository folder as the relative
+path P, so Camerata cannot tell which folder the run read or keep that folder out of the client
+files. Start a new run", and a saved folder that is not there now, "run <id> read the repository
+folder P, which is not there now, so the run cannot be resumed, rerun or rechecked. Put the folder
+back where it was or start a new run". `--repo ..` keeps the name `repo`: joined, its last part is
+still `..`, which names nothing. The saved `--export` is kept as typed, not joined: a resume from
+another folder with no `--export` writes the package relative to the folder it runs in.
+
 A resume is also refused for a run started in the other place: a cockpit run is resumed in the
 cockpit (**Run what remains**), a command line run with `--resume`. `--resume latest` picks the newest
 run with work left that the asking place started (with `--repo`, of that project). When the resume
 starts it prints what remains, how many model calls are stored and will not be sent again, how many
-will be sent again, the upper estimate for the remaining work and what the stored calls cost (a spend
-limit counts it). A group review or an agent finder stored reply is replayed through the same code a
-fresh one goes through.
+will be sent again, the estimate for the remaining work and what the stored calls cost (a spend limit
+counts it). A group review or an agent finder stored reply is replayed through the same code a fresh
+one goes through.
+
+**The resume estimate (#576, `run_store/resume_cost.rs`).** A run of the agent finder adds a line of
+its own, "finder: N piece(s) stored and not run again; M to run": the finder's pieces live in its
+stage checkpoint, not in `calls/`, so they are never counted as stored calls. M is the pieces the
+run's pre-flight plan counted (`preflight_plan.json`, kept by `RunStore::arm_checkpoint` when a new
+run starts) less the stored ones; a run that kept no plan says the number is not known. Only finished
+pieces count (`resume_cost::finder_line`): the finder's marker lines, `<key>#refused` (the model
+refused the piece) and `<key>#split` (it ended on a stop that repeats), are not pieces, since a
+resume runs that piece again as two halves, `<key>/a` and `<key>/b`. A finished half counts as half
+a piece (a half of a half as a quarter), as the cost checkpoint counts it, so N and M can read "1.5".
+The joints call (`joints:<digest>`) is not a piece either. Every line was paid for, so every line's
+cost is in the stored figure, but a marker's cost stays out of the cost of one stored piece. A
+refused one-file piece is not run again, and the checkpoint cannot tell it from a longer one, so it
+is counted as still to run: the figure is then a little high, never low. The figure is
+reached in this order:
+
+1. No model work remains (every model part done, no call owed): "up to $0.00".
+2. The engine finder's run recorded its pre-flight estimate of the whole run: that estimate less
+   everything already spent (the finder's pieces included), "projected at API prices from the run's
+   own pre-flight estimate". A part that failed counts as left to do, as one that never started does.
+   This is the figure `--plan-only` prints for those stages.
+3. Otherwise part by part: calls owed again at the average of the stored ones whose cost is known (a
+   stored reply that cannot be priced is left out of the average, not counted in it as $0, so "up
+   to" stays an upper bound of the priced replies), and the agent finder's
+   pieces still to run at the cost of the stored pieces, or, with none stored, at the pre-flight's
+   cost of one piece (plus its joints calls). The agent finder's pre-flight prices the finder stage
+   only, so its figure is never used for the later stages.
+
+Work nothing prices (no call stored to average, no pre-flight figure left) is named after "not
+priced:", and the figure reads "at least $X", or "not known" when nothing at all is priced. A part
+that has not run is never shown as costing $0.00.
+
+An estimate that is not known does not refuse the resume: the estimate is advisory, and the spend
+limit is what holds the money. Under a spend limit the pre-flight says so in plain words, on a line
+after the figure (`ResumeEstimate::under_limit`): "Estimate not known. The run stops if it reaches
+your spend limit." (or, when part of the work is priced, "Part of the estimate is not known. The run
+stops if it reaches your spend limit."). The command line renders the estimate under
+`--max-cost-usd`, and the cockpit's preview (`preview_resume`) under the limit the run saved. The
+sentence is true because every resume path that can send a model call runs under the run-time
+spend guard (the `UsageMeter` built from the run's `RunControls`, section on the spend limit): the
+command line's `--resume` and the cockpit's **Run what remains** job both put the limit in
+`RunControls::max_cost_usd`. Both refuse an unpriced model before any call
+(`refuse_if_cap_unenforceable`). The meter stops admitting calls once a call's cost is unknown or
+the limit is reached, and a batch with no projection is not submitted. The one resume path without the guard is
+`--rerun-deterministic`, which clears the limit because it sends no model call at all: its model
+seam is the store-only provider, and a reply the run does not hold refuses the whole rerun. A new
+resume path that sends model calls without the meter must refuse under a spend limit instead (fail
+closed). `inspect_resume_estimate_e2e.rs`
+(`a_resume_whose_estimate_is_not_known_says_so_and_stops_at_the_spend_limit`) proves a resume
+with an unknown estimate stops at the limit.
+
+The cockpit's preview refuses an unpriceable stored spend under the limit the run saved, while the
+resume job runs under the saved limit or a raised one from the resume query (a raised limit is
+accepted only for a run the spend limit stopped). A run saved with no limit and resumed with one
+through that query is therefore previewed without the refusal and refused when the job starts. It
+fails closed, before any call.
 
 **Saved inspections in the cockpit.** `GET /api/inspections` lists the open project's saved runs
 (`run_store::list_inspections_in`): id, start time, repos, status (`complete`, `incomplete`,
