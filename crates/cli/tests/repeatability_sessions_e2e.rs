@@ -171,12 +171,18 @@ impl World {
     }
 
     fn camerata(&self, args: &[&str]) -> Output {
+        self.camerata_in(self.repo.parent().unwrap(), args)
+    }
+
+    /// The binary started in the folder `cwd`, as an operator starts it from a terminal.
+    fn camerata_in(&self, cwd: &Path, args: &[&str]) -> Output {
         let path = format!(
             "{}:{}",
             self.bin_dir.display(),
             std::env::var("PATH").unwrap_or_default()
         );
         camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"))
+            .current_dir(cwd)
             .args(args)
             .env("PATH", path)
             .env("CAMERATA_STATE_DIR", &self.state)
@@ -191,22 +197,30 @@ impl World {
 
     fn repeatability(&self) -> Output {
         let repo = self.repo.to_string_lossy().into_owned();
-        self.camerata(&[
-            "repeatability",
-            "--internal",
-            "--backend",
-            "cli",
-            "--max-cost-usd",
-            "100",
-            "--efficiency",
-            "warm_schedule=off",
-            "--efficiency",
-            "terse_output=off",
-            "--format",
-            "json",
-            "--repo",
-            &repo,
-        ])
+        self.repeatability_in(self.repo.parent().unwrap(), &repo)
+    }
+
+    /// `camerata repeatability` started in `cwd` with `--repo` as typed (`repo` may be relative).
+    fn repeatability_in(&self, cwd: &Path, repo: &str) -> Output {
+        self.camerata_in(
+            cwd,
+            &[
+                "repeatability",
+                "--internal",
+                "--backend",
+                "cli",
+                "--max-cost-usd",
+                "100",
+                "--efficiency",
+                "warm_schedule=off",
+                "--efficiency",
+                "terse_output=off",
+                "--format",
+                "json",
+                "--repo",
+                repo,
+            ],
+        )
     }
 
     /// Every session file the fake wrote: its id.
@@ -247,6 +261,33 @@ impl World {
             .map(|s| s.session_id)
             .collect()
     }
+}
+
+/// The saved run of each pass, from the JSON report (the estimate is printed before it).
+fn pass_run_ids(out: &Output) -> Vec<String> {
+    let said = text(out);
+    assert!(
+        matches!(out.status.code(), Some(0) | Some(4)),
+        "the command ran both passes: {said}"
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let report = stdout
+        .find("\n{")
+        .map(|at| &stdout[at + 1..])
+        .unwrap_or_else(|| panic!("no JSON report: {said}"));
+    let json: serde_json::Value =
+        serde_json::from_str(report).unwrap_or_else(|e| panic!("{e}: {said}"));
+    json["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            r["run_id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("each pass names its saved run: {r}"))
+                .to_string()
+        })
+        .collect()
 }
 
 fn text(out: &Output) -> String {
@@ -334,5 +375,68 @@ fn each_pass_keeps_its_sessions_on_its_own_saved_run_and_delete_source_removes_t
     assert!(
         w.session_ids_on_disk().is_empty(),
         "no session file of either pass is left"
+    );
+}
+
+/// A relative `--repo` (an operator in the repo's parent folder typing `--repo repo`) is saved as
+/// the absolute folder it names, so the project's "Delete source" and "Delete project", which find
+/// the runs that covered a checkout with `runs_covering` and `runs_of_project`, find both passes
+/// and remove their Claude Code session files.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_relative_repo_is_saved_as_its_absolute_folder_so_deletion_finds_both_passes() {
+    if !camerata_test_env::python3_on_path_for(
+        "a_relative_repo_is_saved_as_its_absolute_folder_so_deletion_finds_both_passes",
+    ) {
+        return;
+    }
+    let w = World::new();
+    let parent = w.repo.parent().unwrap().to_path_buf();
+    let typed = w.repo.file_name().unwrap().to_string_lossy().into_owned();
+    let runs = pass_run_ids(&w.repeatability_in(&parent, &typed));
+    assert_eq!(runs.len(), 2);
+
+    for run in &runs {
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(w.run_dir(run).join("run.json")).unwrap())
+                .unwrap();
+        let dir = PathBuf::from(record["repos"][0]["dir"].as_str().unwrap());
+        assert!(
+            dir.is_absolute(),
+            "run {run} saved its folder as {}",
+            dir.display()
+        );
+        assert_eq!(
+            dir.canonicalize().unwrap(),
+            w.repo.canonicalize().unwrap(),
+            "run {run} saved the folder the operator named"
+        );
+        assert_eq!(
+            record["repos"][0]["name"], typed,
+            "named for the folder it names"
+        );
+    }
+
+    let runs_root = w.state.join("camerata").join("runs");
+    let covering = camerata_server::run_store::runs_covering(&runs_root, &w.repo);
+    let mut expected: Vec<PathBuf> = runs.iter().map(|r| w.run_dir(r)).collect();
+    expected.sort();
+    assert_eq!(
+        covering, expected,
+        "the checkout's deletion finds both passes"
+    );
+    let owned = camerata_server::run_store::runs_of_project(
+        &runs_root,
+        "proj-acme",
+        std::slice::from_ref(&w.repo),
+        &[],
+    );
+    assert_eq!(owned.mine, expected, "so does the project's own delete");
+    let listed: BTreeSet<String> = runs.iter().flat_map(|r| w.listed_ids(r)).collect();
+    assert!(!listed.is_empty(), "both passes made calls");
+    assert_eq!(
+        listed,
+        w.session_ids_on_disk(),
+        "and every session is listed"
     );
 }

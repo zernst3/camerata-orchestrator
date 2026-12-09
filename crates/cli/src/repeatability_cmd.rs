@@ -326,6 +326,14 @@ pub async fn run_repeatability_with(
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
 ) -> Result<RepeatabilityOutcome, String> {
+    // The repository folder as an absolute path, as a new `inspect` run saves it (#592): each pass
+    // run records it, and the project's "Delete source" and "Delete project" find a run by the
+    // folder it covers, so a folder typed relative (`--repo .`) would leave the pass's Claude Code
+    // session files behind (#907).
+    let args = RepeatabilityArgs {
+        repo: crate::inspect_cmd::repo_folders::joined_to_current_folder(&args.repo),
+        ..args
+    };
     // Intel Macs are not supported (the owner's ruling on #587): one plain line, before anything
     // else, so before the estimate and any model call.
     if let Some(line) = camerata_server::pinned_tools::platform::run_machine_refusal(seams.tools) {

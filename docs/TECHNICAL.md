@@ -4212,7 +4212,11 @@ cached answer is written.
 call persists its prompt, client source included, in a session file, and
 "Delete source" removes only the sessions a list names (see "The session list
 on disk" below). So on the `cli` backend each pass is a saved run of its own
-(`repeatability_cmd::pass_run`): `create_pass_runs` makes both runs with
+(`repeatability_cmd::pass_run`). `run_repeatability_with` first makes `--repo`
+absolute with `repo_folders::joined_to_current_folder`, as a new `inspect` run
+does (#592): the pass runs record that folder, and `runs_covering` and
+`runs_of_project` find a run by the folder it covers, so a folder typed
+relative (`--repo .`) would leave the passes' sessions behind. `create_pass_runs` makes both runs with
 `RunStore::create` before the first pass, with the origin
 `RunOrigin::Repeatability` and the project key `repeatability-<repo key>` (so
 the passes never take a slot of the repo's saved inspections in
