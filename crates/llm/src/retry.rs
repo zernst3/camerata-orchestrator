@@ -10,7 +10,7 @@
 //! plain function of (status code / error kind, attempt number).
 //!
 //! Policy: retry 429, 529, and any 5xx, plus network/connect errors — up to
-//! [`MAX_RETRIES`] additional attempts with exponential backoff (2s, 8s, 30s), UNLESS the
+//! three additional attempts with exponential backoff (2s, 8s, 30s), UNLESS the
 //! response carries a `retry-after` header, in which case that value wins for that attempt
 //! (the server knows better than our fixed schedule), capped at [`MAX_RETRY_AFTER`]. An
 //! OVERLOADED answer (529, 503) clears more slowly than a rate limit, so it waits longer and
@@ -25,14 +25,14 @@
 //!
 //! ONE loop: [`run`] (in `retry/policy.rs`) is the only retry loop for model calls, and
 //! [`RetryPolicy`] the only policy type: every wait table lives there (#284). The API transport
-//! and the CLI backend run through it by way of [`drive`] under [`RetryPolicy::ENGINE`], each
+//! and the CLI backend run through it by way of `drive` under [`RetryPolicy::ENGINE`], each
 //! supplying one attempt as a closure and the sleeper to wait with (a test injects a recording
 //! sleeper and so never waits). The long wait for the network above them
 //! ([`crate::network_wait`]) runs it under [`RetryPolicy::NETWORK_WAIT`], and the agent finder's
 //! API transport in the server under [`RetryPolicy::AGENT_FINDER`].
 //!
 //! Same-model guarantee: this module has no notion of "model" or "fallback chain" at all —
-//! [`drive`] re-invokes the SAME attempt closure every time, so retrying can never silently
+//! `drive` re-invokes the SAME attempt closure every time, so retrying can never silently
 //! switch models the way [`crate::llm::call_with_fallback`] does. Fallback-chain routing is a
 //! distinct, higher-level concern (see [`crate::llm::is_retryable_for_chain`]) and is untouched
 //! by this module.
