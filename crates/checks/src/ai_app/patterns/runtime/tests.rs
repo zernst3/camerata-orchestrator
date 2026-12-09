@@ -810,3 +810,47 @@ fn python_that_imports_brythons_browser_module_is_not_determined() {
         Some(&Runtime::Server)
     );
 }
+
+/// Mutation kill (round 2): in a package an app router package depends on, a file outside
+/// `src/components/` keeps the general reason, and the package is not a single-page app by path
+/// even with a Vite entry.
+#[test]
+fn a_dependency_of_an_app_router_package_reads_only_its_components_with_that_reason() {
+    let files = repo(&[
+        (
+            "apps/site/package.json",
+            "{\"dependencies\": {\"next\": \"15\", \"@acme/ui\": \"*\"}}",
+        ),
+        ("apps/site/app/page.tsx", "export {};\n"),
+        (
+            "packages/ui/package.json",
+            "{\"name\": \"@acme/ui\", \"devDependencies\": {\"vite\": \"5\"}}",
+        ),
+        ("packages/ui/index.html", "<div id=\"root\"></div>\n"),
+        ("packages/ui/src/lib/format.ts", "export {};\n"),
+    ]);
+    let runtimes = RepoRuntimes::new(&files);
+    assert_eq!(
+        runtimes
+            .runtime_of("packages/ui/src/lib/format.ts")
+            .reason()
+            .map(Reason::as_str),
+        Some(NOT_SHOWN)
+    );
+}
+
+/// Mutation kill (round 2): a file that names Celery or Dramatiq only in a comment is parsed,
+/// and its `.task` or `actor` decorator from another library is still not a queue task.
+#[test]
+fn a_queue_library_named_only_in_a_comment_does_not_make_a_task() {
+    for src in [
+        "# moved off celery\nfrom acme.jobs import app\n\n@app.task\ndef a():\n    pass\n",
+        "# not dramatiq\nfrom acme.roles import actor\n\n@actor\ndef a():\n    pass\n",
+    ] {
+        assert_eq!(
+            python_runtime("app/x.py", src).value(),
+            Some(&Runtime::Server),
+            "{src}"
+        );
+    }
+}
