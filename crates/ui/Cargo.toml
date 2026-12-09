@@ -60,6 +60,13 @@ name = "clickthrough_run_delete_source"
 path = "tests/clickthrough_run_delete_source.rs"
 required-features = ["liveview-review"]
 
+# #889: "Finish deleting" on the card of a repo whose deletion left a session file. Its own binary,
+# for the same reason.
+[[test]]
+name = "clickthrough_finish_deleting"
+path = "tests/clickthrough_finish_deleting.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"

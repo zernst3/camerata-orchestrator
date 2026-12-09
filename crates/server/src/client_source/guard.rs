@@ -66,6 +66,9 @@ pub struct GuardedTarget {
     pub unpushed: Vec<Unpushed>,
     /// Registered worktrees other than the checkout itself, as git lists them.
     pub worktrees: Vec<PathBuf>,
+    /// Set for the retry of a deletion that left Claude Code session files, session lists or
+    /// saved runs behind: the plan holds only those, never a worktree or a checkout (#889).
+    pub leftovers_only: bool,
     _claim: OpGuard,
 }
 
@@ -274,20 +277,30 @@ pub async fn guard(
         stashes,
         unpushed,
         worktrees,
+        leftovers_only: false,
         _claim: claim,
     })
 }
 
 /// The target for finishing a deletion whose checkout is already gone but whose Claude Code
 /// session files, run folders or session lists were not all removed (#889). There is no checkout
-/// to guard, so the plan finds only the leftovers: R1 (the repo is the project's), R12 (nothing
-/// is running) and the repo's operation claim apply, and nothing else.
+/// to guard, so the plan finds only the leftovers: R1 (the repo is the project's), R9 (the typed name), R12
+/// (nothing is running) and the repo's operation claim apply, and the plan never holds a
+/// worktree or a checkout, whatever now stands at the old path.
 pub async fn leftovers_target(
     state: &AppState,
     project_id: &str,
     repo_param: &str,
+    confirm: &str,
 ) -> Result<GuardedTarget, Refusal> {
     let (project, repo) = project_and_repo(state, project_id, repo_param)?;
+    // R9 still applies: the typed name must be the repo's, byte for byte.
+    if confirm != repo {
+        return Err(Refusal::conflict(
+            "confirmation_mismatch",
+            format!("Type the repository name exactly as shown: {repo}."),
+        ));
+    }
     if let Some(refusal) = run_in_flight_refusal(state, &project.id, &repo) {
         return Err(refusal);
     }
@@ -310,6 +323,7 @@ pub async fn leftovers_target(
         stashes: 0,
         unpushed: Vec::new(),
         worktrees: Vec::new(),
+        leftovers_only: true,
         _claim: claim,
     })
 }

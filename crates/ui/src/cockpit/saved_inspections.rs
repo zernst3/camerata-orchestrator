@@ -164,7 +164,9 @@ pub(super) async fn delete_run_source(run_id: &str) -> Result<String, String> {
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     let message = body["message"].as_str().map(str::to_string);
     if ok {
-        Ok(message.unwrap_or_else(|| "The source code was removed from this machine.".to_string()))
+        Ok(message.unwrap_or_else(|| {
+            "The Claude Code session files of this run were removed from this machine.".to_string()
+        }))
     } else {
         Err(message.unwrap_or_else(|| "The source code could not be removed.".to_string()))
     }
@@ -817,8 +819,8 @@ mod tests {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let server = MockServer::start().await;
-        let said = "The source code was removed from this machine. Run r9 made 2 Claude Code \
-                    sessions: 2 files removed, 0 already gone. Findings and reports stay.";
+        let said = "The Claude Code session files of run r9 were removed from this machine. Its \
+                    findings, reports and any checkout stay.";
         Mock::given(method("POST"))
             .and(path("/api/inspections/r9/delete-source"))
             .respond_with(ResponseTemplate::new(200).set_body_json(
@@ -866,11 +868,7 @@ mod tests {
         click(&mut vdom, confirm[1]);
         let _ = click_listeners_after(&mut vdom, 500).await;
         let html = dioxus_ssr::render(&vdom);
-        assert!(
-            html.contains("The source code was removed from this machine."),
-            "{html}"
-        );
-        assert!(html.contains("2 Claude Code sessions"), "{html}");
+        assert!(html.contains(said), "{html}");
         assert!(
             !html.contains(">Delete source<") && !html.contains("Delete source code"),
             "the action is gone once the sessions are: {html}"
@@ -912,7 +910,7 @@ mod tests {
         let _ = click_listeners_after(&mut vdom, 500).await;
         let html = dioxus_ssr::render(&vdom);
         assert!(html.contains("was imported into a project"), "{html}");
-        assert!(!html.contains("removed from this machine"), "{html}");
+        assert!(!html.contains("were removed from this machine"), "{html}");
         assert!(
             html.contains("Delete source code"),
             "the confirmation stays: {html}"

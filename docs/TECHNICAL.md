@@ -8465,13 +8465,20 @@ A saved-run folder and a loose list are `Action::AfterSessions` steps: at execut
 unreadable list or an unconfigured Claude Code folder keeps it too), and only then removes the
 path. A session file that cannot be removed therefore leaves its list and run folder, and a retry
 finds the ids again. `delete_source` re-plans when the recorded deletion left such an item
-(`guard::leftovers_target`, no checkout needed); `delete_all` always re-plans. The saved-run cleanup
+(`guard::leftovers_target`): that target applies R1, R9 (the typed name), R12 and the operation claim,
+sets `leftovers_only`, and `purge::plan` then holds no worktree and no checkout step, whatever now
+stands at the old path. `RepoSourceStatus::Deleted.sessions_left` (the same test, `left_session_items`)
+drives the card's "Finish deleting" (`source_ui::FinishDeleting`); `delete_all` always re-plans, and its
+preview carries `extra_run_sentences` (the command line runs of the same checkouts it removes too). The saved-run cleanup
 (`run_store::prune_runs_in_with`) calls `client_source::run_sessions::remove_listed_sessions` under
 the run's lock before it removes `run.json`, and keeps the run when that fails. A run no project
 owns has its own delete: `run_sessions::delete_run_sessions` (route
 `POST /api/inspections/:id/delete-source`, `camerata run delete-source --run <id>`) refuses a run
-that belongs to a project, was imported (`InspectionStore::find_run`), is live, or whose list cannot
-be read, removes the listed sessions and then the list, and leaves the run's record and findings.
+that belongs to a project, was imported (`InspectionStore::find_run`), is live or has a list that cannot
+be read, removes the listed sessions, then the list, and leaves the run's record and findings.
+Its sentence (`RunSourceDeleted::message`) says what was done: "The Claude Code session files of run X
+were removed from this machine. Its findings, reports and any checkout stay.", or with no session
+"Run X had no Claude Code session files on this machine. Nothing was removed.".
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
 merges the run's list into the report's `provenance.model_sessions`
@@ -8479,7 +8486,8 @@ merges the run's list into the report's `provenance.model_sessions`
 seam `CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE` (compiled only under `test`/`test-support`) fails the
 job after stage 1 for `session_list_tests.rs`; the round 2 tests are in
 `client_source/session_list_round2_tests.rs`, `run_store/tests/prune_sessions.rs` and
-`crates/ui/tests/clickthrough_run_delete_source.rs`.
+`crates/ui/tests/clickthrough_run_delete_source.rs` and
+`crates/ui/tests/clickthrough_finish_deleting.rs`.
 
 Kept on purpose: the
 review draft and the inspection, both of which hold finding excerpts that are part of the delivered

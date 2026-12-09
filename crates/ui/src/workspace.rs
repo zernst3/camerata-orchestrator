@@ -14,8 +14,8 @@ use camerata_ui_core::source::{
 use dioxus::prelude::*;
 
 use crate::source_ui::{
-    DangerZone, DeletionRecordLink, FullReinspectionButton, RefetchDone, RefetchFlow,
-    RescanChangesButton,
+    DangerZone, DeletionRecordLink, FinishDeleting, FullReinspectionButton, RefetchDone,
+    RefetchFlow, RescanChangesButton,
 };
 
 /// App settings as the BFF reports them (`/api/settings`).
@@ -901,12 +901,13 @@ fn RepoCard(
         CardState::Unresolved { .. } => String::new(),
         other => badge_text(other),
     };
-    let (deleted_summary, record_id, deleted_path, deleted_sha) =
+    let (deleted_summary, record_id, deleted_path, deleted_sha, sessions_left) =
         match status.as_ref().and_then(|s| s.source.as_ref()) {
             Some(SourceView::Deleted {
                 record_id,
                 path,
                 inspected_sha,
+                sessions_left,
                 ..
             }) => (
                 match &state {
@@ -916,8 +917,9 @@ fn RepoCard(
                 record_id.clone(),
                 path.clone(),
                 inspected_sha.clone(),
+                *sessions_left,
             ),
-            _ => (String::new(), String::new(), String::new(), None),
+            _ => (String::new(), String::new(), String::new(), None, false),
         };
     let deleted = !record_id.is_empty();
     let newer = offers_rescan_changes(&state);
@@ -973,6 +975,9 @@ fn RepoCard(
                         project_id: project_id.clone(),
                         record_id: record_id.clone(),
                     }
+                }
+                if sessions_left {
+                    FinishDeleting { project_id: project_id.clone(), repo: repo.clone() }
                 }
                 if !msg().is_empty() {
                     p { class: "ws-repo-msg", "{msg}" }
@@ -2360,6 +2365,7 @@ mod tests {
             total_files: 2729,
             total_bytes: 182_900_000,
             summary: "2,729 files, 182.9 MB removed".to_string(),
+            sessions_left: false,
         }
     }
 
@@ -2395,6 +2401,21 @@ mod tests {
         let mut vdom = VirtualDom::new_with_props(harness, source);
         vdom.rebuild_in_place();
         dioxus_ssr::render(&vdom)
+    }
+
+    /// A deleted card offers "Finish deleting" exactly when the deletion left a Claude Code
+    /// session file, list or saved run behind (#889).
+    #[test]
+    fn a_deleted_card_offers_finish_deleting_only_while_sessions_are_left() {
+        let clear = render_card(deleted_source());
+        assert!(!clear.contains("Finish deleting"), "{clear}");
+        let mut left = deleted_source();
+        if let SourceView::Deleted { sessions_left, .. } = &mut left {
+            *sessions_left = true;
+        }
+        let html = render_card(left);
+        assert!(html.contains("Finish deleting"), "{html}");
+        assert!(html.contains("Re-fetch source"), "{html}");
     }
 
     #[test]

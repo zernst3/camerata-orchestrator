@@ -18,6 +18,7 @@ use camerata_llm::session_sink::{ModelSession, SessionSink};
 use super::delete::{delete_source, DeleteOutcome, DeleteRequest};
 use super::delete_project::{delete_all, DeleteAllRequest};
 use super::delete_project_tests::put_run;
+use super::records::PurgedKind;
 use super::run_sessions::delete_run_sessions;
 use super::test_support::{fixture, Fx, REPO};
 
@@ -240,7 +241,11 @@ async fn a_run_level_delete_removes_every_session_of_that_run_and_no_other() {
     );
     assert!(run.exists(), "the saved run itself and its findings stay");
     assert!(c.exists() && neighbour_dir.join("model-sessions.jsonl").exists());
-    assert!(done.message().contains("removed from this machine"));
+    assert_eq!(
+        done.message(),
+        "The Claude Code session files of run run-ffffffffffff were removed from this machine. \
+         Its findings, reports and any checkout stay."
+    );
 }
 
 #[tokio::test]
@@ -377,4 +382,148 @@ async fn import_then_project_delete_removes_the_imported_runs_sessions() {
         !a.exists() && !b.exists(),
         "the imported run's sessions are removed"
     );
+}
+
+/// A partial delete (the checkout is gone, one session file is stuck) with `run_dir` listing both
+/// sessions. Returns the stuck session file.
+async fn a_partial_delete(fx: &Fx) -> PathBuf {
+    let run_json = put_run(fx, "run-mmmmmmmmmmmm", None);
+    let _free = session_file(fx, "free", S1);
+    let stuck = session_file(fx, "stuck", S2);
+    list_sessions(&run_json, &[S1, S2]);
+    let _locked = Locked::new(stuck.parent().unwrap());
+    let first = delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the deletion ran: {r:?}"));
+    let DeleteOutcome::Done { partial, .. } = first else {
+        panic!("the purge ran");
+    };
+    assert!(partial, "a session file could not be removed");
+    stuck
+}
+
+#[tokio::test]
+async fn the_retry_never_removes_a_plain_folder_that_now_stands_at_the_checkout_path() {
+    let fx = fixture();
+    let stuck = a_partial_delete(&fx).await;
+    assert!(
+        !fx.checkout.exists(),
+        "the first delete removed the checkout"
+    );
+    // Later a plain folder (no .git) with someone's files stands where the checkout was.
+    std::fs::create_dir_all(&fx.checkout).unwrap();
+    let keep = fx.checkout.join("keep.txt");
+    std::fs::write(&keep, "not ours to delete").unwrap();
+
+    let second = delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+    assert!(
+        keep.exists(),
+        "a retry finishes the leftovers only: it never plans a checkout removal"
+    );
+    assert!(!stuck.exists(), "the stuck session is removed");
+    if let DeleteOutcome::Done { record, .. } = second {
+        assert!(
+            record
+                .items
+                .iter()
+                .all(|i| !matches!(i.kind, PurgedKind::Checkout | PurgedKind::Worktree)),
+            "{:?}",
+            record.items
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_retry_still_needs_the_typed_name() {
+    let fx = fixture();
+    let stuck = a_partial_delete(&fx).await;
+    let wrong = DeleteRequest {
+        confirm: "something-else".to_string(),
+        include_uncommitted: false,
+    };
+    let refused = delete_source(&fx.state, &fx.project_id, REPO, &wrong).await;
+    let Err(refusal) = refused else {
+        panic!("a retry with the wrong name must be refused");
+    };
+    assert_eq!(refusal.code, "confirmation_mismatch", "{refusal}");
+    assert!(stuck.exists(), "nothing was removed by the refused retry");
+}
+
+#[tokio::test]
+async fn a_run_level_delete_of_a_run_with_no_sessions_says_nothing_was_removed() {
+    let fx = fixture();
+    let _run = put_run(&fx, "run-nnnnnnnnnnnn", None);
+
+    let done = delete_run_sessions(&fx.state, "run-nnnnnnnnnnnn")
+        .await
+        .unwrap();
+
+    assert_eq!(done.removed.sessions, 0);
+    assert_eq!(
+        done.message(),
+        "Run run-nnnnnnnnnnnn had no Claude Code session files on this machine. Nothing was removed."
+    );
+}
+
+#[tokio::test]
+async fn the_project_delete_confirmation_names_the_command_line_runs_it_will_also_remove() {
+    use axum::extract::{Path as AxPath, State};
+    let fx = fixture();
+    // Two command line runs of the project's checkout (they belong to no project).
+    let one = put_run(&fx, "run-oooooooooooo", None);
+    let two = put_run(&fx, "run-pppppppppppp", None);
+    let _ = (&one, &two);
+
+    let resp = super::delete_project::delete_all_preview(
+        State(fx.state.clone()),
+        AxPath(fx.project_id.clone()),
+    )
+    .await;
+    let body = axum::body::to_bytes(
+        axum::response::IntoResponse::into_response(resp).into_body(),
+        usize::MAX,
+    )
+    .await
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let said: Vec<String> = v["plan"]["extra_run_sentences"]
+        .as_array()
+        .expect("the plan carries the sentences")
+        .iter()
+        .map(|s| s.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].starts_with("This also removes 2 command line runs of the same checkout"),
+        "{said:?}"
+    );
+    assert!(
+        said[0].contains("run-oooooooooooo") && said[0].contains("run-pppppppppppp"),
+        "{said:?}"
+    );
+    assert!(one.exists() && two.exists(), "a preview removes nothing");
+}
+
+#[tokio::test]
+async fn the_source_status_says_when_a_deleted_repo_still_has_sessions_left() {
+    let fx = fixture();
+    let stuck = a_partial_delete(&fx).await;
+    let status = super::status::source_status(&fx.state, &fx.project_id, REPO).await;
+    let super::status::RepoSourceStatus::Deleted { sessions_left, .. } = status else {
+        panic!("the repo reads as deleted");
+    };
+    assert!(sessions_left, "a session file is still on disk");
+
+    // Finishing the delete clears it.
+    delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+    assert!(!stuck.exists());
+    let status = super::status::source_status(&fx.state, &fx.project_id, REPO).await;
+    let super::status::RepoSourceStatus::Deleted { sessions_left, .. } = status else {
+        panic!("the repo reads as deleted");
+    };
+    assert!(!sessions_left, "nothing is left to finish");
 }

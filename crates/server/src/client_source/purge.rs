@@ -164,7 +164,11 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
 
     // Worktrees, then the checkout. A worktree that lives inside the checkout is counted by its
     // own step and skipped by the checkout's walk, so no file is counted twice.
-    let worktrees = target.worktrees.clone();
+    let worktrees = if target.leftovers_only {
+        Vec::new()
+    } else {
+        target.worktrees.clone()
+    };
     for wt in &worktrees {
         let wt = wt.clone();
         let totals = tokio::task::spawn_blocking({
@@ -184,24 +188,26 @@ pub async fn plan(state: &AppState, target: &GuardedTarget) -> PurgePlan {
             action: Action::Worktree(wt),
         });
     }
-    let inside = worktrees_inside(&target.path, &worktrees);
     let checkout = target.path.clone();
-    let totals = tokio::task::spawn_blocking({
-        let checkout = checkout.clone();
-        move || walk_totals(&checkout, &inside)
-    })
-    .await
-    .unwrap_or((0, 0));
-    steps.push(PurgeStep {
-        item: PurgedItem {
-            kind: PurgedKind::Checkout,
-            path: checkout.to_string_lossy().into_owned(),
-            files: totals.0,
-            bytes: totals.1,
-            outcome: PurgeOutcome::Planned,
-        },
-        action: Action::Checkout(checkout.clone()),
-    });
+    if !target.leftovers_only {
+        let inside = worktrees_inside(&target.path, &worktrees);
+        let totals = tokio::task::spawn_blocking({
+            let checkout = checkout.clone();
+            move || walk_totals(&checkout, &inside)
+        })
+        .await
+        .unwrap_or((0, 0));
+        steps.push(PurgeStep {
+            item: PurgedItem {
+                kind: PurgedKind::Checkout,
+                path: checkout.to_string_lossy().into_owned(),
+                files: totals.0,
+                bytes: totals.1,
+                outcome: PurgeOutcome::Planned,
+            },
+            action: Action::Checkout(checkout.clone()),
+        });
+    }
 
     // The server's incremental-scan cache.
     let cached = state.scan_cache.peek_repo(&target.project_id, &target.repo);

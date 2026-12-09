@@ -121,11 +121,11 @@ fn delete_source_removes_every_session_of_the_run_and_no_other() {
 
     let said = text(&out);
     assert!(out.status.success(), "{said}");
+    assert!(said.contains("were removed from this machine."), "{said}");
     assert!(
-        said.contains("The source code was removed from this machine."),
+        said.contains("Its findings, reports and any checkout stay."),
         "{said}"
     );
-    assert!(said.contains("2 Claude Code sessions"), "{said}");
     assert!(
         !a.exists() && !b.exists(),
         "both sessions of the run are gone"

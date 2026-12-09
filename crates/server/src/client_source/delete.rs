@@ -73,7 +73,7 @@ pub async fn delete_source(
 
     let requested_at = now_rfc3339();
     let target = if retry_leftovers {
-        leftovers_target(state, project_id, repo_param).await?
+        leftovers_target(state, project_id, repo_param, &req.confirm).await?
     } else {
         guard(
             state,
@@ -144,7 +144,7 @@ pub async fn delete_source(
 
 /// Whether the record has a Claude Code session file, session list or saved run that could not be
 /// removed (#889).
-fn left_session_items(record: &DeletionRecord) -> bool {
+pub(super) fn left_session_items(record: &DeletionRecord) -> bool {
     record.items.iter().any(|i| {
         !i.outcome.is_clear()
             && matches!(

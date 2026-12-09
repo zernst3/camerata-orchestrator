@@ -599,7 +599,7 @@ enum RunAction {
     /// the run's own list names (their prompts hold the client's source), then the list. The
     /// run's findings and reports stay, and no other run's sessions are touched. Refused with the
     /// reason when the run belongs to a project or was imported into one (that project's own
-    /// "Delete source" reaches its sessions), when a process is working on it, or when its list
+    /// "Delete source" reaches its sessions), when a process is working on it or when its list
     /// cannot be read. When a session file cannot be removed the list is kept: run it again.
     DeleteSource {
         /// The run's id, as `camerata inspect` printed it.

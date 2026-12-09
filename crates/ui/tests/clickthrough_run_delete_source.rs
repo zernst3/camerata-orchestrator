@@ -125,10 +125,13 @@ fn delete_source_on_a_saved_runs_row_removes_its_session_files() {
     stack.click(".saved-run-delete-confirm-button", "Delete source code");
     stack.wait_text(
         ".saved-run-delete-result",
-        "The source code was removed from this machine.",
+        "were removed from this machine.",
     );
     let said = stack.text(".saved-run-delete-result");
-    assert!(said.contains("2 Claude Code sessions"), "{said}");
+    assert!(
+        said.contains("Its findings, reports and any checkout stay."),
+        "{said}"
+    );
     assert!(
         !session_path(FIRST).exists() && !session_path(SECOND).exists(),
         "both session files are gone"

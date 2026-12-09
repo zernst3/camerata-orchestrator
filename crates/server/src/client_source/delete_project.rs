@@ -303,6 +303,9 @@ struct Built {
     kept: Vec<KeptItem>,
     /// Work that exists only in a checkout and goes with it.
     losses: Vec<Loss>,
+    /// Ids of saved command line runs of the same checkouts that belong to no project: the
+    /// delete removes them too, and the confirmation says so before anything is deleted (#889).
+    extra_runs: Vec<String>,
     not_reached: Vec<String>,
 }
 
@@ -324,6 +327,22 @@ impl Loss {
             if n == 1 { "change" } else { "changes" },
             if m == 1 { "commit" } else { "commits" },
         )
+    }
+}
+
+/// The confirmation's line about the command line runs the delete takes along: those of the same
+/// checkouts that belong to no project. Empty when there are none.
+pub fn extra_runs_sentence(runs: &[String]) -> Vec<String> {
+    match runs.len() {
+        0 => Vec::new(),
+        1 => vec![format!(
+            "This also removes 1 command line run of the same checkout ({}), with its Claude Code session files.",
+            runs[0]
+        )],
+        n => vec![format!(
+            "This also removes {n} command line runs of the same checkout ({}), with their Claude Code session files.",
+            runs.join(", ")
+        )],
     }
 }
 
@@ -412,6 +431,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
     let mut blocked = Vec::new();
     let mut kept = Vec::new();
     let mut losses: Vec<Loss> = Vec::new();
+    let mut extra_runs: Vec<String> = Vec::new();
     let mut blocked_repos: HashSet<String> = HashSet::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
 
@@ -593,6 +613,11 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
             ));
         }
         for dir in runs.mine {
+            if let Ok(record) = crate::run_store::read_record_in(&dir) {
+                if record.project_id.is_none() {
+                    extra_runs.push(record.run_id);
+                }
+            }
             let list = crate::session_lists::run_list_path(&dir);
             session_lists.push(("saved run".to_string(), dir, list));
         }
@@ -859,6 +884,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
         blocked,
         kept,
         losses,
+        extra_runs,
         not_reached,
     })
 }
@@ -1241,6 +1267,7 @@ pub async fn delete_all(
         blocked,
         kept,
         losses,
+        extra_runs: _,
         not_reached,
     } = built;
 
@@ -1477,6 +1504,8 @@ pub async fn delete_all_preview(
             "kept": built.kept,
             "losses": built.losses,
             "loss_sentences": built.losses.iter().map(Loss::sentence).collect::<Vec<_>>(),
+            "extra_runs": built.extra_runs,
+            "extra_run_sentences": extra_runs_sentence(&built.extra_runs),
             "warnings": built.blocked.iter().map(|b| match &b.outcome {
                 PurgeOutcome::Failed { error } => format!("{}: {error}", b.path),
                 _ => b.path.clone(),

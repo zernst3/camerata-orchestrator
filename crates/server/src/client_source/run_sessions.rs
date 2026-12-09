@@ -125,23 +125,15 @@ pub struct RunSourceDeleted {
 impl RunSourceDeleted {
     /// The one plain sentence the result line and the command line print.
     pub fn message(&self) -> String {
-        let r = &self.removed;
-        if r.sessions == 0 {
+        if self.removed.sessions == 0 {
             return format!(
-                "The source code was removed from this machine. Run {} had made no Claude Code \
-                 session, so there was nothing to remove.",
+                "Run {} had no Claude Code session files on this machine. Nothing was removed.",
                 self.run_id
             );
         }
         format!(
-            "The source code was removed from this machine. Run {} made {} Claude Code session{}: \
-             {} file{} removed, {} already gone. Findings and reports stay.",
-            self.run_id,
-            r.sessions,
-            if r.sessions == 1 { "" } else { "s" },
-            r.files_removed,
-            if r.files_removed == 1 { "" } else { "s" },
-            r.already_gone,
+            "The Claude Code session files of run {} were removed from this machine. Its findings, reports and any checkout stay.",
+            self.run_id
         )
     }
 }

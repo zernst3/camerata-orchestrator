@@ -50,6 +50,10 @@ pub enum SourceView {
         /// The server's one-line account of what was removed ("2,729 files, 182.9 MB removed").
         #[serde(default)]
         summary: String,
+        /// The deletion left a Claude Code session file, session list or saved run behind: the
+        /// card offers "Finish deleting" (#889).
+        #[serde(default)]
+        sessions_left: bool,
     },
     /// Nothing on disk and no deletion on record: the pre-existing "not cloned / not linked".
     Unresolved {
@@ -447,6 +451,7 @@ mod tests {
             total_files: 2729,
             total_bytes: 182_900_000,
             summary: "2,729 files, 182.9 MB removed".to_string(),
+            sessions_left: false,
         };
         let s = card_state(&deleted);
         assert_eq!(badge_text(&s), "Source deleted on 24 Oct 2026");
