@@ -3649,8 +3649,18 @@ pub(crate) async fn start_audit_job(
                     Ok((store, _estimate)) => {
                         // The baseline the run started from, not one an attempt since replaced.
                         prior = store.load_prior_manifest();
-                        // The spend limit counts the whole run: the stored replies' cost joins it.
-                        run_controls.stored_spend_usd = store.stored_usd();
+                        // The spend limit counts the whole run: the stored replies' cost joins it,
+                        // the finder's stored pieces included. A stored reply that cannot be
+                        // priced refuses a resume under a limit (#576).
+                        run_controls.stored_spend_usd =
+                            match store.stored_usd_for_limit(run_controls.max_cost_usd) {
+                                Ok(usd) => usd,
+                                Err(why) => {
+                                    store.discard_segment();
+                                    body_jobs.fail(&body_jid, why);
+                                    return;
+                                }
+                            };
                         // The run keeps the finder it started with, whatever the project's
                         // setting is now (a mid-run switch would mix two finders' work).
                         if let Some(notice) = store.hold_finder(&mut run_controls) {

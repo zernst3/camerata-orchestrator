@@ -186,6 +186,53 @@ The reader asks again only when the reader itself is rebuilt differently (a Rust
 update, or a different build mode); run step 2 again then. Setting `CAMERATA_NO_KEYCHAIN=1`
 turns all of this off.
 
+### Container tool (for a client's tests)
+
+Not in the app yet: the container runner is built, and the run settings that select it are being
+built. When they land, a client's code is never built or tested on your machine directly: when a
+client Fix run checks its work, the client's install, build and tests run in a container. Install
+one Docker-compatible tool: **OrbStack**, **Colima** and **Docker Desktop** each give you the
+`docker` command; **Podman** and **nerdctl** work too. Start it before the run. If you use Podman
+or nerdctl, set the container command to `podman` or `nerdctl`.
+
+What the container gets: a copy of the repository (not your checkout itself; the copy is deleted
+afterwards) without its git data and none of your environment variables. Files that are secret by
+convention stay out of the copy: `.env` files, keys and certificates, private SSH keys,
+`.git-credentials`, `.netrc`, `.pypirc`, the registry configs `.npmrc` and `.yarnrc.yml` (they
+often hold a registry token) and any file with "secret" or "credentials" in its name unless it
+has a source code extension (`config/secrets.yml`, `secrets.tfvars`, `credentials.json` and a
+bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). A job can opt a named left-out file back
+in, for a private registry or a test fixture that really needs it. The run record names every file
+left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
+and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A
+client test that needs a `.env.test` file must create it itself. Before anything is copied, the
+container command must answer with a container engine's version: a command that only exits
+cleanly (`true`, `echo`) is refused with "not a container engine".
+
+Only the install step has network, and it can reach anything your machine can reach, including
+services running on your machine; the build and the tests run with none. Each step runs in its own
+container, and only the copy of the repository carries over from one step to the next, so the
+install step must put what the build and the tests need inside the project folder (`npm ci` does;
+for pip, cargo, Go, Maven or Bundler, point the tool's install folder into the project).
+
+Each step has a time limit; a step past it is stopped and the run says "Could not run: timed out
+after N minutes." A step that writes more than the copy size cap into its copy is stopped the same
+way. The cap measures the copy of the repository only: what a step writes elsewhere in its
+container (`/tmp`, its home folder) is not measured, so the cap does not bound the disk, and the
+container runner is not used on a client inspection until that is bounded. The output the step wrote
+before it was stopped is kept for you in the run record; the client never sees it. Stopping a run
+part way also stops and removes its container, and only then deletes the copy. With Colima, the copy
+is made in your system's temporary folder, which Colima does not share by default; if a run says
+the container could not see the copy, share that folder with Colima or use OrbStack or Docker
+Desktop.
+
+Readiness will show a **Container tool** row (found, with the tool's name, or blocked with what to
+install or start) before any model call, a client run that asks to test on your machine will be
+refused with "Client tests run only in a container." and **Settings, This project, Limits** will
+hold the container command, the install timeout (default 10 minutes), the test timeout (default 15
+minutes), the output size cap (default 1 MiB), the container's memory (default 4096 MiB), CPU
+(default 2) and process (default 512) limits and the copy size cap (default 10 GiB).
+
 **Local-first:** Camerata stores only configs + pointers (JSON in the operator's OS app-data dir:
 `projects.json`, `settings.json`, and one `onboarding-draft-<project>.json` per project); the repo code lives on the operator's own
 machine. Each repo a project references must resolve to a local git checkout (see §5).
@@ -3563,13 +3610,25 @@ problem once except All source rows. The full list, with the glossary, is in
 action in one repo, not one lockfile. A direct dependency gets "Upgrade <package> to >= <version>",
 with the highest fixed version among its advisories, and the fix lists every advisory that upgrade
 closes, across every lockfile of the repo. A package that comes in through another package is grouped
-under the direct dependency that brings it in. The lockfile does not say which release of that
-dependency ships the fix and the registry is not asked, so the fix names the lowest fixed version of
-the package with the advisory and offers an override as the alternative. A package no direct
-dependency reaches gets an override fix (unless a workspace folder pattern could not be read, when
-the fix says to upgrade the package and makes no claim about who brings it in), and an advisory with
-no fixed version yet gets its own fix. Direct and transitive status is read from `package-lock.json`
-and `npm-shrinkwrap.json` (lockfile version 2 and 3, workspace members included) and classic
+under the direct dependency that brings it in, at any depth, and its fix tells you to act on that
+parent, not to install the package yourself, because the package manager picks the version inside
+the version ranges of the parent's dependency tree. The fix names the parent, its version in your
+lockfile, the package with the advisory and the lowest version that fixes it, for example: "Upgrade
+web from version 1.0.0 to a version that pulls in qs 6.2.0 or later. qs is not a direct dependency.
+It comes in through web, so web is the package to upgrade." The inspection does not look up which
+release of the parent does that. If the version ranges inside the parent's dependency tree already
+allow the fixed version (when qs comes in through body-parser, which web depends on, the range that
+matters is body-parser's), updating the lockfile is enough. Otherwise check the parent's releases
+for one that does, and if none does yet, add an override for the package until one ships. Each
+advisory's own fix in the app and its What to do cell on the Dependencies sheet name that
+advisory's lowest fixed version. The fix, its worked example and the PDF use the same wording but
+name every package the parent brings in, each with the highest of its lowest fixed versions: two
+advisories of qs fixed in 6.0.4 and 6.2.0 have rows that name 6.0.4 and 6.2.0, and a fix that names
+qs 6.2.0. A package no direct dependency reaches gets an override fix (unless a workspace folder
+pattern could not be read, when the fix says to upgrade the package and makes no claim about who
+brings it in), and an advisory with no fixed version yet gets its own fix. Direct and transitive
+status is read from `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3,
+workspace members included) and classic
 `yarn.lock` (with the workspace members the root `package.json` lists as folders or `folder/*`),
 each with the `package.json` beside it; other lockfiles group by package. The Fix plan counts a
 dependency fix's places by package in a lockfile, not by advisory, and a fix whose advisories were
@@ -3578,6 +3637,12 @@ its fix but does not set the fix's severity or order and is not counted in its p
 no model and `--recheck-saved` applies it to a saved inspection. It stores the result on each row,
 so a saved report regroups without the folders again. The Fix ids of the
 dependency advisories change when a saved inspection is regrouped, so regroup before reviewing.
+
+**A dependency audit that did not run names its repo.** When the dependency audit could not run on a
+repo, the report, the workbook and `json/inspection.json` say so for that repo by name, for example
+"Dependency audit (osv-scanner) did not run on acme/api", in a one-repo package too. An inspection
+saved before notes carried their repo says "this repo" when it has one repo, and "one of the repos in
+this inspection" when it has several, because it cannot say which.
 
 **Development-only advisories are lowered one level.** An advisory in a package that only builds,
 tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
@@ -3679,17 +3744,43 @@ camerata inspect --resume latest          # the newest run that still has work l
 
 A resume first prints what remains and what it should cost (only the remaining work, as an upper
 estimate), then sends only the model calls that were not stored as good and builds the report and
-the export from everything. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
+the export from everything. The estimate comes from the run's own pre-flight figures, at API prices:
+a run whose first attempt stored nothing is priced from its pre-flight estimate, never at $0.00. With
+the agent finder a line of its own counts the finder's pieces: "finder: 3 piece(s) stored and not run
+again; 2 to run". Only finished pieces count. A piece the model refused (or one that stopped in a
+way that repeats) runs again as two halves. A finished half counts as half a piece ("1.5
+piece(s) stored"). Work that nothing prices is named after "not priced:" and the figure then reads "at
+least" (or "not known"); only a resume with no model work left reads "up to $0.00". An estimate that
+is not known does not stop the resume. Under a spend limit the resume says so: "Estimate not known.
+The run stops if it reaches your spend limit." The limit is checked before every model call of the
+resume, so the run stops there. The operator may give `--export` and `--max-cost-usd` again. The spend limit counts the **whole run, stored
 replies included**: the resume prints the stored spend beside the limit before any call ("$X is already
 spent, so $Y remain for what is left to do", or, when the stored replies already reach the limit, "no
 further call will be sent. Raise the limit by what you are willing to spend on what remains"). Set it
-to the stored spend plus what the operator will allow for the rest. Everything else is the saved run's.
+to the stored spend plus what the operator will allow for the rest. The stored spend includes the
+agent finder's finished pieces. When a stored reply recorded no cost and its model has no list price,
+the stored spend cannot be worked out, and a resume under a spend limit is refused before any call
+("cannot be resumed under its spend limit ... Start the inspection again to run it under a limit").
+Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
 another commit; a file was edited or added; the models or the rules differ; or this is another
 build of Camerata (the build that starts an inspection must finish it: a different commit, a build
 with uncommitted changes where the run began clean, or changed prompts or rule library all refuse). It also refuses while another process works on the same run. A run that is
 already complete says so and does nothing.
+
+A run saves each `--repo` folder as a full path when it starts, even when the operator typed it
+relative to the current folder (`--repo acme-repo`). A resume, a rerun (`--rerun-deterministic`)
+and a recheck (`--recheck-saved`) read that saved folder, so each can be run from any folder. Each
+refuses, naming the folder, when the saved folder is not there now (put it back where it was or
+start a new run) and when the run was saved by an older build that kept the path as typed (start a
+new run). `--repo .` is named for the folder it names (it was named `repo`), in `camerata count`
+and `--plan-only` too, so write an exclusion pattern for it as `<folder name>/...`; a run given an old `repo/...`
+pattern is refused with the pattern and the name to write instead.
+`--repo ..` is still named `repo`, because `..` names no folder of its own; give `--repo-name` to
+name it.
+The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
+package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
 
 A client export is written only when every part is complete. While a part has failed or has not
 run, the export is refused (nothing is written) and the run stays resumable. `--internal` still

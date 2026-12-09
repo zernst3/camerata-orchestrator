@@ -16,8 +16,13 @@ pub const CAUSE_PROJECTED: &str = "the run was paused because its projected cost
 /// The file in the run folder that holds the latest checkpoint.
 pub const CHECKPOINT_FILE: &str = "cost_checkpoint.json";
 
+/// The file in the run folder that holds the plan the run's pre-flight priced, kept when the run
+/// starts so a resume can price the pieces it leaves (#576).
+pub const PREFLIGHT_PLAN_FILE: &str = "preflight_plan.json";
+
 /// The pre-flight figures the projection falls back on. All dollars.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CheckpointPlan {
     /// The pieces the whole run plans (every repository). The projection never counts fewer than
     /// this, so the repositories not begun yet are priced.
@@ -37,6 +42,27 @@ pub struct CheckpointPlan {
 type SinkFn = dyn Fn(&CostCheckpoint) + Send + Sync;
 
 impl CheckpointPlan {
+    /// Keep this plan in the run folder as the plan the run's pre-flight priced. Only the first
+    /// plan is kept: a resume, which starts from what the earlier attempt left, never replaces
+    /// it. Best effort, like the checkpoint itself: a plan that cannot be written leaves a resume
+    /// without it, and the resume then says the finder's pieces are not priced.
+    pub fn save_preflight(&self, folder: &std::path::Path) {
+        let path = folder.join(PREFLIGHT_PLAN_FILE);
+        if path.exists() {
+            return;
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(self) {
+            let _ = crate::run_store::write_atomic(&path, &bytes);
+        }
+    }
+
+    /// The plan the run in `folder` kept when its pre-flight priced it, if it kept one.
+    #[must_use]
+    pub fn preflight_of(folder: &std::path::Path) -> Option<Self> {
+        let bytes = std::fs::read(folder.join(PREFLIGHT_PLAN_FILE)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
     /// The plan a resume starts from: the checkpoint the earlier attempt left in the run folder
     /// (pieces = done + left, per piece = spent / done). `None` when it holds nothing to go on.
     #[must_use]
