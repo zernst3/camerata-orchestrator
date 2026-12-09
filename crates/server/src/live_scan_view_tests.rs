@@ -205,3 +205,51 @@ fn the_usage_meter_and_the_scans_own_spend_show_the_same_figure() {
         );
     });
 }
+
+/// The job reads done only once its run has let go of the run's folder: the cockpit offers Run
+/// what remains the moment the job ends, and a resume refuses a run whose folder is still held
+/// ("being worked on right now"). Before the fix the job read done while the run's last handles
+/// still held the folder, for a moment that a loaded machine stretches (CI on #932).
+#[test]
+#[serial_test::serial(process_env)]
+fn the_job_reads_done_only_once_its_run_has_let_go_of_the_folder() {
+    on_big_stacks(async {
+        if !camerata_test_env::python3_on_path_for(
+            "the_job_reads_done_only_once_its_run_has_let_go_of_the_folder",
+        ) {
+            return;
+        }
+        let rig = rig();
+        let job_id = crate::ai_audit::agent_finder::run::with_agent_override(
+            Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>,
+            start_audit_job(&rig.state, request(None), AuditJobOptions::default()),
+        )
+        .await;
+        let started = std::time::Instant::now();
+        let job = loop {
+            let job = rig.state.jobs.get(&job_id).expect("the job exists");
+            if job.status != "running" {
+                break job;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(300),
+                "the job did not end"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        };
+        // Read at once, the moment the job reads done.
+        let run_id = job
+            .report
+            .as_ref()
+            .and_then(|r| r.run_id.clone())
+            .expect("the scan was saved as a run");
+        let liveness = crate::run_store::liveness_of(&crate::run_store::runs_dir().join(&run_id));
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        assert_ne!(
+            liveness,
+            crate::run_store::Liveness::Live,
+            "the job reads done while its run still holds the run's folder, so Run what remains \
+             would be refused as being worked on right now"
+        );
+    });
+}

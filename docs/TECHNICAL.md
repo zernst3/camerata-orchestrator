@@ -1282,6 +1282,14 @@ follows the job (`UsageMeter::follow_job`, `usage_meter/app_signals.rs`), and ev
 ends (`Shared::run_shown` and `follow_up_shown` in `agent_finder/run/piece.rs`) counts as
 activity. A call still waiting on the provider does not, so a hung call still reads as a stall.
 
+An inspection job reads `done` only once its run has let go of the run's folder: the job body
+drops its handles on the run (the run store, the model seam, the run's control and the cancel
+watch, which holds the control until the runtime drops its aborted task) and waits for the folder's
+lock to be free (`jobs::wait_for_run_let_go`, bounded at 10 s) before `JobStore::finish`. Before,
+the job could read done while the lock was still held, and a resume started at once (Run what
+remains) was refused as "being worked on right now". The job's failure paths still end the job
+before the run lets go.
+
 ### Stall policy: alert vs. cancel
 
 `StallPolicy` (defined in `crates/server/src/`) is keyed off `RunKind`:
