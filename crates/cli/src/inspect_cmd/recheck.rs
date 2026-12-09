@@ -191,12 +191,9 @@ async fn derive(
              rechecks runs started from the command line"
         )));
     }
-    let mut args: InspectArgs = serde_json::from_value(record.args.clone()).map_err(|e| {
-        InspectError::Failed(format!(
-            "run {run_id} did not save the arguments it was started with ({e}); it cannot be \
-             rechecked"
-        ))
-    })?;
+    // #592: restored like a resume and a rerun, so a run saved with a relative repo folder is
+    // refused rather than read against this process's current folder.
+    let mut args = super::repo_folders::saved_args(&run_id, &record.args)?;
     let released = args.export.clone();
     if let Some(export) = export {
         args.export = export;

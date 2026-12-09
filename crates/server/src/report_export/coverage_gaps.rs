@@ -667,7 +667,7 @@ pub fn dependency_gaps(report: &crate::onboard::ScanReport) -> Vec<String> {
             .filter(|n| n.tool == "osv-scanner")
             .filter(|n| !crate::dep_audit::note_proves_clean(n))
             .map(|n| {
-                let rendered = crate::dep_audit::client_note_message(&n.message);
+                let rendered = crate::dep_audit::client_note_text(n, report.repos.len());
                 let message = rendered.trim();
                 let mut chars = message.chars();
                 match chars.next() {

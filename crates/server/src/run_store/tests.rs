@@ -4416,3 +4416,7 @@ mod lock_order;
 /// #889: the cleanup removes a run's Claude Code session files before the run's folder.
 #[path = "tests/prune_sessions.rs"]
 mod prune_sessions;
+
+/// Issue 576: what a resume says it will cost, and what it counts as already spent.
+#[path = "tests/resume_cost.rs"]
+mod resume_cost;
