@@ -1,0 +1,77 @@
+# The framework registry (#480, epic #386): every framework a rule's `[[frameworks]]` mapping
+# may name. One place to edit. The corpus gates in `crates/rules/src/frameworks.rs` check every
+# mapping against it: the id is listed here and not retired, the reference matches one of the
+# framework's forms, the url is https on one of its publisher hosts and the `confirmed` date is
+# real, not in the future and inside the freshness window of `CORPUS_FRESHNESS.toml`.
+#
+# Each entry, under `[frameworks.<id>]`:
+#
+#   name       the framework's display name, as its publisher writes it
+#   edition    the edition or version this id stands for
+#   hosts      the publisher's hosts; a mapping's url must be https on one of them (exact match)
+#   forms      the reference forms. Literal text plus number tokens:
+#                {n}       a whole number from 1 up, no leading zero (1, 12, 113)
+#                {a..b}    a whole number from a to b; written with a leading zero ({01..10})
+#                          it must have exactly that many digits (01 to 10, not 1)
+#              A number token may not be followed straight away by a digit or another token.
+#   retired_by (only on a retired edition) the id of the edition that replaced it. A mapping to
+#              a retired edition fails, naming the current one.
+#
+# Confirmation stays a human step: nothing here fetches the publisher's pages.
+
+[frameworks.eu-ai-act]
+name = "EU AI Act"
+edition = "Regulation (EU) 2024/1689"
+hosts = ["eur-lex.europa.eu"]
+forms = ["Article {1..113}", "Article {1..113}({n})"]
+
+[frameworks.nist-ai-rmf]
+name = "NIST AI Risk Management Framework"
+edition = "1.0 (NIST AI 100-1)"
+hosts = ["nvlpubs.nist.gov", "www.nist.gov", "airc.nist.gov"]
+forms = [
+    "GOVERN {n}.{n}",
+    "MAP {n}.{n}",
+    "MEASURE {n}.{n}",
+    "MANAGE {n}.{n}",
+]
+
+[frameworks.nist-ai-600-1]
+name = "NIST AI RMF Generative AI Profile"
+edition = "NIST AI 600-1"
+hosts = ["nvlpubs.nist.gov", "www.nist.gov", "airc.nist.gov"]
+forms = [
+    "GV-{n}.{n}-{001..999}",
+    "MP-{n}.{n}-{001..999}",
+    "MS-{n}.{n}-{001..999}",
+    "MG-{n}.{n}-{001..999}",
+]
+
+[frameworks.iso-iec-42001]
+name = "ISO/IEC 42001"
+edition = "2023"
+hosts = ["www.iso.org"]
+forms = [
+    "Clause {4..10}",
+    "Clause {4..10}.{n}",
+    "Clause {4..10}.{n}.{n}",
+    "A.{2..10}.{n}",
+]
+
+[frameworks.owasp-llm-2025]
+name = "OWASP Top 10 for LLM Applications"
+edition = "2025"
+hosts = ["genai.owasp.org", "owasp.org"]
+forms = ["LLM{01..10}:2025"]
+
+[frameworks.owasp-llm-2026]
+name = "OWASP Top 10 for LLM Applications"
+edition = "2026"
+hosts = ["genai.owasp.org", "owasp.org"]
+forms = ["LLM{01..10}:2026"]
+
+[frameworks.owasp-agentic-2026]
+name = "OWASP Top 10 for Agentic Applications"
+edition = "2026"
+hosts = ["genai.owasp.org", "owasp.org"]
+forms = ["ASI{01..10}:2026"]

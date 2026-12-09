@@ -101,7 +101,7 @@ fn every_rule(rule_ids: &[String]) -> Input {
 }
 
 /// Every client surface of `input`'s export: the PDF data, `json/inspection.json` and the
-/// workbook (as #584's harness reads them), and every `json/` and `csv/` dataset.
+/// workbook (as #584's harness reads them) plus every `json/` and `csv/` dataset.
 fn export_all(
     input_report: &ScanReport,
     dispositions: &HashMap<String, DispositionWire>,

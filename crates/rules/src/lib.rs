@@ -36,7 +36,11 @@ mod freshness;
 pub mod severity_bounds;
 
 mod frameworks;
-pub use frameworks::{FrameworkRef, FRAMEWORK_RELATIONS};
+pub use frameworks::{
+    frameworks_registry_path, rules_with_invalid_framework_refs, rules_with_stale_framework_refs,
+    FrameworkEntry, FrameworkRef, FrameworkRegistry, FrameworkRegistryError, ReferenceForm,
+    FRAMEWORK_RELATIONS,
+};
 pub use freshness::{
     client_rules_last_reviewed, confirm_domain, confirm_in_text, corpus_freshness_path,
     days_from_civil, effective_review_date, format_staleness_nag, parse_ymd, CorpusFreshness,
@@ -2445,7 +2449,7 @@ fn collect_unknown_keys(
 ///
 /// Walks EVERY nesting level against the vocabularies above: rule-level, `[decision]`,
 /// `[[option]]` (and each option's `escalation` inline table), `[[sources]]`, `[[frameworks]]`
-/// (#479, located by rule id as well as file), `[verified]`, and `[[stack_exception]]`.
+/// (#479, located by rule id as well as file), `[verified]` and `[[stack_exception]]`.
 ///
 /// A file that fails to parse as TOML at all is NOT reported here — that is a different defect
 /// (gotcha 10) with a different owner: `load_corpus`'s own error, which the test suite's
