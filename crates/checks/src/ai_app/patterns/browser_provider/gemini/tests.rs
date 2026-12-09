@@ -818,11 +818,6 @@ fn header_values_the_file_does_not_show_are_not_assessed() {
             "a literal header",
             "export const ai = new GoogleGenAI({ httpOptions: { headers: { \"X-Trace\": id } } });\n",
         ),
-        (
-            "a bound literal header",
-            "const headers = { \"X-Trace\": id };\n\
-             export const ai = new GoogleGenAI({ httpOptions: { headers } });\n",
-        ),
     ] {
         let src = format!(
             "\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{body}"
@@ -851,4 +846,92 @@ fn a_no_break_space_reads_as_a_space_at_each_slice_site() {
                const\u{a0}acme = require(\"acme-sdk\");\n\
                const o = new acme.GoogleGenAI({ apiKey: k });\n";
     assert!(one(COMPONENT, src).is_empty(), "another package");
+}
+
+/// Only inline header and options literals count as shown: a bound name, a spread, a write after
+/// the binding or a shadowing parameter makes the options not shown, even when every literal
+/// holds nothing that looks like a key. A chain of bound keyless literals is therefore not
+/// assessed too (pinned here), and the same literals written inline stay silent.
+#[test]
+fn only_inline_header_and_options_literals_count_as_shown() {
+    for (what, body) in [
+        (
+            "a bound chain with a key header",
+            "const headers = { \"x-goog-api-key\": key };\nconst httpOptions = { headers };\n\
+             export const ai = new GoogleGenAI({ httpOptions });\n",
+        ),
+        (
+            "a spread in a bound header literal",
+            "const headers = { ...authHeaders, \"X-Client\": \"web\" };\n\
+             export const ai = new GoogleGenAI({ httpOptions: { headers } });\n",
+        ),
+        (
+            "a bound options literal with a spread",
+            "const http = { ...base };\n\
+             export const ai = new GoogleGenAI({ httpOptions: http });\n",
+        ),
+        (
+            "an index write after the binding",
+            "const headers = {};\nheaders[\"x-goog-api-key\"] = key;\n\
+             export const ai = new GoogleGenAI({ httpOptions: { headers } });\n",
+        ),
+        (
+            "Object.assign after the binding",
+            "const headers = {};\nObject.assign(headers, authHeaders);\n\
+             export const ai = new GoogleGenAI({ httpOptions: { headers } });\n",
+        ),
+        (
+            "a reassignment",
+            "let headers = {};\nheaders = authHeaders;\n\
+             export const ai = new GoogleGenAI({ httpOptions: { headers } });\n",
+        ),
+        (
+            "a parameter that shadows the binding",
+            "const headers = { \"X-Trace\": id };\n\
+             export function Chat({ headers }) {\n\
+             const ai = new GoogleGenAI({ httpOptions: { headers } });\n}\n",
+        ),
+        (
+            "a bound keyless chain",
+            "const headers = { \"X-Trace\": id };\nconst httpOptions = { headers };\n\
+             export const ai = new GoogleGenAI({ httpOptions });\n",
+        ),
+        (
+            "a bound keyless header in the options binding",
+            "const headers = { \"X-Trace\": id };\n\
+             const opts = { httpOptions: { headers } };\n\
+             export const ai = new GoogleGenAI(opts);\n",
+        ),
+        (
+            "a spread inside an inline header literal",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: { ...extra } } });\n",
+        ),
+    ] {
+        let src =
+            format!("\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{body}");
+        let line = src
+            .lines()
+            .position(|l| l.contains("new GoogleGenAI"))
+            .unwrap()
+            + 1;
+        not_assessed_at(&src, line, what);
+    }
+    // The same keyless literals written inline, at the call and in the options binding.
+    for (what, body) in [
+        (
+            "inline at the call",
+            "export const ai = new GoogleGenAI({ httpOptions: { headers: { \"X-Trace\": id } } });\n",
+        ),
+        (
+            "inline in the options binding",
+            "const opts = { httpOptions: { headers: { \"X-Trace\": id }, baseUrl: \"/api/gemini\" } };\n\
+             export const ai = new GoogleGenAI(opts);\n",
+        ),
+    ] {
+        let src = format!(
+            "\"use client\";\nimport {{ GoogleGenAI }} from \"@google/genai\";\n{body}"
+        );
+        let v = one(COMPONENT, &src);
+        assert!(v.is_empty(), "{what}: {v:?}");
+    }
 }

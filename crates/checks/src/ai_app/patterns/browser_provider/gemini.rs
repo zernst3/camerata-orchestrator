@@ -28,9 +28,11 @@
 //!   is settled as no key; anything else (a parameter, a spread, a computed key, an
 //!   `x-goog-api-key` header, a call, an import) is options the file does not show. A binding
 //!   settles only when it is declared once and never written or shadowed (a parameter of the
-//!   same name, `name.x =`, `Object.assign(name, ..)`). A `httpOptions` or `headers` value must
-//!   be an object literal or a name bound to one in the file; any other value (an import, a call,
-//!   a parameter, a member) is options the file does not show. `GoogleGenerativeAI` takes the key
+//!   same name, `name.x =`, `Object.assign(name, ..)`). Only inline literals count as shown: every
+//!   `httpOptions` and `headers` value must be an object literal written at the call or in the
+//!   options binding, with no spread. A bound name, a spread, a call, a member, a parameter or
+//!   an import there is options the file does not show, so a chain of bound keyless literals is
+//!   not assessed too. `GoogleGenerativeAI` takes the key
 //!   as its first argument, so any argument but an empty string is a key.
 //!
 //! # The grades, with exactly the rule's runtime decisions ([`runtime`](super::super::runtime))
@@ -248,15 +250,13 @@ fn options_key(view: &CodeView<'_>, args: Range<usize>) -> Key {
             scopes.extend(with_bindings(view, init));
         }
     }
-    // An `httpOptions` or `headers` value is shown when it is an object literal or a name the
-    // file binds to one; anything else (an import, a call, a parameter, a member) is not.
+    // An `httpOptions` or `headers` value is shown only when it is an inline object literal with
+    // no spread. A bound name, a call, a member, a parameter or an import is not read, so the
+    // options are not shown; that covers a write after a binding and a shadowing parameter
+    // without tracking either. It reads every scope above, so it errs toward not assessed.
     let shown_object = |value: Range<usize>| {
         let text = code[value].trim();
-        text.starts_with('{')
-            || (is_identifier(text)
-                && view
-                    .initializer_of(text)
-                    .is_some_and(|init| code[init].trim().starts_with('{')))
+        text.starts_with('{') && !text.contains("...")
     };
     let may_hold_key = scopes.iter().any(|scope| {
         has_computed_key(code[scope.clone()].trim())
