@@ -212,10 +212,7 @@ fn the_header_buttons_the_option_popover_and_the_rule_options_view_work_in_the_b
 
     // Option: the popover opens, is fully visible (not cut by the table's scroll box), Change
     // stages an override, Esc closes it and keeps the keyboard on the Option button.
-    stack.click(
-        "[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]",
-        "",
-    );
+    click_option(&stack);
     stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
     assert!(
         stack.js_bool(
@@ -237,12 +234,10 @@ fn the_header_buttons_the_option_popover_and_the_rule_options_view_work_in_the_b
     );
 
     // A click outside closes it too.
-    stack.click(
-        "[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]",
-        "",
-    );
+    click_option(&stack);
     stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
-    stack.click(".queue-hdr-count", "");
+    // The backdrop covers the page behind the popover: a click anywhere outside lands on it.
+    stack.js("document.querySelector('.queue-opt-backdrop').click()");
     stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
 
     // The Rule options view lists both rules, the one nothing violates included, and its
@@ -296,4 +291,19 @@ fn confirm_all_on_the_header_moves_the_rules_rows_out_of_unresolved() {
         stack.page_text()
     );
     stack.assert_no_model_calls();
+}
+
+/// Click the API-1 header's Option button. The button is scrolled into view first, and what sits
+/// at its centre is named when it is not the button, so a covered control fails with a reason.
+fn click_option(stack: &Stack) {
+    let sel = "[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]";
+    stack.wait_for(
+        "the Option button",
+        "T.count('[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]') > 0",
+    );
+    let top = stack.js_string(
+        "(() => { const b = document.querySelector('[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at === b || b.contains(at) ? 'button' : (at ? at.outerHTML.slice(0, 160) : 'nothing'); })()",
+    );
+    assert_eq!(top, "button", "the Option button is covered by: {top}");
+    stack.click(sel, "");
 }
