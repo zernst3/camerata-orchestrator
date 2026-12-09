@@ -57,10 +57,10 @@ dotenvy = "0.15"
 clap = { version = "4", features = ["derive"] }
 
 # The stop listener (#851): on the first SIGHUP, point each standard stream that was a terminal
-# at /dev/null through rustix's safe dup2 calls (the workspace forbids unsafe code). The version
-# Cargo.lock already holds.
+# at /dev/null through rustix's safe dup2 calls (the workspace forbids unsafe code). 1.1.6: the
+# first release past RUSTSEC-2026-0486 (rustix was already in the tree at 1.1.4).
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.4", features = ["stdio"] }
+rustix = { version = "1.1.6", features = ["stdio"] }
 
 [dev-dependencies]
 camerata-server = { path = "../server", features = ["test-support"] }
@@ -94,6 +94,6 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 
 # `tests/inspect_hangup_e2e.rs` (#851): a pseudo terminal for the child's stderr, through rustix's
-# safe pty calls (the workspace forbids unsafe code). The version Cargo.lock already holds.
+# safe pty calls (the workspace forbids unsafe code). The same version as above.
 [target.'cfg(unix)'.dev-dependencies]
-rustix = { version = "1.1.4", features = ["pty"] }
+rustix = { version = "1.1.6", features = ["pty"] }
