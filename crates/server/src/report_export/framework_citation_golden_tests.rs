@@ -457,3 +457,115 @@ fn writing_the_citation_golden_is_refused_in_ci() {
 fn writing_the_citation_golden_is_allowed_outside_ci() {
     refuse_to_write_in_ci(false);
 }
+
+/// `corpus` with one `[[frameworks]]` mapping on every rule (#479).
+fn with_a_mapping_on_every_rule(corpus: &camerata_rules::RuleSet) -> camerata_rules::RuleSet {
+    let mut mapped = camerata_rules::RuleSet::default();
+    for rule in corpus.iter() {
+        let mut rule = rule.clone();
+        rule.frameworks.push(camerata_rules::FrameworkRef {
+            framework: "eu-ai-act".to_string(),
+            reference: "Article 15(1)".to_string(),
+            title: "Accuracy, robustness and cybersecurity".to_string(),
+            url: "https://eur-lex.europa.eu/eli/reg/2024/1689/oj".to_string(),
+            relation: "evidence for".to_string(),
+            confirmed: "2026-12-01".to_string(),
+        });
+        mapped.push(rule);
+    }
+    mapped
+}
+
+/// The first place `a` and `b` differ, as a path with both values.
+fn first_difference(a: &Value, b: &Value, at: &str) -> Option<String> {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for key in x.keys().chain(y.keys()) {
+                let here = format!("{at}/{key}");
+                match (x.get(key), y.get(key)) {
+                    (Some(p), Some(q)) => {
+                        if let Some(d) = first_difference(p, q, &here) {
+                            return Some(d);
+                        }
+                    }
+                    (p, q) => return Some(format!("{here}: {p:?} then {q:?}")),
+                }
+            }
+            None
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            if x.len() != y.len() {
+                return Some(format!("{at}: {} items then {}", x.len(), y.len()));
+            }
+            x.iter()
+                .zip(y)
+                .enumerate()
+                .find_map(|(i, (p, q))| first_difference(p, q, &format!("{at}/{i}")))
+        }
+        _ => (a != b).then(|| format!("{at}: {a} then {b}")),
+    }
+}
+
+/// #479: a mapping changes no byte of any client surface, for any rule. Stronger than the
+/// snapshot above (every byte of the PDF data, `json/inspection.json`, the workbook and every
+/// `json/` and `csv/` dataset, not only the citations) and needs no snapshot, so it covers a rule
+/// added after the snapshot was written. Rendering a mapping is feature C; until then nothing in
+/// an export may read one.
+#[tokio::test]
+async fn a_mapping_on_every_rule_changes_no_byte_of_any_export() {
+    let corpus = corpus().await;
+    let mapped = with_a_mapping_on_every_rule(&corpus);
+    assert!(mapped.len() == corpus.len() && mapped.iter().all(|r| r.frameworks.len() == 1));
+    let ids: Vec<String> = corpus.iter().map(|r| r.id.0.clone()).collect();
+    // A mapping is rule content, so the rule library's digest (printed on the cover as the
+    // version of the rules used) moves with it, as it does for any revision. That one value is
+    // read back under the digest of the corpus before the mapping; every other byte must match.
+    let (digest, mapped_digest) = (
+        camerata_rules::corpus_version(&corpus),
+        camerata_rules::corpus_version(&mapped),
+    );
+    assert_ne!(
+        digest, mapped_digest,
+        "a mapping is part of the rule library's digest"
+    );
+    for input in [sample_inspection(), every_rule(&ids)] {
+        let before = export_all(&input.report, &input.dispositions, &corpus);
+        let after = export_all(&input.report, &input.dispositions, &mapped);
+        assert!(
+            before.get("pdf").is_some_and(|p| p.is_object()),
+            "{}: the export has a PDF surface",
+            input.name
+        );
+        let after_text = serde_json::to_string(&after).expect("serializes");
+        assert!(
+            after_text.contains(&mapped_digest),
+            "{}: the export prints the rule library's digest",
+            input.name
+        );
+        let after: Value =
+            serde_json::from_str(&after_text.replace(&mapped_digest, &digest)).expect("still JSON");
+        if let Some(diff) = first_difference(&before, &after, input.name) {
+            panic!("a framework mapping changed an export: {diff}");
+        }
+    }
+}
+
+/// #479: the citation resolver and `RuleSource` never name the mapping field, so a citation can
+/// only ever be built from a rule's sources.
+#[test]
+fn the_citation_resolver_and_rule_source_never_read_frameworks() {
+    let resolver = include_str!("citations_fixes.rs");
+    assert!(
+        !resolver.contains("frameworks") && !resolver.contains("FrameworkRef"),
+        "report_export/citations_fixes.rs reads a framework mapping"
+    );
+    let rules = include_str!("../../../rules/src/lib.rs");
+    let start = rules
+        .find("pub struct RuleSource {")
+        .expect("RuleSource is defined in the rules crate");
+    let body = &rules[start..start + rules[start..].find("\n}\n").expect("its end")];
+    assert!(
+        !body.contains("frameworks") && !body.contains("FrameworkRef"),
+        "RuleSource carries a framework mapping: {body}"
+    );
+}

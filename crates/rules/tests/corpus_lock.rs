@@ -73,6 +73,24 @@ fn full_rule() -> Rule {
         linter: Some("lint: x".to_string()),
         relevance: Some("Why it matters.".to_string()),
     }];
+    r.frameworks = vec![
+        camerata_rules::FrameworkRef {
+            framework: "eu-ai-act".to_string(),
+            reference: "Article 15(1)".to_string(),
+            title: "Accuracy, robustness and cybersecurity".to_string(),
+            url: "https://eur-lex.europa.eu/eli/reg/2024/1689/oj".to_string(),
+            relation: "evidence for".to_string(),
+            confirmed: "2026-12-01".to_string(),
+        },
+        camerata_rules::FrameworkRef {
+            framework: "owasp-llm-2025".to_string(),
+            reference: "LLM01:2025".to_string(),
+            title: "Prompt Injection".to_string(),
+            url: "https://genai.owasp.org/llmrisk/llm01-prompt-injection/".to_string(),
+            relation: "relates to".to_string(),
+            confirmed: "2026-12-02".to_string(),
+        },
+    ];
     r.verified = Some(VerifiedProvenance {
         by: "zach".to_string(),
         at: "2026-06-20".to_string(),
@@ -192,6 +210,17 @@ fn a_version_bump_alone_does_not_change_the_hash() {
     assert_eq!(unversioned.content_hash(), base.content_hash());
 }
 
+/// #479: confirming a framework mapping again is a review, like `last_reviewed`, not a change.
+#[test]
+fn a_mapping_confirmation_date_alone_does_not_change_the_hash() {
+    let base = full_rule();
+    let mut reconfirmed = full_rule();
+    reconfirmed.frameworks[0].confirmed = "2026-12-08".to_string();
+    assert_eq!(reconfirmed.content_hash(), base.content_hash());
+    reconfirmed.frameworks[1].confirmed.clear();
+    assert_eq!(reconfirmed.content_hash(), base.content_hash());
+}
+
 #[test]
 fn a_review_date_alone_does_not_change_the_hash() {
     let base = full_rule();
@@ -220,6 +249,7 @@ fn every_field_of_the_rule_except_version_and_last_reviewed_changes_the_hash() {
         default_option: _,
         verification: _,
         sources: _,
+        frameworks: _,
         verified: _,
         opt_in_only: _,
         layer3_only: _,
@@ -259,6 +289,21 @@ fn every_field_of_the_rule_except_version_and_last_reviewed_changes_the_hash() {
             let s = r.sources[0].clone();
             r.sources.push(s);
         }),
+        ("frameworks.framework", |r| {
+            r.frameworks[0].framework.push('X')
+        }),
+        ("frameworks.reference", |r| {
+            r.frameworks[0].reference.push('X')
+        }),
+        ("frameworks.title", |r| r.frameworks[0].title.push('X')),
+        ("frameworks.url", |r| r.frameworks[0].url.push('X')),
+        ("frameworks.relation", |r| {
+            r.frameworks[0].relation.push('X')
+        }),
+        ("frameworks (removed)", |r| {
+            r.frameworks.pop();
+        }),
+        ("frameworks (reordered)", |r| r.frameworks.reverse()),
         ("verified.by", |r| {
             if let Some(v) = r.verified.as_mut() {
                 v.by.push('X');
@@ -415,6 +460,7 @@ fn default_valued_fields_are_omitted_from_the_canonical_form() {
         "layer3_only",
         "options",
         "sources",
+        "frameworks",
         "cwe",
         "asvs",
         "extra_domains",

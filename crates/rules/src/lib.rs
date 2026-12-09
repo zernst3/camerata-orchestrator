@@ -34,6 +34,9 @@ pub use lock::{
 
 mod freshness;
 pub mod severity_bounds;
+
+mod frameworks;
+pub use frameworks::{FrameworkRef, FRAMEWORK_RELATIONS};
 pub use freshness::{
     client_rules_last_reviewed, confirm_domain, confirm_in_text, corpus_freshness_path,
     days_from_civil, effective_review_date, format_staleness_nag, parse_ymd, CorpusFreshness,
@@ -654,6 +657,10 @@ struct RuleToml {
     /// empty.
     #[serde(default)]
     sources: Vec<RuleSource>,
+    /// Framework mappings (`[[frameworks]]` blocks, #479): which published framework item a
+    /// finding under this rule is evidence for. Absent → empty. See [`FrameworkRef`].
+    #[serde(default)]
+    frameworks: Vec<FrameworkRef>,
     /// Verified provenance (`[verified]` table). Absent → `None`. Present only on
     /// rules a human has confirmed; carries the versions verified against so a
     /// staleness pass can demote on drift.
@@ -1026,6 +1033,17 @@ pub struct Rule {
     /// Authoritative sources backing this rule's grounding. Empty for a `draft`
     /// rule that has not yet been mapped to any external authority.
     pub sources: Vec<RuleSource>,
+    /// Framework mappings (`[[frameworks]]` TOML blocks, #479, epic #386), in file order: which
+    /// published framework item (an EU AI Act article, a NIST AI RMF subcategory, an OWASP Top
+    /// 10 entry) a finding under this rule is evidence for. Empty for every rule with no
+    /// mapping, which is every rule today. Deliberately separate from [`Rule::sources`]: a source
+    /// grounds the rule and is what its citation is built from; nothing that renders a citation
+    /// reads this field. Part of [`Rule::content_hash`] (except each mapping's `confirmed`). Left
+    /// out of the serialized form when empty, so a run's rule snapshot of a rule with no mapping
+    /// is byte for byte what it was before the field existed, and an older snapshot reads back
+    /// with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frameworks: Vec<FrameworkRef>,
     /// Verified provenance, present only when a human has confirmed the rule
     /// (`[verified]` TOML table). Carries who/when + the source/linter versions
     /// verified against, used by the staleness pass to detect drift.
@@ -1581,6 +1599,7 @@ pub fn bare_rule(id: &str, domain: &str) -> Rule {
         last_reviewed: None,
         applies_to: None,
         candidates: None,
+        frameworks: Vec::new(),
     }
 }
 
@@ -1645,6 +1664,7 @@ pub fn ruleset_with_unauthored_rule(rule_id: &str) -> RuleSet {
         last_reviewed: None,
         applies_to: None,
         candidates: None,
+        frameworks: Vec::new(),
     };
     let mut set = RuleSet::default();
     set.push(rule);
@@ -1903,6 +1923,7 @@ async fn load_one(path: &Path, corpus_dir: &Path) -> Result<Rule, RulesError> {
         default_option,
         verification: raw.verification,
         sources: raw.sources,
+        frameworks: raw.frameworks,
         verified: raw.verified,
         opt_in_only: raw.opt_in_only,
         layer3_only: raw.layer3_only,
@@ -2301,6 +2322,8 @@ const RULE_LEVEL_FIELDS: &[&str] = &[
     "option",
     "verification",
     "sources",
+    // #479: framework mappings, checked key by key against `FRAMEWORK_FIELDS` below.
+    "frameworks",
     "verified",
     "stack_exception",
     "extra_domains",
@@ -2421,8 +2444,8 @@ fn collect_unknown_keys(
 /// shipped corpus.
 ///
 /// Walks EVERY nesting level against the vocabularies above: rule-level, `[decision]`,
-/// `[[option]]` (and each option's `escalation` inline table), `[[sources]]`, `[verified]`, and
-/// `[[stack_exception]]`.
+/// `[[option]]` (and each option's `escalation` inline table), `[[sources]]`, `[[frameworks]]`
+/// (#479, located by rule id as well as file), `[verified]`, and `[[stack_exception]]`.
 ///
 /// A file that fails to parse as TOML at all is NOT reported here — that is a different defect
 /// (gotcha 10) with a different owner: `load_corpus`'s own error, which the test suite's
@@ -2483,6 +2506,18 @@ pub async fn corpus_files_with_unknown_fields(
                 src,
                 SOURCE_FIELDS,
                 &format!("[[sources]][{i}]"),
+                &file,
+                &mut out,
+            );
+        }
+        // #479: a mapping's location names the rule id as well as the file, so the message says
+        // which rule's mapping carries the misspelled key.
+        let rule_id = root.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+        for (i, fw) in array_tables(root, "frameworks").into_iter().enumerate() {
+            collect_unknown_keys(
+                fw,
+                frameworks::FRAMEWORK_FIELDS,
+                &format!("[[frameworks]][{i}] of rule {rule_id}"),
                 &file,
                 &mut out,
             );
@@ -3487,6 +3522,7 @@ mod tests {
             last_reviewed: None,
             applies_to: None,
             candidates: None,
+            frameworks: Vec::new(),
         }
     }
 
@@ -3567,6 +3603,7 @@ mod tests {
                 .collect(),
             verification: raw.verification,
             sources: raw.sources,
+            frameworks: raw.frameworks,
             verified: raw.verified,
             opt_in_only: raw.opt_in_only,
             layer3_only: raw.layer3_only,
