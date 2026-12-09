@@ -52,6 +52,7 @@ hold (the rule-kind classification notes, private working notes). The `kind` dis
   - [3.21 `last_reviewed`](#321-last_reviewed)
   - [3.22 `superseded_since` and `current_recommendation`](#322-superseded_since-and-current_recommendation)
   - [3.23 The rule content hash and `CORPUS_LOCK.toml`](#323-the-rule-content-hash-and-corpus_locktoml)
+  - [3.24 `[[frameworks]]` and the framework registry](#324-frameworks-and-the-framework-registry)
 - [4. The `[decision]` block](#4-the-decision-block)
 - [5. `[[option]]` fields](#5-option-fields)
   - [5.1 `id`](#51-id)
@@ -1050,8 +1051,9 @@ that mechanical.
 **`Rule::content_hash()`** (`crates/rules/src/lock.rs`) is `sha256:<64 lowercase hex>` over a
 canonical serialization of the WHOLE rule: every field, every option (including `directive`,
 `why`, `remediation`, `violates`, `escalation`), every source, `[verified]`, every
-`[[stack_exception]]`, the severity bounds, and the supersession fields. It EXCLUDES `version`
-and `last_reviewed`, so bumping a version or recording a review does not move it. The
+`[[stack_exception]]`, every `[[frameworks]]` mapping, the severity bounds and the supersession
+fields. It EXCLUDES `version`, `last_reviewed` and each mapping's `confirmed` date, so bumping a
+version or recording a review does not move it. The
 serialization is canonical JSON with keys sorted at every level by the module's own renderer,
 no insignificant whitespace, hand-written string escaping (identical to `json.dumps(...,
 ensure_ascii=False)`), and every `None`/empty/`false` field omitted. The preimage is prefixed
@@ -1093,6 +1095,85 @@ prefix was written by an older build (a non-cryptographic fingerprint over id, t
 enforcement only, which could not see an option change and was not stable across builds), is not
 comparable, and is reported as `changed: null` + `legacy_baseline: true` until the next accept
 re-baselines it. Each entry also carries `applied_version` and `current_version` when known.
+
+### 3.24 `[[frameworks]]` and the framework registry
+
+A framework mapping says which published framework item a finding under the rule is evidence
+for: an EU AI Act article, a NIST AI RMF subcategory, an OWASP Top 10 entry (#479, epic #386).
+
+```toml
+[[frameworks]]
+framework = "eu-ai-act"            # an id in crates/rules/FRAMEWORKS.toml
+reference = "Article 15(1)"        # the item as published; must match one of the id's forms
+title = "Accuracy, robustness and cybersecurity"   # the item's published title
+url = "https://eur-lex.europa.eu/eli/reg/2024/1689/oj"   # https, on a publisher host
+relation = "evidence for"          # "evidence for" or "relates to"
+confirmed = "2026-12-01"           # when a person last checked it against the publisher's page
+```
+
+- **Type / default.** Array of `{ framework, reference, title, url, relation, confirmed }`
+  tables (`FrameworkRef`, `crates/rules/src/frameworks.rs`); absent -> empty, in file order on
+  `Rule::frameworks`. No corpus rule carries one yet: authoring mappings is feature B. Every
+  field parses leniently (a missing key reads as empty text) and the gates below are strict.
+- **Not a source.** `[[sources]]` grounds the rule and is the only thing a citation is built
+  from (section 3.9). A mapping changes no citation and nothing in an export reads it until
+  feature C renders it. `framework_citation_golden_tests` (`crates/server/src/report_export/`)
+  pins every rule's citation text in the PDF data, `json/inspection.json`, the workbook and every
+  `json/` and `csv/` dataset against a snapshot written before #479, checks that an export with
+  a mapping on every rule is byte identical to one without (apart from the rule library digest,
+  which moves with any rule revision) and checks that `citations_fixes.rs` and `RuleSource`
+  never name the field.
+- **`relevance` vs `relation`.** `[[sources]].relevance` is free text about why a source
+  supports the rule; `[[frameworks]].relation` is a fixed two word vocabulary
+  (`FRAMEWORK_RELATIONS`): `evidence for` (the rule checks what the item requires) or
+  `relates to` (it bears on the item without checking it in full).
+- **Field names and #389.** #389 (a source marked as an in-house practice) adds to
+  `[[sources]]`; every name here lives in its own table, so the two cannot clash. `title` and
+  `url` mean what they mean on a source.
+- **Locked.** A mapping is part of `Rule::content_hash()` (section 3.23): adding, removing,
+  reordering or editing one is a revision, so the lock gate asks for a `version` bump and `camerata
+  corpus lock` then rewrites only that rule's line. `confirmed` is left out of the hash, as
+  `last_reviewed` is: confirming a mapping again is a review. A rule with no mapping hashes
+  exactly as before (empty lists are omitted from the canonical form), so `CORPUS_LOCK.toml` did
+  not change. A rule with no mapping also serializes without the key, so a run's rule snapshot
+  of it is unchanged and an older snapshot reads back with none.
+- **The registry.** `crates/rules/FRAMEWORKS.toml` (#480), outside `principles/` so the loader
+  never reads it as a rule, lists each framework id with its `name`, `edition`, publisher
+  `hosts` and reference `forms`, `retired_by` for a retired edition and `confirmed`, the day its
+  facts were last checked against the publisher. A form is literal text
+  plus number tokens: `{n}` is a whole number from 1 with no leading zero, `{a..b}` a number in
+  that range, written with exactly `a`'s digit count when `a` has a leading zero (`{01..10}`).
+  A number may not be followed straight away by a digit or another number, so a match is one
+  left to right pass. `FrameworkRegistry::parse` refuses an unknown key, a bad id, a missing
+  name or edition, a host that is not a plain lower case name, a form that does not parse, a
+  `confirmed` that is not a real `YYYY-MM-DD` date and a `retired_by` that does not name another
+  current entry. Initial ids, checked on 2026-12-09: each against its publisher's own pages,
+  except three facts checked against published copies of the text, not the publisher's pages:
+  the ISO/IEC 42001 Annex A numbering, the NIST AI 600-1 id form and the OWASP agentic list.
+  A person's check of those three on the publisher's pages is tracked in #921:
+
+  | id | Framework | Edition | Forms |
+  |---|---|---|---|
+  | `eu-ai-act` | EU AI Act | Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744 | `Article {1..113}`, `Article {1..113}({n})` and the six articles the amendment inserts, `Article 4a`, `60a`, `75a`, `75b`, `75c`, `75d`, each also with `({n})` |
+  | `nist-ai-rmf` | Artificial Intelligence Risk Management Framework (AI RMF 1.0) | 1.0 (NIST AI 100-1) | one form per category up to its last subcategory: `GOVERN 1.{1..7}`, `2.{1..3}`, `3.{1..2}`, `4.{1..3}`, `5.{1..2}`, `6.{1..2}`; `MAP 1.{1..6}`, `2.{1..3}`, `3.{1..5}`, `4.{1..2}`, `5.{1..2}`; `MEASURE 1.{1..3}`, `2.{1..13}`, `3.{1..3}`, `4.{1..3}`; `MANAGE 1.{1..4}`, `2.{1..4}`, `3.{1..2}`, `4.{1..3}` |
+  | `nist-ai-600-1` | Artificial Intelligence Risk Management Framework: Generative Artificial Intelligence Profile | NIST AI 600-1 | `GV-{1..6}.{n}-{001..999}`, `MP-{1..5}.{n}-{001..999}`, `MS-{1..4}.{n}-{001..999}`, `MG-{1..4}.{n}-{001..999}` (the category is bounded, the subcategory is not: the profile skips many) |
+  | `iso-iec-42001` | ISO/IEC 42001 | 2023 | `Clause {4..10}` (and `.{n}`, `.{n}.{n}`), `A.{2..5}.{n}`, `A.6.{1..2}.{n}`, `A.{7..10}.{n}` (A.6 is the only Annex A group whose controls have four parts) |
+  | `owasp-llm-2025` | OWASP Top 10 for LLM Applications | 2025 | `LLM{01..10}:2025`; retired by `owasp-llm-2026` (the publisher archived it and 2026 renumbers the entries) |
+  | `owasp-llm-2026` | OWASP GenAI LLM Top 10 2026 | 2026 | `LLM{01..10}:2026` |
+  | `owasp-agentic-2026` | OWASP Top 10 for Agentic Applications | 2026 | `ASI{01..10}` (the publisher writes no year) |
+
+  Out of scope for now, so the gate refuses them (fail closed until a mapping needs one): the
+  lettered paragraphs Regulation (EU) 2026/1744 adds inside existing articles (in Article 6 and
+  Article 99, for example) and every annex reference of the EU AI Act.
+
+- **Gates.** `rules_with_invalid_framework_refs` (registry checks) and
+  `rules_with_stale_framework_refs` (freshness), both in `crates/rules/src/frameworks.rs` and
+  asserted on the real corpus by `the_real_corpus_passes_every_framework_gate`
+  (`crates/rules/tests/framework_registry.rs`); see section 10.6. Every problem is reported,
+  each as `"<rule id>: [[frameworks]][<i>] <problem>"`. The freshness window is the one
+  `CORPUS_FRESHNESS.toml` sets for the rule's top level domain (`warn_after_days`, 90 days
+  unless a domain override says otherwise), so a mapping must be confirmed again at least that
+  often. Confirmation stays a human step: nothing fetches the publisher's pages.
 
 ---
 
@@ -2009,7 +2090,9 @@ gates, never runtime refusals (a scan must never refuse to run over corpus state
 | `check_lock` + `req_the_bundled_lock_matches_the_bundled_corpus` (`crates/rules/tests/corpus_lock.rs`) | a rule's content changed without a `version` bump, or `CORPUS_LOCK.toml` is stale, missing a rule, or names a removed one | a version nobody is forced to bump rots; the lock makes the bump mechanical (section 3.23) |
 | `options_with_rejected_prose_but_no_violates_flag` (`lib.rs:1916`) + `req_w14_every_rejected_option_is_flagged_violates` | an option's `why` opens with `Rejected:` but carries no `violates = true`, on any kind that permits the flag | the audit's single best-performing authoring signal, made mechanical (section 10.4) |
 | `decision_kind_rules_with_violates_flag` (`lib.rs:2007`) + `req_w14_no_decision_kind_rule_carries_a_violates_flag` | a `decision`-kind rule carries any `violates` option | the flag is live at runtime regardless of kind, so a stray one manufactures a high-severity defect on an equal-weight rule (gotcha 3) |
-| `corpus_files_with_unknown_fields` (`lib.rs:2208`) + `req_w14_no_corpus_rule_carries_an_unknown_field` | any TOML key outside the declared vocabulary, at seven nesting levels | `deny_unknown_fields` is off by design; this is the stronger replacement (gotcha 9) |
+| `corpus_files_with_unknown_fields` (`lib.rs:2208`) + `req_w14_no_corpus_rule_carries_an_unknown_field` | any TOML key outside the declared vocabulary, at eight nesting levels (a `[[frameworks]]` key is reported with the rule id and the block) | `deny_unknown_fields` is off by design; this is the stronger replacement (gotcha 9) |
+| `rules_with_invalid_framework_refs` (`frameworks.rs`) + `the_real_corpus_passes_every_framework_gate` (`crates/rules/tests/framework_registry.rs`) | a `[[frameworks]]` mapping names an unknown or retired framework (the message names the current edition), has a reference outside the framework's forms, a url that is not https on a publisher host, no title, a relation outside the vocabulary, a `confirmed` that is not a real date or is in the future or a reference repeated on the rule | buyers read exact names and numbers; a typo or an outdated edition is a credibility hit, refused before any human review (section 3.24) |
+| `rules_with_stale_framework_refs` (`frameworks.rs`) + the same test | a mapping's `confirmed` is older than the freshness window of the rule's domain | a mapping nobody has checked for a quarter may no longer match the published text (section 3.24) |
 | `corpus_rules_losing_qualifies_text_to_sources` (`lib.rs:2369`) | a rule's authored `qualifies` sits inside `[[sources]]` AND the rule therefore loses its summary | ten `go/` rules shipped with a discarded summary (gotcha 17) |
 | `corpus_rules_with_qualifies_nested_in_sources` + `req_w18_no_corpus_rule_authors_qualifies_inside_a_sources_block` | ANY `[[sources]]` block authors `qualifies`, summary-losing or not | the general shape, which the two narrower gates left a gap in: 19 annotations sat in it as a passing state until W18 gave them `relevance` (gotcha 17) |
 | `req_w17_decision_with_floor_has_exactly_one_member` (`crates/rules/tests/w17_decision_with_floor_kind.rs:212`) | the `decision_with_floor` population differs from the approved roster | adding a rule to the fourth kind is a classification decision with recorded self-evidence, not a drive-by (section 3.6) |
@@ -2043,9 +2126,12 @@ Checklist when authoring or editing a rule:
    than X" -> `max_severity`; "inconsistency here is expensive" -> `deviation_ceiling`.
 7. If this is a new stack/folder, wire detection + `domains_for_stack` + `domain_to_glob`
    and add a proposed-rules test (gotcha 5).
-8. After any edit to an existing rule: bump its `version` (section 3.20), then run
+8. For a framework mapping (section 3.24): use an id from `FRAMEWORKS.toml`, copy the
+   reference and title exactly as the publisher writes them, link the publisher's own page and
+   set `confirmed` to the day you checked it. A new framework or edition is a registry edit.
+9. After any edit to an existing rule: bump its `version` (section 3.20), then run
    `camerata corpus lock` and commit the lock with the rule (section 3.23).
-9. Run the camerata-rules test suite (and the server corpus tests) before considering the
+10. Run the camerata-rules test suite (and the server corpus tests) before considering the
    edit done - the gates above are the only thing standing between a typo and a silent
    no-op.
 

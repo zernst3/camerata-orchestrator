@@ -3100,6 +3100,8 @@ mod count_surfaces_drift_tests;
 #[cfg(test)]
 mod counts_surfaces_tests;
 #[cfg(test)]
+mod framework_citation_golden_tests;
+#[cfg(test)]
 mod order_rule_tests;
 #[cfg(test)]
 mod status_word_tests;

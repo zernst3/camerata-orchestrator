@@ -6,7 +6,8 @@
 //!
 //! - [`Rule::content_hash`] fingerprints the WHOLE rule (every field, options included), minus
 //!   `version` and `last_reviewed`, as `sha256:<hex>`. Excluding those two means bumping the
-//!   version, or recording a review, does not change the hash.
+//!   version, or recording a review, does not change the hash. For the same reason a framework
+//!   mapping's `confirmed` date is left out (#479); the rest of the mapping is hashed.
 //! - `crates/rules/CORPUS_LOCK.toml` records `(version, hash)` for every rule.
 //! - [`check_lock`] (the gate, run by a rules-crate test) fails a rule whose hash differs from
 //!   the lock while its version is unchanged, and fails every other disagreement between the
@@ -54,8 +55,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
-    AppliesTo, Candidates, EscalationSeverity, EscalationSpec, Rule, RuleOption, RuleSet,
-    RuleSource, StackException, VerifiedProvenance,
+    AppliesTo, Candidates, EscalationSeverity, EscalationSpec, FrameworkRef, Rule, RuleOption,
+    RuleSet, RuleSource, StackException, VerifiedProvenance,
 };
 
 /// Prefix of every rule content hash: `sha256:<64 lowercase hex>`. A stored hash WITHOUT this
@@ -265,6 +266,26 @@ fn canon_source(source: &RuleSource) -> Canon {
     o.build()
 }
 
+fn canon_framework(mapping: &FrameworkRef) -> Canon {
+    let FrameworkRef {
+        framework,
+        reference,
+        title,
+        url,
+        relation,
+        // A review, not a revision, exactly as `Rule::last_reviewed` (#479): confirming a
+        // mapping again against the publisher's page must not ask for a version bump.
+        confirmed: _,
+    } = mapping;
+    let mut o = ObjBuilder::default();
+    o.always("framework", framework);
+    o.always("reference", reference);
+    o.always("title", title);
+    o.always("url", url);
+    o.always("relation", relation);
+    o.build()
+}
+
 fn canon_verified(verified: &VerifiedProvenance) -> Canon {
     let VerifiedProvenance { by, at, against } = verified;
     let mut o = ObjBuilder::default();
@@ -334,6 +355,7 @@ impl Rule {
             default_option,
             verification,
             sources,
+            frameworks,
             verified,
             opt_in_only,
             layer3_only,
@@ -368,6 +390,12 @@ impl Rule {
         o.opt_text("default_option", default_option);
         o.always("verification", verification.as_str());
         o.objects("sources", sources.iter().map(canon_source).collect());
+        // #479: omitted when empty, like every list here, so a rule with no mapping (every rule
+        // until feature B authors one) hashes exactly as it did before the field existed.
+        o.objects(
+            "frameworks",
+            frameworks.iter().map(canon_framework).collect(),
+        );
         if let Some(v) = verified {
             o.nested("verified", canon_verified(v));
         }
