@@ -251,16 +251,15 @@ pub(crate) async fn uow_delete(
 /// #913: may `run` start for unit `story_id`? Asked first thing by each route that starts PR
 /// feedback resolution, the branch update or the investigation, before a stage moves, a run is
 /// created or the code host is asked anything. The project is the active one; the repository is
-/// the unit's, when it names one. Read only: it creates no unit.
+/// the unit's, when it names one. A tracked story that is not stored yet (`OWNER/REPO#N`) names
+/// its repository in its key, so it is read with `repo_for`, as the run itself reads it. Read
+/// only: it creates no unit.
 fn refuse_held_run(
     state: &AppState,
     story_id: &str,
     run: crate::client_run_hold::HeldRun,
 ) -> Result<(), crate::client_run_hold::RunRefusal> {
-    let unit_repo = state
-        .uow
-        .get(story_id)
-        .and_then(|u| u.repo().map(str::to_string));
+    let unit_repo = state.uow.repo_for(story_id);
     crate::client_run_hold::RunEngagement::active(&state.projects, unit_repo.as_deref()).refuse(run)
 }
 
@@ -310,10 +309,7 @@ pub(crate) async fn spawn_investigation_agent_run(
     // added read-only via `--add-dir`).
     let read_dirs = state.active_repo_dirs();
     // #913: the run's project and the unit's repository, checked again at the run's start.
-    let unit_repo = state
-        .uow
-        .get(story_id)
-        .and_then(|u| u.repo().map(str::to_string));
+    let unit_repo = state.uow.repo_for(story_id);
     let engagement =
         crate::client_run_hold::RunEngagement::active(&state.projects, unit_repo.as_deref());
 

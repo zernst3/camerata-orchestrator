@@ -2004,10 +2004,7 @@ pub(crate) async fn answer_clarification(
                 let read_dirs = state.active_repo_dirs();
                 // #913: the run's project and the unit's repository, read now: a client
                 // engagement refuses the resume before the driver.
-                let unit_repo = state
-                    .uow
-                    .get(&ctx.story_id)
-                    .and_then(|u| u.repo().map(str::to_string));
+                let unit_repo = state.uow.repo_for(&ctx.story_id);
                 let engagement = crate::client_run_hold::RunEngagement::active(
                     &state.projects,
                     unit_repo.as_deref(),

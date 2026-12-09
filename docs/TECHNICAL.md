@@ -10594,7 +10594,9 @@ It is asked at every entry point, before any model call or git write:
 | `resume_investigation_after_clarification` (answering a clarification) | first, with the project read when the answer came in | the run fails with the notice |
 
 The routes ask `refuse_held_run` with the active project and the unit's repository (read with
-`UowStore::get`, so a refusal creates no unit). Each route hands its `RunEngagement` to the run,
+`UowStore::repo_for`, as the run itself reads it: a tracked story that is not stored yet,
+`OWNER/REPO#N`, names its repository in its key, and a refusal creates no unit). The run start
+and the resume after a clarification read it the same way. Each route hands its `RunEngagement` to the run,
 which asks again at its start, so turning Client engagement on between the request and the run
 still refuses. The refusal has the shape of #785's: `409` with `{ ok: false, refused:
 "client_engagement_run", message, error, reason, run }`, where `reason` is `client_engagement`,
