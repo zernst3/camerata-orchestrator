@@ -55,6 +55,10 @@ mod not_read_groups;
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;
 
+// #703: the review strip's headline counts Tasks.
+#[path = "clickthrough/task_headline.rs"]
+mod task_headline;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

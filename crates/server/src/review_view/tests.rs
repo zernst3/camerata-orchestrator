@@ -2004,3 +2004,83 @@ fn the_fix_counts_of_a_thirty_thousand_site_review_shell_are_worked_out_once() {
         "the first shell with the Fix counts took {first_shell:?}"
     );
 }
+
+// ── the Task counts in the review shell (#703) ─────────────────────────────────────────────
+
+/// #703: the client package's top level is Tasks, so the app's headline states the Tasks the
+/// report states, each once at the highest severity among its Fixes, and never the Fixes alone.
+#[test]
+fn the_shell_tasks_equal_the_report_task_counts() {
+    // One rule at three places in two files: the same rule in several Fixes is one Task (rule 3
+    // of #690), so the Tasks are fewer than the Fixes and a Fix count would read wrong.
+    let sealed = sealed(
+        vec![
+            row("SEC-NO-RAW-SQL-CONCAT-1", "src/a.rs", 5, "critical"),
+            row("SEC-NO-RAW-SQL-CONCAT-1", "src/b.rs", 6, "medium"),
+            row("SEC-AUTHZ-4", "src/h.rs", 9, "high"),
+            row("SEC-RULE-C", "src/c.rs", 7, "low"),
+        ],
+        |r| {
+            let findings = r.findings.clone();
+            if let Some(t) = r.tree.as_mut() {
+                t.refresh_fixes(&findings);
+            }
+        },
+    );
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let counts = crate::report_export::report_counts(
+        &reviewed,
+        None,
+        &crate::report_export::ReportOptions::default(),
+    );
+    let shell =
+        super::test_support::compose_with(&reviewed, &Stores::default(), None, |c| c.shell());
+    assert!(counts.tasks.total > 0, "anti-vacuity: {counts:?}");
+    let by = &counts.tasks.by_severity;
+    assert_eq!(
+        shell.tasks,
+        camerata_api_types::review_view::TaskHeadline {
+            total: counts.tasks.total,
+            critical: by.critical,
+            high: by.high,
+            medium: by.medium,
+            low: by.low,
+        }
+    );
+    assert_eq!(
+        shell.fixes.to_do, counts.fixes.to_do,
+        "the Fixes they cover"
+    );
+}
+
+#[test]
+fn the_cache_key_changes_with_the_tool_that_found_a_row() {
+    // A Task of tool-fixable lint is drawn from the tool that found each row (#690 rule 2), so the
+    // tool is an input of the cached counts.
+    let rows = |tool: Option<&str>| {
+        let mut r = row("RULE-SEMI", "src/a.js", 5, "low");
+        r.preview_tool = tool.map(str::to_string);
+        vec![r]
+    };
+    // The same group path on both, so only the tool differs.
+    let same_path = |r: &mut crate::onboard::ScanReport| {
+        for f in &mut r.findings {
+            f.group_path = vec![
+                "cat:style".to_string(),
+                "rule:RULE-SEMI".to_string(),
+                "sub:RULE-SEMI/0".to_string(),
+            ];
+        }
+    };
+    let a = apply_overlay(&sealed(rows(Some("eslint")), same_path), &[], &[], &[]);
+    let b = apply_overlay(&sealed(rows(None), same_path), &[], &[], &[]);
+    assert_eq!(
+        a.report().findings[0].group_path,
+        b.report().findings[0].group_path,
+        "anti-vacuity: only the tool differs"
+    );
+    assert_ne!(
+        super::fix_counts_key(&a, None, "1"),
+        super::fix_counts_key(&b, None, "1")
+    );
+}

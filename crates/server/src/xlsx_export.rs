@@ -347,9 +347,10 @@ struct DepRow {
     /// `external_dependency` when none does (not-yet-fixable — the "outside your control" class).
     ownership: String,
     /// What the client does when it is not the plain package upgrade: the realistic action when
-    /// the CVE is not yet fixable (W33), or the parent upgrade when the package comes in through a
-    /// parent (#643, `dep_upgrade_groups::parent_upgrade`). Empty for a direct upgrade, which the
-    /// sheet states from `fixed_version`.
+    /// the CVE is not yet fixable (W33), the parent upgrade when the package comes in through a
+    /// parent (#643, `dep_upgrade_groups::parent_upgrade`), or the override when no direct
+    /// dependency reaches it (#828, `dep_upgrade_groups::override_upgrade`). Empty for a direct
+    /// upgrade, which the sheet states from `fixed_version`.
     action: String,
     /// The engine's status word for the row, the one the All problems rows carry as `status`
     /// (`carried-baseline` or `waived-inline` for a suppressed row). Left out while the row is
@@ -364,6 +365,10 @@ struct DepRow {
     /// row. Not exported: `action` carries its sentence.
     #[serde(skip)]
     parent_upgrade: Option<crate::dep_upgrade_groups::ParentUpgrade>,
+    /// The override of a package no direct dependency reaches (#828); `None` for any other row.
+    /// Not exported: `action` carries its sentence.
+    #[serde(skip)]
+    override_upgrade: Option<crate::dep_upgrade_groups::OverrideUpgrade>,
 }
 
 fn status_is_active(status: &String) -> bool {
@@ -526,12 +531,10 @@ fn partition_rows_for(
         if f.rule_id == DEP_AUDIT_RULE_ID {
             let ownership = crate::ownership::ownership_of(&f.rule_id, &f.captures);
             let parent_upgrade = crate::dep_upgrade_groups::ParentUpgrade::of(f);
+            let override_upgrade = crate::dep_upgrade_groups::OverrideUpgrade::of(f);
             let action = match crate::ownership::ownership_action(ownership) {
                 Some(a) => a.to_string(),
-                None => parent_upgrade
-                    .as_ref()
-                    .and_then(|up| crate::dep_upgrade_groups::parent_upgrade_fix(&[up]))
-                    .unwrap_or_default(),
+                None => crate::dep_upgrade_groups::row_action_text(f).unwrap_or_default(),
             };
             dep_rows.push(DepRow {
                 package: f.snippet.clone(),
@@ -552,6 +555,7 @@ fn partition_rows_for(
                     .cloned()
                     .unwrap_or_else(|| f.detail.clone()),
                 parent_upgrade,
+                override_upgrade,
             });
             continue;
         }
@@ -3247,6 +3251,7 @@ mod tests {
     use crate::report_export::DispositionWire;
     use std::io::Read;
 
+    mod dependency_override_fix;
     mod dependency_place;
     mod dependency_via_fix;
     mod export_scale;

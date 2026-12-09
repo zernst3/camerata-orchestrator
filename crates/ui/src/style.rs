@@ -7145,7 +7145,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-shell .triage-tab[disabled] { opacity: .55; cursor: default; }
 .lane-note { font-size: 11px; color: var(--ink-faint); margin-left: 4px; }
 .review-strip { margin: 0 0 10px; }
-.strip-fixes { font-weight: 600; }
+.strip-tasks { font-weight: 600; }
 .strip-held { color: var(--danger-color); font-weight: 700; }
 .strip-held-zero { color: var(--ink-faint); }
 .review-loading { color: var(--ink-faint); font-size: 13px; margin: 6px 0 10px; }

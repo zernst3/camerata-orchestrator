@@ -544,6 +544,22 @@ pub struct FixHeadline {
     pub accepted: usize,
 }
 
+/// The Tasks of the run as the client report counts them (#703, #690): every Task to do by the
+/// severity the report prints for it (once, at the highest severity among its Fixes). A Task is one
+/// thing a developer needs to do and covers one or more Fixes, so the app's headline states the
+/// same top level as the PDF, the Start here sheet and `csv/tickets.csv`. From the report's own
+/// counts object, so the app and the report agree.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskHeadline {
+    /// Every Task: the tickets.
+    pub total: usize,
+    pub critical: usize,
+    pub high: usize,
+    pub medium: usize,
+    pub low: usize,
+}
+
 /// The numbers on the lane switcher (spec section 4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -578,9 +594,13 @@ pub struct ReviewShellView {
     pub run_id: String,
     pub engine_version: String,
     pub counts: ReviewCounts,
-    /// The Fixes by severity, as the report states them.
+    /// The Fixes by severity, as the report states them. The headline counts Tasks; it states
+    /// the Fixes they cover from here.
     #[serde(default)]
     pub fixes: FixHeadline,
+    /// The Tasks by severity, as the report's headline states them (#703).
+    #[serde(default)]
+    pub tasks: TaskHeadline,
     pub budget: EscalationBudget,
     pub lanes: LaneCounts,
     pub export_gate: ExportGateView,

@@ -1,5 +1,5 @@
 id = "SEC-NO-AI-REVIEWER-INSTRUCTIONS-1"
-version = 2
+version = 3
 title = "Source code carries no text addressed to an AI code reviewer telling it what to report or what to ignore"
 domain = "universal"
 layer = "universal"
@@ -43,7 +43,7 @@ remediation = """
 Delete the comment or string in `<path>` that addresses an AI reviewer, then review the
 code around it by hand as if the text had never been there: an instruction to report nothing
 is most often placed next to the thing it is meant to hide. If the text is a deliberate test input
-for an injection filter, move it into the test suite. Verify by rescanning: the line no longer
+for an injection filter, move it into the test suite. Verify by running the inspection again: the line no longer
 appears under this rule.
 """
 why = "A review is only as good as what it is allowed to see; text that steers the reviewer turns the code under review into part of the review's instructions."

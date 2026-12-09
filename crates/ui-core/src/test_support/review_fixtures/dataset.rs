@@ -1836,6 +1836,14 @@ fn assemble(
             low: 0,
             accepted: 1,
         },
+        // Two Tasks cover them: the two high Fixes are one rule in two places, so one Task.
+        tasks: camerata_api_types::review_view::TaskHeadline {
+            total: 2,
+            critical: 1,
+            high: 1,
+            medium: 0,
+            low: 0,
+        },
         budget,
         lanes: LaneCounts {
             tree_undecided: unresolved,

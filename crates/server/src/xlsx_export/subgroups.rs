@@ -360,23 +360,35 @@ fn subgroup_facts_with(
                 sites.sort_by(by_place_and_headline);
                 let mut to_do_sites: Vec<SiteFact> = driving.iter().map(site_of_dep).collect();
                 to_do_sites.sort_by(by_place_and_headline);
-                // A package that comes in through a parent is fixed by upgrading the parent: the
+                // A package that comes in through a parent is fixed by upgrading the parent
+                // (#643), and a package no direct dependency reaches by an override (#828): the
                 // Fix and its worked example say so, from the one producer the row's own Fix and
-                // the Dependencies sheet read (#643). Any other Fix keeps the package upgrade.
+                // the Dependencies sheet read. Any other Fix keeps the package upgrade.
                 let ups: Vec<&crate::dep_upgrade_groups::ParentUpgrade> = dep_in_group
                     .iter()
                     .filter_map(|d| d.parent_upgrade.as_ref())
                     .collect();
+                let overrides: Vec<&crate::dep_upgrade_groups::OverrideUpgrade> = dep_in_group
+                    .iter()
+                    .filter_map(|d| d.override_upgrade.as_ref())
+                    .collect();
                 let all_via = ups.len() == dep_in_group.len();
+                let all_override = overrides.len() == dep_in_group.len();
                 let dependency_fix = all_via
                     .then(|| crate::dep_upgrade_groups::parent_upgrade_fix(&ups))
                     .flatten()
+                    .or_else(|| {
+                        all_override
+                            .then(|| crate::dep_upgrade_groups::override_fix(&overrides))
+                            .flatten()
+                    })
                     .unwrap_or_else(|| DEPENDENCY_FIX.to_string());
                 let example = dep_in_group
                     .iter()
-                    .find_map(|d| match &d.parent_upgrade {
-                        Some(up) => crate::dep_upgrade_groups::parent_upgrade_fix(&[up]),
-                        None => d
+                    .find_map(|d| match (&d.parent_upgrade, &d.override_upgrade) {
+                        (Some(up), _) => crate::dep_upgrade_groups::parent_upgrade_fix(&[up]),
+                        (None, Some(o)) => crate::dep_upgrade_groups::override_fix(&[o]),
+                        (None, None) => d
                             .fixed_version
                             .as_ref()
                             .map(|v| format!("Upgrade {} to {v}.", d.package)),

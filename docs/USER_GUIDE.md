@@ -1287,6 +1287,10 @@ Alt or Cmd held.
 **The progress strip.** Under the tabs one line says where the review stands, for example
 `Undecided 1,204 of 30,112 · Confirmed 27,900 · Ignored 600 · FP 310 · Tech debt 98 · Held 3`.
 `FP` is false positive. `Merged N` appears once a row is merged.
+After the counts the strip states the work in Tasks, as the client package does, for example
+`2 Tasks to do: 1 critical and 1 high, covering 3 Fixes`. A Task is one thing a developer needs to
+do; it covers one or more Fixes and counts once, at its highest severity. The line is left out when
+no Task is to do.
 `Held N` is shown in red when any row is held from export.
 
 ### The Tree lane
@@ -1534,7 +1538,8 @@ a severity, a kind, an escalation or a count, never holds an export; a client pa
 none of it. The reasons, in the screen's words (hover the chip or read the detail): **Group reviewer
 doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a test is never
 flagged for this); **Convention rule at medium or higher** (a style rule, not a security rule, rated
-it medium or higher); **Evidence not found**; **Severity from the rule minimum**; **Model only**
+it medium or higher, and the row departs from a convention the codebase follows; a fault that a
+correctness rule found is not flagged for this); **Evidence not found**; **Severity from the rule minimum**; **Model only**
 (only the model reported it, no deterministic check found the same place and its confidence is low);
 **Finder unsure** (the agent finder marked it unsure; the model's own sentence follows). Some reasons
 add the row's own sentence after the standard one. A flagged row stays a problem until the operator
@@ -3628,9 +3633,10 @@ advisory's own fix in the app and its What to do cell on the Dependencies sheet 
 advisory's lowest fixed version. The fix, its worked example and the PDF use the same wording but
 name every package the parent brings in, each with the highest of its lowest fixed versions: two
 advisories of qs fixed in 6.0.4 and 6.2.0 have rows that name 6.0.4 and 6.2.0, and a fix that names
-qs 6.2.0. A package no direct dependency reaches gets an override fix (unless a workspace folder
-pattern could not be read, when the fix says to upgrade the package and makes no claim about who
-brings it in), and an advisory with no fixed version yet gets its own fix. Direct and transitive
+qs 6.2.0. A package no direct dependency reaches gets an override fix, for example "Add an
+override for orphan to >= 1.1.0.", and each of its advisories says the same in the app and on the
+Dependencies sheet (unless a workspace folder pattern could not be read, when the fix says to
+upgrade the package and makes no claim about who brings it in), and an advisory with no fixed version yet gets its own fix. Direct and transitive
 status is read from `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3,
 workspace members included) and classic
 `yarn.lock` (with the workspace members the root `package.json` lists as folders or `folder/*`),

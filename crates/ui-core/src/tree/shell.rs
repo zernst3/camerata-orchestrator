@@ -5,7 +5,7 @@
 //! Undecided 1,204 of 30,112 . Confirmed 27,900 . Ignored 600 . FP 310 . Tech debt 98 . Held 3
 //! ```
 
-use camerata_api_types::review_view::{FixHeadline, LaneCounts, ReviewCounts};
+use camerata_api_types::review_view::{FixHeadline, LaneCounts, ReviewCounts, TaskHeadline};
 
 use crate::progress::progress_text;
 use crate::triage::TriageCounts;
@@ -144,17 +144,30 @@ pub fn held_text(c: &ReviewCounts) -> Option<String> {
     (c.held > 0).then(|| format!("Held {}", thousands(c.held)))
 }
 
-/// The Fixes of the run, in the report's words: `3 Fixes to do: 1 critical and 2 high`; `None`
-/// when no Fix is to do. A Fix counts once however much it covers (#626).
-pub fn fixes_text(f: &FixHeadline) -> Option<String> {
-    if f.to_do == 0 {
+/// The word for the unit of work the client package counts at its top level (#690), and its
+/// plural. Written once here for the app; the report writes the same word in its vocabulary.
+pub const TASK: &str = "Task";
+pub const TASKS: &str = "Tasks";
+
+/// `1 Fix` or `3 Fixes`, with the count grouped by thousands.
+fn count_of(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", thousands(n), if n == 1 { one } else { many })
+}
+
+/// The Tasks of the run, in the report's words (#703): `2 Tasks to do: 1 critical and 1 high,
+/// covering 3 Fixes`; `None` when no Task is to do. A Task is one thing a developer needs to do
+/// and counts once, at the highest severity among its Fixes, so this is the same top level the
+/// PDF, the Start here sheet and the tickets state. The Fixes it names are the Fixes to do, each
+/// in exactly one Task.
+pub fn tasks_text(t: &TaskHeadline, f: &FixHeadline) -> Option<String> {
+    if t.total == 0 {
         return None;
     }
     let parts: Vec<String> = [
-        ("critical", f.critical),
-        ("high", f.high),
-        ("medium", f.medium),
-        ("low", f.low),
+        ("critical", t.critical),
+        ("high", t.high),
+        ("medium", t.medium),
+        ("low", t.low),
     ]
     .iter()
     .filter(|(_, n)| *n > 0)
@@ -166,9 +179,9 @@ pub fn fixes_text(f: &FixHeadline) -> Option<String> {
         None => String::new(),
     };
     Some(format!(
-        "{} {} to do: {by}",
-        thousands(f.to_do),
-        if f.to_do == 1 { "Fix" } else { "Fixes" }
+        "{} to do: {by}, covering {}",
+        count_of(t.total, TASK, TASKS),
+        count_of(f.to_do, "Fix", "Fixes")
     ))
 }
 

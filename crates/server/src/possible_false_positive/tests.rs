@@ -178,12 +178,26 @@ fn a_secret_committed_in_a_test_is_not_flagged_for_test_scope() {
 
 // ── (d) a convention rule at medium or higher ─────────────────────────────────────────────
 
+/// A departure from the convention the codebase follows, as the convention pass tags it.
+fn departure() -> FindingKind {
+    FindingKind::Deviation(camerata_api_types::audit::DeviationKind {
+        deviating_sites: 2,
+        assessed_sites: Some(40),
+        convention_option_id: Some("camel-case".to_string()),
+        convention_label: "camelCase names".to_string(),
+        standard_source: None,
+        differs_from_default: None,
+        following_sites: None,
+    })
+}
+
 #[test]
 fn a_convention_rule_at_medium_or_higher_is_flagged() {
     for severity in ["medium", "high", "critical"] {
         let mut f = clean();
         f.rule_id = "STYLE-NAMING-1".to_string();
         f.category = Some("naming".to_string());
+        f.kind = Some(departure());
         f.severity = severity.to_string();
         stage1(&mut f, "yes", severity);
         assert!(
@@ -208,6 +222,40 @@ fn a_convention_rule_at_low_and_a_security_rule_at_high_are_not() {
     auth.rule_id = "ARCH-AUTHZ-ON-SERVER-1".to_string();
     auth.category = Some("authorization".to_string());
     assert!(!has(&auth, FpReason::ConventionRuleAtMediumOrHigher));
+}
+
+/// #184: the reason fired on every corpus rule that is not a security rule, so an objective fault
+/// of a correctness rule (money held in a float, a missing index) read as a style doubt. A row is
+/// a convention only when it departs from a convention the codebase follows; a defect row of any
+/// rule, and a finder row the convention pass never tagged as a departure, is not.
+#[test]
+fn a_defect_of_a_rule_that_is_not_a_security_rule_is_not_a_convention_doubt() {
+    for severity in ["medium", "high", "critical"] {
+        let mut money = clean();
+        money.rule_id = "SQL-MONEY-FLOAT-1".to_string();
+        money.category = Some("data-integrity".to_string());
+        money.kind = Some(FindingKind::Defect);
+        money.severity = severity.to_string();
+        stage1(&mut money, "yes", severity);
+        assert!(
+            !has(&money, FpReason::ConventionRuleAtMediumOrHigher),
+            "a defect at {severity}: {:?}",
+            reasons(&money)
+        );
+        // The same rule as a departure from the codebase's own convention is the doubt.
+        let mut departs = money.clone();
+        departs.kind = Some(departure());
+        assert!(
+            has(&departs, FpReason::ConventionRuleAtMediumOrHigher),
+            "a departure at {severity}"
+        );
+    }
+    // A row with no kind (a finder row the convention pass did not tag) is not a departure.
+    let mut untagged = clean();
+    untagged.rule_id = "SQL-DB-NPLUSONE-1".to_string();
+    untagged.category = Some("performance".to_string());
+    untagged.kind = None;
+    assert!(!has(&untagged, FpReason::ConventionRuleAtMediumOrHigher));
 }
 
 // ── (e) evidence ──────────────────────────────────────────────────────────────────────────
@@ -339,6 +387,7 @@ fn every_reason_is_reachable_and_listed_once_in_order() {
     let mut convention = clean();
     convention.rule_id = "STYLE-NAMING-1".to_string();
     convention.category = Some("naming".to_string());
+    convention.kind = Some(departure());
     convention.severity = "medium".to_string();
     stage1(&mut convention, "yes", "medium");
     assert_eq!(
