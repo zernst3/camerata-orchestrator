@@ -5621,8 +5621,8 @@ prefix the desktop matches.
 
 **A resume refused for the rule index gives a resume's fix (#885).** A resume keeps the setting the
 run started with, and with the project's Rule index On the lock at the start of the job refuses
-first, so the resume check is only reached with the project already Off: "set Rule index to Off"
-would be the wrong advice, and so would the backend and models fix. So `refusal_for_run_models`
+first, so the resume check is reached with the project already Off, or on the Engine finder (where
+`hold_finder` puts the run back on the Agent finder): "set Rule index to Off" would be the wrong advice, and so would the backend and models fix. So `refusal_for_run_models`
 says which kind it refused (`RunModelsRefusal::Models` with its reason, or
 `RunModelsRefusal::RuleIndex`), and both resume callers word it with
 `RunModelsRefusal::worded(model_fix, rule_index_fix)`. A model refusal gets the model fix (the
@@ -5633,11 +5633,18 @@ with (on). Start a new inspection with Rule index Off, or turn off Client engage
 your own development and not client work."), on the command line `RESUME_RULE_INDEX_FIX` ("... Start
 a new run without `--finder-rule-index`, or with `--internal` ...", since a resume reloads the saved
 arguments). Models are checked first, so a resume with a refused model and the index on gets the
-model refusal and its fix. On the command line the rule index refusal cannot reach the resume today (the saved
-`--finder-rule-index` of a client run is refused by `checked_rule_index` before it), so
+model refusal and its fix. On the command line the rule index refusal cannot reach the resume today
+(the saved `--finder-rule-index` of a client run is refused by `checked_rule_index` before it), so
 `inspect_cmd::resume_client_lock_refusal` is tested directly
 (`inspect_cmd::resume_lock_tests`); the cockpit is tested through a whole resume
 (`a_cockpit_resume_refused_for_the_rule_index_shows_only_that_refusals_fix`).
+
+**The banner adds no hint to a rule index refusal (#885).** The cockpit's failure banner matches a
+client lock refusal by its prefix and normally adds the backend and models hint under it. A rule
+index refusal starts with `RULE_INDEX_REASON`, which the banner matches first
+(`RULE_INDEX_PREFIX`, pinned to the server text by a test) and gives no hint, since the server text
+already carries its own fix. A model refusal keeps the hint. The banner is tested with the real
+component (`rule_index_refusal_banner_tests`).
 
 **The run holds the setting it started with.** `ModelsRecord::finder_rule_index` (`run_store.rs`,
 serde default `false`) records it for an agent finder run, and a cockpit resume holds the controls to

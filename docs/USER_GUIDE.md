@@ -1822,7 +1822,8 @@ with: "The run being resumed keeps the rule index it started with (on). Start a 
 Rule index Off, or turn off Client engagement if this is your own development and not client work."
 Turning the row Off does not change an inspection already started. On the command line the advice
 is to start a new run without `--finder-rule-index`, or with `--internal`. The advice about the
-backend and the models is shown only when a model is what was refused.
+backend and the models is shown only when a model is what was refused, on screen as well: the banner
+shows the rule index refusal with no sentence after it.
 
 With it on, the run's ledger holds a rule index entry for each repository, beside the finder's
 coverage: the rules asked, the not applicable answers and how many of those came from the index

@@ -97,8 +97,8 @@ impl RunModelsRefusal {
     /// `model_fix`, or [`RULE_INDEX_REASON`] followed by `rule_index_fix`, each the caller's own
     /// words for its surface. The rule index fix is a resume's: the run keeps the setting it
     /// started with, so the fresh start's "set Rule index to Off" in [`RULE_INDEX_REFUSAL`] would
-    /// send the operator to a setting that is already Off on this path (with it On the lock at
-    /// the start of the job refuses first), and the model fix would be wrong too.
+    /// send the operator to a setting that is already Off, or on the Engine finder, on this path (with
+    /// it On the lock at the start of the job refuses first), and the model fix would be wrong too.
     pub fn worded(&self, model_fix: &str, rule_index_fix: &str) -> String {
         match self {
             Self::Models(why) => format!("{why} {model_fix}"),
@@ -137,8 +137,9 @@ pub fn refusal_for_run_models(
 /// The refusal of the agent finder's rule index (#787) on a client engagement, or `None`. The
 /// index is experimental: it changes what the finder reads, and it stays on internal runs until
 /// graded runs show it finds as much as the whole checklist. Only an agent finder run with the
-/// setting on is refused; the engine never reads the checklist. The text names the fix on both
-/// surfaces, so a caller appends nothing.
+/// setting on is refused; the engine never reads the checklist. For a fresh start the text names the
+/// fix on both surfaces, so a caller appends nothing; a resume swaps in its own fix instead
+/// ([`RunModelsRefusal::worded`]).
 pub fn rule_index_refusal(
     client_engagement: bool,
     controls: &crate::cost_cap::RunControls,
