@@ -75,6 +75,7 @@ pub mod figures;
 pub mod inspection_date;
 pub mod journal;
 pub mod recheck;
+mod resume_cost;
 mod resume_latest;
 pub mod rule_snapshot;
 pub mod store_only;
@@ -1820,6 +1821,11 @@ impl RunStore {
     /// fresh piece on both, and the app's resume route can tell a checkpoint pause from the
     /// folder (`checkpoint_stopped`).
     pub fn arm_checkpoint(&self, controls: &mut crate::cost_cap::RunControls) {
+        // A new run keeps the plan its pre-flight priced, so a resume can price the pieces it
+        // leaves from the same figures (#576). A resume finds the plan already kept.
+        if let Some(plan) = &controls.checkpoint.plan {
+            plan.save_preflight(&self.dir);
+        }
         if controls.checkpoint.plan.is_none() {
             controls.checkpoint.plan =
                 crate::cost_checkpoint::CheckpointPlan::from_stored(&self.dir);
@@ -1845,6 +1851,19 @@ impl RunStore {
     /// resume ([`crate::cost_cap::RunControls::stored_spend_usd`]).
     pub fn stored_usd(&self) -> f64 {
         journal::stored_spend(&self.dir)
+    }
+
+    /// [`Self::stored_usd`] for a resume that runs under the spend limit `limit`. With a limit, a
+    /// stored reply whose cost cannot be worked out (no recorded figure, and no list price for
+    /// its tokens) refuses the resume in plain words: the limit could not count the whole run,
+    /// and counting that reply as nothing would let the run spend past it (#576). With no limit
+    /// the figure only informs, and the resume says what it leaves out.
+    pub fn stored_usd_for_limit(&self, limit: Option<f64>) -> Result<f64, String> {
+        let spend = resume_cost::stored_spend(&self.dir);
+        match (limit, spend.unpriced_sentence()) {
+            (Some(limit), Some(why)) => Err(unpriced_refusal(&self.run_id(), limit, &why)),
+            _ => Ok(spend.usd),
+        }
     }
 
     pub fn run_id(&self) -> String {
@@ -2716,47 +2735,16 @@ fn short(commit: &str) -> String {
 
 // ── The estimate of what a resume would spend ────────────────────────────────────────────────
 
-/// What a resume is expected to cost, and what it will do.
-#[derive(Debug, Clone, Serialize)]
-pub struct ResumeEstimate {
-    /// Parts that will run again, in plain words.
-    pub remaining: Vec<String>,
-    /// Model calls that are stored and good, and will not be sent again.
-    pub calls_stored: usize,
-    /// Model calls that failed or were set aside, and will be sent again.
-    pub calls_to_send_again: usize,
-    /// The upper estimate in US dollars of the work that remains.
-    pub usd: f64,
-    /// What the stored calls cost when they were made, in US dollars.
-    pub stored_usd: f64,
-    /// How the figure was reached, in one sentence.
-    pub basis: String,
-}
+pub use resume_cost::ResumeEstimate;
 
-impl ResumeEstimate {
-    /// The text the CLI prints and the cockpit shows before a resume.
-    pub fn render(&self) -> String {
-        let mut out = String::from("Resume: what remains\n");
-        if self.remaining.is_empty() {
-            out.push_str("  nothing; every part is done\n");
-        }
-        for part in &self.remaining {
-            out.push_str(&format!("  - {part}\n"));
-        }
-        out.push_str(&format!(
-            "  {} model call(s) stored and not sent again; {} to send again\n",
-            self.calls_stored, self.calls_to_send_again
-        ));
-        out.push_str(&format!(
-            "  estimated cost of the remaining work: up to ${:.2} ({})\n",
-            self.usd, self.basis
-        ));
-        out.push_str(&format!(
-            "  the stored calls cost ${:.2} when they were made; a spend limit counts it\n",
-            self.stored_usd
-        ));
-        out
-    }
+/// The refusal of a resume of `run_id` under the spend limit `limit` when part of what the run
+/// already spent cannot be priced (`why`, from [`resume_cost::StoredSpend::unpriced_sentence`]).
+fn unpriced_refusal(run_id: &str, limit: f64, why: &str) -> String {
+    format!(
+        "Run {run_id} cannot be resumed under its spend limit of ${limit:.2}: {why}, so the \
+         limit cannot count what the run already spent. Nothing was sent to a model. Start the \
+         inspection again to run it under a limit."
+    )
 }
 
 /// The estimate for resuming the run in `run_id`, from what its folder holds.
@@ -2768,16 +2756,17 @@ pub fn estimate_resume(run_id: &str) -> Result<ResumeEstimate, RunStoreError> {
 
 /// Open the saved run `run_id` to resume it: refuse in plain words when anything its stored
 /// replies depend on differs now, and say what remains and what it should cost. Returns the opened
-/// store and the text to show before any work starts. THE one implementation of "resume": the
-/// command line (`camerata inspect --resume`) and the cockpit's "Run what remains" both come
-/// through it.
+/// store and the estimate to show before any work starts: the caller renders it under the spend
+/// limit the resume runs with ([`ResumeEstimate::under_limit`]), the limit its run-time spend guard
+/// holds. THE one implementation of "resume": the command line (`camerata inspect --resume`) and
+/// the cockpit's "Run what remains" both come through it.
 pub fn open_for_resume(
     run_id: &str,
     sources: &[(String, PathBuf)],
     ai_scan_key: &AiScanKey,
     models: &ModelsRecord,
     pin: &engine_pin::EnginePin,
-) -> Result<(Arc<RunStore>, String), RunStoreError> {
+) -> Result<(Arc<RunStore>, ResumeEstimate), RunStoreError> {
     // The trees do not depend on the record, so they are read before the lock, which keeps the
     // time the lock refuses a second opener short.
     let trees = sources
@@ -2806,7 +2795,7 @@ pub fn open_for_resume(
     if let Some(note) = note {
         store.add_note(&note);
     }
-    Ok((store, estimate.render()))
+    Ok((store, estimate))
 }
 
 /// Open the saved run `run_id` to rerun its deterministic stages on this build with no model calls
@@ -2901,7 +2890,9 @@ pub struct ResumePreview {
 pub fn preview_resume(run_id: &str) -> Result<ResumePreview, RunStoreError> {
     let dir = runs_dir().join(run_id);
     let record = load_record(&dir)?;
-    let estimate = journal::estimate_remaining(&dir, &record);
+    // The resume runs under the limit the run saved, and its spend guard holds it there.
+    let estimate = journal::estimate_remaining(&dir, &record)
+        .under_limit(record.args["max_cost_usd"].as_f64());
     let trees = record
         .repos
         .iter()
@@ -2916,7 +2907,14 @@ pub fn preview_resume(run_id: &str) -> Result<ResumePreview, RunStoreError> {
         corpus_version: None,
     })
     .err()
-    .map(|e| e.to_string());
+    .map(|e| e.to_string())
+    .or_else(|| {
+        // The limit the resume would run under is the one the run saved; part of what it already
+        // spent that cannot be priced refuses it, as the resume itself would.
+        let limit = record.args["max_cost_usd"].as_f64()?;
+        let why = resume_cost::stored_spend(&dir).unpriced_sentence()?;
+        Some(unpriced_refusal(&record.run_id, limit, &why))
+    });
     Ok(ResumePreview {
         run_id: record.run_id.clone(),
         state: record.state(liveness_of(&dir)),
