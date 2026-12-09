@@ -2470,8 +2470,13 @@ async fn rerun_investigation_spawns_run_for_investigating_story_without_409() {
 /// engagement or with no active project (#913), so the tests that start one need this.
 fn seeded_internal() -> AppState {
     let state = AppState::seeded();
-    let project = state.projects.create("Own project", Vec::new()).expect("create");
-    state.projects.update(&project.id, |p| p.client_engagement = false);
+    let project = state
+        .projects
+        .create("Own project", Vec::new())
+        .expect("create");
+    state
+        .projects
+        .update(&project.id, |p| p.client_engagement = false);
     state
 }
 
