@@ -49,7 +49,8 @@ pub mod holds;
 pub mod junk;
 pub mod needs_decision;
 mod operator_only;
-mod operator_paths;
+// Public so a test can check the operator roots the gate builds (#592), not a copy of them.
+pub mod operator_paths;
 mod report;
 mod secrets;
 pub mod split_rules;

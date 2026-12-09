@@ -43,6 +43,7 @@ pub mod operator_stop;
 pub mod plan_only;
 pub use operator_stop::{StopSignal, EXIT_INTERRUPTED, EXIT_TERMINATED};
 pub mod recheck;
+pub mod repo_folders;
 pub use recheck::{
     plan_saved_inspect, recheck_saved_inspect, run_recheck_saved, run_recheck_saved_with_store,
 };
@@ -1140,6 +1141,9 @@ async fn run_inspect_pipeline_as(
     rerun: bool,
     control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
+    // #592: every repo folder is absolute before anything reads or saves it, so a resume from
+    // another folder reads (and the release gate checks) the folder this run read.
+    let args = repo_folders::pinned(args, seams.resume.as_deref())?;
     validate_args(&args, has_api_key)?;
     let mut controls = args.run_controls()?;
     // A rerun makes no model call, so no spend gate may stop a stage of it: the run's limit is
@@ -1167,6 +1171,8 @@ async fn run_inspect_pipeline_as(
     let (refusal, warnings) =
         camerata_server::onboard::scope::start_checks(&sources, &controls.scope).await;
     if let Some(why) = refusal {
+        let patterns = controls.scope.patterns();
+        let why = repo_folders::with_rename_advice(why, &args, &names, patterns);
         return Err(InspectError::Failed(why));
     }
     write_start_warnings(&mut std::io::stderr(), &warnings);
@@ -2555,11 +2561,7 @@ pub async fn resume_inspect_controlled(
              resumes runs started from the command line"
         )));
     }
-    let mut args: InspectArgs = serde_json::from_value(record.args.clone()).map_err(|e| {
-        InspectError::Failed(format!(
-            "run {run_id} did not save the arguments it was started with ({e}); start a new run"
-        ))
-    })?;
+    let mut args = repo_folders::saved_args(&run_id, &record.args)?;
     if let Some(export) = export {
         args.export = export;
     }
@@ -2638,11 +2640,7 @@ pub async fn rerun_deterministic_inspect(
              reruns runs started from the command line"
         )));
     }
-    let mut args: InspectArgs = serde_json::from_value(record.args.clone()).map_err(|e| {
-        InspectError::Failed(format!(
-            "run {run_id} did not save the arguments it was started with ({e}); start a new run"
-        ))
-    })?;
+    let mut args = repo_folders::saved_args(&run_id, &record.args)?;
     if let Some(export) = export {
         args.export = export;
     }
