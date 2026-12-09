@@ -698,3 +698,63 @@ async fn the_scan_passes_effort_row_says_it_goes_with_that_stage() {
         "only the scan passes row says it"
     );
 }
+
+/// The scheduled inspection spend limit (#491) is set and cleared through its own row: a number
+/// is sent under its saved key, and a blank is accepted as not set (it has no default, so a
+/// schedule refuses until it is set again).
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_scheduled_inspection_spend_limit_is_set_and_cleared_through_its_row() {
+    let (server, held) = stub(project()).await;
+    let (mut m, _env) = open_limits(&server).await;
+    let html = m.html();
+    assert!(
+        html.contains("Scheduled inspection spend limit"),
+        "the row is drawn"
+    );
+    m.click("limits-view-run").await;
+
+    m.type_into("limit-input-scheduled_inspection_spend_dollars", "250")
+        .await;
+    m.click("limits-save").await;
+    m.until("the first save answered", |_| posts(&held).len() == 1)
+        .await;
+    m.pump(150).await;
+    let sent = posts(&held);
+    assert_eq!(sent[0]["run"]["scheduled_inspection_spend_dollars"], 250);
+    assert_eq!(m.toasts().last().map(String::as_str), Some(SAVED_MESSAGE));
+    let saved = held.lock().unwrap().saved.clone().unwrap();
+    assert_eq!(
+        saved
+            .resolve()
+            .unwrap()
+            .scheduled_inspection_spend_dollars(),
+        Some(250)
+    );
+
+    m.type_into("limit-input-scheduled_inspection_spend_dollars", "")
+        .await;
+    assert!(
+        !m.html().contains(WHOLE_NUMBER_MESSAGE),
+        "a blank is allowed for this row"
+    );
+    m.click("limits-save").await;
+    m.until("the second save answered", |_| posts(&held).len() == 2)
+        .await;
+    m.pump(150).await;
+    let sent = posts(&held);
+    assert_eq!(
+        sent[1]["run"]["scheduled_inspection_spend_dollars"],
+        Value::Null
+    );
+    assert_eq!(m.toasts().last().map(String::as_str), Some(SAVED_MESSAGE));
+    let saved = held.lock().unwrap().saved.clone().unwrap();
+    assert_eq!(
+        saved
+            .resolve()
+            .unwrap()
+            .scheduled_inspection_spend_dollars(),
+        None,
+        "cleared is not set"
+    );
+}

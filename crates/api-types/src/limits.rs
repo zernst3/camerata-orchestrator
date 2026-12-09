@@ -985,14 +985,14 @@ impl Limits {
         self.run.rename_limit
     }
 
-    /// The per-unit budget in whole US dollars, when set.
-    /// The most one scheduled inspection may spend, or `None` while it is not set. It has no
-    /// default: a schedule is not saved while it is `None` (#491), and a scheduled run with no
-    /// limit is "Not run" (#496).
+    /// The most one scheduled inspection may spend, in whole US dollars, or `None` while it is
+    /// not set. It has no default: a schedule is not saved while it is `None` (#491), and a
+    /// scheduled run with no limit is "Not run" (#496).
     pub fn scheduled_inspection_spend_dollars(&self) -> Option<u64> {
         self.run.scheduled_inspection_spend_dollars
     }
 
+    /// The per-unit budget in whole US dollars, when set.
     pub fn per_unit_budget_dollars(&self) -> Option<u64> {
         self.run.per_unit_budget_dollars
     }
