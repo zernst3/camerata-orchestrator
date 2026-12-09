@@ -33,6 +33,11 @@ pub use lock::{
 };
 
 mod freshness;
+mod model_bands;
+pub use model_bands::{
+    bundled_model_bands, BandLookup, ModelBand, ModelBandEntry, ModelBands, ModelBandsError,
+    StaleModelBand,
+};
 pub mod severity_bounds;
 pub use freshness::{
     client_rules_last_reviewed, confirm_domain, confirm_in_text, corpus_freshness_path,

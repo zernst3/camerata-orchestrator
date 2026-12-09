@@ -329,6 +329,12 @@ fastest way to predict what changing it does.
     SDK in JavaScript, TypeScript and Python with its model id, or "not determined" with the
     reason (TECHNICAL.md, "Model call sites and model ids"); a repo the domain is not armed on
     has no AI inventory at all. Not wired into the inspection yet.
+  - The `ai-app` spend rules (epic #385) read the capability band of a call's model
+    (`strongest`, `balanced` or `fast`) from the reviewed table `crates/rules/MODEL_BANDS.toml`
+    (#469; TECHNICAL.md, "Capability bands of client models"). The table, not the rule, says
+    which band an id is in, each with its provider page and confirmed date. An id the table does
+    not list is unknown, and no spend rule fires on it. The product owner session re-confirms the
+    table monthly, with the corpus freshness review.
 - **Downstream consumers of the domain string.** The stance-layer informational demotion
   (`report_export.rs:2871-2872`); `role_from_corpus` / `select_for_domains` for fleet role
   construction (`lib.rs:2721-2767, 2663-2719`, used by `crates/fleet/src/lib.rs:88` and

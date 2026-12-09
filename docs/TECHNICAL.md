@@ -1662,6 +1662,53 @@ count-only note for never-confirmed). It never blocks a scan or export, and a ga
 freshness text reaches any client artifact. A rule's effective review date is the later of its
 own `last_reviewed` and its domain's watermark (`effective_review_date`).
 
+### Capability bands of client models (operator data, #469)
+
+The `ai-app` spend rules (epic #385) ask one reviewed table which capability band a model id the
+inspected app calls is in: `strongest`, `balanced` or `fast`, relative to its provider's current
+lineup. The table is `crates/rules/MODEL_BANDS.toml`, read by `crates/rules/src/model_bands.rs`.
+A capability band is not the engine's own model tier (`camerata_api_types::ModelTier`, the
+models Camerata runs); the band words are the vendor-neutral ones of
+`camerata_fleet::CapabilityBand`. The table sits beside `CORPUS_FRESHNESS.toml` rather than
+under `principles/ai-app/`, because the corpus loader reads every `.toml` under `principles/` as
+a rule. It is compiled into the binary (`bundled_model_bands()`), so a shipped app never reads
+it from the source tree.
+
+- **Entries.** Each `[[model]]` lists the base model ids a provider's own model page shows, a
+  `band`, a `family` (so a rule can name a faster band of the same family), an https `source`
+  (that page) and a `confirmed` date. `ModelBands::parse` is the one loader. It refuses the
+  whole table when an entry has no https source, no real `YYYY-MM-DD` confirmed date, no ids, no
+  family or an id that is not lowercase, when two entries claim the same id or one entry's id is
+  a dated or routed form of another's and on any unknown key (a typo or a price). The table
+  holds bands only: no prices, no benchmarks, no rule logic.
+- **Lookup.** `ModelBands::lookup(id)` trims and lowercases the id and returns
+  `BandLookup::Known { entry, base_id }` when it is a listed base id, optionally followed by a
+  snapshot date (`-20251001`, `@20251001` or `-2025-10-01`, a day that exists) and then a
+  platform revision (`-v1`, `-v1:0`), or the same with one routing label of letters before a
+  namespaced id, one whose first dot segment is also a label of letters
+  (`us.anthropic.claude-...`). A label before a dotted version (`local.gpt-6.2-astra`) is not a
+  routed form. Anything else is `BandLookup::Unknown`: a new release, a fine tune, a local
+  model, a `-latest` alias, a longer sibling id. A spend rule never fires on an unknown id.
+- **Freshness.** `warn_after_days` (31) is the window. `ModelBands::stale(today)` lists entries
+  confirmed longer ago than that, most stale first, with TODAY passed in (no clock read), the
+  way `CorpusFreshness::overdue` reports rule domains. It is not wired into a surface yet; it
+  joins the corpus freshness surfaces before the first spend rule ships (#470).
+- **Review cadence.** The product owner session re-confirms the table monthly, with the corpus
+  freshness review: it opens each source page, checks every id and band, adds new models and
+  sets `confirmed` to that day. Nothing refreshes the table from the web.
+- **Coverage today (2026-12-09).** Three providers, each from its own model page:
+  - Anthropic: Fable 5.2 and Opus 5.5 strongest, Sonnet 5.5 balanced, Haiku 5.5 fast (the
+    models overview page), with their Claude API and Amazon Bedrock ids.
+  - OpenAI: `gpt-6.2-astra` strongest, `gpt-6.2-sol` balanced, `gpt-6-luna` fast (the models
+    page's "Choosing a model" paragraph and each model's line).
+  - Google: `gemini-4-carbon` strongest, `gemini-4-neon` balanced, `gemini-3.5-flash-lite` fast
+    (the "Choosing a model" guide and the catalogue).
+  - Not banded, so unknown: Mistral (its page shows no current API ids), `gpt-6.1-terra` (off the
+    Astra, Sol and Luna ladder), `gemini-4-hydrogen` (between two bands on a four-step ladder),
+    previous-generation, preview and deprecated Gemini ids, specialized models and older Claude
+    models (a band by line would be a guess). The OpenAI and Google pages were read in a browser
+    by the engineering manager on 2026-12-09, because the cloud session could not reach them.
+
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
 `RuleToml` and the public `Rule` (`crates/rules/src/lib.rs`) carry two rule-level
