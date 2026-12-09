@@ -97,16 +97,16 @@ fn g_goes_to_the_rules_header_and_esc_comes_back_to_the_grid() {
 fn collapse_all_closes_every_group_and_expand_all_opens_them() {
     let stack = open_queue();
     stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
-    stack.click(".chorale-group-expand-all", "");
+    stack.js("[...document.querySelectorAll('.chorale-group-expand-all')].filter(e => e.getBoundingClientRect().y >= 0)[0].click()");
     stack.wait_for(
         "the groups open",
         "T.count('.queue-split-table tr.chorale-group-header[aria-expanded=\"true\"]') > 0",
     );
     assert_eq!(
-        stack.js_string("document.querySelector('.chorale-group-expand-all').title"),
+        stack.js_string("[...document.querySelectorAll('.chorale-group-expand-all')].filter(e => e.getBoundingClientRect().y >= 0)[0].title"),
         "Collapse all groups"
     );
-    stack.click(".chorale-group-expand-all", "");
+    stack.js("[...document.querySelectorAll('.chorale-group-expand-all')].filter(e => e.getBoundingClientRect().y >= 0)[0].click()");
     stack.wait_for(
         "every group shut",
         "T.count('.queue-split-table tr.chorale-group-header[aria-expanded=\"true\"]') === 0",
