@@ -1300,6 +1300,7 @@ async fn run_inspect_pipeline_as(
             &ai_scan_key,
             &models_record,
             &engine_pin,
+            controls.max_cost_usd,
         )?),
         None => None,
     };
@@ -1308,11 +1309,18 @@ async fn run_inspect_pipeline_as(
         .as_ref()
         .and_then(|(store, _)| store.rerun_misses().cloned());
     // A resumed run is held to the whole run's spend: what its stored replies cost counts toward
-    // `--max-cost-usd`, every stored dollar of it. The meter takes off again whatever a
-    // checkpoint replays onto it, so a stored dollar is counted once, at every moment.
+    // `--max-cost-usd`, every stored dollar of it, the finder's stored pieces included. The meter
+    // takes off again whatever a checkpoint replays onto it, so a stored dollar is counted once,
+    // at every moment. A stored reply that cannot be priced refuses a resume under a limit (#576).
     let mut group_review_notice: Option<String> = None;
     if let Some((store, _)) = &resumed {
-        controls.stored_spend_usd = if rerun { 0.0 } else { store.stored_usd() };
+        controls.stored_spend_usd = if rerun {
+            0.0
+        } else {
+            store
+                .stored_usd_for_limit(controls.max_cost_usd)
+                .map_err(InspectError::Failed)?
+        };
         // The group reviewer stays on the model the run started with, whatever the default is now.
         let notice = store
             .hold_group_review_model(&mut controls, args.group_review_model.as_deref())
@@ -2273,22 +2281,25 @@ fn refuse_rerun_with_misses(
 }
 
 /// Open the saved run `run_id` to resume it (the one implementation lives in
-/// [`camerata_server::run_store::open_for_resume`]; the cockpit's button uses it too).
+/// [`camerata_server::run_store::open_for_resume`]; the cockpit's button uses it too), and the
+/// text of its estimate under `max_cost_usd`: the limit this run's spend guard holds it to, so an
+/// estimate that is not known says the run stops there (#576).
 fn open_for_resume(
     run_id: &str,
     sources: &[(String, PathBuf)],
     ai_scan_key: &camerata_server::scan_cache::AiScanKey,
     models: &camerata_server::run_store::ModelsRecord,
     pin: &camerata_server::run_store::engine_pin::EnginePin,
+    max_cost_usd: Option<f64>,
 ) -> Result<(Arc<camerata_server::run_store::RunStore>, String), InspectError> {
-    camerata_server::run_store::open_for_resume(run_id, sources, ai_scan_key, models, pin).map_err(
-        |e| match e {
+    camerata_server::run_store::open_for_resume(run_id, sources, ai_scan_key, models, pin)
+        .map(|(store, estimate)| (store, estimate.under_limit(max_cost_usd).render()))
+        .map_err(|e| match e {
             camerata_server::run_store::RunStoreError::AlreadyComplete(m) => {
                 InspectError::AlreadyComplete(m)
             }
             other => InspectError::Failed(other.to_string()),
-        },
-    )
+        })
 }
 
 /// The rule snapshot of an internal run with no run folder: written beside the ledger
