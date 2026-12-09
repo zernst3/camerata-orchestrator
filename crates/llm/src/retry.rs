@@ -6,11 +6,11 @@
 //! the ENTIRE pass. This module is the decision layer — "should this failure be retried,
 //! and after how long" — kept PURE and separate from the HTTP call itself so it is
 //! unit-testable without a live API key or a mock server (see the `tests` module below).
-//! [`drive`] is the one place that actually loops + sleeps; everything it calls into is a
+//! [`run`] is the one place that actually loops + sleeps; everything it calls into is a
 //! plain function of (status code / error kind, attempt number).
 //!
 //! Policy: retry 429, 529, and any 5xx, plus network/connect errors — up to
-//! [`MAX_RETRIES`] additional attempts with exponential backoff (2s, 8s, 30s), UNLESS the
+//! three additional attempts with exponential backoff (2s, 8s, 30s), UNLESS the
 //! response carries a `retry-after` header, in which case that value wins for that attempt
 //! (the server knows better than our fixed schedule), capped at [`MAX_RETRY_AFTER`]. An
 //! OVERLOADED answer (529, 503) clears more slowly than a rate limit, so it waits longer and
@@ -23,12 +23,16 @@
 //! ([`crate::failure::retry_after_of`]). An overload (529, `overloaded_error`) is the same kind of
 //! pause. A dropped connection, a timeout and a 500 to 504 stay `Transport`.
 //!
-//! ONE loop: [`drive`] is the only retry loop in the crate. The API transport and the CLI
-//! backend both run through it, each supplying one attempt as a closure and the sleeper to
-//! wait with (a test injects a recording sleeper and so never waits).
+//! ONE loop: [`run`] (in `retry/policy.rs`) is the only retry loop for model calls, and
+//! [`RetryPolicy`] the only policy type: every wait table lives there (#284). The API transport
+//! and the CLI backend run through it by way of `drive` under [`RetryPolicy::ENGINE`], each
+//! supplying one attempt as a closure and the sleeper to wait with (a test injects a recording
+//! sleeper and so never waits). The long wait for the network above them
+//! ([`crate::network_wait`]) runs it under [`RetryPolicy::NETWORK_WAIT`], and the agent finder's
+//! API transport in the server under [`RetryPolicy::AGENT_FINDER`].
 //!
 //! Same-model guarantee: this module has no notion of "model" or "fallback chain" at all —
-//! [`drive`] re-invokes the SAME attempt closure every time, so retrying can never silently
+//! `drive` re-invokes the SAME attempt closure every time, so retrying can never silently
 //! switch models the way [`crate::llm::call_with_fallback`] does. Fallback-chain routing is a
 //! distinct, higher-level concern (see [`crate::llm::is_retryable_for_chain`]) and is untouched
 //! by this module.
@@ -39,29 +43,16 @@ use std::time::Duration;
 
 use crate::failure::{AttemptRecord, FailureClass, LlmCallFailure};
 
+// The one policy type, its tables and the one loop (#284).
+mod policy;
+pub use policy::{
+    run, Attempt, Failure, GiveUp, Jitter, Moment, Outcome, RetryControl, RetryPolicy, RetryReason,
+    RetryState, WaitOut, CALL_RETRY_WAIT_BUDGET, MAX_RETRY_AFTER, NETWORK_WAIT_STEPS,
+};
+
 /// The most retries any failure gets on the standard schedule.
 #[cfg(test)]
-pub(crate) const MAX_RETRIES: u32 = 3;
-
-/// Fixed exponential backoff schedule in seconds, indexed by (zero-based) attempt number.
-const BACKOFF_SCHEDULE_SECS: [u64; 3] = [2, 8, 30];
-
-/// The schedule for an overloaded provider (529, 503): it clears more slowly than a rate limit,
-/// so the waits are longer and there is one more of them.
-const OVERLOADED_SCHEDULE_SECS: [u64; 4] = [5, 20, 60, 120];
-
-/// The longest a `retry-after` is honoured. A provider asking for more than this is not going to
-/// recover inside a run; the failure is recorded and the end-of-run second try picks it up.
-pub(crate) const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
-
-/// The most one call spends WAITING between attempts, summed over its retries (run to completion:
-/// a call ends in bounded time, so a run of calls against a down provider reaches the outage stop
-/// in about a minute instead of several). The schedule step that would pass it is clipped to what
-/// remains (overloaded: 5, 20, 35), and once it is spent the call fails with what it has. Only a
-/// 429 or a 529 that names a `retry-after` is exempt: the stage runner paces those (RateLimited)
-/// under its own deadline. A 500 to 504 is class Transport and is not paced, so its waits, named
-/// by `retry-after` or not, count against this budget.
-pub(crate) const CALL_RETRY_WAIT_BUDGET: Duration = Duration::from_secs(60);
+pub(crate) const MAX_RETRIES: u32 = RetryPolicy::ENGINE.standard.len() as u32;
 
 /// Waits between attempts. Production sleeps for real; a test injects a recorder.
 pub trait Sleeper: Send + Sync {
@@ -111,79 +102,37 @@ impl Sleeper for ProcessSleeper {
     }
 }
 
-/// The kind of failure being classified: an HTTP status, a transport-level error with no status
-/// (network/connect/timeout), or an overloaded answer reported as text (a CLI's stderr).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RetryReason {
-    HttpStatus(u16),
-    Network,
-    Overloaded,
-    /// A streamed reply went silent for the idle window with nothing usable delivered. Retried
-    /// ONCE: a stall that repeats is not a blip the schedule will clear, and each stalled
-    /// attempt may already have been billed by the provider for the tokens it generated.
-    StreamStall,
-}
-
-impl RetryReason {
-    /// True for the answers that get the longer schedule.
-    fn is_overloaded(self) -> bool {
-        matches!(
-            self,
-            Self::HttpStatus(529) | Self::HttpStatus(503) | Self::Overloaded
-        )
-    }
-}
-
 /// Pure classification: should a failure of this kind ever be retried (ignoring attempt
-/// count)? 429 (rate limit), 529 (Anthropic-specific overloaded), any 5xx, and network
-/// errors are retryable. 400/401/403 (and any other 4xx) are fatal — no amount of waiting
-/// fixes a malformed request or a bad key.
+/// count)? Read off [`RetryReason::may_retry`].
+#[cfg(test)]
 pub(crate) fn should_retry(reason: RetryReason) -> bool {
-    match reason {
-        RetryReason::HttpStatus(status) => {
-            status == 429 || status == 529 || (500..600).contains(&status)
-        }
-        RetryReason::Network | RetryReason::Overloaded | RetryReason::StreamStall => true,
-    }
+    reason.may_retry()
 }
 
-/// The one wait before the one retry of a stalled stream, in seconds.
-const STREAM_STALL_SCHEDULE_SECS: [u64; 1] = [2];
-
-/// The waits for this kind of failure, in seconds, one per retry.
-fn schedule_for(reason: RetryReason) -> &'static [u64] {
-    if reason == RetryReason::StreamStall {
-        &STREAM_STALL_SCHEDULE_SECS
-    } else if reason.is_overloaded() {
-        &OVERLOADED_SCHEDULE_SECS
-    } else {
-        &BACKOFF_SCHEDULE_SECS
-    }
-}
-
-/// Full decision: given how many retries have ALREADY happened (`attempt`, zero-based) and
-/// the failure kind, should one more attempt be made?
+/// Given how many retries have ALREADY happened (`attempt`, zero-based) and the failure kind,
+/// would the engine's policy make one more attempt? Read off [`RetryPolicy::ENGINE`].
+#[cfg(test)]
 pub(crate) fn should_retry_now(attempt: u32, reason: RetryReason) -> bool {
-    (attempt as usize) < schedule_for(reason).len() && should_retry(reason)
+    (attempt as usize) < RetryPolicy::ENGINE.schedule_for(reason).len() && reason.may_retry()
 }
 
 /// The standard backoff delay for a given (zero-based) attempt number, absent a `retry-after`
 /// header. 2s / 8s / 30s for attempts 0/1/2; the schedule's last entry repeats beyond that.
 #[cfg(test)]
 pub(crate) fn backoff_for_attempt(attempt: u32) -> Duration {
-    let idx = (attempt as usize).min(BACKOFF_SCHEDULE_SECS.len() - 1);
-    Duration::from_secs(BACKOFF_SCHEDULE_SECS[idx])
+    backoff_for(RetryReason::Network, attempt)
 }
 
-/// The schedule's delay for `reason` at `attempt`; the last entry repeats beyond the schedule.
+/// The engine schedule's delay for `reason` at `attempt`; the last entry repeats beyond it.
+#[cfg(test)]
 pub(crate) fn backoff_for(reason: RetryReason, attempt: u32) -> Duration {
-    let schedule = schedule_for(reason);
+    let schedule = RetryPolicy::ENGINE.schedule_for(reason);
     Duration::from_secs(schedule[(attempt as usize).min(schedule.len() - 1)])
 }
 
-/// The delay to actually wait before the next attempt: the server's `retry-after` value
-/// when present (it knows the real reset time), capped at [`MAX_RETRY_AFTER`], otherwise the
-/// schedule for the kind of failure.
+/// The delay the engine waits before the next attempt: the server's `retry-after` value when
+/// present, capped at [`MAX_RETRY_AFTER`], otherwise the schedule for the kind of failure.
+#[cfg(test)]
 pub(crate) fn effective_delay(
     reason: RetryReason,
     attempt: u32,
@@ -211,7 +160,8 @@ pub(crate) fn retry_after_from_headers(headers: &reqwest::header::HeaderMap) -> 
         .and_then(parse_retry_after_secs)
 }
 
-/// What one attempt came to.
+/// What one attempt came to, in the engine's terms (the `claude` CLI backend and the HTTP
+/// paths below build these; [`drive`] maps them onto the one loop's [`Attempt`]).
 pub(crate) enum Step<T, E> {
     /// The call succeeded.
     Done(T),
@@ -227,22 +177,44 @@ pub(crate) enum Step<T, E> {
     Stop { record: AttemptRecord, last: E },
 }
 
-/// True for a wait the stage runner paces itself and holds under its own deadline: a 429 or a 529
-/// that carries a `retry-after`. Every other wait (a 500 to 504 is class Transport and is not
-/// paced, with or without a `retry-after`) counts against [`CALL_RETRY_WAIT_BUDGET`].
-fn is_paced(reason: RetryReason, retry_after: Option<Duration>) -> bool {
-    retry_after.is_some()
-        && matches!(
-            reason,
-            RetryReason::HttpStatus(429) | RetryReason::HttpStatus(529)
-        )
+/// How the engine's quick retries wait and stop: on the caller's sleeper, never stopped before
+/// a wait, stopped after one when the run's network wait was stopped meanwhile (#583), and each
+/// retry announced on stderr.
+struct EngineControl<'a> {
+    sleeper: &'a dyn Sleeper,
 }
 
-/// THE retry loop. Runs `attempt_fn(n)` for n = 0, 1, ... until it succeeds, reports a failure
-/// that waiting cannot fix, or the schedule for that failure runs out. Returns the success with
-/// the trail of the failed attempts before it, or the last failure with the whole trail. Each
-/// retried attempt's record gets the wait before the next one and the `retry-after` the provider
-/// sent.
+impl RetryControl for EngineControl<'_> {
+    type Stop = ();
+
+    fn sleep<'a>(&'a self, d: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        self.sleeper.sleep(d)
+    }
+
+    fn stop(&self, at: Moment) -> Option<()> {
+        // The run stopped while this call slept: it is not sent again.
+        (at == Moment::AfterWait && crate::network_wait::send_stopped()).then_some(())
+    }
+
+    fn random(&self) -> u64 {
+        // The engine's policy has no jitter, so nothing draws this.
+        0
+    }
+
+    fn on_wait(&self, record: &AttemptRecord, attempt: u32, delay: Duration, _waited: Duration) {
+        eprintln!(
+            "[camerata-llm] {} attempt {} failed ({}), retrying in {delay:?}",
+            record.backend,
+            attempt + 1,
+            record.message,
+        );
+    }
+}
+
+/// The engine's retries: [`run`] under [`RetryPolicy::ENGINE`] on `sleeper`. Returns the success
+/// with the trail of the failed attempts before it, or the last failure with the whole trail.
+/// Each retried attempt's record gets the wait before the next one and the `retry-after` the
+/// provider sent.
 pub(crate) async fn drive<T, E, F, Fut>(
     sleeper: &dyn Sleeper,
     mut attempt_fn: F,
@@ -251,54 +223,37 @@ where
     F: FnMut(u32) -> Fut,
     Fut: Future<Output = Step<T, E>>,
 {
-    let mut trail: Vec<AttemptRecord> = Vec::new();
-    let mut attempt: u32 = 0;
-    let mut waited = Duration::ZERO;
-    loop {
-        match attempt_fn(attempt).await {
-            Step::Done(value) => return Ok((value, trail)),
-            Step::Stop { record, last } => {
-                trail.push(record);
-                return Err((last, trail));
+    let control = EngineControl { sleeper };
+    let outcome = run(&RetryPolicy::ENGINE, &control, |attempt| {
+        let step = attempt_fn(attempt);
+        async move {
+            match step.await {
+                Step::Done(value) => Attempt::Done(value),
+                Step::Retry {
+                    reason,
+                    retry_after,
+                    record,
+                    last,
+                } => Attempt::Retry {
+                    failure: Failure {
+                        reason,
+                        retry_after,
+                        // The engine's long wait for the network sits above this loop
+                        // ([`crate::network_wait::NetworkWait::run`]).
+                        long_wait: false,
+                    },
+                    record,
+                    last,
+                },
+                Step::Stop { record, last } => Attempt::Stop { record, last },
             }
-            Step::Retry {
-                reason,
-                retry_after,
-                mut record,
-                last,
-            } => {
-                record.retry_after_secs = retry_after.map(|d| d.as_secs());
-                if !should_retry_now(attempt, reason) {
-                    trail.push(record);
-                    return Err((last, trail));
-                }
-                let mut delay = effective_delay(reason, attempt, retry_after);
-                if !is_paced(reason, retry_after) {
-                    // The step that would pass the budget is clipped to what remains; with
-                    // nothing left the call fails with what it has.
-                    let remaining = CALL_RETRY_WAIT_BUDGET.saturating_sub(waited);
-                    if remaining.is_zero() {
-                        trail.push(record);
-                        return Err((last, trail));
-                    }
-                    delay = delay.min(remaining);
-                }
-                waited += delay;
-                record.wait_secs = Some(delay.as_secs());
-                eprintln!(
-                    "[camerata-llm] {} attempt {} failed ({}), retrying in {delay:?}",
-                    record.backend,
-                    attempt + 1,
-                    record.message,
-                );
-                trail.push(record);
-                sleeper.sleep(delay).await;
-                if crate::network_wait::send_stopped() {
-                    // The run stopped while this call slept (#583): it is not sent again.
-                    return Err((last, trail));
-                }
-                attempt += 1;
-            }
+        }
+    })
+    .await;
+    match outcome {
+        Outcome::Done { value, trail } => Ok((value, trail)),
+        Outcome::GaveUp { last, trail, .. } | Outcome::Stopped { last, trail, .. } => {
+            Err((last, trail))
         }
     }
 }
@@ -331,7 +286,7 @@ fn non_success_step<T>(resp: RawResponse, mut record: AttemptRecord) -> Step<T, 
     let (_, helps) =
         crate::failure::classify_http(resp.status, record.error_type.as_deref(), &record.message);
     let retry_after = resp.retry_after;
-    if should_retry(reason) && helps {
+    if reason.may_retry() && helps {
         Step::Retry {
             reason,
             retry_after,

@@ -5272,7 +5272,13 @@ language name reaches the panel or its copy.
 
 The rule is run to completion: a deliverable never holds a failed or unfinished part.
 
-* Every model call is retried inside the transport (`crates/llm/src/retry.rs`). What is left after
+* Every model call is retried inside the transport, through the one retry loop and the one policy
+  type (`camerata_llm::retry::run` and `RetryPolicy`, `crates/llm/src/retry/policy.rs`, #284). Every
+  wait table lives there, and a source pin (`crates/llm/tests/one_retry_loop_pin.rs`) fails a second
+  table, jitter or loop anywhere else. Three named policies cover every caller: `ENGINE` (the
+  transport's quick retries, `crates/llm/src/retry.rs` `drive`), `NETWORK_WAIT` (the long network
+  wait below) and `AGENT_FINDER` (the agent finder's API transport). The loop waits in one place,
+  `RetryControl::sleep`, which each caller supplies (the clock and sleeper seam of #286). What is left after
   the retries is a failure with a class (`camerata_llm::failure::FailureClass`): `transport`,
   `auth_or_billing`, `content`, `spend_limit`, `outage_stop`, `io` or `rate_limited`.
 * A status code in error text (401, 403, 429, 500 and the rest) counts only as a whole number
@@ -5307,7 +5313,7 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   every other call's wait. The wait sits on the run's model seam
   (`crates/server/src/network_wait.rs`, `run_model_seam`), so the finder, the fix stage, the clone
   check and the batch seam all wait the same way; the agent finder's own wire follows the same steps
-  (`agent_finder/api_agent.rs`). Three surfaces build that seam, each with its own
+  (`agent_finder/api_agent.rs`, the network steps of `RetryPolicy::AGENT_FINDER`). Three surfaces build that seam, each with its own
   `operator_stop::RunControl` in scope (`with_run_control`) for the audit and for the stages after
   it (rule fit, group reviewer, possible-duplicate check): `camerata inspect`, the app's scan job
   (`start_audit_job`) and the synchronous `POST /api/onboard/audit` (`onboard_audit`, #699). The
@@ -5615,7 +5621,7 @@ a problems list.
   ceiling is one per piece however many follow-ups it takes.
 
 The API transport waits out a rate limit (HTTP 429) or an overload (529 or 503) instead of counting
-tries. It waits for the provider's `retry-after` (up to 300 seconds, and never shorter, with up to 20
+tries (`RetryPolicy::AGENT_FINDER` in `camerata_llm::retry`, run by the one retry loop). It waits for the provider's `retry-after` (up to 300 seconds, and never shorter, with up to 20
 percent added so the pieces do not come back together), or 30 seconds with 30 percent jitter either
 way when none is given. One call waits at most 30 minutes in all. After that the call fails and the
 run stops cleanly, as it does for an outage, so the other pieces stop at their next check and no new
