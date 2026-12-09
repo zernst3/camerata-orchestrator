@@ -35,9 +35,9 @@ pub mod model_registry;
 pub mod network_wait;
 pub mod provider_policy;
 pub mod rate_limit;
-// Internal retry/backoff policy for the Anthropic API transport (`llm::complete_api` +
-// the Message Batches path). Not part of the public surface — `llm` is the only caller.
-pub(crate) mod retry;
+// The one retry policy and the one retry loop for model calls (#284): the transport's quick
+// retries, the long network wait, and the server's agent finder all retry through it.
+pub mod retry;
 // The wait seam a test injects (`Llm::with_sleeper`, `set_process_sleeper`).
 #[cfg(any(test, feature = "test-support"))]
 pub use retry::set_process_sleeper;
