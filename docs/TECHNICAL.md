@@ -9003,7 +9003,7 @@ of the rows from the table and ONE undo entry for the whole set (`undo_restore` 
 re-inserted in ascending position order). `apply_rows` is the only write+remove+undo path in the
 Queue's decision doors: the pane's keys and buttons, the viewer, the stack, every toolbar button
 (`toolbar_decide`: Confirm, Save as tech debt and each "Move to ..."), the toolbar reason prompt
-(`commit_toolbar_reason`) and the rule-level bar's "Confirm all N" all call it, so every one
+(`commit_toolbar_reason`) and a rule group header's "Confirm all N" all call it, so every one
 gets the required-reason refusal (`reason_required_message`, which names the count), the
 five-second undo (`Confirmed 29 findings.`) and the table removal. `TriageModel::bulk_confirm` and
 `bulk_false_positive` were removed: they took a `DeviationGroup` (a defect group has no headline),
@@ -9115,7 +9115,7 @@ no disposition is written from memory. `C` and `T` open nothing and take no reas
 `begin_prompt` calls `shared_prefill(checked_rows, all_rows, dispositions, state)`, which is the
 common reason only when every checked card is offered the same one and empty otherwise, into the
 existing `QueueReasonPrompt` (no new prompt). `StackLink` gained `all_findings` for it. The toolbar's
-selection prompts (Ignore, False positive and "Move to Ignored") and the rule-level bar's "False
+selection prompts (Ignore, False positive and "Move to Ignored") and a rule group header's "False
 positive all N" call the same `shared_prefill`. An undo while the pane's prompt is open cancels it
 first (`cancel_pane_prompt`, shared with Esc), because the undo moves the cursor to the restored
 row and the prompt would otherwise write its reason there; the viewer host cancels its own prompt
@@ -9303,7 +9303,7 @@ fail).
 `group_columns` in `scan.rs`, `table::apply_grouping`). `OrderPreset` is `Curated` (default),
 `ByFile`, `ByRule` or `CriticalFirst`; `order_findings` / `order_rows` are the orders and
 `OrderPreset::grouping` is the grouping, which `group_columns` maps onto chorale columns (rule is
-always the hidden `RULE_GROUP_COLUMN`). Every order leads with enforcement status, then: curated
+always the `type` column, `RULE_COLUMN`, the rule id). Every order leads with enforcement status, then: curated
 and critical-first are `queue_sort_key` (critical-first is the curated key ungrouped, since that
 key is severity-led); by file is path, rule id, line; by rule is rule id, severity, path, line.
 chorale builds a group at its first row, so row order is group order. The preset is a
@@ -9313,7 +9313,7 @@ draft opaque). At mount the rows are built in the preset's order and `CamerataTa
 grouping (and `load_all`, so a flat list is one view the cursor can walk end to end). Changing the
 preset on a live table runs `recut_table`: `set_rows` with the same `RowId`s reordered (selection
 put back, since `set_rows` clears it), `clear_sort` (a column sort would hide the new order),
-`apply_grouping` (the sequence `CamerataTable` runs on mount: group, load all, collapse), then
+`apply_grouping` (the sequence `CamerataTable` runs on mount: group, load all when asked, collapse), then
 `reach_finding` on the cursor's key, which opens only the groups that hold it. The cursor holds a
 finding key and is resolved against the visible rows, so the pane's existing rule keeps it on the
 same finding. That key is `triage::focused_key(cursor, visible)`, the RESOLVED focus, used by
@@ -11045,10 +11045,48 @@ architect re-pasting context.
 ### Chorale tables
 
 The brownfield audit findings table and the proposed-rules table use
-`chorale-core` and `chorale-dioxus` (the headless table library from
-`github.com/zernst3/rust-chorale`). Columns are defined with `ColumnDef`,
+`chorale-core` and `chorale-dioxus` 0.3.0 from crates.io (the headless table library from
+`github.com/zernst3/rust-chorale`; no git or path dependency). Columns are defined with `ColumnDef`,
 rendered with `Table` / `CellRenderer` / `RowCellRenderer`. The cockpit overrides
 chorale's CSS variables to match the app's warm terracotta palette.
+
+**Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
+uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
+old hidden `RULE_GROUP_COLUMN` (whose value was the deviation sentence, just to get the text onto
+chorale 0.2.3's header) and the `DeviationBulkBar` above the table are gone. The renderer
+(`FindingsTable`) draws, beside chorale's chevron and group checkbox, either `QueueRuleHeader` (the
+rule id as the hub link, the sentence from `deviation_groups`, the row count, the rule-level
+decisions and the Option button) or `QueueLabelHeader` (a file's path and count). A chorale
+header is drawn by a plain callback, so every stateful piece is its own component: the Option
+popover is `OptionPopover`, which holds the open flag. The bulk decisions recompute their rows from
+the Queue's own `deviation_groups` (chorale exposes a group's label and row count, not its member
+rows), through the same `apply_rows`, `open_stack` and `ToolbarReasonPrompt` paths the bar used. The
+decisions are on a rule header only when the rule is the outer group (`RuleHeaderInfo::bulk`), since
+under the By file cut a rule header is one file's share. One line is CSS (`.queue-hdr`: flex, the
+sentence `overflow: hidden; text-overflow: ellipsis`, the buttons `flex: none`).
+
+**Keyboard path.** chorale's grid handler stops every key that reaches it and a Tab from a cell
+never enters a header, so **G** is heard by a capture-phase `keydown` listener at the document
+(`QUEUE_KEYS_JS`, the review bridge's pattern; it reports a bare "g" only from the grid's own
+keyboard container), and `go_to_group_header` focuses the rule's first header control
+(`header_rule_for_cursor` decides the rule from chorale's active cell). **Esc** from a header control
+(`leave_group_header`) writes the active cell of the first row under the header into the table state
+and focuses the grid container.
+
+**Rule options.** The standalone `RuleAlternativesPanel` is gone. `RuleOptionsHost`
+(`scan/rule_options.rs`) owns the staged overrides, the accepted set, the Why? modal and the re-run
+flow, derives every multi-option rule's line once (`rule_option_entries`, pure) and provides it as
+`RuleOptionsCtx` to its two readers: `OptionPopover` on a rule's header and `RuleOptionsView`, the
+**Rule options (n)** view, which is the same `CamerataTable` component over one row per multi-option
+rule (zero-violation rules included). Their Change selects call the same `on_pick`, so a pick from
+either is one staged override. `rescan_button_label` says "inspection".
+
+**Collapse.** chorale 0.3.0's `collapse_all_groups` sees every group on every page, so the page-size
+bump that `apply_grouping` used to make before collapsing is gone (a test collapses a group that
+sits on page 3). `load_all` is a separate need and still sets one view with
+`LOAD_ALL_PAGE_SIZE`. Camerata writes no `GroupedPaginationMode` through the state signal (the
+two writes in tests set a local state before mounting); any future write goes through
+`handle.set_grouped_pagination`.
 
 ### Chat: the focused finding (#454)
 

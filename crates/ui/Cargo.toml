@@ -87,8 +87,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # data genuinely scales — the brownfield audit-findings + proposed-rules tables —
 # with the small fixed lists riding the same primitive for consistency (see
 # docs/UI_BACKLOG.md for the right-sizing decision).
-chorale-core = "0.2.3"
-chorale-dioxus = "0.2.3"
+chorale-core = "0.3.0"
+chorale-dioxus = "0.3.0"
 
 # Framework-agnostic UI logic + state (RUST-HEADLESS-CORE-1). This crate is the thin Dioxus ADAPTER;
 # pure logic, data shapes, and state transitions live in camerata-ui-core (no dioxus dep), unit-tested

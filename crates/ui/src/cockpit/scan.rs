@@ -66,10 +66,10 @@ use camerata_ui_core::decision_memory::{
 
 use camerata_ui_core::progress::{progress_text, FP_MEANING};
 
-// Pass 2 step 2: the DEVIATION GROUP HEADER. `rule_group_label` is the Queue's group-by value
-// (rule id, plus the structured sentence when the row is a deviation), so chorale renders the
-// sentence as the group header's own label; `deviation_groups` is the same partition lifted out
-// for the rule-level bulk actions. Both are pure and structured-fields-only — there is no prose
+// Pass 2 step 2: the DEVIATION GROUP HEADER. `rule_group_label` is the header line the stacked
+// view and the viewer name a group by (rule id, plus the structured sentence when the row is a
+// deviation); `deviation_groups` is the same partition lifted out for the rule-level bulk
+// actions on the Queue's rule headers. Both are pure and structured-fields-only — there is no prose
 // path in either, and there must never be one.
 pub(super) use camerata_ui_core::triage::{deviation_groups, rule_group_label, DeviationGroup};
 
@@ -112,6 +112,7 @@ mod queue_table;
 mod repo_health;
 pub(crate) mod repo_picker;
 mod rescan;
+mod rule_options;
 mod run_figures_panel;
 mod scan_results;
 mod wire;
@@ -127,6 +128,7 @@ pub(crate) use preflight_panel::*;
 pub use queue_table::*;
 pub use repo_health::*;
 pub use rescan::*;
+pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
 pub use scan_results::*;
 pub(super) use wire::*;

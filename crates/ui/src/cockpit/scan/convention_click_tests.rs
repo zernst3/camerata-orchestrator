@@ -744,7 +744,7 @@ fn alternatives() -> Element {
         repos.push("me/web".to_string());
     }
     rsx! {
-        RuleAlternativesPanel {
+        RuleOptionsHost {
             project_id: "p1".to_string(),
             proposed_rules: vec![alt_rule()],
             findings: Vec::<FindingView>::new(),
@@ -752,6 +752,7 @@ fn alternatives() -> Element {
             recommendations,
             audit,
             conventions,
+            RuleOptionsView {}
         }
     }
 }
@@ -780,7 +781,7 @@ async fn rule_alternatives_posts_a_ruling_and_shows_no_rescan_bar_for_a_rule_wit
     assert_eq!(sent[0]["choice"], json!({"accept": {"option_id": "par"}}));
     let html = m.html();
     assert!(
-        !html.contains("rec-sticky-bar") && !html.contains("Rescan"),
+        !html.contains("rec-sticky-bar") && !html.contains("Re-run inspection"),
         "{html}"
     );
     assert_eq!(m.vdom.in_runtime(|| *refresh.0.peek()), before + 1);
@@ -798,7 +799,7 @@ async fn rule_alternatives_without_a_record_still_stages_a_rescan() {
     m.pump(200).await;
     let html = m.html();
     assert!(
-        html.contains("rec-sticky-bar") && html.contains("Rescan 1 overridden rule"),
+        html.contains("rec-sticky-bar") && html.contains("Re-run inspection for 1 changed rule"),
         "{html}"
     );
     assert!(posts(&server, "/api/projects/p1/standards")

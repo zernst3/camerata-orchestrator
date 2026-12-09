@@ -960,11 +960,34 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    taken from the working tree. It is kept for the session, and a file the code viewer has already
    opened supplies it without asking again.
 
+   **The group header.** The Queue is grouped by rule, then by file. Each rule's group header is
+   one line, left to right: the collapse chevron and the group checkbox, the **rule id** (a button:
+   it opens the Rule Hub, everything the inspection knows about that rule), the deviation sentence
+   (for example "2 of 47 sites deviate from ...", cut with an ellipsis when the window is narrow;
+   hover for the full sentence), the row count ("12 rows"), then on the right, for a deviation
+   rule only, **Review stacked**, **Confirm all 12** and **False positive all 12** (the same
+   decisions as the toolbar's, on every row of the rule in this table; false positive asks for
+   its reason first), and, for a rule with more than one adopted alternative, **Option: \<name\>**
+   (see "Rule alternatives" below). Nothing wraps to a second line: when the window is narrow the
+   sentence is cut first and the buttons never hide. A defect rule has no rule-level decision (each
+   defect is its own accusation), so its header carries the rule id, the count and the Option
+   button when it has one. A file's header carries its path and count. In the By file cut the rule
+   is the inner group, so its header has no rule-level decision buttons (a rule header there is
+   one file's share of the rule); use the By rule or Curated cut to decide a whole rule at once.
+
+   **Keyboard: reaching a header.** Tab from a row never enters a header (Shift+Tab walks back
+   through every later header's controls, which is long when there are many rules). So with the
+   table's grid focused (not a text field), press **G** to move the focus to the first control of
+   the header of the rule the cursor is in (its rule id button), then Tab through that header's
+   buttons. **Esc** from any control in a header puts the cursor on the first row under that
+   header and gives the keyboard back to the grid. Inside the Option popover, Esc closes the
+   popover first and returns to its Option button.
+
    **Stacked group view ("same fix, many places").** When one rule has many findings and the
    question is the same for all of them (is this convention real, is this pattern a bug), read them
    together instead of one at a time. Press **B** while the detail pane has focus on a finding of a
-   deviation or defect group, or click **Stack** in the pane or click **Review all N stacked** in
-   the rule-level bar above the table. An overlay lists every row of that rule in the table
+   deviation or defect group, or click **Stack** in the pane or click **Review stacked** on
+   the rule's group header in the Queue. An overlay lists every row of that rule in the table
    the operator is in, as cards. Each card shows `path:line`, a dot in the severity colour, the finding's
    line with three lines of code either side (the finding's line highlighted), the row's status, and
    a checkbox. Undecided cards start checked; a card that is already decided shows its status and
@@ -984,13 +1007,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    | `F` `I` | False positive, ignore: ONE reason prompt for all the checked cards (Enter commits, Esc cancels, a blank reason is refused and the prompt stays open) |
    | `Enter` | Open the focused card in the code viewer; `Esc` there comes back to the stack on the same card |
    | `>` `<` | Next or previous page (see below) |
-   | `Esc` | Close the stack and go back to where it was opened from (the detail pane, or the bar's button), with the Queue's cursor on the card the operator was on |
+   | `Esc` | Close the stack and go back to where it was opened from (the detail pane, or the header's button), with the Queue's cursor on the card the operator was on |
 
    The buttons above the cards do the same as `C`, `T`, `I` and `F`. A decision acts on exactly
    the cards that are checked, and the Undo that appears at the bottom (five seconds, the same one
    the pane uses) names the count, for example `Confirmed 29 findings.`; one click puts all of them
    back, also in the Queue's table. The same Undo now follows every way of deciding a finding in the Queue:
-   the rule-level bar's **Confirm all N**, all the toolbar buttons (**Confirm**, **Save as tech
+   the **Confirm all N** on a rule's group header, all the toolbar buttons (**Confirm**, **Save as tech
    debt**, the **Move to ...** buttons and their reason prompts), as well as the pane's keys. A
    blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group bars and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a critical or unsure finding, or one a rule raises to critical at export), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one), and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded, or hold no rule. **Move to Ignored** in the Tech debt
    table now asks for the reason Ignored requires. The cards the operator decided update in place and the stack stays open,
@@ -1156,29 +1179,36 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    everywhere). This is why a no-default rule no longer blocks the operator in step 3: the audit picks one for
    the operator.
 
-   A **"Rule alternatives" panel** renders directly above the violations table, listing every
-   multi-option rule the audit evaluated, including rules with zero violations (so the operator can still
-   review and override them). Each row shows the rule id, its title, its finding count, and
-   **"Evaluated against: \<option\>"** with a badge: **AI recommended**, **Your choice** (the operator has already
-   overrode it), **Override, pending rescan** (staged but not yet rescanned) or **Accepted** (the
-   selection is saved to the ruleset).
+   The rule alternatives live in two places over one source, so they cannot disagree. On the
+   **Queue**, the group header of a multi-option rule carries an **Option: \<name\>** button (with
+   "(AI recommended)" when the model's pick is the one in force). It opens a small popover with the
+   rule's control line, **Evaluated against: \<option\>**, a badge, **Why?** and **Change**. Esc or a
+   click outside closes it. The **Rule options (n)** button beside the Queue's other view buttons
+   (Unresolved, Confirmed and the rest) switches the same table to one row per multi-option rule
+   the inspection evaluated, including rules with zero violations (so the operator can still
+   review and override them): the rule, what it is evaluated against, the badge, its violations,
+   **Why?** and **Change**. The badge is **AI recommended**, **Your choice** (the operator has already
+   overrode it), **Override, pending re-run** (staged but not yet re-run) or **Accepted** (the
+   selection is saved to the ruleset). Clicking any Unresolved, Confirmed or other triage button
+   switches back to the findings.
 
    - **Why?** opens a modal with the model's reasoning for that recommendation (grounded in what it
      saw in the code). If the model returned an option id that wasn't real for that rule, the modal
      says so and names the fallback option shown instead, rather than hiding the problem.
    - **Change** is a dropdown of that rule's alternatives. Picking a different option does **not**
-     rescan immediately: it **stages** an override (the row's badge switches to "Override, pending
-     rescan"). Stage as many rules as the operator likes; they accumulate.
-   - Once at least one override is staged, a sticky **"Rescan N overridden rule(s)"** bar appears.
-     Pressing it fires **one** batched rescan covering exactly those rules, forced to the operator's chosen
-     options (the same model, ledger and loading animation as the main audit, just scoped to the
-     rules the operator changed). The violations table and the panel update in place with the new findings and
-     badges once it completes.
-   - **Accept alternatives** persists the current selection for every rule in the panel (the AI's
-     recommendation where the operator never overrode it, the operator's choice where the operator did) into the project's
-     `chosen_option`, the same field step 3's alternative picker writes to. It's disabled while an
-     override is staged but not yet rescanned, so the operator cannot accept a selection whose findings haven't
-     caught up with it yet.
+     re-run immediately: it **stages** an override (the badge switches to "Override, pending
+     re-run"). Stage as many rules as the operator likes, from the popover or the view; they accumulate.
+   - Once at least one override is staged, a sticky **"Re-run inspection for N changed rule(s)"** bar
+     appears above the table, in both views. Pressing it fires **one** batched re-run covering
+     exactly those rules, forced to the operator's chosen options (the same model, ledger and
+     loading animation as the main audit, just scoped to the rules the operator changed). The
+     Queue and the Rule options view update in place with the new findings and badges once it
+     completes.
+   - **Accept alternatives** (in the Rule options view) persists the current selection for every
+     rule in the view (the AI's recommendation where the operator never overrode it, the operator's
+     choice where the operator did) into the project's `chosen_option`, the same field step 3's
+     alternative picker writes to. It's disabled while an override is staged but not yet re-run, so
+     the operator cannot accept a selection whose findings haven't caught up with it yet.
 
 5. **Add rules to repo(s)**: writes the governance files onto a `camerata/onboard-governance` branch
    in each repo's **local clone AND pushes that branch to origin; no pull request is opened.** Each
@@ -5151,13 +5181,14 @@ above. A control not listed has its own heading in the section named for its scr
 | Scan screen | "This inspection was interrupted" | 3c, 11a |
 | Scan screen | Deterministic scan progress, Scan coverage | 3 |
 | Scan screen | "AI review did not run", "AI review failed", "Scan failed" | 22 |
-| Scan screen | Rule alternatives panel: **Why?**, **Change**, **Rescan N overridden rule(s)**, **Accept alternatives** | 3 |
+| Scan screen | **Rule options (n)** view and the **Option** popover: **Why?**, **Change**, **Re-run inspection for N changed rule(s)**, **Accept alternatives** | 3 |
 | Scan screen | Kind tabs: Queue, Conventions, No convention, Not assessed, Patterns across services | 3, 3a |
 | Scan screen | Conventions panel: **Open**, **Adopt** or **Skip**, **Write N into <repo>...** dialog | 3, 20 |
 | Scan screen | **Review** button | 3a |
 | Queue (Flat view) | Five triage tables, **Order** select, **Default order** | 3 |
 | Queue (Flat view) | Toolbar: **Confirm**, **Ignore with reason**, **Save as tech debt**, **Mark false positive**, **Move to ...**, **Export CSV**, **Commands** | 3 |
-| Queue (Flat view) | Rule-level bar: **Review all N stacked**, **Confirm all N**, **False positive all N** | 3 |
+| Queue (Flat view) | Rule group header: rule id (Rule Hub), sentence, row count, **Review stacked**, **Confirm all N**, **False positive all N**, **Option** | 3 |
+| Queue (Flat view) | Keyboard: **G** to the rule's group header, **Esc** back to the group's first row | 3 |
 | Queue (Flat view) | Progress strip, **Pause** or **Resume**, **Review time**, **Save stats JSON** | 3 |
 | Queue (Flat view) | Detail pane: **Code**, **Stack**, **Full detail**, rule id (Rule Hub) | 3 |
 | Queue (Flat view) | **Process ignored + tech-debt buckets** | 3 |

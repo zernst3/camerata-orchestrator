@@ -1387,9 +1387,9 @@ dependencies = [
 
 [[package]]
 name = "chorale-core"
-version = "0.2.3"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d52c66a3333aedb268dfd247168a953e6d50f40c4e2ea421ff1a2c8b79c7997"
+checksum = "837f6df02b9e2606ca7735236d55254c2a9d4dba50cc50482005493e3c7026cc"
 dependencies = [
  "chrono",
  "thiserror 2.0.18",
@@ -1398,9 +1398,9 @@ dependencies = [
 
 [[package]]
 name = "chorale-dioxus"
-version = "0.2.3"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8913e2e4e1ad5016b84a90a68e8314335bba53e17a049d5e6bd110ca7fd7e67"
+checksum = "f7df32b1c40174be196515722cdc4c2e501686902c375d66fa4e81c70234fc1e"
 dependencies = [
  "chorale-core",
  "dioxus",
@@ -3817,7 +3817,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
 dependencies = [
  "bstr",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]

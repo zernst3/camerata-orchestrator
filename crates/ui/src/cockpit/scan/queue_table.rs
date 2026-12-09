@@ -1,21 +1,6 @@
-//! The findings queue table: its columns, ordering, bulk bars, the progress strip and the rule hub.
+//! The findings queue table: its columns, ordering, group headers, the progress strip and the rule hub.
 
 use super::*;
-
-/// The Queue's GROUP-BY column: invisible, and the reason the deviation sentence appears on
-/// the group header at all.
-///
-/// chorale 0.2.3 renders a group header's text from the group-by column's cell value
-/// (`build_group_rows` takes `label` straight from `(col.accessor)(row)`), and it exposes NO
-/// content-injection hook for that row — `group_header_tr` is private and `group_header_class`
-/// is a CSS class, not a slot. So the way to put Camerata's own sentence on a chorale group
-/// header, without standing up a parallel grouped renderer beside chorale's, is to make the
-/// grouped-on VALUE be the sentence. See [`RULE_GROUP_COLUMN`]'s use in `finding_columns`.
-///
-/// The column is hidden (`column_visibility`), never sortable and never filterable: it is a
-/// grouping key, not data. `build_group_rows` resolves it out of `state.columns` directly, so
-/// hiding it does not disturb the grouping.
-pub(in crate::cockpit) const RULE_GROUP_COLUMN: ColumnId = ColumnId("rule_group");
 
 /// The "Ask about this finding" column (#454). Its cell is a button drawn by the table's row
 /// renderer; the value is empty, so it is neither sorted nor filtered.
@@ -41,7 +26,7 @@ pub(in crate::cockpit) fn finding_columns(
     repos: Vec<String>,
     show_bucket: bool,
 ) -> Vec<ColumnDef<FindingView>> {
-    // chorale 0.2.3's palette has a native orange, so each severity gets a distinct color
+    // chorale's palette has a native orange, so each severity gets a distinct color
     // straight from RenderKind::Badge — no custom cell renderer needed (Critical = red,
     // High = orange, Medium = yellow, Low = gray).
     //
@@ -96,7 +81,7 @@ pub(in crate::cockpit) fn finding_columns(
         .initial_width(130.0),
         // SEVERITY. The cell value is the authored severity PREFIXED BY ITS CALIBRATED LADDER
         // POSITION (`severity_sort_value`), because a sortable chorale column is ordered by
-        // exactly the value its accessor returns and `chorale-core` 0.2.3 has no separate
+        // exactly the value its accessor returns and `chorale-core` has no separate
         // sort-key hook. Severity is the one Queue column whose words do not sort into their
         // own meaning — alphabetically `low` sits above `medium` — so without the prefix a
         // header click reads "critical, high, low, medium" in one direction and the same
@@ -149,7 +134,7 @@ pub(in crate::cockpit) fn finding_columns(
         })
         .render_kind(RenderKind::Badge(
             BadgeVariantMap::new()
-                // chorale 0.2.3 added blue/purple to the palette, so the authorities
+                // chorale's palette has blue/purple, so the authorities
                 // read as distinct colors (no more gray fallback collision).
                 .with("enforced", BadgeVariant::new("Rule · enforced", "green"))
                 .with(
@@ -262,15 +247,6 @@ pub(in crate::cockpit) fn finding_columns(
             CellValue::Text(String::new())
         })
         .initial_width(70.0),
-        // The hidden rule-group key — the deviation sentence's delivery mechanism. See
-        // `RULE_GROUP_COLUMN`. Not `.sortable()`, no `.filter(...)`: the curator never
-        // interacts with it, and it is excluded from the rendered columns by
-        // `finding_table_state`. Its value is `rule_group_label`, which is the bare rule id
-        // for a defect and `rule id · N of M sites deviate from "<convention>"` for a
-        // deviation, so grouping by it partitions exactly as grouping by the rule id did.
-        ColumnDef::new(RULE_GROUP_COLUMN, "Rule group", |f: &FindingView| {
-            CellValue::Text(rule_group_label(f))
-        }),
     ];
     // The tech-debt bucket flag (resolve later / now). Drawn by a row renderer that reads the
     // live disposition map; the accessor is a placeholder. Only present in the tech-debt view.
@@ -285,32 +261,28 @@ pub(in crate::cockpit) fn finding_columns(
     cols
 }
 
-/// The Queue's `TableState` exactly as `FindingsTable` mounts it: the real column set, with
-/// the grouping key hidden.
+/// The Queue's `TableState` exactly as `FindingsTable` mounts it: the real column set.
 ///
 /// One function rather than an inline construction so the render path and the tests mount the
-/// SAME state. A test that forgot the visibility line would be asserting against a table with
-/// a stray "Rule group" column the product never shows.
+/// SAME state.
 pub(in crate::cockpit) fn finding_table_state(
     rows: Vec<(RowId, FindingView)>,
     repos: Vec<String>,
     show_bucket: bool,
 ) -> TableState<FindingView> {
-    let mut state = TableState::new(rows, finding_columns(repos, show_bucket));
-    // Set directly on the state rather than through `handle.set_column_visibility` after
-    // mount: the column must never be visible, not even for the first frame, and a transition
-    // fired from an effect is one render too late.
-    state.column_visibility.insert(RULE_GROUP_COLUMN, false);
-    state
+    TableState::new(rows, finding_columns(repos, show_bucket))
 }
+
+/// The rule id column, which the Queue groups by.
+pub(in crate::cockpit) const RULE_COLUMN: ColumnId = ColumnId("type");
 
 /// The columns the Queue is grouped by under `preset`, outermost first. The one place a preset's
 /// grouping (`OrderPreset::grouping`) is mapped onto chorale's columns; the rule is always the
-/// hidden `RULE_GROUP_COLUMN`, whose value is the group header's text (the deviation sentence).
+/// `type` column (the rule id), and the group header draws the rule's sentence and controls.
 pub(in crate::cockpit) fn group_columns(preset: OrderPreset) -> Vec<ColumnId> {
     match preset.grouping() {
-        Grouping::RuleThenFile => vec![RULE_GROUP_COLUMN, ColumnId("file")],
-        Grouping::FileThenRule => vec![ColumnId("file"), RULE_GROUP_COLUMN],
+        Grouping::RuleThenFile => vec![RULE_COLUMN, ColumnId("file")],
+        Grouping::FileThenRule => vec![ColumnId("file"), RULE_COLUMN],
         Grouping::Flat => Vec::new(),
     }
 }
@@ -331,7 +303,7 @@ pub(in crate::cockpit) fn recut_table(
         handle.set_selection(id, true);
     }
     handle.clear_sort();
-    super::table::apply_grouping(handle, &group_columns(preset));
+    super::table::apply_grouping(handle, &group_columns(preset), true);
     if let Some(key) = focused {
         // A row the table no longer holds (just decided) has nothing to open; the cursor then
         // clamps to its neighbour as it always does.
@@ -535,138 +507,296 @@ pub(in crate::cockpit) fn QueueOrderBar(
     }
 }
 
-/// One deviation rule as the bulk bar shows it.
+/// What a rule's group header needs to draw and act on, derived from the Queue's own rows
+/// (chorale exposes a group's label and row count, not its member rows, so the bulk decision is
+/// recomputed from Camerata's data).
 ///
-/// Flat, owned, `PartialEq` data rather than the `DeviationGroup` itself, so the bar is a
-/// props-only component that renders (and is therefore testable) without a chorale table, a
-/// disposition map or a VirtualDom-minted handle.
+/// Flat, owned, `PartialEq` data, so the header is a props-only component that renders (and is
+/// therefore testable) without a chorale table.
 #[derive(Clone, PartialEq)]
-pub(in crate::cockpit) struct DeviationBulkRow {
-    /// The rule id, as the group header shows it.
+pub(in crate::cockpit) struct RuleHeaderInfo {
+    /// The rule id, the hub link's text.
     pub rule_id: String,
-    /// The structured sentence (see `DeviationHeadline::sentence`) — the claim the bulk action
-    /// is accepting or rejecting. Repeated here rather than only on the group header because
-    /// a bulk button whose subject is somewhere else on screen is exactly the "confident
-    /// click, unread claim" failure the convention-commit gate exists to prevent.
+    /// The deviation sentence (see `DeviationHeadline::sentence`), or empty for a defect group,
+    /// which is N independent accusations with no group-level claim to state.
     pub sentence: String,
-    /// How many rows in THIS view the action would move. Not `deviating_sites` — see
-    /// `DeviationGroup::row_count`.
-    pub row_count: usize,
+    /// The deviation group behind the bulk buttons: its index in the table's deviation groups
+    /// (the stacked view's return door) and how many rows an act moves. `None` for a defect
+    /// group, which has no rule-level decision.
+    pub bulk: Option<(usize, usize)>,
 }
 
-impl DeviationBulkRow {
-    /// Flatten one group into the bar's props. The ONLY place `DeviationBulkRow` is built, so
-    /// the bar's sentence is always the group's own `headline.sentence()` — the same builder
-    /// the group header's label goes through — and its count is always `row_count()`.
-    pub(in crate::cockpit) fn from_group(g: &DeviationGroup) -> Self {
+impl RuleHeaderInfo {
+    /// The header information for `rule_id`. `groups` are the deviation groups of the view (their
+    /// sentences ride the header in every table); `bulk_groups` are the ones with decisions to
+    /// offer (the Unresolved table only), and a rule's index in them is its stacked-view door.
+    /// A defect rule (no deviation group) has a plain header.
+    pub(in crate::cockpit) fn for_rule(
+        rule_id: &str,
+        groups: &[DeviationGroup],
+        bulk_groups: &[DeviationGroup],
+    ) -> Self {
         Self {
-            rule_id: g.rule_id.clone(),
-            sentence: g.headline.sentence(),
-            row_count: g.row_count(),
+            rule_id: rule_id.to_string(),
+            sentence: groups
+                .iter()
+                .find(|g| g.rule_id == rule_id)
+                .map(|g| g.headline.sentence())
+                .unwrap_or_default(),
+            bulk: bulk_groups
+                .iter()
+                .enumerate()
+                .find(|(_, g)| g.rule_id == rule_id)
+                .map(|(i, g)| (i, g.row_count())),
         }
     }
 }
 
-/// RULE-LEVEL BULK ACTIONS for deviation groups (design §2/§4, Pass 2 step 2).
-///
-/// "The natural unit of a deviation decision is the rule, not the site: if the curator
-/// believes the convention is real, all N sites are confirmed together far more often than
-/// not." So the deviation decision gets one gesture; the per-site gestures in the toolbar stay
-/// for the minority case where one of the N exceptions is itself a false positive.
-///
-/// ## Why this is a bar and not content inside the group-header `<tr>`
-///
-/// The design's 2026-10-12 dependency check recorded `render_grouped_row` / `group_header_tr`
-/// / `group_header_class` as a chorale 0.2.3 group-header content hook. They are not one:
-/// in `chorale-dioxus` 0.2.3 the first two are PRIVATE functions and the third is a `String`
-/// CSS class on the `<tr>`. The crate exports only `Table`, `use_table`, `UseTableHandle`,
-/// the cell/row renderer types and `RowClass` — there is no slot for host content on a group
-/// header, and no `Send + Sync` cell renderer could carry an onclick over a Dioxus `Signal`
-/// anyway. The SENTENCE still reaches the real header, through the grouped-on value
-/// (`RULE_GROUP_COLUMN`); the BUTTONS cannot, so they sit immediately above the table where
-/// every deviation group is visible at once, including on mount when every group is collapsed.
-///
-/// ## Both directions, and why Confirm comes first
-///
-/// Step 2 shipped the bulk PLUMBING with only `False positive all N` on it, because none of
-/// the four dispositions that existed then honestly meant "yes, this is real, it ships".
-/// Step 3 adds `Confirm all N` over the identical group row set, as the owner's ruling
-/// required. It is rendered FIRST and styled as the primary action because it is the
-/// overwhelmingly more common answer: a deviation group exists precisely because the codebase
-/// itself established the convention, so "the convention is real and these are the exceptions"
-/// is the default reading, and "the tool mis-parsed all N of these" is the exception.
-#[component]
-pub(in crate::cockpit) fn DeviationBulkBar(
-    /// The deviation groups in the current view, in table order.
-    groups: Vec<DeviationBulkRow>,
-    /// Invoked with the index into `groups` when `Confirm all N` is clicked. Takes no reason,
-    /// because confirming needs none (see `TriageModel::confirm`).
-    on_confirm_all: Callback<usize>,
-    /// Invoked with the index into `groups` when `False positive all N` is clicked. The call
-    /// site owns the reason, the require-reason invariant and the disposition write.
-    on_false_positive_all: Callback<usize>,
-    /// Open the RULE HUB on this group's rule (design §8). This bar IS the deviation group
-    /// header's reachable surface — chorale's real `<tr>` header takes no host content — so
-    /// the hub hangs off it rather than off a header that cannot carry a button.
-    ///
-    /// Defaulted rather than required so the bar's existing render tests, which care about the
-    /// bulk decisions and not about navigation, keep compiling and asserting unchanged.
-    #[props(default)]
-    on_open_hub: Callback<usize>,
-    /// Open the STACKED GROUP VIEW on this group (work order B.2): every row as a card with its
-    /// surrounding code, to confirm or reject the same fix in many places from one screen. The
-    /// decisions made there go through the same paths as the two buttons beside it.
-    #[props(default)]
-    on_review_stacked: Callback<usize>,
-) -> Element {
-    // No deviations in this view means no decisions of this shape to make. An empty bar with
-    // a heading would be a standing reminder of nothing.
-    if groups.is_empty() {
-        return rsx! {};
+// ── THE KEYBOARD PATH INTO AND OUT OF A GROUP HEADER (#800) ────────────────────────────────
+//
+// chorale's Tab never enters a header from a grid cell: reaching group N's controls would mean
+// Shift+Tab back through every later header. So **G** goes straight to the header of the row the
+// cursor is on, and **Esc** from a header control comes straight back to the group's first row.
+// chorale's own grid handler stops every key that reaches it, so G is heard by a listener at the
+// document (capture phase), the same way the review bridge hears Ctrl+K.
+
+/// The bridge script that hears **G**. It reports a plain "g" only when the grid's own keyboard
+/// container has the focus (never a text field, a select, a button or a header control), with no
+/// Ctrl, Meta or Alt held. Installed once per page; each run re-points it at the live channel.
+pub(in crate::cockpit) const QUEUE_KEYS_JS: &str = r#"
+    window.__camerataQueueSend = function (payload) {
+        try { dioxus.send(payload); } catch (err) { /* channel mid-reinstall */ }
+    };
+    if (!window.__camerataQueueKeysInstalled) {
+        window.__camerataQueueKeysInstalled = true;
+        document.addEventListener("keydown", function (e) {
+            if (e.key !== "g" && e.key !== "G") return;
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            var t = e.target;
+            if (!t || !t.closest || !t.closest(".queue-split-table")) return;
+            if (!t.id || !/^chorale-scroll-[0-9]+-kb$/.test(t.id)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            window.__camerataQueueSend({ k: "g" });
+        }, true);
     }
-    rsx! {
-        div { class: "deviation-bulk",
-            span { class: "deviation-bulk-eyebrow",
-                "Rule-level decisions"
+    await new Promise(function () {});
+"#;
+
+/// The rule whose group header **G** should reach from the cursor's row: the rule of the data row
+/// the cursor is on, the rule of a rule header the cursor is on, or, from a file header, the rule
+/// of the first row under it. `None` when nothing is under the cursor.
+pub(in crate::cockpit) fn header_rule_for_cursor(
+    state: &chorale_core::TableState<FindingView>,
+    preset: OrderPreset,
+) -> Option<String> {
+    use chorale_core::{visible_grouped_view, GroupedRow};
+    let at = state.active_cell?.row_idx;
+    let view = visible_grouped_view(state);
+    match view.get(at)? {
+        GroupedRow::Data(_, f) => Some(f.rule_id.clone()),
+        GroupedRow::Header { label, depth, .. } => {
+            if group_columns(preset).get(*depth) == Some(&RULE_COLUMN) {
+                Some(label.clone())
+            } else {
+                view.iter().skip(at + 1).find_map(|r| match r {
+                    GroupedRow::Data(_, f) => Some(f.rule_id.clone()),
+                    _ => None,
+                })
             }
-            for (i, g) in groups.iter().enumerate() {
-                div { key: "{g.rule_id}-{i}", class: "deviation-bulk-group",
-                    // The rule id is the hub's door here, as it is on every surface that shows
-                    // one (design §8). A button rather than the plain span it used to be, so
-                    // the gesture is the same one the panels and the detail pane offer.
-                    button {
-                        class: "rule-hub-link deviation-bulk-rule",
-                        title: "Everything this scan knows about {g.rule_id}.",
-                        onclick: move |_| on_open_hub.call(i),
-                        "{g.rule_id}"
-                    }
-                    span { class: "deviation-bulk-sentence", "{g.sentence}" }
+        }
+        _ => None,
+    }
+}
+
+/// **G**: move the focus to the first control of the header of the cursor's rule.
+pub(in crate::cockpit) fn go_to_group_header(
+    handle: chorale_dioxus::UseTableHandle<FindingView>,
+    preset: OrderPreset,
+) {
+    let rule = header_rule_for_cursor(&handle.signal().peek(), preset);
+    if let Some(rule) = rule {
+        super::viewer::focus_element(&super::rule_options::header_first_control_id(&rule));
+    }
+}
+
+/// **Esc** from a header control: put the grid's cursor on the first row under the header
+/// `key` names and give the keyboard back to the grid.
+pub(in crate::cockpit) fn leave_group_header(
+    handle: chorale_dioxus::UseTableHandle<FindingView>,
+    key: &chorale_core::GroupKey,
+) {
+    use chorale_core::{visible_grouped_view, ActiveCell, GroupedRow};
+    {
+        let mut sig = handle.signal();
+        let mut state = sig.write();
+        let view = visible_grouped_view(&state);
+        let header = view.iter().enumerate().find_map(|(i, r)| match r {
+            GroupedRow::Header { key: k, depth, .. } if k == key => Some((i, *depth)),
+            _ => None,
+        });
+        let column = state
+            .columns
+            .iter()
+            .map(|c| c.id)
+            .find(|id| state.column_visibility.get(id).copied().unwrap_or(true));
+        if let (Some((at, depth)), Some(column)) = (header, column) {
+            // The row under the header: a data row or a deeper header. A collapsed group has
+            // none (the next row is a sibling or an outer header), so the cursor stays on the
+            // header itself.
+            let target = match view.get(at + 1) {
+                Some(GroupedRow::Data(..)) => at + 1,
+                Some(GroupedRow::Header { depth: d, .. }) if *d > depth => at + 1,
+                _ => at,
+            };
+            state.active_cell = Some(ActiveCell::new(target, column));
+        }
+    }
+    focus_queue_grid();
+}
+
+/// What the focus log records when the Queue's grid container is focused. chorale generates the
+/// container's id, so the focus script finds it by its shape.
+#[cfg(test)]
+pub(in crate::cockpit) const QUEUE_GRID_FOCUS_MARK: &str = "queue-grid";
+
+/// Give the keyboard to the Queue's grid container.
+pub(in crate::cockpit) fn focus_queue_grid() {
+    #[cfg(test)]
+    super::viewer::FOCUS_LOG.with(|l| l.borrow_mut().push(QUEUE_GRID_FOCUS_MARK.to_string()));
+    dioxus::document::eval(
+        "var e=document.querySelector('.queue-split-table [id^=\"chorale-scroll-\"][id$=\"-kb\"]');if(e)e.focus();",
+    );
+}
+
+/// "12 rows" / "1 row": the group's row count, as the header says it.
+pub(in crate::cockpit) fn rows_label(n: usize) -> String {
+    if n == 1 {
+        "1 row".to_string()
+    } else {
+        format!("{n} rows")
+    }
+}
+
+/// THE GROUP HEADER OF A RULE, on ONE line (#800; design §2/§4, Pass 2 step 2).
+///
+/// Left to right: the rule id as the hub link, the deviation sentence (truncated with an
+/// ellipsis, its full text the tooltip), the row count, then, right-aligned, the rule-level
+/// decisions of a deviation group (**Review stacked**, **Confirm all N**, **False positive all
+/// N**) and, for a multi-option rule, the **Option** button with its popover. chorale draws the
+/// collapse chevron and the group checkbox in front of this content.
+///
+/// "The natural unit of a deviation decision is the rule, not the site: if the curator believes
+/// the convention is real, all N sites are confirmed together far more often than not." So the
+/// deviation decision is one gesture on the rule's own header; the per-site gestures in the
+/// toolbar stay for the minority case where one of the N exceptions is itself a false positive.
+///
+/// Confirm comes first of the two decisions and is the primary action because it is the
+/// overwhelmingly more common answer: a deviation group exists precisely because the codebase
+/// itself established the convention.
+///
+/// Nothing wraps. When the line is too narrow the sentence truncates first; the buttons never
+/// hide. A header is not a place for hooks (chorale draws it from a plain renderer), so the one
+/// stateful piece, the Option popover, is its own component.
+#[component]
+pub(in crate::cockpit) fn QueueRuleHeader(
+    info: RuleHeaderInfo,
+    /// The rows of THIS group, as chorale counts them.
+    row_count: usize,
+    /// Open the RULE HUB on this rule (design §8).
+    on_open_hub: Callback<()>,
+    /// Open the STACKED GROUP VIEW on this rule (work order B.2).
+    #[props(default)]
+    on_review_stacked: Callback<()>,
+    /// Confirm every row of the rule in one act. Takes no reason, because confirming needs none.
+    #[props(default)]
+    on_confirm_all: Callback<()>,
+    /// Mark every row of the rule a false positive. The call site owns the reason prompt, the
+    /// require-reason invariant and the disposition write.
+    #[props(default)]
+    on_false_positive_all: Callback<()>,
+    /// Return the keyboard to the first row of this group (Esc from a header control).
+    #[props(default)]
+    on_leave: Callback<()>,
+) -> Element {
+    let rule = info.rule_id.clone();
+    let sentence = info.sentence.clone();
+    let first_id = super::rule_options::header_first_control_id(&rule);
+    rsx! {
+        div {
+            id: "{super::rule_options::header_control_id(\"hdr\", &rule)}",
+            class: "queue-hdr",
+            "data-rule": "{rule}",
+            "data-control": "queue-hdr",
+            onkeydown: move |e: KeyboardEvent| {
+                if e.key() == Key::Escape {
+                    e.stop_propagation();
+                    on_leave.call(());
+                }
+            },
+            // The rule id is the hub's door, as it is on every surface that shows one (design
+            // §8), and the first control of the header: the target of the G shortcut.
+            button {
+                id: "{first_id}",
+                class: "rule-hub-link queue-hdr-rule",
+                "data-control": "queue-hdr-rule",
+                title: "Everything this inspection knows about {rule}.",
+                onclick: move |_| on_open_hub.call(()),
+                "{rule}"
+            }
+            if !sentence.is_empty() {
+                span {
+                    class: "queue-hdr-sentence",
+                    title: "{sentence}",
+                    "{sentence}"
+                }
+            } else {
+                span { class: "queue-hdr-sentence" }
+            }
+            span { class: "queue-hdr-count", "{rows_label(row_count)}" }
+            span { class: "queue-hdr-actions",
+                if let Some((index, n)) = info.bulk {
                     button {
                         class: "btn-edit-sm deviation-bulk-stack",
-                        id: "{super::stack::bar_door_id(i)}",
-                        title: "Read all {g.row_count} row(s) of this rule stacked, each with the code around it, then confirm or reject the checked ones together.",
-                        onclick: move |_| on_review_stacked.call(i),
-                        "Review all {g.row_count} stacked"
+                        id: "{super::stack::bar_door_id(index)}",
+                        "data-control": "queue-hdr-stack",
+                        title: "Read all {n} row(s) of this rule stacked, each with the code around it, then confirm or reject the checked ones together.",
+                        onclick: move |_| on_review_stacked.call(()),
+                        "Review stacked"
                     }
                     button {
+                        id: "{super::rule_options::header_control_id(\"confirm\", &rule)}",
                         class: "btn-run deviation-bulk-confirm",
-                        title: "Confirm every one of this rule's {g.row_count} row(s) in this table in one act: the convention is real and these are genuine exceptions. Identical to selecting them and confirming each. No reason required.",
-                        onclick: move |_| on_confirm_all.call(i),
-                        "Confirm all {g.row_count}"
+                        "data-control": "queue-hdr-confirm-all",
+                        title: "Confirm every one of this rule's {n} row(s) in this table in one act: the convention is real and these are genuine exceptions. Identical to selecting them and confirming each. No reason required.",
+                        onclick: move |_| on_confirm_all.call(()),
+                        "Confirm all {n}"
                     }
                     button {
+                        id: "{super::rule_options::header_control_id(\"fp\", &rule)}",
                         class: "btn-restart deviation-bulk-fp",
-                        // §9.2 removed the always-visible false-positive textarea this button
-                        // used to read. It now RAISES the on-demand prompt, which names this
-                        // group's own count — a thing a shared textarea beside the table could
-                        // never do. The reason is still required and still enforced in the same
-                        // place, `TriageModel::dispose_with_undo`.
-                        title: "Mark every one of this rule's {g.row_count} row(s) in this table as a false positive, in one act. Identical to selecting them and marking each. Asks for the required reason first.",
-                        onclick: move |_| on_false_positive_all.call(i),
-                        "False positive all {g.row_count}"
+                        "data-control": "queue-hdr-false-positive-all",
+                        // The button RAISES the on-demand reason prompt, which names this
+                        // group's own count. The reason is still required and still enforced
+                        // in `TriageModel::dispose_with_undo`.
+                        title: "Mark every one of this rule's {n} row(s) in this table as a false positive, in one act. Identical to selecting them and marking each. Asks for the required reason first.",
+                        onclick: move |_| on_false_positive_all.call(()),
+                        "False positive all {n}"
                     }
                 }
+                super::rule_options::OptionPopover { rule_id: rule.clone() }
             }
+        }
+    }
+}
+
+/// The header of a FILE group: the path, truncated with an ellipsis, and the row count.
+#[component]
+pub(in crate::cockpit) fn QueueLabelHeader(label: String, row_count: usize) -> Element {
+    rsx! {
+        div { class: "queue-hdr queue-hdr-plain",
+            span { class: "queue-hdr-sentence queue-hdr-label", title: "{label}", "{label}" }
+            span { class: "queue-hdr-count", "{rows_label(row_count)}" }
         }
     }
 }
@@ -725,7 +855,7 @@ impl ToolbarReasonPrompt {
 /// > The two always-visible reason textareas in the Queue toolbar. Replaced by on-demand
 /// > prompts. An empty textarea the curator is not using is noise 95% of the time.
 ///
-/// Props-only, for the reason `ProcessGate` and `DeviationBulkBar` are: SSR cannot click, so
+/// Props-only, for the reason `ProcessGate` and `QueueRuleHeader` are: SSR cannot click, so
 /// the only way to render-test "the prompt the Ignore button raises" is to make the prompt a
 /// component that can be handed its open state directly.
 ///
@@ -880,7 +1010,7 @@ pub(in crate::cockpit) fn ProgressStrip(
 /// the ignored and tech-debt buckets.
 ///
 /// Its own props-only component (Pass 2 step 3) for the reason `QueueOrderBar` and
-/// `DeviationBulkBar` are: SSR cannot click, and this gate lives inside `ScanResults`, which
+/// `QueueRuleHeader` are: SSR cannot click, and this gate lives inside `ScanResults`, which
 /// sits behind `use_resource` network resources and is not SSR-testable at all. Step 1's build
 /// note recorded exactly that as a coverage caveat — the gate's live bug (informational rows
 /// blocking it forever) was fixed with only the pure derivation under test. As props-only data
@@ -1001,7 +1131,7 @@ pub(in crate::cockpit) struct RuleHubRequest {
 /// > Rule -> everything about that rule. This is THE join, and it gets the investment.
 ///
 /// Props-only over `camerata_ui_core::triage::RuleHubView`, which is already the flat owned
-/// shape (the same discipline as `DeviationBulkRow` and `DetailPaneRow`): every judgement —
+/// shape (the same discipline as `RuleHeaderInfo` and `DetailPaneRow`): every judgement —
 /// which surface the rule is on, what its outcome sentence is, how many sites it touches,
 /// whether the invariant is violated — is made in core and unit-tested there. This component
 /// chooses words and pixels. SSR can therefore render it in every state, including the two
@@ -1025,10 +1155,10 @@ pub(in crate::cockpit) fn RuleHubStrip(
     /// for — which is the majority, so this must render nothing at all rather than an empty
     /// "Evaluated against: (none)" line.
     ///
-    /// Read-only here, and deliberately so. The Change select and the staged-override/rescan
-    /// flow stay on `RuleAlternativesPanel`; see that component's doc comment for why §9.1
-    /// cannot move them. What moves is the FACT and its justification, to the surface every
-    /// rule id already opens.
+    /// Read-only here, and deliberately so. The Change select and the staged-override re-run
+    /// flow live on the rule's group header (the Option popover) and in the Rule options view,
+    /// both over one source. This strip carries the FACT and its justification, on the surface
+    /// every rule id already opens.
     ///
     /// Defaulted so the strip's existing render tests — which assert, among other things,
     /// that the hub offers exactly ONE control — keep compiling and asserting unchanged.
@@ -1072,7 +1202,7 @@ pub(in crate::cockpit) fn RuleHubStrip(
                 if let Some(label) = hub.convention_label.clone() {
                     span { class: "rule-modal-tag rule-hub-convention", "convention \u{b7} {label}" }
                 }
-                // The Evaluated-against fact, relocated from `RuleAlternativesPanel`
+                // The Evaluated-against fact, shared with the rule options
                 // (design §9.1) to the surface that is reachable from every rule id.
                 //
                 // The raw OPTION ID, and only when the richer line below is absent. When the
@@ -1129,14 +1259,14 @@ pub(in crate::cockpit) fn RuleHubStrip(
                         }
                     }
                     // Where the DECISION lives, named rather than implied. §9.1 wanted the
-                    // Change select here too; it could not come (see `RuleAlternativesPanel`),
-                    // and a curator reading "Override, pending rescan" with no way to act on
-                    // it needs to be told where the control is rather than left to hunt.
+                    // Change select here too; it lives on the rule's group header and in the
+                    // Rule options view, and a curator reading "Override, pending re-run"
+                    // with no way to act on it here needs to be told where the control is.
                     p { class: "rule-hub-alt-where",
                         if hub.convention.is_some() {
-                            "Rule on this with the controls below, or in \u{201c}Rule alternatives\u{201d} above the Queue."
+                            "Rule on this with the controls below, or in the \u{201c}Rule options\u{201d} view of the Queue."
                         } else {
-                            "Change this, or rescan a staged override, in \u{201c}Rule alternatives\u{201d} above the Queue."
+                            "Change this, or re-run a staged override, on the rule\u{2019}s group header or in the \u{201c}Rule options\u{201d} view of the Queue."
                         }
                     }
                 }

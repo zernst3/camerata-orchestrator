@@ -13,12 +13,12 @@
 //! # Why the site rows are not a `CamerataTable`
 //!
 //! The spec draws the left column as one grouped `CamerataTable`. Three things in it do not fit
-//! chorale 0.2.3, which is why the site rows are a plain table here (the node headers, the
-//! prompts and the keyboard map all reuse the Queue's classes and idioms):
+//! the review tree as built, which is why the site rows are a plain table here (the node
+//! headers, the prompts and the keyboard map all reuse the Queue's classes and idioms):
 //!
-//! 1. A chorale group header carries no host content (the Queue's own comment on
-//!    `RULE_GROUP_COLUMN` says the same), so a node's chevron, check and counts line cannot sit
-//!    in it.
+//! 1. A chorale group header takes host content only through `group_header_renderer`, a plain
+//!    renderer with no hooks (the Queue draws its rule headers that way), and a node's header
+//!    keeps its own chevron, check and counts line and its paging under it, so it is not one.
 //! 2. A chorale cell renderer is `Fn + Send + Sync` and cannot hold a Dioxus `Callback`, so the
 //!    tick checkbox on an outlier row and a row's focus cannot be a cell.
 //! 3. The keyboard cursor walks the order the server returned the sites in, and a node pages by

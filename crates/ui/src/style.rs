@@ -1133,7 +1133,7 @@ html, body {
 .scan-stack-found { font-size: 12px; color: var(--ink-soft); margin: 0; overflow-wrap: anywhere; }
 .findings-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 
-/* Critical (security) row highlight: applied to the whole <tr> via chorale 0.2.3's
+/* Critical (security) row highlight: applied to the whole <tr> via chorale's
    row_class hook (replaces the old per-cell stripe). A red left border + faint red tint
    marks the security-floor rows unmistakably; selection background still composes over it. */
 .finding-row-critical > td:first-child { box-shadow: inset 4px 0 0 0 #d4332b; }
@@ -1207,37 +1207,43 @@ html, body {
 .queue-order-value.manual { color: var(--ink); font-weight: 600; }
 .findings-toolbar + .queue-order { margin-top: 2px; }
 
-/* Rule-level deviation decisions (Pass 2 step 2, design §2/§4). One line per deviation rule
-   group in the current view: the rule, its structured sentence, and the bulk action. Styled to
-   read as an extension of the group headers below it — same accent family, same density —
-   because that is conceptually where it belongs; chorale 0.2.3 has no group-header content
-   slot, so it sits above the table instead (see `DeviationBulkBar`'s docs). The sentence is
-   allowed to wrap and the button never shrinks, so a long convention label pushes the row
-   taller rather than squeezing the control. */
-.deviation-bulk {
-  display: flex; flex-direction: column; gap: 4px;
-  margin: 0 0 8px; padding: 8px 10px;
-  border: 1px solid var(--line); border-left: 3px solid #4a90e2;
-  border-radius: 4px; background: var(--surface);
+/* The Queue's group header, on ONE line (#800; Pass 2 step 2, design §2/§4). chorale draws the
+   chevron and the group checkbox; this is the content beside them: the rule id (the hub link),
+   the deviation sentence, the row count, then right-aligned the rule-level decisions and the
+   Option button. Nothing wraps: the sentence truncates with an ellipsis first and the buttons
+   never shrink or hide. chorale sets the content span `display: inline-block` with an inline
+   style, so the width and overflow are set here with `!important`. */
+.queue-split-table .chorale-group-header-content {
+  display: inline-block !important; width: calc(100% - 2.75rem); min-width: 0;
+  vertical-align: middle;
 }
-.deviation-bulk-eyebrow {
-  text-transform: uppercase; letter-spacing: 0.06em;
-  font-size: 10px; font-weight: 700; color: var(--ink-faint);
+.queue-hdr {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;
+  font-size: 12px; font-weight: 400; line-height: 1.3; white-space: nowrap;
 }
-.deviation-bulk-group {
-  display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;
-  font-size: 12px; line-height: 1.45;
+.queue-hdr-rule { font-weight: 700; color: var(--ink); flex: none; }
+.queue-hdr-sentence {
+  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink-soft);
 }
-.deviation-bulk-rule { font-weight: 700; color: var(--ink); flex: none; }
-.deviation-bulk-sentence { color: var(--ink-soft); flex: 1 1 260px; min-width: 0; }
+.queue-hdr-label { color: var(--ink); font-weight: 600; }
+.queue-hdr-count { flex: none; color: var(--ink-faint); font-size: 11px; }
+.queue-hdr-actions { flex: none; display: inline-flex; align-items: center; gap: 6px; }
 /* Both rule-level buttons keep their intrinsic width; Confirm renders first because it is the
-   far more common answer for a deviation group (see `DeviationBulkBar`'s docs). */
-.deviation-bulk-confirm { flex: none; }
-.deviation-bulk-fp { flex: none; }
+   far more common answer for a deviation group (see `QueueRuleHeader`'s docs). */
+.deviation-bulk-stack, .deviation-bulk-confirm, .deviation-bulk-fp, .queue-opt-button { flex: none; white-space: nowrap; }
+/* The Option popover: anchored under its button, closed by Esc or a click on the backdrop. */
+.queue-opt { position: relative; display: inline-flex; }
+.queue-opt-backdrop { position: fixed; inset: 0; z-index: 19; background: transparent; }
+.queue-opt-pop {
+  position: absolute; right: 0; top: 100%; z-index: 20; width: 360px; margin-top: 4px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--paper); box-shadow: 0 6px 20px rgba(0,0,0,0.25); white-space: normal;
+}
 
 /* ── THE DOCKED DETAIL PANE (Pass 2 step 4, design §2; the owner's Q5 ruling §13) ──────────
    The Queue table and its pane, side by side. The pane is a flex sibling of the table rather
-   than content inside it: chorale 0.2.3's `detail_renderer` is an expandable INLINE row
+   than content inside it: chorale's `detail_renderer` is an expandable INLINE row
    detail (`<tr><td colspan=N>` beneath its parent row), and an inline panel would push every
    row below it down the page, so cursor-down-read-decide would reflow the table under the
    cursor on every move. See `FindingDetailPane`'s doc comment.
@@ -1399,21 +1405,13 @@ html, body {
    that do invites a confirm click while an unrelated reason sits half-typed next to it. */
 .triage-confirm { margin-right: 10px; }
 
-/* Rule-alternatives review panel (audit-integrated alternative recommendation,
-   docs/design/2026-09-22_audit-integrated-alternatives.md). Lists every multi-option rule the
-   audit evaluated, including zero-violation ones, with its recommended option, a Why
-   explanation, and a Change dropdown that stages an override. Rendered directly above the
-   findings table: chorale's grouped Table exposes no group-header content-injection hook, so
-   this panel stands in for a per-rule "group header" control line as well as the standalone
-   review panel — one surface, one piece of staged-override state, no risk of the two diverging. */
-.rec-panel { margin: 4px 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
-.rec-panel-head { font-size: 13px; font-weight: 700; color: var(--ink); margin-bottom: 2px; }
+/* The rule options (audit-integrated alternative recommendation,
+   docs/design/2026-09-22_audit-integrated-alternatives.md). Every multi-option rule the audit
+   evaluated, including zero-violation ones, with its recommended option, a Why explanation and
+   a Change dropdown that stages an override. Two surfaces over one source (#800): the Option
+   popover on a rule's group header, and the Rule options view of the Queue's table. */
+.rule-options-view { margin: 4px 0 16px; }
 .rec-panel-sub { font-size: 12px; color: var(--ink-soft); margin-bottom: 10px; line-height: 1.5; }
-/* Bounded internal scroll (matches `.op-list` / `.mem-list`): with up to ~46 rules the list used
-   to grow one row per rule and drag the whole page down, pushing the sticky rescan bar and
-   Accept button out of easy reach. Only this inner list scrolls; the panel head/sub, the
-   `RescanStickyBar`, and the Accept button (both rendered as siblings AFTER this div) stay put. */
-.rec-rows { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; padding-right: 3px; }
 /* Uniform card: column layout (header block, then "Evaluated against" line, then the Change
    dropdown on its own full-width line) so every row reads the same regardless of content width —
    previously `flex-wrap: wrap` let the "Evaluated against" block land beside OR below the header

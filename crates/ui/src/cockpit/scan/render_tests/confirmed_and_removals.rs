@@ -5,36 +5,45 @@ use camerata_ui_core::triage::rule_hub;
 
 // ── Pass 2 step 3: `Confirmed` on the curator surface ───────────────────
 
-/// req_pass2_10: the rule-level bar offers BOTH directions now, over the same group.
+/// req_pass2_10: the rule header offers BOTH directions now, over the same group.
 ///
 /// Step 2 shipped it with only `False positive all N` because no disposition honestly
 /// meant "confirmed". This is the half that was withheld, rendered through the SHIPPED
 /// component so the button's label and count come from the group's own `row_count`.
 #[test]
-fn req_pass2_10_bulk_bar_offers_confirm_all_alongside_false_positive_all() {
+fn req_pass2_10_rule_header_offers_confirm_all_alongside_false_positive_all() {
     #[component]
-    fn BarHarness(groups: Vec<DeviationBulkRow>) -> Element {
+    fn HeaderHarness(infos: Vec<(RuleHeaderInfo, usize)>) -> Element {
         rsx! {
-            DeviationBulkBar {
-                groups,
-                on_confirm_all: Callback::new(move |_: usize| {}),
-                on_false_positive_all: Callback::new(move |_: usize| {}),
+            for (i , (info , rows)) in infos.into_iter().enumerate() {
+                QueueRuleHeader {
+                    key: "{i}",
+                    info,
+                    row_count: rows,
+                    on_open_hub: Callback::new(move |()| {}),
+                }
             }
         }
     }
-    let groups = vec![
-        DeviationBulkRow {
-            rule_id: "API-VERSIONING-1".into(),
-            sentence: "2 of 47 sites deviate from \"URI-versioned endpoints\"".into(),
-            row_count: 2,
-        },
-        DeviationBulkRow {
-            rule_id: "NAMING-1".into(),
-            sentence: "3 sites deviate from \"snake_case table names\"".into(),
-            row_count: 3,
-        },
+    let infos = vec![
+        (
+            RuleHeaderInfo {
+                rule_id: "API-VERSIONING-1".into(),
+                sentence: "2 of 47 sites deviate from \"URI-versioned endpoints\"".into(),
+                bulk: Some((0, 2)),
+            },
+            2,
+        ),
+        (
+            RuleHeaderInfo {
+                rule_id: "NAMING-1".into(),
+                sentence: "3 sites deviate from \"snake_case table names\"".into(),
+                bulk: Some((1, 3)),
+            },
+            3,
+        ),
     ];
-    let mut vdom = VirtualDom::new_with_props(BarHarness, BarHarnessProps { groups });
+    let mut vdom = VirtualDom::new_with_props(HeaderHarness, HeaderHarnessProps { infos });
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
     assert!(html.contains("Confirm all 2"), "html=\n{html}");
@@ -446,9 +455,9 @@ fn req_pass2_13_the_hub_carries_the_evaluated_against_line_and_the_why_answer() 
         !html.contains("rule-hub-evaluated"),
         "and NOT the raw option-id tag as well — one fact, one vocabulary; html=\n{html}"
     );
-    // Where the control actually is, named. The hub cannot carry the Change select (see
-    // `RuleAlternativesPanel`), so it must not leave the curator hunting for it.
-    assert!(html.contains("Rule alternatives"), "html=\n{html}");
+    // Where the control actually is, named. The hub cannot carry the Change select, so it
+    // must not leave the curator hunting for it.
+    assert!(html.contains("Rule options"), "html=\n{html}");
 
     // THE §8 INVARIANT SURVIVES THE ADDITION: still exactly one control, the jump.
     assert_eq!(
@@ -458,95 +467,81 @@ fn req_pass2_13_the_hub_carries_the_evaluated_against_line_and_the_why_answer() 
     );
 }
 
-/// req_pass2_13 (§9.1, the half that could NOT move): `RuleAlternativesPanel` still lists
-/// a multi-option rule the scan found NOTHING for, and the hub still cannot.
+/// req_pass2_13 (§9.1, the half that could NOT move): the rule options still list a
+/// multi-option rule the inspection found NOTHING for, and the hub still cannot.
 ///
-/// This is the coverage proof that blocks the removal, asserted rather than asserted-in-
-/// prose. A clean multi-option rule has no Queue row and no panel row anywhere else; if
-/// the panel went, its option choice would be unreachable and unchangeable. `rule_hub`
-/// returning `None` for it is deliberate (its own doc: "there is no '0 findings' hub"),
-/// so this is a property of the replacement, not a gap to be patched.
+/// This is the coverage proof, asserted rather than asserted-in-prose. A clean multi-option
+/// rule has no Queue row and no hub anywhere else; if the rule options did not list it, its
+/// option choice would be unreachable and unchangeable. `rule_hub` returning `None` for it
+/// is deliberate (its own doc: "there is no '0 findings' hub"), so this is a property of the
+/// replacement, not a gap to be patched. The rule options are one source (#800), read by the
+/// header popover and the Rule options view.
 #[test]
-fn req_pass2_13_the_hub_cannot_reach_a_clean_multi_option_rule_so_the_panel_stays() {
-    // A scan whose findings touch ONE rule, while the audit recommended on TWO.
-    let found = kinded_finding(
+fn req_pass2_13_the_rule_options_list_a_clean_multi_option_rule_the_hub_cannot_reach() {
+    let findings = vec![kinded_finding(
         "API-VERSIONING-1",
         "medium",
         &serde_json::json!({"kind": "defect"}),
-    );
-    let findings = vec![found];
-
+    )];
     assert!(
         rule_hub(&findings, "me/api", "ERROR-HANDLING-1").is_none(),
         "the hub describes what a scan FOUND; a clean rule has nothing for it to describe"
     );
-
-    fn harness() -> Element {
-        use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
-        use_context_provider(|| Signal::new(std::collections::HashMap::<String, String>::new()));
-        let audit = use_signal(|| Option::<ScanReportView>::None);
-        let mut recs = std::collections::HashMap::new();
-        recs.insert(
-            "API-VERSIONING-1".to_string(),
-            recommendation("versioned", "most endpoints already do", false, false),
-        );
-        recs.insert(
-            "ERROR-HANDLING-1".to_string(),
-            recommendation("result", "no call sites panic today", false, false),
-        );
-        rsx! {
-            RuleAlternativesPanel {
-                project_id: "p".to_string(),
-                proposed_rules: vec![
-                    proposed_rule_with_options(
-                        "API-VERSIONING-1",
-                        "Version the API",
-                        &[("versioned", "URI-versioned endpoints"), ("header", "Header-versioned")],
-                    ),
-                    proposed_rule_with_options(
-                        "ERROR-HANDLING-1",
-                        "Handle errors consistently",
-                        &[("result", "Result types"), ("panic", "Panics")],
-                    ),
-                ],
-                findings: vec![kinded_finding(
-                    "API-VERSIONING-1",
-                    "medium",
-                    &serde_json::json!({"kind": "defect"}),
-                )],
-                repos: vec!["me/api".to_string()],
-                recommendations: recs,
-                audit,
-            }
-        }
-    }
-    let mut vdom = VirtualDom::new(harness);
-    vdom.rebuild_in_place();
-    let html = dioxus_ssr::render(&vdom);
-    assert!(
-        html.contains("ERROR-HANDLING-1"),
-        "the CLEAN rule must still be listed and overridable — it is the one whose option \
-             choice is least visible; html=\n{html}"
+    let mut recs = std::collections::HashMap::new();
+    recs.insert(
+        "API-VERSIONING-1".to_string(),
+        recommendation("versioned", "most endpoints already do", false, false),
     );
-    assert!(
-        html.contains("0 findings"),
-        "and labelled honestly; html=\n{html}"
+    recs.insert(
+        "ERROR-HANDLING-1".to_string(),
+        recommendation("result", "no call sites panic today", false, false),
     );
-    assert!(
-        html.contains("Result types"),
-        "with its Change select populated; html=\n{html}"
+    let rules = vec![
+        proposed_rule_with_options(
+            "API-VERSIONING-1",
+            "Version the API",
+            &[
+                ("versioned", "URI-versioned endpoints"),
+                ("header", "Header-versioned"),
+            ],
+        ),
+        proposed_rule_with_options(
+            "ERROR-HANDLING-1",
+            "Handle errors consistently",
+            &[("result", "Result types"), ("panic", "Panics")],
+        ),
+    ];
+    let entries = rule_option_entries(
+        &rules,
+        &findings,
+        &["me/api".to_string()],
+        &recs,
+        &[],
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
     );
-    assert!(
-        html.contains("API-VERSIONING-1"),
-        "the rule WITH findings is listed too, because this is still where the Change \
-             select lives for every rule; html=\n{html}"
+    let ids: Vec<&str> = entries.iter().map(|e| e.row.rule_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["API-VERSIONING-1", "ERROR-HANDLING-1"],
+        "the CLEAN rule is listed too: it is the one whose option choice is least visible"
     );
+    let clean = &entries[1].row;
+    assert_eq!(clean.finding_count, 0, "and counted honestly");
+    assert!(
+        clean
+            .options
+            .iter()
+            .any(|(_, label)| label == "Result types"),
+        "with its Change options populated"
+    );
+    assert_eq!(entries[0].row.finding_count, 1);
 }
 
 /// req_pass2_13 (§9.1, precondition): `alternative_controls_row` resolves "Evaluated
 /// against" in the one priority order the product means, and nothing else re-derives it.
 ///
-/// This order used to live inline in `RuleAlternativesPanel`'s render body, where it was
+/// This order used to live inline in the rule alternatives panel's render body, where it was
 /// unreachable by any test. §9.1 moves this line onto other surfaces, and a line whose
 /// central judgement can only be produced inside one component cannot move — so the
 /// extraction is a precondition of the removal, and the order is pinned here before
@@ -569,7 +564,7 @@ fn req_pass2_13_the_alternatives_line_resolves_one_evaluated_option_in_one_order
     assert_eq!(row.evaluated_option_id, "header");
     assert_eq!(row.evaluated_label, "Header-versioned");
     assert!(row.staged);
-    assert_eq!(row.badge_text, "Override, pending rescan");
+    assert_eq!(row.badge_text, "Override, pending re-run");
 
     // 2. No override: the option the FINDINGS were produced under beats the
     //    recommendation. A prior rescan can have applied an override the recommendation
@@ -672,7 +667,7 @@ fn req_pass2_13_the_alternatives_line_renders_every_state_props_only() {
         Some("header"),
         false,
     ));
-    assert!(html.contains("Override, pending rescan"), "html=\n{html}");
+    assert!(html.contains("Override, pending re-run"), "html=\n{html}");
     assert!(html.contains("rec-badge-pending"), "html=\n{html}");
 
     // ACCEPTED — likewise reachable only after a successful server round trip.

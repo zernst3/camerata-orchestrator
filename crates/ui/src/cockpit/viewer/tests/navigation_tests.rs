@@ -23,7 +23,7 @@ fn queue(rows: &[FindingView]) -> TableState<FindingView> {
 fn collapsed_queue(rows: &[FindingView]) -> TableState<FindingView> {
     let state = set_grouping(
         &queue(rows),
-        vec![super::super::scan::RULE_GROUP_COLUMN, ColumnId("file")],
+        vec![super::super::scan::RULE_COLUMN, ColumnId("file")],
     );
     collapse_all_groups(&state)
 }

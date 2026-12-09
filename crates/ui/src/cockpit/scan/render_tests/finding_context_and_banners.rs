@@ -134,7 +134,7 @@ fn rescan_sticky_bar_is_disabled_with_the_reason_when_a_source_is_deleted() {
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
     // The label also appears in the bar's caption; the button is the `btn-run` one.
-    let button = button_tag_labelled(&html, "Rescan 2 overridden rules</button>");
+    let button = button_tag_labelled(&html, "Re-run inspection for 2 changed rules</button>");
     assert!(
         button.contains("btn-run") && button.contains("disabled"),
         "{html}"
@@ -1031,11 +1031,10 @@ fn finding_evaluated_under(rule_id: &str, option_id: &str) -> FindingView {
     .expect("valid FindingView fixture")
 }
 
-/// Harness: one multi-option rule WITH a finding (evaluated against "layered", AI
-/// recommended) and one multi-option rule with ZERO findings (still listed — build item 2
-/// of the design's UX: the review panel includes zero-violation rules so they can still be
-/// overridden).
-fn rule_alternatives_harness() -> Element {
+/// Harness: the Rule options view over one multi-option rule WITH a finding (evaluated against
+/// "layered", AI recommended) and one multi-option rule with ZERO findings (still listed: the
+/// view includes zero-violation rules so they can still be overridden).
+fn rule_options_view_harness() -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(std::collections::HashMap::<String, String>::new()));
     let audit = use_signal(|| None::<ScanReportView>);
@@ -1072,34 +1071,40 @@ fn rule_alternatives_harness() -> Element {
         recommendation("result", "Fallback: no valid choice returned.", true, false),
     );
     rsx! {
-        RuleAlternativesPanel {
+        RuleOptionsHost {
             project_id: "proj-1".to_string(),
             proposed_rules,
             findings: vec![finding_evaluated_under("ARCH-1", "layered")],
             repos: vec!["owner/repo".to_string()],
             recommendations,
             audit,
+            RuleOptionsView {}
         }
     }
 }
 
 #[test]
-fn rule_alternatives_panel_renders_group_controls_for_every_multi_option_rule() {
-    let mut vdom = VirtualDom::new(rule_alternatives_harness);
+fn rule_options_view_renders_a_row_for_every_multi_option_rule() {
+    let mut vdom = VirtualDom::new(rule_options_view_harness);
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
-    assert!(html.contains("rec-panel"), "panel container; html=\n{html}");
     assert!(
-        html.contains("Rule alternatives"),
-        "panel heading; html=\n{html}"
+        html.contains("rule-options-view"),
+        "the view; html=\n{html}"
     );
+    for column in [
+        "Rule",
+        "Evaluated against",
+        "Basis",
+        "Violations",
+        "Why?",
+        "Change",
+    ] {
+        assert!(html.contains(column), "column {column}; html=\n{html}");
+    }
     // ARCH-1: has a finding, evaluated against its AI-recommended option.
     assert!(html.contains("ARCH-1"), "rule id; html=\n{html}");
     assert!(html.contains("Layering"), "rule title; html=\n{html}");
-    assert!(
-        html.contains("Evaluated against"),
-        "evaluated-against label; html=\n{html}"
-    );
     assert!(
         html.contains("Layered architecture"),
         "evaluated option label; html=\n{html}"
@@ -1108,11 +1113,7 @@ fn rule_alternatives_panel_renders_group_controls_for_every_multi_option_rule() 
         html.contains("AI recommended"),
         "AI-recommended badge; html=\n{html}"
     );
-    assert!(
-        html.contains("1 finding(s)"),
-        "ARCH-1 finding count; html=\n{html}"
-    );
-    assert!(html.contains("Why?"), "Why control; html=\n{html}");
+    assert!(html.contains("rec-why"), "Why control; html=\n{html}");
     assert!(
         html.contains("rec-select"),
         "Change dropdown; html=\n{html}"
@@ -1121,8 +1122,8 @@ fn rule_alternatives_panel_renders_group_controls_for_every_multi_option_rule() 
         html.contains("Hexagonal architecture"),
         "the non-evaluated option is still offered; html=\n{html}"
     );
-    // ARCH-2: zero findings, but still listed with its own controls (build item 2 — the
-    // review panel includes zero-violation rules so they can still be overridden).
+    // ARCH-2: zero findings, but still listed with its own controls (the view includes
+    // zero-violation rules so they can still be overridden).
     assert!(
         html.contains("ARCH-2"),
         "zero-violation rule id; html=\n{html}"
@@ -1132,55 +1133,23 @@ fn rule_alternatives_panel_renders_group_controls_for_every_multi_option_rule() 
         "zero-violation rule title; html=\n{html}"
     );
     assert!(
-        html.contains("0 findings"),
-        "zero-violation finding count; html=\n{html}"
-    );
-    assert!(
         html.contains("Result-based"),
         "zero-violation rule's evaluated option; html=\n{html}"
+    );
+    assert_eq!(
+        html.matches("rule-options-violations").count(),
+        2,
+        "a violations cell for each rule, the clean one included; html=\n{html}"
     );
     // Accept alternatives is present and enabled (nothing staged yet).
     assert!(
         html.contains("Accept alternatives"),
         "accept button; html=\n{html}"
     );
-    // No sticky bar yet — nothing staged.
+    // No sticky bar yet: nothing staged.
     assert!(
         !html.contains("rec-sticky-bar"),
         "no sticky bar before any override is staged; html=\n{html}"
-    );
-}
-
-/// Bounded internal scroll (46-rule regression): the panel used to grow one row per rule and
-/// drag the whole page down. `.rec-rows` (the wrapper around the row list, NOT `.rec-panel`
-/// itself) must declare both a `max-height` and `overflow-y: auto` so only the row list
-/// scrolls while the panel head/sub, the sticky rescan bar, and the Accept button (siblings
-/// rendered after `.rec-rows` closes) stay pinned. Style-source assertion — no render
-/// harness computes CSS, so this is the only way to pin the rule down.
-#[test]
-fn rec_rows_wrapper_has_bounded_scroll() {
-    let css = crate::style::GLOBAL_CSS;
-    let rule = css
-        .lines()
-        .find(|l| l.trim_start().starts_with(".rec-rows "))
-        .unwrap_or_else(|| panic!(".rec-rows rule not found in GLOBAL_CSS"));
-    assert!(
-        rule.contains("max-height"),
-        ".rec-rows must cap its height; rule={rule}"
-    );
-    assert!(
-        rule.contains("overflow-y: auto"),
-        ".rec-rows must scroll internally; rule={rule}"
-    );
-    // `.rec-panel` itself (the outer shell) must NOT carry its own max-height/overflow — only
-    // the inner `.rec-rows` list scrolls, so the header/sub stay outside the scroll region.
-    let panel_rule = css
-        .lines()
-        .find(|l| l.trim_start().starts_with(".rec-panel "))
-        .unwrap_or_else(|| panic!(".rec-panel rule not found in GLOBAL_CSS"));
-    assert!(
-        !panel_rule.contains("overflow"),
-        ".rec-panel must not itself scroll; rule={panel_rule}"
     );
 }
 
@@ -1217,11 +1186,10 @@ fn rec_row_is_column_layout_and_select_is_full_width() {
     );
 }
 
-/// Render-level proof that many rules (well past the small 2-row fixture above) still render
-/// as uniform column cards inside the bounded `.rec-rows` wrapper — the actual shape that
-/// regressed with 46 real rules, not just a CSS-source assertion.
+/// Render-level proof that many rules (well past the small 2-row fixture above) all get a row
+/// in the Rule options view (the shape that regressed with 46 real rules in the old panel).
 #[test]
-fn rule_alternatives_panel_renders_many_rules_inside_bounded_rows_wrapper() {
+fn rule_options_view_renders_many_rules() {
     fn many_rules_harness() -> Element {
         use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
         use_context_provider(|| Signal::new(std::collections::HashMap::<String, String>::new()));
@@ -1238,29 +1206,28 @@ fn rule_alternatives_panel_renders_many_rules_inside_bounded_rows_wrapper() {
             recommendations.insert(id, recommendation("a", "reasoning", false, false));
         }
         rsx! {
-            RuleAlternativesPanel {
+            RuleOptionsHost {
                 project_id: "proj-1".to_string(),
                 proposed_rules,
                 findings: vec![],
                 repos: vec!["owner/repo".to_string()],
                 recommendations,
                 audit,
+                RuleOptionsView {}
             }
         }
     }
     let mut vdom = VirtualDom::new(many_rules_harness);
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
+    // chorale draws only the rows in the scroll window (it virtualises), so the view shows a
+    // window of the twenty, each with its own Change select; the source holds all twenty.
+    let selects = html.matches("data-control=\"rule-options-change\"").count();
     assert!(
-        html.contains("rec-rows"),
-        "bounded rows wrapper; html=\n{html}"
+        (5..=20).contains(&selects),
+        "a Change select per drawn rule ({selects}); html=\n{html}"
     );
-    assert_eq!(
-        html.matches("rec-row\"").count(),
-        20,
-        "one card per rule; html=\n{html}"
-    );
-    for i in 0..20 {
+    for i in 0..5 {
         assert!(
             html.contains(&format!("ARCH-{i}")),
             "rule {i} rendered; html=\n{html}"
@@ -1268,69 +1235,75 @@ fn rule_alternatives_panel_renders_many_rules_inside_bounded_rows_wrapper() {
     }
 }
 
-/// P7 (the codebase-inspection hardening notes): each rule's card must show
-/// the evidence `file:line` the pick was grounded in, and an applicability marker when the
-/// model judged the rule not applicable to this repo — "a wrong pick costs a glance, not a
-/// false finding".
+/// P7 (the codebase-inspection hardening notes): each rule's control line must show the
+/// evidence `file:line` the pick was grounded in, and an applicability marker when the model
+/// judged the rule not applicable to this repo. The line is the one the header popover draws
+/// (`RuleAlternativeControls`), from the same `rule_option_entries` source as the view.
 #[test]
-fn rule_alternatives_panel_renders_evidence_and_not_applicable_marker() {
-    fn harness() -> Element {
-        use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
-        use_context_provider(|| Signal::new(std::collections::HashMap::<String, String>::new()));
-        let audit = use_signal(|| None::<ScanReportView>);
-        let proposed_rules = vec![
-            proposed_rule_with_options(
-                "ARCH-1",
-                "Layering",
-                &[
-                    ("layered", "Layered architecture"),
-                    ("hexagonal", "Hexagonal architecture"),
-                ],
-            ),
-            proposed_rule_with_options(
-                "ARCH-2",
-                "Error handling",
-                &[
-                    ("result", "Result-based"),
-                    ("exceptions", "Exception-based"),
-                ],
-            ),
-        ];
-        let mut recommendations = std::collections::HashMap::new();
-        recommendations.insert(
-            "ARCH-1".to_string(),
-            recommendation_with_evidence(
-                "layered",
-                "The repo already separates controllers from services.",
-                Some("src/api/handler.rs:42 — controller calls service.method directly"),
-                true,
-            ),
-        );
-        recommendations.insert(
-            "ARCH-2".to_string(),
-            recommendation_with_evidence(
-                "result",
-                "This rule targets a stack this repo doesn't use.",
-                None,
-                false,
-            ),
-        );
+fn rule_option_lines_render_evidence_and_not_applicable_marker() {
+    let rules = vec![
+        proposed_rule_with_options(
+            "ARCH-1",
+            "Layering",
+            &[
+                ("layered", "Layered architecture"),
+                ("hexagonal", "Hexagonal architecture"),
+            ],
+        ),
+        proposed_rule_with_options(
+            "ARCH-2",
+            "Error handling",
+            &[
+                ("result", "Result-based"),
+                ("exceptions", "Exception-based"),
+            ],
+        ),
+    ];
+    let mut recommendations = std::collections::HashMap::new();
+    recommendations.insert(
+        "ARCH-1".to_string(),
+        recommendation_with_evidence(
+            "layered",
+            "The repo already separates controllers from services.",
+            Some("src/api/handler.rs:42 — controller calls service.method directly"),
+            true,
+        ),
+    );
+    recommendations.insert(
+        "ARCH-2".to_string(),
+        recommendation_with_evidence(
+            "result",
+            "This rule targets a stack this repo doesn't use.",
+            None,
+            false,
+        ),
+    );
+    let entries = rule_option_entries(
+        &rules,
+        &[],
+        &["owner/repo".to_string()],
+        &recommendations,
+        &[],
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+    );
+    #[component]
+    fn Lines(rows: Vec<AlternativeControlsRow>) -> Element {
         rsx! {
-            RuleAlternativesPanel {
-                project_id: "proj-1".to_string(),
-                proposed_rules,
-                findings: vec![],
-                repos: vec!["owner/repo".to_string()],
-                recommendations,
-                audit,
+            for row in rows {
+                RuleAlternativeControls {
+                    key: "{row.rule_id}",
+                    row,
+                    on_why: Callback::new(|()| {}),
+                    on_pick: Callback::new(|_: String| {}),
+                }
             }
         }
     }
-    let mut vdom = VirtualDom::new(harness);
+    let rows: Vec<AlternativeControlsRow> = entries.into_iter().map(|e| e.row).collect();
+    let mut vdom = VirtualDom::new_with_props(Lines, LinesProps { rows });
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
-    // ARCH-1: evidenced + applicable — shows the evidence line, no "not applicable" marker
-    // anywhere near it (checked precisely below via the ARCH-2-only assertion).
     assert!(
         html.contains("src/api/handler.rs:42"),
         "evidence file:line rendered; html=\n{html}"
@@ -1339,8 +1312,6 @@ fn rule_alternatives_panel_renders_evidence_and_not_applicable_marker() {
         html.contains("rec-evidence"),
         "evidence line uses its own class; html=\n{html}"
     );
-    // ARCH-2: not applicable — marker rendered, and it has no evidence line of its own
-    // (only ARCH-1 contributes an occurrence of the evidence class/text).
     assert!(
         html.contains("Not applicable to this repo"),
         "not-applicable marker rendered; html=\n{html}"
@@ -1353,21 +1324,22 @@ fn rule_alternatives_panel_renders_evidence_and_not_applicable_marker() {
 }
 
 #[test]
-fn rule_alternatives_panel_renders_nothing_when_no_recommendations() {
-    // No multi-option rule was part of the audit (e.g. a mechanical-only scan) — the panel
-    // must render nothing, not an empty shell.
+fn rule_options_tab_and_view_are_absent_when_no_recommendations() {
+    // No multi-option rule was part of the audit (e.g. a mechanical-only scan): the Rule
+    // options button must draw nothing, not "Rule options (0)".
     fn harness() -> Element {
         use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
         use_context_provider(|| Signal::new(std::collections::HashMap::<String, String>::new()));
         let audit = use_signal(|| None::<ScanReportView>);
         rsx! {
-            RuleAlternativesPanel {
+            RuleOptionsHost {
                 project_id: "proj-1".to_string(),
                 proposed_rules: vec![],
                 findings: vec![],
                 repos: vec![],
                 recommendations: std::collections::HashMap::new(),
                 audit,
+                RuleOptionsTab { active: false, on_click: Callback::new(|()| {}) }
             }
         }
     }
@@ -1375,8 +1347,8 @@ fn rule_alternatives_panel_renders_nothing_when_no_recommendations() {
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
     assert!(
-        !html.contains("rec-panel"),
-        "no panel shell when nothing is in scope; html=\n{html}"
+        !html.contains("rule-options-tab"),
+        "no button when nothing is in scope; html=\n{html}"
     );
 }
 
@@ -1482,7 +1454,7 @@ fn rescan_sticky_bar_shows_the_correct_count() {
         "sticky bar container; html=\n{html}"
     );
     assert!(
-        html.contains("Rescan 3 overridden rules"),
+        html.contains("Re-run inspection for 3 changed rules"),
         "count reflected in both the label and the button; html=\n{html}"
     );
 }
@@ -1499,7 +1471,7 @@ fn rescan_sticky_bar_shows_rescanning_label_and_disables_the_button() {
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
     assert!(
-        html.contains("Rescanning"),
+        html.contains("Re-running"),
         "in-flight label; html=\n{html}"
     );
     assert!(

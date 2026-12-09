@@ -370,30 +370,28 @@ fn req_pass2_12_the_detail_pane_is_how_a_queue_row_reaches_the_hub() {
     );
 }
 
-/// req_pass2_12: the DEVIATION BULK BAR's rule id is the hub's door — which is how a
-/// deviation GROUP HEADER reaches it. chorale's real group-header `<tr>` takes no host
-/// content (step 2 established this), and the bar is the header's reachable stand-in.
+/// req_pass2_12: the rule id on a deviation GROUP HEADER is the hub's door (#800: chorale
+/// 0.3.0 lets the header carry host content, so the door is on the header itself).
 #[test]
-fn req_pass2_12_the_bulk_bar_is_how_a_deviation_group_header_reaches_the_hub() {
+fn req_pass2_12_the_group_header_is_how_a_deviation_group_reaches_the_hub() {
     #[component]
-    fn Harness(groups: Vec<DeviationBulkRow>) -> Element {
+    fn Harness(info: RuleHeaderInfo, rows: usize) -> Element {
         rsx! {
-            DeviationBulkBar {
-                groups,
-                on_confirm_all: Callback::new(|_: usize| {}),
-                on_false_positive_all: Callback::new(|_: usize| {}),
-                on_open_hub: Callback::new(|_: usize| {}),
+            QueueRuleHeader {
+                info,
+                row_count: rows,
+                on_open_hub: Callback::new(|()| {}),
             }
         }
     }
     let groups = deviation_groups(&deviation_rows());
-    let rows: Vec<DeviationBulkRow> = groups.iter().map(DeviationBulkRow::from_group).collect();
-    let mut vdom = VirtualDom::new_with_props(Harness, HarnessProps { groups: rows });
+    let info = RuleHeaderInfo::for_rule(&groups[0].rule_id, &groups, &groups);
+    let mut vdom = VirtualDom::new_with_props(Harness, HarnessProps { info, rows: 2 });
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
     assert!(
         html.contains("rule-hub-link"),
-        "the bar's rule id must be the hub's door; html=\n{html}"
+        "the header's rule id must be the hub's door; html=\n{html}"
     );
     assert!(
         html.contains("API-VERSIONING-1"),

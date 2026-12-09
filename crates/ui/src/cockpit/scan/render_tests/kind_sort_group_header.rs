@@ -1387,8 +1387,11 @@ fn req_pass2_9_deviation_group_header_carries_the_structured_sentence() {
         headers.contains("URI-versioned endpoints"),
         "and name the convention verbatim from `convention_label`; group headers=\n{headers}"
     );
+    // The rule id and its claim are ONE header line: a single `queue-hdr` element holds the
+    // hub link and the sentence (#800), so nothing wraps to a second row.
     assert!(
-        headers.contains("API-VERSIONING-1 \u{b7} 2 of 47"),
+        headers.contains("data-rule=\"API-VERSIONING-1\"")
+            && headers.contains("queue-hdr-sentence"),
         "the rule id and its claim are one header line; group headers=\n{headers}"
     );
 }
@@ -1402,18 +1405,23 @@ fn req_pass2_9_deviation_group_header_carries_the_structured_sentence() {
 #[test]
 fn req_pass2_9_deviation_group_offers_a_rule_level_bulk_action() {
     let html = deviation_table_html();
-    let bar = above_table_region(&html);
+    let headers = group_header_region(&html);
     assert!(
-        bar.contains("deviation-bulk"),
-        "a view with deviations must render the rule-level decision bar; above table=\n{bar}"
+        headers.contains("deviation-bulk-confirm"),
+        "a deviation group header must carry the rule-level decisions; headers=\n{headers}"
     );
     assert!(
-        bar.contains("False positive all 2"),
-        "the bulk action is labelled with the row count it will move; above table=\n{bar}"
+        headers.contains("False positive all 2"),
+        "the bulk action is labelled with the row count it will move; headers=\n{headers}"
     );
     assert!(
-        bar.contains("2 of 47 sites deviate from"),
-        "and states the claim it is acting on; above table=\n{bar}"
+        headers.contains("2 of 47 sites deviate from"),
+        "and states the claim it is acting on; headers=\n{headers}"
+    );
+    let above = above_table_region(&html);
+    assert!(
+        !above.contains("deviation-bulk") && !above.contains("Rule-level decisions"),
+        "the old bar above the table is gone; above table=\n{above}"
     );
 }
 
@@ -1441,23 +1449,27 @@ fn req_pass2_9_defect_group_header_is_plain_and_has_no_bulk_action() {
         "but carries no sentence after it; group headers=\n{headers}"
     );
 
-    let bar = above_table_region(&html);
     assert_eq!(
-        bar.matches("deviation-bulk-group").count(),
+        html.matches("deviation-bulk-confirm").count(),
         1,
-        "exactly one rule-level decision row — the deviation's; above table=\n{bar}"
+        "exactly one rule-level decision — the deviation's; html=\n{html}"
     );
+    let defect_header = html
+        .split("data-rule=\"SQL-INJECTION-1\"")
+        .nth(1)
+        .and_then(|rest| rest.split("chorale-group-header").next())
+        .unwrap_or_else(|| panic!("no defect header; html=\n{html}"));
     assert!(
-        !bar.contains("SQL-INJECTION-1"),
-        "the defect rule is not offered a rule-level bulk action; above table=\n{bar}"
+        !defect_header.contains("deviation-bulk"),
+        "the defect rule is not offered a rule-level bulk action; header=\n{defect_header}"
     );
 }
 
-/// req_pass2_9: the header sentence survives a MANUAL column cut and the collapsed mount.
+/// req_pass2_9: the rule groups survive a MANUAL column cut and the collapsed mount.
 ///
-/// The sentence rides the group-by VALUE, which is chorale's own machinery, so a re-sort
-/// reorders the groups and carries each header's text with it rather than stranding a
-/// separately-rendered banner against a group that moved. This drives chorale's real
+/// The Queue groups by the rule id (#800), and each header's sentence and decisions are drawn
+/// from the rule, so a re-sort reorders the groups and carries each header with it rather
+/// than stranding a separately-rendered banner against a group that moved. This drives chorale's real
 /// pipeline (`toggle_sort` + `visible_grouped_view`) over the real column set, the same
 /// way the req_pass2_8 sort tests do.
 #[test]
@@ -1466,7 +1478,7 @@ fn req_pass2_9_group_header_sentence_survives_a_manual_re_sort() {
 
     let findings = TriageModel::new().visible(&deviation_queue_rows());
     let mut state = finding_table_state(sort_rows(&findings), vec!["me/api".to_string()], false);
-    state.grouping = vec![RULE_GROUP_COLUMN];
+    state.grouping = vec![RULE_COLUMN];
     state.grouped_pagination = chorale_core::GroupedPaginationMode::Virtualized;
 
     let labels = |s: &chorale_core::TableState<FindingView>| -> Vec<String> {
@@ -1484,10 +1496,9 @@ fn req_pass2_9_group_header_sentence_survives_a_manual_re_sort() {
         before,
         vec![
             "SQL-INJECTION-1".to_string(),
-            "API-VERSIONING-1 \u{b7} 2 of 47 sites deviate from \"URI-versioned endpoints\""
-                .to_string(),
+            "API-VERSIONING-1".to_string()
         ],
-        "default order: the critical defect's plain header, then the deviation's claim"
+        "default order: the critical defect's group, then the deviation's"
     );
 
     // Descending Severity puts the medium deviation first. The header text must travel
@@ -1497,8 +1508,8 @@ fn req_pass2_9_group_header_sentence_survives_a_manual_re_sort() {
     let after = labels(&desc);
     assert_eq!(after.len(), 2, "still exactly two groups; no flattening");
     assert_eq!(
-        after[0], "API-VERSIONING-1 \u{b7} 2 of 47 sites deviate from \"URI-versioned endpoints\"",
-        "the deviation group led the reversed cut, sentence intact"
+        after[0], "API-VERSIONING-1",
+        "the deviation group led the reversed cut"
     );
     assert_eq!(after[1], "SQL-INJECTION-1");
 }
@@ -1541,7 +1552,7 @@ fn req_pass2_9_absent_denominator_renders_the_numerator_alone_on_the_header() {
     let html = dioxus_ssr::render(&vdom);
     let headers = group_header_region(&html);
     assert!(
-        headers.contains("NAMING-1 \u{b7} 3 sites deviate from"),
+        headers.contains("3 sites deviate from"),
         "numerator alone on the header; group headers=\n{headers}"
     );
     assert!(
@@ -1552,123 +1563,121 @@ fn req_pass2_9_absent_denominator_renders_the_numerator_alone_on_the_header() {
         !headers.contains("3 of "),
         "no fabricated denominator anywhere on the header; group headers=\n{headers}"
     );
-    // The bar repeats the same honest sentence — one builder, two surfaces.
-    let bar = above_table_region(&html);
-    assert!(
-        bar.contains("3 sites deviate from") && !bar.contains("3 of "),
-        "and the bulk bar states it the same way; above table=\n{bar}"
-    );
 }
 
-/// req_pass2_9: the grouping key stays INVISIBLE. It is a delivery mechanism for the
-/// header text, not a column; shipping it as a visible "Rule group" column would put the
-/// sentence on every single row as well.
+/// req_pass2_9: the Queue has no hidden grouping-key column any more (#800). The header is
+/// drawn by chorale's `group_header_renderer`, so the table groups by the rule id and every
+/// column it holds is a column the curator sees.
 #[test]
-fn req_pass2_9_the_rule_group_key_is_never_a_visible_column() {
+fn req_pass2_9_there_is_no_hidden_grouping_key_column() {
     let state = finding_table_state(
         sort_rows(&TriageModel::new().visible(&deviation_queue_rows())),
         vec!["me/api".to_string()],
         false,
     );
-    assert_eq!(
-        state.column_visibility.get(&RULE_GROUP_COLUMN),
-        Some(&false),
-        "the grouping key is hidden in the state the product mounts"
-    );
-    let col = state
-        .columns
-        .iter()
-        .find(|c| c.id == RULE_GROUP_COLUMN)
-        .expect("the grouping key column exists");
-    assert!(!col.sortable, "it is not a column the curator sorts by");
     assert!(
-        matches!(col.filter, chorale_core::FilterKind::None),
-        "nor filters by"
+        state.column_visibility.values().all(|visible| *visible),
+        "no column is hidden in the state the product mounts"
+    );
+    assert!(
+        state.columns.iter().all(|c| c.id != ColumnId("rule_group")),
+        "the hidden rule-group column is gone"
+    );
+    assert_eq!(
+        group_columns(OrderPreset::Curated),
+        vec![RULE_COLUMN, ColumnId("file")],
+        "the Queue groups by the rule id, then the file"
     );
 
     let html = deviation_table_html();
     assert!(
         !html.contains(">Rule group<"),
-        "and its header label never reaches the DOM; html=\n{html}"
+        "and no such header reaches the DOM; html=\n{html}"
     );
 }
 
-/// req_pass2_9: the bar renders one decision row per group, props-only.
+/// req_pass2_9: the header renders one decision row per rule, props-only, on ONE line.
 ///
-/// `DeviationBulkBar` is its own component for the same reason `QueueOrderBar` is: SSR
-/// cannot click, and a bar built inline in `FindingsTable` could only ever be observed in
-/// whatever state that table happens to mount in. As props-only data it can be rendered
-/// in any state, including the multi-group one a real audit produces.
+/// `QueueRuleHeader` is its own component for the same reason `QueueOrderBar` is: SSR cannot
+/// click, and a header built inline in `FindingsTable` could only ever be observed in whatever
+/// state that table happens to mount in.
 #[test]
-fn req_pass2_9_bulk_bar_renders_one_decision_row_per_group() {
+fn req_pass2_9_header_renders_the_sentence_count_and_decisions_on_one_line() {
     #[component]
-    fn BarHarness(groups: Vec<DeviationBulkRow>) -> Element {
+    fn HeaderHarness(infos: Vec<(RuleHeaderInfo, usize)>) -> Element {
         rsx! {
-            DeviationBulkBar {
-                groups,
-                // EDITED for Pass 2 step 3 (exception (b)): the bar gained a second,
-                // required callback prop. Nothing else about this harness changed.
-                on_confirm_all: Callback::new(move |_: usize| {}),
-                on_false_positive_all: Callback::new(move |_: usize| {}),
+            for (i , (info , rows)) in infos.into_iter().enumerate() {
+                QueueRuleHeader {
+                    key: "{i}",
+                    info,
+                    row_count: rows,
+                    on_open_hub: Callback::new(move |()| {}),
+                }
             }
         }
     }
-    let groups = vec![
-        DeviationBulkRow {
-            rule_id: "API-VERSIONING-1".into(),
-            sentence: "2 of 47 sites deviate from \"URI-versioned endpoints\"".into(),
-            row_count: 2,
-        },
-        DeviationBulkRow {
-            rule_id: "NAMING-1".into(),
-            sentence: "3 sites deviate from \"snake_case table names\"".into(),
-            row_count: 3,
-        },
+    let infos = vec![
+        (
+            RuleHeaderInfo {
+                rule_id: "API-VERSIONING-1".into(),
+                sentence: "2 of 47 sites deviate from \"URI-versioned endpoints\"".into(),
+                bulk: Some((0, 2)),
+            },
+            2,
+        ),
+        (
+            RuleHeaderInfo {
+                rule_id: "NAMING-1".into(),
+                sentence: "3 sites deviate from \"snake_case table names\"".into(),
+                bulk: Some((1, 3)),
+            },
+            3,
+        ),
     ];
-    let mut vdom = VirtualDom::new_with_props(BarHarness, BarHarnessProps { groups });
+    let mut vdom = VirtualDom::new_with_props(HeaderHarness, HeaderHarnessProps { infos });
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
     assert_eq!(
-        html.matches("deviation-bulk-group").count(),
+        html.matches("class=\"queue-hdr\"").count(),
         2,
-        "one decision row per group; html=\n{html}"
+        "one line per rule; html=\n{html}"
     );
     assert!(html.contains("False positive all 2"), "html=\n{html}");
     assert!(html.contains("False positive all 3"), "html=\n{html}");
+    assert!(
+        html.contains("2 rows") && html.contains("3 rows"),
+        "the count; html=\n{html}"
+    );
     assert!(
         html.contains("2 of 47 sites deviate from") && html.contains("3 sites deviate from"),
         "each row states its own claim, including the uncounted one; html=\n{html}"
     );
 }
 
-/// req_pass2_9: no deviations means no bar at all — not an empty one.
-///
-/// Unlike the informational panels (whose empty state is a sentence, because "nothing of
-/// this kind" is itself information the curator needs), this is a list of ACTIONS. An
-/// empty action bar with a heading is a standing reminder of nothing.
+/// req_pass2_9: a rule with no deviation group has a plain header: no decisions, no empty
+/// sentence element with text, and no orphan heading.
 #[test]
-fn req_pass2_9_bulk_bar_renders_nothing_when_there_are_no_deviations() {
+fn req_pass2_9_header_of_a_defect_rule_has_no_decisions() {
     #[component]
-    fn EmptyBarHarness() -> Element {
+    fn PlainHarness() -> Element {
         rsx! {
-            DeviationBulkBar {
-                groups: Vec::<DeviationBulkRow>::new(),
-                // EDITED for Pass 2 step 3 (exception (b)): new required prop.
-                on_confirm_all: Callback::new(move |_: usize| {}),
-                on_false_positive_all: Callback::new(move |_: usize| {}),
+            QueueRuleHeader {
+                info: RuleHeaderInfo::for_rule("SQL-INJECTION-1", &[], &[]),
+                row_count: 3usize,
+                on_open_hub: Callback::new(move |()| {}),
             }
         }
     }
-    let mut vdom = VirtualDom::new(EmptyBarHarness);
+    let mut vdom = VirtualDom::new(PlainHarness);
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
     assert!(
-        !html.contains("deviation-bulk"),
-        "no deviations, no bar; html=\n{html}"
+        html.contains("SQL-INJECTION-1") && html.contains("3 rows"),
+        "html=\n{html}"
     );
     assert!(
-        !html.contains("Rule-level decisions"),
-        "and no orphan heading; html=\n{html}"
+        !html.contains("deviation-bulk") && !html.contains("Rule-level decisions"),
+        "no deviations, no decisions; html=\n{html}"
     );
 }
 

@@ -1,4 +1,5 @@
-//! The alternatives controls, the why-modal, the rescan bar and the rule alternatives panel.
+//! The alternatives controls, the why-modal and the re-run bar. The rule options source that
+//! draws them lives in `rule_options.rs`.
 
 use super::*;
 
@@ -58,13 +59,13 @@ pub(super) fn split_compliance_notes(message: &str) -> (Vec<String>, Option<Stri
     (compliance, other)
 }
 
-/// Rescan button / sticky-bar label: singular "rule" for exactly one staged override, plural
-/// otherwise. Pure so the pluralization is unit-tested without a render.
+/// Re-run button / sticky-bar label: singular "rule" for exactly one staged override, plural
+/// otherwise. It says "inspection", not "scan" (#800). Pure so the pluralization is unit-tested without a render.
 pub(in crate::cockpit) fn rescan_button_label(pending: usize) -> String {
     if pending == 1 {
-        "Rescan 1 overridden rule".to_string()
+        "Re-run inspection for 1 changed rule".to_string()
     } else {
-        format!("Rescan {pending} overridden rules")
+        format!("Re-run inspection for {pending} changed rules")
     }
 }
 
@@ -202,7 +203,7 @@ pub(in crate::cockpit) fn alternative_controls_row(
         .map(|o| o.label.clone())
         .unwrap_or_else(|| "(none)".to_string());
     let (badge_class, badge_text) = if staged.is_some() {
-        ("rec-badge rec-badge-pending", "Override, pending rescan")
+        ("rec-badge rec-badge-pending", "Override, pending re-run")
     } else if rec.operator_chosen {
         ("rec-badge rec-badge-yours", "Your choice")
     } else {
@@ -283,6 +284,7 @@ pub(in crate::cockpit) fn RuleAlternativeControls(
                 span { class: "rec-evidence", "Evidence: {ev}" }
             }
             select {
+                id: "{super::rule_options::header_control_id(\"change\", &row.rule_id)}",
                 class: "rec-select",
                 "data-rule": "{row.rule_id}",
                 value: "{evaluated_id}",
@@ -297,7 +299,7 @@ pub(in crate::cockpit) fn RuleAlternativeControls(
 
 /// The "Why?" explanation modal: shows the recommendation's reasoning (or a fallback note if
 /// none was recorded) plus a hallucination notice when the model's raw answer had to be
-/// corrected. Extracted out of `RuleAlternativesPanel` as its own props-only component so it
+/// corrected. Extracted out of the rule options host as its own props-only component so it
 /// can be render-tested directly in its "open" shape — the parent only mounts it conditionally
 /// on a local `use_signal`, which a Tier-1 SSR test cannot toggle via a simulated click.
 #[component]
@@ -336,7 +338,7 @@ pub(in crate::cockpit) fn RuleWhyModal(
 
 /// The sticky batched-rescan action bar: appears once at least one override is staged, showing
 /// the count and a button that fires the batched rescan. Extracted out of
-/// `RuleAlternativesPanel` as its own props-driven component so the "N staged overrides shows
+/// the rule options host as its own props-driven component so the "N staged overrides shows
 /// the bar with the right count" shape is render-testable directly (a Tier-1 SSR test cannot
 /// stage an override via a simulated `<select>` change to reach this state through the parent).
 #[component]
@@ -355,363 +357,10 @@ pub(in crate::cockpit) fn RescanStickyBar(
                 class: "btn-run",
                 disabled: rescanning || block.is_some(),
                 onclick: move |_| on_rescan.call(()),
-                if rescanning { "Rescanning\u{2026}" } else { "{rescan_button_label(pending_count)}" }
+                if rescanning { "Re-running\u{2026}" } else { "{rescan_button_label(pending_count)}" }
             }
             if let Some(block) = block.clone() {
                 crate::source_ui::ScanBlockNotice { block }
-            }
-        }
-    }
-}
-
-/// The "Rule alternatives" review panel (audit-integrated alternative recommendation,
-/// docs/design/2026-09-22_audit-integrated-alternatives.md). Lists every multi-option rule the
-/// audit evaluated (every key of `recommendations`), including rules with zero violations, so
-/// the architect can review — and, if they disagree, override — any of them.
-///
-/// This single panel serves BOTH halves of the design's UX: the per-rule "Evaluated against:
-/// <option> (AI recommended) · Why? · Change" control line (normally a findings-table
-/// group-header line) AND the standalone "every rule in scope" review panel. chorale's grouped
-/// `Table` (the findings table below) exposes no group-header content-injection hook, so rather
-/// than duplicate this row UI across two disconnected surfaces — risking the staged-override
-/// state diverging between them — it is rendered ONCE, directly above the findings table it
-/// describes, which reads exactly like a header for what follows.
-///
-/// Rendered (and re-keyed) alongside the findings table in `ScanResults`, so a fresh audit
-/// remounts it with clean staged-override state.
-///
-/// # Design §9.1: WHY THIS PANEL IS STILL HERE
-///
-/// §9.1 is the removals sweep's first item and asks for this panel to go, with its
-/// Evaluated-against line, Why?, Change select and staged-override/rescan flow moving "into
-/// the rule group headers and the rule hub modal". Both destinations were checked against the
-/// built product rather than against the design's description of it, and between them they do
-/// not cover what this panel does. The halves:
-///
-/// * **MOVED (done).** The Evaluated-against line and the Why? answer now also render inside
-///   [`RuleHubStrip`], built by the SAME `alternative_controls_row` this panel uses, so the
-///   two cannot disagree. A curator reading any rule id in the Queue reaches that context in
-///   one click, which is §9.1's actual complaint — "duplicating per-rule context away from the
-///   rows it describes" — addressed.
-///
-/// * **CANNOT MOVE: the group headers take no content.** Established at build time and
-///   recorded in the design's own §13 retraction: `render_grouped_row` / `group_header_tr` are
-///   private in `chorale-dioxus` 0.2.3 and `group_header_class` is a CSS class string. The
-///   deviation SENTENCE reaches the header only because it IS the grouped-on cell value; a
-///   `<select>` and a button cannot be a cell value. (chorale is not to be modified.)
-///
-/// * **CANNOT MOVE: the hub cannot reach a rule with no findings.**
-///   `camerata_ui_core::triage::rule_hub` returns `None` when a rule has no rows in the repo,
-///   deliberately — its own doc says "there is no '0 findings' hub, an empty strip is a dead
-///   affordance". But this panel exists precisely to list "every multi-option rule the audit
-///   evaluated (every key of `recommendations`), INCLUDING RULES WITH ZERO VIOLATIONS, so the
-///   architect can review — and, if they disagree, override — any of them". A clean rule is
-///   the one whose option choice is least visible and most in need of a second look. Deleting
-///   the panel would make those rules unreachable: no Queue row, no panel row, no hub.
-///
-/// So the Change select, the staged-override map and the rescan/accept flow stay here, where
-/// every rule in scope can be reached. The hub names this panel as their home rather than
-/// leaving the curator to hunt for it.
-///
-/// Removing this panel is possible, but it needs a surface that enumerates the rules the scan
-/// found nothing for — which is a new thing to build, not a relocation, and §9.1 does not
-/// describe one.
-#[component]
-pub(in crate::cockpit) fn RuleAlternativesPanel(
-    project_id: String,
-    proposed_rules: Vec<ProposedRuleView>,
-    findings: Vec<FindingView>,
-    repos: Vec<String>,
-    recommendations: std::collections::HashMap<String, RuleRecommendationView>,
-    audit: Signal<Option<ScanReportView>>,
-    /// The scan's convention records. A rule with one is ruled on through the standards routes:
-    /// the Change select saves a ruling and no override is staged for a rescan.
-    #[props(default)]
-    conventions: Vec<camerata_api_types::audit::RuleConvention>,
-) -> Element {
-    let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
-    let shell_refresh = try_use_context::<crate::cockpit::tree::ShellRefresh>();
-    // The architect's per-repo alternative choices (ScanResults provides this via context) —
-    // updated here too after a successful rescan, so Arm's directive resolution matches the
-    // operator's forced choice rather than the pre-override default.
-    let mut chosen = use_context::<Signal<std::collections::HashMap<String, String>>>();
-
-    // rule_id -> staged override option id. A failed rescan leaves the override in place (so
-    // the architect can retry or adjust) rather than silently discarding it.
-    let mut pending = use_signal(std::collections::HashMap::<String, String>::new);
-    // Which rule's Why modal is open (None = closed).
-    let mut why_open = use_signal(|| Option::<String>::None);
-    let mut rescanning = use_signal(|| false);
-    let mut accepting = use_signal(|| false);
-    // Rule ids the architect has explicitly accepted THIS session — purely a local echo of the
-    // server-persisted chosen_option so the "Accepted" badge updates without a re-fetch.
-    let mut accepted_ids = use_signal(std::collections::HashSet::<String>::new);
-
-    // The rules in scope: every multi-option rule the audit recommended on, joined against the
-    // scan's proposed-rules list for its title + options (the audit response itself carries no
-    // rule metadata — only the scan's `proposed_rules` does).
-    let mut rows: Vec<&ProposedRuleView> = proposed_rules
-        .iter()
-        .filter(|r| recommendations.contains_key(&r.id) && r.options.len() >= 2)
-        .collect();
-    rows.sort_by(|a, b| a.id.cmp(&b.id));
-
-    if rows.is_empty() {
-        // No multi-option rule was part of this audit — nothing to review.
-        return rsx! {};
-    }
-    // Computed BEFORE the rsx! block (not derived from `rows` inside a `move` closure below) so
-    // the Accept button's closure can take ownership without fighting `rows`'s borrow.
-    let rule_ids_in_scope: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
-    // A separate clone for the rescan closure below (each `move` closure needs its own owned
-    // copy; `rule_ids_in_scope` itself is still needed, untouched, by the Accept closure).
-    let rule_ids_for_rescan_filter = rule_ids_in_scope.clone();
-    // Likewise: `project_id` is a plain `String` prop (not `Copy`), and BOTH the rescan and
-    // Accept closures below are `move` closures that need their own owned copy — a `move`
-    // closure takes the captured variable itself, not a borrow, so referencing the shared prop
-    // from two separate `move` closures needs two clones made before either closure exists.
-    let project_id_for_rescan = project_id.clone();
-
-    // rule_id -> finding count (0 for a clean rule) + the option id its findings were actually
-    // evaluated under (every finding for one rule shares the same evaluated_option_id).
-    let mut finding_counts: std::collections::HashMap<String, usize> =
-        std::collections::HashMap::new();
-    let mut evaluated_by_rule: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    for f in &findings {
-        *finding_counts.entry(f.rule_id.clone()).or_insert(0) += 1;
-        if let Some(oid) = &f.evaluated_option_id {
-            evaluated_by_rule
-                .entry(f.rule_id.clone())
-                .or_insert_with(|| oid.clone());
-        }
-    }
-
-    // Only count/send overrides for rules STILL in scope — a stale entry left over from a
-    // previous audit (a different rule selection) must never inflate the sticky bar or get
-    // sent to the rescan endpoint for a rule that no longer even renders a row.
-    let pending_count = rows
-        .iter()
-        .filter(|r| pending.read().contains_key(&r.id))
-        .count();
-
-    rsx! {
-        div { class: "rec-panel",
-            p { class: "rec-panel-head", "Rule alternatives" }
-            p { class: "rec-panel-sub",
-                "For every rule with more than one adopted alternative, the audit picked the option it judged best fitting and evaluated the codebase against it (shown below as \"Evaluated against\"). Review each one; change any you disagree with, then rescan just the ones you changed."
-            }
-            div { class: "rec-rows",
-                for r in rows.iter() {
-                    {
-                        let rid = r.id.clone();
-                        let rid_for_select = rid.clone();
-                        let rid_for_why = rid.clone();
-                        let rec = recommendations.get(&rid).cloned().unwrap_or_default();
-                        // ONE derivation, shared with every other surface that will render
-                        // this line (design §9.1). The priority order that resolves
-                        // "evaluated against" used to live inline here; it is now
-                        // `alternative_controls_row`, pure and unit-tested.
-                        let row = alternative_controls_row(
-                            r,
-                            &rec,
-                            finding_counts.get(&rid).copied().unwrap_or(0),
-                            evaluated_by_rule.get(&rid).map(String::as_str),
-                            pending.read().get(&rid).map(String::as_str),
-                            accepted_ids.read().contains(&rid),
-                        );
-                        let evaluated_id = row.evaluated_option_id.clone();
-                        // A rule with a convention record is ruled on, not staged for a rescan.
-                        let record = record_for_rule(&conventions, &repos, &rid, &rec.repo).cloned();
-                        let mut row = row;
-                        if let Some(c) = &record {
-                            (row.badge_class, row.badge_text) = convention_badge(c);
-                            row.staged = false;
-                            // With several repos the row says which repo it rules on.
-                            if repos.len() > 1 {
-                                row.title = format!("{} ({})", row.title, c.repo);
-                            }
-                        }
-                        let pid_for_pick = project_id.clone();
-                        rsx! {
-                            RuleAlternativeControls {
-                                key: "{rid}",
-                                row,
-                                on_why: Callback::new(move |()| why_open.set(Some(rid_for_why.clone()))),
-                                on_pick: Callback::new(move |picked: String| {
-                                    if let Some(c) = record.clone() {
-                                        let pid = pid_for_pick.clone();
-                                        spawn(async move {
-                                            let action = super::queue_table::RulingAction::Accept(picked);
-                                            match super::wire::post_ruling(&pid, &c.repo, &c.rule_id, &action).await {
-                                                Ok(_) => {
-                                                    if let Some(mut r) = shell_refresh {
-                                                        r.0 += 1;
-                                                    }
-                                                }
-                                                Err(msg) => crate::toast::push_toast(
-                                                    toasts,
-                                                    crate::toast::ToastKind::Error,
-                                                    msg,
-                                                ),
-                                            }
-                                        });
-                                        return;
-                                    }
-                                    stage_or_clear_override(
-                                        &mut pending.write(),
-                                        &rid_for_select,
-                                        &evaluated_id,
-                                        &picked,
-                                    );
-                                }),
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // Why modal: shared across rows, keyed by whichever rule's "Why?" was clicked.
-        if let Some(rid) = why_open() {
-            {
-                let title = rows
-                    .iter()
-                    .find(|r| r.id == rid)
-                    .map(|r| r.title.clone())
-                    .unwrap_or_default();
-                let rec = recommendations.get(&rid).cloned().unwrap_or_default();
-                rsx! {
-                    RuleWhyModal {
-                        rule_id: rid,
-                        title,
-                        reasoning: rec.recommendation_reasoning,
-                        hallucinated: rec.hallucinated,
-                        on_close: move |_| why_open.set(None),
-                    }
-                }
-            }
-        }
-        // Sticky batched-rescan bar: appears once at least one override is staged. Drives the
-        // centralized LoadingGuard (inside `rescan_alternatives`) for the whole round trip —
-        // no ad-hoc spinner; `rescanning` only swaps the button's own label.
-        if pending_count > 0 {
-            RescanStickyBar {
-                pending_count,
-                rescanning: rescanning(),
-                on_rescan: move |_| {
-                    // Filtered to rules still in scope — a stale entry left over from a
-                    // previous audit run reusing this same mounted component instance (a
-                    // different rule selection, no remount in between) must never be sent.
-                    let overrides: Vec<AlternativeOverride> = pending
-                        .read()
-                        .iter()
-                        .filter(|(rule_id, _)| rule_ids_for_rescan_filter.contains(rule_id))
-                        .map(|(rule_id, chosen_option_id)| AlternativeOverride {
-                            rule_id: rule_id.clone(),
-                            chosen_option_id: chosen_option_id.clone(),
-                        })
-                        .collect();
-                    if overrides.is_empty() {
-                        return;
-                    }
-                    let pid = project_id_for_rescan.clone();
-                    let repos = repos.clone();
-                    let rescanned_ids: std::collections::HashSet<String> =
-                        overrides.iter().map(|o| o.rule_id.clone()).collect();
-                    let overrides_snapshot = overrides.clone();
-                    rescanning.set(true);
-                    spawn(async move {
-                        match rescan_alternatives(&pid, &overrides).await {
-                            Some(resp) if resp.ok => {
-                                let current_report = audit.peek().clone();
-                                if let Some(current) = current_report {
-                                    let (merged_findings, merged_recs) = merge_rescanned_alternatives(
-                                        &current.findings,
-                                        &current.recommendations,
-                                        &rescanned_ids,
-                                        resp.findings,
-                                        resp.recommendations,
-                                    );
-                                    let mut updated = current;
-                                    updated.findings = merged_findings;
-                                    updated.recommendations = merged_recs;
-                                    audit.set(Some(updated));
-                                }
-                                for o in &overrides_snapshot {
-                                    for repo in &repos {
-                                        chosen
-                                            .write()
-                                            .insert(chosen_key(repo, &o.rule_id), o.chosen_option_id.clone());
-                                    }
-                                }
-                                pending.write().clear();
-                                let msg = resp.message.unwrap_or_else(|| {
-                                    format!("Rescanned {} rule(s).", overrides_snapshot.len())
-                                });
-                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
-                            }
-                            Some(resp) => {
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Error,
-                                    resp.message.unwrap_or_else(|| "Rescan failed.".to_string()),
-                                );
-                            }
-                            None => {
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Error,
-                                    "Rescan failed. Could not reach the server.",
-                                );
-                            }
-                        }
-                        rescanning.set(false);
-                    });
-                },
-            }
-        }
-        // Accept alternatives: persists the CURRENT per-rule selection (the AI's where the
-        // architect never overrode it, the operator's where a rescan already applied one) into
-        // the project's chosen_option. Disabled while an override is staged but not yet
-        // rescanned — accepting then would persist the STALE (pre-override) recommendation.
-        div { class: "findings-toolbar",
-            button {
-                class: "btn-edit-sm",
-                disabled: accepting() || pending_count > 0,
-                title: if pending_count > 0 { "Rescan the pending override(s) first." } else { "" },
-                onclick: move |_| {
-                    let pid = project_id.clone();
-                    let all_ids = rule_ids_in_scope.clone();
-                    accepting.set(true);
-                    spawn(async move {
-                        match accept_alternatives(&pid, None).await {
-                            Some(resp) if resp.ok => {
-                                accepted_ids.write().extend(all_ids);
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Info,
-                                    format!("Accepted {} alternative(s).", resp.accepted),
-                                );
-                            }
-                            Some(resp) => {
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Error,
-                                    resp.message.unwrap_or_else(|| "Accept failed.".to_string()),
-                                );
-                            }
-                            None => {
-                                crate::toast::push_toast(
-                                    toasts,
-                                    crate::toast::ToastKind::Error,
-                                    "Accept failed. Could not reach the server.",
-                                );
-                            }
-                        }
-                        accepting.set(false);
-                    });
-                },
-                if accepting() { "Accepting\u{2026}" } else { "Accept alternatives" }
             }
         }
     }

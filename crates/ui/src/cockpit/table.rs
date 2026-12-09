@@ -4,7 +4,7 @@
 //! Every cockpit table used to call chorale's `Table { … }` directly and repeat
 //! the same house settings on each call: `theme: Theme::Dark`, `sticky_header:
 //! true`, the sort/filter flags, and — for grouped tables — the
-//! `set_grouping(...) + collapse_all_groups()` collapse-by-default dance. That
+//! `set_grouping(...) + collapse_all_groups()` collapse-by-default step. That
 //! drift-prone duplication now lives here, in ONE place. Call sites pass only
 //! what genuinely varies per table.
 //!
@@ -14,60 +14,42 @@
 //!
 //!   * common defaults — `theme: Theme::Dark`, `sticky_header: true`; and
 //!   * collapse-by-default — pass `group_by` and the wrapper groups the table
-//!     and collapses every group on mount, using the order that actually works
-//!     (group → load all rows → collapse). See [`collapse_page_size`] and the
-//!     note on the chorale partial-collapse bug below.
+//!     and collapses every group on mount.
 //!
-//! ## Why collapse-by-default needs a page-size bump (chorale bug context)
+//! ## Collapse needs no page-size workaround
 //!
-//! chorale's `handle.collapse_all_groups()` discovers the set of group keys to
-//! collapse by walking the table's CURRENTLY-VISIBLE grouped view. Under the
-//! default `DataRowsOnly` pagination (page size 50), that view only contains the
-//! groups whose data rows fall on the current page — so groups whose rows live
-//! on page 2+ never get a collapse key and render EXPANDED. The visible symptom
-//! is "the first groups are collapsed, the ones further down are open."
-//!
-//! The Camerata-side workaround (already used by the findings + proposed-rules
-//! tables) is to switch the table to `InfiniteScroll` and raise the page size so
-//! EVERY group is in the view before collapsing. This wrapper centralizes that
-//! exact sequence so every grouped table collapses fully and consistently. The
-//! underlying limitation is a chorale bug (tracked for an upstream fix); when it
-//! is fixed upstream the page-size bump here becomes a harmless no-op.
+//! Before chorale 0.3.0, `collapse_all_groups` only saw the groups on the current page, so
+//! this wrapper raised the page size first. chorale 0.3.0 collapses every group on every
+//! page, so that bump is gone. A table that must show every row in one view (the Queue's
+//! keyboard cursor walks all of them) says so with `load_all`, which is a separate need and
+//! is not part of the collapse.
 
 use super::{ColumnId, PaginationMode, RowCellRenderers, RowClass, RowId, Table, Theme};
-use chorale_dioxus::UseTableHandle;
+use chorale_dioxus::{GroupHeaderContext, UseTableHandle};
 use dioxus::prelude::*;
 
-/// The page size used when loading every group into view before a
-/// collapse-by-default. Large enough to hold any realistic single-screen
-/// dataset (the cockpit tables are bounded by a project's rules / a repo's
-/// findings), so `collapse_all_groups` sees every group key.
+/// The page size of a table that shows every row in one view (`load_all`). Large enough to hold
+/// any realistic single-screen dataset (the cockpit tables are bounded by a project's rules or a
+/// repo's findings). It is a "no pages" setting, not part of collapsing groups.
+pub(super) const LOAD_ALL_PAGE_SIZE: usize = 5000;
+
+/// Group `handle`'s table by `group_by` (outermost first; empty = a flat list) and collapse every
+/// group: the sequence [`CamerataTable`] runs on mount, as one function so a table that is
+/// re-grouped later (the Queue's order presets) goes through the SAME steps in the SAME order.
+/// Setting the grouping re-opens every group, which is why the collapse comes last; a caller that
+/// needs one row visible opens just the groups that hold it.
 ///
-/// Pulled out as a `const` + tiny pure fn so the collapse sequence's "load all
-/// first" intent is testable without a render.
-pub(super) const COLLAPSE_LOAD_PAGE_SIZE: usize = 5000;
-
-/// The page size to set before calling `collapse_all_groups()` so EVERY group is
-/// in the view (and therefore gets a collapse key). Returns
-/// [`COLLAPSE_LOAD_PAGE_SIZE`]. Kept as a function (not just the const) so the
-/// collapse contract — "raise the page size past any real row count, then
-/// collapse" — has a single named, unit-tested home.
-pub(super) const fn collapse_page_size() -> usize {
-    COLLAPSE_LOAD_PAGE_SIZE
-}
-
-/// Group `handle`'s table by `group_by` (outermost first; empty = a flat list), load every row
-/// into one view, and collapse every group: the sequence [`CamerataTable`] runs on mount, as one
-/// function so a table that is re-grouped later (the Queue's order presets) goes through the
-/// SAME steps in the SAME order. Setting the grouping re-opens every group, which is why the
-/// collapse comes last; a caller that needs one row visible opens just the groups that hold it.
+/// With `load_all` every row is loaded into one view (no pages) first.
 pub(super) fn apply_grouping<TRow: Clone + 'static>(
     handle: UseTableHandle<TRow>,
     group_by: &[ColumnId],
+    load_all: bool,
 ) {
     handle.set_grouping(group_by.to_vec());
-    handle.set_pagination_mode(PaginationMode::InfiniteScroll);
-    let _ = handle.set_page_size(collapse_page_size());
+    if load_all {
+        handle.set_pagination_mode(PaginationMode::InfiniteScroll);
+        let _ = handle.set_page_size(LOAD_ALL_PAGE_SIZE);
+    }
     handle.collapse_all_groups();
 }
 
@@ -85,8 +67,7 @@ pub(super) fn apply_grouping<TRow: Clone + 'static>(
 ///
 /// When `group_by` is non-empty the wrapper, ONCE on mount, groups the table by
 /// those columns and collapses every group (the collapse-by-default behaviour),
-/// using the load-all-then-collapse order that works around chorale's paginated
-/// `collapse_all_groups`. See this module's docs.
+/// See this module's docs.
 #[component]
 pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     /// The reactive table handle from `use_table`.
@@ -124,17 +105,19 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     /// cursor must be able to walk end to end. Grouped tables always do. Defaults to `false`.
     #[props(default = false)]
     load_all: bool,
+    /// Draws the content of every group header (chorale's `group_header_renderer`). The chevron
+    /// and the group checkbox stay chorale's; this is the host content beside them. Defaults to
+    /// chorale's own label.
+    #[props(default)]
+    group_header_renderer: Option<Callback<GroupHeaderContext, Element>>,
 ) -> Element {
-    // Collapse-by-default, ONCE on mount, for grouped tables. Order is load-bearing:
-    // group → switch to a non-paginated view with a huge page size → collapse. This
-    // is the workaround for chorale's `collapse_all_groups` only collapsing the
-    // groups currently on the page (see module docs). Ungrouped tables (`group_by`
-    // empty) skip this entirely and keep chorale's default pagination, unless `load_all`.
+    // Collapse-by-default, ONCE on mount, for grouped tables. Ungrouped tables (`group_by` empty)
+    // skip this entirely and keep chorale's default pagination, unless `load_all`.
     {
         let group_by = group_by;
         use_hook(move || {
             if !group_by.is_empty() || load_all {
-                apply_grouping(handle, &group_by);
+                apply_grouping(handle, &group_by, load_all);
             }
         });
     }
@@ -150,35 +133,11 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
             row_cell_renderers,
             row_class,
             on_row_click,
+            group_header_renderer,
             // House defaults — set in ONE place so every cockpit table matches.
             sticky_header: true,
             theme: Theme::Dark,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{collapse_page_size, COLLAPSE_LOAD_PAGE_SIZE};
-
-    #[test]
-    fn collapse_page_size_exceeds_default_pagination() {
-        // chorale's default page size is 50; the collapse-load size must be far
-        // larger so EVERY group is in the view before `collapse_all_groups` runs.
-        // If this regressed below the real max row count, the partial-collapse
-        // symptom would return for the rows past the page boundary.
-        assert!(
-            collapse_page_size() > 50,
-            "must exceed chorale's default page size"
-        );
-        assert_eq!(collapse_page_size(), COLLAPSE_LOAD_PAGE_SIZE);
-    }
-
-    #[test]
-    fn collapse_page_size_is_stable() {
-        // The contract is a single named value; guard against an accidental change
-        // that silently shrinks the load window.
-        assert_eq!(collapse_page_size(), 5000);
     }
 }
 
@@ -195,7 +154,7 @@ mod render_tests {
     //! "the wrapper stopped forwarding columns / the table vanished" class of bug.
     //!
     //! These cover both the ungrouped path (`group_by` empty -> no collapse-on-mount)
-    //! and the grouped path (`group_by` non-empty -> the load-all-then-collapse
+    //! and the grouped path (`group_by` non-empty -> the collapse
     //! sequence in the `use_hook`), so the grouping branch is exercised under render.
 
     use super::{CamerataTable, ColumnId, RowId};
@@ -254,7 +213,7 @@ mod render_tests {
         }
     }
 
-    /// Grouped harness: passing `group_by` drives the load-all-then-collapse
+    /// Grouped harness: passing `group_by` drives the collapse
     /// sequence in the wrapper's `use_hook`, exercising that branch under render.
     fn grouped_harness() -> Element {
         let handle = use_table(|| TableState::new(rows(), columns()));
@@ -299,5 +258,60 @@ mod render_tests {
             html.contains("Domain"),
             "missing 'Domain' header in:\n{html}"
         );
+    }
+    thread_local! {
+        static HANDLE: std::cell::RefCell<Option<chorale_dioxus::UseTableHandle<Row>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// 120 one-row groups: far more than one page holds.
+    fn many_groups_harness() -> Element {
+        let handle = use_table(|| {
+            let rows = (0..120)
+                .map(|i| {
+                    (
+                        RowId::new(),
+                        Row {
+                            name: format!("n{i}"),
+                            domain: format!("d{i:03}"),
+                        },
+                    )
+                })
+                .collect();
+            TableState::new(rows, columns())
+        });
+        HANDLE.with(|h| *h.borrow_mut() = Some(handle));
+        rsx! {
+            CamerataTable {
+                handle,
+                group_expand_toggle: true,
+                group_by: vec![ColumnId("domain")],
+            }
+        }
+    }
+
+    /// #800: chorale 0.3.0's Collapse all sees every group on every page, so Camerata no longer
+    /// widens the page before collapsing. With the reader on page 3 and every group open,
+    /// Collapse all collapses all 120 groups, the ones on pages 1, 2 and 3 included.
+    #[test]
+    fn collapse_all_collapses_a_group_on_page_3() {
+        let mut vdom = VirtualDom::new(many_groups_harness);
+        vdom.rebuild_in_place();
+        let handle = HANDLE.with(|h| h.borrow().expect("harness stored the handle"));
+        vdom.in_scope(ScopeId::APP, || {
+            handle.expand_all_groups();
+            handle.set_page(2).expect("page 3 exists");
+            assert_eq!(handle.signal().read().page, 2, "on page 3");
+            assert!(
+                handle.signal().read().collapsed_groups.is_empty(),
+                "everything open first"
+            );
+            handle.collapse_all_groups();
+            assert_eq!(
+                handle.signal().read().collapsed_groups.len(),
+                120,
+                "every group collapsed, not only the page's"
+            );
+        });
     }
 }
