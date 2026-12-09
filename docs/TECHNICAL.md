@@ -645,7 +645,17 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   for both words (so `config/secrets.yml`, `secrets.tfvars`, `.secrets`, `credentials.json` and a
   bare `secrets` stay out, and `src/secrets_manager.rs`, `src/credentials.rs`,
   `credentials.spec.ts` and `tests/test_secret_rotation.py` are copied, so a build does not
-  break and a test is not skipped without a word). The rule leaves out what it does not know. A
+  break and a test is not skipped without a word). No shell or script-runner extension is in
+  `SOURCE_EXTENSIONS` (`sh`, `bash`, `zsh`, `fish`, `ksh`, `ps1`, `psm1`, `bat`, `cmd`; #909), so
+  `credentials.sh` and `secrets.sh` stay out and `deploy.sh` is copied. A dotted part (between two
+  dots, or after a leading dot; never the first part or the extension, see `dotted_parts`) that
+  is exactly `secret` or `secrets` leaves the name out whatever the extension (`prod.secret.exs`,
+  `config.secrets.js`, `.secrets.ts`: `SecretNamedFile`). A dotted part that only holds "secret"
+  or "credentials" (`prod.secret_key.exs`, `aws.credentials.js`, `.git-credentials.rs`) fails
+  closed: the file stays out as `UnsureSecretName`, whose record line says the rule was unsure
+  and that the job can opt the file in. `secret.go`, `secrets.service.ts` and
+  `credentials.service.ts` (the word in the first part, with a source extension) are still
+  copied. The rule leaves out what it does not know. A
   job opts any named left-out file back in with `ContainerJob::opt_in_files` (a path from the
   worktree root, or a bare name matched at any depth); `CopyOptions::opt_in` carries it to the
   copy. Every file left out is named with the rule that matched (`WorktreeCopy::left_out`, sorted

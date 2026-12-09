@@ -201,7 +201,12 @@ convention stay out of the copy: `.env` files, keys and certificates, private SS
 `.git-credentials`, `.netrc`, `.pypirc`, the registry configs `.npmrc` and `.yarnrc.yml` (they
 often hold a registry token) and any file with "secret" or "credentials" in its name unless it
 has a source code extension (`config/secrets.yml`, `secrets.tfvars`, `credentials.json` and a
-bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). A job can opt a named left-out file back
+bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). Shell and
+other script files are not source code for this rule, so `credentials.sh` and `secrets.sh` stay out
+(`deploy.sh` is copied). A name with a dotted `secret` or `secrets` part stays out whatever its
+extension (`prod.secret.exs`, `config.secrets.js`); a name whose dotted part only holds one of the
+words (`aws.credentials.js`) stays out too, and the run record says the rule was unsure, so you
+can opt it in if it is code. A job can opt a named left-out file back
 in, for a private registry or a test fixture that really needs it. The run record names every file
 left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
 and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A

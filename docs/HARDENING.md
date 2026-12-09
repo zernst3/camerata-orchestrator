@@ -121,7 +121,9 @@ with the operator's environment, which is what the host runners do (`sh -c` in t
   (the `.env` family, key and certificate files, `id_rsa` and `id_ed25519`, `.git-credentials`,
   `.netrc`, `.pypirc`, the registry configs `.npmrc` and `.yarnrc.yml` and any file with "secret"
   or "credentials" in its name unless it has a known source code extension, so an unlisted
-  extension is left out, never let through). A job can opt any named left-out file back in; the
+  extension is left out, never let through; no shell or script-runner extension counts as
+  source, and a dotted `secret` or `secrets` part leaves a name out whatever its extension, with
+  a dotted part that only holds one of the words left out as unsure, #909). A job can opt any named left-out file back in; the
   run record lists every file left out with the rule that matched, every file opted in and every
   opt-in entry that matched nothing. The
   copy carries a marker the container checks first, so an engine that mounts an empty folder in

@@ -285,6 +285,7 @@ fn every_rule_has_a_plain_description() {
         ExclusionRule::SecretNamedFile,
         ExclusionRule::RegistryConfig,
         ExclusionRule::NameNotText,
+        ExclusionRule::UnsureSecretName,
     ] {
         let text = rule.describe();
         assert!(!text.is_empty(), "{rule:?}");
@@ -522,9 +523,11 @@ fn one_source_extension_list_serves_both_secret_and_credentials() {
             "{ext}"
         );
     }
+    // Only the exact name is the always-out file. `.git-credentials.rs` has a dotted part that
+    // holds "credentials", so since #909 it stays out as unsure, not as a credentials file.
     assert_eq!(
         exclusion_rule(".git-credentials.rs"),
-        None,
+        Some(ExclusionRule::UnsureSecretName),
         "only the exact name is the always-out file"
     );
     assert_eq!(
