@@ -99,3 +99,7 @@ impl UsageMeter {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "app_signals_tests.rs"]
+mod tests;

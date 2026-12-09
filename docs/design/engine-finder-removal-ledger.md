@@ -105,7 +105,7 @@ Kept, deep tier, Engine-only and test support are the reachability classes above
 | `crates/server/src/ai_audit/stage_batch.rs` | 2,928 | 0 | keep | 2,928 | 0 | 0 | 0 | The shared batch runner of every post-scan stage, the duplicate check and the rule fit judge. The alternatives, calibration and detail routes in it lose their callers in #526. |  |
 | `crates/server/src/ai_audit/token_caps.rs` | 134 | 0 | keep | 103 | 0 | 31 | 0 | The output caps of the stages that stay. Engine-only: `scan_max_tokens`, `alternatives_max_tokens` and `ALTERNATIVES_BATCH_SIZE`. | #526 (trim) |
 | `crates/server/src/ai_audit/usage_meter.rs` | 1,182 | 1 | keep | 1,061 | 29 | 72 | 20 | The meter, the spend limit and the stage names; every stage and the Agent finder use it. Engine-only: `admit_pass`, `batch_estimate_usd` and `warn_terse_needs_meter`. The scan and calibration model lookups and stage names lose their last users in #526 and #527. | #526 (trim), #527 |
-| `crates/server/src/ai_audit/usage_meter/app_signals.rs` | 101 | 0 | keep | 101 | 0 | 0 | 0 | What the meter tells the app's scan job: activity for the stall warning (#195), the spend the cost panel shows and the calls the usage meter in the nav must hear of (#197). The Agent finder and every stage use it. |  |
+| `crates/server/src/ai_audit/usage_meter/app_signals.rs` | 105 | 0 | keep | 105 | 0 | 0 | 0 | What the meter tells the app's scan job: activity for the stall warning (#195), the spend the cost panel shows and the calls the usage meter in the nav must hear of (#197). The Agent finder and every stage use it. |  |
 | `crates/server/src/ai_audit/usage_meter/checkpoint.rs` | 284 | 0 | keep | 284 | 0 | 0 | 0 | The cost checkpoint; the Agent finder's piece tally lives here. |  |
 
 ## Test files
@@ -170,6 +170,7 @@ Keep, move and delete are the counts of the file's tests under each verdict.
 | `crates/server/src/ai_audit/tests/post_scan_batch.rs` | 484 | 12 | keep | 8 | 0 | 4 | The 4 Engine-only tests send the alternatives call as a batch; the stage goes. The 8 kept tests cover the fix stage's batch. | #526 |
 | `crates/server/src/ai_audit/tests/severity_rule_cases.rs` | 1,429 | 70 | keep | 70 | 0 | 0 | The severity floor and ceiling rules; stay. |  |
 | `crates/server/src/ai_audit/tests/verify_findings.rs` | 760 | 19 | keep | 10 | 0 | 9 | The 9 Engine-only tests drive the stage 1 call (`verify_findings`) and the alternatives streaming seam; both go. The 10 kept tests pin `apply_verdicts`, which the Agent finder uses. | #526 |
+| `crates/server/src/ai_audit/usage_meter/app_signals_tests.rs` | 111 | 2 | keep | 2 | 0 | 0 | The meter's signals to the app's scan job on a real meter and job store: a billed finder refusal reaches the usage meter and the cost panel, and a late checkpoint never lowers the spent figure (#197). |  |
 | `crates/server/src/ai_audit/why_fix_direction_tests.rs` | 232 | 6 | keep | 6 | 0 | 0 | The detail reply splits why from the fix direction; stays with the detail regeneration for the deep tier. |  |
 
 ## Callers outside the folder

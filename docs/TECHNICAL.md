@@ -11048,7 +11048,9 @@ ledger when it follows an app job (`UsageMeter::follow_job`; the ledger reaches 
 resume replays (`record_resumed`) is not passed on, so nothing is counted twice. After every
 recorded call the meter also brings the job's cost checkpoint `spent_usd` up to the run's whole
 spend (`JobStore::note_spent`), so the cost panel no longer lags behind calls made after the last
-piece ended.
+piece ended, and `JobStore::set_cost_checkpoint` never takes that figure back down when a checkpoint
+built before a later call is published after it. A finder turn the model refuses is billed, and
+`record_failed` passes it on the same way.
 
 **Provider-agnostic cost fallback:**
 1. `cost_usd` present (Anthropic CLI) → add verbatim.

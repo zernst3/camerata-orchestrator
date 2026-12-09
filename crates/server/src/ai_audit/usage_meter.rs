@@ -1064,6 +1064,11 @@ impl UsageMeter {
         if let Some(billed) = crate::llm::refusal_billed(error) {
             self.stages.record(stage, billed);
             self.record(stage, billed);
+            // A refused turn is billed: the app's usage meter and the cost panel count it too.
+            if app_signals::stage_bypasses_shared_client(stage) {
+                self.forward_to_app_usage(billed);
+            }
+            self.tell_job_after_call();
         }
         // How long a failed call waited counts toward the stage's run figures.
         if let Some(ms) = crate::failure::elapsed_ms_of(error) {

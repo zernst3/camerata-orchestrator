@@ -267,9 +267,20 @@ impl JobStore {
         self.with(id, |j| j.done += n);
     }
 
-    /// Keep the run's latest cost checkpoint on the job, for the UI that polls it.
-    pub fn set_cost_checkpoint(&self, id: &str, cp: crate::cost_checkpoint::CostCheckpoint) {
-        self.with(id, |j| j.cost_checkpoint = Some(cp));
+    /// Keep the run's latest cost checkpoint on the job, for the UI that polls it. Its spent
+    /// figure never goes below what the job already heard ([`Self::note_spent`]): a checkpoint
+    /// built before another piece's call and published after it would otherwise take the panel
+    /// back (#197).
+    pub fn set_cost_checkpoint(&self, id: &str, mut cp: crate::cost_checkpoint::CostCheckpoint) {
+        self.with(id, |j| {
+            if let Some(heard) = j.cost_checkpoint.as_ref().map(|c| c.spent_usd) {
+                if heard > cp.spent_usd {
+                    cp.spent_usd = heard;
+                    cp.projected_usd = cp.projected_usd.max(heard);
+                }
+            }
+            j.cost_checkpoint = Some(cp);
+        });
     }
 
     /// Record `n` passes that were refused and did not run. NOT counted in `done`.
