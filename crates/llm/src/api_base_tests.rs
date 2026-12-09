@@ -11,7 +11,7 @@ fn authority(url: &str) -> &str {
 }
 
 #[test]
-#[serial_test::serial(dead_api, process_env)]
+#[serial_test::serial(process_env)]
 fn without_a_guard_every_url_is_on_the_production_host() {
     let _online = camerata_test_env::EnvGuard::remove("CAMERATA_OFFLINE");
     assert_eq!(
@@ -21,7 +21,7 @@ fn without_a_guard_every_url_is_on_the_production_host() {
 }
 
 #[test]
-#[serial_test::serial(dead_api, process_env)]
+#[serial_test::serial(process_env)]
 fn a_guard_points_every_url_at_a_local_address_until_it_is_dropped() {
     let _online = camerata_test_env::EnvGuard::remove("CAMERATA_OFFLINE");
     {
@@ -47,7 +47,7 @@ fn a_guard_points_every_url_at_a_local_address_until_it_is_dropped() {
 /// The whole point: a model call made while the guard is held (a refusal that regressed) fails in
 /// well under a second, with a message naming the call, instead of waiting on the network.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(dead_api)]
+#[serial_test::serial(process_env)]
 async fn a_model_call_under_the_guard_fails_at_once_naming_the_call() {
     let _dead = DeadApiGuard::set();
     assert!(
@@ -78,7 +78,7 @@ async fn a_model_call_under_the_guard_fails_at_once_naming_the_call() {
 /// A Camerata binary a test starts runs offline (`camerata_test_env::offline_command`); in a test
 /// build that alone points it at the dead address, with no guard in its own process.
 #[test]
-#[serial_test::serial(dead_api, process_env)]
+#[serial_test::serial(process_env)]
 fn a_test_build_started_offline_uses_the_dead_address() {
     let _offline = camerata_test_env::EnvGuard::set(camerata_test_env::OFFLINE_ENV, "1");
     let url = anthropic_url("/v1/messages");

@@ -51,7 +51,13 @@ fn manifest_breaches(path: &str, manifest: &str) -> Vec<String> {
     out
 }
 
-/// Every line of `script` (at `path`) that builds a product with the feature or with all features.
+/// Flags of a build line that turn the feature on in the binaries it builds: all features, or a
+/// test, bench or all-target build (each builds the dev-dependencies, so their features reach the
+/// binaries of the same invocation).
+const FEATURE_FLAGS: &[&str] = &["--all-features", "--all-targets", "--tests", "--benches"];
+
+/// Every line of `script` (at `path`) that builds a product with the feature, with all features or
+/// together with its tests.
 fn script_breaches(path: &str, script: &str) -> Vec<String> {
     script
         .lines()
@@ -66,12 +72,13 @@ fn script_breaches(path: &str, script: &str) -> Vec<String> {
             ]
             .iter()
             .any(|verb| line.contains(verb));
-            builds && (line.contains("--all-features") || line.contains(FEATURE))
+            builds
+                && (FEATURE_FLAGS.iter().any(|flag| line.contains(flag)) || line.contains(FEATURE))
         })
         .map(|(n, line)| {
             format!(
-                "{path}:{}: a product build with `{FEATURE}` or `--all-features` would have the \
-                 test rig's seams (`{}`)",
+                "{path}:{}: a product build with `{FEATURE}`, all features or its tests would \
+                 have the test rig's seams (`{}`)",
                 n + 1,
                 line.trim()
             )
@@ -122,11 +129,13 @@ fn read(root: &Path, path: &Path) -> (String, String) {
 fn no_manifest_turns_the_test_seams_on_for_a_product_build() {
     let root = workspace_root();
     let mut manifests = vec![root.join("Cargo.toml")];
-    files_under(
-        &root.join("crates"),
-        &|p| p.file_name().is_some_and(|n| n == "Cargo.toml"),
-        &mut manifests,
-    );
+    for dir in ["crates", "tools"] {
+        files_under(
+            &root.join(dir),
+            &|p| p.file_name().is_some_and(|n| n == "Cargo.toml"),
+            &mut manifests,
+        );
+    }
     assert!(
         manifests.len() > 10,
         "the check found only {} manifests; it cannot vouch for the workspace",
@@ -144,6 +153,29 @@ fn no_manifest_turns_the_test_seams_on_for_a_product_build() {
         })
         .collect();
     assert!(breaches.is_empty(), "{}", breaches.join("\n"));
+}
+
+/// The whole proof leans on resolver 2 (or 3, which resolves features the same way): with it a
+/// feature named in `[dev-dependencies]` reaches only the builds that build those dependencies.
+/// Resolver 1 unifies them into every build, the product's included.
+#[test]
+fn the_workspace_keeps_dev_dependency_features_out_of_product_builds() {
+    let root = workspace_root();
+    let (shown, text) = read(&root, &root.join("Cargo.toml"));
+    let resolver = text
+        .lines()
+        .map(|line| line.split(TOML_COMMENT).next().unwrap_or("").trim())
+        .find_map(|line| line.strip_prefix("resolver"))
+        .map(|rest| {
+            rest.trim_start_matches([' ', '='])
+                .trim_matches('"')
+                .to_string()
+        });
+    assert!(
+        matches!(resolver.as_deref(), Some("2" | "3")),
+        "{shown} must set `resolver = \"2\"` (or \"3\"), found {resolver:?}: with resolver 1 a \
+         dev-dependency's `{FEATURE}` reaches product builds"
+    );
 }
 
 #[test]
@@ -227,6 +259,9 @@ fn a_product_build_with_the_feature_or_all_features_is_caught() {
         "cargo build --release --all-features",
         "  dx bundle --release --features camerata-server/test-support",
         "cargo install --path crates/cli --all-features",
+        "cargo build --release --all-targets -p camerata",
+        "cargo build --tests -p camerata-server",
+        "cargo build --benches",
     ] {
         assert_eq!(script_breaches("s.sh", line).len(), 1, "not caught: {line}");
     }
