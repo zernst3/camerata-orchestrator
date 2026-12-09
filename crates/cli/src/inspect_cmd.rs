@@ -2584,8 +2584,8 @@ pub async fn resume_inspect_controlled(
 
 /// The client lock on every model a resumed run will call, checked on the controls it will run
 /// with (the kept models included), before any call: the refusal as the command line words it,
-/// or `None` when the resume may run. Only a model refusal gets [`RESUME_MODEL_LOCK_FIX`]; the
-/// rule index refusal names its own fix (#885).
+/// or `None` when the resume may run. A model refusal gets [`RESUME_MODEL_LOCK_FIX`] and a rule
+/// index refusal gets [`RESUME_RULE_INDEX_FIX`] (#885).
 pub(crate) fn resume_client_lock_refusal(
     client_engagement: bool,
     backend: ProjectBackend,
@@ -2603,7 +2603,7 @@ pub(crate) fn resume_client_lock_refusal(
         selected_rule_ids,
         controls,
     )
-    .map(|why| why.with_model_fix(RESUME_MODEL_LOCK_FIX))
+    .map(|why| why.worded(RESUME_MODEL_LOCK_FIX, RESUME_RULE_INDEX_FIX))
 }
 
 /// What the command line tells the operator to change when the client lock refuses a model a
@@ -2611,6 +2611,13 @@ pub(crate) fn resume_client_lock_refusal(
 pub(crate) const RESUME_MODEL_LOCK_FIX: &str = "The run being resumed keeps the group review \
      model it started on. Start a new run with `--backend api` and Anthropic models, or pass \
      `--internal` if this is your own development and not client work.";
+
+/// What the command line tells the operator to change when a resume is refused for the rule
+/// index (#885). A resume reloads the arguments the run was saved with, so leaving the flag out
+/// of the resume changes nothing: only a new run does.
+pub(crate) const RESUME_RULE_INDEX_FIX: &str = "The run being resumed keeps the rule index it \
+     started with (on). Start a new run without `--finder-rule-index`, or with `--internal` if \
+     this is your own development and not client work.";
 
 /// Production entry point for `camerata inspect --rerun-deterministic <RUN>` (#588): rerun the
 /// deterministic stages of a saved run on this build with no model calls. No key is read and none

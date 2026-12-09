@@ -1769,9 +1769,13 @@ unfinished, **Run what remains** still reviews the rest the way it started and n
 stays off, the setting this run started with." (or on). An inspection on the Engine finder gets no
 such note, since the engine never reads a checklist.
 
-If a resume is refused because the inspection is now a client engagement and it would run with the
-rule index on, the message names only that fix (turn Rule index off, or turn off Client engagement).
-The advice about the backend and the models is shown only when a model is what was refused.
+If **Run what remains** is refused because the inspection is now a client engagement and the
+inspection started with the rule index on, the message says the run keeps the rule index it started
+with: "The run being resumed keeps the rule index it started with (on). Start a new inspection with
+Rule index Off, or turn off Client engagement if this is your own development and not client work."
+Turning the row Off does not change an inspection already started. On the command line the advice
+is to start a new run without `--finder-rule-index`, or with `--internal`. The advice about the
+backend and the models is shown only when a model is what was refused.
 
 With it on, the run's ledger holds a rule index entry for each repository, beside the finder's
 coverage: the rules asked, the not applicable answers and how many of those came from the index

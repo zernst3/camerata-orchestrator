@@ -3338,7 +3338,8 @@ fn an_engine_run_holds_the_rule_index_without_a_note() {
     assert_eq!(c.finder, FinderChoice::Engine);
     assert_eq!(engine.hold_finder_rule_index(&mut c), None);
     assert!(!c.review.finder_rule_index, "the value is still held");
-    // The same with the record on (hand made: an engine run never records on).
+    // The same with the record on (hand made: an engine run never records on). The controls are
+    // already on the engine and `hold_finder` is skipped: this case pins the finder check alone.
     let mut c = controls_with_rule_index(FinderChoice::Engine, false);
     let odd = ModelsRecord {
         finder_rule_index: true,

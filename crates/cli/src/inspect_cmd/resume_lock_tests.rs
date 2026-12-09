@@ -15,8 +15,18 @@ fn controls(finder: FinderChoice, rule_index: bool) -> camerata_server::cost_cap
     c
 }
 
+/// The whole message a command line resume refused for the rule index shows (#885 round 2): the
+/// reason, then the resume's own fix. A resume reloads the saved arguments, so "leave out
+/// --finder-rule-index" would be the wrong advice; so would the model fix.
+const CLI_RESUME_RULE_INDEX_REFUSAL: &str = "This is a client engagement, so the agent finder's \
+     rule index is refused: it is experimental and stays on internal runs until graded runs show \
+     it finds as much as the whole checklist. Nothing was read and no model was called. The run \
+     being resumed keeps the rule index it started with (on). Start a new run without \
+     `--finder-rule-index`, or with `--internal` if this is your own development and not client \
+     work.";
+
 /// A run started internal with the rule index on, resumed as a client engagement on the API with
-/// Anthropic models only: the rule index refusal word for word, with no model advice after it.
+/// Anthropic models only: the rule index reason and the resume's own fix, with no model advice.
 #[test]
 fn a_rule_index_refusal_on_resume_carries_only_its_own_fix() {
     let why = resume_client_lock_refusal(
@@ -27,7 +37,7 @@ fn a_rule_index_refusal_on_resume_carries_only_its_own_fix() {
         &[],
         &controls(FinderChoice::Agent, true),
     );
-    assert_eq!(why.as_deref(), Some(RULE_INDEX_REFUSAL));
+    assert_eq!(why.as_deref(), Some(CLI_RESUME_RULE_INDEX_REFUSAL));
 }
 
 /// A kept model the lock refuses: the reason, then the command line's model fix, once.

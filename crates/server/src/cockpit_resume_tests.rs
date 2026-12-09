@@ -1655,10 +1655,22 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
     );
 }
 
+/// The whole message a cockpit resume refused for the rule index shows (#885 round 2): the
+/// reason, then the resume's own fix. The project's Rule index is already Off on this path (with
+/// it On the lock at the top of the job refuses first), and the run keeps the setting it started
+/// with, so "set Rule index to Off" would be the wrong advice; so would the app's model fix.
+const COCKPIT_RESUME_RULE_INDEX_REFUSAL: &str = "This is a client engagement, so the agent \
+     finder's rule index is refused: it is experimental and stays on internal runs until graded \
+     runs show it finds as much as the whole checklist. Nothing was read and no model was called. \
+     The run being resumed keeps the rule index it started with (on). Start a new inspection with \
+     Rule index Off, or turn off Client engagement if this is your own development and not client \
+     work.";
+
 /// #885: an agent finder run started internal with the rule index on, resumed in a project that
-/// is now a client engagement, is refused with the rule index refusal and only its own fix. The
-/// models are all Anthropic API models, so the app's model fix ("set the backend to API and the
-/// audit and calibration models to Claude models") would be the wrong advice.
+/// is now a client engagement with Rule index Off, is refused with the rule index reason and the
+/// resume's own fix only. The models are all Anthropic API models, so the app's model fix ("set
+/// the backend to API and the audit and calibration models to Claude models") would be the wrong
+/// advice.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
 async fn a_cockpit_resume_refused_for_the_rule_index_shows_only_that_refusals_fix() {
@@ -1690,8 +1702,17 @@ async fn a_cockpit_resume_refused_for_the_rule_index_shows_only_that_refusals_fi
     assert_eq!(job.status, "failed", "{:?}", job.message);
     assert_eq!(
         job.message.as_deref(),
-        Some(crate::client_lock::RULE_INDEX_REFUSAL),
-        "the refusal names its own fix and nothing is appended"
+        Some(COCKPIT_RESUME_RULE_INDEX_REFUSAL),
+        "the resume's own rule index fix, and nothing else"
+    );
+    assert!(
+        !rig.state
+            .projects
+            .get(&rig.project_id)
+            .unwrap()
+            .review
+            .finder_rule_index,
+        "the project's Rule index is Off on this path"
     );
     assert_eq!(
         stage_calls(&rig.log).len(),

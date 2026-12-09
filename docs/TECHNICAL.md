@@ -5454,14 +5454,26 @@ or any model is called. On the command line `--finder-rule-index` is refused wit
 `client_lock::rule_index_refusal` (agent finder and setting on and client engagement) runs in
 `client_lock_refusal_for_scan` on both audit routes and in `refusal_for_run_models` on every resume,
 and the step-models route refuses turning it on for a client engagement (turning it off is always
-allowed). The text is `client_lock::RULE_INDEX_REFUSAL`; it starts with the prefix the desktop
-matches and names the fix on both surfaces. So on a resume `refusal_for_run_models` says which
-kind it refused (`RunModelsRefusal::Models` with its reason, or `RunModelsRefusal::RuleIndex`), and
-both resume callers word it with `RunModelsRefusal::with_model_fix`: the cockpit's
-`APP_CLIENT_LOCK_FIX` and the command line's `RESUME_MODEL_LOCK_FIX` follow a model refusal only,
-and the rule index refusal is shown as it stands, with its own fix and no model advice (#885).
-Models are checked first, so a resume with a refused model and the index on gets the model refusal
-and its fix. On the command line the rule index refusal cannot reach the resume today (the saved
+allowed). The text of a fresh start is `client_lock::RULE_INDEX_REFUSAL`: the reason
+(`client_lock::RULE_INDEX_REASON`) and the fix "Set Rule index to Off in Inspection settings (on the
+command line, leave out --finder-rule-index), or turn off Client engagement ...". Both start with the
+prefix the desktop matches.
+
+**A resume refused for the rule index gives a resume's fix (#885).** A resume keeps the setting the
+run started with, and with the project's Rule index On the lock at the start of the job refuses
+first, so the resume check is only reached with the project already Off: "set Rule index to Off"
+would be the wrong advice, and so would the backend and models fix. So `refusal_for_run_models`
+says which kind it refused (`RunModelsRefusal::Models` with its reason, or
+`RunModelsRefusal::RuleIndex`), and both resume callers word it with
+`RunModelsRefusal::worded(model_fix, rule_index_fix)`. A model refusal gets the model fix (the
+cockpit's `APP_CLIENT_LOCK_FIX`, the command line's `RESUME_MODEL_LOCK_FIX`). A rule index refusal
+gets `RULE_INDEX_REASON` and the resume's own fix: in the cockpit
+`client_lock::APP_RESUME_RULE_INDEX_FIX` ("The run being resumed keeps the rule index it started
+with (on). Start a new inspection with Rule index Off, or turn off Client engagement if this is
+your own development and not client work."), on the command line `RESUME_RULE_INDEX_FIX` ("... Start
+a new run without `--finder-rule-index`, or with `--internal` ...", since a resume reloads the saved
+arguments). Models are checked first, so a resume with a refused model and the index on gets the
+model refusal and its fix. On the command line the rule index refusal cannot reach the resume today (the saved
 `--finder-rule-index` of a client run is refused by `checked_rule_index` before it), so
 `inspect_cmd::resume_client_lock_refusal` is tested directly
 (`inspect_cmd::resume_lock_tests`); the cockpit is tested through a whole resume

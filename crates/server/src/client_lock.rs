@@ -81,26 +81,28 @@ pub fn refusal(
     ))
 }
 
-/// Why [`refusal_for_run_models`] refused, so each caller adds its own fix only where it fits
-/// (#885): a refused backend or model, or the rule index, whose text names its own fix on both
-/// surfaces.
+/// Why [`refusal_for_run_models`] refused, so each resume caller words the fix that fits
+/// (#885): a refused backend or model, or the rule index the run keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunModelsRefusal {
     /// The backend or a model is not allowed for client work. The text says which; the caller
     /// adds what to change on its surface.
     Models(String),
-    /// The agent finder's rule index is on ([`RULE_INDEX_REFUSAL`]). Complete as it stands.
+    /// The agent finder's rule index is on for the run being resumed ([`RULE_INDEX_REASON`]).
     RuleIndex,
 }
 
 impl RunModelsRefusal {
-    /// The refusal as the operator reads it: a model refusal followed by `model_fix` (what to
-    /// change on the caller's surface), the rule index refusal alone, since it names its own fix
-    /// and the model fix would be the wrong advice.
-    pub fn with_model_fix(&self, model_fix: &str) -> String {
+    /// The refusal as the operator reads it on a resume: a model refusal followed by
+    /// `model_fix`, or [`RULE_INDEX_REASON`] followed by `rule_index_fix`, each the caller's own
+    /// words for its surface. The rule index fix is a resume's: the run keeps the setting it
+    /// started with, so the fresh start's "set Rule index to Off" in [`RULE_INDEX_REFUSAL`] would
+    /// send the operator to a setting that is already Off on this path (with it On the lock at
+    /// the start of the job refuses first), and the model fix would be wrong too.
+    pub fn worded(&self, model_fix: &str, rule_index_fix: &str) -> String {
         match self {
             Self::Models(why) => format!("{why} {model_fix}"),
-            Self::RuleIndex => RULE_INDEX_REFUSAL.to_string(),
+            Self::RuleIndex => format!("{RULE_INDEX_REASON} {rule_index_fix}"),
         }
     }
 }
@@ -146,7 +148,22 @@ pub fn rule_index_refusal(
     (client_engagement && on).then(|| RULE_INDEX_REFUSAL.to_string())
 }
 
-/// What [`rule_index_refusal`] says. It starts with the prefix the desktop matches.
+/// Why a client engagement refuses the rule index, without a fix: [`RULE_INDEX_REFUSAL`] adds the
+/// fresh start's fix and a resume adds its own ([`RunModelsRefusal::worded`]). It starts with
+/// the prefix the desktop matches.
+pub const RULE_INDEX_REASON: &str = "This is a client engagement, so the agent finder's rule \
+     index is refused: it is experimental and stays on internal runs until graded runs show it \
+     finds as much as the whole checklist. Nothing was read and no model was called.";
+
+/// What the app tells the operator to change when a cockpit resume is refused for the rule
+/// index (#885): the run keeps the setting it started with, so only a new inspection or the
+/// engagement can change it.
+pub const APP_RESUME_RULE_INDEX_FIX: &str = "The run being resumed keeps the rule index it \
+     started with (on). Start a new inspection with Rule index Off, or turn off Client engagement \
+     if this is your own development and not client work.";
+
+/// What [`rule_index_refusal`] says: [`RULE_INDEX_REASON`] and the fresh start's fix. It starts
+/// with the prefix the desktop matches.
 pub const RULE_INDEX_REFUSAL: &str = "This is a client engagement, so the agent finder's rule \
      index is refused: it is experimental and stays on internal runs until graded runs show it \
      finds as much as the whole checklist. Nothing was read and no model was called. Set Rule \
@@ -444,9 +461,9 @@ mod rule_index_tests {
         );
         assert_eq!(why, Some(RunModelsRefusal::RuleIndex));
         assert_eq!(
-            why.unwrap().with_model_fix("Change the models."),
-            RULE_INDEX_REFUSAL,
-            "the rule index refusal names its own fix: nothing is appended"
+            why.unwrap().worded("Change the models.", "Start again."),
+            format!("{RULE_INDEX_REASON} Start again."),
+            "the rule index reason and the resume's own fix, no model fix"
         );
     }
 
@@ -471,8 +488,24 @@ mod rule_index_tests {
         };
         assert!(text.contains("vendor/x"), "{text}");
         assert_eq!(
-            why.with_model_fix("Change the models."),
+            why.worded("Change the models.", "Start again."),
             format!("{text} Change the models.")
         );
+    }
+
+    /// The fresh start's refusal is the reason plus its own fix, and both start with the prefix
+    /// the desktop matches, so a resume refusal is recognised the same way.
+    #[test]
+    fn the_rule_index_refusal_is_the_reason_and_both_carry_the_desktop_prefix() {
+        // The prefix `job_failure_kind` matches (`crates/ui/src/cockpit/scan/banners_panels.rs`).
+        const PREFIX: &str = "This is a client engagement";
+        let fix = RULE_INDEX_REFUSAL
+            .strip_prefix(RULE_INDEX_REASON)
+            .expect("the refusal starts with the reason");
+        assert!(fix.starts_with(" Set Rule index to Off"), "{fix}");
+        assert!(RULE_INDEX_REASON.starts_with(PREFIX), "{RULE_INDEX_REASON}");
+        assert!(RunModelsRefusal::RuleIndex
+            .worded("", APP_RESUME_RULE_INDEX_FIX)
+            .starts_with(PREFIX));
     }
 }
