@@ -4454,3 +4454,6 @@ mod resume_cost;
 /// the switch of the process that seals.
 #[path = "tests/raw_model_input.rs"]
 mod raw_model_input;
+/// #907: a pass of `camerata repeatability` is a saved run of its own origin, never resumed.
+#[path = "tests/repeatability_origin.rs"]
+mod repeatability_origin;

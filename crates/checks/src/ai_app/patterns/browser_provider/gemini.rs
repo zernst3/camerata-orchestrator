@@ -112,7 +112,7 @@ pub(super) fn rows(
 ) -> Vec<ArchViolation> {
     let browser = match runtime {
         Some(Runtime::Browser) => true,
-        Some(Runtime::Server | Runtime::EdgeFunction) => return Vec::new(),
+        Some(Runtime::Server | Runtime::EdgeFunction | Runtime::Worker) => return Vec::new(),
         None => false,
     };
     let mut lines = BTreeSet::new();

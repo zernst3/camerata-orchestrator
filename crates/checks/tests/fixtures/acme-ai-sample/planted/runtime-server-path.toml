@@ -1,0 +1,7 @@
+# #786: a pages/api route is server code by its path.
+id = "runtime-server-path"
+issue = 786
+file = "web/pages/api/tag-ticket.ts"
+marker = "planted: runtime-server-path"
+expect = "entry"
+runtime = "server"
