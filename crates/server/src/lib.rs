@@ -532,11 +532,18 @@ impl AppState {
             crate::llm::BackendResolution::Api => crate::llm::Backend::Api,
             crate::llm::BackendResolution::Cli => crate::llm::Backend::Cli,
         };
-        Ok(crate::llm::Llm::for_backend_and_ledger(
-            backend,
-            key,
-            self.usage_ledger.clone(),
-        ))
+        let llm = crate::llm::Llm::for_backend_and_ledger(backend, key, self.usage_ledger.clone());
+        // A project's step on the Claude Code backend (decomposition, clarification, story
+        // authoring, review, the project chat) leaves a session file that holds the project's
+        // context. Its id goes on the project's own list before the call is made, so "Delete
+        // project and all its data" removes it; a list that cannot be written refuses the call
+        // (#902). A step with no project carries no project data and keeps no list.
+        Ok(match (backend, project) {
+            (crate::llm::Backend::Cli, Some(p)) => {
+                llm.with_session_sink(crate::session_lists::sink_for_loose(Some(&p.id)))
+            }
+            _ => llm,
+        })
     }
 
     /// The client-engagement lock for a step whose model id comes from the request (the routine

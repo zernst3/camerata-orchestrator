@@ -127,6 +127,13 @@ fn forget_cleared_sessions(state: &AppState, project_id: &str, items: &[PurgedIt
 /// retry added that is not clear is kept too, so the record never reads clean with a file left; one
 /// the retry removed is listed; one that was already clear is not. The totals are recomputed and the
 /// retry's date is added.
+///
+/// A retried session file matches a standing item by its exact path only (#923). Only a pattern
+/// item (`<claude dir>/*/<id>.jsonl`, written when no file of the id is left) stands for every file
+/// of its id. A retried file at a path the record never listed is an item of its own: its failure
+/// can never land on another file of the same id and then be overwritten by that file's removal.
+/// A standing file the retry walked past (its id was retried, its path was not) settles as already
+/// gone only when nothing is at its path any more ([`gone_from_disk`]).
 fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String) -> DeletionRecord {
     let first_attempt_at = record
         .later_attempts
@@ -160,19 +167,30 @@ fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String)
         record.retried.push(entry);
         record.items[i].outcome = outcome;
     };
+    // The ids the retry reached through a real path: each of their files was walked.
+    let walked: std::collections::BTreeSet<String> = retry
+        .iter()
+        .filter(|n| n.kind == PurgedKind::ModelSessionFile && !n.path.contains('*'))
+        .map(|n| session_id(&n.path))
+        .collect();
+    let retried_paths: std::collections::BTreeSet<String> = retry
+        .iter()
+        .filter(|n| n.kind == PurgedKind::ModelSessionFile)
+        .map(|n| n.path.clone())
+        .collect();
     for new in retry {
-        // The exact path first; a session item otherwise by its id. A pattern (`*` in the path)
-        // stands for every file of that id, so it settles every uncleared item of the id.
+        // The exact path first. Only a pattern (`*` in the path, no file of the id is left) stands
+        // for every file of its id, so it settles every uncleared item of the id. A real path that
+        // matches no standing item is kept as an item of its own (#923).
         let exact = record
             .items
             .iter()
             .position(|o| !o.outcome.is_clear() && o.kind == new.kind && o.path == new.path);
         let hits: Vec<usize> = match exact {
             Some(i) => vec![i],
-            None if new.kind == PurgedKind::ModelSessionFile => {
+            None if new.kind == PurgedKind::ModelSessionFile && new.path.contains('*') => {
                 let id = session_id(&new.path);
-                let pattern = new.path.contains('*');
-                let mut found: Vec<usize> = record
+                record
                     .items
                     .iter()
                     .enumerate()
@@ -182,11 +200,7 @@ fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String)
                             && session_id(&o.path) == id
                     })
                     .map(|(i, _)| i)
-                    .collect();
-                if !pattern {
-                    found.truncate(1);
-                }
-                found
+                    .collect()
             }
             None => Vec::new(),
         };
@@ -199,6 +213,22 @@ fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String)
         for i in hits {
             note(&mut record, i, new.outcome.clone());
         }
+    }
+    // A standing session file whose id the retry walked, at a path the walk did not find: it was
+    // removed by hand or its folder moved. It settles as already gone only when nothing is at its
+    // path now; a file still there (behind a link the walk never follows) stays not removed.
+    for i in 0..record.items.len() {
+        let item = &record.items[i];
+        if item.outcome.is_clear()
+            || item.kind != PurgedKind::ModelSessionFile
+            || item.path.contains('*')
+            || retried_paths.contains(&item.path)
+            || !walked.contains(&session_id(&item.path))
+            || !gone_from_disk(std::path::Path::new(&item.path))
+        {
+            continue;
+        }
+        note(&mut record, i, PurgeOutcome::AlreadyAbsent);
     }
     // A session item that stands for a list or a run whose list could not be read is settled by
     // that list or run once it is clear.
@@ -229,6 +259,15 @@ fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String)
     record.total_files = files;
     record.total_bytes = bytes;
     record
+}
+
+/// Whether nothing is at `path` now (not a file, a folder or a link). Any other answer, an
+/// unreadable parent included, is not proof that the file is gone, so the item stays not removed.
+fn gone_from_disk(path: &std::path::Path) -> bool {
+    matches!(
+        std::fs::symlink_metadata(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
 }
 
 /// The first deletion of a repo's source (the guard, the plan, the purge, a new record).

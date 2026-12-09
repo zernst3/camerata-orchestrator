@@ -52,6 +52,8 @@ mod current_folder_tests;
 #[cfg(test)]
 mod delete_tests;
 #[cfg(test)]
+mod dev_console_sessions_tests;
+#[cfg(test)]
 mod e2e_tests;
 #[cfg(test)]
 mod exclusion_tests;
@@ -73,6 +75,8 @@ mod rescan_diff_tests;
 mod rescan_tests;
 #[cfg(test)]
 mod resurrection_tests;
+#[cfg(test)]
+mod session_id_fallback_tests;
 #[cfg(test)]
 mod session_list_round2_tests;
 #[cfg(test)]

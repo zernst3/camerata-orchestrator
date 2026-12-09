@@ -419,3 +419,87 @@ fn a_cli_run_whose_run_folder_cannot_be_made_does_not_start() {
     );
     assert!(session_ids_on_disk(&w.projects).is_empty());
 }
+
+/// The ids the run's saved report records (`report.json` in the run folder): what an export and an
+/// import carry as the run's sessions.
+fn reported_ids(state: &Path) -> BTreeSet<String> {
+    let runs = state.join("camerata/runs");
+    let run = std::fs::read_dir(&runs)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("one saved run");
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(run.join("report.json")).unwrap()).unwrap();
+    report["provenance"]["model_sessions"]
+        .as_array()
+        .expect("the report records its sessions")
+        .iter()
+        .filter_map(|s| s["session_id"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// The ids of the session files whose prompt is stage 2's (the group reviewer's).
+fn stage_two_ids(projects: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for folder in std::fs::read_dir(projects).into_iter().flatten().flatten() {
+        for file in std::fs::read_dir(folder.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let text = std::fs::read_to_string(file.path()).unwrap_or_default();
+            if let Some(id) = file
+                .file_name()
+                .to_str()
+                .and_then(|n| n.strip_suffix(".jsonl"))
+                .filter(|_| text.contains("architect's first reader of this rule group"))
+            {
+                out.insert(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// #890: a finished `camerata inspect` records every session it created on its saved report,
+/// stage 2's (the rule fit judge, the group reviewer, the duplicate check) included. The report was
+/// snapshotted after stage 1 only, so a run imported or exported from it named no stage 2 session.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_finished_command_line_run_records_its_stage_two_sessions_on_the_report() {
+    if !python_and_typst_available(
+        "a_finished_command_line_run_records_its_stage_two_sessions_on_the_report",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let w = world(&root, "stage-two");
+    let export = root.path().join("stage-two.zip");
+    let status = inspect(&w, &export, &[], &[]).status().unwrap();
+    assert!(
+        status.success(),
+        "{}{}",
+        std::fs::read_to_string(w.log.with_extension("out")).unwrap_or_default(),
+        std::fs::read_to_string(w.log.with_extension("err")).unwrap_or_default()
+    );
+
+    let written = session_ids_on_disk(&w.projects);
+    let stage_two = stage_two_ids(&w.projects);
+    assert!(
+        !stage_two.is_empty(),
+        "stage 2 ran on the Claude Code backend: {written:?}"
+    );
+    let reported = reported_ids(&w.state);
+    let missing: Vec<&String> = written.difference(&reported).collect();
+    assert!(
+        missing.is_empty(),
+        "every session of the run is on its report, stage 2's included: missing {missing:?} \
+         (stage 2: {stage_two:?})"
+    );
+    assert!(
+        written.is_subset(&listed_ids(&w.state)),
+        "and on the run's list"
+    );
+}

@@ -132,13 +132,16 @@ fn worktrees_inside(checkout: &Path, worktrees: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// Session files recorded for deletion: for each id, every `<claude dir>/*/<id>.jsonl` file and
-/// `<claude dir>/*/<id>/` directory that exists. Blocking.
+/// `<claude dir>/*/<id>/` directory that exists, in the order of their folder names (so a record
+/// lists them the same way on every machine and every attempt). Blocking.
 pub(super) fn find_session_paths(claude_dir: &Path, id: &str) -> Vec<(PathBuf, bool)> {
     let mut out = Vec::new();
     let Ok(read) = std::fs::read_dir(claude_dir) else {
         return out;
     };
-    for project_dir in read.filter_map(Result::ok).map(|e| e.path()) {
+    let mut project_dirs: Vec<PathBuf> = read.filter_map(Result::ok).map(|e| e.path()).collect();
+    project_dirs.sort();
+    for project_dir in project_dirs {
         let Ok(meta) = std::fs::symlink_metadata(&project_dir) else {
             continue;
         };

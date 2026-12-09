@@ -214,11 +214,14 @@ pub const RESIDUAL_UNRECORDED_SESSIONS: &str =
     "Claude Code session files from inspections that ran \
 before Camerata recorded session ids were not removed; clear them in Claude Code by hand \
 (~/.claude/projects).";
-/// Residual sentence: present on the Cli backend (Camerata does not track these sessions).
-pub const RESIDUAL_UNTRACKED_SESSIONS: &str = "Claude Code sessions started by the chat assistant \
-or by governed-dev agents are not tracked by Camerata; any that read this repository's code (for \
-example through --add-dir) were not removed. Clear them in Claude Code by hand \
-(~/.claude/projects).";
+/// Residual sentence: present on the Cli backend (Camerata does not track these sessions). A
+/// project's chat and Development console steps are on the project's list since #902; the chat on
+/// the projects home and those steps before that are not.
+pub const RESIDUAL_UNTRACKED_SESSIONS: &str = "Claude Code sessions started by governed-dev \
+agents, by the chat assistant on the projects home or by the chat assistant and Development \
+console steps before Camerata recorded them are not tracked by Camerata; any that read this \
+repository's code (for example through --add-dir) were not removed. Clear them in Claude Code by \
+hand (~/.claude/projects).";
 /// Residual sentence: always present (Camerata cannot know whether a checkout was ever moved).
 pub const RESIDUAL_MOVED_CHECKOUT: &str = "The CLI's scan cache and ledger are keyed by the \
 checkout's path and were removed for the path deleted here only; if this checkout was ever moved \

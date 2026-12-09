@@ -254,7 +254,10 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 - **Remove from list** (asks **Confirm remove**): takes the project off the list. It does not delete the
   project's data on this machine.
 - **Delete project and all its data** (in the card's **Danger zone**): removes the project and every
-  copy of its data Camerata holds for it, findings included, and cannot be undone. The dialog first
+  copy of its data Camerata holds for it, findings included, and cannot be undone. On the Claude Code
+  subscription that includes the session files of the project's Development console steps and its
+  chat, which Camerata lists before each call is made (a step whose list cannot be written is not
+  sent). The dialog first
   shows what it will remove and what it keeps, and the button stays off until the operator types the
   project name. To remove only the code and keep the findings, use **Delete source code from this
   machine** instead (§5a).
@@ -2485,8 +2488,9 @@ another clone is refused ("delete that clone instead").
 
 What is kept, on purpose: the findings with the lines of code they quote, because they are the
 deliverable. The record says so. It also says what it cannot cover: Claude Code session files
-from inspections that ran before Camerata recorded session ids, sessions of the chat assistant and
-of governed development that read the repo's code, files left under an old path if the operator moved the
+from inspections that ran before Camerata recorded session ids, sessions of governed development
+and of the chat assistant on the projects home that read the repo's code (a project's chat and its
+Development console steps are recorded and removed with the project's data), files left under an old path if the operator moved the
 checkout, and other projects' scan caches for the same repo (only when they exist). Clear those by
 hand if the client requires it (Claude Code keeps sessions under `~/.claude/projects`).
 
