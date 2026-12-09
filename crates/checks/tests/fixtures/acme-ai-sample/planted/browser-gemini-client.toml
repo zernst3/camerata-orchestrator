@@ -1,0 +1,7 @@
+# A client component that builds a Gemini client (@google/genai) with a key from a plain variable.
+id = "browser-gemini-client"
+issue = 810
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/components/GeminiHelper.tsx"
+marker = "planted: browser-gemini-client"
+expect = "finding"

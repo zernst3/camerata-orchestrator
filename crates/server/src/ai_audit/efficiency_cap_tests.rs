@@ -511,6 +511,8 @@ fn the_batch_fallback_estimate_prices_a_known_model_and_gives_up_on_an_unknown_o
 async fn a_batch_the_cap_refuses_is_never_submitted_and_every_pair_is_not_run() {
     // A client with a key set but no network: the gate must fire BEFORE any request is made,
     // so reaching the network at all would fail this test with a transport error.
+    // The API is a local address that refuses every call at once, naming it (#887).
+    let _dead_api = crate::api_base::DeadApiGuard::set();
     let llm = crate::llm::Llm::for_backend(crate::llm::Backend::Api, Some("sk-test".to_string()));
     let meter = UsageMeter::with_controls(RunControls {
         scope: Default::default(),
