@@ -198,3 +198,35 @@ fn the_registry_shape_fills_the_same_runtime_and_a_map_with_no_call_site_is_left
     fill_context(&repo, &mut empty);
     assert_eq!(empty, before);
 }
+
+/// Mutation kill: the registry shape fills a map that has no runtime yet (built without the
+/// entry point's own fill).
+#[test]
+fn the_registry_shape_fills_a_map_built_without_it() {
+    use crate::ai_app::inventory::{AiInventory, Found, Language, Location, RepoPath, Scope};
+    let files = repo_of(&[("src/components/Ask.tsx", CALL)]);
+    let repo = RepoView {
+        spec: "acme/acme-shop",
+        files: &files,
+    };
+    let site = CallSite::new(
+        Location {
+            file: RepoPath::new("src/components/Ask.tsx").unwrap(),
+            line: 3,
+            column: 1,
+            scope: Scope::Module,
+        },
+        Language::TypeScript,
+        "openai",
+    );
+    let mut map = AiInventory::build(Found {
+        call_sites: vec![site],
+        vector_stores: Vec::new(),
+    });
+    assert!(!map.call_sites()[0].context.runtime.is_determined());
+    CallContextExtractor.enrich(&repo, &mut map);
+    assert_eq!(
+        map.call_sites()[0].context.runtime.value(),
+        Some(&Runtime::Browser)
+    );
+}

@@ -591,3 +591,57 @@ fn every_runtime_but_the_browser_is_server_side() {
         "\"worker\""
     );
 }
+
+// ── Mutation kills (#786) ───────────────────────────────────────────────────────────────────
+
+#[test]
+fn only_src_components_gets_the_app_router_reason() {
+    let fact = path_runtime_in("web/src/lib/ask.ts", "export {};\n", &router("web"));
+    assert_eq!(fact.reason().map(Reason::as_str), Some(NOT_SHOWN));
+}
+
+#[test]
+fn an_open_importer_on_one_side_is_not_both_sides() {
+    // One importer settled on one side and one left open: still open, with the general reason.
+    for settled in ["src/components/Ask.tsx", "pages/api/ask.ts"] {
+        let files = repo(&[
+            (settled, "import { a } from \"../../lib/shared\";\n"),
+            ("lib/open.ts", "import { a } from \"./shared\";\n"),
+            ("lib/shared.ts", "export const a = 1;\n"),
+        ]);
+        let runtimes = RepoRuntimes::new(&files);
+        assert_eq!(
+            runtimes
+                .runtime_of("lib/shared.ts")
+                .reason()
+                .map(Reason::as_str),
+            Some(NOT_SHOWN),
+            "{settled}"
+        );
+    }
+}
+
+#[test]
+fn a_worker_class_with_a_longer_name_is_not_a_worker() {
+    for src in [
+        "import { Worker } from \"bullmq\";\nnew Worker_2(\"a\");\n",
+        "import { Worker } from \"bullmq\";\nnew Worker$(\"a\");\n",
+        "import { Worker } from \"bullmq\";\nconst w = newWorker(\"a\");\n",
+    ] {
+        assert_eq!(rt("jobs/digest.ts", src), None, "{src}");
+    }
+}
+
+#[test]
+fn importing_celery_or_dramatiq_without_a_task_is_server_code() {
+    for src in [
+        "from celery import Celery\napp = Celery(\"acme\")\n",
+        "import dramatiq\nbroker = dramatiq.get_broker()\n",
+    ] {
+        assert_eq!(
+            python_runtime("app/queue.py", src).value(),
+            Some(&Runtime::Server),
+            "{src}"
+        );
+    }
+}

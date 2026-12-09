@@ -32,9 +32,8 @@ fn constructs(code: &str, class: &str) -> bool {
         let Some(after) = rest.strip_prefix(class) else {
             return false;
         };
-        if after.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$') {
-            return false;
-        }
+        // A longer name (`WorkerHost`, `Worker_2`) leaves an identifier character here, never
+        // the `(` or `<` the next line needs, so it never matches.
         let after = after.trim_start();
         after.starts_with('(') || after.starts_with('<')
     })
