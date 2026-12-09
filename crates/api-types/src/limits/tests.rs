@@ -60,11 +60,11 @@ fn the_scheduled_inspection_spend_limit_has_no_default_and_says_why() {
     assert_eq!(s.default_text(), "Default: not set");
     assert!(s.help.contains("no default"), "{}", s.help);
     assert!(s.help.contains("scheduled"), "{}", s.help);
-    // It is a spend figure, read where a schedule is saved (#491); the spend guard (#496)
-    // reads the amount later.
+    // It is a spend figure, read by the schedule facts a save is judged on (#491); the spend
+    // guard (#496) reads the amount later.
     assert_eq!(
         s.read_by,
-        ReadBy::Code(&["crates/cli/src/schedule_cmd/record.rs"])
+        ReadBy::Code(&["crates/server/src/schedule_facts.rs"])
     );
     // Nothing saved: not set. Saved: read back.
     assert_eq!(registry_limits().scheduled_inspection_spend_dollars(), None);

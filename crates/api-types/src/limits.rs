@@ -372,7 +372,7 @@ impl LimitKey {
                 "US dollars",
                 None,
                 1_000_000,
-                ReadBy::Code(&["crates/cli/src/schedule_cmd/record.rs"]),
+                ReadBy::Code(&["crates/server/src/schedule_facts.rs"]),
             ),
             LimitKey::ContainerTimeoutMinutes => spec(
                 "Container timeout",
