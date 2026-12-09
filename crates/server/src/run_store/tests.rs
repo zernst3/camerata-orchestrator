@@ -4412,3 +4412,7 @@ mod state_dir_migration;
 /// a live holder reads as none.
 #[path = "tests/lock_order.rs"]
 mod lock_order;
+
+/// Issue 576: what a resume says it will cost, and what it counts as already spent.
+#[path = "tests/resume_cost.rs"]
+mod resume_cost;

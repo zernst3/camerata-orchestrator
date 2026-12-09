@@ -49,7 +49,8 @@ pub mod holds;
 pub mod junk;
 pub mod needs_decision;
 mod operator_only;
-mod operator_paths;
+// Public so a test can check the operator roots the gate builds (#592), not a copy of them.
+pub mod operator_paths;
 mod report;
 mod secrets;
 pub mod split_rules;
@@ -1192,6 +1193,10 @@ mod operator_only_tests;
 
 #[cfg(test)]
 mod operator_path_tests;
+
+// A dependency audit that did not run names its repository in every client file (#591).
+#[cfg(test)]
+mod dep_note_repo_tests;
 
 #[cfg(test)]
 mod published_example_tests;

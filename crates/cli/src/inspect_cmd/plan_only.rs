@@ -59,6 +59,9 @@ async fn plan(
     if let Some(line) = tools.machine_refusal() {
         return Err(InspectError::Failed(line.to_string()));
     }
+    // #592: the repo folders a run would read, as the run fixes them, so a plan names each repo
+    // (and so reads each exclusion pattern) the way the run does.
+    let args = super::repo_folders::pinned(args, None)?;
     validate_args(&args, has_api_key)?;
     let mut controls = args.run_controls()?;
     let sources = args.resolve_sources()?;
@@ -71,6 +74,8 @@ async fn plan(
     let (refusal, warnings) =
         camerata_server::onboard::scope::start_checks(&sources, &controls.scope).await;
     if let Some(why) = refusal {
+        let patterns = controls.scope.patterns();
+        let why = super::repo_folders::with_rename_advice(why, &args, &names, patterns);
         return Err(InspectError::Failed(why));
     }
 
