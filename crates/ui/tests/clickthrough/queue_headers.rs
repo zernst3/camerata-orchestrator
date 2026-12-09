@@ -305,5 +305,7 @@ fn click_option(stack: &Stack) {
         "(() => { const b = document.querySelector('[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return at === b || b.contains(at) ? 'button' : (at ? at.outerHTML.slice(0, 160) : 'nothing'); })()",
     );
     assert_eq!(top, "button", "the Option button is covered by: {top}");
+    eprintln!("click_option: the button is on top, pressing it");
     stack.click(sel, "");
+    eprintln!("click_option: pressed");
 }
