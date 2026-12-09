@@ -123,52 +123,104 @@ fn forget_cleared_sessions(state: &AppState, project_id: &str, items: &[PurgedIt
 
 /// The standing record with a retry's items folded in: everything the first attempt recorded
 /// stays (the checkout, the origin, HEAD, every item and its outcome); an uncleared item the retry
-/// reached takes the retry's outcome and keeps the first attempt's words in `retried`; an item the
-/// retry found already gone by itself is noted the same way. Items the retry added that were
-/// already clear are not listed. The totals are recomputed and the retry's date is added.
+/// reached takes the retry's outcome and keeps the first attempt's words in `retried`. An item the
+/// retry added that is not clear is kept too, so the record never reads clean with a file left; one
+/// the retry removed is listed; one that was already clear is not. The totals are recomputed and the
+/// retry's date is added.
 fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String) -> DeletionRecord {
-    // A session item is found by the file's name (its id), as the retry may find the file gone
-    // and name only the pattern.
-    let same = |old: &PurgedItem, new: &PurgedItem| {
-        old.kind == new.kind
-            && (old.path == new.path
-                || (old.kind == PurgedKind::ModelSessionFile
-                    && std::path::Path::new(&old.path).file_name()
-                        == std::path::Path::new(&new.path).file_name()))
-    };
     let first_attempt_at = record
         .later_attempts
         .last()
         .cloned()
         .unwrap_or_else(|| record.completed_at.clone());
-    for new in retry {
-        let at_old = record
-            .items
-            .iter()
-            .position(|old| !old.outcome.is_clear() && same(old, &new));
-        match at_old {
-            Some(i) => {
-                let old = &record.items[i];
-                let reason = match &old.outcome {
-                    PurgeOutcome::Failed { error } => error.clone(),
-                    PurgeOutcome::Skipped { reason } => reason.clone(),
-                    _ => "not removed".to_string(),
-                };
-                record.retried.push(RetriedItem {
-                    kind: old.kind,
-                    path: old.path.clone(),
-                    first_attempt_at: first_attempt_at.clone(),
-                    first_reason: reason,
-                    retried_at: at.clone(),
-                });
-                record.items[i].outcome = new.outcome;
-            }
-            // A session file the first attempt did not know of and the retry removed.
-            None if new.outcome == PurgeOutcome::Removed => record.items.push(new),
-            None => {}
+    // The session id a path names: `<id>` (a folder) and `<id>.jsonl` (a file) are one id.
+    fn session_id(path: &str) -> String {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        name.strip_suffix(".jsonl").unwrap_or(&name).to_string()
+    }
+    fn reason_of(item: &PurgedItem) -> String {
+        match &item.outcome {
+            PurgeOutcome::Failed { error } => error.clone(),
+            PurgeOutcome::Skipped { reason } => reason.clone(),
+            _ => "not removed".to_string(),
         }
     }
-    record.later_attempts.push(at);
+    let note = |record: &mut DeletionRecord, i: usize, outcome: PurgeOutcome| {
+        let old = &record.items[i];
+        let entry = RetriedItem {
+            kind: old.kind,
+            path: old.path.clone(),
+            first_attempt_at: first_attempt_at.clone(),
+            first_reason: reason_of(old),
+            retried_at: at.clone(),
+        };
+        record.retried.push(entry);
+        record.items[i].outcome = outcome;
+    };
+    for new in retry {
+        // The exact path first; a session item otherwise by its id. A pattern (`*` in the path)
+        // stands for every file of that id, so it settles every uncleared item of the id.
+        let exact = record
+            .items
+            .iter()
+            .position(|o| !o.outcome.is_clear() && o.kind == new.kind && o.path == new.path);
+        let hits: Vec<usize> = match exact {
+            Some(i) => vec![i],
+            None if new.kind == PurgedKind::ModelSessionFile => {
+                let id = session_id(&new.path);
+                let pattern = new.path.contains('*');
+                let mut found: Vec<usize> = record
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| {
+                        !o.outcome.is_clear()
+                            && o.kind == PurgedKind::ModelSessionFile
+                            && session_id(&o.path) == id
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if !pattern {
+                    found.truncate(1);
+                }
+                found
+            }
+            None => Vec::new(),
+        };
+        if hits.is_empty() {
+            if !new.outcome.is_clear() || new.outcome == PurgeOutcome::Removed {
+                record.items.push(new);
+            }
+            continue;
+        }
+        for i in hits {
+            note(&mut record, i, new.outcome.clone());
+        }
+    }
+    // A session item that stands for a list or a run whose list could not be read is settled by
+    // that list or run once it is clear.
+    for i in 0..record.items.len() {
+        if record.items[i].outcome.is_clear()
+            || record.items[i].kind != PurgedKind::ModelSessionFile
+        {
+            continue;
+        }
+        let path = std::path::PathBuf::from(&record.items[i].path);
+        let settled = record.items.iter().find_map(|h| {
+            let holder = matches!(h.kind, PurgedKind::SavedRun | PurgedKind::ModelSessionList)
+                && h.outcome.is_clear()
+                && (std::path::Path::new(&h.path) == path
+                    || path.parent() == Some(std::path::Path::new(&h.path)));
+            holder.then(|| h.outcome.clone())
+        });
+        if let Some(outcome) = settled {
+            note(&mut record, i, outcome);
+        }
+    }
+    record.later_attempts.push(at.clone());
     let (files, bytes) = record
         .items
         .iter()

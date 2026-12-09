@@ -732,3 +732,128 @@ async fn a_checkout_the_first_delete_could_not_remove_still_reads_failed_after_t
         .render_text()
         .contains("NOT REMOVED: a folder is locked"));
 }
+
+/// The retry's outcome must never read clean while a session file is left.
+fn assert_clean(fx: &Fx, record: &super::records::DeletionRecord) {
+    assert!(
+        !super::delete::left_session_items(record),
+        "{:?}",
+        record.items
+    );
+    assert!(!record.render_text().contains("NOT REMOVED"));
+    let _ = fx;
+}
+
+#[tokio::test]
+async fn a_session_the_retry_cannot_remove_and_the_record_never_listed_keeps_the_record_failed() {
+    let fx = fixture();
+    let stuck = a_partial_delete(&fx).await;
+    // Before the retry the project's inspection gains an id the first attempt never saw.
+    let mut report = super::test_support::report_at(REPO, &"0".repeat(40));
+    report.provenance.model_sessions = vec![ModelSession {
+        session_id: S3.to_string(),
+        cwd: "/work".to_string(),
+        created_at: "2026-11-19T09:00:00Z".to_string(),
+    }];
+    fx.state.set_last_scan(fx.project_id.clone(), report);
+    let new_file = session_file(&fx, "newlocked", S3);
+
+    let second = {
+        let _locked = Locked::new(new_file.parent().unwrap());
+        delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+            .await
+            .unwrap_or_else(|r| panic!("the retry ran: {r:?}"))
+    };
+    let DeleteOutcome::Done {
+        partial, record, ..
+    } = second
+    else {
+        panic!("the retry ran");
+    };
+    assert!(!stuck.exists(), "the old stuck session is removed");
+    assert!(new_file.exists(), "the new one could not be");
+    assert!(partial, "{:?}", record.items);
+    assert!(super::delete::left_session_items(&record));
+    assert!(record.render_text().contains("NOT REMOVED"));
+}
+
+#[tokio::test]
+async fn a_list_that_was_unreadable_and_is_repaired_clears_on_the_retry() {
+    let fx = fixture();
+    let run_json = put_run(&fx, "run-uuuuuuuuuuuu", None);
+    let run_dir = list_sessions(&run_json, &[S1]);
+    let list = run_dir.join("model-sessions.jsonl");
+    let good = std::fs::read_to_string(&list).unwrap();
+    std::fs::write(&list, format!("{good}this line is damaged\n{good}")).unwrap();
+
+    let first = delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the deletion ran: {r:?}"));
+    let DeleteOutcome::Done { partial, .. } = first else {
+        panic!("the purge ran");
+    };
+    assert!(partial, "an unreadable list is kept and recorded");
+    // The operator repairs the list.
+    std::fs::write(&list, &good).unwrap();
+
+    let second = delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+    let DeleteOutcome::Done {
+        partial, record, ..
+    } = second
+    else {
+        panic!("the retry ran");
+    };
+    assert!(!partial, "{:?}", record.items);
+    assert_clean(&fx, &record);
+    assert!(!run_dir.exists());
+    assert!(matches!(
+        delete_source(&fx.state, &fx.project_id, REPO, &delete_request()).await,
+        Ok(DeleteOutcome::AlreadyDeleted(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_session_folder_removed_by_hand_clears_on_the_retry() {
+    let fx = fixture();
+    let run_json = put_run(&fx, "run-vvvvvvvvvvvv", None);
+    let run_dir = list_sessions(&run_json, &[S2]);
+    // Only the session's folder exists (no .jsonl); it cannot be removed.
+    let folder = fx
+        .roots()
+        .claude_projects_dir
+        .unwrap()
+        .join("-stuck")
+        .join(S2);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("notes"), "x").unwrap();
+    let first = {
+        let _locked = Locked::new(folder.parent().unwrap());
+        delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+            .await
+            .unwrap_or_else(|r| panic!("the deletion ran: {r:?}"))
+    };
+    let DeleteOutcome::Done { partial, .. } = first else {
+        panic!("the purge ran");
+    };
+    assert!(partial, "the folder could not be removed");
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    let second = delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+    let DeleteOutcome::Done {
+        partial, record, ..
+    } = second
+    else {
+        panic!("the retry ran");
+    };
+    assert!(!partial, "{:?}", record.items);
+    assert_clean(&fx, &record);
+    assert!(!run_dir.exists());
+    assert!(matches!(
+        delete_source(&fx.state, &fx.project_id, REPO, &delete_request()).await,
+        Ok(DeleteOutcome::AlreadyDeleted(_))
+    ));
+}

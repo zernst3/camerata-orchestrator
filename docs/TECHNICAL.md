@@ -8665,7 +8665,7 @@ the run's lock before it removes `run.json`, and keeps the run when that fails. 
 owns has its own delete: `run_sessions::delete_run_sessions` (route
 `POST /api/inspections/:id/delete-source`, `camerata run delete-source --run <id>`) refuses a run
 that belongs to a project, was imported (`InspectionStore::find_run`), is live or has a list that cannot
-be read, removes the listed sessions then the list and leaves the run's record and findings.
+be read, removes the listed sessions, then the list. The run's record and findings stay.
 Its sentence (`RunSourceDeleted::message`) says what was done: "The Claude Code session files of run X
 were removed from this machine. Its findings, reports and any checkout stay.", with no session
 listed "Run X had no Claude Code session files on this machine. Nothing was removed.", and with
