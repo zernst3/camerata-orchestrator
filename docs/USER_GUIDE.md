@@ -1813,10 +1813,21 @@ and `--finder agent`.
 
 An inspection keeps the setting it started with: if you change the row while an inspection is
 unfinished, **Run what remains** still reviews the rest the way it started and notes "The rule index
-stays off, the setting this run started with." (or on).
+stays off, the setting this run started with." (or on). An inspection on the Engine finder gets no
+such note, since the engine never reads a checklist.
 
-With it on, the run's ledger holds one line for each repository counting the rules answered not
-applicable from the index line alone, the figure graded runs judge the index on.
+If **Run what remains** is refused because the inspection is now a client engagement and the
+inspection started with the rule index on, the message says the run keeps the rule index it started
+with: "The run being resumed keeps the rule index it started with (on). Start a new inspection with
+Rule index Off, or turn off Client engagement if this is your own development and not client work."
+Turning the row Off does not change an inspection already started. On the command line the advice
+is to start a new run without `--finder-rule-index`, or with `--internal`. The advice about the
+backend and the models is shown only when a model is what was refused, on screen as well: the banner
+shows the rule index refusal with no sentence after it.
+
+With it on, the run's ledger holds a rule index entry for each repository, beside the finder's
+coverage: the rules asked, the not applicable answers and how many of those came from the index
+line alone, the figure graded runs judge the index on.
 
 ### The estimate with the agent finder
 
@@ -2456,7 +2467,8 @@ is a clone of this repo (the same `owner/repo` as GitHub says) and shows the lis
 remove: the checkout, any worktrees, its scan caches, the command-line cache, any scan mirrors (the
 private copies of the code a scan that was stopped part way left behind), the old copies a
 state folder move left behind (shown in the record as a count of untraceable working copies) and the Claude Code
-session files that hold the code it sent to the model. If the operator has uncommitted changes, or commits
+session files that hold the code it sent to the model, including those of a scan that failed, was
+stopped or never saved an inspection (Camerata lists each session on disk before the model call is made, and removes the session files first: the saved run that holds the list stays until every session on it is gone, so if one cannot be removed, the card then reads **Source deleted** with **Finish deleting**: type the repo name and press it to remove what was left; the deletion record stays one record and shows both attempts with their dates). If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.
 Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it), and nothing is removed from any folder that is not this repo's clone
@@ -2466,6 +2478,8 @@ the reason).
 When it finishes the operator gets the **deletion record**: what was removed, from where and when, with the
 inspected commit. Use **Copy record** or **Save record as .txt** to hand it to the client. The same
 record is under **View deletion record** on the card afterwards.
+
+**A saved run that belongs to no project.** A run made from the command line that nobody imported keeps its own list of Claude Code sessions. A project's **Delete source** takes the saved runs that covered its checkout (a command line run included) with their sessions, and **Delete project and all its data** does the same: its confirmation first says "This also removes N command line runs of the same checkout" and names them. No delete of a project touches a run that covered none of its checkouts. Under a project that holds every repository the run inspected, the Inspection screen lists the run under **Saved runs with Claude Code session files** with **Delete source**: press it, read what will be removed (the session files that hold the code the run sent to the model; its findings and reports stay), press **Delete source code**, and the line under the run says "The Claude Code session files of run X were removed from this machine. Its findings, reports and any checkout stay." A run with no session file reads "Run X had no Claude Code session files on this machine. Nothing was removed." A run that covers a folder in no project has no row in the app: delete it on the command line with `camerata run delete-source --run <run id>` (a list of such runs in the app is follow-up #906). A run imported into a project has no button: delete it through that project. Running Camerata on the Claude Code subscription with no place to keep the list (for example the state folder cannot be written, or `camerata repeatability`) is refused before anything is sent to the model (a saved run per pass for `camerata repeatability` is follow-up #907).
 
 If the operator linked the repo to a folder themselves (Repo health, "choose the folder"), Delete works on
 that folder. It can aim at any clone, anywhere on disk, whose `origin` is the project's repo: that

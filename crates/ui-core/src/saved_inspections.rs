@@ -61,6 +61,10 @@ pub struct SavedInspection {
     /// it is known.
     #[serde(default)]
     pub build_refusal: Option<String>,
+    /// Whether "Delete source" is offered on this row (#889): no project owns the run and it kept
+    /// a list of Claude Code sessions, whose prompts hold the client's source.
+    #[serde(default)]
+    pub can_delete_source: bool,
 }
 
 /// The body of `GET /api/inspections`.
@@ -137,6 +141,10 @@ pub struct Offer {
     /// The others worth listing: older unfinished ones, ones another place must resume, and ones
     /// running now. Newest first. A complete inspection is never listed.
     pub others: Vec<SavedInspection>,
+    /// Every saved run the screen offers "Delete source" on, newest first, whatever its status
+    /// (#889). A run can be here and in `others`: that list is about finishing it, this one about
+    /// removing the Claude Code session files it left.
+    pub deletable: Vec<SavedInspection>,
 }
 
 impl SavedInspection {
@@ -243,6 +251,11 @@ impl SavedInspection {
 /// unfinished or running one is listed, newest first. A live inspection is never offered.
 pub fn offer(mut all: Vec<SavedInspection>) -> Offer {
     all.sort_by(|a, b| b.started.cmp(&a.started).then_with(|| b.id.cmp(&a.id)));
+    let deletable: Vec<SavedInspection> = all
+        .iter()
+        .filter(|r| r.can_delete_source && r.status != SavedStatus::Live)
+        .cloned()
+        .collect();
     let offered_at = all
         .iter()
         .position(|r| r.is_unfinished() && (r.resumable_here || r.can_start_again_here()));
@@ -251,7 +264,11 @@ pub fn offer(mut all: Vec<SavedInspection>) -> Offer {
         .into_iter()
         .filter(|r| r.is_unfinished() || r.status == SavedStatus::Live)
         .collect();
-    Offer { offered, others }
+    Offer {
+        offered,
+        others,
+        deletable,
+    }
 }
 
 #[cfg(test)]
@@ -273,6 +290,7 @@ mod tests {
             built_from: None,
             other_build: false,
             build_refusal: None,
+            can_delete_source: false,
         }
     }
 
@@ -290,6 +308,21 @@ mod tests {
             ),
             ..row(id, started, SavedStatus::Interrupted)
         }
+    }
+
+    /// #889: a run no project owns that kept Claude Code sessions is offered "Delete source", even
+    /// when it is complete (a complete run is otherwise never listed); a live one never is.
+    #[test]
+    fn a_run_with_sessions_to_delete_is_listed_for_delete_source_whatever_its_status() {
+        let mut complete = row("done", "2026-10-28T10:00:00Z", SavedStatus::Complete);
+        complete.can_delete_source = true;
+        let mut live = row("live", "2026-10-29T10:00:00Z", SavedStatus::Live);
+        live.can_delete_source = true;
+        let plain = row("plain", "2026-10-30T10:00:00Z", SavedStatus::Complete);
+        let offer = offer(vec![complete, live, plain]);
+        let ids: Vec<&str> = offer.deletable.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["done"]);
+        assert!(offer.others.iter().all(|r| r.id != "done"));
     }
 
     #[test]

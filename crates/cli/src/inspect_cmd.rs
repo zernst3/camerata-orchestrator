@@ -1344,20 +1344,15 @@ async fn run_inspect_pipeline_as(
         // The kept model was not part of the pick the client lock checked at the top of this
         // run, so it is checked here, on every model the resumed run will call, before any call.
         let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
-        if let Some(why) = camerata_server::client_lock::refusal_for_run_models(
+        if let Some(why) = resume_client_lock_refusal(
             args.client_engagement,
             args.backend,
             model,
             calibration_model,
-            false,
             &ids,
             &controls,
         ) {
-            return Err(InspectError::Failed(format!(
-                "{why} The run being resumed keeps the group review model it started on. Start \
-                 a new run with `--backend api` and Anthropic models, or pass `--internal` if \
-                 this is your own development and not client work."
-            )));
+            return Err(InspectError::Failed(why));
         }
     }
     let incremental_prior = match &resumed {
@@ -1579,6 +1574,9 @@ async fn run_inspect_pipeline_as(
                     let _ = camerata_server::run_store::prune_runs(
                         &project_key,
                         camerata_server::run_store::DEFAULT_KEEP_RUNS,
+                        camerata_server::client_source::storage::StorageRoots::from_environment()
+                            .claude_projects_dir
+                            .as_deref(),
                     );
                     Some(store)
                 }
@@ -1595,9 +1593,19 @@ async fn run_inspect_pipeline_as(
                     )));
                 }
                 Err(e) => {
+                    // On the Claude Code backend a run with no folder has no place for the list
+                    // of its sessions (#889): it does not start.
+                    if let Some(why) = camerata_server::session_lists::refusal_without_run_folder(
+                        matches!(backend_resolution, BackendResolution::Cli),
+                        seams.llm.is_some(),
+                        false,
+                        "make the state folder writable, then start again",
+                    ) {
+                        return Err(InspectError::Failed(format!("{why} ({e})")));
+                    }
                     eprintln!(
-                        "camerata inspect: this run cannot be saved ({e}); it will run, but it \
-                         cannot be resumed if it is interrupted or a part fails"
+                        "camerata inspect: this run cannot be saved ({e}); on the API backend it \
+                         will run, but it cannot be resumed if it is interrupted or a part fails"
                     );
                     None
                 }
@@ -1622,7 +1630,10 @@ async fn run_inspect_pipeline_as(
     // builds it; every `claude -p` it spawns is remembered so source deletion can find the
     // session files). Held for the whole run: the audit uses it, and so does the group reviewer
     // once every row-adding pass is done.
-    let sessions = camerata_server::llm::SessionSink::new();
+    // Each session goes on the run's list in its folder before its call is made (#889), so a run
+    // that fails, is killed or is never imported still leaves the ids "Delete source" reads. A run
+    // that could not be saved has no list: its Claude Code calls are refused.
+    let sessions = camerata_server::session_lists::sink_for_run(store.as_deref());
     let ai_review_blocked = matches!(&backend_resolution, BackendResolution::Blocked { .. });
     let llm_backend = match &backend_resolution {
         BackendResolution::Api => camerata_server::llm::Backend::Api,
@@ -2600,6 +2611,43 @@ pub async fn resume_inspect_controlled(
     .await
 }
 
+/// The client lock on every model a resumed run will call, checked on the controls it will run
+/// with (the kept models included), before any call: the refusal as the command line words it,
+/// or `None` when the resume may run. A model refusal gets [`RESUME_MODEL_LOCK_FIX`] and a rule
+/// index refusal gets [`RESUME_RULE_INDEX_FIX`] (#885).
+pub(crate) fn resume_client_lock_refusal(
+    client_engagement: bool,
+    backend: ProjectBackend,
+    model: Option<&str>,
+    calibration_model: Option<&str>,
+    selected_rule_ids: &[&str],
+    controls: &camerata_server::cost_cap::RunControls,
+) -> Option<String> {
+    camerata_server::client_lock::refusal_for_run_models(
+        client_engagement,
+        backend,
+        model,
+        calibration_model,
+        false,
+        selected_rule_ids,
+        controls,
+    )
+    .map(|why| why.worded(RESUME_MODEL_LOCK_FIX, RESUME_RULE_INDEX_FIX))
+}
+
+/// What the command line tells the operator to change when the client lock refuses a model a
+/// resumed run keeps.
+pub(crate) const RESUME_MODEL_LOCK_FIX: &str = "The run being resumed keeps the group review \
+     model it started on. Start a new run with `--backend api` and Anthropic models, or pass \
+     `--internal` if this is your own development and not client work.";
+
+/// What the command line tells the operator to change when a resume is refused for the rule
+/// index (#885). A resume reloads the arguments the run was saved with, so leaving the flag out
+/// of the resume changes nothing: only a new run does.
+pub(crate) const RESUME_RULE_INDEX_FIX: &str = "The run being resumed keeps the rule index it \
+     started with (on). Start a new run without `--finder-rule-index`, or with `--internal` if \
+     this is your own development and not client work.";
+
 /// Production entry point for `camerata inspect --rerun-deterministic <RUN>` (#588): rerun the
 /// deterministic stages of a saved run on this build with no model calls. No key is read and none
 /// is needed. Everything a stored reply depends on must be unchanged; a reply the run does not
@@ -3192,6 +3240,9 @@ pub(crate) fn cli_version_refusal(
 
 #[cfg(test)]
 mod finder_tests;
+
+#[cfg(test)]
+mod resume_lock_tests;
 
 #[cfg(test)]
 mod tests {

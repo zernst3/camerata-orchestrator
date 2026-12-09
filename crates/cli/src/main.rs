@@ -596,6 +596,17 @@ enum RunAction {
         #[arg(long, value_name = "PROJECT-ID")]
         project: Option<String>,
     },
+    /// "Delete source" for one saved run no project owns (#889): remove the Claude Code sessions
+    /// the run's own list names (their prompts hold the client's source), then the list. The
+    /// run's findings and reports stay, and no other run's sessions are touched. Refused with the
+    /// reason when the run belongs to a project or was imported into one (that project's own
+    /// "Delete source" reaches its sessions), when a process is working on it or when its list
+    /// cannot be read. When a session file cannot be removed the list is kept: run it again.
+    DeleteSource {
+        /// The run's id, as `camerata inspect` printed it.
+        #[arg(long, value_name = "ID")]
+        run: String,
+    },
     /// Print a saved run's rule candidates (#616): the findings the finder named itself that no
     /// library rule fits, each with its name, how many findings carry it, their repositories, one
     /// line from the findings and whether it was judged. Below them, the names that were fitted
@@ -787,6 +798,22 @@ async fn main() -> anyhow::Result<()> {
                 }
                 Err(refusal) => {
                     eprintln!("camerata run import: {refusal}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::Run {
+            action: Some(RunAction::DeleteSource { run }),
+            ..
+        } => {
+            match camerata_server::client_source::run_sessions::delete_run_sessions_here(&run).await
+            {
+                Ok(done) => {
+                    println!("{}", done.message());
+                    Ok(())
+                }
+                Err(refusal) => {
+                    eprintln!("camerata run delete-source: {}", refusal.message);
                     std::process::exit(1);
                 }
             }

@@ -1640,6 +1640,81 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
     let why = job.message.clone().unwrap_or_default();
     assert!(why.contains("client engagement"), "{why}");
     assert!(why.contains("vendor/x"), "{why}");
+    // #885: a model refusal still carries the app's model fix, once, at the end.
+    assert!(why.ends_with(&format!(" {APP_CLIENT_LOCK_FIX}")), "{why}");
+    assert_eq!(why.matches(APP_CLIENT_LOCK_FIX).count(), 1, "{why}");
+    assert_eq!(
+        stage_calls(&rig.log).len(),
+        calls_before,
+        "no model call was made"
+    );
+    assert_eq!(
+        crate::run_store::read_record(&rig.run_id).unwrap().segments,
+        segments_before,
+        "a refused resume leaves no segment of its own"
+    );
+}
+
+/// The whole message a cockpit resume refused for the rule index shows (#885 round 2): the
+/// reason, then the resume's own fix. The project's Rule index is already Off, or the project is
+/// on the Engine finder, on this path (with it On the lock at the top of the job refuses first),
+/// and the run keeps the setting it started with, so "set Rule index to Off" would be the wrong
+/// advice; so would the app's model fix.
+const COCKPIT_RESUME_RULE_INDEX_REFUSAL: &str = "This is a client engagement, so the agent \
+     finder's rule index is refused: it is experimental and stays on internal runs until graded \
+     runs show it finds as much as the whole checklist. Nothing was read and no model was called. \
+     The run being resumed keeps the rule index it started with (on). Start a new inspection with \
+     Rule index Off, or turn off Client engagement if this is your own development and not client \
+     work.";
+
+/// #885: an agent finder run started internal with the rule index on, resumed in a project that
+/// is now a client engagement with Rule index Off, is refused with the rule index reason and the
+/// resume's own fix only. The models are all Anthropic API models, so the app's model fix ("set
+/// the backend to API and the audit and calibration models to Claude models") would be the wrong
+/// advice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn a_cockpit_resume_refused_for_the_rule_index_shows_only_that_refusals_fix() {
+    if !camerata_test_env::python3_on_path_for("a_cockpit_resume_refused_for_the_rule_index") {
+        return;
+    }
+    let rig = interrupted_scan_with_finder().await;
+    patch_saved_run(&rig.run_id, |v| {
+        v["models"]["finder_rule_index"] = serde_json::json!(true);
+        v["models"]["backend"] = serde_json::json!("api");
+    });
+    rig.state
+        .credential_store
+        .set(crate::credentials::ANTHROPIC_API_KEY, "sk-ant-test-value")
+        .unwrap();
+    rig.state
+        .projects
+        .set_backend(&rig.project_id, crate::project::ProjectBackend::Api)
+        .unwrap();
+    rig.state
+        .projects
+        .set_client_engagement(&rig.project_id, true, false)
+        .unwrap();
+    std::fs::remove_file(&rig.outage_flag).unwrap();
+    let calls_before = stage_calls(&rig.log).len();
+    let segments_before = crate::run_store::read_record(&rig.run_id).unwrap().segments;
+
+    let job = resume_job(&rig).await;
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    assert_eq!(
+        job.message.as_deref(),
+        Some(COCKPIT_RESUME_RULE_INDEX_REFUSAL),
+        "the resume's own rule index fix, and nothing else"
+    );
+    assert!(
+        !rig.state
+            .projects
+            .get(&rig.project_id)
+            .unwrap()
+            .review
+            .finder_rule_index,
+        "the project's Rule index is Off on this path"
+    );
     assert_eq!(
         stage_calls(&rig.log).len(),
         calls_before,

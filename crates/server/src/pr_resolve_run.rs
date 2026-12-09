@@ -9,8 +9,8 @@
 //! # The gate is universal + unchanged
 //!
 //! Resolving PR feedback is still CODE-WRITING, so it is gated EXACTLY like the dev run
-//! and the update-branch run: the agent is built from the SAME
-//! [`camerata_fleet::governed_role`] + [`camerata_agent::prepare_session`] machinery, so
+//! and the update-branch run: the agent is built by the SAME shared prepare step
+//! ([`crate::run_engine::prepare`], #658: `camerata_fleet` governed role + gated session), so
 //! it carries the identical `--allowedTools` = gated tools only and the identical
 //! denylist (`Task`, `Write`, `Bash`, …). Its only mutation path is the governance gate
 //! (layer-1); it cannot spawn sub-agents (`Task` is disallowed); the layer-2 post-task
@@ -25,13 +25,11 @@
 //! Nothing is faked.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
 
-use camerata_agent::{prepare_session, HeartbeatFn};
 use camerata_core::AgentDriver;
-use camerata_fleet::{governed_role, locate_gateway_bin};
 
 use crate::run::{live_mode_enabled, GateEvent, RunStatus, RunStore};
+use crate::run_engine::{GovernedRunKind, RoleRules, RunContext, RunRole, WriteScope};
 use crate::uow::UowStore;
 
 /// Build the resolve agent's task prompt from the PR feedback. Fix-oriented: address the
@@ -138,6 +136,31 @@ pub(crate) async fn publish_resolution<F, Fut>(
     };
     event(runs, verdict, detail);
     uow.append_history(story_id, "pr_resolve", &history);
+}
+
+/// The PR-resolve run's [`RunContext`] (#658): the `PrFeedbackResolver` role on the corpus rule
+/// subset, writes jailed to the unit's worktree `dir` with the project's other repositories
+/// readable, one pass, the command line transport and no parent run.
+pub(crate) fn resolve_context(
+    run_id: &str,
+    story_id: &str,
+    brief: String,
+    model: &str,
+    dir: &std::path::Path,
+    read_dirs: &[std::path::PathBuf],
+) -> RunContext {
+    RunContext::new(
+        GovernedRunKind::PrResolve,
+        run_id,
+        story_id,
+        RunRole {
+            name: "PrFeedbackResolver",
+            rules: RoleRules::Corpus,
+        },
+        brief,
+        model,
+        WriteScope::jailed_to(dir, read_dirs),
+    )
 }
 
 /// Run the gated PR-feedback resolution for a UoW.
@@ -272,63 +295,34 @@ pub async fn execute_pr_resolve_run(
         return;
     }
 
-    // ── Spawn ONE gated resolution agent (mirrors update_branch_run.rs) ──────────
-    let gateway_bin = match locate_gateway_bin() {
-        Ok(bin) => bin,
+    // ── Spawn ONE gated resolution agent through the shared prepare step (#658) ──────
+    // The SAME governed role the fleet uses (allowedTools = gated tools only, Task disallowed),
+    // its writes jailed to the worktree (gated_write, layer-1, is its only mutation path) and the
+    // other project repos added READ-ONLY. The session temp dir is RAII-managed inside
+    // `Prepared::session` (ARCH-RESOURCE-LIFECYCLE-1). LIFECYCLE-7: the run's heartbeat keeps
+    // last_activity_ms fresh while the resolver streams output.
+    let task = resolve_prompt(
+        &story_id,
+        pr_number,
+        &target_branch,
+        &review_comments,
+        &failing_checks,
+        grounding.as_deref(),
+    );
+    let ctx = resolve_context(&run_id, &story_id, task, &model, &dir, &read_dirs);
+    let prepared = match crate::run_engine::prepare(&ctx, &runs).await {
+        Ok(p) => p,
         Err(e) => {
-            fail(&runs, &uow, format!("gateway binary missing: {e}"));
+            fail(&runs, &uow, e.sentence("resolver"));
             return;
         }
     };
-    // The SAME governed role the fleet uses: allowedTools = gated tools only, Task disallowed.
-    let role = match governed_role("PrFeedbackResolver").await {
-        Ok(r) => r,
-        Err(e) => {
-            fail(
-                &runs,
-                &uow,
-                format!("could not build the governed resolver role: {e}"),
-            );
-            return;
-        }
-    };
-    // Jail the agent's writes to the worktree via the session worktree: gated_write
-    // (layer-1) is its only mutation path, confined to this UoW's worktree.
-    // The session temp dir is RAII-managed inside SessionSpawn._dir (ARCH-RESOURCE-LIFECYCLE-1).
-    // MULTI-REPO READ: sibling project-repo clones are added READ-ONLY; they don't widen the
-    // write jail (still `dir`). Drop `dir` to avoid a dup `--add-dir`.
-    let sibling_read_dirs: Vec<std::path::PathBuf> = read_dirs
-        .iter()
-        .filter(|d| d.as_path() != dir.as_path())
-        .cloned()
-        .collect();
-    let spawn = match prepare_session(
-        &gateway_bin,
-        &role,
-        Some(dir.as_path()),
-        &sibling_read_dirs,
-        None,
-    ) {
-        Ok(s) => s,
-        Err(e) => {
-            fail(
-                &runs,
-                &uow,
-                format!("could not prepare the resolver session: {e}"),
-            );
-            return;
-        }
-    };
-    // LIFECYCLE-7: wire the run's activity heartbeat so the resolver's streamed output keeps
-    // last_activity_ms fresh throughout its (potentially long) execution and a healthy run is
-    // not reported stalled. Mirrors update_branch_run / investigation_run.
-    let store_hb = runs.clone();
-    let rid_hb = run_id.clone();
-    let on_activity: HeartbeatFn = Arc::new(move || store_hb.touch_activity(&rid_hb, None));
-    let driver = spawn
+    let role = prepared.role;
+    let driver = prepared
+        .session
         .driver
-        .with_model(&model)
-        .with_on_activity(on_activity);
+        .with_model(&ctx.model)
+        .with_on_activity(prepared.on_activity);
 
     event(
         &runs,
@@ -343,15 +337,7 @@ pub async fn execute_pr_resolve_run(
         ),
     );
 
-    let task = resolve_prompt(
-        &story_id,
-        pr_number,
-        &target_branch,
-        &review_comments,
-        &failing_checks,
-        grounding.as_deref(),
-    );
-    if let Err(e) = driver.run(&role, &task).await {
+    if let Err(e) = driver.run(&role, &ctx.brief).await {
         fail(&runs, &uow, format!("resolution agent failed: {e}"));
         return;
     }

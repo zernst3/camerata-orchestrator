@@ -351,6 +351,14 @@
       ]
     }
   ],
+  "finder_rule_index": [
+    {
+      "repo": "acme-web",
+      "rules_asked": 40,
+      "not_applicable": 9,
+      "not_applicable_from_index": 6
+    }
+  ],
   "duplicate_checks": {
     "pairs": [
       {

@@ -431,7 +431,8 @@ impl ModelsRecord {
     /// pieces are replayed under the check they were answered under: a piece answered from the
     /// whole checklist read no rule file, so checking it with the index on would leave every
     /// rule of it not completed on every resume. A run saved before the setting was recorded
-    /// reads as off.
+    /// reads as off. Call it after [`Self::hold_finder`]: a run held to the engine reads no
+    /// checklist, so the value is held but no note is returned (#885).
     pub fn hold_finder_rule_index(
         &self,
         controls: &mut crate::cost_cap::RunControls,
@@ -439,7 +440,9 @@ impl ModelsRecord {
         let recorded = self.finder_rule_index;
         let differs = controls.review.finder_rule_index != recorded;
         controls.review.finder_rule_index = recorded;
-        differs.then(|| {
+        let reads_a_checklist =
+            controls.finder == crate::ai_audit::agent_finder::FinderChoice::Agent;
+        (differs && reads_a_checklist).then(|| {
             format!(
                 "The rule index stays {}, the setting this run started with.",
                 if recorded { "on" } else { "off" }
@@ -2452,6 +2455,11 @@ pub struct InspectionSummary {
     /// The refusal for [`Self::other_build`], in the words a resume would refuse with
     /// ([`engine_pin::other_build_refusal`]), naming the kept folder when it is known.
     pub build_refusal: Option<String>,
+    /// Whether the app offers "Delete source" on this row (#889): no project owns the run and it
+    /// kept a list of Claude Code sessions. The list route clears it for a run imported into a
+    /// project (that project's own delete reaches its sessions) and for a live run.
+    #[serde(default)]
+    pub can_delete_source: bool,
 }
 
 /// Every saved inspection under `root` that `belongs` to the project being asked about, newest
@@ -2505,11 +2513,19 @@ pub fn list_inspections_in(
                 built_from: record.pin.as_ref().and_then(|p| p.build.built_from.clone()),
                 other_build,
                 build_refusal,
+                can_delete_source: record.project_id.is_none()
+                    && status != InspectionStatus::Live
+                    && crate::session_lists::run_list_path(&dir).is_file(),
             })
         })
         .collect();
     out.sort_by(|a, b| b.id.cmp(&a.id));
     out
+}
+
+/// Load the record of the saved run in folder `dir` without taking its lock.
+pub fn read_record_in(dir: &Path) -> Result<RunRecord, RunStoreError> {
+    load_record(dir)
 }
 
 /// Load a saved run's record without taking its lock.
@@ -3097,11 +3113,26 @@ pub fn runs_of_project(
 /// is deleted only when a newer complete run exists for the same commits, and neither a run a
 /// live process works on nor a client engagement's run (it holds the sealed report the app
 /// imports) is ever deleted here. Returns the ids deleted.
-pub fn prune_runs(project_key: &str, keep: usize) -> Vec<String> {
-    prune_runs_in(&runs_dir(), project_key, keep)
+///
+/// `claude_dir` is Claude Code's session folder: a run's Claude Code sessions are removed before
+/// its folder (#889), because the folder holds the only list of their ids. A run whose sessions
+/// cannot all be removed (or whose list cannot be read, or that names sessions when there is no
+/// folder to remove them from) is kept, and the cleanup tries it again next time.
+pub fn prune_runs(project_key: &str, keep: usize, claude_dir: Option<&Path>) -> Vec<String> {
+    prune_runs_in_with(&runs_dir(), project_key, keep, claude_dir)
 }
 
+/// [`prune_runs_in_with`] for runs that name no Claude Code session (what the cleanup tests use).
 pub fn prune_runs_in(root: &Path, project_key: &str, keep: usize) -> Vec<String> {
+    prune_runs_in_with(root, project_key, keep, None)
+}
+
+pub fn prune_runs_in_with(
+    root: &Path,
+    project_key: &str,
+    keep: usize,
+    claude_dir: Option<&Path>,
+) -> Vec<String> {
     let mut runs: Vec<RunRecord> = list_runs_in(root)
         .into_iter()
         .filter(|r| r.project_key == project_key)
@@ -3144,9 +3175,17 @@ pub fn prune_runs_in(root: &Path, project_key: &str, keep: usize) -> Vec<String>
         let Ok(run) = load_record(&dir) else {
             continue;
         };
-        // The record goes first, under the lock: from then on the folder is no run anything can
+        if !deletable(&run, newer) {
+            continue;
+        }
+        // The run's Claude Code sessions go first (#889): its folder holds the only list of
+        // their ids, so a run whose sessions cannot all be removed stays, ids and all.
+        if crate::client_source::run_sessions::remove_listed_sessions(claude_dir, &dir).is_err() {
+            continue;
+        }
+        // The record goes next, under the lock: from then on the folder is no run anything can
         // open or list, even if the rest of it cannot be deleted.
-        if deletable(&run, newer) && std::fs::remove_file(dir.join("run.json")).is_ok() {
+        if std::fs::remove_file(dir.join("run.json")).is_ok() {
             let _ = std::fs::remove_dir_all(&dir);
             deleted.push(run.run_id.clone());
         }

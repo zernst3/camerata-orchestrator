@@ -11,13 +11,13 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 
-use super::guard::{guard, GuardedTarget, Intent};
-use super::purge::{execute, plan};
+use super::guard::{guard, leftovers_target, GuardedTarget, Intent};
+use super::purge::{execute, plan, plan_leftovers};
 use super::records::{
     format_bytes, group_thousands, now_rfc3339, residual_other_projects, DeletionRecord,
-    PurgeOutcome, PurgedItem, PurgedKind, RecordNotSaved, METHOD_SENTENCE, RESIDUAL_BACKUPS,
-    RESIDUAL_EXCERPTS, RESIDUAL_MODEL_SESSIONS, RESIDUAL_MOVED_CHECKOUT, RESIDUAL_UNCOMMITTED,
-    RESIDUAL_UNRECORDED_SESSIONS, RESIDUAL_UNTRACKED_SESSIONS,
+    PurgeOutcome, PurgedItem, PurgedKind, RecordNotSaved, RetriedItem, METHOD_SENTENCE,
+    RESIDUAL_BACKUPS, RESIDUAL_EXCERPTS, RESIDUAL_MODEL_SESSIONS, RESIDUAL_MOVED_CHECKOUT,
+    RESIDUAL_UNCOMMITTED, RESIDUAL_UNRECORDED_SESSIONS, RESIDUAL_UNTRACKED_SESSIONS,
 };
 use super::status::{inspected_entry, project_and_repo, source_status, RepoSourceStatus};
 use super::Refusal;
@@ -56,15 +56,189 @@ pub async fn delete_source(
     req: &DeleteRequest,
 ) -> Result<DeleteOutcome, Refusal> {
     let (project, repo) = project_and_repo(state, project_id, repo_param)?;
+    let mut standing: Option<DeletionRecord> = None;
     if let RepoSourceStatus::Deleted { record_id, .. } =
         source_status(state, &project.id, &repo).await
     {
         if let Some(record) = state.source_records.deletion(&project.id, &record_id) {
-            return Ok(DeleteOutcome::AlreadyDeleted(Box::new(record)));
+            // A deletion that could not remove a Claude Code session file, or the run folder or
+            // list that holds its ids, is finished by asking again (#889): those are kept until
+            // every session they name is clear, and the checkout being gone does not end it.
+            if !left_session_items(&record) {
+                return Ok(DeleteOutcome::AlreadyDeleted(Box::new(record)));
+            }
+            standing = Some(record);
         }
     }
 
     let requested_at = now_rfc3339();
+    let Some(standing) = standing else {
+        return full_delete(state, project_id, repo_param, req, requested_at).await;
+    };
+    // The retry is built from the standing record, never from the repo's folder setting of today.
+    let target =
+        leftovers_target(state, project_id, repo_param, &req.confirm, &standing.path).await?;
+    let purge_plan = plan_leftovers(state, &target, &standing).await;
+    let items = execute(state, &target, purge_plan).await;
+    forget_cleared_sessions(state, project_id, &items);
+    let record = carry_forward(standing, items, now_rfc3339());
+    let partial = record.items.iter().any(|i| !i.outcome.is_clear());
+    match state.source_records.replace_deletion(project_id, record) {
+        Ok(record) => Ok(DeleteOutcome::Done {
+            record: Box::new(record),
+            partial,
+            record_not_saved: None,
+        }),
+        Err(unsaved) => {
+            let RecordNotSaved { record, error } = *unsaved;
+            tracing::error!(error = %error, "could not persist the deletion record");
+            Ok(DeleteOutcome::Done {
+                record: Box::new(record),
+                partial,
+                record_not_saved: Some(error.to_string()),
+            })
+        }
+    }
+}
+
+/// The ids on the project's inspections are forgotten once every session file is clear, so the
+/// next deletion of another repo of the project does not list them again.
+fn forget_cleared_sessions(state: &AppState, project_id: &str, items: &[PurgedItem]) {
+    let cleared_sessions: Vec<String> = state
+        .inspections
+        .list(project_id)
+        .into_iter()
+        .flat_map(|e| e.model_sessions)
+        .map(|s| s.session_id)
+        .collect();
+    if !cleared_sessions.is_empty() && items_clear(items, PurgedKind::ModelSessionFile) {
+        if let Err(e) = state
+            .inspections
+            .forget_model_sessions(project_id, &cleared_sessions)
+        {
+            tracing::warn!(error = %e, "could not persist the cleared model-session ids");
+        }
+    }
+}
+
+/// The standing record with a retry's items folded in: everything the first attempt recorded
+/// stays (the checkout, the origin, HEAD, every item and its outcome); an uncleared item the retry
+/// reached takes the retry's outcome and keeps the first attempt's words in `retried`. An item the
+/// retry added that is not clear is kept too, so the record never reads clean with a file left; one
+/// the retry removed is listed; one that was already clear is not. The totals are recomputed and the
+/// retry's date is added.
+fn carry_forward(mut record: DeletionRecord, retry: Vec<PurgedItem>, at: String) -> DeletionRecord {
+    let first_attempt_at = record
+        .later_attempts
+        .last()
+        .cloned()
+        .unwrap_or_else(|| record.completed_at.clone());
+    // The session id a path names: `<id>` (a folder) and `<id>.jsonl` (a file) are one id.
+    fn session_id(path: &str) -> String {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        name.strip_suffix(".jsonl").unwrap_or(&name).to_string()
+    }
+    fn reason_of(item: &PurgedItem) -> String {
+        match &item.outcome {
+            PurgeOutcome::Failed { error } => error.clone(),
+            PurgeOutcome::Skipped { reason } => reason.clone(),
+            _ => "not removed".to_string(),
+        }
+    }
+    let note = |record: &mut DeletionRecord, i: usize, outcome: PurgeOutcome| {
+        let old = &record.items[i];
+        let entry = RetriedItem {
+            kind: old.kind,
+            path: old.path.clone(),
+            first_attempt_at: first_attempt_at.clone(),
+            first_reason: reason_of(old),
+            retried_at: at.clone(),
+        };
+        record.retried.push(entry);
+        record.items[i].outcome = outcome;
+    };
+    for new in retry {
+        // The exact path first; a session item otherwise by its id. A pattern (`*` in the path)
+        // stands for every file of that id, so it settles every uncleared item of the id.
+        let exact = record
+            .items
+            .iter()
+            .position(|o| !o.outcome.is_clear() && o.kind == new.kind && o.path == new.path);
+        let hits: Vec<usize> = match exact {
+            Some(i) => vec![i],
+            None if new.kind == PurgedKind::ModelSessionFile => {
+                let id = session_id(&new.path);
+                let pattern = new.path.contains('*');
+                let mut found: Vec<usize> = record
+                    .items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| {
+                        !o.outcome.is_clear()
+                            && o.kind == PurgedKind::ModelSessionFile
+                            && session_id(&o.path) == id
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                if !pattern {
+                    found.truncate(1);
+                }
+                found
+            }
+            None => Vec::new(),
+        };
+        if hits.is_empty() {
+            if !new.outcome.is_clear() || new.outcome == PurgeOutcome::Removed {
+                record.items.push(new);
+            }
+            continue;
+        }
+        for i in hits {
+            note(&mut record, i, new.outcome.clone());
+        }
+    }
+    // A session item that stands for a list or a run whose list could not be read is settled by
+    // that list or run once it is clear.
+    for i in 0..record.items.len() {
+        if record.items[i].outcome.is_clear()
+            || record.items[i].kind != PurgedKind::ModelSessionFile
+        {
+            continue;
+        }
+        let path = std::path::PathBuf::from(&record.items[i].path);
+        let settled = record.items.iter().find_map(|h| {
+            let holder = matches!(h.kind, PurgedKind::SavedRun | PurgedKind::ModelSessionList)
+                && h.outcome.is_clear()
+                && (std::path::Path::new(&h.path) == path
+                    || path.parent() == Some(std::path::Path::new(&h.path)));
+            holder.then(|| h.outcome.clone())
+        });
+        if let Some(outcome) = settled {
+            note(&mut record, i, outcome);
+        }
+    }
+    record.later_attempts.push(at.clone());
+    let (files, bytes) = record
+        .items
+        .iter()
+        .filter(|i| i.outcome == PurgeOutcome::Removed)
+        .fold((0, 0), |(f, b), i| (f + i.files, b + i.bytes));
+    record.total_files = files;
+    record.total_bytes = bytes;
+    record
+}
+
+/// The first deletion of a repo's source (the guard, the plan, the purge, a new record).
+async fn full_delete(
+    state: &AppState,
+    project_id: &str,
+    repo_param: &str,
+    req: &DeleteRequest,
+    requested_at: String,
+) -> Result<DeleteOutcome, Refusal> {
     let target = guard(
         state,
         project_id,
@@ -82,24 +256,7 @@ pub async fn delete_source(
         .iter()
         .any(|s| s.item.kind == PurgedKind::ModelSessionFile);
     let items = execute(state, &target, purge_plan).await;
-
-    // The session files are gone (or were never there): forget the ids so the next deletion of
-    // another repo of this project does not list them again.
-    let cleared_sessions: Vec<String> = state
-        .inspections
-        .list(project_id)
-        .into_iter()
-        .flat_map(|e| e.model_sessions)
-        .map(|s| s.session_id)
-        .collect();
-    if !cleared_sessions.is_empty() && items_clear(&items, PurgedKind::ModelSessionFile) {
-        if let Err(e) = state
-            .inspections
-            .forget_model_sessions(project_id, &cleared_sessions)
-        {
-            tracing::warn!(error = %e, "could not persist the cleared model-session ids");
-        }
-    }
+    forget_cleared_sessions(state, project_id, &items);
 
     let completed_at = now_rfc3339();
     let record = build_record(
@@ -129,6 +286,18 @@ pub async fn delete_source(
             })
         }
     }
+}
+
+/// Whether the record has a Claude Code session file, session list or saved run that could not be
+/// removed (#889).
+pub(super) fn left_session_items(record: &DeletionRecord) -> bool {
+    record.items.iter().any(|i| {
+        !i.outcome.is_clear()
+            && matches!(
+                i.kind,
+                PurgedKind::ModelSessionFile | PurgedKind::ModelSessionList | PurgedKind::SavedRun
+            )
+    })
 }
 
 /// Whether every item of `kind` ended up clear (removed or already absent).
@@ -187,6 +356,8 @@ async fn build_record(
         residuals,
         camerata_version: env!("CARGO_PKG_VERSION").to_string(),
         machine: machine_name().await,
+        later_attempts: Vec::new(),
+        retried: Vec::new(),
     }
 }
 

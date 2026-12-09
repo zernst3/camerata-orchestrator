@@ -469,6 +469,46 @@ async fn a_client_lock_refusal_is_shown_as_the_servers_own_refusal_not_a_backend
     );
 }
 
+/// #885: the operator clicks Run inspection and Start, the job polls as failed with the rule index
+/// refusal, and the banner shows the server's whole text under the refusal heading with no backend
+/// and models hint (that advice is wrong for this refusal).
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_rule_index_refusal_is_shown_as_the_servers_own_refusal_with_no_backend_hint() {
+    let refusal = camerata_server::client_lock::RULE_INDEX_REFUSAL;
+    let server = MockServer::start().await;
+    stub_for_a_scan_run(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/audit/job/job-9"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(job_poll(
+            "failed",
+            &serde_json::Value::Null,
+            Some(refusal),
+        )))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+    let mut vdom = VirtualDom::new(results_with_a_selected_rule);
+    let mut wired = Wired::default();
+    wired.take(&vdom.rebuild_to_vec());
+    pump_wired(&mut vdom, &mut wired, 800).await;
+    wired.click_tour(&vdom, "run-inspection");
+    pump_wired(&mut vdom, &mut wired, 1_500).await;
+    wired.click_preflight_start(&vdom);
+    pump_wired(&mut vdom, &mut wired, 3_000).await;
+
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("Refused for a client engagement"), "{html}");
+    assert!(
+        html.contains(&crate::delivery_notice::click_support::escaped(refusal)),
+        "{html}"
+    );
+    assert!(!html.contains("Scan failed"), "{html}");
+    assert!(!html.contains("onboard-gate-hint"), "{html}");
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_run_mode_options_say_what_is_true_of_the_engine() {
