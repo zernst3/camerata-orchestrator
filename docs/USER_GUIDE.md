@@ -186,6 +186,53 @@ The reader asks again only when the reader itself is rebuilt differently (a Rust
 update, or a different build mode); run step 2 again then. Setting `CAMERATA_NO_KEYCHAIN=1`
 turns all of this off.
 
+### Container tool (for a client's tests)
+
+Not in the app yet: the container runner is built, and the run settings that select it are being
+built. When they land, a client's code is never built or tested on your machine directly: when a
+client Fix run checks its work, the client's install, build and tests run in a container. Install
+one Docker-compatible tool: **OrbStack**, **Colima** and **Docker Desktop** each give you the
+`docker` command; **Podman** and **nerdctl** work too. Start it before the run. If you use Podman
+or nerdctl, set the container command to `podman` or `nerdctl`.
+
+What the container gets: a copy of the repository (not your checkout itself; the copy is deleted
+afterwards) without its git data and none of your environment variables. Files that are secret by
+convention stay out of the copy: `.env` files, keys and certificates, private SSH keys,
+`.git-credentials`, `.netrc`, `.pypirc`, the registry configs `.npmrc` and `.yarnrc.yml` (they
+often hold a registry token) and any file with "secret" or "credentials" in its name unless it
+has a source code extension (`config/secrets.yml`, `secrets.tfvars`, `credentials.json` and a
+bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). A job can opt a named left-out file back
+in, for a private registry or a test fixture that really needs it. The run record names every file
+left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
+and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A
+client test that needs a `.env.test` file must create it itself. Before anything is copied, the
+container command must answer with a container engine's version: a command that only exits
+cleanly (`true`, `echo`) is refused with "not a container engine".
+
+Only the install step has network, and it can reach anything your machine can reach, including
+services running on your machine; the build and the tests run with none. Each step runs in its own
+container, and only the copy of the repository carries over from one step to the next, so the
+install step must put what the build and the tests need inside the project folder (`npm ci` does;
+for pip, cargo, Go, Maven or Bundler, point the tool's install folder into the project).
+
+Each step has a time limit; a step past it is stopped and the run says "Could not run: timed out
+after N minutes." A step that writes more than the copy size cap into its copy is stopped the same
+way. The cap measures the copy of the repository only: what a step writes elsewhere in its
+container (`/tmp`, its home folder) is not measured, so the cap does not bound the disk, and the
+container runner is not used on a client inspection until that is bounded. The output the step wrote
+before it was stopped is kept for you in the run record; the client never sees it. Stopping a run
+part way also stops and removes its container, and only then deletes the copy. With Colima, the copy
+is made in your system's temporary folder, which Colima does not share by default; if a run says
+the container could not see the copy, share that folder with Colima or use OrbStack or Docker
+Desktop.
+
+Readiness will show a **Container tool** row (found, with the tool's name, or blocked with what to
+install or start) before any model call, a client run that asks to test on your machine will be
+refused with "Client tests run only in a container." and **Settings, This project, Limits** will
+hold the container command, the install timeout (default 10 minutes), the test timeout (default 15
+minutes), the output size cap (default 1 MiB), the container's memory (default 4096 MiB), CPU
+(default 2) and process (default 512) limits and the copy size cap (default 10 GiB).
+
 **Local-first:** Camerata stores only configs + pointers (JSON in the operator's OS app-data dir:
 `projects.json`, `settings.json`, and one `onboarding-draft-<project>.json` per project); the repo code lives on the operator's own
 machine. Each repo a project references must resolve to a local git checkout (see §5).

@@ -623,6 +623,151 @@ deterministic process rules (`PROCESS-*`) over commit/PR/branch metadata — the
 fourth enforcement point distinct from the content-layer `CheckRunner`. This gates
 the metadata of the commit or PR Camerata is about to perform.
 
+### The container check runner (`crates/checks/src/container_runner.rs`, #671)
+
+A second `CheckRunner` for client code. The host runners (the manifest runner and the language
+runners above) run `sh -c` in the worktree with the inherited environment; on a client engagement
+that would run the client's install scripts and tests on the operator's machine with the
+operator's variables. `ContainerCheckRunner` runs the same three steps in a container instead,
+with any Docker-compatible command line (`docker` from OrbStack, Colima or Docker Desktop,
+`podman` or `nerdctl`, set by the container command setting).
+
+- **Copy, not mount** (`container_runner/copy.rs`). The worktree is copied to a temporary folder
+  that is deleted when the check ends (on the blocking pool; a failed deletion is logged and
+  recorded in the run record's cleanup warnings).
+  `.git` (a folder, or the file of a linked worktree), `node_modules`, `target`, `.venv`,
+  `__pycache__` and Camerata's own shared target and worktree folders are left out, at any depth.
+  Files that are secret by convention are left out too, because the install step has network
+  (`exclusion_rule`, the product owner's list for #671 rounds 2 and 3): `.env` and `.env.*`;
+  `.pem`, `.key`, `.p12` and `.pfx`; `id_rsa` and `id_ed25519`; `.git-credentials` (always);
+  `.netrc` and `.pypirc`; the registry configs `.npmrc` and `.yarnrc.yml`; and any file with
+  `secret` or `credentials` in its name UNLESS its extension is in `SOURCE_EXTENSIONS`, one list
+  for both words (so `config/secrets.yml`, `secrets.tfvars`, `.secrets`, `credentials.json` and a
+  bare `secrets` stay out, and `src/secrets_manager.rs`, `src/credentials.rs`,
+  `credentials.spec.ts` and `tests/test_secret_rotation.py` are copied, so a build does not
+  break and a test is not skipped without a word). The rule leaves out what it does not know. A
+  job opts any named left-out file back in with `ContainerJob::opt_in_files` (a path from the
+  worktree root, or a bare name matched at any depth); `CopyOptions::opt_in` carries it to the
+  copy. Every file left out is named with the rule that matched (`WorktreeCopy::left_out`, sorted
+  by path), every file opted in is listed the same way (`WorktreeCopy::opted_in`) and every entry
+  that opted nothing in (a typo, a wrong folder) is named (`WorktreeCopy::opt_in_unmatched`). Grounding keeps its own, wider list out of prompts
+  (`grounding.rs`). Links are copied as links and never followed, so a link to a file outside the
+  worktree copies nothing of it. The copy carries a marker file (`.camerata-copy-check`).
+- **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>
+  --network <bridge|none> --pull <missing|never> --memory <cap> --memory-swap <cap> --cpus <cap>
+  --pids-limit <limit> --security-opt no-new-privileges --mount type=bind,source=<copy>,target=/workspace --workdir
+  /workspace --entrypoint sh <image> -c <script>`. No `--env`, `--env-file` or host variable is
+  ever passed. Install runs on the bridge network; build and tests run with `--network none`. The
+  job's first phase may pull the image (`--pull missing`; pulling is the engine's request, so an
+  offline first phase can still pull), the later phases use it as it is (`--pull never`). The
+  script first joins stderr to stdout (`exec 2>&1`, so the output keeps its order), then checks
+  the marker is visible (exit 97 with a fixed line when it is not, so an engine that mounts an
+  empty folder in place of the copy is a "could not run", never a pass), then runs the job's
+  command. `forbidden_arg` reads the finished option list before every spawn and refuses any
+  option `run_args` does not emit (so `-e`, `--env*`, `-v`, `--privileged`, `--user`,
+  `--cap-add` and the rest are refused wherever they stand before the image), a network other
+  than `none` or `bridge`, a security option other than `no-new-privileges`, a process limit
+  that is missing or not a whole number above zero (`-1` and `0` mean no limit to the engines),
+  and a second mount or one not shaped `type=bind,source=<absolute path>,target=/workspace`. `cli_env` gives the command line itself only `PATH`, `HOME`,
+  `TMPDIR`, `XDG_RUNTIME_DIR` and the engine address variables (`DOCKER_HOST`, `DOCKER_CONTEXT`,
+  `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `CONTAINER_HOST`,
+  `CONTAINER_CONNECTION`, `CONTAINERD_ADDRESS`, `CONTAINERD_NAMESPACE`).
+- **The process seam** (`container_runner/process.rs`). `ContainerCli` is the one place the
+  command line starts; tests hand in a fake. `SystemContainerCli` clears the environment, closes
+  stdin, sets `kill_on_drop` and keeps the tail of each stream within the output cap while still
+  draining it (`TailBuffer`). It also pushes each chunk to the invocation's `LiveTail` as it
+  arrives, so a phase stopped early still leaves its output so far. Two more seam methods serve the
+  stop path and the readiness probe. `start_remove` starts `<command> rm -f <name>` as a plain
+  `std::process::Command` child and returns a `PendingRemoval` (the caller waits on it later), so
+  it can be called from `Drop`, where nothing can be awaited and where a child started now
+  outlives the app. `probe` runs a short question under the version probe deadline.
+- **The engine probe** (`process::ask_engine`, `policy::engine_answer`). Before any copy or
+  container, `check()` asks the container command `info --format '{{.ServerVersion}}'` and, when
+  that gives no version, `version --format '{{.Server.Version}}'` (Podman's own field). Only an
+  answer whose first line is a version (digits and dots, an optional leading `v` and a suffix)
+  counts. `true` (no output) and `echo` (its own arguments) exit 0 for every question and give no
+  version, so a mis-set command is refused with "Could not run: ... not a container engine"
+  before a copy is made, where it would have exited 0 for every phase and "passed" a check that
+  never ran. `probe_container_tool` (the Readiness row) uses the same two questions, and the row's
+  `Found` carries the engine version. Pinned by
+  `echo_and_true_as_the_container_command_are_refused_by_the_real_probe` and
+  `a_container_command_that_is_not_an_engine_is_refused_before_a_copy_or_a_container`.
+- **One container per phase: the install contract.** Each phase is a new container started with
+  `--rm`; the only thing one phase hands the next is `/workspace`. So install must write what
+  build and tests need under `/workspace` (`npm ci` does; `pip install` into site-packages,
+  `~/.cargo`, Go's module cache, `~/.m2`, Bundler's gem home and `apt-get` do not, and the later
+  phase then fails as the client's code failing). The `ContainerJob` doc comment lists the
+  switches that point each tool at the project folder. Pinned by
+  `each_phase_is_a_fresh_container_that_shares_only_the_copy`. One container per job, with its
+  network removed after install, is decided in #659.
+- **Stopping a phase** (`container_runner/stop.rs`). Each phase races its command line against
+  its timeout (install: the install timeout; build and tests: the test timeout) and against a
+  watch that measures the copy at least a second apart (`copy::dir_size`, links not followed, an entry
+  that vanishes while read skipped, any other read error a stop: an unread size is never taken
+  as small). Past the timeout, or past the copy size cap, the wait is dropped, which kills the
+  command line, and `<command> rm -f <name>` removes the container the engine may still be
+  running (asked twice, two seconds apart, when the engine first says it has no such container:
+  a create request still in flight can make one a moment later). The check returns
+  `Err("Could not run: timed out after N minutes. ...")` or `Err("Could not run: the <phase>
+  step wrote past the copy size cap of 10 GiB ...")`; when the removal fails the sentence names
+  the command to remove it by hand. The output so far is the operator's: it goes, redacted, to
+  the run record and the log; the sentence never quotes it. A check dropped mid-phase (an
+  operator stop, a forced stop, a task abort, any quit that drops the running check) or a panic in it still removes
+  the container: `RemoveOnDrop` is armed for each phase until its command line ends on its own
+  (when `--rm` removes it) and, when dropped armed, STARTS the `rm -f` child process right in
+  `Drop` through `ContainerCli::start_remove` (a started child outlives the app; a thread would
+  not), and hands the pending removal to `CopyGuard`. `CopyGuard` owns the check's copy: on a
+  normal end `finish` deletes it on the blocking pool; when the check is dropped it deletes it on
+  its own thread only AFTER the pending removals have answered, so a container still running
+  cannot write into a folder being deleted. A failed delete, and a removal that failed, are
+  logged and added to the run record's `cleanup_warnings`. Pinned by
+  `a_dropped_check_deletes_its_copy_only_after_the_container_removal_answers` (the copy exists
+  when the removal is asked for and is gone after it answers), `a_copy_that_cannot_be_deleted_...`
+  (both ends) and `a_removal_started_in_drop_outlives_a_process_that_exits_at_once` (a helper
+  process drops the guard and exits at once; the removal it started still finishes). An app that
+  quits while a removal is under way keeps the removal but not the copy deletion: HARDENING.md
+  section 5 lists that and the process killed outright, which runs no code at all (an app that exits without dropping its running check is the same case; #659 must make the quit path drop it). The size
+  watch measures the copy only (at least a second apart); the container's own filesystem is not
+  measured, an open item there.
+- **The run record** (`container_runner/record.rs`). `ContainerCheckRunner::last_record` is the
+  operator's record of the last check, cleared when the next check starts. It names every file
+  left out with its rule, lists every file the job opted in, names the engine command and the
+  version it reported and keeps any cleanup warning, any opt-in entry that matched nothing and the phase that was stopped, with its
+  redacted tail. When a phase fails, the left-out files are also added to the
+  diagnostics, one line each ("Left out of the container's copy: <path> (<rule>)", the first 20,
+  then a count), so the agent can tell a test that read a left-out file from its own failure.
+  Part c (#659) saves the record with the run.
+- **Outcome.** A phase that exits 0 passes. A phase that runs and fails is a violation under
+  `LAYER2-CONTAINER-INSTALL-1`, `LAYER2-CONTAINER-BUILD-1` or `LAYER2-CONTAINER-TEST-1` with its
+  output as diagnostics, followed by the phase line (`$ tests in <image> (exit N)`, last so the
+  capped tail keeps it), and the phases after it are not run. Exit 137 adds "killed, possibly at
+  the memory cap". Every way the check cannot run is an `Err` (fail closed): unusable settings,
+  a command line that cannot start, an engine error (`is_engine_error`: exit 125, a first line
+  with "Error response from daemon" or nerdctl's `level=fatal`, or exit 126 or 127 when the
+  runtime could not execute `sh`), the copy not visible, a command line ended by a signal, a
+  timeout, a copy past the copy size cap or one whose size cannot be read. All output, in diagnostics and in
+  error sentences, passes `camerata_secrets::model_input::redact_for_model`, the one redaction
+  checkpoint for text bound for a model.
+- **Policy and readiness** (`container_runner/policy.rs`, pure). `select_check_runner` gives a
+  client (or unknown) engagement the container runner or a refusal, never the host runner: asking
+  for the host is refused with "Client tests run only in a container.", and a container tool that
+  is not ready is a refusal with its reason, not a move to the host. `container_tool_ready` turns
+  the answers of `<command> --version` and the engine probe into the Readiness row (found, with the
+  command, its version line and the engine's version; or blocked, with the install sentence,
+  "engine is not running", "did not answer" or "not a container engine"). `probe_container_tool` does that probing (each under the version probe
+  deadline; a container command that is empty or holds arguments is blocked with the Settings
+  sentence before anything runs) and starts no container and calls no model.
+- **Settings** (`container_runner/settings.rs`). Container command (`docker`), install timeout
+  (10 minutes), test timeout (15 minutes), output size cap (1 MiB), memory cap (4096 MiB, at least
+  256), CPU cap (2), process limit (512) and copy size cap (10 GiB), each with help text
+  (`setting_help`); a zero value is refused before any container starts. The limits registry
+  (#673, `camerata_api_types::limits`) holds the limits a run reads at its start; these move into
+  it with the run policy wiring (#659), when a run first reads them.
+
+Not wired yet: the run policy (#659) selects this runner for a client Fix run and shows the
+Readiness row and the Settings rows. The real arm64 container run is checked on the Mac gate; the
+tests here use a fake command line and `sh`.
+
 ### Layer-2 bootstrap bypass (`skip_layer2`)
 
 Layer 2 is fail-closed: a repo with a manifest but no lint/test wired returns
