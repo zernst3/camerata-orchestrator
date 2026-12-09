@@ -67,6 +67,12 @@ pub const APP_ROUTER_COMPONENT: &str = "this file's package has an app router, s
      src/components/ file without \"use client\" is a server component unless a client \
      component imports it, and the imports do not show which";
 
+/// Why a `src/components/` file of a package an app router package depends on is not
+/// determined.
+pub const APP_ROUTER_DEPENDENCY: &str = "an app router package depends on this file's package, \
+     so a src/components/ file without \"use client\" is a server component unless a client \
+     component imports it, and the imports do not show which";
+
 /// Why a file imported from both sides is not determined.
 pub const BOTH_SIDES: &str = "the file is imported by both browser code and server code, so it \
      may run on both sides";

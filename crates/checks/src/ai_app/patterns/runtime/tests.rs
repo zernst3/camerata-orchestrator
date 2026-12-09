@@ -290,6 +290,7 @@ fn a_file_belongs_to_the_nearest_package_json_above_it() {
             "package.json",
             "{\"devDependencies\": {\"vite\": \"5.0.0\"}}",
         ),
+        ("index.html", "<div id=\"root\"></div>\n"),
         ("tools/package.json", "{}"),
         ("node_modules/x/package.json", "{}"),
     ]);
@@ -306,18 +307,26 @@ fn a_file_belongs_to_the_nearest_package_json_above_it() {
 
 // ── Single-page apps (#786, input from PR 807 on #458) ─────────────────────────────────────
 
+/// The runtime of `path` in a `web/` package with `manifest` and both HTML entries (Vite's
+/// `index.html` and Create React App's `public/index.html`), so only the manifest decides.
 fn spa(manifest: &str, path: &str) -> Fact<Runtime> {
-    let files = repo(&[("web/package.json", manifest), (path, "export {};\n")]);
-    RepoRuntimes::new(&files).runtime_of(path)
+    spa_with(manifest, &["web/index.html", "web/public/index.html"], path)
+}
+
+/// [`spa`] with only the HTML entries named.
+fn spa_with(manifest: &str, entries: &[&str], path: &str) -> Fact<Runtime> {
+    let mut pairs: Vec<(&str, &str)> = vec![("web/package.json", manifest), (path, "export {};\n")];
+    pairs.extend(entries.iter().map(|e| (*e, "<div id=\"root\"></div>\n")));
+    RepoRuntimes::new(&repo(&pairs)).runtime_of(path)
 }
 
 #[test]
 fn src_of_a_vite_or_create_react_app_package_is_browser_code() {
     for manifest in [
         "{\"devDependencies\": {\"vite\": \"5.0.0\"}}",
+        "{\"dependencies\": {\"vite\": \"5.0.0\"}}",
         "{\"dependencies\": {\"react-scripts\": \"5.0.1\"}}",
-        "{\"peerDependencies\": {\"vite\": \"5\"}}",
-        "{\"optionalDependencies\": {\"vite\": \"5\"}}",
+        "{\"devDependencies\": {\"react-scripts\": \"5.0.1\"}}",
     ] {
         assert_eq!(
             spa(manifest, "web/src/lib/ask.ts").value(),
@@ -334,7 +343,25 @@ fn src_of_a_vite_or_create_react_app_package_is_browser_code() {
 
 #[test]
 fn a_vite_package_with_a_server_framework_is_not_a_single_page_app() {
-    for framework in ["express", "next", "@remix-run/node", "electron", "hono"] {
+    for framework in [
+        "express",
+        "next",
+        "@remix-run/node",
+        "electron",
+        "hono",
+        // The eleven the EM ruling on PR 908 adds.
+        "wrangler",
+        "@cloudflare/vite-plugin",
+        "vinxi",
+        "@hono/vite-dev-server",
+        "vite-plugin-node",
+        "@vercel/node",
+        "firebase-functions",
+        "@remix-run/express",
+        "@react-router/express",
+        "@analogjs/platform",
+        "@angular/ssr",
+    ] {
         let manifest = format!(
             "{{\"devDependencies\": {{\"vite\": \"5.0.0\"}}, \"dependencies\": {{\"{framework}\": \"1\"}}}}"
         );
@@ -644,4 +671,142 @@ fn importing_celery_or_dramatiq_without_a_task_is_server_code() {
             "{src}"
         );
     }
+}
+
+// ── Round 2 (EM ruling on PR 908) ───────────────────────────────────────────────────────────
+
+/// Must-fix 1: a builder only in `peerDependencies` or `optionalDependencies` (a Vite plugin,
+/// a library) does not make a single-page app.
+#[test]
+fn a_builder_only_in_peer_or_optional_dependencies_is_not_a_single_page_app() {
+    for manifest in [
+        "{\"peerDependencies\": {\"vite\": \"5\"}}",
+        "{\"optionalDependencies\": {\"vite\": \"5\"}}",
+        "{\"peerDependencies\": {\"react-scripts\": \"5\"}}",
+    ] {
+        assert_eq!(
+            spa(manifest, "web/src/lib/ask.ts")
+                .reason()
+                .map(Reason::as_str),
+            Some(NOT_SHOWN),
+            "{manifest}"
+        );
+    }
+}
+
+/// Must-fix 1: a single-page app needs its HTML entry: `<root>/index.html` for Vite,
+/// `<root>/public/index.html` for Create React App. Without it (library mode, a plain Node
+/// package that uses Vite for tests) `src/` is not browser code by that rule.
+#[test]
+fn a_single_page_app_needs_its_html_entry() {
+    let vite = "{\"devDependencies\": {\"vite\": \"5.0.0\"}}";
+    let cra = "{\"dependencies\": {\"react-scripts\": \"5.0.1\"}}";
+    let at = "web/src/lib/ask.ts";
+    assert_eq!(
+        spa_with(vite, &["web/index.html"], at).value(),
+        Some(&Runtime::Browser)
+    );
+    assert_eq!(
+        spa_with(cra, &["web/public/index.html"], at).value(),
+        Some(&Runtime::Browser)
+    );
+    for (manifest, entries) in [
+        (vite, &[][..]),
+        (vite, &["web/public/index.html"][..]),
+        (vite, &["web/src/index.html"][..]),
+        (vite, &["index.html"][..]),
+        (cra, &[][..]),
+        (cra, &["web/index.html"][..]),
+    ] {
+        assert_eq!(
+            spa_with(manifest, entries, at).reason().map(Reason::as_str),
+            Some(NOT_SHOWN),
+            "{manifest} {entries:?}"
+        );
+    }
+}
+
+/// Must-fix 2: a workspace package an app router package depends on holds components the app
+/// router may render as server components, so its `src/components/` keeps the app router
+/// reason. A package nothing with an app router depends on is unchanged.
+#[test]
+fn a_package_an_app_router_package_depends_on_keeps_the_app_router_reason() {
+    let files = repo(&[
+        (
+            "apps/site/package.json",
+            "{\"name\": \"@acme/site\", \"dependencies\": {\"next\": \"15.0.0\", \"@acme/ui\": \"workspace:*\"}}",
+        ),
+        ("apps/site/app/page.tsx", "export {};\n"),
+        ("packages/ui/package.json", "{\"name\": \"@acme/ui\"}"),
+        ("packages/ui/src/components/Button.tsx", "export {};\n"),
+        ("packages/kit/package.json", "{\"name\": \"@acme/kit\"}"),
+        ("packages/kit/src/components/Card.tsx", "export {};\n"),
+    ]);
+    let runtimes = RepoRuntimes::new(&files);
+    assert_eq!(
+        runtimes
+            .runtime_of("packages/ui/src/components/Button.tsx")
+            .reason()
+            .map(Reason::as_str),
+        Some(APP_ROUTER_DEPENDENCY)
+    );
+    assert_eq!(
+        runtimes
+            .runtime_of("packages/kit/src/components/Card.tsx")
+            .value(),
+        Some(&Runtime::Browser)
+    );
+}
+
+/// Must-fix 2, twin: a dev dependency counts too, and a package depended on only by a package
+/// with no app router is unchanged.
+#[test]
+fn only_an_app_router_package_makes_its_dependencies_undetermined() {
+    let files = repo(&[
+        (
+            "apps/site/package.json",
+            "{\"devDependencies\": {\"next\": \"15\", \"@acme/ui\": \"*\"}}",
+        ),
+        ("apps/site/app/layout.tsx", "export {};\n"),
+        (
+            "apps/docs/package.json",
+            "{\"dependencies\": {\"@acme/kit\": \"*\"}}",
+        ),
+        ("packages/ui/package.json", "{\"name\": \"@acme/ui\"}"),
+        ("packages/ui/src/components/Button.tsx", "export {};\n"),
+        ("packages/kit/package.json", "{\"name\": \"@acme/kit\"}"),
+        ("packages/kit/src/components/Card.tsx", "export {};\n"),
+    ]);
+    let runtimes = RepoRuntimes::new(&files);
+    assert!(!runtimes
+        .runtime_of("packages/ui/src/components/Button.tsx")
+        .is_determined());
+    assert_eq!(
+        runtimes
+            .runtime_of("packages/kit/src/components/Card.tsx")
+            .value(),
+        Some(&Runtime::Browser)
+    );
+}
+
+/// Ruling on open question 2: Brython's `browser` module marks Python that may run in the
+/// browser.
+#[test]
+fn python_that_imports_brythons_browser_module_is_not_determined() {
+    for src in [
+        "from browser import document\n",
+        "import browser\n",
+        "from browser.html import DIV\n",
+    ] {
+        assert_eq!(
+            python_runtime("app/x.py", src).reason().map(Reason::as_str),
+            Some(PYTHON_IN_BROWSER),
+            "{src}"
+        );
+    }
+    // Twin: a module that only has browser in a longer name is server code.
+    assert_eq!(
+        python_runtime("app/x.py", "import browser_cookie3\n").value(),
+        Some(&Runtime::Server)
+    );
 }
