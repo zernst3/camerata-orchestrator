@@ -5622,7 +5622,8 @@ prefix the desktop matches.
 **A resume refused for the rule index gives a resume's fix (#885).** A resume keeps the setting the
 run started with, and with the project's Rule index On the lock at the start of the job refuses
 first, so the resume check is reached with the project already Off, or on the Engine finder (where
-`hold_finder` puts the run back on the Agent finder): "set Rule index to Off" would be the wrong advice, and so would the backend and models fix. So `refusal_for_run_models`
+`hold_finder` puts the run back on the Agent finder): "set Rule index to Off" would be the wrong
+advice, and so would the backend and models fix. So `refusal_for_run_models`
 says which kind it refused (`RunModelsRefusal::Models` with its reason, or
 `RunModelsRefusal::RuleIndex`), and both resume callers word it with
 `RunModelsRefusal::worded(model_fix, rule_index_fix)`. A model refusal gets the model fix (the

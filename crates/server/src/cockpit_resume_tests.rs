@@ -1656,9 +1656,10 @@ async fn a_cockpit_resume_is_refused_when_the_kept_group_review_model_is_not_all
 }
 
 /// The whole message a cockpit resume refused for the rule index shows (#885 round 2): the
-/// reason, then the resume's own fix. The project's Rule index is already Off, or the project is on the
-/// Engine finder, on this path (with it On the lock at the top of the job refuses first), and the run keeps the setting it started
-/// with, so "set Rule index to Off" would be the wrong advice; so would the app's model fix.
+/// reason, then the resume's own fix. The project's Rule index is already Off, or the project is
+/// on the Engine finder, on this path (with it On the lock at the top of the job refuses first),
+/// and the run keeps the setting it started with, so "set Rule index to Off" would be the wrong
+/// advice; so would the app's model fix.
 const COCKPIT_RESUME_RULE_INDEX_REFUSAL: &str = "This is a client engagement, so the agent \
      finder's rule index is refused: it is experimental and stays on internal runs until graded \
      runs show it finds as much as the whole checklist. Nothing was read and no model was called. \
