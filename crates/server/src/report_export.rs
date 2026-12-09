@@ -3098,6 +3098,8 @@ mod addition_tests;
 #[cfg(test)]
 mod count_surfaces_drift_tests;
 #[cfg(test)]
+mod framework_citation_golden_tests;
+#[cfg(test)]
 mod counts_surfaces_tests;
 #[cfg(test)]
 mod order_rule_tests;
