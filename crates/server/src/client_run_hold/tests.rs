@@ -197,6 +197,49 @@ async fn a_client_repository_under_an_internal_project_is_refused() {
     }
 }
 
+/// A tracked story of a client engagement's repository (`OWNER/REPO#N`) that is not stored yet
+/// names its repository in its key. Under an internal project every start route refuses it
+/// before the stage moves or a run is made (EM ruling, round 1 on PR 938).
+#[tokio::test]
+async fn a_client_repository_story_not_stored_yet_is_refused_before_anything_starts() {
+    const STORY: &str = "acme/client-shop#7";
+    const SEGMENT: &str = "acme%2Fclient-shop%237";
+    for (run, uri, body, mode) in starts() {
+        let rig = rig(OWN_REPO);
+        rig.state.projects.set_active(&rig.internal);
+        assert!(
+            rig.state.uow.get(STORY).is_none(),
+            "the story is not stored"
+        );
+        let uri = uri.replace(UNIT, SEGMENT);
+        let (status, json) = call(&rig.state, &uri, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{uri}: {json}");
+        assert_eq!(json["refused"], REFUSED, "{uri}: {json}");
+        assert_eq!(
+            json["message"],
+            notice(run, HoldCause::ClientEngagement),
+            "{uri}: {json}"
+        );
+        assert_eq!(
+            json["reason"],
+            HoldCause::ClientEngagement.wire(),
+            "{uri}: {json}"
+        );
+        assert!(
+            rig.state
+                .runs
+                .latest_run_for_story_and_mode(STORY, mode)
+                .is_none(),
+            "{uri}: a run was created"
+        );
+        let stage = rig.state.uow.get(STORY).map(|u| u.stage);
+        assert!(
+            matches!(stage, None | Some(crate::lifecycle::UowStage::Intake)),
+            "{uri}: the story's stage moved to {stage:?}"
+        );
+    }
+}
+
 /// An internal project that also lists a client engagement's repository is refused for the
 /// investigation, which reads every repository of the project.
 #[tokio::test]
