@@ -275,6 +275,15 @@ Four survivors are equivalent and are ledgered here (round 3 restated them again
   name, and no one-letter name is public. The first `+` becoming `-` or `*` is caught by the two
   round 3 tests (a line start far enough into the text that the back scan is capped).
 
+Round 5 added `fragment_phrase_runs` (twelve or more BIP-39 words in a fragment). Of its 40 mutants
+22 were caught, 7 unviable and 6 timed out (a mutated loop step that never ends, which counts as
+caught). Five survived the first run; the tests `a_fragment_phrase_word_glued_to_a_name_character_is_not_a_list_word`
+and `a_fragment_phrase_at_the_end_of_the_text_with_trailing_whitespace_is_masked` killed three. Two
+survivors are equivalent and are ledgered here: `||` becoming `&&` in the end-of-run condition
+`j == i || j >= bytes.len() || !bytes[j].is_ascii_alphabetic()`. A word's end is never followed by a
+letter, so `j == i` already implies the last term, and when the run is not closed there the next
+non-letter byte closes it with the same range.
+
 ## Child process reaping
 
 The first run over the new empty working folder sweep (`api-types/src/claude_cli.rs`) missed
