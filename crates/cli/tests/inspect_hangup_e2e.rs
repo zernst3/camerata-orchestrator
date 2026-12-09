@@ -78,7 +78,8 @@ impl BatchApi for Provider {
 /// The child's half. `once`: set the listener up, say so, then exit 3 on the first stop (0 if
 /// none came within a minute). `printing`: a run holding two live batches whose pipeline thread
 /// never yields again and prints a progress line to stderr every 20 ms once the parent has
-/// closed the terminal (the marker file says so), as a run printing its progress would.
+/// closed the terminal or sent its signal (the marker file says so), as a run printing its
+/// progress would.
 #[test]
 fn hangup_child() {
     let Ok(role) = std::env::var(CHILD) else {
@@ -289,5 +290,48 @@ fn a_closed_terminal_does_not_end_the_stop_before_the_cancels_and_the_note() {
     assert!(
         text.contains("SIGHUP"),
         "the stop note names SIGHUP: {note}"
+    );
+}
+
+/// Only a SIGHUP moves the terminal: after a SIGTERM the terminal is still there, so what the run
+/// prints next still reaches it (found by cargo-mutants on `Signals::next`).
+#[test]
+fn a_sigterm_leaves_the_terminal_where_it_was() {
+    if std::env::var_os(CHILD).is_some() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (master, slave) = terminal();
+    let mut c = child("printing", false, dir.path(), Stdio::from(slave));
+    // Read the terminal until the child is gone (the read then fails).
+    let reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut master = std::fs::File::from(master);
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = master.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            seen.extend_from_slice(&buf[..n]);
+        }
+        String::from_utf8_lossy(&seen).into_owned()
+    });
+    signal(&c, "-TERM");
+    std::thread::sleep(Duration::from_secs(1));
+    std::fs::write(dir.path().join("terminal-closed"), b"").unwrap();
+    let status = exit_within(&mut c, Duration::from_secs(25));
+    if status.is_none() {
+        kill_child(&mut c);
+    }
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(143),
+        "the SIGTERM stop ended the run: {status:?}"
+    );
+    let seen = reader.join().unwrap();
+    assert!(
+        seen.contains("camerata inspect: still working"),
+        "what the run printed after the SIGTERM reached the terminal: {seen:?}"
     );
 }
