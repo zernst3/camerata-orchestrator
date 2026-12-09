@@ -40,7 +40,7 @@ fn base() -> &'static str {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub use dead::DeadApiGuard;
+pub use dead::{refused_calls, DeadApiGuard};
 
 #[cfg(any(test, feature = "test-support"))]
 mod dead {
@@ -49,6 +49,19 @@ mod dead {
 
     /// How many guards are alive in this process.
     static HOLDERS: AtomicUsize = AtomicUsize::new(0);
+
+    /// Every request the listener refused, oldest first (`"POST /v1/messages"`), for the life of
+    /// the process. A caller that absorbs the 403 leaves no other trace; a harness reads this to
+    /// prove no model call was made.
+    static REFUSED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    /// What the dead address has refused so far in this process, oldest first.
+    pub fn refused_calls() -> Vec<String> {
+        REFUSED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 
     /// The variable a test sets on every Camerata binary it starts (the same name as
     /// `camerata_test_env::OFFLINE_ENV` and the server's `pinned_tools::OFFLINE_ENV`).
@@ -145,6 +158,10 @@ mod dead {
             .take(2)
             .collect::<Vec<_>>()
             .join(" ");
+        REFUSED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(call.clone());
         let message = format!(
             "camerata test rig: this test called the Anthropic API ({call}) while the API is \
              pointed at a dead local address. A test that sets the API backend with a test key \

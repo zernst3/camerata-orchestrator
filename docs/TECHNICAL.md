@@ -11243,7 +11243,7 @@ nest; the last drop restores the production host. The shared rigs hold one (`app
 scan rigs in `cockpit_resume_tests.rs`, the rehearsal kit's `Rig`); a test outside them takes its
 own with `let _dead_api = crate::api_base::DeadApiGuard::set();`. The whole-app click-through
 server (`crates/ui/tests/clickthrough/app_server.rs`) is the router in the test's own process and
-holds one too, which is what covers the made-up key and API backend `ready_to_inspect` saves. A
+holds one too, which is what covers the made-up key and API backend `ready_to_inspect` saves. The listener keeps every request it refused (`api_base::refused_calls`), and the click-throughs' `assert_no_model_calls` fails on any of them made after the stack opened, as it does for the refusing proxy: the proxy no longer sees an Anthropic call. A
 Camerata binary a test starts from `CARGO_BIN_EXE_*` is a test build and runs with
 `CAMERATA_OFFLINE` set (`camerata_test_env::offline_command`); in a test build that switch alone
 selects the same address. The one exception is the click-throughs' review mount: its
@@ -11257,7 +11257,7 @@ fails closed); a plain `cargo build` has no such meaning. An explicit mock URL
 offline switch's second meaning are compiled only under `cfg(test)` or the `test-support` feature,
 so no production build has them. `crates/llm/tests/test_support_feature_guard.rs` fails when the
 root manifest's resolver is not 2 (or 3), when a manifest under `crates/` or `tools/` turns
-`test-support` on outside `[dev-dependencies]` (where the resolver keeps it out of product builds),
+`test-support` on outside `[dev-dependencies]` (where the resolver keeps it out of product builds)
 or when a build line in `scripts/` or `.github/` builds a product with it, with `--all-features` or
 together with its tests (`--all-targets`, `--tests`, `--benches`). Since `anthropic_url(` and
 `ANTHROPIC_API_BASE` give the host with no literal, the model input guard
