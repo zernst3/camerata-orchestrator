@@ -93,6 +93,8 @@ pub mod cost_cap;
 pub mod cost_checkpoint;
 pub mod failure_report;
 pub mod rewrite_advisory;
+/// Where every Anthropic API call is sent and the test rig's dead address for it (#887).
+pub use camerata_llm::api_base;
 /// The cli backend's Claude Code version pre-flight, for callers of the server.
 pub use camerata_llm::claude_version;
 /// The failure classes and typed transport failure, re-exported for callers of the server.

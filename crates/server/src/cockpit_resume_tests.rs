@@ -1353,6 +1353,7 @@ async fn a_cockpit_scan_killed_mid_run_is_interrupted_and_run_what_remains_compl
 struct InterruptedScan {
     _root: tempfile::TempDir,
     _guards: Vec<camerata_test_env::EnvGuard>,
+    _dead_api: crate::api_base::DeadApiGuard,
     state: AppState,
     project_id: String,
     run_id: String,
@@ -1397,6 +1398,10 @@ type StartedHook<'a> = &'a (dyn Fn(&AppState, &str) + Sync);
 pub(crate) struct AppRig {
     pub(crate) root: tempfile::TempDir,
     pub(crate) guards: Vec<camerata_test_env::EnvGuard>,
+    /// Every Anthropic API call of the rig goes to a local address that refuses it at once,
+    /// naming the call (#887): a test that sets the API backend with a test key and whose
+    /// refusal regressed fails in a second instead of waiting on the network.
+    pub(crate) dead_api: crate::api_base::DeadApiGuard,
     pub(crate) state: AppState,
     pub(crate) project_id: String,
     /// One line per model call the fake answered (its stage), or `dropped <stage>`.
@@ -1465,6 +1470,7 @@ pub(crate) fn app_rig(mode: &str, agent_finder: bool) -> AppRig {
         camerata_test_env::EnvGuard::set("HTTPS_PROXY", "http://127.0.0.1:9"),
         camerata_test_env::EnvGuard::set("ALL_PROXY", "http://127.0.0.1:9"),
     ];
+    let dead_api = crate::api_base::DeadApiGuard::set();
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let project = state
         .projects
@@ -1503,6 +1509,7 @@ pub(crate) fn app_rig(mode: &str, agent_finder: bool) -> AppRig {
     AppRig {
         root,
         guards,
+        dead_api,
         state,
         project_id: project.id,
         log,
@@ -1522,6 +1529,7 @@ async fn scan_rig_hooked(
     let AppRig {
         root,
         guards,
+        dead_api,
         state,
         project_id,
         log,
@@ -1545,6 +1553,7 @@ async fn scan_rig_hooked(
         return InterruptedScan {
             _root: root,
             _guards: guards,
+            _dead_api: dead_api,
             state,
             project_id,
             run_id,
@@ -1565,6 +1574,7 @@ async fn scan_rig_hooked(
     InterruptedScan {
         _root: root,
         _guards: guards,
+        _dead_api: dead_api,
         state,
         project_id,
         run_id,

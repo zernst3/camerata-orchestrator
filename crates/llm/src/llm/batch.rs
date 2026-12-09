@@ -232,7 +232,7 @@ impl Llm {
         // NOTE: no `anthropic-beta` header — `message-batches-2024-09-24` is GA now.
         let make_request = || {
             shared_http_client()
-                .post("https://api.anthropic.com/v1/messages/batches")
+                .post(crate::api_base::anthropic_url("/v1/messages/batches"))
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json")
@@ -282,9 +282,9 @@ impl Llm {
         })?;
         let make_request = || {
             shared_http_client()
-                .get(format!(
-                    "https://api.anthropic.com/v1/messages/batches/{batch_id}"
-                ))
+                .get(crate::api_base::anthropic_url(&format!(
+                    "/v1/messages/batches/{batch_id}"
+                )))
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
         };
@@ -318,9 +318,9 @@ impl Llm {
         })?;
         let make_request = || {
             shared_http_client()
-                .post(format!(
-                    "https://api.anthropic.com/v1/messages/batches/{batch_id}/cancel"
-                ))
+                .post(crate::api_base::anthropic_url(&format!(
+                    "/v1/messages/batches/{batch_id}/cancel"
+                )))
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
         };
@@ -354,9 +354,9 @@ impl Llm {
         })?;
         let make_request = || {
             shared_http_client()
-                .get(format!(
-                    "https://api.anthropic.com/v1/messages/batches/{batch_id}/results"
-                ))
+                .get(crate::api_base::anthropic_url(&format!(
+                    "/v1/messages/batches/{batch_id}/results"
+                )))
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
         };

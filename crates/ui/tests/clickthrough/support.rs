@@ -438,12 +438,23 @@ pub struct SeededProject<'a> {
     pub data: &'a Path,
     /// The git clone of the project's repository the seed wrote and linked.
     pub clone: &'a Path,
+    /// Whether the server is this process (the whole-app mount) rather than `camerata-server` as a
+    /// process. Only this process has the test rig's dead API address (#887): the server binary is
+    /// a plain build, without the `test-support` feature.
+    pub in_process: bool,
 }
 
 #[allow(dead_code)]
 impl SeededProject<'_> {
     /// POST `body` to `path` (`/api/...`) on the server, which must answer 200. Its JSON body.
     pub fn post(&self, path: &str, body: &Value) -> Value {
+        // #887: a made-up Anthropic key is safe only where a call that got past the recorded
+        // judgments goes to the dead API address, which the server as a process does not have.
+        assert!(
+            self.in_process || !path.starts_with("/api/credentials/anthropic"),
+            "a seed saves an Anthropic key ({path}) on the review mount, whose server is a plain \
+             build that would send it to the real API: open this seed with `Stack::open_app`"
+        );
         let (status, text) = post_json(&format!("{}{path}", self.server), body);
         assert_eq!(status, 200, "the seed's POST {path} failed: {text}");
         serde_json::from_str(&text).unwrap_or(Value::Null)
@@ -543,7 +554,7 @@ enum Server {
 }
 
 /// Tests share one machine and one Chrome install: run them one at a time.
-fn serial() -> MutexGuard<'static, ()> {
+pub(crate) fn serial() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -770,6 +781,7 @@ impl Stack {
                 project: &project,
                 data: data.path(),
                 clone: &clone,
+                in_process: matches!(mount, Mount::App),
             });
         }
 
@@ -1755,3 +1767,23 @@ window.T = {
 };
 true
 "#;
+
+/// #887: the review mount's server is a plain build with no dead API address, so a seed there may
+/// not save an Anthropic key; the refusal comes before any request is made.
+#[test]
+#[should_panic(expected = "open this seed with `Stack::open_app`")]
+fn a_seed_cannot_save_an_anthropic_key_on_the_review_mount() {
+    let dir = std::env::temp_dir();
+    let project = SeededProject {
+        server: "http://127.0.0.1:1",
+        api: "http://127.0.0.1:1/api/projects/p",
+        project: "p",
+        data: &dir,
+        clone: &dir,
+        in_process: false,
+    };
+    project.post(
+        "/api/credentials/anthropic_api_key",
+        &json!({ "value": made_up_secret(&["sk", "ant", "test"]) }),
+    );
+}
