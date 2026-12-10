@@ -3456,6 +3456,9 @@ pub(crate) async fn start_audit_job(
         // never got to handle.
         let body_jobs = jobs.clone();
         let body_jid = jid.clone();
+        // #942: the job reads done or failed only once the body has ended and let go of what it
+        // held (the run store, which holds the run's lock): its end is held until then.
+        jobs.hold_end(&jid);
         let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
         // Boxed (#738): the panic guard, the agent override and the stage efforts each hold the
         // body by value, and in a debug build every one of their poll frames keeps a slot the
@@ -3875,6 +3878,9 @@ pub(crate) async fn start_audit_job(
             // The run's seam, built by the one function the command line uses: journaled into
             // the run folder, with the long network wait around every send (#582).
             let run_control = std::sync::Arc::new(crate::operator_stop::RunControl::new());
+            // #942: the control lets go of the run's folder on every way out of the body. The
+            // cancel watch below shares the control, and its task outlives the body for a moment.
+            let _release_store = crate::operator_stop::ReleaseStoreOnDrop(run_control.clone());
             let run_seam =
                 crate::network_wait::run_model_seam(base, run_store.clone(), run_control.clone());
             let model_seam: &dyn crate::llm::LlmPort = run_seam.as_ref();
@@ -4347,6 +4353,7 @@ pub(crate) async fn start_audit_job(
             body_jobs.finish(&body_jid, report);
         });
         run_job_body_with_panic_guard(&jobs, &jid, body).await;
+        jobs.release_end(&jid);
     };
     tokio::spawn(crate::ai_audit::with_run_stage_efforts(
         stage_efforts,
