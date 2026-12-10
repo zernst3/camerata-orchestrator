@@ -79,6 +79,6 @@ mod tests {
             STACK_TEST_BRACE_DEPTH
         );
         assert!(nesting::parseable(SourceLang::Rust, &text));
-        assert!(STACK_TEST_BRACE_DEPTH <= nesting::MAX_RUST_NESTING / 2);
+        const { assert!(STACK_TEST_BRACE_DEPTH <= nesting::MAX_RUST_NESTING / 2) };
     }
 }
