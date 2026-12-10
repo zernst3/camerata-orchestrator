@@ -49,6 +49,9 @@ mod subfolder_refuse;
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #1005: a saved inspection with no key-value record, checked from the export refusal.
+#[path = "clickthrough/key_value_check.rs"]
+mod key_value_check;
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #787: the agent finder's Rule index row in Inspection settings.

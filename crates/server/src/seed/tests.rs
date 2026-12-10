@@ -121,7 +121,7 @@ fn expected_held(variant: Variant) -> Vec<Held> {
     let key = match variant {
         Variant::Base => "base",
         Variant::Moved => "moved",
-        Variant::Clean | Variant::Pack => "clean",
+        Variant::Clean | Variant::Pack | Variant::CleanBeforeKeyValues => "clean",
     };
     let rows: Vec<Held> = overlays["expected_held"][key]
         .as_array()
@@ -1042,4 +1042,53 @@ async fn the_seeded_run_has_one_place_where_two_rules_meet() {
         carrier.rule_id, "SEC-AUTHZ-4",
         "the more severe row carries"
     );
+}
+
+/// #1005: the `clean-before-key-values` seed is the clean project with its inspection saved as a
+/// build before #924 saved it. Every export refuses, offering the key-value check; the check, run
+/// through the server's own route on the seeded clone, makes the record, and the export passes.
+#[tokio::test]
+async fn the_seed_before_key_values_refuses_until_the_check_makes_the_record() {
+    let (_dir, seeded) = seed(Variant::CleanBeforeKeyValues).await;
+    let (state, app) = reopen(&seeded);
+    let report = state
+        .get_last_scan(&seeded.project_id)
+        .expect("an inspection");
+    assert_eq!(
+        report.ledger.key_values(),
+        &crate::key_values::KeyValueRecord::SavedBeforeRecording
+    );
+    let log = format!(
+        "/api/projects/{}/{}",
+        seeded.project_id,
+        camerata_api_types::package_paths::TRIAGE_LOG_FILE
+    );
+    let call = |method: &str, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .expect("request")
+    };
+    let resp = app
+        .clone()
+        .oneshot(call("GET", &log))
+        .await
+        .expect("answer");
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let resp = app
+        .clone()
+        .oneshot(call(
+            "POST",
+            &format!("/api/projects/{}/key-value-check", seeded.project_id),
+        ))
+        .await
+        .expect("answer");
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "the check of the seeded clone"
+    );
+    let resp = app.oneshot(call("GET", &log)).await.expect("answer");
+    assert_eq!(resp.status(), StatusCode::OK, "the export after the check");
 }

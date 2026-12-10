@@ -154,5 +154,6 @@ async fn the_download_calls_the_triage_log_route() {
     let csv = super::fetch_triage_log("p1").await.expect("the CSV");
     assert!(csv.starts_with("INTERNAL operator file."), "{csv}");
     let refused = super::fetch_triage_log("p2").await.expect_err("a refusal");
-    assert_eq!(refused, "No scan results.");
+    assert_eq!(refused.message, "No scan results.");
+    assert!(!refused.key_value_check, "a plain refusal offers no check");
 }

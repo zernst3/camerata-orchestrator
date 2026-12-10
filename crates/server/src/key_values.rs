@@ -23,11 +23,11 @@ pub mod backfill;
 pub(crate) mod check_route;
 
 /// The way out every fail closed refusal names (PO ruling on PR 969): the key-value check of the
-/// saved inspection, which reads its code again with no model call (#1005). Never a rerun, which
-/// costs model money. One sentence, so #1005 swaps in its button's wording here when it lands.
-pub const KEY_VALUE_CHECK_WAY_OUT: &str = "It needs the key-value check first: a check of the \
-     saved inspection that reads its code again with no model call and costs nothing. That check \
-     is coming in an update of Camerata; until then no export of this inspection is written.";
+/// saved inspection, which reads its code again with no model call (#1005,
+/// [`backfill::ACTION_LABEL`] is its button). Never a rerun, which costs model money.
+pub const KEY_VALUE_CHECK_WAY_OUT: &str = "It needs the key-value check first: choose Check this \
+     inspection for key values. The check reads the saved inspection's code again at the commit \
+     it read, with no model call, and costs nothing; then export again.";
 
 /// What a run knows about the key values its secret search found.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

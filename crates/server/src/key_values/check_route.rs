@@ -16,6 +16,35 @@ use super::backfill::{self, BackfillSource};
 use super::KeyValueRecord;
 use crate::AppState;
 
+/// The route the action posts to, for `project_id`.
+pub fn route_for(project_id: &str) -> String {
+    format!("/api/projects/{project_id}/key-value-check")
+}
+
+/// The refusal of an export whose inspection has no readable key-value record (#924), with the
+/// action that makes one: 422 `{ ok: false, gate: "key_values", message, key_value_check: {
+/// label, route } }`. `None` when the record can be checked against (the export goes on, and the
+/// sweep still refuses a file that holds a found value). Every export route asks this first, so
+/// the refusal is the same sentence and the same offer whichever export was tried.
+pub(crate) fn refuse_unrecorded(project_id: &str, record: &KeyValueRecord) -> Option<Response> {
+    let why = record.for_export().err()?;
+    Some(
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({
+                "ok": false,
+                "gate": "key_values",
+                "message": why,
+                "key_value_check": {
+                    "label": backfill::ACTION_LABEL,
+                    "route": route_for(project_id),
+                },
+            })),
+        )
+            .into_response(),
+    )
+}
+
 fn refuse(status: StatusCode, message: impl Into<String>, repo: Option<&str>) -> Response {
     (
         status,

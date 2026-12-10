@@ -106,6 +106,7 @@ mod detected_stacks;
 mod exports;
 mod findings_table;
 mod inspection_run;
+mod key_value_check;
 mod onboard;
 mod preflight_panel;
 mod queue_table;
@@ -175,6 +176,8 @@ mod convention_click_tests;
 mod deep_report_refusal_tests;
 #[cfg(test)]
 mod delivery_triage_click_tests;
+#[cfg(test)]
+mod key_value_check_click_tests;
 #[cfg(test)]
 mod repo_picker_tests;
 #[cfg(test)]

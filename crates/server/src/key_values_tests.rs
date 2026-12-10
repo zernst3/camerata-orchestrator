@@ -135,6 +135,9 @@ fn a_refusal_names_the_free_key_value_check_and_never_a_rerun() {
         },
     ] {
         let why = record.for_export().unwrap_err();
+        // #1005: the sentence names the real action, not a check still to come.
+        assert!(why.contains(backfill::ACTION_LABEL), "{why}");
+        assert!(!why.contains("coming in an update"), "{why}");
         assert!(why.contains("key-value check"), "{why}");
         assert!(why.contains("no model call"), "{why}");
         assert!(why.contains("costs nothing"), "{why}");

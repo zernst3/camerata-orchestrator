@@ -4511,6 +4511,10 @@ async fn export_deep_report(State(state): State<AppState>, Path(id): Path<String
         )
             .into_response();
     };
+    // #1005: a report with no readable key-value record offers the check that makes one.
+    if let Some(refused) = crate::key_values::check_route::refuse_unrecorded(&id, &key_values) {
+        return refused;
+    }
 
     let markdown = deep_report_markdown(deep, state.feature_flags.soc2);
     // The value-aware seal sweep (#924): a deep report that holds a key value its run's secret
@@ -4570,6 +4574,12 @@ async fn export_triage_log(State(state): State<AppState>, Path(id): Path<String>
         )
             .into_response();
     };
+    // #1005: an inspection with no readable key-value record offers the check that makes one.
+    if let Some(refused) =
+        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values())
+    {
+        return refused;
+    }
     let report = report.seal_with_restored(&crate::decisions::restored_keys_of(
         &state.decisions.active(&id),
     ));
@@ -4752,6 +4762,12 @@ async fn export_audit_report(
         )
             .into_response();
     };
+    // #1005: an inspection with no readable key-value record offers the check that makes one.
+    if let Some(refused) =
+        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values())
+    {
+        return refused;
+    }
     // Pass-1 W1 seal fix: `last_scan` is written only AFTER the scan pipeline's own row-adding
     // passes (the external-tool preview merge, the dependency audit, the evidence-of-violation
     // gate) have all already run — see `onboard_audit_start`'s doc comments at its own
@@ -5104,6 +5120,12 @@ async fn export_product(
         )
             .into_response();
     };
+    // #1005: an inspection with no readable key-value record offers the check that makes one.
+    if let Some(refused) =
+        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values())
+    {
+        return refused;
+    }
     // Pass-1 W1 seal fix: see the identical comment in `export_audit_report` — this is the
     // "row set is final" point for every artifact this handler builds (PDF, xlsx,
     // json/inspection.json), all three now reading the SAME sealed set.

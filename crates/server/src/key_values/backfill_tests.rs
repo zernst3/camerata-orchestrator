@@ -545,3 +545,120 @@ async fn the_record_says_it_came_from_the_check_and_when() {
         "a run's record names a backfill: {json}"
     );
 }
+
+// ── Item 3: every export refusal for a missing record offers the check ───────────────────────
+
+/// The offer a refusal for a missing record carries: the action's words and its route.
+fn assert_offers_the_check(body: &str, project_id: &str, what: &str) {
+    let answer: serde_json::Value = serde_json::from_str(body).expect("json");
+    assert_eq!(
+        answer["gate"], "key_values",
+        "{what}: not the key value gate: {body}"
+    );
+    assert_eq!(
+        answer["key_value_check"]["label"],
+        super::ACTION_LABEL,
+        "{what}: the refusal offers no check: {body}"
+    );
+    assert_eq!(
+        answer["key_value_check"]["route"],
+        format!("/api/projects/{project_id}/key-value-check"),
+        "{what}: the offer names another route: {body}"
+    );
+    let message = answer["message"].as_str().expect("a message");
+    assert!(
+        message.contains(super::ACTION_LABEL),
+        "{what}: the sentence does not name the action: {message}"
+    );
+}
+
+#[tokio::test]
+async fn every_export_refused_for_a_missing_record_offers_the_check() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(51)));
+    let (status, body) = saved.triage_log().await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_offers_the_check(&body, &saved.project_id, "the triage log");
+
+    for route in ["product-export", "audit-report"] {
+        let req: crate::AuditReportReq =
+            serde_json::from_value(serde_json::json!({})).expect("an empty request");
+        let resp = if route == "product-export" {
+            crate::export_product(
+                axum::extract::State(saved.state.clone()),
+                axum::extract::Path(saved.project_id.clone()),
+                axum::Json(req),
+            )
+            .await
+        } else {
+            crate::export_audit_report(
+                axum::extract::State(saved.state.clone()),
+                axum::extract::Path(saved.project_id.clone()),
+                axum::Json(req),
+            )
+            .await
+        };
+        let (status, body) = body_of(resp).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{route}: {body}");
+        assert_offers_the_check(&body, &saved.project_id, route);
+    }
+
+    // The deep report reads its job's copy of the inspection.
+    let mut report = saved
+        .state
+        .get_last_scan(&saved.project_id)
+        .expect("report");
+    report.deep = Some(crate::ai_audit::DeepReport {
+        lenses: Vec::new(),
+        advisory: true,
+        disclaimer: "d".to_string(),
+    });
+    let job = saved
+        .state
+        .jobs
+        .create("audit", Some(saved.project_id.clone()));
+    saved.state.jobs.finish(&job, report);
+    let resp = crate::export_deep_report(
+        axum::extract::State(saved.state.clone()),
+        axum::extract::Path(saved.project_id.clone()),
+    )
+    .await;
+    let (status, body) = body_of(resp).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the deep report: {body}"
+    );
+    assert_offers_the_check(&body, &saved.project_id, "the deep report");
+
+    // After the check, the deep report passes too: its job took the record.
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    let resp = crate::export_deep_report(
+        axum::extract::State(saved.state.clone()),
+        axum::extract::Path(saved.project_id.clone()),
+    )
+    .await;
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "the deep report is still refused"
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_for_a_value_that_would_ship_offers_no_check() {
+    let phrase = recovery_phrase(12, 52);
+    let saved = Saved::new(&[(
+        "config/wallet.yaml",
+        format!("wallet:\n  mnemonic: {phrase}\n"),
+    )]);
+    saved.save_inspection(vec![a_row_quoting(&phrase)]);
+    let (status, _) = saved.check().await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = saved.triage_log().await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        !body.contains("key_value_check"),
+        "the check cannot help a file that holds a found value"
+    );
+}

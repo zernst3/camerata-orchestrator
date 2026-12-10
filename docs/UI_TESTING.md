@@ -244,6 +244,11 @@ change to `support.rs` or `app_server.rs`; `story_extension.rs` is the worked ex
   view shares. `full_app.rs` holds the screens of every tab the cockpit has today, with their reads.
   `open_screen` opens a screen that is not showing: a tab that is already open reads nothing again.
 
+**A saved inspection from before #924: `--variant clean-before-key-values` (#1005).** The `clean`
+project with the key-value record taken out of its saved inspection file, as a build before #924
+saved it: every export is refused until **Check this inspection for key values** makes the record
+from the seeded clone (`clickthrough/key_value_check.rs`).
+
 **A lane with its own test binary: the Agent Pack (#773).** The pack's tests live in
 `crates/ui/tests/clickthrough_pack.rs` (target `clickthrough_pack`), which links the same harness
 (`support.rs`, `app_server.rs`, the rehearsal kit) and none of the other lanes' tests, so the

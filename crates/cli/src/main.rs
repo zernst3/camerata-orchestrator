@@ -475,7 +475,8 @@ enum Command {
         /// decision and an edit are stale and one site is new since a group decision), `clean`
         /// (the base project with every held row released, so the export has nothing refused) or
         /// `pack` (the Agent Pack's client project: the clean inspection of a sample repository
-        /// whose clone holds the files a coding tool reads).
+        /// whose clone holds the files a coding tool reads) or `clean-before-key-values` (the
+        /// clean project, its inspection saved with no key-value record, as before #924).
         #[arg(long, value_enum, default_value = "base")]
         variant: camerata::seed_review_cmd::VariantArg,
         /// Seed a data directory that is not empty, adding the project beside what is there.
