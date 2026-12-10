@@ -194,6 +194,26 @@ pub fn source_name(dir: &std::path::Path, repo_name: Option<&str>) -> Result<Str
     }
 }
 
+/// #995 (PO ruling): a `--repo` folder inside a repository whose root is elsewhere is refused,
+/// naming the root, so the person can run again on it. git reads such a folder as the whole
+/// repository, so a run of it would read and bill files outside the folder named. The app pauses a
+/// project whose saved folder is a subfolder (#834); this is the same check
+/// ([`camerata_server::repo_path_rule::enclosing_root_blocking`]), so the two agree. A folder the
+/// check cannot read is refused with the reason (fail closed). Nothing lets a subfolder through:
+/// inspecting one package of a larger repository on purpose is a separate future story.
+fn refuse_subfolder(dir: &Path) -> Result<(), String> {
+    match camerata_server::repo_path_rule::enclosing_root_blocking(dir) {
+        Ok(None) => Ok(()),
+        Ok(Some(root)) => Err(format!(
+            "--repo {} is inside the repository at {}, not its root. Run again with --repo {}",
+            dir.display(),
+            root.display(),
+            root.display()
+        )),
+        Err(why) => Err(format!("--repo {} cannot be checked: {why}", dir.display())),
+    }
+}
+
 impl InspectArgs {
     /// Every repo folder of the run, in the order given.
     pub fn repo_dirs(&self) -> Vec<PathBuf> {
@@ -217,6 +237,7 @@ impl InspectArgs {
                     dir.display()
                 ));
             }
+            refuse_subfolder(dir)?;
         }
         if !self.repo_names.is_empty() && self.repo_names.len() != dirs.len() {
             return Err(format!(

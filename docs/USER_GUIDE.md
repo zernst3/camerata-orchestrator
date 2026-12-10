@@ -462,7 +462,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    draws the same line, with **Resolve…** in place of **Select existing clone...**. Picking the root
    follows the rules above, so it asks first when another project has the repository, and the
    project is no longer paused once it is saved. Until it is resolved an inspection of that
-   repository is refused with a sentence that names the root; with **allow partial** the report
+   repository is refused with a sentence that names the root (`camerata inspect --repo` on a
+   subfolder refuses the same way, naming the root); with **allow partial** the report
    lists the repository as not inspected, for the same reason. A saved folder inside a different
    repository is not offered that repository's root: it says the folder is a different repo and
    names that repository's origin.
@@ -4206,6 +4207,16 @@ pattern is refused with the pattern and the name to write instead.
 name it.
 The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
 package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
+
+**`--repo` must be the repository's own folder, never a folder inside it.** git reads a subfolder
+(`src/api` inside a clone of `acme/widgets`, say) as the whole repository, so an inspection of it
+would read files outside the folder you named. `camerata inspect --repo /work/acme-widgets/src/api`
+therefore refuses before anything is sent to a model, exits nonzero and names the root: "--repo
+/work/acme-widgets/src/api is inside the repository at /work/acme-widgets, not its root. Run again
+with --repo /work/acme-widgets". `--plan-only`, a resume, a rerun and a recheck refuse the same way.
+The app agrees: a project whose saved folder is a subfolder is paused until it is linked to the
+root (see the repository folder rules). Inspecting one package of a larger repository on its own is
+not offered yet.
 
 A client export is written only when every part is complete. While a part has failed or has not
 run, the export is refused (nothing is written) and the run stays resumable. `--internal` still
