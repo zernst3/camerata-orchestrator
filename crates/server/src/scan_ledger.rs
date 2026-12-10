@@ -517,6 +517,13 @@ pub struct ScanLedger {
     /// the old, project-wide shape ([`Self::rule`], [`Self::healthy_rule_ids`], ...) borrow it.
     #[serde(skip)]
     merged: OnceLock<BTreeMap<String, RuleLedgerEntry>>,
+    /// #937: for each (rule id, repo) entry whose Not reviewed row says its findings came from
+    /// another check, how many findings sit under the rule in the final rows, as
+    /// [`Self::restate_not_reviewed_rows`] last counted them. The merged rows read it to write
+    /// their text from the same count. Worked out at the seal and again at every export, so it is
+    /// never persisted; an entry not counted yet reads its `findings_emitted`.
+    #[serde(skip)]
+    final_findings_under_rule: BTreeMap<(String, String), usize>,
     stages: Vec<StageLedgerEntry>,
     /// Rule ids queued for [`RuleLedgerEntry::coverage_note`] via
     /// [`Self::note_config_gated_rule`], consumed by every subsequent [`Self::record_rule`]
@@ -2027,14 +2034,14 @@ impl ScanLedger {
             let mut group: Vec<&RuleLedgerEntry> = Vec::new();
             for entry in self.rules.values() {
                 if group.first().is_some_and(|g| g.rule_id != entry.rule_id) {
-                    let merged = merge_rule_entries(&group);
+                    let merged = merge_rule_entries(&group, &self.final_findings_under_rule);
                     out.insert(merged.rule_id.clone(), merged);
                     group.clear();
                 }
                 group.push(entry);
             }
             if !group.is_empty() {
-                let merged = merge_rule_entries(&group);
+                let merged = merge_rule_entries(&group, &self.final_findings_under_rule);
                 out.insert(merged.rule_id.clone(), merged);
             }
             out
@@ -2821,6 +2828,36 @@ impl ScanLedger {
         self.rules.values()
     }
 
+    /// #937: write every Not reviewed row that says its findings came from another check again
+    /// from the final rows. `findings_under` gives, for a rule id and a repo (empty for a row of
+    /// no single repo, which covers every repo), how many findings sit under the rule in the rows
+    /// an export reads. Each such entry's `skip_reason` is written again by
+    /// [`camerata_api_types::not_checked::not_reviewed_row_for_final_rows`] with that count, and
+    /// the count is kept for the merged rows. Every other entry is left as it is. Returns how many
+    /// entries carry the text.
+    pub(crate) fn restate_not_reviewed_rows(
+        &mut self,
+        findings_under: impl Fn(&str, &str) -> usize,
+    ) -> usize {
+        use camerata_api_types::not_checked as nc;
+        self.invalidate_merged();
+        self.final_findings_under_rule.clear();
+        for (key, entry) in &mut self.rules {
+            let Some(pass) = entry
+                .skip_reason
+                .as_deref()
+                .and_then(nc::pass_of_not_reviewed_row)
+                .map(str::to_string)
+            else {
+                continue;
+            };
+            let findings = findings_under(&entry.rule_id, &entry.repo);
+            entry.skip_reason = Some(nc::not_reviewed_row_for_final_rows(&pass, findings));
+            self.final_findings_under_rule.insert(key.clone(), findings);
+        }
+        self.final_findings_under_rule.len()
+    }
+
     /// One entry per rule id, merged over its repos, ordered by rule id: the project-wide shape
     /// the ledger had before entries were kept per repo. See [`merge_rule_entries`] for how the
     /// per-repo facts combine; the short version is that the merged entry says `ran` when any
@@ -3434,21 +3471,84 @@ fn repo_label(repo: &str) -> &str {
 /// rows says its findings came from another check, the merged row says so for the findings of
 /// every not reviewed repository added up, written again by the shared builder. The first row's
 /// own text would miss it (that repository had none) or give the wrong count.
-fn merged_findings_from_other_checks(entries: &[&RuleLedgerEntry]) -> Option<String> {
+///
+/// #937: the count is the final rows' ([`other_check_findings`]), so the form is chosen from the
+/// rows an export reads, and zero reads the row that claims no finding.
+fn merged_findings_from_other_checks(
+    entries: &[&RuleLedgerEntry],
+    final_counts: &BTreeMap<(String, String), usize>,
+) -> Option<String> {
     use camerata_api_types::not_checked as nc;
-    let not_reviewed: Vec<&&RuleLedgerEntry> = entries
+    let not_reviewed: Vec<&RuleLedgerEntry> = entries
         .iter()
+        .copied()
         .filter(|e| !e.ran && matches!(e.cell_state(), CellState::NotReviewed { .. }))
         .collect();
     let pass = not_reviewed.iter().find_map(|e| {
         e.skip_reason
             .as_deref()
-            .and_then(nc::pass_of_not_reviewed_with_findings_from_other_checks)
+            .and_then(nc::pass_of_not_reviewed_row)
     })?;
-    let findings: usize = not_reviewed.iter().map(|e| e.findings_emitted).sum();
-    Some(nc::not_reviewed_with_findings_from_other_checks(
-        pass, findings,
+    Some(nc::not_reviewed_row_for_final_rows(
+        pass,
+        other_check_findings(&not_reviewed, pass, final_counts),
     ))
+}
+
+/// How many findings from another check sit under the rule across `entries` (#937): the entries
+/// whose Not reviewed row names `pass`, each counted from the final rows when the export has
+/// counted them, else from its `findings_emitted`. A row of no single repo covers the findings of
+/// every repo, so when one is among them it is the count, never added to the repos' own rows
+/// beside it (PR 933 round 2: a ledger with both would count twice).
+fn other_check_findings(
+    entries: &[&RuleLedgerEntry],
+    pass: &str,
+    final_counts: &BTreeMap<(String, String), usize>,
+) -> usize {
+    use camerata_api_types::not_checked as nc;
+    let named: Vec<&RuleLedgerEntry> = entries
+        .iter()
+        .copied()
+        .filter(|e| {
+            e.skip_reason
+                .as_deref()
+                .and_then(nc::pass_of_not_reviewed_row)
+                == Some(pass)
+        })
+        .collect();
+    let count = |e: &RuleLedgerEntry| {
+        final_counts
+            .get(&(e.rule_id.clone(), e.repo.clone()))
+            .copied()
+            .unwrap_or(e.findings_emitted)
+    };
+    match named.iter().find(|e| e.repo.is_empty()) {
+        Some(project) => count(project),
+        None => named.iter().map(|e| count(e)).sum(),
+    }
+}
+
+/// Why `gap`, one of the repos a partly checked rule did not run for (`gaps`), missed it, as the
+/// merged row writes it: its own skip reason, `None` when it has none. A Not reviewed row about
+/// findings from another check is written again with the findings of every gap that names the
+/// same pass (#937), so the repos it is listed with are counted together.
+fn gap_reason(
+    gap: &RuleLedgerEntry,
+    gaps: &[&&RuleLedgerEntry],
+    final_counts: &BTreeMap<(String, String), usize>,
+) -> Option<String> {
+    use camerata_api_types::not_checked as nc;
+    let reason = gap.skip_reason.as_deref()?;
+    Some(match nc::pass_of_not_reviewed_row(reason) {
+        Some(pass) => {
+            let gaps: Vec<&RuleLedgerEntry> = gaps.iter().map(|e| **e).collect();
+            nc::not_reviewed_row_for_final_rows(
+                pass,
+                other_check_findings(&gaps, pass, final_counts),
+            )
+        }
+        None => reason.to_string(),
+    })
 }
 
 /// Merge one rule's per-repo entries into the entry the project-wide readers see.
@@ -3461,7 +3561,10 @@ fn merged_findings_from_other_checks(entries: &[&RuleLedgerEntry]) -> Option<Str
 /// repos it missed. A repo the rule ran in and that found nothing, beside a repo with
 /// nothing the rule covers, is still clean. Counters sum; a coverage note, a not-applicable
 /// finding or a partial reason from any repo is kept.
-fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
+fn merge_rule_entries(
+    entries: &[&RuleLedgerEntry],
+    final_counts: &BTreeMap<(String, String), usize>,
+) -> RuleLedgerEntry {
     let first = entries[0];
     let any_ran = entries.iter().any(|e| e.ran);
     let named_repos: BTreeSet<&str> = entries
@@ -3487,7 +3590,7 @@ fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
     let skip_reason = if any_ran {
         None
     } else {
-        merged_findings_from_other_checks(entries).or_else(|| {
+        merged_findings_from_other_checks(entries, final_counts).or_else(|| {
             entries
                 .iter()
                 .find(|e| matches!(e.cell_state(), CellState::NotReviewed { .. }) && !e.ran)
@@ -3515,12 +3618,12 @@ fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
             .filter(|e| e.ran)
             .map(|e| repo_label(&e.repo))
             .collect();
-        // Repos that missed the rule for the same reason are listed together.
+        // Repos that missed the rule for the same reason are listed together. Repos whose
+        // findings came from another check share one text with the findings of all of them
+        // (#937: two repos with one finding each read the plural, never "The finding").
         let mut by_reason: Vec<(String, Vec<&str>)> = Vec::new();
         for e in &gaps {
-            let reason = e
-                .skip_reason
-                .clone()
+            let reason = gap_reason(e, &gaps, final_counts)
                 .unwrap_or_else(|| "did not run this scan".to_string());
             match by_reason.iter_mut().find(|(r, _)| *r == reason) {
                 Some((_, repos)) => repos.push(repo_label(&e.repo)),
@@ -3576,7 +3679,9 @@ fn merge_rule_entries(entries: &[&RuleLedgerEntry]) -> RuleLedgerEntry {
             .filter(|e| !e.repo.is_empty())
             .map(|e| e.repo.clone())
             .collect(),
-        not_run_reason: gaps.first().and_then(|e| e.skip_reason.clone()),
+        not_run_reason: gaps
+            .first()
+            .and_then(|e| gap_reason(e, &gaps, final_counts)),
         scope_coverage,
         // A merged entry is read by rule id, never for a cell.
         repo_level: entries.iter().all(|e| e.repo_level),

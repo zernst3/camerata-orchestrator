@@ -3195,11 +3195,9 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
             )
             .await;
         }
-        // The tool causes are decided after the group reviewer, which re-sorts the rows of a rule.
-        settle_tool_causes(&mut report, corpus.as_ref());
-        // A development-only advisory is lowered before the Fixes are grouped (#692).
-        dep_scope::settle_dependency_scopes(&mut report, &sources);
-        dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
+        // The tool causes, the dependency rows and the Not reviewed rows (#937), the same last
+        // steps the app job takes.
+        report.settle_for_the_app(corpus.as_ref(), &sources);
 
         // ── Enforcement-catch ledger capture (terminal point 2: scan completion) ─────
         // After a scan completes, write one floor/catch record for each ACTIVE floor
@@ -4284,12 +4282,9 @@ pub(crate) async fn start_audit_job(
                 )
                 .await;
             }
-            // The tool causes are decided after the group reviewer, which re-sorts the rows of a
-            // rule.
-            settle_tool_causes(&mut report, corpus.as_ref());
-            // A development-only advisory is lowered before the Fixes are grouped (#692).
-            dep_scope::settle_dependency_scopes(&mut report, &sources);
-            dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
+            // The tool causes, the dependency rows and the Not reviewed rows (#937), the same last
+            // steps the synchronous route takes.
+            report.settle_for_the_app(corpus.as_ref(), &sources);
 
             // The run is complete when no part failed or was left out; a scan that is not can be
             // resumed with "Run what remains". The export is the operator's own later step.
