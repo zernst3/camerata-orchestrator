@@ -3991,8 +3991,10 @@ Three cases never hold the run for a name with no decision. A library rule whose
 so an inspection with no AI review is never held for it. An inspection stopped before rule fit (by
 the spend limit, an outage or a repository it could not inspect) is already held by what stopped
 it; the resume compares the names when it finishes, so no recheck is named for it. A finding you
-added, or a rule id you edited, with a name of your own is shown under that name and does not hold
-the run: a recheck reads the stored run and would never see it.
+added with a name of your own is shown under that name and does not hold the run: a recheck reads
+the stored run and would never see it. A rule id you edited does not hold the run for that row's own
+name either, but the places merged into the row keep the names the finder gave them, so a made-up
+name among them still holds the run until a recheck compares it.
 
 On a saved run, use the recheck:
 

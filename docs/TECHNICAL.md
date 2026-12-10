@@ -8263,10 +8263,12 @@ a bad list is not a fit, and that `null` is always safe.
   without one; a recheck with a rule library decides them) or a made-up id left only as a merged
   place. An id is judged only when a decision says so. One exception keeps the hold clearable: rule
   fit and a recheck read the stored run's kept rows, so an id with no decision that only the
-  reviewer's overlay brought in does not hold the run (`rule_fit::brought_in_by_the_reviewer`): a
-  row a reviewer restored from the thrown-out rows (`ENGINE_RESTORED_CAPTURE`, held until a reviewer
-  decides it), a finding the reviewer added (`provenance` = `reviewer`) and a row whose rule id the
-  reviewer edited (#742 round 1). Each stays under the name the reviewer gave it. The add and edit
+  reviewer's overlay brought in does not hold the run (`rule_fit::reviewer_exemption`): every id of
+  a row a reviewer restored from the thrown-out rows (`ENGINE_RESTORED_CAPTURE`, held until a
+  reviewer decides it) and of a finding the reviewer added (`provenance` = `reviewer`), but only the
+  row's own id for a row whose rule id the reviewer edited (#742 rounds 1 and 2). The places merged
+  into an edited row are in the stored run under their own ids, so a recheck can judge them and a
+  made-up id among them still holds the run. Each row stays under the name the reviewer gave it. The add and edit
   forms still take any rule id; refusing a new `AI-` id there was the other choice, left out so a
   reviewer can name a problem the library has no rule for.
 * **A library rule is never a made-up name** (#742 round 1). `rule_fit::is_invented_id` is an `AI-`
@@ -8339,7 +8341,8 @@ package. `release_gate/rule_id_minors_tests.rs` (#742) pins an id with no decisi
 only as a merged place, All source rows and Ruled out, the area of a fitted place, a reviewer-edited
 category and the citation of a fitted row; `release_gate/task_minors_tests.rs` pins the one fold of
 the counts and the gate's check of ticket lead lines; `release_gate/rule_id_round1_tests.rs` pins the
-library's own `AI-` id, the way on an app run's hold names and the reviewer's own `AI-` ids.
+library's own `AI-` id, the way on an app run's hold names, the reviewer's own `AI-` ids and the
+made-up id of a place merged into a row whose rule id the reviewer edited (round 2).
 
 **Operator commands for a saved run:**
 

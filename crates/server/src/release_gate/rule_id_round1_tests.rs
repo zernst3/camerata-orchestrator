@@ -7,6 +7,8 @@
 //!   run stopped before rule fit is not told to recheck: its resume runs rule fit.
 //! * A reviewer's own `AI-` id (an added finding or a rule id edit) never holds the run: rule fit
 //!   and a recheck read the stored run, so no recheck could clear it.
+//! * Round 2: a rule id edit exempts only the edited row's own id. The places merged into that
+//!   row are in the stored run, so a made-up id among them still holds it.
 //!
 //! Synthetic rows only, in acme-* repositories.
 
@@ -28,6 +30,29 @@ fn holds(report: &ScanReport) -> Vec<String> {
         .into_iter()
         .filter(|r| r.contains(HOLD_REASON_WORDS))
         .collect()
+}
+
+/// The reviewer's edit of `own`'s rule id to `new`.
+fn rule_id_edit(own: &crate::onboard::Finding, new: &str) -> camerata_api_types::edits::Edit {
+    use camerata_api_types::edits::{Edit, EditField};
+    Edit {
+        id: "edit-000001".to_string(),
+        key: own.site_key.clone(),
+        field: EditField::RuleId,
+        old: own.rule_id.clone(),
+        new: new.to_string(),
+        reason: "the reviewer names the problem".to_string(),
+        by: "REVIEWER".to_string(),
+        at: "2026-12-10T10:00:00Z".to_string(),
+        run_id: "insp-1".to_string(),
+        fingerprint_at_edit: camerata_api_types::fingerprint::fingerprint(
+            &own.rule_id,
+            &own.snippet,
+        ),
+        stale: false,
+        discarded_at: None,
+        reapplied_from: None,
+    }
 }
 
 // ── Item 1: a library rule with an `AI-` id ───────────────────────────────────────────────
@@ -230,7 +255,6 @@ fn a_reviewer_added_finding_with_a_new_ai_id_never_holds_the_run() {
 /// A reviewer's rule id edit to an `AI-` id no decision covers never holds the run either.
 #[test]
 fn a_rule_id_edit_to_a_new_ai_id_never_holds_the_run() {
-    use camerata_api_types::edits::{Edit, EditField};
     let mut report = scan_report();
     report.findings.push(row(
         "ARCH-UNBOUNDED-QUERY-1",
@@ -242,24 +266,7 @@ fn a_rule_id_edit_to_a_new_ai_id_never_holds_the_run() {
     let sealed = report.seal();
     assert!(sealed.incomplete_reasons().is_empty(), "anti-vacuity");
     let own = sealed.findings.iter().find(|f| f.line == 40).unwrap();
-    let edit = Edit {
-        id: "edit-000001".to_string(),
-        key: own.site_key.clone(),
-        field: EditField::RuleId,
-        old: own.rule_id.clone(),
-        new: REVIEWER_NAMED.to_string(),
-        reason: "the reviewer names the problem".to_string(),
-        by: "REVIEWER".to_string(),
-        at: "2026-12-10T10:00:00Z".to_string(),
-        run_id: "insp-1".to_string(),
-        fingerprint_at_edit: camerata_api_types::fingerprint::fingerprint(
-            &own.rule_id,
-            &own.snippet,
-        ),
-        stale: false,
-        discarded_at: None,
-        reapplied_from: None,
-    };
+    let edit = rule_id_edit(own, REVIEWER_NAMED);
     let reviewed = apply_overlay(&sealed, &[], &[edit], &[]);
     assert!(
         reviewed
@@ -271,6 +278,75 @@ fn a_rule_id_edit_to_a_new_ai_id_never_holds_the_run() {
     );
     assert!(
         holds(reviewed.report()).is_empty(),
+        "{:?}",
+        reviewed.report().incomplete_reasons()
+    );
+}
+
+// ── Round 2: a rule id edit exempts the edited row's own id alone ─────────────────────────
+
+/// A sealed made-up row with a place of the same made-up id merged into it, in a run with no
+/// decision for that id: the run is held. The reviewer edits the row's rule id to a library
+/// rule. The merged place still reads the made-up id and is in the stored run, where a recheck
+/// can judge it, so the hold stays.
+#[test]
+fn a_rule_id_edit_keeps_the_hold_for_the_made_up_id_of_a_merged_place() {
+    let mut report = scan_report();
+    let mut made_up = row(MADE_UP, "src/retry.rs", 77, "Retries with no backoff");
+    made_up.also_locations.push(MergedLocation::site(
+        made_up.repo.clone(),
+        "src/retry_again.rs",
+        30,
+        MADE_UP,
+        "loop { send() }",
+        false,
+    ));
+    report.findings.push(made_up);
+    report.assign_site_keys();
+    let sealed = report.seal();
+    assert!(
+        sealed.ledger.rule_fit().decisions.is_empty(),
+        "anti-vacuity: no decision for the made-up id"
+    );
+    assert_eq!(
+        crate::rule_fit::not_judged_ids(&sealed),
+        vec![MADE_UP.to_string()],
+        "anti-vacuity: the sealed run holds for the made-up id"
+    );
+    assert_eq!(
+        holds(&sealed).len(),
+        1,
+        "anti-vacuity: the sealed run is held"
+    );
+
+    let own = sealed
+        .findings
+        .iter()
+        .find(|f| f.rule_id == MADE_UP)
+        .unwrap();
+    let edit = rule_id_edit(own, "ARCH-UNBOUNDED-QUERY-1");
+    let reviewed = apply_overlay(&sealed, &[], &[edit], &[]);
+    let edited = reviewed
+        .report()
+        .findings
+        .iter()
+        .find(|f| f.path == "src/retry.rs")
+        .unwrap();
+    assert_eq!(
+        edited.rule_id, "ARCH-UNBOUNDED-QUERY-1",
+        "anti-vacuity: the edit is applied"
+    );
+    assert_eq!(
+        edited.also_locations[0].rule_id, MADE_UP,
+        "the merged place keeps the finder's name"
+    );
+    assert_eq!(
+        crate::rule_fit::not_judged_ids(reviewed.report()),
+        vec![MADE_UP.to_string()]
+    );
+    assert_eq!(
+        holds(reviewed.report()).len(),
+        1,
         "{:?}",
         reviewed.report().incomplete_reasons()
     );

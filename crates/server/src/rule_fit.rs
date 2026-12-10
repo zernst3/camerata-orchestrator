@@ -832,8 +832,10 @@ pub(crate) fn finish(report: &mut crate::onboard::ScanReport, block: RuleFitBloc
 /// the stored run, so an id with no decision that only the reviewer's overlay brought in does not
 /// hold the run, as no recheck could clear it. Those are a row a reviewer restored from the
 /// thrown-out rows ([`crate::engine_discard::ENGINE_RESTORED_CAPTURE`], already held until a
-/// reviewer decides it), a finding the reviewer added and a row whose rule id the reviewer edited
-/// (#742 round 1). The id stays as the reviewer wrote it.
+/// reviewer decides it) and a finding the reviewer added, every id of the row; a row whose rule id
+/// the reviewer edited, only that row's own id (#742 rounds 1 and 2). The places merged into an
+/// edited row are in the stored run, so their made-up ids still hold it. The id stays as the
+/// reviewer wrote it.
 pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
     let block = report.ledger.rule_fit();
     let settled: BTreeMap<&str, bool> = block
@@ -841,11 +843,20 @@ pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
         .iter()
         .map(|d| (d.invented_id.as_str(), d.is_settled()))
         .collect();
-    let seen = present_invented_ids(
+    // A row whose rule id the reviewer edited is still a row of the stored run: only its own id
+    // is the reviewer's, and the places merged into it keep the ids a recheck reads (round 2).
+    let mut seen = present_invented_ids(
         report
             .findings
             .iter()
-            .filter(|f| !brought_in_by_the_reviewer(f)),
+            .filter(|f| reviewer_exemption(f).is_none()),
+    );
+    seen.extend(
+        report
+            .findings
+            .iter()
+            .filter(|f| reviewer_exemption(f) == Some(ReviewerExemption::OwnIdOnly))
+            .flat_map(absorbed_invented_ids),
     );
     present_invented_ids(report.findings.iter())
         .into_iter()
@@ -857,17 +868,32 @@ pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
         .collect()
 }
 
-/// Whether `f` is a row only the reviewer's overlay brought in or renamed: restored from the
-/// thrown-out rows, added by the reviewer, or given its rule id by the reviewer's edit. Rule fit
-/// and a recheck never see such a row's id.
-fn brought_in_by_the_reviewer(f: &Finding) -> bool {
+/// How much of a row the reviewer's overlay brought in, when any of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReviewerExemption {
+    /// A row restored from the thrown-out rows or added by the reviewer: rule fit and a recheck
+    /// never see any id of it.
+    WholeRow,
+    /// A row of the stored run whose rule id the reviewer edited: only the row's own id is the
+    /// reviewer's; the ids of the places merged into it are the stored run's.
+    OwnIdOnly,
+}
+
+/// Which ids of `f` only the reviewer's overlay brought in, if any (see [`ReviewerExemption`]).
+fn reviewer_exemption(f: &Finding) -> Option<ReviewerExemption> {
     use crate::report_export::overlay::{
         reviewer_edited_field, PROVENANCE_CAPTURE, REVIEWER_PROVENANCE,
     };
-    f.captures
+    if f.captures
         .contains_key(crate::engine_discard::ENGINE_RESTORED_CAPTURE)
         || f.captures.get(PROVENANCE_CAPTURE).map(String::as_str) == Some(REVIEWER_PROVENANCE)
-        || reviewer_edited_field(f, camerata_api_types::edits::EditField::RuleId)
+    {
+        Some(ReviewerExemption::WholeRow)
+    } else if reviewer_edited_field(f, camerata_api_types::edits::EditField::RuleId) {
+        Some(ReviewerExemption::OwnIdOnly)
+    } else {
+        None
+    }
 }
 
 /// Every invented id of `findings`, as rows or as places merged into another row, sorted.
