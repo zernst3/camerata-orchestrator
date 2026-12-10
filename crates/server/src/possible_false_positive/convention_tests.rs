@@ -1,5 +1,5 @@
-//! The convention doubt reason is for a model-judged departure (#184, EM ruling round 2). A row a
-//! deterministic checker wrote under a rule with options is a Defect the checker is sure of:
+//! The convention doubt reason is for a model-judged departure (#184, #983). A row a
+//! deterministic checker wrote under a rule with options is one the checker is sure of:
 //! `conventions::tag` counts it toward the departures and writes it as a `Deviation`, but it never
 //! carries the reason. The convention engine's own departure rows (`CONVENTION_PLACE_CAPTURE`)
 //! still do. Every row runs the real path: `conventions::resolve`, then `conventions::tag`.
