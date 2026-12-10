@@ -200,6 +200,24 @@ fn a_recovery_phrase_is_found_with_any_separator() {
     );
     found(
         &set,
+        &format!(
+            "mnem += \"{}\";\nmnem += \"{}\";",
+            words[..6].join(" "),
+            words[6..].join(" ")
+        ),
+        "a prefix with letters on each wrapped line",
+    );
+    found(
+        &set,
+        &words
+            .iter()
+            .map(|w| with_zero_width(w, 1))
+            .collect::<Vec<_>>()
+            .join(" "),
+        "a zero-width character inside every word",
+    );
+    found(
+        &set,
         &words
             .iter()
             .enumerate()

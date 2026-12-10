@@ -112,8 +112,12 @@ pub mod enums {
     ];
 
     /// `KeyValueRecord`'s `state` tag (#924).
-    pub const KEY_VALUES_STATE: &[&str] =
-        &["not_searched", "recorded", "saved_before_recording", "unreadable"];
+    pub const KEY_VALUES_STATE: &[&str] = &[
+        "not_searched",
+        "recorded",
+        "saved_before_recording",
+        "unreadable",
+    ];
     /// `camerata_secrets::ValueForm` (#924).
     pub const KEY_VALUE_FORM: &[&str] = &["hex", "words", "bytes"];
 
