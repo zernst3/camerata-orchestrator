@@ -419,28 +419,13 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
     let why_rule = rule_id.clone();
     let pick_rule = rule_id.clone();
     let button_for_focus = button_id.clone();
-    // Opening the popover moves the focus into it (its Change select), so a keyboard reviewer is
-    // inside it, not left on the button behind it.
     // The popover is `position: fixed` (the table's scroll box would clip an absolute one), so it
-    // is placed from the button's rect: right edges aligned, below the button, or above it when
-    // there is not room below.
-    {
-        let change_id = change_id.clone();
-        let button_id = button_id.clone();
-        let pop_id = header_control_id("pop", &group_slug);
-        use_effect(move || {
-            if open() {
-                dioxus::document::eval(&format!(
-                    "var b=document.getElementById('{button_id}'),p=document.getElementById('{pop_id}');\
-                     if(b&&p){{var r=b.getBoundingClientRect(),h=p.offsetHeight,w=p.offsetWidth;\
-                     var top=r.bottom+4;if(top+h>window.innerHeight&&r.top-4-h>=0)top=r.top-4-h;\
-                     p.style.top=Math.max(0,top)+'px';\
-                     p.style.left=Math.max(0,Math.min(r.right-w,window.innerWidth-w))+'px';}}"
-                ));
-                super::viewer::focus_element(&change_id);
-            }
-        });
-    }
+    // is placed from the button's rect, read once in the click handler: its right edge on the
+    // button's, just below it, never taller than the room under it. No effect is involved, so
+    // nothing re-runs after the popover opens.
+    let mut button_el = use_signal(|| None::<std::rc::Rc<MountedData>>);
+    let mut place = use_signal(|| (0.0_f64, 0.0_f64));
+    let change_for_mount = change_id.clone();
     rsx! {
         span {
             class: "queue-opt",
@@ -461,7 +446,19 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                 "aria-haspopup": "dialog",
                 "aria-expanded": "{open()}",
                 title: "The option this rule is evaluated against. Open it to see why, or to change it.",
-                onclick: move |_| open.set(!open()),
+                onmounted: move |e| button_el.set(Some(e.data())),
+                onclick: move |_| async move {
+                    if open() {
+                        open.set(false);
+                        return;
+                    }
+                    if let Some(el) = button_el() {
+                        if let Ok(r) = el.get_client_rect().await {
+                            place.set((r.max_y() + 4.0, r.max_x()));
+                        }
+                    }
+                    open.set(true);
+                },
                 "{label}"
             }
             if open() {
@@ -475,6 +472,8 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                 div {
                     id: "{header_control_id(\"pop\", &group_slug)}",
                     class: "queue-opt-pop",
+                    style: "top: {place().0}px; left: max(0px, calc({place().1}px - 360px)); max-height: calc(100vh - {place().0}px - 8px);",
+                    onmounted: move |_| super::viewer::focus_element(&change_for_mount),
                     role: "dialog",
                     "aria-label": "Options for {rule_id}",
                     RuleAlternativeControls {

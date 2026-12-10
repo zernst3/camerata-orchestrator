@@ -1236,7 +1236,7 @@ html, body {
 .queue-opt { position: relative; display: inline-flex; }
 .queue-opt-backdrop { position: fixed; inset: 0; z-index: 19; background: transparent; }
 .queue-opt-pop {
-  position: fixed; top: 0; left: 0; z-index: 20; width: 360px;
+  position: fixed; z-index: 20; width: 360px; overflow-y: auto;
   padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--paper); box-shadow: 0 6px 20px rgba(0,0,0,0.25); white-space: normal;
 }
