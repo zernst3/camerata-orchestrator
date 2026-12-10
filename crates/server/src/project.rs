@@ -373,6 +373,9 @@ impl ProjectStore {
                 existing.ruleset = import.ruleset;
                 existing.onboarded = import.onboarded;
                 existing.max_iterations = import.max_iterations;
+                // The travelling Run limits come from the file; this machine keeps its own
+                // budgets and effort settings (#877).
+                existing.limits = existing.limits.with_imported_run(&import.run_limits);
                 existing.tier_map = import.tier_map;
                 existing.process_rule_config = import.process_rule_config;
                 existing.step_models = import.step_models;
@@ -404,10 +407,11 @@ impl ProjectStore {
                     process_rule_config: import.process_rule_config,
                     step_models: import.step_models,
                     stall_thresholds: import.stall_thresholds,
-                    // The limits map is not part of the export (the Loop guard travels as
-                    // `max_iterations`): an imported project starts its limits at the defaults,
-                    // like its development run spend limit.
-                    limits: Default::default(),
+                    // The travelling Run limits come from the file (#877; the Loop guard as
+                    // `max_iterations`). The budgets and the effort settings start at their
+                    // defaults, like the development run spend limit.
+                    limits: camerata_api_types::limits::SavedLimits::default()
+                        .with_imported_run(&import.run_limits),
                     l3_review: import.l3_review,
                     model_profile: import.model_profile,
                     vision_enabled: import.vision_enabled,

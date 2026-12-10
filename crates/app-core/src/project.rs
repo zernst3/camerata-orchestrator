@@ -904,6 +904,9 @@ pub struct ProjectImport {
     pub onboarded: Vec<String>,
     /// Loop-guard iteration cap.
     pub max_iterations: usize,
+    /// The Run limits rows that travel (#877), checked, by limit id
+    /// (`camerata_api_types::limits::check_import`). The Loop guard is `max_iterations`.
+    pub run_limits: std::collections::BTreeMap<String, serde_json::Value>,
     /// Per-capability-band model mapping (ORCH-MODEL-TIERING-1).
     pub tier_map: TierMap,
     /// VCS-action gate configuration.

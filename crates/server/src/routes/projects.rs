@@ -128,27 +128,40 @@ pub(crate) async fn export_project(
     // stored project keeps it) and the operator sets it again for the engagement on import.
     let mut project = project;
     project.client_name.clear();
+    // The Run limits that stay on each machine (the budgets, #877) are not written into the file.
+    // The per-unit budget is kept as `dev_run_spend_limit_cents`, outside the limits map.
+    project.limits = project.limits.for_export();
+    project.dev_run_spend_limit_cents = None;
     Ok(Json(ProjectExportDoc { project, routines }))
 }
 
-fn default_import_max_iterations() -> i64 {
-    i64::try_from(crate::project::default_max_iterations()).unwrap_or(1)
+fn default_import_max_iterations() -> serde_json::Value {
+    serde_json::Value::from(crate::project::default_max_iterations())
 }
 
-/// The refusal for an import whose Loop guard is outside its bounds: the field, the value and
-/// the allowed range. The import never clamps it (#673).
-pub(crate) fn import_loop_guard_refusal(value: i64) -> Option<String> {
-    let spec = camerata_api_types::limits::LimitKey::LoopGuard.spec();
-    let ok = u64::try_from(value)
-        .ok()
-        .is_some_and(|v| spec.check(Some(v)).is_ok());
-    (!ok).then(|| {
-        format!(
-            "The Loop guard in this import is {value}, which is outside {} to {}. Nothing was \
-             imported. Fix the value in the file and import again.",
-            spec.min, spec.max
-        )
-    })
+/// Check the Run limits an import file carries (#877), one rule for every row: each row that
+/// travels is checked against its bounds like a save, and a value outside them refuses the
+/// whole import with the field, the value and the range (never clamped). A row that stays on
+/// each machine is not read. The Loop guard travels as `max_iterations` and the per-unit budget
+/// as `dev_run_spend_limit_cents`, so both are put under their limit ids first.
+pub(crate) fn check_import_limits(
+    req: &ImportProjectReq,
+) -> Result<camerata_api_types::limits::CheckedImport, String> {
+    use camerata_api_types::limits::LimitKey;
+    let mut run = req.limits.run.clone();
+    run.insert(
+        LimitKey::LoopGuard.id().to_string(),
+        req.max_iterations.clone(),
+    );
+    if let Some(cents) = req
+        .dev_run_spend_limit_cents
+        .as_ref()
+        .filter(|v| !v.is_null())
+    {
+        run.entry(LimitKey::PerUnitBudgetDollars.id().to_string())
+            .or_insert_with(|| cents.clone());
+    }
+    camerata_api_types::limits::check_import(&run)
 }
 
 /// A project import document (a prior export). `id` in the JSON is ignored — the import
@@ -166,9 +179,18 @@ pub(crate) struct ImportProjectReq {
     pub(crate) onboarded: Vec<String>,
     /// Loop-guard iteration cap (#111). `#[serde(default)]` (via the project's helper) keeps
     /// back-compat with older exports that omit it.
-    /// Read as a signed number so a negative value is refused by name, not by the parser.
+    /// Read raw so a negative number or one that is not a whole number is refused by name, not
+    /// by the parser (#877).
     #[serde(default = "default_import_max_iterations")]
-    pub(crate) max_iterations: i64,
+    pub(crate) max_iterations: serde_json::Value,
+    /// The source project's saved limits (#673). Only the Run limits rows that travel are read
+    /// (#877); the effort settings and the rows that stay on each machine are not.
+    #[serde(default)]
+    pub(crate) limits: camerata_api_types::limits::SavedLimits,
+    /// The source project's per-unit budget, in an export made before #877. Read only to name it
+    /// in the import summary as left out: it stays on each machine.
+    #[serde(default)]
+    pub(crate) dev_run_spend_limit_cents: Option<serde_json::Value>,
     /// Per-capability-band model mapping (ORCH-MODEL-TIERING-1). Transferable config (#111);
     /// `#[serde(default)]` for back-compat with older exports.
     #[serde(default)]
@@ -290,18 +312,26 @@ pub(crate) async fn import_project(
     Json(req): Json<ImportProjectReq>,
 ) -> Json<serde_json::Value> {
     use crate::project::{ImportOutcome, ProjectImport};
-    // The Loop guard travels with an export and is checked like a save: out of its bounds, the
-    // import is refused before anything is created or overwritten.
-    if let Some(why) = import_loop_guard_refusal(req.max_iterations) {
-        return Json(serde_json::json!({ "ok": false, "message": why }));
-    }
+    // Every Run limits row that travels is checked like a save: out of its bounds, the import is
+    // refused before anything is created or overwritten (#877).
+    let limits = match check_import_limits(&req) {
+        Ok(limits) => limits,
+        Err(why) => return Json(serde_json::json!({ "ok": false, "message": why })),
+    };
+    let loop_guard = limits
+        .run
+        .get(camerata_api_types::limits::LimitKey::LoopGuard.id())
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or_else(crate::project::default_max_iterations);
     let name = req.name.clone();
     let imported_routines = req.routines;
     let import = ProjectImport {
         repos: req.repos,
         ruleset: req.ruleset,
         onboarded: req.onboarded,
-        max_iterations: usize::try_from(req.max_iterations).unwrap_or(1),
+        max_iterations: loop_guard,
+        run_limits: limits.run,
         tier_map: req.tier_map,
         process_rule_config: req.process_rule_config,
         step_models: req.step_models,
@@ -320,11 +350,15 @@ pub(crate) async fn import_project(
     {
         Some(ImportOutcome::Created(p)) => {
             import_project_routines(&state, &p.id, &imported_routines);
-            Json(serde_json::json!({ "ok": true, "project": p, "overwritten": false }))
+            Json(serde_json::json!({
+                "ok": true, "project": p, "overwritten": false, "limits": limits.summary
+            }))
         }
         Some(ImportOutcome::Overwritten(p)) => {
             import_project_routines(&state, &p.id, &imported_routines);
-            Json(serde_json::json!({ "ok": true, "project": p, "overwritten": true }))
+            Json(serde_json::json!({
+                "ok": true, "project": p, "overwritten": true, "limits": limits.summary
+            }))
         }
         Some(ImportOutcome::Conflict) => Json(serde_json::json!({
             "ok": false,
