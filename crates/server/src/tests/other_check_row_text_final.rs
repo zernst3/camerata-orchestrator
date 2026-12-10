@@ -193,9 +193,26 @@ fn unreviewed(sealed: &crate::onboard::SealedReport) -> crate::report_export::Re
 /// later stage changed it.
 #[test]
 fn a_rule_whose_finding_count_changes_after_the_preview_pass_reads_from_the_final_rows() {
-    // (case, findings at the preview pass, the later stage, findings in the final rows)
-    type Stage = fn(&mut Vec<crate::onboard::Finding>);
-    let cases: [(&str, usize, Stage, usize); 4] = [
+    for (case, at_preview, later_stage, final_findings) in later_stages() {
+        let mut report = at_the_preview_pass(&[REPO], &[at_preview], &[]);
+        assert_eq!(
+            excluded(&report),
+            expected(at_preview),
+            "{case}: the preview pass wrote its own count"
+        );
+        later_stage(&mut report.findings);
+        let sealed = report.seal();
+        let s = surfaces(&sealed, &unreviewed(&sealed));
+        assert_every_surface_reads(&s, &expected(final_findings), case);
+    }
+}
+
+type Stage = fn(&mut Vec<crate::onboard::Finding>);
+
+/// The stages after the preview pass that change how many findings sit under the rule:
+/// (case, findings at the preview pass, the later stage, findings in the final rows).
+fn later_stages() -> [(&'static str, usize, Stage, usize); 4] {
+    [
         (
             "the duplicate check merges one of two rows away",
             2,
@@ -236,19 +253,97 @@ fn a_rule_whose_finding_count_changes_after_the_preview_pass_reads_from_the_fina
             },
             1,
         ),
-    ];
-    for (case, at_preview, later_stage, final_findings) in cases {
+    ]
+}
+
+/// The EM's round 1 must-fix on PR 955: the app's scan screen reads the report its engine path
+/// saves, before any seal. Both paths (`onboard_audit_in_run` and `start_audit_job`) end with
+/// [`crate::onboard::ScanReport::settle_for_the_app`], so the report they save carries the
+/// final form: in the rule's `skip_reason` (the Not checked list) and in its pass disclosure (the
+/// Incomplete banner).
+#[test]
+fn the_report_both_app_engine_paths_save_reads_from_the_final_rows() {
+    for (case, at_preview, later_stage, final_findings) in later_stages() {
         let mut report = at_the_preview_pass(&[REPO], &[at_preview], &[]);
-        assert_eq!(
-            excluded(&report),
-            expected(at_preview),
-            "{case}: the preview pass wrote its own count"
-        );
         later_stage(&mut report.findings);
-        let sealed = report.seal();
-        let s = surfaces(&sealed, &unreviewed(&sealed));
-        assert_every_surface_reads(&s, &expected(final_findings), case);
+        report.settle_for_the_app(None, &[]);
+        let text = expected(final_findings);
+        let skip_reasons: Vec<Option<String>> = report
+            .ledger
+            .rules()
+            .filter(|e| e.rule_id == RULE)
+            .map(|e| e.skip_reason.clone())
+            .collect();
+        assert_eq!(
+            skip_reasons,
+            vec![Some(text.clone())],
+            "{case}: skip_reason"
+        );
+        assert_eq!(excluded(&report), text, "{case}: the Not checked list");
+        let disclosures: Vec<&str> = report
+            .failed_passes
+            .iter()
+            .filter(|f| f.reason.starts_with(RULE))
+            .map(|f| f.reason.as_str())
+            .collect();
+        assert_eq!(
+            disclosures,
+            vec![format!("{RULE}: {text}")],
+            "{case}: the Incomplete banner"
+        );
     }
+}
+
+/// Both app engine paths end with the one settle function and nothing else of it, so neither can
+/// drop a step the other takes.
+#[test]
+fn both_app_engine_paths_end_with_the_one_settle_function() {
+    let lib = include_str!("../lib.rs");
+    let calls = lib
+        .matches("report.settle_for_the_app(corpus.as_ref(), &sources);")
+        .count();
+    assert_eq!(
+        calls, 2,
+        "onboard_audit_in_run and start_audit_job each settle the report they save"
+    );
+    for step in [
+        "settle_tool_causes(&mut report",
+        "settle_dependency_scopes(&mut report",
+        "settle_dependency_upgrades(&mut report",
+        "report.restate_not_reviewed_rows(",
+    ] {
+        assert!(
+            !lib.contains(step),
+            "{step} is a step of settle_for_the_app; call that instead"
+        );
+    }
+}
+
+/// The EM's round 1 question on PR 955: a resume builds its report afresh, so no saved line is
+/// carried into a run that writes the line again. Were one carried, with the count of an earlier
+/// pass, the restate would make it the same as the new line; the banner and the PDF list it once.
+#[test]
+fn a_carried_line_for_the_same_rule_is_listed_once() {
+    let mut report = at_the_preview_pass(&[REPO], &[2], &[]);
+    let mut carried = report
+        .failed_passes
+        .iter()
+        .find(|f| f.reason.starts_with(RULE))
+        .cloned()
+        .expect("the preview pass's line");
+    carried.reason = format!("{RULE}: {}", expected(1));
+    report.failed_passes.insert(0, carried);
+    report.settle_for_the_app(None, &[]);
+    let lines: Vec<&str> = report
+        .failed_passes
+        .iter()
+        .filter(|f| f.reason.starts_with(RULE))
+        .map(|f| f.reason.as_str())
+        .collect();
+    assert_eq!(lines, vec![format!("{RULE}: {}", expected(2))]);
+    let sealed = report.seal();
+    let s = surfaces(&sealed, &unreviewed(&sealed));
+    assert_every_surface_reads(&s, &expected(2), "a carried line");
 }
 
 /// A reviewer ruling a finding out changes the count the export reads, through the store's
