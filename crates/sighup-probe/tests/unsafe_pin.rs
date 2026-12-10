@@ -129,8 +129,7 @@ fn only_this_crate_holds_unsafe_and_only_one_block_of_it() {
     );
 }
 
-/// The scan finds the keyword where a real block would be, inside a macro call too, and not in
-/// comments or strings.
+/// The scan finds the keyword in code (inside a macro call too) and not in comments or strings.
 #[test]
 fn the_scan_counts_code_and_not_comments_or_strings() {
     let k = keyword();

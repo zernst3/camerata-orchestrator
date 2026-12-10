@@ -93,6 +93,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
 | `camerata-test-env` | lib | TEST SUPPORT ONLY: the `EnvGuard` env-var override and the `process_env` serial-key discipline test. A dev-dependency of the suites that change environment variables; no app crate depends on it. |
 | `camerata-liveness` | lib | Run-liveness / stall detection primitive (progress-based, not wall-clock) shared by the agent runtime, the layer-2 runner, and the server for the watched/routine stall thresholds and cancellation. |
+| `camerata-sighup-probe` | lib | Reads whether SIGHUP is set to ignored, with one read-only `libc::sigaction` call: the workspace's one unsafe block, pinned by its own test so no other crate can hold `unsafe` (PR 918; see "The one unsafe exception" in §6i). No `camerata-*` dependencies. |
 
 > The maintainer-only `tools/corpus-verifier` (a separate workspace member,
 > not a `crates/` member) promotes rules `grounded → verified` via a branch + PR.
@@ -6908,9 +6909,9 @@ own from the start of the command and hears all three; SIGHUP (a closed terminal
 stop as SIGTERM, named "SIGHUP" in the stop note and exiting 129 (128 + 1). Left to its default,
 SIGHUP ended the process with no stop and no record of the live batches. Two edges
 (`operator_stop/hangup.rs`): a process started with SIGHUP ignored (`nohup`, `trap '' HUP`) keeps
-it ignored, so the listener does not install a SIGHUP handler. The workspace forbids unsafe code
-and no safe call reads a disposition, so it is read from the `SigIgn` mask of `/proc/self/status`
-on Linux and `ps -o sigignore=` elsewhere; when neither reads, the handler is installed as before.
+it ignored, so the listener does not install a SIGHUP handler. The setting is read by
+`camerata_sighup_probe::sighup_ignored` (the one unsafe exception, below); when it cannot be read
+the handler is installed as before.
 And on the first SIGHUP each standard stream that was a terminal at start is pointed at
 `/dev/null` (`rustix::stdio::dup2_*`) before the signal is handed on: a write to a hung up
 terminal fails with EIO and `eprintln!` panics on it, which could end the process with 101
@@ -6974,6 +6975,20 @@ operator stopped the run, so nothing was exported"), internal and client runs al
 keeps the id of the run it last held (`RunControl::last_run_id`), and the recheck sets the run's
 ledger file on it, so a stop that lands after a recheck let go of its folder still names the run and
 writes its failure report.
+
+**The one unsafe exception** (`crates/sighup-probe`, owner ruling on PR 918). No safe call in std,
+tokio or rustix reads a signal's current setting, and reading SIGHUP's is the only way to tell a
+run started under `nohup` or `trap '' HUP` from one that was not. `/proc` gives it on Linux only
+and a `ps` child process prints it differently by system, so the read is one
+`libc::sigaction(SIGHUP, null, &mut old)` call: the null new action means it installs nothing, and
+the handler it reports is compared with `SIG_IGN`. It runs once, before the listener installs its handlers. Other targets
+answer "cannot read", which takes SIGHUP over. The call sits in a crate of its own whose lints are
+the workspace's with `unsafe_code` at "deny" instead of "forbid", and one `#[allow(unsafe_code)]`
+on its one block under a `SAFETY:` comment. Every other crate keeps `forbid`. The exception cannot
+grow: `crates/sighup-probe/tests/unsafe_pin.rs` lexes every Rust file of every workspace member and
+fails if the `unsafe` keyword appears in any other crate or more than once (or not as a block) in
+this one, and fails if the crate's lints stop matching the workspace's. `libc` (MIT OR Apache-2.0)
+was already in the lock; it is the crate's one dependency.
 
 **What it prints.** `camerata inspect: wrote <path> (<bytes> bytes), backend: <api|cli>, findings:
 <n>`; `release gate: passed (<n> checks)`; `integrity ledger: <path>`; the token and cost report; the
