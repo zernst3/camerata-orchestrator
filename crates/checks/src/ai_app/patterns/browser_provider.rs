@@ -416,9 +416,9 @@ fn destinations(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
 }
 
 /// The options objects of the call whose argument range (parentheses included) is `args`, each
-/// as the range of its braces: an argument that is an object literal, or that names a same-file
-/// binding whose initializer is one (one step), and the object of each binding spread at the top
-/// level of one of those (`{ ...defaults, headers }`, one step). An object inside an argument (a
+/// as the range of its braces. An options object is an argument that is an object literal or
+/// that names a same-file binding whose initializer is one (one step); the object of each binding
+/// spread at the top level of one of those (`{ ...defaults, headers }`, one step) is one too. An object inside an argument (a
 /// body built with `JSON.stringify({ .. })`, a helper's own options) is not the call's.
 fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
     let mut direct = Vec::new();
