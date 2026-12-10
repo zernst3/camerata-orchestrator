@@ -1294,7 +1294,12 @@ ends, every stage that moves on and the run's `UsageMeter`: each meter the job's
 follows the job (`UsageMeter::follow_job`, `usage_meter/app_signals.rs`), and every call it records
 (a reply, a timed-out call, a stored reply replayed) and every agent finder call that starts or
 ends (`Shared::run_shown` and `follow_up_shown` in `agent_finder/run/piece.rs`) counts as
-activity. A call still waiting on the provider does not, so a hung call still reads as a stall.
+activity. On the command line finder transport a whole piece is one call, so `CliPieceAgent`
+holds the run's meter and, while the call runs, reads the stream records the call's
+`SessionSink` captures every 15 seconds (`noting_progress` in `agent_finder/cli_agent.rs`): a new
+`assistant` or `user` record (a turn, a tool result) counts as activity. Keepalive records
+(`system`, a rate limit status) do not. A call still waiting on the provider does not count
+either, so a hung or silent call still reads as a stall.
 
 An inspection job reads `done` only once its run has let go of the run's folder: the job body
 drops its handles on the run (the run store, the model seam, the run's control and the cancel

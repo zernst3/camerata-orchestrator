@@ -148,8 +148,8 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
 
     // #197: the usage meter in the nav counts the finder's calls and the batch rows. Here the
     // other passes' real-time calls go to the rehearsal's model, which stands in for the shared
-    // client that feeds the meter in the app, so those are the only calls the meter cannot hear
-    // of in this harness.
+    // client that feeds the meter in the app, so the meter hears of exactly the finder's turns
+    // and the batch rows here: one call more is a real one.
     let server = stack.app_server();
     let finder_turns = server.finder.turns.load(Ordering::SeqCst);
     let batch_rows = server
@@ -164,10 +164,11 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
     );
     let usage = get_json(&format!("{}/api/usage", stack.server));
     let calls = usage["calls"].as_u64().unwrap_or_default() as usize;
-    assert!(
-        calls >= finder_turns + batch_rows,
+    assert_eq!(
+        calls,
+        finder_turns + batch_rows,
         "the usage meter heard of {calls} calls; the finder made {finder_turns} and the batches \
-         returned {batch_rows} rows: {usage}"
+         returned {batch_rows} rows, and nothing else may call a model: {usage}"
     );
     stack.wait_for(
         "the nav's usage meter to show the calls the server counted",

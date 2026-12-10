@@ -1165,9 +1165,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Cancelled** state. Separately, if the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
-   Progress is any model call that starts or comes back (with the agent finder too: each piece's
-   turns count), a tool that starts or ends, and a stage that moves on. A call still waiting on the
-   provider is not progress, so a call that hangs still brings the warning up.
+   Progress is any model call that starts or comes back, a tool that starts or ends, and a stage
+   that moves on. With the agent finder each turn of a piece counts: on the API backend each turn
+   is its own call, and on the command line backend a piece is one call whose turns are read as
+   they print (checked every 15 seconds). A call still waiting on the provider is not progress, so
+   a call that hangs, or one that prints only keepalive messages, still brings the warning up.
 
    **Rule alternatives: the audit recommends, the operator can disagree.** For every rule with more than one
    adopted alternative, the same AI pass that finds violations also decides which alternative best

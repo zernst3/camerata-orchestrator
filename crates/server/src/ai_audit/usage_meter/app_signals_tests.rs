@@ -109,3 +109,82 @@ fn a_checkpoint_published_late_never_lowers_the_spent_figure() {
         "the rest of the checkpoint is the one published"
     );
 }
+
+/// A local Messages endpoint that streams a reply ending in a refusal, with its usage. Served on
+/// a loopback port; nothing reaches the network.
+async fn refusing_messages_endpoint() -> String {
+    use axum::response::IntoResponse;
+    fn event(kind: &str, data: serde_json::Value) -> String {
+        format!("event: {kind}\ndata: {data}\n\n")
+    }
+    let body = [
+        event(
+            "message_start",
+            serde_json::json!({"type":"message_start","message":{"model":"claude-sonnet-5-5",
+                "usage":{"input_tokens":2_000,"output_tokens":1}}}),
+        ),
+        event(
+            "message_delta",
+            serde_json::json!({"type":"message_delta","delta":{"stop_reason":"refusal"},
+                "usage":{"output_tokens":400}}),
+        ),
+        event("message_stop", serde_json::json!({"type":"message_stop"})),
+    ]
+    .concat();
+    let app = axum::Router::new().route(
+        "/v1/messages",
+        axum::routing::post(move || {
+            let body = body.clone();
+            async move { ([("content-type", "text/event-stream")], body).into_response() }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    format!("http://{addr}/v1/messages")
+}
+
+/// A scan pass asks the shared client, which feeds the app's usage meter itself. A pass the
+/// model refuses is billed: the run, the usage meter and the cost panel all count it once.
+#[tokio::test]
+async fn a_billed_scan_pass_refusal_through_the_shared_client_shows_one_figure() {
+    let (jobs, ledger, id) = app_job();
+    let llm = crate::llm::Llm::for_backend(crate::llm::Backend::Api, Some("sk-test".to_string()))
+        .with_messages_url(refusing_messages_endpoint().await)
+        .with_ledger(ledger.clone());
+    let meter = UsageMeter::default();
+    meter.follow_job(&jobs, &id);
+    let err = llm
+        .complete(
+            crate::llm::LlmRequest::new("scan this")
+                .with_model("claude-sonnet-5-5")
+                .with_max_tokens(8_000),
+        )
+        .await
+        .expect_err("the pass is refused");
+    meter.record_failed(Stage::ScanPass, &err);
+
+    let run = meter.snapshot();
+    let app = ledger.snapshot();
+    assert_eq!(run.calls, 1, "the run counts the refused pass");
+    assert!(run.cost_usd > 0.0, "a refused pass is billed");
+    assert_eq!(
+        (app.total_cost_usd * 1e6).round() as i64,
+        (run.cost_usd * 1e6).round() as i64,
+        "the usage meter shows ${} over {} calls and the run ${} over {}",
+        app.total_cost_usd,
+        app.calls,
+        run.cost_usd,
+        run.calls
+    );
+    assert_eq!(
+        app.calls, run.calls,
+        "one ledger entry per call, no double count"
+    );
+    let panel = jobs.get(&id).unwrap().cost_checkpoint.unwrap();
+    assert_eq!(
+        (panel.spent_usd * 1e6).round() as i64,
+        (run.cost_usd * 1e6).round() as i64,
+        "{panel:?}"
+    );
+}
