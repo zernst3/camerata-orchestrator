@@ -709,7 +709,15 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   with no source code extension is `KeyOrTokenNamedFile` (`api_key.sh`, a bare `token`,
   `service-account-key.json`); on a source file, as or inside a dotted part or beside an
   environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
-  `cache_key.rs` are copied). `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
+  `cache_key.rs` are copied). **Qualifiers (#1004).** On a source file, a word of `KEY_QUALIFIERS`
+  (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
+  `service`, `account`) right before `key`, `keys`, `token` or `tokens` within one dotted part of
+  the stem, or joined to it as one word, is `QualifiedKeyOrTokenName`, unsure
+  (`qualified_key_or_token_name`: `api_key.py`, `access_token.js`, `private-key.ts`,
+  `authtoken.js`, `apiKey.ts`, `api_key.service.ts`). A qualifier after the word or in another
+  dotted part is not read (`token_auth.py`, `token.service.ts` and `TokenService.ts` are copied).
+  A joined word (`privatekey`) on a file with no source code extension is a key word for
+  `KeyOrTokenNamedFile`. `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
   `.aws`, a secret word that is the whole name, in a dot folder, the last meaningful word or beside
   an environment word (`secrets`, `.secrets`, `k8s-secrets`, `secrets_backup`, `credentials_2024`,
   `secrets-prod`), and a dot folder with a key or token word (`.keys`, `.api-keys`) give

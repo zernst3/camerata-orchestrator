@@ -137,3 +137,78 @@ fn a_camel_case_file_is_left_out_of_a_real_copy() {
     );
     assert!(copy.path().join("src/SecretsManager.ts").is_file());
 }
+
+// ---- Item 2: a qualifier before `key` or `token` makes a source file name a secret ----
+
+#[test]
+fn a_source_file_named_for_a_kind_of_key_or_token_stays_out() {
+    assert_rule(
+        &[
+            "api_key.py",
+            "access_token.js",
+            "private-key.ts",
+            "auth_token.rb",
+            "deploy-key.go",
+            "signing_key.rs",
+            "master-key.ex",
+            "refresh_token.ts",
+            "bearer-token.java",
+            "service_key.py",
+            "service-account-key.ts",
+            "api_keys.py",
+            "access-tokens.js",
+            // Joined with no separator, as `apikey` is.
+            "privatekey.ts",
+            "authtoken.js",
+            // camelCase reads as words (item 1).
+            "apiKey.ts",
+            "accessToken.js",
+            // A code role part after it does not make it code: the name still names the key.
+            "api_key.service.ts",
+        ],
+        ExclusionRule::QualifiedKeyOrTokenName,
+    );
+}
+
+#[test]
+fn a_joined_qualifier_on_a_file_with_no_source_extension_names_a_key_word() {
+    // The reason stays true of the file: it has no source code extension.
+    assert_rule(
+        &["privatekey.txt", "authtoken", "masterkey.json"],
+        ExclusionRule::KeyOrTokenNamedFile,
+    );
+}
+
+#[test]
+fn a_key_or_token_source_file_without_a_qualifier_before_the_word_is_copied() {
+    assert_copied(&[
+        "token.rs",
+        "cache_key.rs",
+        "getToken.js",
+        "TokenService.ts",
+        "token.service.ts",
+        "key_value_store.py",
+        "primary_key.py",
+        "token_auth.py",
+        "api_client.ts",
+        "access_log.rs",
+    ]);
+}
+
+#[test]
+fn a_qualified_key_name_is_named_in_the_run_record_with_a_true_reason() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "src/api_key.py", "ACME_API_KEY = 'made-up'");
+    write(src.path(), "src/token.rs", "pub struct Token;");
+    let copy = copy_worktree(src.path()).unwrap();
+    assert_eq!(
+        left_out(&copy),
+        vec![(
+            "src/api_key.py".to_string(),
+            ExclusionRule::QualifiedKeyOrTokenName
+        )]
+    );
+    assert!(copy.path().join("src/token.rs").is_file());
+    let describe = ExclusionRule::QualifiedKeyOrTokenName.describe();
+    assert!(describe.contains("a kind of key or token"), "{describe}");
+}

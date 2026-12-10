@@ -53,6 +53,16 @@ pub(super) const COPY_MARKER_WORDS: &[&str] =
 pub(super) const KEY_OR_TOKEN_WORDS: &[&str] =
     &["key", "keys", "token", "tokens", "apikey", "apikeys"];
 
+/// The words that name a kind of key or token when they come right before `key`, `keys`, `token`
+/// or `tokens`, or are joined to it (`api_key`, `access_token`, `privatekey`; #1004).
+pub const KEY_QUALIFIERS: &[&str] = &[
+    "api", "access", "auth", "private", "deploy", "signing", "master", "refresh", "bearer",
+    "service", "account",
+];
+
+/// The key and token words a qualifier names a kind of (see [`KEY_QUALIFIERS`]).
+pub(super) const QUALIFIED_WORDS: &[&str] = &["key", "keys", "token", "tokens"];
+
 /// Environment names: a secret, key or token word beside one of these names per-environment
 /// config (`secrets-prod.js`, `prod-token.js`), not code about secrets. `test` is not one: it
 /// is a code role.

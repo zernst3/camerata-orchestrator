@@ -50,8 +50,8 @@ use std::path::{Path, PathBuf};
 #[path = "copy_names.rs"]
 mod names;
 
-pub use names::WATCHED_WORDS;
-use names::{ENVIRONMENT_WORDS, KEY_OR_TOKEN_WORDS, SECRET_WORDS};
+use names::{ENVIRONMENT_WORDS, KEY_OR_TOKEN_WORDS, QUALIFIED_WORDS, SECRET_WORDS};
+pub use names::{KEY_QUALIFIERS, WATCHED_WORDS};
 
 /// The file the copy carries so the container can tell it is looking at the copy and not at an
 /// empty folder an engine mounted in its place (see [`super::command::shell_script`]).
@@ -117,12 +117,19 @@ pub enum ExclusionRule {
     /// (#935, fail closed).
     FolderNameNotText,
     /// A file with `key` or `token` as a word of its name and no source code extension
-    /// (`api_key.sh`, `deploy-token.sh`, a bare `token`; #935).
+    /// (`api_key.sh`, `deploy-token.sh`, a bare `token`; #935), or a qualifier joined to one
+    /// (`privatekey.txt`; #1004).
     KeyOrTokenNamedFile,
     /// A source file with `key` or `token` as a dotted part (`prod.token.js`) or beside an
     /// environment name (`prod-token.js`): it may hold a key or token, so it fails closed as
     /// unsure (#935).
     UnsureKeyOrTokenName,
+    /// A source file named for a kind of key or token: a qualifier word ([`KEY_QUALIFIERS`]:
+    /// `api`, `access`, `auth`, `private` and the rest) right before `key`, `keys`, `token` or
+    /// `tokens` in one part of its name, or joined to it (`api_key.py`, `access_token.js`,
+    /// `private-key.ts`, `authtoken.js`; #1004). It may hold that key or token, so it fails
+    /// closed as unsure; `cache_key.rs` and `token.service.ts` are copied.
+    QualifiedKeyOrTokenName,
     /// A source file whose first part ends in `secret`, `secrets`, `credential` or `credentials`
     /// after a separator (`prod-secrets.js`, `prod secrets (1).js`; copy markers and numbers at
     /// the end are not counted), or pairs one of those words with an environment name
@@ -192,6 +199,11 @@ impl ExclusionRule {
                 "a name with \"key\" or \"token\" as a dotted part or beside an environment \
                  name, which may hold a key or token (unsure, so left out to be safe; a job can \
                  opt it in if it is source code)"
+            }
+            ExclusionRule::QualifiedKeyOrTokenName => {
+                "a source file named for a kind of key or token (such as an API key or an access \
+                 token), which may hold one (unsure, so left out to be safe; a job can opt it in \
+                 if it is source code)"
             }
             ExclusionRule::SeparatedSecretName => {
                 "a name that ends in \"secret\", \"secrets\", \"credential\" or \"credentials\" \
@@ -486,6 +498,31 @@ fn unsure_key_or_token_name(base: &str) -> bool {
     dotted || with_environment
 }
 
+/// Whether a part of `base` between dots, its extension not counted, names a kind of key or
+/// token: a word of [`KEY_QUALIFIERS`] right before a word of [`QUALIFIED_WORDS`]
+/// (`api_key.py`, `service-account-key.ts`), or a word that is a qualifier joined to one
+/// (`privatekey.ts`, `authtoken.js`) (#1004). Words are read within one dotted part, so a role
+/// part after the name (`token.service.ts`) is not read as a qualifier; a qualifier after the
+/// word is not one either (`token_auth.py`).
+fn qualified_key_or_token_name(base: &str) -> bool {
+    let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem);
+    stem.split('.').any(|part| {
+        let words = names::words(part);
+        let adjacent = words
+            .windows(2)
+            .any(|pair| KEY_QUALIFIERS.contains(&pair[0]) && QUALIFIED_WORDS.contains(&pair[1]));
+        adjacent || words.iter().any(|word| is_joined_qualified_word(word))
+    })
+}
+
+/// Whether `word` is a qualifier joined to a key or token word (`privatekey`, `authtoken`).
+fn is_joined_qualified_word(word: &str) -> bool {
+    KEY_QUALIFIERS.iter().any(|qualifier| {
+        word.strip_prefix(qualifier)
+            .is_some_and(|rest| QUALIFIED_WORDS.contains(&rest))
+    })
+}
+
 /// The rule a folder named `name` passes down to every entry below it, at any depth, or `None`
 /// (#935). The name is read as a file name is (letter case ignored, look-alike letters folded,
 /// every ASCII character that is not a letter or digit separating its words).
@@ -655,11 +692,14 @@ fn rule_for_folded(base: &str) -> Option<ExclusionRule> {
     } else if !has_source_extension
         && names::words(base)
             .iter()
-            .any(|w| KEY_OR_TOKEN_WORDS.contains(w))
+            .any(|w| KEY_OR_TOKEN_WORDS.contains(w) || is_joined_qualified_word(w))
     {
         Some(ExclusionRule::KeyOrTokenNamedFile)
     } else if unsure_key_or_token_name(base) {
         Some(ExclusionRule::UnsureKeyOrTokenName)
+    } else if has_source_extension && qualified_key_or_token_name(base) {
+        // A qualifier before the word names a kind of key or token on a source file (#1004).
+        Some(ExclusionRule::QualifiedKeyOrTokenName)
     } else {
         None
     }

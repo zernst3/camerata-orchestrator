@@ -228,7 +228,11 @@ The other forms a secret takes stay out as well:
   word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
   `service-account-key.json`). A source file with one of those words as a dotted part or beside an
   environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
-  `cache_key.rs` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
+  `cache_key.rs` are copied. A source file named for a kind of key or token stays out as unsure:
+  `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
+  `service` or `account` right before `key`, `keys`, `token` or `tokens`, or joined to it
+  (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`). A word after it is not a
+  qualifier, so `token_auth.py` and `token.service.ts` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
   `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
   `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
   `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`);
