@@ -202,6 +202,7 @@ fn an_ai_only_run_records_the_values_of_the_files_it_does_not_read() {
 /// A real deterministic inspection records every planted value, in the files it reads and in the
 /// build output and vendored code it only searches, and none in a clean twin.
 #[tokio::test]
+#[serial_test::serial(process_env)]
 async fn an_inspection_records_every_value_its_secret_search_finds() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
     let dir = tempfile::tempdir().unwrap();
