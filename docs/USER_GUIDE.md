@@ -1449,7 +1449,8 @@ server refuses a blank reason either way.
    own row, whose decision wins over the place's), **Carried by** (with **Go to carrier**) and, for a
    row the engine doubts, **Possible false positive** with its reasons. When a row of another rule
    was merged into this one (it is listed under **Also flagged by**), the fix written for this row
-   also covers that rule's row, at its own place. In the exported report that rule's standard fix
+   also covers that rule's row, at its own place, following the option your project chose for that
+   rule. In the exported report that rule's standard fix
    text stays beside the written fix, so a run made before the fix stage did this still shows a fix
    for every merged rule.
 9. **Wording flags**: the plain-text checks that flagged the row's wording (a "methodology leak",
@@ -3649,7 +3650,9 @@ When two parents bring the package in, both are named: upgrading only one would 
 open through the other. The inspection does not look up which release of the parent pulls the fix
 in: check the parent's releases for one that does, and if none does yet, add an override for the
 package until one ships. When a range is one the inspection does not read (an `npm:` alias, a git
-or file source, a tag such as `latest`), the fix names every parent and says that updating the
+or file source, a tag such as `latest`), when your root `package.json` pins the package (npm
+`overrides`, Yarn `resolutions` or `pnpm.overrides`, which keep the pinned version on a refresh),
+when that file cannot be read or when the package is bundled inside its parent, the fix names every parent and says that updating the
 lockfile is enough only if the ranges inside the parent's dependency tree already allow the fixed
 version. An advisory a refresh fixes and one that needs the parent upgraded are two fixes. Each
 advisory's own fix in the app and its What to do cell on the Dependencies sheet name that

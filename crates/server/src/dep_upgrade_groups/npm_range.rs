@@ -7,8 +7,9 @@
 //! `<`, `<=`, `>` and `>=` operators, with their partial-version rules.
 //!
 //! Fail closed: anything it does not read (a dist-tag such as `latest`, an `npm:` alias, a git,
-//! file, link or URL source, a prerelease in the range or in the version) is `None`, "not known",
-//! and the caller then claims nothing about a lockfile refresh.
+//! file, link or URL source, a prerelease in the range or in the version, a bound whose next major,
+//! minor or patch would pass the largest number a part holds) is `None`, "not known", and the
+//! caller then claims nothing about a lockfile refresh.
 
 /// A full version, `major.minor.patch`.
 type Version = (u64, u64, u64);
@@ -117,11 +118,18 @@ fn hyphen(low: &str, high: &str) -> Option<Vec<Bound>> {
     }
     match (hi.major, hi.minor, hi.patch) {
         (None, _, _) => {}
-        (Some(m), None, _) => out.push(Bound::Lt((m + 1, 0, 0))),
-        (Some(m), Some(n), None) => out.push(Bound::Lt((m, n + 1, 0))),
+        (Some(m), None, _) => out.push(Bound::Lt((next(m)?, 0, 0))),
+        (Some(m), Some(n), None) => out.push(Bound::Lt((m, next(n)?, 0))),
         (Some(m), Some(n), Some(p)) => out.push(Bound::Le((m, n, p))),
     }
     Some(out)
+}
+
+/// The number after `n`, or `None` when `n` is the largest a part can hold: a client lockfile
+/// can write any number, and a bound past it is not a range read here (never a panic, never a
+/// wrap to zero).
+fn next(n: u64) -> Option<u64> {
+    n.checked_add(1)
 }
 
 /// The bounds of one comparator: an operator and a partial version.
@@ -136,30 +144,33 @@ fn comparator(word: &str) -> Option<Vec<Bound>> {
     Some(match op {
         "^" => match (major, minor, patch) {
             (None, _, _) => any(),
-            (Some(m), None, _) => vec![Bound::Ge((m, 0, 0)), Bound::Lt((m + 1, 0, 0))],
-            (Some(0), Some(n), None) => vec![Bound::Ge((0, n, 0)), Bound::Lt((0, n + 1, 0))],
-            (Some(m), Some(n), None) => vec![Bound::Ge((m, n, 0)), Bound::Lt((m + 1, 0, 0))],
-            (Some(0), Some(0), Some(q)) => vec![Bound::Ge((0, 0, q)), Bound::Lt((0, 0, q + 1))],
-            (Some(0), Some(n), Some(q)) => vec![Bound::Ge((0, n, q)), Bound::Lt((0, n + 1, 0))],
-            (Some(m), Some(n), Some(q)) => vec![Bound::Ge((m, n, q)), Bound::Lt((m + 1, 0, 0))],
+            (Some(m), None, _) => vec![Bound::Ge((m, 0, 0)), Bound::Lt((next(m)?, 0, 0))],
+            (Some(0), Some(n), None) => vec![Bound::Ge((0, n, 0)), Bound::Lt((0, next(n)?, 0))],
+            (Some(m), Some(n), None) => vec![Bound::Ge((m, n, 0)), Bound::Lt((next(m)?, 0, 0))],
+            (Some(0), Some(0), Some(q)) => vec![Bound::Ge((0, 0, q)), Bound::Lt((0, 0, next(q)?))],
+            (Some(0), Some(n), Some(q)) => vec![Bound::Ge((0, n, q)), Bound::Lt((0, next(n)?, 0))],
+            (Some(m), Some(n), Some(q)) => vec![Bound::Ge((m, n, q)), Bound::Lt((next(m)?, 0, 0))],
         },
         "~" | "~>" => match (major, minor, patch) {
             (None, _, _) => any(),
-            (Some(m), None, _) => vec![Bound::Ge((m, 0, 0)), Bound::Lt((m + 1, 0, 0))],
+            (Some(m), None, _) => vec![Bound::Ge((m, 0, 0)), Bound::Lt((next(m)?, 0, 0))],
             (Some(m), Some(n), q) => {
-                vec![Bound::Ge((m, n, q.unwrap_or(0))), Bound::Lt((m, n + 1, 0))]
+                vec![
+                    Bound::Ge((m, n, q.unwrap_or(0))),
+                    Bound::Lt((m, next(n)?, 0)),
+                ]
             }
         },
         "" | "=" => match (major, minor, patch) {
             (None, _, _) => any(),
-            (Some(m), None, _) => vec![Bound::Ge((m, 0, 0)), Bound::Lt((m + 1, 0, 0))],
-            (Some(m), Some(n), None) => vec![Bound::Ge((m, n, 0)), Bound::Lt((m, n + 1, 0))],
+            (Some(m), None, _) => vec![Bound::Ge((m, 0, 0)), Bound::Lt((next(m)?, 0, 0))],
+            (Some(m), Some(n), None) => vec![Bound::Ge((m, n, 0)), Bound::Lt((m, next(n)?, 0))],
             (Some(m), Some(n), Some(q)) => vec![Bound::Eq((m, n, q))],
         },
         ">" => match (major, minor, patch) {
             (None, _, _) => vec![Bound::Never],
-            (Some(m), None, _) => vec![Bound::Ge((m + 1, 0, 0))],
-            (Some(m), Some(n), None) => vec![Bound::Ge((m, n + 1, 0))],
+            (Some(m), None, _) => vec![Bound::Ge((next(m)?, 0, 0))],
+            (Some(m), Some(n), None) => vec![Bound::Ge((m, next(n)?, 0))],
             (Some(m), Some(n), Some(q)) => vec![Bound::Gt((m, n, q))],
         },
         ">=" => match major {
@@ -172,8 +183,8 @@ fn comparator(word: &str) -> Option<Vec<Bound>> {
         },
         "<=" => match (major, minor, patch) {
             (None, _, _) => any(),
-            (Some(m), None, _) => vec![Bound::Lt((m + 1, 0, 0))],
-            (Some(m), Some(n), None) => vec![Bound::Lt((m, n + 1, 0))],
+            (Some(m), None, _) => vec![Bound::Lt((next(m)?, 0, 0))],
+            (Some(m), Some(n), None) => vec![Bound::Lt((m, next(n)?, 0))],
             (Some(m), Some(n), Some(q)) => vec![Bound::Le((m, n, q))],
         },
         _ => return None,
@@ -308,6 +319,35 @@ mod tests {
         ] {
             assert_eq!(allows(range, version), Some(expected), "{range} {version}");
         }
+    }
+
+    #[test]
+    fn a_part_at_the_largest_number_is_not_known_and_never_overflows() {
+        // A client lockfile can write any number. Every bound that needs the next major, minor
+        // or patch of `u64::MAX` has no such number: the range is not read (#827 round 1), never
+        // a panic and never a wrap to zero.
+        const MAX: &str = "18446744073709551615";
+        for range in [
+            format!("^{MAX}"),
+            format!("^0.{MAX}"),
+            format!("^0.0.{MAX}"),
+            format!("~{MAX}"),
+            format!("~1.{MAX}"),
+            MAX.to_string(),
+            format!("1.{MAX}"),
+            format!(">{MAX}"),
+            format!(">1.{MAX}"),
+            format!("<={MAX}"),
+            format!("<=1.{MAX}"),
+            format!("1.0.0 - {MAX}"),
+            format!("1.0.0 - 1.{MAX}"),
+            format!("^6.0.0 || ^{MAX}"),
+        ] {
+            assert_eq!(allows(&range, "6.2.0"), None, "{range}");
+        }
+        // A bound that needs no next number still reads.
+        assert_eq!(allows(&format!(">={MAX}.0.0"), "6.2.0"), Some(false));
+        assert_eq!(allows(&format!("<{MAX}"), "6.2.0"), Some(true));
     }
 
     #[test]

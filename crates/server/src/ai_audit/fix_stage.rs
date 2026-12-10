@@ -300,6 +300,27 @@ pub(super) fn captured_objects_line(f: &Finding) -> String {
     format!("Captured objects: {caps}\n")
 }
 
+/// The generic remediation of merged rule `rule_id` for this project (#595): the option the
+/// project chose for it in `chosen` (keyed by uppercased rule id, as `project_chosen_options`
+/// builds it), or the rule's default option when it chose none. That is the option the export's
+/// "Also flagged as" text reads, so the prompt never steers against the project's convention.
+/// `None` when the option is not known (the choice names an option the rule does not have) or
+/// has no remediation text.
+fn merged_rule_remediation<'c>(
+    corpus: &'c camerata_rules::RuleSet,
+    rule_id: &str,
+    chosen: &std::collections::HashMap<String, String>,
+) -> Option<&'c str> {
+    let rule = corpus.get_by_id(rule_id)?;
+    let choice = chosen
+        .get(&rule_id.trim().to_ascii_uppercase())
+        .map(String::as_str);
+    rule.resolved_option(choice)?
+        .remediation
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+}
+
 /// Build the per-finding prompt body for a fix-generation round. `findings` are the
 /// findings THIS round is asking about (batch-local order) and `ids` their opaque ids, parallel
 /// to it (the reply addresses a fix by id, never by position); `feedback`, when present for a
@@ -310,6 +331,7 @@ pub(super) fn build_fix_specific_block(
     ids: &[String],
     files: &[(String, String)],
     corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: Option<&std::collections::HashMap<String, String>>,
     feedback: &std::collections::HashMap<usize, String>,
     nonce: &crate::prompt_frame::FrameNonce,
 ) -> String {
@@ -420,10 +442,8 @@ pub(super) fn build_fix_specific_block(
             ));
             for rule_id in &merged {
                 let rem = corpus
-                    .and_then(|c| c.get_by_id(rule_id))
-                    .and_then(|rule| rule.resolved_option(None))
-                    .and_then(|opt| opt.remediation.as_deref())
-                    .filter(|s| !s.trim().is_empty());
+                    .zip(chosen_options)
+                    .and_then(|(corpus, chosen)| merged_rule_remediation(corpus, rule_id, chosen));
                 if let Some(rem) = rem {
                     out.push_str(&format!(
                         "Rule {rule_id}'s generic remediation (inspiration only, for its rows in \
@@ -1583,6 +1603,7 @@ pub(super) async fn run_fix_specifics_round(
     fix_model: Option<&str>,
     meter: Option<&UsageMeter>,
     corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: Option<&std::collections::HashMap<String, String>>,
     files: &[(String, String)],
     repo_names: &RepoNames<'_>,
     findings: &mut [Finding],
@@ -1626,7 +1647,15 @@ pub(super) async fn run_fix_specifics_round(
                 .collect();
             format!(
                 "Repository: {repo}\n\nWrite a concrete fix for each finding below:\n\n{}",
-                build_fix_specific_block(&refs, &ids, files, corpus, &local_feedback, nonce)
+                build_fix_specific_block(
+                    &refs,
+                    &ids,
+                    files,
+                    corpus,
+                    chosen_options,
+                    &local_feedback,
+                    nonce,
+                )
             )
         };
         let req = with_stage_effort(
@@ -1854,6 +1883,7 @@ pub async fn generate_fix_specifics(
         fix_model,
         meter,
         corpus,
+        None,
         stage_batch::StageRoute::default(),
     )
     .await
@@ -1870,6 +1900,11 @@ pub async fn generate_fix_specifics_in(
     fix_model: Option<&str>,
     meter: Option<&UsageMeter>,
     corpus: Option<&camerata_rules::RuleSet>,
+    // The project's chosen option per rule, keyed by uppercased rule id (as
+    // `project_chosen_options` builds it). It picks the remediation shown for a merged rule's
+    // rows (#595). `None` when the caller does not know the project's choices: no merged rule's
+    // remediation is then shown, rather than one that may steer against the project's option.
+    chosen_options: Option<&std::collections::HashMap<String, String>>,
     route: stage_batch::StageRoute<'_>,
 ) -> (Vec<Finding>, Vec<FailedPass>) {
     // A finding that already carries its codebase-specific fix keeps it: the only findings that
@@ -1976,6 +2011,7 @@ pub async fn generate_fix_specifics_in(
             fix_model,
             meter,
             corpus,
+            chosen_options,
             files,
             &repo_names,
             &mut findings,
@@ -2006,6 +2042,7 @@ pub async fn generate_fix_specifics_in(
             fix_model,
             meter,
             corpus,
+            chosen_options,
             files,
             &repo_names,
             &mut findings,
@@ -2053,6 +2090,7 @@ pub async fn generate_fix_specifics_in(
             fix_model,
             meter,
             corpus,
+            chosen_options,
             files,
             &repo_names,
             &mut findings,

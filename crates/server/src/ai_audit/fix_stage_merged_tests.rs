@@ -85,16 +85,27 @@ fn survivor() -> Finding {
     }
 }
 
-fn block_for(f: &Finding) -> String {
+/// The fix prompt block for `f` with `corpus` and the project's chosen options `chosen`.
+fn block_with(
+    f: &Finding,
+    corpus: &camerata_rules::RuleSet,
+    chosen: Option<&std::collections::HashMap<String, String>>,
+) -> String {
     let refs = vec![f];
     build_fix_specific_block(
         &refs,
         &["f0".to_string()],
         &files(),
-        Some(&corpus()),
+        Some(corpus),
+        chosen,
         &std::collections::HashMap::new(),
         &crate::prompt_frame::FrameNonce::generate_avoiding(&[]),
     )
+}
+
+/// The block for a project that chose no option: every rule's default option stands.
+fn block_for(f: &Finding) -> String {
+    block_with(f, &corpus(), Some(&std::collections::HashMap::new()))
 }
 
 #[test]
@@ -123,6 +134,109 @@ fn the_fix_prompt_lists_each_merged_rule_with_its_place_and_its_remediation() {
         "{block}"
     );
     assert!(!block.contains("semgrep"), "{block}");
+}
+
+const STRICT_TEXT: &str = "Reject the request when the value is not a whole number.";
+
+/// [`corpus`] with the merged rule offering a second option, `strict`, whose remediation differs
+/// from the default's.
+fn corpus_with_two_options() -> camerata_rules::RuleSet {
+    let mut merged = rule(MERGED, MERGED_TEXT);
+    let mut strict = merged.options[0].clone();
+    strict.id = "strict".to_string();
+    strict.label = "Strict".to_string();
+    strict.remediation = Some(STRICT_TEXT.to_string());
+    merged.options.push(strict);
+    let mut set = camerata_rules::RuleSet::default();
+    set.push(rule(SURVIVOR, SURVIVOR_TEXT));
+    set.push(merged);
+    set
+}
+
+fn chose_strict() -> std::collections::HashMap<String, String> {
+    std::collections::HashMap::from([(MERGED.to_string(), "strict".to_string())])
+}
+
+#[test]
+fn a_merged_rules_remediation_is_the_option_the_project_chose() {
+    // The project chose `strict` for the merged rule: the fix prompt gives that option's
+    // remediation, not the default's, and the export's "Also flagged as" text for the same row
+    // gives the same option's text (EM ruling on #595, round 1).
+    let corpus = corpus_with_two_options();
+    let chosen = chose_strict();
+    let block = block_with(&survivor(), &corpus, Some(&chosen));
+    assert!(
+        block.contains(&format!(
+            "Rule {MERGED}'s generic remediation (inspiration only, for its rows in this \
+             finding): {STRICT_TEXT}\n"
+        )),
+        "{block}"
+    );
+    assert!(!block.contains(MERGED_TEXT), "{block}");
+    let export_texts = |chosen: &std::collections::HashMap<String, String>| -> Vec<String> {
+        crate::report_export::merged_rule_fix_parts(SURVIVOR, Some(&corpus), &survivor(), chosen)
+            .into_iter()
+            .map(|m| m.text)
+            .collect()
+    };
+    let export = export_texts(&chosen);
+    assert_eq!(export.len(), 1, "{export:?}");
+    assert!(export[0].contains(STRICT_TEXT), "{export:?}");
+    // With no choice made, both read the default option.
+    let none = std::collections::HashMap::new();
+    let block = block_with(&survivor(), &corpus, Some(&none));
+    assert!(block.contains(MERGED_TEXT), "{block}");
+    assert!(!block.contains(STRICT_TEXT), "{block}");
+    let export = export_texts(&none);
+    assert!(export[0].contains(MERGED_TEXT), "{export:?}");
+}
+
+#[test]
+fn a_merged_rules_remediation_is_left_out_when_its_option_is_unknown() {
+    // The project's choices were not given, or name an option the rule does not have: no
+    // remediation is shown for the merged rule, and the fix must still cover its row.
+    let corpus = corpus_with_two_options();
+    let gone = std::collections::HashMap::from([(MERGED.to_string(), "gone".to_string())]);
+    for chosen in [None, Some(&gone)] {
+        let block = block_with(&survivor(), &corpus, chosen);
+        assert!(
+            !block.contains(&format!("Rule {MERGED}'s generic remediation")),
+            "{block}"
+        );
+        assert!(!block.contains(MERGED_TEXT), "{block}");
+        assert!(!block.contains(STRICT_TEXT), "{block}");
+        assert!(
+            block.contains(&format!("Also covers rule {MERGED} at src/orders.ts:20\n")),
+            "{block}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_fix_stage_sends_the_chosen_options_remediation_for_a_merged_rule() {
+    // The run's path: the chosen options passed to the stage reach the prompt the model reads.
+    let llm = ReadsThePrompt {
+        prompts: std::sync::Mutex::new(Vec::new()),
+    };
+    let corpus = corpus_with_two_options();
+    let chosen = chose_strict();
+    let (_, failed) = generate_fix_specifics_in(
+        &llm,
+        "o/r",
+        vec![survivor()],
+        &files(),
+        None,
+        None,
+        Some(&corpus),
+        Some(&chosen),
+        super::stage_batch::StageRoute::default(),
+    )
+    .await;
+    assert!(failed.is_empty(), "{failed:?}");
+    let prompts = llm.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 1, "one call");
+    assert!(prompts[0].contains(STRICT_TEXT), "{}", prompts[0]);
+    assert!(!prompts[0].contains(MERGED_TEXT), "{}", prompts[0]);
 }
 
 #[test]

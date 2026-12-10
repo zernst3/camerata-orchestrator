@@ -379,6 +379,45 @@ fn a_range_the_check_cannot_read_claims_neither_a_refresh_nor_a_required_upgrade
 }
 
 #[test]
+fn a_root_override_of_the_package_claims_no_lockfile_refresh() {
+    // web asks for qs ^6.0.0, which allows 6.2.0, but the root manifest pins qs (an npm override,
+    // a Yarn resolution or a pnpm override). A refresh keeps the pinned version, so no surface
+    // says a refresh is enough: the Fix keeps the sentence that names the parent (EM ruling on
+    // #827, round 1).
+    for pin in [
+        r#""overrides":{"qs":"6.0.1"}"#,
+        r#""resolutions":{"**/qs":"6.0.1"}"#,
+        r#""pnpm":{"overrides":{"qs":"6.0.1"}}"#,
+    ] {
+        let dir = project();
+        std::fs::write(
+            dir.path().join("package.json"),
+            format!(r#"{{"dependencies":{{"web":"^1.0.0","lodash":"^4.0.0"}},{pin}}}"#),
+        )
+        .unwrap();
+        let report = settled(rows(), &sources(&dir));
+        let found = row(&report, "qs");
+        assert_eq!(found.fix_specific.as_deref(), Some(VIA_FIX), "{pin}");
+        assert_eq!(
+            found
+                .captures
+                .get(crate::dep_upgrade_groups::CHAIN_CAPTURE)
+                .map(String::as_str),
+            Some("unknown"),
+            "{pin}"
+        );
+        let tree = report.tree.as_ref().unwrap();
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|n| n.label.starts_with("Update the lockfile")),
+            "{pin}"
+        );
+    }
+}
+
+#[test]
 fn a_direct_dependency_fix_is_unchanged() {
     let dir = project();
     let report = settled(rows(), &sources(&dir));

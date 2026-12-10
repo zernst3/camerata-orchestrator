@@ -150,6 +150,10 @@ fn version_key(v: &str) -> (u64, u64, u64, String) {
 
 // ── Reading a lockfile's tree ───────────────────────────────────────────────────────────────
 
+/// For each installed `(package, version)` and each direct dependency that reaches it, the ranges
+/// asked for it inside that direct dependency's tree (`None`: a range that is not text).
+type RangesInto = BTreeMap<((String, String), String), BTreeSet<Option<String>>>;
+
 /// What a lockfile's tree says. `map` holds, for each installed `(package, version)`, the direct
 /// dependencies whose tree reaches it (a direct dependency reaches itself). `complete` is false
 /// when some direct dependencies could not be read, so a package no direct dependency reaches is
@@ -167,8 +171,18 @@ pub(crate) struct Reach {
     via_versions: BTreeMap<((String, String), String), BTreeSet<String>>,
     /// For each installed `(package, version)` and each direct dependency that reaches it, the
     /// version ranges asked for it by the packages inside that direct dependency's tree: the
-    /// ranges that decide its version when the lockfile is refreshed (#827).
-    ranges_into: BTreeMap<((String, String), String), BTreeSet<String>>,
+    /// ranges that decide its version when the lockfile is refreshed (#827). `None` is a range the
+    /// lockfile records as something other than text: it is not read, never taken for `*`.
+    ranges_into: RangesInto,
+    /// The package names (lowercase) the root `package.json` pins: npm `overrides` at any depth,
+    /// Yarn `resolutions` and `pnpm.overrides`. A pinned package keeps its version on a lockfile
+    /// refresh whatever the ranges say. `None` when the root `package.json` could not be read or
+    /// one of those fields is not an object, so a pin cannot be ruled out (#827, EM ruling round
+    /// 1).
+    pinned: Option<BTreeSet<String>>,
+    /// Each installed `(package, version)` bundled inside its parent (`"inBundle": true`): it
+    /// ships in the parent's tarball, so a lockfile refresh does not change it.
+    bundled: BTreeSet<(String, String)>,
     pub(crate) complete: bool,
 }
 
@@ -229,13 +243,13 @@ impl Reach {
 
     /// The version ranges the packages inside `direct`'s tree ask for `package` at `version`
     /// (at every installed version when `version` is empty, as [`Self::parents_of`] reads it).
-    /// Empty when the lockfile records no range on the way.
+    /// Empty when the lockfile records no range on the way; `None` for a range that is not text.
     pub(crate) fn ranges_into(
         &self,
         direct: &str,
         package: &str,
         version: &str,
-    ) -> BTreeSet<String> {
+    ) -> BTreeSet<Option<String>> {
         if !version.is_empty() {
             return self
                 .ranges_into
@@ -254,8 +268,23 @@ impl Reach {
     }
 
     /// What the version ranges inside each of `parents`' trees say about `package` at `version`
-    /// and its `fixed` version (#827): see [`parent_upgrade::Chain`].
+    /// and its `fixed` version (#827): see [`parent_upgrade::Chain`]. Not known, whatever the
+    /// ranges say, when the root manifest pins the package or may pin it, or when the installed
+    /// package is bundled inside its parent: a refresh then keeps the version it has.
     fn chain(&self, parents: &[String], package: &str, version: &str, fixed: &str) -> Chain {
+        let pinned = self
+            .pinned
+            .as_ref()
+            .is_none_or(|names| names.contains(&package.to_ascii_lowercase()));
+        let bundled = if version.is_empty() {
+            self.bundled.iter().any(|(name, _)| name == package)
+        } else {
+            self.bundled
+                .contains(&(package.to_string(), version.to_string()))
+        };
+        if pinned || bundled {
+            return Chain::Unknown;
+        }
         let mut blocking: Vec<String> = Vec::new();
         let mut unknown = false;
         for parent in parents {
@@ -264,8 +293,10 @@ impl Reach {
                 unknown = true;
                 continue;
             }
-            let verdicts: Vec<Option<bool>> =
-                ranges.iter().map(|r| npm_range::allows(r, fixed)).collect();
+            let verdicts: Vec<Option<bool>> = ranges
+                .iter()
+                .map(|r| r.as_deref().and_then(|r| npm_range::allows(r, fixed)))
+                .collect();
             if verdicts.contains(&Some(false)) {
                 blocking.push(parent.clone());
             } else if verdicts.contains(&None) {
@@ -282,17 +313,26 @@ impl Reach {
     }
 }
 
-/// Walk `edges` (each the target node and the version range asked for it) from each direct
-/// dependency and record what each one reaches and the ranges asked on the way.
+/// What holds an installed package where it is beside the ranges: the root manifest's pins and
+/// the bundled packages (see [`Reach::pinned`] and [`Reach::bundled`]).
+struct Holds {
+    pinned: Option<BTreeSet<String>>,
+    bundled: BTreeSet<(String, String)>,
+}
+
+/// Walk `edges` (each the target node and the version range asked for it, `None` when the range
+/// is not text) from each direct dependency and record what each one reaches and the ranges
+/// asked on the way.
 fn reach_of(
     nodes: &[(String, String)],
-    edges: &[Vec<(usize, String)>],
+    edges: &[Vec<(usize, Option<String>)>],
     direct: &[(String, usize)],
     complete: bool,
+    holds: Holds,
 ) -> Reach {
     let mut out: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     let mut via_versions: BTreeMap<((String, String), String), BTreeSet<String>> = BTreeMap::new();
-    let mut ranges_into: BTreeMap<((String, String), String), BTreeSet<String>> = BTreeMap::new();
+    let mut ranges_into: RangesInto = BTreeMap::new();
     for (name, start) in direct.iter().map(|(n, s)| (n, *s)) {
         let mut seen = vec![false; nodes.len()];
         let mut queue = VecDeque::from([start]);
@@ -322,8 +362,71 @@ fn reach_of(
         map: out,
         via_versions,
         ranges_into,
+        pinned: holds.pinned,
+        bundled: holds.bundled,
         complete,
     }
+}
+
+/// The package names (lowercase) a root `package.json` pins: every key of npm `overrides` (at
+/// any depth: a nested key pins a package inside the parent it sits under), Yarn `resolutions`
+/// (`P`, `**/P`, `D/P`, `D/**/P`) and `pnpm.overrides` (`P`, `D>P`), each with its version
+/// selector dropped and a scoped name kept whole. Every name a key mentions counts, so a key
+/// read too widely only makes more rows not known. `None` when the manifest does not parse or a
+/// pin field is not an object: a pin cannot then be ruled out.
+fn pinned_names(manifest: &str) -> Option<BTreeSet<String>> {
+    let v: serde_json::Value = serde_json::from_str(manifest).ok()?;
+    let root = v.as_object()?;
+    let mut fields: Vec<&serde_json::Value> = Vec::new();
+    fields.extend(root.get("overrides"));
+    fields.extend(root.get("resolutions"));
+    if let Some(pnpm) = root.get("pnpm") {
+        fields.extend(pnpm.as_object()?.get("overrides"));
+    }
+    let mut out = BTreeSet::new();
+    for field in fields {
+        collect_pin_keys(field.as_object()?, &mut out);
+    }
+    Some(out)
+}
+
+/// Add the names every key of `map` (and of each object value inside it) mentions.
+fn collect_pin_keys(map: &serde_json::Map<String, serde_json::Value>, out: &mut BTreeSet<String>) {
+    for (key, value) in map {
+        out.extend(pin_key_names(key));
+        if let Some(inner) = value.as_object() {
+            collect_pin_keys(inner, out);
+        }
+    }
+}
+
+/// The package names one pin key mentions: `D>P` and `D/**/P` name D and P, `P@^6` names P,
+/// `@scope/P@1` names `@scope/P`. `.`, `*` and `**` name nothing.
+fn pin_key_names(key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in key.split('>') {
+        let mut segments = part.split('/');
+        while let Some(segment) = segments.next() {
+            // `@scope` and the name after it are one package name.
+            let token = if segment.starts_with('@') {
+                segments
+                    .next()
+                    .map_or_else(|| segment.to_string(), |name| format!("{segment}/{name}"))
+            } else {
+                segment.to_string()
+            };
+            let scoped = usize::from(token.starts_with('@'));
+            let name = match token[scoped..].find('@') {
+                Some(at) => &token[..scoped + at],
+                None => token.as_str(),
+            };
+            let name = name.trim();
+            if !name.is_empty() && !matches!(name, "." | "*" | "**") {
+                out.push(name.to_ascii_lowercase());
+            }
+        }
+    }
+    out
 }
 
 /// The direct dependency names of a `package.json`.
@@ -414,9 +517,10 @@ fn npm_reach(lock: &str, package_json: &str) -> Option<Reach> {
                 .map_or(String::new(), |i| at[..i].to_string());
         }
     };
-    // Each edge keeps the range the entry asks for (a range that is not a string is kept as
-    // empty text, which the range check does not read, so it claims nothing from it).
-    let edges: Vec<Vec<(usize, String)>> = keys
+    // Each edge keeps the range the entry asks for. A range that is not a string is kept as no
+    // range (`None`), which the range check does not read, so it claims nothing from it: empty
+    // text would read as `*` and allow every version.
+    let edges: Vec<Vec<(usize, Option<String>)>> = keys
         .iter()
         .map(|k| {
             let entry = &packages[k.as_str()];
@@ -425,7 +529,7 @@ fn npm_reach(lock: &str, package_json: &str) -> Option<Reach> {
                 .filter_map(|s| entry.get(*s).and_then(|d| d.as_object()))
                 .flatten()
                 .filter_map(|(dep, range)| {
-                    resolve(k, dep).map(|i| (i, range.as_str().unwrap_or("").to_string()))
+                    resolve(k, dep).map(|i| (i, range.as_str().map(str::to_string)))
                 })
                 .collect()
         })
@@ -438,7 +542,23 @@ fn npm_reach(lock: &str, package_json: &str) -> Option<Reach> {
                 .filter_map(|n| resolve(from, n).map(|i| (n.clone(), i)))
         })
         .collect();
-    Some(reach_of(&nodes, &edges, &direct, true))
+    // A package bundled inside its parent ships in the parent's tarball.
+    let bundled: BTreeSet<(String, String)> = keys
+        .iter()
+        .zip(&nodes)
+        .filter(|(k, _)| {
+            packages[k.as_str()]
+                .get("inBundle")
+                .and_then(|b| b.as_bool())
+                == Some(true)
+        })
+        .map(|(_, node)| node.clone())
+        .collect();
+    let holds = Holds {
+        pinned: pinned_names(package_json),
+        bundled,
+    };
+    Some(reach_of(&nodes, &edges, &direct, true, holds))
 }
 
 /// A dependency entry line of a classic `yarn.lock`: `name "range"` or `"@scope/name" "range"`.
@@ -504,11 +624,15 @@ pub(crate) fn yarn_reach(lock: &str, manifests: &[String], complete: bool) -> Op
             }
         }
     }
-    let edges: Vec<Vec<(usize, String)>> = raw_deps
+    let edges: Vec<Vec<(usize, Option<String>)>> = raw_deps
         .iter()
         .map(|deps| {
             deps.iter()
-                .filter_map(|(n, r)| specs.get(&format!("{n}@{r}")).map(|&i| (i, r.clone())))
+                .filter_map(|(n, r)| {
+                    specs
+                        .get(&format!("{n}@{r}"))
+                        .map(|&i| (i, Some(r.clone())))
+                })
                 .collect()
         })
         .collect();
@@ -516,7 +640,12 @@ pub(crate) fn yarn_reach(lock: &str, manifests: &[String], complete: bool) -> Op
         .iter()
         .filter_map(|(n, r)| specs.get(&format!("{n}@{r}")).map(|&i| (n.clone(), i)))
         .collect();
-    Some(reach_of(&nodes, &edges, &direct, complete))
+    // The root manifest is the first: only the root's `resolutions` (and `pnpm.overrides`) pin.
+    let holds = Holds {
+        pinned: manifests.first().and_then(|m| pinned_names(m)),
+        bundled: BTreeSet::new(),
+    };
+    Some(reach_of(&nodes, &edges, &direct, complete, holds))
 }
 
 /// The tree of the lockfile at `repo_root/lock_rel`, read with the `package.json` beside it.
@@ -1037,3 +1166,6 @@ fn write_texts(
 #[cfg(test)]
 #[path = "dep_upgrade_groups_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod chain_tests;
