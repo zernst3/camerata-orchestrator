@@ -53,7 +53,13 @@ pub const HEADING: &str = "Command line runs outside every project";
 /// What the list is, under the heading.
 pub const LEDE: &str = "These runs were made on the command line over folders no project holds, \
     so no project lists them. Delete source removes the Claude Code session files a run left on \
-    this machine; Import into a project brings a finished run in for review.";
+    this machine. A finished run is imported into a project whose repositories are exactly the \
+    run's: Import into a project says which repositories that is when no project holds them. \
+    Create that project, open it and import the run from its row on the Inspection screen.";
+
+/// What "Import into a project" does on a project's Inspection screen, before it is confirmed.
+pub const INTO_THIS_PROJECT: &str = "Camerata will import this run's findings into this project \
+    for review. The run's saved files stay as they are.";
 
 /// The project choice that lets the import find the project itself.
 pub const MATCHING_PROJECT: &str = "The project whose repositories are the run's";

@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::purge::{find_session_paths, is_session_id};
+use super::purge::is_session_id;
 use super::Refusal;
 use crate::run_import::{ImportRefusal, Imported};
 use crate::run_store::{InspectionStatus, RunOrigin, RunRecord};
@@ -121,8 +121,51 @@ impl SessionFiles {
     }
 }
 
-/// What the run's list says about its session files. Blocking.
-fn session_files_of(claude_dir: Option<&Path>, run_dir: &Path) -> SessionFiles {
+/// The ids of every Claude Code session that still has a file on this machine: for each real
+/// project folder under `claude_dir`, its `<id>.jsonl` files and its `<id>` sidecar folders. The
+/// same rules as the deletion's own search ([`super::purge::find_session_paths`]): a symlink in
+/// `claude_dir` is not followed, and only a plain file or a real folder counts. Read once per
+/// list, so the list costs one walk of the folder, not one per session. `None` when there is no
+/// Claude Code folder to read. Blocking.
+pub(super) fn present_session_ids(claude_dir: &Path) -> Option<BTreeSet<String>> {
+    let read = std::fs::read_dir(claude_dir).ok()?;
+    let mut out = BTreeSet::new();
+    for project_dir in read.filter_map(Result::ok).map(|e| e.path()) {
+        let Ok(meta) = std::fs::symlink_metadata(&project_dir) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&project_dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let id = if meta.is_file() {
+                name.strip_suffix(".jsonl")
+            } else if meta.is_dir() {
+                Some(name)
+            } else {
+                None
+            };
+            if let Some(id) = id.filter(|id| is_session_id(id)) {
+                out.insert(id.to_string());
+            }
+        }
+    }
+    Some(out)
+}
+
+/// What the run's list says about its session files, counted against `present` (the session ids
+/// that have a file on this machine, [`present_session_ids`]). Blocking.
+fn session_files_of(present: Option<&BTreeSet<String>>, run_dir: &Path) -> SessionFiles {
     let list = crate::session_lists::run_list_path(run_dir);
     if std::fs::symlink_metadata(&list).is_err() {
         return SessionFiles::None;
@@ -136,11 +179,7 @@ fn session_files_of(claude_dir: Option<&Path>, run_dir: &Path) -> SessionFiles {
         .map(|s| s.session_id)
         .filter(|id| is_session_id(id))
         .collect();
-    let left = claude_dir.map(|dir| {
-        ids.iter()
-            .filter(|id| !find_session_paths(dir, id).is_empty())
-            .count()
-    });
+    let left = present.map(|present| ids.iter().filter(|id| present.contains(*id)).count());
     SessionFiles::Listed {
         listed: ids.len(),
         left,
@@ -160,7 +199,12 @@ fn is_outside(sets: &[crate::routes::ProjectRepoSet], record: &RunRecord) -> boo
 /// (another layout version) are left out, as the inspections list leaves them out. Blocking.
 pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
     let sets = crate::routes::project_repo_sets(state);
-    let claude = state.storage_roots.claude_projects_dir.clone();
+    // The Claude Code folder is read once for the whole list (AGENTS.md SPIRIT-OPTIMIZE-1).
+    let present = state
+        .storage_roots
+        .claude_projects_dir
+        .as_deref()
+        .and_then(present_session_ids);
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut out: Vec<OutsideRun> = Vec::new();
     for state_dir in state.storage_roots.state_dirs() {
@@ -182,7 +226,7 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
                 continue;
             }
             let status = InspectionStatus::from(record.state(crate::run_store::liveness_of(&dir)));
-            let session_files = session_files_of(claude.as_deref(), &dir);
+            let session_files = session_files_of(present.as_ref(), &dir);
             let live = status == InspectionStatus::Live;
             out.push(OutsideRun {
                 id: record.run_id.clone(),
@@ -325,26 +369,81 @@ pub(crate) async fn list_route(
     axum::Json(serde_json::json!({ "runs": runs }))
 }
 
-/// The body of `POST /api/inspections/:id/import`.
+/// The body of `POST /api/inspections/:id/import`. A field it does not know is refused, so a
+/// misspelt `project_id` never imports into a project the caller did not name.
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ImportBody {
     /// The project to import into; the one whose repositories are the run's when absent.
     #[serde(default)]
     pub(crate) project_id: Option<String>,
 }
 
-/// `POST /api/inspections/:id/import`: "Import into a project". The words in `message` are the
-/// ones the app shows, on success and on a refusal.
+/// The project `body` names: `Ok(None)` for an empty body or one that names none. A body that is
+/// not an [`ImportBody`] is refused with the plain reason: a request that may name a project is
+/// never read as one that names none.
+fn named_project(body: &[u8]) -> Result<Option<String>, String> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    let parsed: ImportBody = serde_json::from_slice(body).map_err(|e| {
+        format!(
+            "The import request could not be read ({e}). Send no body, or {{\"project_id\": \"<project id>\"}}."
+        )
+    })?;
+    Ok(parsed.project_id.filter(|p| !p.trim().is_empty()))
+}
+
+/// A refusal in the words the app shows. The command line's words name `--project` and the
+/// command line; in the app the way on is a project and its Inspection screen.
+pub fn refusal_in_app_message(refusal: &ImportRefusal) -> String {
+    match refusal {
+        ImportRefusal::NoProject { run_id, repos } => format!(
+            "No project in the app holds exactly the repositories of run {run_id} ({}). Create a \
+             project with exactly these repositories, open it and press Import into a project \
+             on this run's row on its Inspection screen.",
+            crate::run_import::plain_list(repos)
+        ),
+        ImportRefusal::ProjectAmbiguous {
+            run_id,
+            repos,
+            projects,
+        } => format!(
+            "More than one project in the app holds the repositories of run {run_id} ({}): {}. \
+             Choose one of them in the list and press Import again.",
+            crate::run_import::plain_list(repos),
+            crate::run_import::plain_list(projects)
+        ),
+        // The command line's other words name a project with `--project`; in the app the
+        // project is chosen in the list.
+        other => other.to_string().replace(" with --project", ""),
+    }
+}
+
+/// `POST /api/inspections/:id/import`: "Import into a project". The body is empty or
+/// `{"project_id": "<id>"}`; anything else is refused with 400 and nothing is written. The words
+/// in `message` are the ones the app shows, on success and on a refusal.
 pub(crate) async fn import_route(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::extract::Path(run_id): axum::extract::Path<String>,
-    body: Option<axum::Json<ImportBody>>,
+    body: axum::body::Bytes,
 ) -> axum::response::Response {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
-    let project_id = body
-        .and_then(|b| b.0.project_id)
-        .filter(|p| !p.trim().is_empty());
+    let project_id = match named_project(&body) {
+        Ok(project_id) => project_id,
+        Err(message) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                axum::Json(serde_json::json!({
+                    "ok": false,
+                    "code": "bad_request",
+                    "message": message,
+                })),
+            )
+                .into_response();
+        }
+    };
     match import_outside_run(&state, &run_id, project_id.as_deref()).await {
         Ok(done) => axum::Json(serde_json::json!({
             "ok": true,
@@ -368,7 +467,7 @@ pub(crate) async fn import_route(
                 axum::Json(serde_json::json!({
                     "ok": false,
                     "code": refusal.code(),
-                    "message": refusal.to_string(),
+                    "message": refusal_in_app_message(&refusal),
                 })),
             )
                 .into_response()

@@ -201,6 +201,55 @@ async fn whether_session_files_remain_is_read_from_the_disk_and_an_unreadable_li
     );
 }
 
+/// The Claude Code folder is read once per list (#906 round 1), by the deletion's own rules: a
+/// session kept only as a sidecar folder (`<id>/`, no `<id>.jsonl`) is still left on this
+/// machine, a project folder that is a symlink is not followed and a session file that is a
+/// symlink is not one. Each id counts as left exactly when the deletion's search finds it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_sidecar_folder_counts_as_left_and_symlinks_are_not_followed() {
+    let fx = fixture();
+    let stray = stray_folder(&fx, "widget");
+    let run = put_outside(&fx, "run-ffffffffff01", "acme/widget", &stray, "cli", "cli");
+    list_sessions(&run, &[S1, S2, S3]);
+    let claude = fx.roots().claude_projects_dir.unwrap();
+    // S1 is left only as its sidecar folder.
+    std::fs::create_dir_all(claude.join("-one").join(S1)).unwrap();
+    // S2's file is reachable only through a project folder that is a symlink.
+    let elsewhere = fx.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join(format!("{S2}.jsonl")), "the prompt").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, claude.join("-linked")).unwrap();
+    // S3's "file" in a real project folder is a symlink to a file outside.
+    std::fs::write(elsewhere.join("target.jsonl"), "the prompt").unwrap();
+    std::fs::create_dir_all(claude.join("-three")).unwrap();
+    std::os::unix::fs::symlink(
+        elsewhere.join("target.jsonl"),
+        claude.join("-three").join(format!("{S3}.jsonl")),
+    )
+    .unwrap();
+
+    let runs = list_outside_runs(&fx.state);
+
+    let got = row(&runs, "run-ffffffffff01");
+    assert_eq!(
+        got.session_files,
+        SessionFiles::Listed {
+            listed: 3,
+            left: Some(1)
+        },
+        "only the sidecar folder is a session left on this machine"
+    );
+    let present = super::outside_runs::present_session_ids(&claude).unwrap();
+    for id in [S1, S2, S3] {
+        assert_eq!(
+            present.contains(id),
+            !super::purge::find_session_paths(&claude, id).is_empty(),
+            "the list and the deletion agree on {id}"
+        );
+    }
+}
+
 /// "Delete source" from the list removes that run's session files and no other run's. The row
 /// then says none are listed and offers no delete; the run stays listed.
 #[tokio::test]

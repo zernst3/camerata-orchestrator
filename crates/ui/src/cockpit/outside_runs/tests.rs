@@ -282,3 +282,280 @@ async fn a_refused_import_shows_the_reason_on_the_row() {
     assert!(html.contains("outside-run-import-refusal"), "{html}");
     assert!(html.contains(">Import<"), "the choice stays: {html}");
 }
+
+// ── The import control itself, and on a project's Inspection screen (#906 round 1) ──────────────
+
+/// Every listener the edits of the next `ms` created, with its event name.
+async fn listeners_after(vdom: &mut VirtualDom, ms: u64) -> Vec<(String, ElementId)> {
+    let mut found = Vec::new();
+    let until = tokio::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while tokio::time::Instant::now() < until {
+        let _ =
+            tokio::time::timeout(std::time::Duration::from_millis(10), vdom.wait_for_work()).await;
+        for edit in vdom.render_immediate_to_vec().edits {
+            if let Mutation::NewEventListener { name, id } = edit {
+                found.push((name.to_string(), id));
+            }
+        }
+    }
+    found
+}
+
+/// The ids of the listeners named `name`, in the order they were made.
+fn named(listeners: &[(String, ElementId)], name: &str) -> Vec<ElementId> {
+    listeners
+        .iter()
+        .filter(|(n, _)| n == name)
+        .map(|(_, id)| *id)
+        .collect()
+}
+
+/// Choose `value` in the select whose change listener is `id`, as a person does.
+fn choose(vdom: &mut VirtualDom, id: ElementId, value: &str) {
+    use std::any::Any;
+    use std::rc::Rc;
+    let data: Box<dyn Any> = Box::new(dioxus::html::SerializedFormData::new(
+        value.to_string(),
+        Vec::new(),
+    ));
+    let platform: Rc<dyn Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+    vdom.runtime().handle_event(
+        "change",
+        dioxus::dioxus_core::Event::new(platform, true),
+        id,
+    );
+}
+
+/// The bodies of every import the mock server received.
+async fn import_bodies(server: &MockServer) -> Vec<serde_json::Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/api/inspections/r9/import")
+        .map(|r| serde_json::from_slice(&r.body).unwrap_or_default())
+        .collect()
+}
+
+async fn mock_import(server: &MockServer, said: &str) {
+    Mock::given(method("POST"))
+        .and(path("/api/inspections/r9/import"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({ "ok": true, "code": "imported", "message": said }),
+            ),
+        )
+        .mount(server)
+        .await;
+}
+
+/// Build `vdom` and return its first click listener (Import into a project).
+fn first_click(vdom: &mut VirtualDom) -> ElementId {
+    vdom.rebuild_to_vec()
+        .edits
+        .into_iter()
+        .find_map(|e| match e {
+            Mutation::NewEventListener { name, id } if name == "click" => Some(id),
+            _ => None,
+        })
+        .expect("Import into a project")
+}
+
+fn import_control() -> Element {
+    rsx! {
+        RunImport {
+            run_id: "r9".to_string(),
+            projects: vec![("p1".to_string(), "Acme".to_string())],
+            on_imported: move |_| {},
+        }
+    }
+}
+
+const IMPORTED: &str =
+    "Imported run r9 into project Acme (p1) as inspection e1 with 5 findings. Open the project to \
+     review it.";
+
+/// A project chosen and then cancelled is not the one imported into: open, choose Acme, Cancel,
+/// open again (the list shows the matching project), Import. The import names no project.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_project_chosen_then_cancelled_is_not_sent() {
+    let server = MockServer::start().await;
+    mock_import(&server, IMPORTED).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+    let mut vdom = VirtualDom::new(import_control);
+    let first = first_click(&mut vdom);
+    click(&mut vdom, first);
+    let open = listeners_after(&mut vdom, 200).await;
+    choose(&mut vdom, named(&open, "change")[0], "p1");
+    let _ = listeners_after(&mut vdom, 100).await;
+    assert!(
+        dioxus_ssr::render(&vdom).contains("selected=true>Acme<")
+            || dioxus_ssr::render(&vdom).contains(r#"value="p1" selected"#),
+        "Acme shows as chosen: {}",
+        dioxus_ssr::render(&vdom)
+    );
+    // Cancel.
+    click(&mut vdom, named(&open, "click")[0]);
+    let closed = listeners_after(&mut vdom, 200).await;
+    click(&mut vdom, named(&closed, "click")[0]);
+    let reopened = listeners_after(&mut vdom, 200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        !html.contains("selected=true>Acme<") && !html.contains(r#"value="p1" selected"#),
+        "the choice opens reset: {html}"
+    );
+    // Import.
+    click(&mut vdom, named(&reopened, "click")[1]);
+    let _ = listeners_after(&mut vdom, 500).await;
+
+    assert_eq!(
+        import_bodies(&server).await,
+        vec![serde_json::json!({})],
+        "the project the screen shows as chosen is the one sent"
+    );
+}
+
+/// A project chosen is the one imported into.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_chosen_project_is_sent_with_the_import() {
+    let server = MockServer::start().await;
+    mock_import(&server, IMPORTED).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+    let mut vdom = VirtualDom::new(import_control);
+    let first = first_click(&mut vdom);
+    click(&mut vdom, first);
+    let open = listeners_after(&mut vdom, 200).await;
+    choose(&mut vdom, named(&open, "change")[0], "p1");
+    let _ = listeners_after(&mut vdom, 100).await;
+    click(&mut vdom, named(&open, "click")[1]);
+    let _ = listeners_after(&mut vdom, 500).await;
+
+    assert_eq!(
+        import_bodies(&server).await,
+        vec![serde_json::json!({ "project_id": "p1" })]
+    );
+}
+
+fn saved_row(can_delete_source: bool) -> camerata_ui_core::saved_inspections::SavedInspection {
+    serde_json::from_value(serde_json::json!({
+        "id": "r9", "started": "2026-12-01T10:00:00Z", "repos": ["acme/widget"],
+        "status": "complete", "origin": "cli", "remaining_parts": 0, "estimate_usd": 0.0,
+        "resumable_here": false, "reasons": [],
+        "can_delete_source": can_delete_source, "can_import": true
+    }))
+    .unwrap()
+}
+
+thread_local! {
+    static SCREEN: std::cell::RefCell<(Vec<camerata_ui_core::saved_inspections::SavedInspection>, Option<String>)> =
+        const { std::cell::RefCell::new((Vec::new(), None)) };
+}
+
+fn inspection_screen() -> Element {
+    let (saved, project_id) = SCREEN.with(|s| s.borrow().clone());
+    rsx! {
+        super::super::saved_inspections::SavedInspectionsPanel { saved, project_id }
+    }
+}
+
+fn render_screen(
+    saved: Vec<camerata_ui_core::saved_inspections::SavedInspection>,
+    project_id: Option<&str>,
+) -> String {
+    SCREEN.with(|s| *s.borrow_mut() = (saved, project_id.map(str::to_string)));
+    let mut vdom = VirtualDom::new(inspection_screen);
+    vdom.rebuild_in_place();
+    dioxus_ssr::render(&vdom)
+}
+
+/// On a project's Inspection screen, a command line run not yet imported has a row with "Import
+/// into a project", whether or not it kept Claude Code sessions (an API run keeps none and is
+/// complete, so it had no row before); a run with sessions has both actions. With no open
+/// project, no import is offered.
+#[test]
+fn the_inspection_screen_lists_a_run_to_import_with_the_action() {
+    let html = render_screen(vec![saved_row(false)], Some("p1"));
+    assert!(
+        html.contains("Command line runs to import into this project"),
+        "{html}"
+    );
+    assert!(
+        html.contains("2026-12-01T10:00:00Z on acme/widget: complete"),
+        "{html}"
+    );
+    assert!(html.contains(">Import into a project<"), "{html}");
+    assert!(!html.contains("saved-run-delete-button"), "{html}");
+
+    let both = render_screen(vec![saved_row(true)], Some("p1"));
+    assert!(both.contains(">Delete source<"), "{both}");
+    assert!(both.contains(">Import into a project<"), "{both}");
+    assert!(
+        !both.contains("Command line runs to import into this project"),
+        "listed once: {both}"
+    );
+
+    assert_eq!(render_screen(vec![saved_row(false)], None), "");
+}
+
+/// The row on the Inspection screen, clicked: "Import into a project" says what it will do and
+/// offers no choice of project, Import sends the import into the open project, and the row shows
+/// the result and offers the import no more.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn import_on_the_inspection_screen_imports_into_the_open_project() {
+    let server = MockServer::start().await;
+    mock_import(&server, IMPORTED).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+    SCREEN.with(|s| *s.borrow_mut() = (vec![saved_row(false)], Some("p1".to_string())));
+    let mut vdom = VirtualDom::new(inspection_screen);
+    let first: Vec<ElementId> = vdom
+        .rebuild_to_vec()
+        .edits
+        .into_iter()
+        .filter_map(|e| match e {
+            Mutation::NewEventListener { name, id } if name == "click" => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(first.len(), 1, "only Import into a project is clickable");
+    click(&mut vdom, first[0]);
+    let open = listeners_after(&mut vdom, 200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("Camerata will import this run"),
+        "says what it will do: {html}"
+    );
+    assert!(
+        !html.contains("outside-run-import-project"),
+        "no choice of project: {html}"
+    );
+    assert!(
+        import_bodies(&server).await.is_empty(),
+        "asking sends nothing"
+    );
+    // Cancel, then Import.
+    let clicks = named(&open, "click");
+    assert_eq!(clicks.len(), 2, "{html}");
+    click(&mut vdom, clicks[1]);
+    let _ = listeners_after(&mut vdom, 500).await;
+
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains(IMPORTED), "the result line: {html}");
+    assert!(
+        !html.contains(">Import into a project<"),
+        "the import is offered no more: {html}"
+    );
+    assert_eq!(
+        import_bodies(&server).await,
+        vec![serde_json::json!({ "project_id": "p1" })]
+    );
+}

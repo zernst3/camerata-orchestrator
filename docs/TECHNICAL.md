@@ -8987,19 +8987,32 @@ line (origin `Cli` or `Repeatability`) that records no project, that no project 
 (`routes::run_belongs_to_project` false for every project, the inspections list's own test) and
 that `InspectionStore::find_run` does not find. A row carries the date, repositories, recorded
 backend (`backend_label`), origin, status and `SessionFiles`: `None` (no list), `Listed { listed,
-left }` (`left` counts the listed ids `purge::find_session_paths` still finds; `None` with no
-Claude Code folder) or `Unreadable` (a damaged list, never read as empty), with the one sentence
+left }` (`left` counts the listed ids found in `present_session_ids`, which walks the Claude Code
+folder once per list with `purge::find_session_paths`'s rules: real project folders only, a plain
+`<id>.jsonl` file or a real `<id>` sidecar folder; `None` with no Claude Code folder) or
+`Unreadable` (a damaged list, never read as empty), with the one sentence
 (`session_files_line`) the app and the command line both print. `can_delete_source` is a list and
 not live; `can_import` is a `Cli` run not live (a repeatability pass has no report). Routes:
 `GET /api/inspections/outside`, and `POST /api/inspections/:id/import` (`import_outside_run`: the
 command line's `run_import::import_cli_run` on the app's own state, the run folder found in the
-same state folders, refusals with their `ImportRefusal::code` and words, 404 for an unknown run or
-project, 400 for a bad id; the success sentence `imported_in_app_message` drops the command line's
-"close the app" advice). `camerata run outside [--json]` prints the same rows
+same state folders, refusals with their `ImportRefusal::code` in the app's words
+(`refusal_in_app_message`: `no_project` names the repositories and the way on through a project's
+Inspection screen, and no refusal names `--project`), 404 for an unknown run or project, 400 for a
+bad id; the success sentence `imported_in_app_message` drops the command line's "close the app"
+advice). The body is read as bytes: empty names no project, anything else must parse as
+`ImportBody` (`deny_unknown_fields`) or the route answers 400 `bad_request` and writes nothing, so
+a body that names a project is never read as one that names none. `camerata run outside [--json]` prints the same rows
 (`list_outside_runs_here`, `render_text`). The app shows them on the Projects home
 (`crates/ui/src/cockpit/outside_runs.rs`, `OutsideRunsPanel`), each row with the saved runs'
 `RunDeleteSource` (its `on_removed` makes the panel read the list again, and the row keeps its
-result line) and `RunImport`. Tests: `client_source/outside_runs_tests.rs`,
+result line) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
+select is bound to it). A run no project holds can only be refused here; the import that goes
+through is on the project's Inspection screen: `InspectionSummary.can_import` (origin `Cli`, not
+live; cleared by `GET /api/inspections` for a run already imported) puts the same `RunImport`, with
+the project fixed to the open one (`SavedInspections.project_id`), on the run's row, under
+**Saved runs with Claude Code session files** or, for a run with no sessions,
+`Offer::importable` ("Command line runs to import into this project"). Tests:
+`client_source/outside_runs_tests.rs`,
 `run_import/tests/app_import.rs`, `crates/cli/tests/run_outside_e2e.rs`,
 `crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`. Each `camerata repeatability` pass on the Claude Code backend is such a
 run (#907, origin `Repeatability`).

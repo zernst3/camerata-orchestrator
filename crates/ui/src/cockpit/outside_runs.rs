@@ -13,7 +13,9 @@
 //! reached.
 
 use super::saved_inspections::RunDeleteSource;
-use camerata_ui_core::outside_runs::{OutsideRun, OutsideRuns, HEADING, LEDE, MATCHING_PROJECT};
+use camerata_ui_core::outside_runs::{
+    OutsideRun, OutsideRuns, HEADING, INTO_THIS_PROJECT, LEDE, MATCHING_PROJECT,
+};
 use dioxus::prelude::*;
 
 /// The runs outside every project, newest first. Empty when the server cannot be reached or
@@ -59,36 +61,57 @@ pub(super) async fn import_run(run_id: &str, project_id: Option<String>) -> Resu
     }
 }
 
-/// "Import into a project" on one row: the button, then a choice of project (the one whose
-/// repositories are the run's, or a named one) with Import and Cancel, and a refusal line.
-/// `on_imported` gets the result sentence.
+/// "Import into a project" on one row: the button, then the project, Import and Cancel, and a
+/// refusal line.
+///
+/// On the Projects home's list (`project` `None`) the project is chosen from `projects`, or left
+/// to the one whose repositories are the run's; the choice is reset whenever it opens or is
+/// cancelled, and the list shows exactly the value Import sends. On a project's Inspection screen
+/// (`project` the open project's id) the import goes into that project and there is no choice.
+/// With `on_imported` the owner shows the result sentence (the Projects home's list, which the
+/// run then leaves); without it the row shows it and offers the import no more.
 #[component]
-fn RunImport(
+pub(super) fn RunImport(
     run_id: String,
-    projects: Vec<(String, String)>,
-    on_imported: EventHandler<String>,
+    #[props(default)] projects: Vec<(String, String)>,
+    #[props(default)] project: Option<String>,
+    #[props(default)] on_imported: Option<EventHandler<String>>,
 ) -> Element {
     let mut choosing = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut chosen = use_signal(String::new);
     let mut refusal = use_signal(|| Option::<String>::None);
+    let mut imported = use_signal(|| Option::<String>::None);
     let id = run_id.clone();
+    let fixed = project.clone();
     let import = move |_| {
         let id = id.clone();
-        let project = Some(chosen()).filter(|p| !p.is_empty());
+        let target = fixed
+            .clone()
+            .or_else(|| Some(chosen()).filter(|p| !p.is_empty()));
         busy.set(true);
         spawn(async move {
-            match import_run(&id, project).await {
+            match import_run(&id, target).await {
                 Ok(line) => {
                     refusal.set(None);
                     choosing.set(false);
-                    on_imported.call(line);
+                    match on_imported {
+                        Some(handler) => handler.call(line),
+                        None => imported.set(Some(line)),
+                    }
                 }
                 Err(why) => refusal.set(Some(why)),
             }
             busy.set(false);
         });
     };
+    if let Some(line) = imported() {
+        return rsx! {
+            div { class: "outside-run-import",
+                p { class: "onboard-gate-hint outside-run-import-result", "{line}" }
+            }
+        };
+    }
     rsx! {
         div { class: "outside-run-import",
             if !choosing() {
@@ -98,26 +121,38 @@ fn RunImport(
                     title: "Bring this run into a project for review. The project must hold exactly the run's repositories.",
                     onclick: move |_| {
                         refusal.set(None);
+                        chosen.set(String::new());
                         choosing.set(true);
                     },
                     "Import into a project"
                 }
             } else {
-                select {
-                    class: "outside-run-import-project",
-                    disabled: busy(),
-                    onchange: move |e| chosen.set(e.value()),
-                    option { value: "", "{MATCHING_PROJECT}" }
-                    for (pid, name) in projects.iter() {
-                        option { key: "{pid}", value: "{pid}", "{name}" }
+                if project.is_some() {
+                    p { class: "onboard-gate-b outside-run-import-into", "{INTO_THIS_PROJECT}" }
+                } else {
+                    select {
+                        class: "outside-run-import-project",
+                        disabled: busy(),
+                        value: "{chosen}",
+                        onchange: move |e| chosen.set(e.value()),
+                        option { value: "", selected: chosen().is_empty(), "{MATCHING_PROJECT}" }
+                        for (pid, name) in projects.iter() {
+                            option {
+                                key: "{pid}",
+                                value: "{pid}",
+                                selected: chosen() == *pid,
+                                "{name}"
+                            }
+                        }
                     }
                 }
                 button {
-                    class: "btn-edit-sm",
+                    class: "btn-edit-sm outside-run-import-cancel",
                     r#type: "button",
                     disabled: busy(),
                     onclick: move |_| {
                         refusal.set(None);
+                        chosen.set(String::new());
                         choosing.set(false);
                     },
                     "Cancel"

@@ -2504,6 +2504,11 @@ pub struct InspectionSummary {
     /// project (that project's own delete reaches its sessions) and for a live run.
     #[serde(default)]
     pub can_delete_source: bool,
+    /// Whether the app offers "Import into a project" on this row (#906): a `camerata inspect`
+    /// run no process works on. The list route clears it for a run already imported. The import
+    /// itself refuses, with the reason, a run that is not complete.
+    #[serde(default)]
+    pub can_import: bool,
 }
 
 /// Every saved inspection under `root` that `belongs` to the project being asked about, newest
@@ -2560,6 +2565,7 @@ pub fn list_inspections_in(
                 can_delete_source: record.project_id.is_none()
                     && status != InspectionStatus::Live
                     && crate::session_lists::run_list_path(&dir).is_file(),
+                can_import: record.origin == RunOrigin::Cli && status != InspectionStatus::Live,
             })
         })
         .collect();
