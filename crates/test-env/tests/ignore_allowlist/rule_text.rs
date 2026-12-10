@@ -164,25 +164,39 @@ fn the_check_sources_have_no_serial_comma_in_a_code_span_list() {
     );
 }
 
-/// Review round 2, must-fix 2: the compiled-PDF key check is listed as wall time, but it takes
-/// seconds and is ignored because it needs the PDF compiler. Its row says so and cites the
-/// follow-up that un-ignores it (#832), until that follow-up removes the row.
+/// #832: the compiled-PDF key check (a key printed only in a compiled report PDF is refused)
+/// takes seconds and needs only the PDF compiler, which every CI test job installs. It runs in
+/// the normal test gate: its source has no ignore attribute, and the allowlist has neither a row
+/// for it nor its old local gate step. Putting the ignore back, or the row, turns this red.
 #[test]
-fn the_compiled_pdf_row_says_it_is_not_slow_and_cites_its_un_ignore_issue() {
+fn the_compiled_pdf_key_check_is_not_ignored_and_has_no_allowlist_row() {
     let root = crate::workspace_root();
+    let file = "crates/server/src/release_gate/evasion_tests.rs";
+    let name = "a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check";
+    let source = read(&root, file);
+    assert!(
+        source.contains(&format!("fn {name}(")),
+        "{file} no longer defines {name}; the compiled-PDF key check must not disappear"
+    );
+    let ignored: Vec<usize> = crate::scan::scan(&source)
+        .ignores
+        .iter()
+        .filter(|i| i.name.as_deref() == Some(name))
+        .map(|i| i.line)
+        .collect();
+    assert!(
+        ignored.is_empty(),
+        "{file}::{name} is ignored again (line {ignored:?}); it runs in the normal test gate \
+         because CI installs the PDF compiler (#832)"
+    );
     let list = read(&root, crate::LIST);
-    let test = "crates/server/src/release_gate/evasion_tests.rs::\
-                a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check";
-    let Some(row) = list.lines().find(|l| l.trim_start().starts_with(test)) else {
-        // #832 un-ignored the test and removed its row; nothing is left to cite.
-        return;
-    };
-    for needle in ["not slow", "#832"] {
-        assert!(
-            row.contains(needle),
-            "the compiled-PDF row of {} must say {needle:?}: the test takes seconds and is \
-             ignored for the PDF compiler, and #832 un-ignores it. The row: {row}",
-            crate::LIST
-        );
-    }
+    let stale: Vec<&str> = list
+        .lines()
+        .filter(|l| l.contains(name) || l.contains("compiled-pdf-key-check"))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "{} still lists the compiled-PDF key check, which is no longer ignored (#832): {stale:?}",
+        crate::LIST
+    );
 }
