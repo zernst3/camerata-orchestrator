@@ -11,7 +11,8 @@
 //!   in path order. Each path adds its name and its change between HEAD and the index and
 //!   between the index and the working tree. A tracked path adds the working tree's version of
 //!   it too: the file's kind with its executable bit when `core.fileMode` is on and a hash of its
-//!   bytes or link target, or a submodule's checked-out commit and whether it has changes. It
+//!   bytes or link target, or a submodule's checked-out commit and whether a tracked file in it
+//!   changed (git diff's `-dirty`; an untracked file inside counts in the status code only). It
 //!   changes exactly when the earlier digest did: the earlier one hashed `git status --porcelain
 //!   -z --untracked-files=all` (the same per-path codes) and `git diff HEAD` (the working tree's
 //!   version of every tracked path that differs from HEAD). So an untracked file counts by its
@@ -138,7 +139,7 @@ struct PathStatus {
     staged: Option<u8>,
     unstaged: Option<u8>,
     untracked: bool,
-    /// `(checked-out commit, has changes)` of a submodule.
+    /// `(checked-out commit, a tracked file in it changed)` of a submodule.
     submodule: Option<(Option<gix::ObjectId>, bool)>,
     /// The commit the index records for a submodule.
     index_commit: Option<gix::ObjectId>,
@@ -209,7 +210,7 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
                         b'M',
                         Some((
                             sub.checked_out_head_id,
-                            sub.changes.as_ref().is_some_and(|c| !c.is_empty()),
+                            has_tracked_changes(sub.changes.as_deref()),
                         )),
                     ),
                 };
@@ -290,8 +291,21 @@ fn kind_of(mode: gix::index::entry::Mode) -> u8 {
     }
 }
 
+/// Whether a submodule's own status names a change to a tracked file: what `git diff` marks
+/// `-dirty`. An untracked file inside the submodule changes the status line only (the code
+/// `M`), never the diff, so it is not counted here.
+fn has_tracked_changes(changes: Option<&[gix::status::Item]>) -> bool {
+    use gix::status::index_worktree::Item as WorktreeItem;
+    changes.unwrap_or_default().iter().any(|item| {
+        !matches!(
+            item,
+            gix::status::Item::IndexWorktree(WorktreeItem::DirectoryContents { .. })
+        )
+    })
+}
+
 /// The working tree's version of the tracked `path`, as `git diff HEAD` shows it: absent, a
-/// submodule's checked-out commit and whether it has changes, a link's target or a file's bytes
+/// submodule's checked-out commit and whether a tracked file in it changed, a link's target or a file's bytes
 /// (with its executable bit when `core.fileMode` is on).
 fn working_version(
     workdir: Option<&Path>,

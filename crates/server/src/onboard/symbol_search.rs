@@ -20,7 +20,8 @@
 //! - **Binary files (`-I`).** The repository's `diff` attribute decides first: set (`diff`)
 //!   means text, unset (`-diff`, or the `binary` macro) means binary, a driver name means
 //!   whatever `diff.<name>.binary` says, else the content decides. The content is binary when a
-//!   NUL is among its first 8000 bytes.
+//!   NUL is among its first 8000 bytes. A file the attribute marks binary is never read, and a
+//!   working file is probed (its first 8000 bytes) before it is read whole.
 //! - **Whole words (`-w -F`).** Lines are split at LF. A fixed-string occurrence counts when the
 //!   byte before it and the byte after it are not word bytes (ASCII letters, digits, `_`; a byte
 //!   above ASCII is not one). When the first occurrence on a line fails, the search goes on from
@@ -107,9 +108,6 @@ pub(crate) fn grep_output(
         if stop.load(Ordering::Relaxed) {
             return Err(NotSearched::Stopped);
         }
-        let Some(bytes) = file.read(&repo).map_err(failed)? else {
-            continue;
-        };
         diff_attribute.reset();
         let platform = attributes
             .at_entry(
@@ -122,7 +120,16 @@ pub(crate) fn grep_output(
             .iter_selected()
             .next()
             .map(|m| m.assignment.state);
-        if is_binary(marked, &config, &bytes) {
+        // The attribute decides before anything is read; the content decides only when it
+        // does not, and a working file is probed before it is read whole.
+        let by_attribute = binary_by_attribute(marked, &config);
+        if by_attribute == Some(true) {
+            continue;
+        }
+        let Some(bytes) = file.read(&repo, by_attribute.is_none()).map_err(failed)? else {
+            continue;
+        };
+        if by_attribute.is_none() && binary_by_content(&bytes) {
             continue;
         }
         for (number, line) in lines(&bytes).enumerate() {
@@ -168,17 +175,33 @@ enum Bytes {
 
 impl File {
     /// The file's bytes; `None` for a working file that is gone or no longer a regular file
-    /// (git skips it). An object that cannot be read is an error, never an empty file.
-    fn read(&self, repo: &gix::Repository) -> Result<Option<Vec<u8>>, String> {
+    /// (git skips it), and, when `probe` is set, for a working file whose first
+    /// [`BINARY_PROBE_BYTES`] say it is binary (it is never read whole). An object that cannot
+    /// be read is an error, never an empty file.
+    fn read(&self, repo: &gix::Repository, probe: bool) -> Result<Option<Vec<u8>>, String> {
+        let failed = |e: std::io::Error| format!("{} could not be read: {e}", self.repo_path);
         match &self.from {
             Bytes::Object(id) => repo
                 .find_blob(*id)
                 .map(|blob| Some(blob.detach().data))
                 .map_err(|e| format!("{} could not be read: {e}", self.repo_path)),
             Bytes::WorkingFile(path) => match std::fs::symlink_metadata(path) {
-                Ok(meta) if meta.is_file() => std::fs::read(path)
-                    .map(Some)
-                    .map_err(|e| format!("{} could not be read: {e}", self.repo_path)),
+                Ok(meta) if meta.is_file() => {
+                    use std::io::Read;
+                    let mut opened = std::fs::File::open(path).map_err(failed)?;
+                    let mut bytes = Vec::new();
+                    if probe {
+                        (&mut opened)
+                            .take(BINARY_PROBE_BYTES as u64)
+                            .read_to_end(&mut bytes)
+                            .map_err(failed)?;
+                        if binary_by_content(&bytes) {
+                            return Ok(None);
+                        }
+                    }
+                    opened.read_to_end(&mut bytes).map_err(failed)?;
+                    Ok(Some(bytes))
+                }
                 _ => Ok(None),
             },
         }
@@ -305,27 +328,27 @@ fn commit_files(repo: &gix::Repository, sha: &str, prefix: &BStr) -> Result<Vec<
     Ok(files)
 }
 
-/// Whether git grep's `-I` passes over a file: the `diff` attribute first (`marked`), then the
-/// content.
-fn is_binary(
+/// What the `diff` attribute says: set (`diff`) is text, unset (`-diff`, `binary`) is binary,
+/// a driver name is whatever `diff.<name>.binary` says; `None` when the content decides.
+fn binary_by_attribute(
     marked: Option<gix::attrs::StateRef<'_>>,
     config: &gix::config::Snapshot<'_>,
-    bytes: &[u8],
-) -> bool {
+) -> Option<bool> {
     use gix::attrs::StateRef;
-    let by_content = || bytes[..bytes.len().min(BINARY_PROBE_BYTES)].contains(&0);
     match marked {
-        Some(StateRef::Set) => false,
-        Some(StateRef::Unset) => true,
+        Some(StateRef::Set) => Some(false),
+        Some(StateRef::Unset) => Some(true),
         Some(StateRef::Value(name)) => {
             let key = format!("diff.{}.binary", name.as_bstr());
-            match config.boolean(key.as_str()) {
-                Some(binary) => binary,
-                None => by_content(),
-            }
+            config.boolean(key.as_str())
         }
-        Some(StateRef::Unspecified) | None => by_content(),
+        Some(StateRef::Unspecified) | None => None,
     }
+}
+
+/// git's content rule: a NUL among the first [`BINARY_PROBE_BYTES`] bytes.
+fn binary_by_content(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(BINARY_PROBE_BYTES)].contains(&0)
 }
 
 /// The lines of `bytes` as git grep splits them: at LF, the LF not part of the line, and a last

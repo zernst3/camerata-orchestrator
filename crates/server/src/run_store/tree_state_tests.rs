@@ -4,13 +4,16 @@
 //!   get the same digest exactly when the digest saved runs used to store (git's own status and
 //!   diff output, hashed) is the same for them: an edit, a second edit, an edit put back, a new
 //!   untracked file, a new ignored file (never counted), a staged change, a change staged again
-//!   while the working file stays, a mode change, a deletion. The clean flag and the changed
-//!   paths agree too. That test needs a system git to compare against: where none is installed
+//!   while the working file stays, a mode change, a deletion, a submodule moved to another
+//!   commit, that move staged, an untracked file and an edit inside the submodule and a file
+//!   replaced by a link. The clean flag and the changed paths agree too. That test needs a system git to compare against: where none is installed
 //!   it says so and returns (it is never marked ignored).
 //! - A run saved before the change holds a digest of the earlier form. It is recognised and
 //!   re-read, not compared as if it were the new form: a tree that was clean is compared as
 //!   clean, and a tree that had changes is refused in plain words (git's output bytes cannot be
 //!   rebuilt), never reported as "has changes".
+//! - A repository that is there but cannot be read (a garbage index, a `.git` file naming a
+//!   gitdir that does not exist) is refused, naming why, before any comparison.
 //! - With an EMPTY `PATH` (a child process, as in `client_source::remote::no_git_tests`), a run
 //!   is saved and resumed on a clone made with gitoxide, and a change is still refused.
 
@@ -118,6 +121,36 @@ fn git_fixture(dir: &Path) {
     run(dir, &["commit", "-q", "-m", "acme"]);
 }
 
+/// A library repository at `lib` with two commits, added to `dir` as the submodule `sub` at the
+/// second and committed. Returns the first commit, for a move.
+fn add_submodule(lib: &Path, dir: &Path) -> String {
+    std::fs::create_dir_all(lib).unwrap();
+    run(lib, &["init", "-q"]);
+    write(lib, "lib.rs", "pub fn acme() {}\n");
+    run(lib, &["add", "-A"]);
+    run(lib, &["commit", "-q", "-m", "one"]);
+    let first = String::from_utf8(system(lib, &["rev-parse", "HEAD"]).unwrap())
+        .unwrap()
+        .trim()
+        .to_string();
+    write(lib, "lib.rs", "pub fn acme() { two() }\n");
+    run(lib, &["commit", "-q", "-am", "two"]);
+    run(
+        dir,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            &lib.to_string_lossy(),
+            "sub",
+        ],
+    );
+    run(dir, &["commit", "-q", "-m", "the library"]);
+    first
+}
+
 #[test]
 #[serial_test::serial(process_env)]
 fn the_digest_changes_exactly_when_the_git_digest_would() {
@@ -128,6 +161,7 @@ fn the_digest_changes_exactly_when_the_git_digest_would() {
     let tmp = tempfile::TempDir::new().unwrap();
     let dir = tmp.path().join("acme-api");
     git_fixture(&dir);
+    let first_lib_commit = add_submodule(&tmp.path().join("acme-lib"), &dir);
 
     type Step = (&'static str, Box<dyn Fn(&Path)>);
     let steps: Vec<Step> = vec![
@@ -216,6 +250,39 @@ fn the_digest_changes_exactly_when_the_git_digest_would() {
             "the file back, untracked",
             Box::new(|d: &Path| write(d, "c.txt", "sea\n")),
         ),
+        (
+            "the submodule moved to another commit",
+            Box::new(move |d: &Path| {
+                run(&d.join("sub"), &["checkout", "-q", &first_lib_commit]);
+            }),
+        ),
+        (
+            "the move staged",
+            Box::new(|d: &Path| run(d, &["add", "sub"])),
+        ),
+        (
+            "an untracked file inside the submodule",
+            Box::new(|d: &Path| write(d, "sub/new.rs", "new\n")),
+        ),
+        (
+            "an edit inside the submodule",
+            Box::new(|d: &Path| write(d, "sub/lib.rs", "pub fn acme() { edited() }\n")),
+        ),
+        (
+            "the submodule's own changes taken back",
+            Box::new(|d: &Path| {
+                std::fs::remove_file(d.join("sub/new.rs")).unwrap();
+                run(&d.join("sub"), &["checkout", "-q", "--", "lib.rs"]);
+            }),
+        ),
+        (
+            "a file replaced by a link",
+            Box::new(|d: &Path| {
+                std::fs::remove_file(d.join("a.txt")).unwrap();
+                #[cfg(unix)]
+                std::os::unix::fs::symlink("b.txt", d.join("a.txt")).unwrap();
+            }),
+        ),
     ];
 
     let mut seen: Vec<(&str, String, TreeState)> = Vec::new();
@@ -259,6 +326,48 @@ fn the_digest_changes_exactly_when_the_git_digest_would() {
     );
     assert_ne!(seen[7].2.digest, seen[8].2.digest, "a staged change");
     assert!(seen[0].2.clean && !seen[1].2.clean);
+    let at = |name: &str| {
+        &seen
+            .iter()
+            .find(|(n, _, _)| *n == name)
+            .unwrap_or_else(|| panic!("no step {name}"))
+            .2
+    };
+    assert_ne!(
+        at("the file back, untracked").digest,
+        at("the submodule moved to another commit").digest,
+        "a submodule moved"
+    );
+    assert_ne!(
+        at("the submodule moved to another commit").digest,
+        at("the move staged").digest,
+        "the move staged"
+    );
+    assert_ne!(
+        at("the move staged").digest,
+        at("an untracked file inside the submodule").digest,
+        "an untracked file inside the submodule"
+    );
+    assert_eq!(
+        at("the move staged").digest,
+        at("the submodule's own changes taken back").digest,
+        "the submodule's own changes taken back"
+    );
+    assert_ne!(
+        at("the submodule's own changes taken back").digest,
+        at("a file replaced by a link").digest,
+        "a file replaced by a link"
+    );
+    for name in [
+        "the submodule moved to another commit",
+        "an edit inside the submodule",
+    ] {
+        assert!(
+            at(name).changed.iter().any(|p| p == "sub"),
+            "{name}: {:?}",
+            at(name).changed
+        );
+    }
 }
 
 /// A run saved with repository `acme/api` (folder `dir`), its record then given `commit` and
@@ -336,6 +445,55 @@ fn a_digest_saved_before_the_change_is_recognised_and_re_read() {
     assert_eq!(check(&record, &dir), Ok(()));
     let record = saved(&dir, commit, &dirty_v1, Some(&tree_state(&dir).digest));
     assert_eq!(check(&record, &dir), Ok(()));
+}
+
+/// A repository that is there but cannot be read is refused in plain words before any
+/// comparison, never resumed as if it were clean: a garbage index and a `.git` file naming a
+/// gitdir that does not exist. Before #735 a failed read hashed to the digest of a clean tree.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_repository_that_cannot_be_read_is_refused_not_resumed() {
+    if skipped_without_git("a_repository_that_cannot_be_read_is_refused_not_resumed") {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let (_state, _state_guard) = state_dir();
+    let pin = crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default());
+    type Break = (&'static str, fn(&Path));
+    let breaks: [Break; 2] = [
+        ("a garbage index", |d: &Path| {
+            std::fs::write(d.join(".git").join("index"), b"not an index").unwrap();
+        }),
+        (
+            "a .git file naming a gitdir that does not exist",
+            |d: &Path| {
+                std::fs::remove_dir_all(d.join(".git")).unwrap();
+                std::fs::write(d.join(".git"), "gitdir: ../missing/.git\n").unwrap();
+            },
+        ),
+    ];
+    let mut problems = Vec::new();
+    for (name, break_it) in breaks {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("acme-api");
+        git_fixture(&dir);
+        let store = RunStore::create(new_run(&dir)).unwrap();
+        let id = store.run_id();
+        drop(store);
+        let sources = vec![("acme/api".to_string(), dir.clone())];
+
+        break_it(&dir);
+        let refused = open_for_resume(&id, &sources, &key(), &models(), &pin).err();
+        if !matches!(&refused, Some(RunStoreError::Refused(m)) if m.contains("could not be read to check"))
+        {
+            problems.push(format!("{name}: the resume gave {refused:?}"));
+        }
+        let digest = tree_state(&dir).digest;
+        if digest != "tree-v2:unread" {
+            problems.push(format!("{name}: the digest is {digest}"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
 #[test]
