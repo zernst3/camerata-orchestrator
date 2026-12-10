@@ -11680,13 +11680,21 @@ together with its tests (`--all-targets`, `--tests`, `--benches`). Since `anthro
 must be a listed send site.
 
 **Timing in the shared suite (#704, #629).** The gate runs on busy machines (a 16 GB Mac at load
-30 to 110, shared CI runners), so no test in the normal suite holds code to a fixed wall time or
-races a real timer against a process it started. A wall time measures how long the test waited for
-a core as much as what the code costs. Three patterns take its place:
+30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as much
+as what the code costs. The wall-clock bound test of the command line transport and the two 30,000
+site tests no longer hold code to a fixed wall time or race a real timer against a process they
+started. New tests follow the three patterns below. A loose watchdog far above the expected time,
+which only stops a hang, is allowed (the 120 s bounds in `ai_only_tool_set_tests.rs` and
+`intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a 300 ms probe deadline in the two
+`probe_deadline_tests.rs`). The remaining tight wall-time checks are not converted yet and are
+tracked in #994: `highlight.rs` (1 s, 1 s and 5 s), `inspect_operator_stop_e2e.rs` (5 s),
+`key_material_round2.rs` (5 s) and `claude_version.rs` (a real 1 s timer against a started process,
+under 10 s). The three patterns:
 
 - **An ordering proof** when the test is about what happens when a bound passes. The command line
-  transport's wall-clock bound is a timer in production; a test can put its own deadline in its
-  place (`CliPieceAgent::with_deadline`, test builds only, `CallDeadline` in `cli_agent.rs`).
+  transport's wall-clock bound is `tokio::time::timeout` in production; a test can put its own
+  deadline in its place (`CliPieceAgent::with_deadline`, test builds only, `CallDeadline` in
+  `cli_agent.rs`), and only then is the call raced against it with a biased `select!`.
   `a_call_that_passes_the_wall_clock_bound_fails_inside_it_with_the_trace_usage` passes the bound
   only after the engine has read every record the stand-in printed, so "the trace is kept" no
   longer depends on the stand-in starting inside two seconds. It proves the call was stopped and

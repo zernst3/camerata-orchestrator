@@ -74,7 +74,7 @@ pub struct CliPieceAgent {
 /// the call's stream sink, a future that completes when the bound is to count as passed. A test
 /// uses it to pass the bound at a fixed point of the call (after the stand-in program's records
 /// were read), so the outcome follows from the order of events and not from how busy the machine
-/// is. Production always uses the timer.
+/// is. Production never has one: its bound is `tokio::time::timeout`.
 #[cfg(test)]
 #[derive(Clone)]
 pub(crate) struct CallDeadline(
@@ -172,18 +172,19 @@ impl CliPieceAgent {
         self
     }
 
-    /// When the bound of one call passes: the timer of `bound`, or a test's own deadline.
-    fn deadline(
+    /// A test's own deadline for the bound of one call, when one is set. Never in production:
+    /// there the bound is `tokio::time::timeout`.
+    fn test_deadline(
         &self,
         bound: Duration,
         sink: &SessionSink,
-    ) -> futures::future::BoxFuture<'static, ()> {
+    ) -> Option<futures::future::BoxFuture<'static, ()>> {
         #[cfg(test)]
         if let Some(CallDeadline(at)) = &self.deadline {
-            return at(bound, sink.clone());
+            return Some(at(bound, sink.clone()));
         }
-        let _ = sink;
-        Box::pin(tokio::time::sleep(bound))
+        let _ = (bound, sink);
+        None
     }
 
     /// A client engagement may not use this backend: its session data would hold client code.
@@ -239,13 +240,20 @@ impl CliPieceAgent {
             .with_room_max_turns(limits.max_turns);
         let bound = self.wall_clock.unwrap_or_else(|| limits.wall_clock());
         // The child is killed when the future is dropped (`kill_on_drop`), so a call that passes
-        // the bound is stopped, not left running. The call is polled first (`biased`), as
-        // `tokio::time::timeout` does: a call that is ready when the bound passes is kept.
-        let deadline = self.deadline(bound, &sink);
-        let reply = tokio::select! {
-            biased;
-            reply = llm.complete(request) => Ok(reply),
-            () = deadline => Err(BoundPassed),
+        // the bound is stopped, not left running. Production uses `tokio::time::timeout`, whose
+        // timer is checked even when the call never yields (a child that floods its output
+        // without pause cannot starve it). Only a test's own deadline is raced with a `select!`,
+        // the call polled first as `timeout` does.
+        let call = llm.complete(request);
+        let reply = match self.test_deadline(bound, &sink) {
+            None => tokio::time::timeout(bound, call)
+                .await
+                .map_err(|_| BoundPassed),
+            Some(deadline) => tokio::select! {
+                biased;
+                reply = call => Ok(reply),
+                () = deadline => Err(BoundPassed),
+            },
         };
 
         let sessions = sink.snapshot();
