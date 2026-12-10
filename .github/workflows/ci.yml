@@ -260,6 +260,8 @@ jobs:
       # tests render with.
       - name: Install system packages
         run: ./scripts/ci-apt-deps.sh
+      # The PDF tests compile with it, among them the compiled-PDF key check (#832), which is
+      # not ignored and fails, naming typst, if this step is ever dropped.
       - name: Install typst (pinned)
         run: ./scripts/ci-install-typst.sh
       # Some tests run cargo or clippy against a fixture, so the pinned toolchain is installed

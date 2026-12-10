@@ -4958,7 +4958,12 @@ comparison logic is production code the export tests call. A refusal is a `GateF
 nothing. The PDF-only route checks `data.json` before Typst runs.
 
 `camerata release-gate <zip>` runs the same checks over a zip on disk (exit 0 clean, 3 blocked, 2
-could not run); build with `--features pdf-text` to check the PDF's rendered text too.
+could not run); build with `--features pdf-text` to check the PDF's rendered text too. The
+rendered-text check is proved end to end on a real compiled PDF in the normal test gate
+(`release_gate::evasion_tests::a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check`,
+#832): a synthetic key planted only in the report data is compiled into the PDF, read back out of
+its text and refused. It needs typst, which every CI test job installs, and fails naming typst
+where typst is missing (`camerata_test_env::require_typst`); it is never ignored or skipped.
 
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised

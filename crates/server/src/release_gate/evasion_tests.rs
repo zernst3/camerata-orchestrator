@@ -240,14 +240,14 @@ fn a_key_only_in_the_pdfs_rendered_text_is_refused() {
 /// the report data, the data.json check bypassed by auditing the zip alone) is read back out of
 /// the real PDF by `pdf_extract` whole, and the gate refuses it on the rendered-text check.
 ///
-/// Run on demand (needs typst on the path):
-/// `cargo test -p camerata-server --lib a_compiled_pdf_with_a_key_in_its_text -- --ignored`
+/// It runs in the normal test gate (#832): it takes about two seconds, and every CI test job
+/// installs the pinned typst (scripts/ci-install-typst.sh). It never skips: on a machine with no
+/// typst it fails with a sentence naming typst.
 #[tokio::test]
-#[ignore = "compiles a real PDF with typst; run on demand"]
 async fn a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check() {
-    if !super::tests::typst_on_path() {
-        panic!("typst is not on the path; this test needs it");
-    }
+    camerata_test_env::require_typst(
+        "a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check",
+    );
     let value = key();
     let clean = package();
     let mut data: serde_json::Value = serde_json::from_str(&clean.data_json).expect("data parses");
