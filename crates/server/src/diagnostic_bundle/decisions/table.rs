@@ -214,6 +214,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("smart_contract", Number),
             ("unrecognized_type", Number),
             ("binary_file", Number),
+            ("compiled_build", Number),
             ("secret_over_budget", Number),
             ("secret_search_ran", Bool),
             ("secret_searched", Number),
@@ -243,6 +244,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("extension", Text),
             ("files", Number),
             ("binary", Bool),
+            ("compiled", Bool),
         ],
     );
     t.leaves(

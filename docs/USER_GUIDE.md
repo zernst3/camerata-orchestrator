@@ -493,7 +493,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    count. Test files and fixtures count like any other file.
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
-   inspected, billed or counted. A `go.mod` is also read for the Go frameworks it names (below).
+   inspected, billed or counted. A `go.mod`, the .NET project and solution files (`.csproj`, `.sln`,
+   `.fsproj`), a `Pipfile` and a `build.sbt` are also read for the frameworks they name (below).
    What Coverage says about them is unchanged.
 
    **Go and Spring from their manifests.** A `go.mod` shows **Go modules** in the detected stack
@@ -503,6 +504,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    inspected, billed or counted, and Coverage lists it as "this file type is not inspected yet;
    only its declared runtime and package versions are checked", never as a file type not
    recognized.
+
+   **.NET, Python and Scala manifests.** The same way, a `.csproj` or `.fsproj` naming ASP.NET Core
+   shows **.NET** and **ASP.NET** (and **Entity Framework Core** when it names it), a `.sln` shows
+   **.NET**, a `Pipfile` shows the Python frameworks it names (Django, Flask, FastAPI, SQLAlchemy,
+   Pydantic) and a `build.sbt` naming Spring shows **Spring**. They are read for the stack only:
+   not inspected, billed or counted, and Coverage lists them as before.
 
    **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
    client library shows **Blockchain client** in the detected stack list with the library, for
@@ -716,14 +723,19 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    fonts, audio and video, archives, office documents and binary data files (a `.png`, a `.woff2`, a `.zip`, a
    `.pdf`, a `.sqlite`) are not code: they are not read, billed or searched for secrets and are listed under their
    own group, one line per type with its count, "Images, fonts and other binary files (not code) (.png, 2 files)".
-   Compiled code and packaged builds (a `.dll`, a `.class`, a `.jar`, a `.wasm`) are code, so they are not in that
-   group: they stay under File type not recognized.
+   Compiled code and packaged builds (`.exe`, `.dll`, `.so`, `.dylib`, `.class`, `.pyc`, `.wasm`, `.bin`, `.jar`,
+   `.war` and `.ear`) are code, so they are not in that group: they are their own group, one line per type with
+   its count, "Compiled code and packaged builds (not source code) (.dll, 2 files)", not read, billed or searched
+   for secrets. Text files with no extension named LICENSE, LICENCE, COPYING, NOTICE, AUTHORS, CONTRIBUTORS,
+   CHANGELOG or README (any case) count as docs: they are read and billed like a `README.md`. Any other file with
+   no extension (a script named `run`) keeps its treatment.
    Every other file of a type nothing reads or lists (a `.zzz` file) is listed too, never dropped: as "File type not
    recognized (.zzz, 2 files)" under Not read in Coverage, and in `camerata count` and the start warning. An `.svg`
    is text that can carry script, so it stays under File type not recognized. In the desktop's pre-start check each
-   group is a row (one per type for binary files and types not recognized) that expands to its file paths when you
-   click it; the rows are information only and Start stays on. In the PDF's list of files not read, binary files
-   come last, after the types not recognized. The workbook lists every path. Coverage says what each class of file gets. A file that declares itself generated in a header is
+   group is a row (one per type for binary files, compiled builds and types not recognized) that expands to its
+   file paths when you click it; the rows are information only and Start stays on. In the PDF's list of files not
+   read, the types not recognized come after every other file not read, then compiled builds, then binary files
+   last. The workbook lists every path. Coverage says what each class of file gets. A file that declares itself generated in a header is
    "generated: searched for secrets and by the linters, not billed" (the linters run over the folder
    as they do over any file); a generated file the secret checks could not open is "generated: not
    billed, not searched for secrets, run through the linters". Build output, vendored code and

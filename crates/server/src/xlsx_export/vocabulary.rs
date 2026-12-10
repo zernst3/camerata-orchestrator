@@ -2449,6 +2449,8 @@ mod tests {
             crate::scan_ledger::SkipReason::UnrecognizedType.label(),
             crate::scan_ledger::SkipReason::BinaryFile.label(),
             crate::onboard::files::binary_in_a_list(),
+            crate::scan_ledger::SkipReason::CompiledBuild.label(),
+            crate::onboard::files::compiled_in_a_list(),
             crate::onboard::files::smart_contract_in_a_list(),
             crate::onboard::files::unrecognized_type_in_a_list(),
             crate::onboard::files::not_inspected_versions_in_a_list(),

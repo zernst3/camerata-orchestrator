@@ -1282,6 +1282,26 @@ pub struct UnrecognizedTypeCount {
     /// as its rows do: "File type not recognized". Left out of the JSON when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub binary: bool,
+    /// Whether the type is compiled code or a packaged build (#996), named under that group in
+    /// Coverage. Recorded when the run is saved, as `binary` is, so an inspection saved before
+    /// #996 (where it is absent, and so false) still names its types as its rows do. Left out of
+    /// the JSON when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compiled: bool,
+}
+
+impl UnrecognizedTypeCount {
+    /// The Not read group the type was recorded under.
+    pub fn group(&self) -> crate::onboard::files::NotReadTypeGroup {
+        use crate::onboard::files::NotReadTypeGroup;
+        if self.binary {
+            NotReadTypeGroup::Binary
+        } else if self.compiled {
+            NotReadTypeGroup::Compiled
+        } else {
+            NotReadTypeGroup::Unrecognized
+        }
+    }
 }
 
 /// Files skipped, counted per [`SkipReason`] over every file, named or not.
@@ -1327,6 +1347,10 @@ pub struct SkippedTotals {
     /// or searched for secrets.
     #[serde(default)]
     pub binary_file: usize,
+    /// Compiled code and packaged builds ([`SkipReason::CompiledBuild`], #996): not read, billed
+    /// or searched for secrets.
+    #[serde(default)]
+    pub compiled_build: usize,
     /// Symbolic links: never followed, so what one points to is not read through it.
     #[serde(default)]
     pub symlink: usize,
@@ -1468,6 +1492,7 @@ impl SkippedTotals {
             SkipReason::SmartContract => self.smart_contract,
             SkipReason::UnrecognizedType => self.unrecognized_type,
             SkipReason::BinaryFile => self.binary_file,
+            SkipReason::CompiledBuild => self.compiled_build,
             SkipReason::ExcludedNeverRead => self.excluded_never_read,
             SkipReason::Symlink => self.symlink,
             SkipReason::NameNotText => self.name_not_text,
@@ -1489,6 +1514,7 @@ impl SkippedTotals {
             + self.smart_contract
             + self.unrecognized_type
             + self.binary_file
+            + self.compiled_build
             + self.symlink
             + self.name_not_text
     }
@@ -1507,6 +1533,7 @@ impl SkippedTotals {
             SkipReason::SmartContract => self.smart_contract += 1,
             SkipReason::UnrecognizedType => self.unrecognized_type += 1,
             SkipReason::BinaryFile => self.binary_file += 1,
+            SkipReason::CompiledBuild => self.compiled_build += 1,
             SkipReason::ExcludedNeverRead => self.excluded_never_read += 1,
             SkipReason::Symlink => self.symlink += 1,
             SkipReason::NameNotText => self.name_not_text += 1,
@@ -1729,11 +1756,12 @@ impl SkippedFileList {
         // versions carry their own reason: never plainly "not read".
         let (not_inspected_plain, not_inspected_versions, smart_contract) =
             crate::onboard::files::split_not_inspected(&skips.not_inspected_type);
-        // Images, fonts and other binary files are their own group (#861), and their types come
-        // first in this repo's lines so neither group's lines are split by the other's.
-        let (binary, unrecognized) = crate::onboard::files::split_unrecognized(&skips.unrecognized);
+        // Images, fonts and other binary files (#861) and compiled code and packaged builds
+        // (#996) are their own groups, and their types come in group order in this repo's lines
+        // so no group's lines are split by another's.
+        let split = crate::onboard::files::split_unrecognized(&skips.unrecognized);
         let mut types = skips.unrecognized_types;
-        crate::onboard::files::binary_types_first(&mut types, |(extension, _)| extension);
+        crate::onboard::files::types_in_group_order(&mut types, |(extension, _)| extension);
         self.unrecognized_types
             .extend(
                 types
@@ -1741,6 +1769,7 @@ impl SkippedFileList {
                     .map(|(extension, files)| UnrecognizedTypeCount {
                         repo: repo.to_string(),
                         binary: crate::onboard::files::is_binary_type_key(&extension),
+                        compiled: crate::onboard::files::is_compiled_type_key(&extension),
                         extension,
                         files,
                     }),
@@ -1760,8 +1789,9 @@ impl SkippedFileList {
             (skips.symlink, SkipReason::Symlink),
             (skips.name_not_text, SkipReason::NameNotText),
             // Last in the repo; `finish` also moves these rows after every other repo's rows.
-            (binary, SkipReason::BinaryFile),
-            (unrecognized, SkipReason::UnrecognizedType),
+            (split.binary, SkipReason::BinaryFile),
+            (split.compiled, SkipReason::CompiledBuild),
+            (split.unrecognized, SkipReason::UnrecognizedType),
         ] {
             for path in paths {
                 if reason == SkipReason::ExcludedNeverRead
@@ -1824,23 +1854,31 @@ impl SkippedFileList {
 
     /// The named files and the count of those not named.
     pub fn finish(self) -> (Vec<SkippedFile>, usize) {
-        // Binary files (#861) and files of a type nothing recognizes come after every other row
-        // of every repo (#855 review round 2), so one repo full of images never pushes another
-        // repo's skipped files out of the PDF's capped list; the types nobody has listed first,
-        // then the binary rows last, so images never push a type nobody has listed (which may be
-        // code) out of the list either (#861 review round 1). Every other row keeps its order.
+        // Binary files (#861), compiled code and packaged builds (#996) and files of a type
+        // nothing recognizes come after every other row of every repo (#855 review round 2), so
+        // one repo full of images never pushes another repo's skipped files out of the PDF's
+        // capped list. The types nobody has listed come first (they may be hand-written code),
+        // then the compiled rows (code, but never readable here), then the binary rows last, so
+        // images never push either out of the list (#861 review round 1). Every other row keeps
+        // its order.
         let (mut listed, last): (Vec<SkippedFile>, Vec<SkippedFile>) =
             self.listed.into_iter().partition(|f| {
                 !matches!(
                     f.reason,
-                    SkipReason::BinaryFile | SkipReason::UnrecognizedType
+                    SkipReason::BinaryFile
+                        | SkipReason::CompiledBuild
+                        | SkipReason::UnrecognizedType
                 )
             });
-        let (binary, unrecognized): (Vec<SkippedFile>, Vec<SkippedFile>) = last
-            .into_iter()
-            .partition(|f| f.reason == SkipReason::BinaryFile);
-        listed.extend(unrecognized);
-        listed.extend(binary);
+        let rank = |reason: SkipReason| match reason {
+            SkipReason::UnrecognizedType => 0,
+            SkipReason::CompiledBuild => 1,
+            _ => 2,
+        };
+        let mut last = last;
+        // A stable sort: each group keeps its order.
+        last.sort_by_key(|f| rank(f.reason));
+        listed.extend(last);
         (listed, self.beyond_cap_total)
     }
 }
@@ -1900,6 +1938,11 @@ pub enum SkipReason {
     /// opened, so not read, billed or searched for secrets. Its own group, so
     /// [`SkipReason::UnrecognizedType`] is left for types nobody has listed.
     BinaryFile,
+    /// Compiled code or a packaged build (`onboard::files::COMPILED_TYPES`, #996): never opened,
+    /// so not read, billed or searched for secrets. Code, so never under
+    /// [`SkipReason::BinaryFile`]; its own group, so [`SkipReason::UnrecognizedType`] is left for
+    /// types nobody has listed.
+    CompiledBuild,
     /// An Excluded by agreement pattern that matches only files Camerata never reads anyway: the
     /// exclusion removed nothing that would have been read or billed.
     ExcludedNeverRead,
@@ -1932,6 +1975,7 @@ impl SkipReason {
             SkipReason::SmartContract => crate::onboard::files::smart_contract_label(),
             SkipReason::UnrecognizedType => crate::onboard::files::unrecognized_type_label(),
             SkipReason::BinaryFile => crate::onboard::files::binary_label(),
+            SkipReason::CompiledBuild => crate::onboard::files::compiled_label(),
             SkipReason::ExcludedNeverRead => {
                 "excluded by agreement; nothing here is read by default".to_string()
             }

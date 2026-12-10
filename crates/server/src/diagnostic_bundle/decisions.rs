@@ -59,6 +59,7 @@ pub mod enums {
         "smart_contract",
         "unrecognized_type",
         "binary_file",
+        "compiled_build",
     ];
     pub const STAGE: &[&str] = &[
         "scan_pass",
