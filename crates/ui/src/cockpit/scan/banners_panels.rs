@@ -1297,3 +1297,7 @@ pub(in crate::cockpit) fn PatternsPanel(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "banners_panels_other_check_tests.rs"]
+mod other_check_tests;
