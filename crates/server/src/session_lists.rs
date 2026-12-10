@@ -34,8 +34,11 @@ pub fn run_list_path(run_dir: &Path) -> PathBuf {
 
 /// The sink of the run whose folder is `run_dir`: sessions go on the folder's list. For a caller
 /// that holds the folder but not the open store (a recheck's model, built on its first call).
+/// The folder is never created here: once a delete has removed the run, a write is refused and no
+/// call is made (#940 round 1). A recreated folder would hold only a list, no `run.json`, so no
+/// delete, cleanup or "Finish deleting" would ever read the id while its session file remained.
 pub fn sink_for_run_dir(run_dir: &Path) -> SessionSink {
-    SessionSink::journaled(run_list_path(run_dir))
+    SessionSink::journaled_in_existing_folder(run_list_path(run_dir))
 }
 
 /// The sink of a run: its list is the run folder's. A run that has no folder to keep a list in

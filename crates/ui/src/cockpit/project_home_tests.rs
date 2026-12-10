@@ -195,20 +195,16 @@ const LOOP_GUARD_REFUSAL: &str = "The Loop guard in this import is 21, which is 
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn importing_a_file_with_a_loop_guard_of_21_shows_the_servers_sentence_and_creates_nothing() {
-    use camerata_ui::platform::{RecordingPlatform, Script};
+    use camerata_ui::platform::Script;
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("export.json");
     std::fs::write(&file, r#"{"name":"Imported","max_iterations":21}"#).unwrap();
-    let platform = std::sync::Arc::new(RecordingPlatform::new());
-    platform.script(Script {
+    // The binary's one scripted platform (#922): a second install panics under plain `cargo test`.
+    crate::click_harness::dialog().script(Script {
         files: [Some(file)].into(),
         ..Script::default()
     });
-    assert!(
-        camerata_ui::platform::install(platform.clone()).is_ok(),
-        "this test needs the recording platform to be the first one installed in its process"
-    );
 
     let server =
         stub(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true}))).await;

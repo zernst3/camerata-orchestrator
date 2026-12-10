@@ -93,6 +93,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
 | `camerata-test-env` | lib | TEST SUPPORT ONLY: the `EnvGuard` env-var override and the `process_env` serial-key discipline test. A dev-dependency of the suites that change environment variables; no app crate depends on it. |
 | `camerata-liveness` | lib | Run-liveness / stall detection primitive (progress-based, not wall-clock) shared by the agent runtime, the layer-2 runner, and the server for the watched/routine stall thresholds and cancellation. |
+| `camerata-sighup-probe` | lib | Reads whether SIGHUP is set to ignored, with one read-only `libc::sigaction` call: the workspace's one unsafe block, pinned by its own test so no other crate can hold `unsafe` (PR 918; see "The one unsafe exception" in §6i). No `camerata-*` dependencies. |
 
 > The maintainer-only `tools/corpus-verifier` (a separate workspace member,
 > not a `crates/` member) promotes rules `grounded → verified` via a branch + PR.
@@ -656,10 +657,67 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   fail closed as `UnsureSecretName`, whose record line says the rule was unsure and that the job
   can opt the file in: a dotted part that only holds "secret" or "credentials"
   (`prod.secret_key.exs`, `.git-credentials.rs`), and a first part that is exactly `secret`,
-  `secrets` or `credentials` followed by a middle part outside `CODE_ROLE_PARTS` (`spec`, `test`,
-  `service`, `d`), such as `secrets.prod.js` or `secret.local.exs`
-  (`secret_first_part_with_config_role`; EM ruling on PR 928). `secret.go`,
-  `secrets.service.ts`, `secrets.spec.ts` and `credentials.service.ts` are still copied. The rule leaves out what it does not know. A
+  `secrets` or `credentials` followed by a middle part that is not a code role
+  (`secret_first_part_with_config_role`, `is_code_role`; EM ruling on PR 928), such as
+  `secrets.prod.js` or `secret.local.exs`. The code roles are `CODE_ROLE_PARTS` (`spec`, `test`,
+  `service`) and `TYPE_DECLARATION_PART` (`d`) only with one of `TYPE_DECLARATION_EXTENSIONS`
+  (`ts`, `mts`, `cts`), so `secrets.d.ts` is copied and `secrets.d.js` is unsure (#935).
+  `secret.go`, `secrets.service.ts`, `secrets.spec.ts` and `credentials.service.ts` are still
+  copied.
+  **The other forms (#935).** Every name, of a file or a folder, is folded first
+  (`copy_names.rs::fold`): ASCII letters lower-cased, known look-alikes read as the letter they
+  imitate (Cyrillic, Greek, Armenian and small capital look-alikes, fullwidth ASCII, the
+  mathematical letters and digits, circled letters, Latin letters with marks), non-ASCII dots,
+  hyphens and low lines read as `.`, `-` and `_`, and characters that show nothing dropped
+  (zero-width spaces and joiners, direction marks, the soft hyphen, the byte order mark, variation
+  selectors, combining marks, tag characters); Unicode white space (U+00A0, U+2000 to U+200A,
+  U+202F, U+205F, U+3000) is read as a space. A letter the fold does not know becomes a
+  placeholder: `UNREAD`, or `OTHER_SCRIPT` for a script with no Latin look-alikes (Hebrew, Arabic,
+  the Indic scripts, Thai, Lao, Hangul, Kana, the CJK ideographs).
+  The rules run on the folded name (`rule_for_folded`, `folder_rule_for_folded`); when none
+  matches and the name holds a placeholder, it is `UnsureLookAlike` if either of two checks
+  hits (EM ruling round 1 on PR 949). `could_hide_watched_word` (a swapped letter): a window of
+  the name can spell one of `WATCHED_WORDS` (`secret`, `credential`, `key`, `token`, `env`,
+  `ssh`, `id_`, `pem`, `p12`, `pfx`, `netrc`, `pypirc`, `npmrc`, `yarnrc`, `gnupg`, `aws`) with
+  each placeholder standing for any letter; a window with an `OTHER_SCRIPT` placeholder must also
+  hold a letter the fold read, so a name wholly in Japanese is copied and `t口ken.sh` is not.
+  `placeholder_variants` (an added mark or a separator): the rules read the name again with every
+  placeholder removed, read as `.` and read as `-` (`se\u{0483}crets.yml`, `\u{A4F8}env`,
+  `prod\u{2219}secret.exs`). `names::words` splits on every ASCII character that is not a letter
+  or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
+  `orig`, `tmp`, `swp`) and words of digits at the end. On the folded name: `EnvFile` is `.env`
+  followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:
+  `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied); `SSH_KEY_NAMES` widens
+  `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
+  (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`. `credential` counts as
+  `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`
+  (`gcp-credential.json`, `aws.credential.js`). `separated_secret_name` reads the other
+  separators as a dot: a first part whose meaningful words end in a word of `SECRET_WORDS`, with
+  no code role word in it (`prod-secrets.js`, `aws_credentials.py`, `prod-secrets (1).js`;
+  `test_credentials.py` is copied), or any secret word beside one of `ENVIRONMENT_WORDS` (`prod`,
+  `production`, `dev`, `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`,
+  `sandbox`) is `SeparatedSecretName`, unsure; a name that only starts with a secret word or holds
+  it in the middle is copied (`secret-store.ts`, `secrets_manager.rs`, `test_secret_rotation.py`).
+  A word of `KEY_OR_TOKEN_WORDS` (`key`, `keys`, `token`, `tokens`, `apikey`, `apikeys`) in a name
+  with no source code extension is `KeyOrTokenNamedFile` (`api_key.sh`, a bare `token`,
+  `service-account-key.json`); on a source file, as or inside a dotted part or beside an
+  environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
+  `cache_key.rs` are copied). `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
+  `.aws`, a secret word that is the whole name, in a dot folder, the last meaningful word or beside
+  an environment word (`secrets`, `.secrets`, `k8s-secrets`, `secrets_backup`, `credentials_2024`,
+  `secrets-prod`), and a dot folder with a key or token word (`.keys`, `.api-keys`) give
+  `SecretFolder`; any other folder name holding `secret` or `credential` (`secrets.d`,
+  `secret_files`, `secret-store`) gives `FileInSecretNamedFolder`, under which only an entry with
+  no source code extension is left out (`folder_rule_leaves_out`); a folder name that may hide one
+  of these gives `UnsureLookAlike`. `copy_dir` carries the folder's rule down to every entry below
+  it, links and nested folders included, and creates the folder in the copy only when an
+  opted-in file goes into it; a file's own rule comes first. Below a `FileInSecretNamedFolder`
+  folder an inner folder's own rule wins (`secret-store/.ssh/` is a `SecretFolder`); below any
+  other folder rule the outer rule holds. A folder whose name is not valid text
+  gives `FolderNameNotText`. A regular file no name rule leaves out but whose link count is above
+  one is `HardLink` (`has_other_names`, `MetadataExt::nlink`): its other name may be a secret file
+  in the worktree or outside it. Where links cannot be counted (`cfg(not(unix))`) the copy fails
+  with a plain sentence and the check is "Could not run". The rule leaves out what it does not know. A
   job opts any named left-out file back in with `ContainerJob::opt_in_files` (a path from the
   worktree root, or a bare name matched at any depth); `CopyOptions::opt_in` carries it to the
   copy. Every file left out is named with the rule that matched (`WorktreeCopy::left_out`, sorted
@@ -1675,7 +1733,8 @@ hash without the `sha256:` prefix is a legacy baseline and is reported as `chang
 `camerata corpus confirm` after a reviewed sweep), `warn_after_days` (default 90) and
 `warn_lead_days` (default 14), each with per-domain overrides. `CorpusFreshness::report` yields
 three disjoint groups: OVERDUE (past the window), DUE SOON (inside the lead, with days remaining)
-and NEVER CONFIRMED. Surfaces, all non-fatal: `camerata corpus check` (the three groups), one
+and NEVER CONFIRMED. Surfaces, all non-fatal: `camerata corpus check` (the three groups, then
+the framework due soon report below), one
 `warn!` line at server startup, the `corpus_freshness` object in `/api/updates/check` (`null`
 when unknown), and a line in the cockpit's update banner (loud for overdue/due soon, a quiet
 count-only note for never-confirmed). It never blocks a scan or export, and a gate
@@ -1752,6 +1811,22 @@ not https on a publisher host, no title, relation outside the vocabulary, a bad 
 `confirmed`, a repeated reference) and `rules_with_stale_framework_refs` (`confirmed` older than
 the freshness window above for the rule's domain). Unlike the domain watermark, a stale mapping
 fails the build: a mapping is client-read evidence, so it must be confirmed again on schedule.
+
+That gate trips on a calendar day with no code change, on every open branch at once, so
+`camerata corpus check` prints a **due soon report** (#921) under the domain freshness groups.
+`framework_due_report` (`crates/rules/src/frameworks/due.rs`, pure, TODAY passed in) ages every
+mapping against its rule's domain window and lead and every registry entry's `confirmed` against
+the default `warn_after_days` and `warn_lead_days` (90 and 14): OVERDUE (past the window),
+DUE SOON (inside the lead, with days left) and NOT AGED (no usable date: a registry entry with no
+`confirmed`, or a date that is not real or is in the future). Each line names the item (a mapping
+as the gates do, a registry entry as `FRAMEWORKS.toml [frameworks.<id>]`), its `confirmed`
+date and the first day past the window, which for a mapping is the day the gate starts to fail
+(`confirmed` + window + 1). Nothing to list prints one line, `Framework mappings and registry:
+nothing due for reconfirmation within 14 days.`; a corpus file that did not load turns that line
+into an incomplete notice, and a registry that does not load makes the command exit with an
+error after the domain groups. The report reuses the gate's arithmetic (`age > window`), and
+`the_report_and_the_gate_agree_on_every_day` checks over 120 days that a mapping is OVERDUE
+exactly when the gate fails. The gate is unchanged; no gate reads a registry entry's age.
 `framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
 citation text in the PDF data, `json/inspection.json`, the workbook and the datasets against a
 snapshot taken before #479 and checks that an export with a mapping on every rule is byte
@@ -3074,6 +3149,39 @@ the wiring stories instruct wiring each check into the repo's **canonical check 
 picks it up automatically (it runs the repo's lint/test), layer 4 runs the same command on every
 PR (catching non-Camerata changes too). See
 `docs/decisions/2026-06-22_ci_wiring_both_layers_and_layer2_bootstrap_bypass.md`.
+
+### Stack budget of the two scan paths (#738)
+
+The command line (`camerata inspect`, `run_inspect_pipeline_as`) and the app's scan job
+(`start_audit_job`) run the same stages as one chain of futures, and the parsers that read client
+files run synchronously inside it: `syn` reads every Rust file in the AI audit
+(`camerata_checks::arch_checker::ledger_detector_rule_ids_for_repo`), on whatever stack is polling
+the chain. A stack overflow aborts the process. The app job runs on a tokio runtime worker, whose
+stack is 2 MiB; the command line runs on its main thread (8 MiB), and its tests pin it to 2 MiB.
+
+In a debug build a future held by value inside another keeps a slot the size of the inner future
+in the poll frame of every future around it, so the stages are boxed from the inside out
+(`Box::pin`), the same way on both paths:
+
+- **The job body.** The app's job body is held by the panic guard
+  (`run_job_body_with_panic_guard`), the carried agent override and the stage efforts. Before it
+  was boxed their poll frames took about 1.2 MB of the worker before the first stage ran, the whole
+  job needed about 1.8 MB, and a Rust file nested 24 braces deep (the nesting guard lets `syn` read
+  64; `syn` costs about 22 KB of stack per level in a debug build) overflowed the worker. The
+  command line read the same file 48 deep. Boxed, the job fits a 1 MiB worker and reads the file
+  64 deep on a 2 MiB one.
+- **The deterministic stages.** `merge_scan_preview`, `run_runtime_audit`, the dependency audit
+  (`run_dep_audit_listed` on the command line, `run_dep_audit_bounded` in the app) and
+  `enrich_dependency_findings` are awaited through `Box::pin` on both paths, so neither path's
+  pipeline future carries a stage's state by value. `crates/server/tests/stage_boxing_parity.rs`
+  holds every call site of the four to it.
+
+Two 2 MiB tests pin the stack, both on the same deep file
+(`camerata_server::test_support::deep_nesting`, 32 levels of braces): the command line's
+`saved_report::the_reload_and_render_fit_the_default_thread_stack` (a run, the reload of its
+saved report and the export rendered from it, on a 2 MiB thread) and the app's
+`app_job_stack_tests::an_app_inspection_of_a_deeply_nested_file_fits_a_runtime_workers_two_mib_stack`
+(a whole app inspection on a runtime whose workers have 2 MiB). Neither raises a stack size.
 
 ---
 
@@ -4554,6 +4662,31 @@ carried their repository keeps "this repo" in a one-repo package; in a package
 of several it reads "did not run on one of the repos in this inspection", never
 a guessed repository. Pinned by `release_gate/dep_note_repo_tests.rs`.
 
+The other `osv-scanner` notes name their repository the same way in a package of
+several repositories (#893). A run that did happen can leave three notes that do
+not say which repository they mean: "Dependency manifests not audited (no
+lockfile): ..." (`dep_audit::MANIFESTS_UNAUDITED`), "Dependency files not read:
+..." (`dep_audit::UNREAD_FILES`) and "N file(s) could not be copied into the
+private copy of the repository ..." (`scan_mirror::NOT_COPIED_PHRASE`), alone or
+joined into one note. `client_note_text` puts "In acme/api: " before a note that
+opens with one of them when the inspection has more than one repository, once,
+at the start of the note. A one-repo package keeps today's words (the note can
+only mean that repository). A note stored without its repository reads "In one
+of the repos in this inspection: " among several. The notes that already name
+their repository ("found no lockfiles in", "timed out after N s for" and the
+#591 "did not run on") get no second name. Pinned by
+`release_gate/other_osv_note_repo_tests.rs`.
+
+The operator's scan results panel (`ScanResults`, "Scan coverage") names the
+repository on each note too (#894): `CoverageNoteView` carries the note's `repo`
+from the wire, and each row shows it between the tool and the message
+(`.scan-coverage-note-repo`), on a one-repo scan as well. A note about the whole
+scan, or one stored before notes carried their repository, names none: the
+panel never guesses. Pinned by `cockpit/scan/coverage_note_repo_tests.rs` (the
+real `ScanResults` over the server's own `CoverageNote` values) and the
+click-through `clickthrough/coverage_note_repos.rs` (a saved two-repo scan
+opened from the Projects home).
+
 #### Related standards: what a keyword-matched citation claims
 
 The AI tier invents its own rule id for each finding, so no corpus rule carries
@@ -4936,7 +5069,12 @@ comparison logic is production code the export tests call. A refusal is a `GateF
 nothing. The PDF-only route checks `data.json` before Typst runs.
 
 `camerata release-gate <zip>` runs the same checks over a zip on disk (exit 0 clean, 3 blocked, 2
-could not run); build with `--features pdf-text` to check the PDF's rendered text too.
+could not run); build with `--features pdf-text` to check the PDF's rendered text too. The
+rendered-text check is proved end to end on a real compiled PDF in the normal test gate
+(`release_gate::evasion_tests::a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check`,
+#832): a synthetic key planted only in the report data is compiled into the PDF, read back out of
+its text and refused. It needs typst, which every CI test job installs, and fails naming typst
+where typst is missing (`camerata_test_env::require_typst`); it is never ignored or skipped.
 
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised
@@ -5116,6 +5254,23 @@ A row the model answered and the checks turned down in every round is not a fail
 rule's own fix instantiated against the row's identifiers, labelled a Standard fix (section 14, D8).
 Work that never ran (a transport failure, the spend limit, an outage stop) stays a failed part. The
 stage resumes per site key (`fix_<repo>`).
+
+**Merged rows of another rule (#595).** The stage runs after the collapse, so a row can carry rows
+of another rule folded into it (`flagged_by`). Each one (not a source of the row's own rule, and not
+an external tool's row, which the row's own rule covers) is printed inside the row's evidence frame as
+"Also covers rule R at path:line", with the 8 lines around that line when the row's own window (or an
+earlier merged row's) does not already show them (`merged_rule_evidence`). After the frame, the prompt
+says the fix must address each of those rows too and gives each merged rule's generic remediation:
+the option the project chose for that rule (`chosen_options`, keyed by uppercased rule id as
+`project_chosen_options` builds it, passed to `generate_fix_specifics_in` by the scan), or its
+default option when the project chose none, the same option the export's "Also flagged as" text
+reads. When the option is not known (the caller passed no choices, or the choice names an option
+the rule does not have) no remediation line is given for that rule, so the prompt never steers
+against the project's convention; the row is still listed and must still be covered. The grounding evidence (`fix_evidence_blob`) holds the same lines, so a name
+the model reads at a merged row's place is grounded. The system prompt carries the same instruction.
+The export keeps the merged rule's library text beside the row's fix ("Also flagged as <title>: ...",
+#586, `merged_rule_fix_parts`), so a run made before this change, whose written fix covers only the
+survivor's rule, still gives every merged rule a fix, with no model call.
 
 ### The evidence check (`onboard/evidence_check.rs`)
 
@@ -6201,6 +6356,10 @@ the operator turns it off, and every `camerata inspect` unless `--internal` is g
   work." The command line adds "Run it with `--backend api` and Anthropic models (`--model
   claude-...`), or pass `--internal` if this is your own development and not client work."
 * A scan with no active project is refused as a client engagement with no opt-in.
+* PR feedback resolution, the branch update and the investigation always run on the `claude`
+  command line with the corpus rule subset, so a client engagement refuses them until the governed
+  path lands (#913, #663, #662): a client engagement runs only the development run. See "Client
+  engagement run hold (#913)" in section 10.
 * A client's own tooling is separate: a step that executes the client's code (in an inspection, only the
   `cargo clippy` preview; the governed dev loop's layer 2 checks are the other such step in the code) runs on a client engagement only with the operator's opt-in
   (`client_tooling_opt_in` in the app, `--run-client-tooling` on the command line). The decision is
@@ -6540,7 +6699,7 @@ it has one.
 | `group_reviewer_doubt` ("Group reviewer doubts it") | the group reviewer marked the row an outlier for being a different object or a pattern that could be intentional, or disagreed downward (a lower severity, "not real" or "unclear" against stage 1's "yes") |
 | `calibration_doubt` ("Calibration unsure") | calibration left the row waiting for a reviewer (outside test scope) or its confidence is not high. An agent row has no calibration: for it the reason fires only when its own confidence is below high, and an agent row carries none, so in practice it does not fire (an unsure agent row gets `finder_unsure` instead). |
 | `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret (a secret committed in a test is never flagged for this) |
-| `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | a style or convention rule, not a security rule, rated the row medium or higher |
+| `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | the model judged the row a departure from a convention the codebase follows (its kind is `deviation`), and a rule that is not a security rule rated it medium or higher. A row a deterministic checker wrote never carries it, even where `conventions::tag` counts it as a departure and writes it as a `Deviation`; the convention engine's own departure rows (`convention-place` capture) do. A defect row of a rule that is not a security rule (money held in a float, a missing index) is an objective fault, not a convention, and a finder row the convention pass never tagged has no kind: neither fires (#184). |
 | `evidence_not_found` ("Evidence not found") | the quoted code was not found near the cited line |
 | `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: only a recorded raise (R-8) lifted it. Never when the reviewer set the severity. |
 | `model_only` ("Model only") | only the model reported the row, no deterministic row is at the same place and its confidence is not high. Never for an agent row. |
@@ -6871,7 +7030,7 @@ What a run reads is what it bills, from one list. A project's Excluded by agreem
 
 The four have no twin (`twins::classify` returns `None` for `SecretShape::is_key_material` before any other check): no placeholder or template form (`example` and `sample` are BIP-39 words) and no published example, so a well-known development key or phrase (a local chain's default accounts and mnemonic) is reported and redacted like any other key outside test scope (product ruling: anyone can sign with one). `key_material::redacted_form` keeps no character of the value (no tail), keeps a multi-line value's newline count and uses no credential word (`key`, `secret`, `token`, `pass`, `auth`) and no wallet word, so the form re-matches nothing and the export release gate does not stop on the text after it. `audit::audit_content_with` sets the row's `secret-kind` capture to the shape's display name (`wallet private key`, `wallet recovery phrase`, `Solana keypair`, `encrypted wallet keystore`) and appends `Kind found: ...` to the row's detail (`key_material_kinds`), and the rule's `finding_detail` opens with "This value is <a:secret-kind>." (the rule text of the current rule version). Every row's snippet, of any floor rule, is cut from the file redacted as a whole (`redact_visible_for_client` once per file, on the first row), because a key whose wallet word is on the line above is not recognisable in its own line. On a line longer than the snippet, `redact::snippet_around_masked` centres the window on the first character where the masked line differs from the raw one (where the first masked form starts), since an already masked value cannot be found again; the text shown comes only from the masked line. The gateway arm denies an agent write carrying any of the four, as it does every `SEC-NO-HARDCODED-SECRETS-1` shape, outside test scope and, as for every credential rule, in test scope too (`TestScopePolicy::Downgrade` denies at the gate). Its refusal (`key_material_refusal`) names the kind and the way on, never the value: "This value is a wallet private key. It was found as 0x… (64 hex chars, private signing material). Read it from the environment or a secret store at run time." then, outside a test file, "Or keep it in test scope, where a test builds a made-up value at run time; a literal is refused in a test file too.", and in a test file "A literal is refused in a test file too: a test keeps key material in test scope by building a made-up value at run time." The chat scrubber maps them to `SecretKind::HardcodedCredential`.
 
-Code cut from a client file never carries a key known only by its context (review round 2). Every path that cuts redacts the whole file first and then cuts: the audit snippet of every floor row; the agent driver's `Read` (before the 64 KiB budget cuts it) and `Grep` (lines are matched and shown from the redacted file, so a pattern cannot probe a key and line numbers hold), both with the model input switch; the finding-context viewer's enclosing block; the clone advisory's first line of a site; the grounding digest's manifests and docs (before the length cap); the evidence check, which also compares a window cut from the file redacted whole, so a snippet masked that way is not marked unverified; the agent finder's place and census snippets and the snippet of a lead nothing settled (`model_files_for_display` redacts the model-side set whole when the operator switched model redaction off; `joints::unresolved_findings` applies it itself, so every caller is covered). A row the model writes (a quoted snippet, `detail`, `fix_specific`, a recommendation's `evidence`) goes through `redact_string`, which also masks as a fragment (`redact_fragment_for_client`) when the run may have had a model read raw code, the only case in which a model can have quoted a key; with model redaction on for the whole run nothing changes. That is a property of the run, not of the sealing process: `RunRecord::raw_model_input` is set to `Some(true)` on any start, resume or recheck with the switch off and is never cleared (a refused attempt that puts `run.json` back as found carries the mark over; an import reads the mark and makes the importing process mask, and changes no record) (`Some(false)` is a run every process of which had it on; no record, a run saved before the field, counts as marked), and `onboard::redact::note_run_model_redaction` makes the process mask from then on, because stage checkpoints keep raw model replies and replay them on resume. The same masking covers the calibration reason, the fix text (assigned and authored fallback) and the regenerated detail and fix direction. With it, a row may lose an unnamed 64-hex digest or any row's run of twelve or more BIP-39 words (the fragment phrase rule, `fragment_phrase_runs`, which masks the run wherever it sits, as `... (N-word recovery phrase)`), and the evidence check may mark such a row unverified; all fail safe. A recommendation's evidence is redacted before the 200 character cap that makes its snippet. Known limits (#924): a partial Solana keypair array, and a phrase with anything other than whitespace between two words (a comma, a word array, a prefix on each wrapped line), are not recognised in a fragment, which is also what the whole-file search itself finds. The calibration window and the fix stage's context window already read `files_for_model`, which is redacted whole. Where the whole file is not at hand, text is redacted as a fragment (`camerata_secrets::redact_fragment` and `redact_fragment_for_client`): every 64-hex run whose own nearest name does not say it is public and that could be a key at all is masked, with no wallet word needed. That covers a symbol search hit (one `git grep` line), a clone disagreement token (masked before it is cut to 40 characters), the token the clone judge reads and the L3 reviewer's diff. A fragment mask can hide a digest too: a reader loses a hash, never gains a key.
+Code cut from a client file never carries a key known only by its context (review round 2). Every path that cuts redacts the whole file first and then cuts: the audit snippet of every floor row; the agent driver's `Read` (before the 64 KiB budget cuts it) and `Grep` (lines are matched and shown from the redacted file, so a pattern cannot probe a key and line numbers hold), both with the model input switch; the finding-context viewer's enclosing block; the clone advisory's first line of a site; the grounding digest's manifests and docs (before the length cap); the evidence check, which also compares a window cut from the file redacted whole, so a snippet masked that way is not marked unverified; the agent finder's place and census snippets and the snippet of a lead nothing settled (`model_files_for_display` redacts the model-side set whole when the operator switched model redaction off; `joints::unresolved_findings` applies it itself, so every caller is covered). A row the model writes (a quoted snippet, `detail`, `fix_specific`, a recommendation's `evidence`) goes through `redact_string`, which also masks as a fragment (`redact_fragment_for_client`) when the run may have had a model read raw code, the only case in which a model can have quoted a key; with model redaction on for the whole run nothing changes. That is a property of the run, not of the sealing process: `RunRecord::raw_model_input` is set to `Some(true)` on any start, resume or recheck with the switch off and is never cleared (a refused attempt that puts `run.json` back as found carries the mark over; an import reads the mark and makes the importing process mask, and changes no record) (`Some(false)` is a run every process of which had it on; no record, a run saved before the field, counts as marked), and `onboard::redact::note_run_model_redaction` makes the process mask from then on, because stage checkpoints keep raw model replies and replay them on resume. The same masking covers the calibration reason, the fix text (assigned and authored fallback) and the regenerated detail and fix direction. With it, a row may lose an unnamed 64-hex digest or any row's run of twelve or more BIP-39 words (the fragment phrase rule, `fragment_phrase_runs`, which masks the run wherever it sits, as `... (N-word recovery phrase)`), and the evidence check may mark such a row unverified; all fail safe. A recommendation's evidence is redacted before the 200 character cap that makes its snippet. Known limits (#924): a partial Solana keypair array, and a phrase with anything other than whitespace between two words (a comma, a word array, a prefix on each wrapped line), are not recognised in a fragment, which is also what the whole-file search itself finds. The calibration window and the fix stage's context window already read `files_for_model`, which is redacted whole. Where the whole file is not at hand, text is redacted as a fragment (`camerata_secrets::redact_fragment` and `redact_fragment_for_client`): every 64-hex run whose own nearest name does not say it is public and that could be a key at all is masked, with no wallet word needed. That covers a symbol search hit (one line the in-process search found), a clone disagreement token (masked before it is cut to 40 characters), the token the clone judge reads and the L3 reviewer's diff. A fragment mask can hide a digest too: a reader loses a hash, never gains a key.
 
 Measured on 2026-12-08 over an installed `ethers` 6.17.0, `viem` 2.58.10, `@noble/curves` 2.5.0 and `@solana/web3.js` 3.2.1 tree with its own dependencies (a node_modules of 19,880 source and doc files): 312 key material hits with the round 1 code, 108 with the round 2 code (the round 3 name rule, which hides a signer word beside a domain word no longer, can only add hits; the rerun on an installed tree is scheduled before the smoke test week) (47 hex keys and 61 phrases; no keypair, no keystore). Every remaining hit is an example key or phrase the libraries write into their own README, doc comments or tests (`const privateKey = '...'` examples, a BLS `G1 keys` example, `Mnemonic.toSeed('...')` examples, test vectors in `ox/tempo/*.test.ts`), which the rule reports as it reports any key a repository holds. The curve constants (`BigInt('0x...')` and `n: '0x...'`), the word list digests, an API key default and the far-away wallet words of a minified line that the round 1 code reported are gone. One `const priv = '...'` x25519 example inside a source map was reported before only because a wallet word sat far back on the same minified line; it is not reported now (no wallet word within 160 bytes).
 
@@ -6898,10 +7057,21 @@ complete, which says so and does nothing); 1 failure or a refused resume; 3 the 
 the export (nothing is written); 4 the spend limit stopped the run; 6 incomplete, `--resume` finishes
 it (a part failed after its retries and second try, or an outage stopped the run; the stop reason is
 in `run.json`); 130 the operator stopped it with Ctrl+C (or pressed it twice); 143 the operator
-stopped it with SIGTERM. Codes 5 and 7 are retired (owner's binding answer, 2026-11-30).
+stopped it with SIGTERM; 129 it was stopped by SIGHUP (the terminal was closed, #851). Codes 5 and 7 are retired (owner's binding answer, 2026-11-30).
 
-**Ctrl+C and SIGTERM** (`inspect_cmd/operator_stop.rs`). The listener runs on a thread of its own
-from the start of the command. The first signal calls `RunControl::stop`, the same stop as the app's
+**Ctrl+C, SIGTERM and SIGHUP** (`inspect_cmd/operator_stop.rs`). The listener runs on a thread of its
+own from the start of the command and hears all three; SIGHUP (a closed terminal, #851) is the same
+stop as SIGTERM, named "SIGHUP" in the stop note and exiting 129 (128 + 1). Left to its default,
+SIGHUP ended the process with no stop and no record of the live batches. Two edges
+(`operator_stop/hangup.rs`): a process started with SIGHUP ignored (`nohup`, `trap '' HUP`) keeps
+it ignored, so the listener does not install a SIGHUP handler. The setting is read by
+`camerata_sighup_probe::sighup_ignored` (the one unsafe exception, below); when it cannot be read
+the handler is installed as before.
+And on the first SIGHUP each standard stream that was a terminal at start is pointed at
+`/dev/null` (`rustix::stdio::dup2_*`) before the signal is handed on: a write to a hung up
+terminal fails with EIO and `eprintln!` panics on it, which could end the process with 101
+mid-cancel. Which streams are terminals is read at start, because `isatty` on a hung up terminal
+fails. A stream redirected to a file or a pipe is left alone. The first signal calls `RunControl::stop`, the same stop as the app's
 Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
 at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
 in the failure report and in the run's notes. While the stop cancels, the pipeline is still
@@ -6940,7 +7110,11 @@ pipeline may hold. When the run's own path already settled, the forced exit leav
 waits out the full window, as before. A run that finishes after the forced exit took over is still
 reported as stopped, with the code the listener exits with (the second signal's, when one forced the
 exit). Should the listener's thread panic after a signal, it still exits the process with that code,
-so a run waiting on the forced exit is never left waiting. The listener prints from a blocking
+so a run waiting on the forced exit is never left waiting. A cancel that panics (a broken provider
+implementation) is caught per cancel in `RunControl::cancel_each` (#851): that batch is listed by id
+as not canceled with `CANCEL_PANICKED` ("cancel it in the provider console"; the panic's own text is
+not copied), and the other cancels, the report and the forced exit's note go on, on both the normal
+stop and the forced exit. The listener prints from a blocking
 thread and waits for the line no later than the window's end, so a pipeline thread blocked while it
 holds the stderr lock loses the line, never the exit. A cancel given no time at all (a second signal
 in the window's last instant) is listed as "no time was left before the exit to wait for the
@@ -6956,6 +7130,20 @@ operator stopped the run, so nothing was exported"), internal and client runs al
 keeps the id of the run it last held (`RunControl::last_run_id`), and the recheck sets the run's
 ledger file on it, so a stop that lands after a recheck let go of its folder still names the run and
 writes its failure report.
+
+**The one unsafe exception** (`crates/sighup-probe`, owner ruling on PR 918). No safe call in std,
+tokio or rustix reads a signal's current setting, and reading SIGHUP's is the only way to tell a
+run started under `nohup` or `trap '' HUP` from one that was not. `/proc` gives it on Linux only
+and a `ps` child process prints it differently by system, so the read is one
+`libc::sigaction(SIGHUP, null, &mut old)` call: the null new action means it installs nothing, and
+the handler it reports is compared with `SIG_IGN`. It runs once, before the listener installs its handlers. Other targets
+answer "cannot read", which takes SIGHUP over. The call sits in a crate of its own whose lints are
+the workspace's with `unsafe_code` at "deny" instead of "forbid", and one `#[allow(unsafe_code)]`
+on its one block under a `SAFETY:` comment. Every other crate keeps `forbid`. The exception cannot
+grow: `crates/sighup-probe/tests/unsafe_pin.rs` lexes every Rust file of every workspace member and
+fails if the `unsafe` keyword appears in any other crate or more than once (or not as a block) in
+this one, and fails if the crate's lints stop matching the workspace's. `libc` (MIT OR Apache-2.0)
+was already in the lock; it is the crate's one dependency.
 
 **What it prints.** `camerata inspect: wrote <path> (<bytes> bytes), backend: <api|cli>, findings:
 <n>`; `release gate: passed (<n> checks)`; `integrity ledger: <path>`; the token and cost report; the
@@ -6979,7 +7167,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata schedule show <PROJECT>` | Print the schedule's summary line (the Schedule panel's: "Monthly on day 3 at 09:00. Next: 2027-01-03 09:00.", or "Paused. ..." in place of the next due time, or "No schedule. ...") and the spend limit line. A schedule file that cannot be read prints the unreadable sentence and counts as no schedule. Changes nothing. | 0 |
 | `camerata schedule pause <PROJECT>` / `resume <PROJECT>` | Pause needs no check. Resume runs the same key check as a save and prints "Resumed." and the summary. Both refuse for no schedule or an unreadable file. | 0 done, 1 refused |
 | `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A line cut off part way (wherever it sits) or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
-| `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
+| `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | `check`: 0 printed, 1 the watermark file or the framework registry could not be read |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
 | `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. | |
@@ -7053,11 +7241,22 @@ moved while `CAMERATA_STATE_DIR` is set. Source deletion searches the folder in 
 default folder and the staging folder (`StorageRoots::state_dirs`), and the old copies waiting for
 removal (`.state-removing-*`) in each.
 
-A test never resolves the real folders: a cargo test binary, or a binary started under nextest (it
-inherits `NEXTEST_RUN_ID`), gets `<temp>/camerata-test-state/camerata` whenever either default
-folder is outside the temp folder. Cargo sets `CARGO_TARGET_TMPDIR` only while it compiles an
-integration test, so under plain `cargo test` a spawned binary inherits no harness variable. There
-the guard is `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`: it checks each spawn of a
+A test never resolves the real folders. Whenever either default folder is outside the temp
+folder, a cargo test binary (the test's own process, or a copy of it the test re-runs) gets
+`<temp>/camerata-test-state/camerata`, and a Camerata binary a test started refuses (#632): it
+prints one line, `[camerata] Refused: a test started this Camerata binary without
+CAMERATA_STATE_DIR, ...`, naming both real folders. It exits with code 86
+(`state_dir::TEST_SPAWN_REFUSAL_EXIT`) before it reads, moves or writes anything there, so the test
+that started it fails instead of passing on a folder it did not choose. A binary counts as started
+by a test when it inherits nextest's `NEXTEST_RUN_ID` (or `CARGO_TARGET_TMPDIR` from a runner that
+passes it on) or carries `CAMERATA_TEST_SPAWN` (`state_dir::TEST_SPAWN_ENV`), which the shared
+spawn helper `camerata_test_env::offline_command` sets on every command it makes; the mark is what
+arms the guard under plain `cargo test`, which gives a spawned binary no harness variable.
+`crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs` plays both triggers on a made-up home
+(before #632 the helper's spawn moved that home's saved run) and the case done right. Cargo sets
+`CARGO_TARGET_TMPDIR` only while it compiles an integration test, so a binary spawned under plain
+`cargo test` with a bare `Command::new` has neither; for it, and as the first line for every
+spawn, the guard is the source scan in the same file: it checks each spawn of a
 built binary in a workspace test (`Command::new` of a built binary, the shared offline helper
 `camerata_test_env::offline_command` or `assert_cmd`'s `cargo_bin`) and requires
 `CAMERATA_STATE_DIR` on that same command. A spawn of another program carries the comment
@@ -7269,7 +7468,14 @@ spend limit has no checkpoint.
   `preflight::new_run_checkpoint_plan` before `RunStore::create`, whenever the AI review will run on
   the agent finder. A plan that cannot be built (a repository folder that cannot be read) fails the
   job with a plain sentence that names the repository: nothing is saved and no model is called. The
-  engine finder has no plan on either path. The plan's builder in `preflight::wording` is
+  engine finder has no plan on either path. The same gathering gives the new run's pre-flight
+  estimate (`preflight::new_run_preflight`, #852), built by `wording::build` or
+  `wording::build_agent_finder` from the inputs `--plan-only` and `POST /api/onboard/plan` use (no
+  exact token count), and the job saves it as `RunRecord.estimate_usd`, as the command line saves
+  its own. An engine finder run's resume prices the stages that had not finished from it
+  (`run_store::resume_cost`); an agent finder run's estimate covers the finder stage only, so its
+  resume prices the finder's pieces still to run instead and uses the estimate for nothing. It is `None`
+  when a model is unpriced or a repository could not be read. The plan's builder in `preflight::wording` is
   crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
   handler, which did not set it, is gone (#829).
 * **The cost panel** (`crates/ui/src/cockpit/scan/cost_panel.rs`): a "Cost" heading with "Spent $X of
@@ -7865,7 +8071,17 @@ on purpose, because a check that calls the code it checks proves nothing.
   every Fix), `merge_places_where` (the stored places and the export's carriers: the groups of two
   or more rows, in key order), `PlaceMergeBlock::of` (the places out of the ledger block) and the
   "three things" box (the class of each place of the matrix) all go through it. The gate's recount
-  (`release_gate/counts_check.rs`) keys and tallies the package's JSON rows itself.
+  (`release_gate/counts_check.rs`) keys and tallies the package's JSON rows itself. So does the
+  gate's check of the severity by effort matrix (#850, `release_gate/grid_places.rs`, run from
+  `consistency::pdf_count_reconciliation_problems`): it groups `json/all-findings.json` with the
+  gate's own key (`counts_check::place_key_of`) and class (`counts_check::place_rank`), never with
+  the producer's `report_export::problem_places`, because a gate that borrows the producer's
+  grouping agrees with a grid built from a grouping bug. At each severity the grid must hold
+  exactly the gate's places for action, each once, not only the right number of them: a grid that
+  files a held row under the wrong place keeps every count and is still refused.
+  `release_gate/own_grouping_tests.rs` plants that grouping difference and scans the gate's
+  production sources for a call to any producer grouping (`problem_places`, `places_of`,
+  `group_by_place`, `class_of_place`, `class_of_fix`).
 - **The class.** `FixClass` is the one class of a place and of a Fix: `Order(First | Next | Later)`,
   `NeedsDecision`, `InformationOnly`, `AcceptedRisk`. A place takes it from its rows by the fail
   closed precedence of `class_of_place` (a held row first, then the earliest order, then
@@ -7881,7 +8097,13 @@ on purpose, because a check that calls the code it checks proves nothing.
   (`xlsx_export/sheets.rs::row_is_to_do`, which the Fix facts also read); to do decides what the Fix
   plan, the tickets and the Fix counts list. The places of a Fix that are still to do are its
   `to_do` sites and `to_do_places` (the PDF data's `to_do_places`). The Fix plan's decision word
-  Open (a rule with a place nobody has decided) is a client word and is unchanged.
+  Open (a rule with a place nobody has decided) is a client word and is unchanged. The gate's own
+  copies use the same word (#850): the worst severity still to do of a Fix is `held.to_do` in
+  `counts_check.rs`, and the rows and advisories still to do are `is_to_do`, `to_do_rows` and
+  `to_do_deps` in `tasks_check.rs`. The executive summary's legacy row tally `open` (rows with no
+  ruling or a Confirmed one, less the held rows) had no reader (no client sentence, no template
+  line, no machine file) and is removed from the PDF data; `json/all-findings.json`'s summary had
+  already dropped it.
 - **Drift.** `report_export/count_surfaces_drift_tests.rs` exports the sample inspection, the
   full-size rehearsal's saved report and the two model stages saved runs, takes every number, every
   text holding a digit and every Fix order or class word from the PDF data, `json/inspection.json`
@@ -8025,21 +8247,31 @@ Each row gets an action, and one repo plus one action is one rule group and so o
 | Action | When | Fix text |
 |---|---|---|
 | direct | the package is a direct dependency of the lockfile's project | "Upgrade P to >= the highest fixed version among its advisories" |
-| via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to pull in P V or later" (or "fixed dependencies" for several packages), stating that D at its lockfile version must be upgraded to a version that pulls in each transitive package's minimum fixed version |
-| override | transitive and no direct dependency reaches it | "Add an override for P to >= V" |
+| via | the package is transitive; every direct dependency whose tree reaches it (#827), with what the lockfile's version ranges on the way say about the fixed version | every range allows it: "Update the lockfile to pull in P V or later"; otherwise "Upgrade D to pull in P V or later" (or "fixed dependencies" for several packages), naming each parent whose ranges hold P back, stating that D at its lockfile version must be upgraded to a version that pulls in each transitive package's minimum fixed version |
+| override | transitive and no direct dependency reaches it | "Add an override for P to >= V", on the Fix and on each of its rows (#828) |
 | package | the lockfile tree could not be read | "Upgrade P to >= V" |
 | no fix | the advisory has no fixed version | "No fixed version of P yet", one group for each package |
 
 The registry is never asked, so a via Fix names no parent version to upgrade to (#624 is that later feature).
 
-**Via Fix text (#643).** The client can only act on the parent, so no surface tells them to install the transitive package's fixed version. `dep_upgrade_groups::parent_upgrade` is the one producer of the sentence: "Upgrade D from version C to a version that pulls in P V or later. P is not a direct dependency. It comes in through D, so D is the package to upgrade." It reads only stored row captures: the action (`dep_upgrade` = `via:D`), the parent's version in the lockfile (`dep_upgrade_parent_version`: only the versions of the parent whose tree reaches the package, sorted and comma separated when workspace members install it at several) and `osv_fixed_version`. Several packages under one parent are listed by name with the highest minimum of each, the first five named and the rest counted. A row's own text names only its advisory's minimum, so two advisories of P fixed in V1 and V2 have rows naming V1 and V2 and a Fix naming the higher. `Reach::versions_of` finds the parent versions for a row with a stored version in one map lookup and scans the map only for a row with no version. Where it is used:
+**Via Fix text (#643).** The client can only act on the parent, so no surface tells them to install the transitive package's fixed version. `dep_upgrade_groups::parent_upgrade` is the one producer of the sentence: "Upgrade D from version C to a version that pulls in P V or later. P is not a direct dependency. It comes in through D, so D is the package to upgrade." It reads only stored row captures: the action (`dep_upgrade` = `via:D` or `via:D1,D2`, every parent sorted), the parents' versions in the lockfile (`dep_upgrade_parent_version`: only the versions of each parent whose tree reaches the package, sorted and comma separated when workspace members install it at several; with one parent the bare list, as earlier builds wrote it, with several `D1=1.0.0;D2=2.0.0,2.1.0`), what the ranges say (`dep_upgrade_chain`, below) and `osv_fixed_version`. Several packages under one parent are listed by name with the highest minimum of each, the first five named and the rest counted. A row's own text names only its advisory's minimum, so two advisories of P fixed in V1 and V2 have rows naming V1 and V2 and a Fix naming the higher. `Reach::versions_of` finds the parent versions for a row with a stored version in one map lookup and scans the map only for a row with no version. Where it is used:
 
 - the row's `fix_specific`, rewritten by the regroup for every via row (the dependency check wrote "Upgrade P to >= V (the patched version)." before the tree was read). The app's detail Fix field and the overlay read it;
-- the Fix node's label, cause and summary, written by `write_texts`. The cause adds that the inspection does not look up which D version does that, that updating the lockfile is enough when the version ranges inside D's dependency tree already allow the fix and that an override is the fallback when no D release does yet. D is the direct dependency whose tree reaches P at any depth (`reach_of` walks the whole tree), so for D -> B -> P the range that decides P is B's, and D may ask for no range of P at all: the cause names the ranges inside D's tree, never D's own range. Testing those ranges offline from the lockfile is #827;
+- the Fix node's label, cause and summary, written by `write_texts`. The cause says what the lockfile's ranges show (below), and when a parent must move, that the inspection does not look up which D version does that and that an override is the fallback when no D release does yet. D is the direct dependency whose tree reaches P at any depth (`reach_of` walks the whole tree), so for D -> B -> P the range that decides P is B's, and D may ask for no range of P at all: the cause names the ranges on the way from D, never D's own range;
 - the Dependencies sheet's What to do cell and `json/dependencies.json` `action` (empty only for a direct upgrade, which the sheet states from `fixed_version`);
 - the workbook Fix's `fix` and worked example, which the Fix plan and the PDF's data read.
 
-Direct, override, package and no fix rows keep their text. A blank `osv_fixed_version` is no fixed version, as the ownership split reads it. A reviewer's Fix edit changes the row's Fix only (the overlay sets `fix_specific`), as before: the Dependencies sheet, its dataset and the workbook Fix keep the generated sentence. A row an earlier build regrouped stores `via:D` and no parent version: the regroup reads the tree for it when the folder is there, and otherwise the sentence leaves out "from version C". Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
+**Override Fix text (#828).** An override row said "Upgrade P to >= V" while its Fix said "Add an override", which the client cannot do directly. `dep_upgrade_groups::override_upgrade` is the one producer of the override sentence (`label`, `cause` and `fix_text`: "Add an override for P to >= V."), from the stored action (`dep_upgrade` = `override:P`, which must name the row's own package) and `osv_fixed_version`. `dep_upgrade_groups::row_action_text` gives one row's action, the parent upgrade or the override, and every surface above reads it: the row's `fix_specific` (rewritten by the regroup), the Dependencies sheet's What to do cell and `json/dependencies.json` `action`, and the workbook Fix's `fix` and worked example (when every row of the Fix is an override row), which the PDF's data reads. A row names its own advisory's fixed version and the Fix the highest. A saved run states the same text with no folder.
+
+**Lockfile ranges (#827).** Each lockfile edge keeps the range the dependent asks for (`dependencies`, `optionalDependencies` and `peerDependencies` of an npm entry; the dependency lines of a classic `yarn.lock` entry). `reach_of` records, for each installed package and each direct dependency whose tree reaches it, the ranges asked for that package inside that tree (`Reach::ranges_into`). `dep_upgrade_groups::npm_range::allows` reads one range offline: `||` sets, hyphen ranges, x-ranges and `^`, `~`, `~>`, `=`, `<`, `<=`, `>`, `>=` with npm's partial-version rules. A dist-tag, an `npm:` alias, a git, file, link or URL source, a prerelease (in the range or the fixed version) and a bound whose next major, minor or patch would pass the largest number (`u64::MAX`; every step uses `checked_add`) are not read. An npm entry whose range is not a string is kept as no range (`None`), never as empty text, which npm reads as `*`. For a via row and its own advisory's fixed version, each parent is: allows (every range in its tree allows the fixed version), blocks (one range does not) or not known (a range not read). Before any parent is read, the row is not known when something outside the ranges holds the package (EM ruling, round 1): the root `package.json` pins it (npm `overrides` at any depth, Yarn `resolutions` such as `**/P` or `D/P`, `pnpm.overrides` such as `D>P`, each key read with its version selector dropped, a scoped name kept whole), the root `package.json` cannot be read or one of those fields is not an object (`Reach::pinned` is then `None`, so a pin cannot be ruled out), or the installed package is bundled inside its parent (`"inBundle": true`, `Reach::bundled`), which a refresh does not change. The lockfile still records the dependent's own range in those cases, so reading the ranges alone would claim a refresh that keeps the old version. The row's `dep_upgrade_chain` capture stores the result: `refresh` when every parent allows it, `upgrade:D1,D2` naming the parents that block when none is not known, else `unknown`. The sentences:
+
+- `refresh`: "Update the lockfile so it pulls in P V or later. P is not a direct dependency. It comes in through D, and the version ranges on the way already allow P V or later, so D does not need an upgrade." The label is "Update the lockfile to pull in P V or later";
+- `upgrade`: the parent sentence above, naming every blocking parent with its versions ("Upgrade D1 from version 2.0.0 and D2 from version 1.0.0 to versions that pull in ..."). A parent that brings P in and whose ranges allow the fix is named as such ("The version ranges through D2 already allow P V or later, so D1 is the package to upgrade."). The cause says a range on the way does not allow the fix, so a refresh is not enough;
+- `unknown`: the parent sentence naming every parent, and the cause that says a refresh is enough only if the ranges allow it (the #643 text).
+
+What the ranges say is part of the action, so rows a refresh fixes and rows that need a parent upgrade are two Fixes: with D asking for P `~6.0.0`, an advisory fixed in 6.0.4 is a refresh and one fixed in 6.2.0 a D upgrade. A row an earlier build regrouped (it stores `via:D` and no `dep_upgrade_chain`) has its tree read again when the folder is there, which names every parent and stores the result; with no folder it keeps its stored parent and says `unknown`. No registry is asked: the advisory's fixed version is published, so a range that allows it resolves to it or later on a refresh.
+
+Direct, package and no fix rows keep their text. A blank `osv_fixed_version` is no fixed version, as the ownership split reads it. A reviewer's Fix edit changes the row's Fix only (the overlay sets `fix_specific`), as before: the Dependencies sheet, its dataset and the workbook Fix keep the generated sentence. A row an earlier build regrouped stores `via:D` and no parent version: the regroup reads the tree for it when the folder is there, and otherwise the sentence leaves out "from version C". Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
 
 **Saved runs.** The package, version, fixed version and advisory are on every row, so the package and no fix classes and every highest fixed version regroup from stored rows alone. Direct or transitive status needs the lockfile tree, which a saved report does not hold. The stage reads it from the inspected folder (the recheck already requires the folders to match the run) and then stores the action on the row (`dep_upgrade` capture). A later regroup of a saved report needs no folder, and a fresh run and a regrouped run give the same groups. Tree formats read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3) and classic `yarn.lock`, each with the `package.json` beside it. Other lockfiles group by package.
 
@@ -8097,13 +8329,13 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 
 **The Fixes that are not counted.** The plan lists every Fix with a place still to change, a Fix that waits for a decision included (`sheets::row_is_to_do` no longer leaves it out): it is marked Needs a decision in the Fix order column, has its ticket, and the headline counts it at its severity, so a held high or medium Fix with no published standard is never left out of the cover (the gate forces a decision only for critical, unsure, junk, unverified-evidence and restored rows). A Fix whose problems are all accepted (a reviewer's acceptance, a baseline record, a waiver, or an advisory the baseline carries) has nothing left to do and is not a plan row. `fixes.accepted` counts those, and they are stated apart: the narrative says `Not counted above: 1 Fix whose problems are all accepted as risk or covered by a waiver or a baseline record.` (or `No Fix is left to do: ...` when no Fix is to do), Start here has a `Fixes with nothing left to do` row with the same words, and the strip adds `1 Fix with nothing left to do`. An information-only Fix is a plan row (Fix order: Information only, now in the glossary and in docs/CLIENT_PACKAGE.md), so it is counted; a Fix that waits for a decision is a plan row that says Needs a decision in the Fix order column, and its ticket opens with `Needs a decision before work starts: <why it is waiting>`. The gate recounts all of it. A row in no Fix (a report with no review tree) is in no Fix count, as it is on no plan row. The problems still count places: `open_beside_ruled_out` places are problems with no row and no Fix, so the problem total and the Fix counts can differ.
 
-**What prints it.** Since #690 the cover stats, the strip and the executive summary state Tasks by severity (section 6q), with the number of Fixes they cover. The Fixes by severity print on the `Fixes` row of Start here, under the Tasks row, and in the app: `ReviewShellView.fixes` (`FixHeadline`, from `report_counts(...).fixes`) is drawn in the review strip. The scan panel before a review has no Fixes yet and labels its numbers `findings`. The area scorecard (PDF and Start here) and the severity by effort matrix keep counting problems (places); their footnote and note say so.
+**What prints it.** Since #690 the cover stats, the strip and the executive summary state Tasks by severity (section 6q), with the number of Fixes they cover. The Fixes by severity print on the `Fixes` row of Start here, under the Tasks row. The app's review strip states the same top level as the package (#703): `ReviewShellView.tasks` (`TaskHeadline`, from `report_counts(...).tasks`) by severity, then the Fixes they cover from `ReviewShellView.fixes` (`FixHeadline`, from `report_counts(...).fixes`), as `2 Tasks to do: 1 critical and 1 high, covering 3 Fixes` (`camerata_ui_core::tree::shell::tasks_text`, in the `strip-tasks` span; nothing when no Task is to do). The server works both out in one walk and caches them under one key (`review_view::fix_counts_key`), which includes each row's `preview_tool` because a Task of tool-fixable lint is drawn from it. The scan panel before a review has no Fixes yet and labels its numbers `findings`. The area scorecard (PDF and Start here) and the severity by effort matrix keep counting problems (places); their footnote and note say so.
 
 **What a Fix covers.** `vocabulary::fix_covers` writes it from the same open set the Places cell counts: `One package upgrade, covers 2,500 advisories in 9 places` for a dependency Fix (suppressed advisories left out), `One change, covers 3 places` for any other. It is the Covers column of the Fix plan and the place text of a PDF Fix line; a ticket says `Covers: 3 places in one change.` Rows stay listed under their Fix on All problems and Dependencies, and the bookkeeping identities hold.
 
 **Saved runs.** The counts and every sentence are built from the saved report with no model call, so `--recheck-saved` (which regroups the dependency rows first) gives the same headline a fresh run gives.
 
-**Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the shell with the counts at the tree view's budget on 30,000 sites.
+**Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the first shell with the counts on 30,000 sites to one walk of the report and to a speed budget counted by the work meter (section 13, "Timing in the shared suite").
 
 ## 6p. Rule fit: finder-named ids, library rules and rule candidates (#616)
 
@@ -8643,18 +8875,18 @@ A pending slot is a month whose slot time is at or before `now`, after `counting
 
 **Later.** The release trigger's tag lookup (#498), starting the run and the run-due command (#499), "Next:" in the panel (#500) and the health view (#505). Where #499 reads `counting_from` from is its choice; the schedule file's last change (save, pause or resume) is one candidate.
 
-## 6y. The scheduler entry text (#794)
+## 6y. The scheduler entry (#794)
 
-**What it is.** Ruling D1 runs scheduled inspections on the owner's Mac only, through one launchd entry plus catch-up on wake. `crates/app-core/src/launchd_entry.rs` holds the one pure function that builds that entry, `build_launchd_entry`. The install dialog, `camerata schedule print-launchd` (#499) and the drift check all show and compare the text it returns, so what the owner reads before clicking **Install** is byte for byte what gets written. The function reads no file, writes no file, spawns no process and never calls `launchctl`. Writing, registering, reading back, removing and drift detection are later parts of #794.
+**What it is.** Ruling D1 runs scheduled inspections on the owner's Mac only, through one launchd entry plus catch-up on wake. `crates/app-core/src/launchd_entry.rs` holds the one pure function that builds that entry, `build_launchd_entry`. The install dialog, `camerata schedule print-launchd` (#499) and the drift check all show and compare the text it returns, so what the owner reads before clicking **Install** is byte for byte what gets written. The function reads no file, writes no file, spawns no process and never calls `launchctl`. Drift detection is `crates/app-core/src/launchd_drift.rs` (pure); writing, registering, reading back and removing are the server's `crates/server/src/scheduler_entry.rs`, on the owner's click in the Schedule health view (below).
 
-**Inputs and output.** It takes the absolute path of the `camerata` program, the check interval in minutes (`DEFAULT_CHECK_INTERVAL_MINUTES` is 60; the setting is #499's), Camerata's log folder and the owner's home folder. It returns the text and the file's full path, `<home>/Library/LaunchAgents/<LABEL>.plist`. The label is the public constant `LABEL`, `dev.camerata.schedule-run-due`, in the form the repository's own `scripts/launchd/` entry uses. The label is waiting on the owner's confirmation before the install part ships, because changing it later strands every installed entry under the old name.
+**Inputs and output.** It takes the absolute path of the `camerata` program, the check interval in minutes (`DEFAULT_CHECK_INTERVAL_MINUTES` is 60; the setting is #499's), Camerata's log folder and the owner's home folder. It returns the text and the file's full path, `<home>/Library/LaunchAgents/<LABEL>.plist` (`entry_file(home)` gives the path alone, for reading and removing). The label is the public constant `LABEL`, `com.cantusworks.camerata.scheduler`: reverse DNS of the owned domain (PO ruling 1 on #794, 2026-12-07), since `dev.camerata.*` is the developer tooling namespace on the same Mac. It is locked: changing it strands every installed entry under the old name.
 
 **The keys, and why each.** The entry holds exactly the six keys in `ALLOWED_KEYS`:
 
 - `Label`: names the entry, so launchd, the drift check and **Remove** find it.
 - `ProgramArguments`: the absolute program path, then `schedule run-due`. No shell runs it, so nothing in it is expanded.
 - `StartInterval`: the check interval in seconds (minutes times 60). launchd runs the check this often while the owner is logged in; a check that finds nothing due starts nothing.
-- `RunAtLoad`: true, so a check runs whenever launchd loads the entry: at each login, and also right after **Install** registers it. A slot missed while the Mac was off is caught up then. The install dialog (a later part of #794) should say that installing starts one check at once.
+- `RunAtLoad`: true, so a check runs whenever launchd loads the entry: at each login, and also right after **Install** registers it. A slot missed while the Mac was off is caught up then. The install dialog says so: "It runs once at login and once right after you click Install." (PO ruling 2.)
 - `StandardOutPath` and `StandardErrorPath`: one file, `schedule-run-due.log`, in Camerata's log folder, so a failed check leaves a reason the owner can read. Both point at the same file, as the repository's existing entry does.
 
 **What it never holds.** No `EnvironmentVariables` and no `$` expansion: models and rules come from the project settings when the command runs, never from the entry. No `UserName`, `GroupName` or root key: a LaunchAgents entry runs as the logged-in owner, not as an administrator. No API key, no keychain service name and no client data. The template constant `TEMPLATE` holds no path of any machine; every path comes from the inputs. The home folder only places the file and is never written into the text.
@@ -8663,9 +8895,36 @@ A pending slot is a month whose slot time is at or before `now`, after `counting
 
 **Escaping.** Every path is escaped for XML (`&`, `<`, `>`, `"` and `'`), so a folder named `R&D` is written as text, never as markup. The template is filled in one pass: a value is written once and never scanned again, so a path that happens to contain a placeholder name such as `__LOG_PATH__` is written as it is.
 
-**Who installs it.** The command line never installs the entry (ruling D1 and #499: `camerata schedule print-launchd` only prints it). The only installer is the owner's click on **Install** in the app's Schedule health view, which a later part of #794 adds.
+**Who installs it.** The command line never installs the entry (ruling D1 and #499: `camerata schedule print-launchd` only prints it). The only installer is the owner's click on **Install** in the app's Schedule health view.
 
-**Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the closed key set, no environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. None touches the file system or launchd.
+**Drift.** `launchd_drift::judge` compares the file on disk with the text Camerata would install now. It reads the entry's own program (the first string of `ProgramArguments`, unescaped, `program_of`) first: a program that is not a file is `ProgramGone` ("The entry points at a Camerata program that is no longer there."), whatever else differs, because that is what the owner has to fix. Otherwise the text must equal the install text byte for byte (`Matches`); anything else, a file with no program, or no install text to compare with is `Differs` ("The entry differs from what Camerata installs."). The caller reads the file and answers "is this a file"; the module only compares.
+
+**The row and its routes.** `camerata_api_types::scheduler_entry` holds the routes, the states (`NotMac`, `NotInstalled`, `Installed`, `ProgramGone`, `Differs`), each state's status, sentence and buttons, the dialog's words and the shapes, shared by the server and the app.
+
+| Route | What it does |
+|---|---|
+| `GET /api/schedule/scheduler-entry` | The row now: state, sentence, label, file path, the text **Install** would write (or `cannot_build`, a sentence), the file as it is on disk (or `read_error`), the interval and the log path. Reads the file; writes nothing and asks launchd nothing. |
+| `POST /api/schedule/scheduler-entry/install` | Body `{ "shown_text": ... }`: the exact text the dialog showed. Answers the row, or `409` with `{ "error", "view" }`. |
+| `POST /api/schedule/scheduler-entry/remove` | Body `{ "confirmed": true }`, sent only by **Remove** in the question. A JSON body, so a plain form post from another page in the owner's browser is turned away before anything runs; `"confirmed": false` answers `409` "Not removed: the removal was not confirmed.". Answers the row, or `409` with `{ "error", "view" }`. |
+
+The handlers run the host's file and launchd work on the blocking pool. The entry is one per Mac, so the routes take no project and every project shows the same row.
+
+**Install** (`SchedulerHost::install`, under one lock so two clicks never interleave). Each refusal is "Not installed: <reason>.":
+
+1. Off the Mac, refuse with the Mac-only sentence. The entry must build (home folder, the `camerata` program beside the server, the log folder `~/Library/Logs/Camerata`); the shown text must equal it, or nothing is written ("the entry Camerata would write changed after this dialog opened"); the program must be a file and not a temporary copy macOS made of a quarantined app (a path through `AppTranslocation`, gone once the app quits: refused with "move Camerata to Applications and open it from there"); and it must have the `schedule run-due` command (`RunDueProbe`: production runs `<program> schedule run-due --help` with a 10 second limit). Until #499 adds that command, install is refused with that reason, so the row never reads Installed for an entry that would run nothing. Nothing is written before all of this holds.
+2. If launchd lists the job (a Reinstall), unregister it first (`launchctl bootout gui/<uid>/<label>`, with a 60 second limit: it waits for a running check to stop, and launchd gives a job 20 seconds before killing it), then ask launchd every 200 ms, up to 25 times, until it no longer lists the job, since a registration sent while launchd is still tearing the old job down fails. A bootout that reports a failure while launchd no longer lists the job counts as done. A refusal here changes nothing and the old file stays.
+3. Create `~/Library/LaunchAgents` and the log folder (launchd creates neither), then write the file through a temporary file in the same folder, synced and renamed over it, mode 0644 (launchd ignores an entry others can write to).
+4. Register it (`launchctl bootstrap gui/<uid> <file>`), read the file back and check launchd lists the job (`launchctl print gui/<uid>/<label>`).
+
+From step 3 on, any failure deletes the file, and once registration was asked for (whatever launchd answered, since a registration that timed out may still have been taken) it also unregisters the job, so nothing is left half done and the row reads Not installed. If that clean-up itself fails, the refusal says what is left, for example "Not installed: launchctl did not finish within 20 seconds; the entry may still be registered with launchd, because unregistering it failed: <reason>.", so the owner is never told Not installed about an entry that may still run. A failed Reinstall therefore leaves no entry at all, the old one included; the row offers Install again. Folders created stay; they hold nothing. The `launchctl` calls are the ones the repository's own `scripts/install-cargo-disk-guard.sh` makes, each with no input and a 20 second limit (60 for bootout), so a hung call cannot hold the lock.
+
+**Remove** (`SchedulerHost::remove`): if launchd lists the job, unregister it; a bootout that reports a failure while launchd no longer lists the job counts as done; any other refusal keeps the file and answers "Not removed: <reason>.". Then delete the file. The log folder stays for the owner. Removing never touches a schedule (`schedules/`) or its history (`schedule-history/`).
+
+**Seams.** `AppState::new` and `from_data_dir` hold `SchedulerHost::none()`, which installs nothing and answers as off the Mac; only `AppState::from_env` installs `SchedulerHost::production()` (the owner's `HOME`, the program beside the running server, `/bin/launchctl`). A test passes its own host with `AppState::with_scheduler_host(SchedulerHost::with_parts(..))`: a temporary home folder and recording stand-ins for `Launchd` and `RunDueProbe`. The whole-app click-through server does the same (`crates/ui/tests/clickthrough/app_server.rs`, `SchedulerRig`). No test writes to the real LaunchAgents folder or calls the real launchd.
+
+**The app.** Inspection, **Schedule health** (a view button beside the Guided inspection switch, `crates/ui/src/cockpit/scan/onboard.rs`) shows `ScheduleHealthView` (`crates/ui/src/cockpit/schedule.rs`) with the **Scheduler entry** row (`schedule/scheduler_entry.rs`). **Install scheduler entry** and **Reinstall** only open the dialog, which shows the path, the label, the complete text in a read-only box with **Copy**, the command, the interval and the log file before anything is sent; only the dialog's **Install** sends the request, carrying the text shown. **Show entry** opens the same dialog read-only with the file as it is on disk. **Remove** asks first. A refusal keeps its dialog open with the server's sentence. The other rows of the view (API key, read access, spend limit, last checked, next due) are #505's.
+
+**Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the ruled label, the closed key set, no environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. `launchd_drift_tests.rs`: matches, program gone (also when the text differs), one changed byte, no program, nothing to compare with, unescaping. Neither touches the file system or launchd. `crates/server/src/scheduler_entry_tests.rs`: install, read back and remove against a temporary home folder with a recording launchd (the call order, the file whole at registration, mode 0644, no temporary file left), each refusal (off the Mac, no home, stale text, no program, no run-due command, write, registration and read back failures, each leaving no file), out of date, an unreadable file, Reinstall and Remove with their failures, a registration launchd cannot confirm being unregistered again, a clean-up that fails saying what is left, a bootout that fails after launchd let go, Reinstall waiting until launchd lets the old job go, and a translocated program. `scheduler_entry_route_tests.rs`: the default state installs nothing, the routes' answers and 409 bodies, a remove that is not a confirmed JSON request removing nothing, and install and remove leave every schedule and history file byte for byte. `crates/ui/src/cockpit/schedule/scheduler_entry_click_tests.rs` (real component, stub server): every row state from its payload, the dialog showing everything before any request, Install sending one request with the shown text, Cancel, a failed install, Show entry with Copy, Remove with its question, its confirmed body and its failure, Reinstall, an entry that cannot be built, a server that does not answer and a double click sending one request. `crates/ui/tests/clickthrough/scheduler_entry.rs` clicks the whole flow in Chrome against the in-process server with the rig.
 
 ## 6z. AI pattern rules and the browser rule (#371)
 
@@ -8673,7 +8932,7 @@ A pending slot is a month whose slot time is at or before `now`, after `counting
 
 **The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. A file the highlighter cannot read within its limits (time, line length and nesting depth) gives no view. `patterns::runtime` decides where a file runs and answers with the map's own `Fact<Runtime>` (the decision, per package, is in 6z1). The call context extractor (#786) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
 
-**`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` option, so a provider URL in the body of a call to the app's own endpoint is not a host. An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, OWASP LLM02:2025 and LLM10:2025, CWE-522) were confirmed against their published pages on 2026-12-06.
+**`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` key at the top level of one of the call's options objects (#839): an argument that is an object literal or a same-file binding an argument names whose initializer is one (the name bare or cast: `request as AxiosRequestConfig`, `request satisfies AxiosRequestConfig` and `request!` name `request`, PR 950 round 1), with the bindings spread at the top level of either (`{ ...defaults, headers }`), each one step. A provider URL in the body of a call to the app's own endpoint is not a host, and neither is a key named `url` or `baseURL` nested in the body, a header or a helper's argument (`body: JSON.stringify({ url: .. })`). An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer for the auth header, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, OWASP LLM02:2025 and LLM10:2025, CWE-522) were confirmed against their published pages on 2026-12-06.
 
 **The Gemini case (#810).** The Gemini JavaScript SDKs (`@google/genai` and the archived `@google/generative-ai`) run in a browser with no opt-in switch, so case (1) never fires for them and case (2) sees only plain HTTP calls. A third case, `browser_provider/gemini.rs`, reads the client itself: `new GoogleGenAI(..)` with an `apiKey` option (bare, quoted or shorthand, in the call or a same-file binding it names, one step) and `new GoogleGenerativeAI(..)` with any first argument but an empty string are a key. The class is found three ways: by its name; by a local name a named import or a destructuring `require` or `import()` gives it (`{ GoogleGenAI as Gemini }`, `{ GoogleGenAI: Gemini }`); or through a namespace, default or whole-module binding of either package (`new genai.GoogleGenAI(..)`). The `.then` callback of an `import()` binds the same way, by its namespace parameter or a destructured one. In a file that names a Gemini package, `new x.GoogleGenAI(..)` through a receiver bound to no import may be a Gemini namespace the file does not show, so it is read as options not shown (a receiver bound to another package's import is decidable and silent). It takes exactly the rule's runtime decisions: a Defect at the constructor's first line in browser code (pointing to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1` when the key reads a public-prefixed variable, as the switch's finding does), nothing in server code or inside a `pages/` server data function and one `NotAssessed` row with the reason where the runtime is not determined. A client with no key is not reported anywhere: an empty call or options the file shows without an `apiKey` (a client pointed at the app's own proxy) hold no key, and in a browser the SDK has no server environment to read one from (`@google/genai` reads `GEMINI_API_KEY` and `GOOGLE_API_KEY` in Node.js only). A same-file options binding settles a client as keyless only when it is declared once and never written or shadowed (a property or index assigned later, `Object.assign`, a reassignment, a parameter of the same name); every other use of the name must be the only argument of a `new` call, or the options are not shown. Only inline literals count as shown: every `httpOptions` and `headers` value must be an object literal written at the call or in the options binding, with no spread, so a bound name there (even a chain of bound keyless literals), a spread, a call, a member, a parameter or an import makes the options not shown. A `GoogleGenAI` client whose options the file does not show (a parameter, a spread, a computed key, an `x-goog-api-key` header, a call or an import) is `NotAssessed` in browser code, never silent. The sample app's rule cases marked `not determined` now hold the rule to a `NotAssessed` row at the line (`planted_tests`), and a Defect anywhere but a planted finding still fails. Sources (the `@google/genai` README, the archived SDK's `src/gen-ai.ts` and `package.json`) were confirmed against their published pages on 2026-12-07.
 
@@ -8689,7 +8948,7 @@ A pending slot is a month whose slot time is at or before `now`, after `counting
 
 **JavaScript and TypeScript, in order** (`patterns/runtime.rs`). (1) The `"use client"` and `"use server"` directives. (2) A queue worker: `new Worker(...)` (or `new Worker<T>(...)`) as code in a file that imports `bullmq`; a web worker or a Node worker thread is not a queue worker (`runtime/worker.rs`). (3) Server paths: Supabase and Netlify function folders are edge functions; `pages/api/`, `app/api/`, `route.*` under `app/`, any `server/` folder, a top-level `api/` folder and `*.server.*` files are server code. (4) Browser paths: `pages/` outside `pages/api/`; `src/components/` in a package with no app router that no app router package depends on; everything under the package's `src/` in a single-page app package that no app router package depends on. (5) Imports, followed until nothing changes: a file left open whose importers are all browser code is browser code; all one server-side runtime, that runtime (an edge function's helper is an edge function); server-side runtimes of more than one kind, server code; browser and server-side importers mixed, not determined with the reason "imported by both browser code and server code" (imports from test files do not count). (6) Anything else is not determined, with the reason. Importing a model SDK never makes a file browser code.
 
-**Per package** (`runtime/packages.rs`, #807's request on #786). A file belongs to the package of the nearest `package.json` above it, or to the repository root when there is none; a vendored or built `package.json` (`node_modules/` and the other skipped folders) never makes a package. App router presence (any `app/**/page.*` or `app/**/layout.*` JavaScript or TypeScript file) is decided per package, so in a monorepo a Next.js package's app router no longer makes a sibling Vite package's `src/components/` not determined. In a package with an app router, a `src/components/` file without `"use client"` is not determined with a reason that names the app router. Each package's `name` is read too: a package that an app router package lists in any dependency list (a workspace component package such as `packages/ui`) is read the same way, with a reason that says an app router package depends on it, because the app router may render its components as server components (round 2 of PR 908). A package is a **single-page app** when the code shows three things: `vite` or `react-scripts` in `dependencies` or `devDependencies` (a tool only in `peerDependencies` or `optionalDependencies` is a plugin or a library), the tool's HTML entry (`<root>/index.html` for Vite, `<root>/public/index.html` for Create React App) and none of the server frameworks in `SERVER_FRAMEWORKS` in any dependency list. Without the entry (Vite's library mode, a Node package that uses Vite only for its tests) `src/` is not browser code by that rule. The list: Next.js, Nuxt, Astro, SvelteKit, Remix (`@remix-run/express` included), React Router's framework mode (`@react-router/express` included), SolidStart, TanStack Start, Qwik City, Vike, Waku, Nitro, Vinxi, h3, Express, Fastify, Koa, Hono (`@hono/vite-dev-server` included), NestJS, hapi, Electron, Wrangler and `@cloudflare/vite-plugin`, `vite-plugin-node`, `@vercel/node`, `firebase-functions`, Analog and `@angular/ssr`. A `package.json` that cannot be read is not a single-page app. The rule is the input from PR 807 on #458, narrowed by the EM ruling on PR 908. An HTML entry the scan does not hand to the checker reads as missing, which leaves `src/` not determined (the safe direction).
+**Per package** (`runtime/packages.rs`, #807's request on #786). A file belongs to the package of the nearest `package.json` above it, or to the repository root when there is none; a vendored or built `package.json` (`node_modules/` and the other skipped folders) never makes a package. App router presence (any `app/**/page.*` or `app/**/layout.*` JavaScript or TypeScript file) is decided per package, so in a monorepo a Next.js package's app router no longer makes a sibling Vite package's `src/components/` not determined. In a package with an app router, a `src/components/` file without `"use client"` is not determined with a reason that names the app router. Each package's `name` is read too: a package that an app router package lists in any dependency list (a workspace component package such as `packages/ui`) is read the same way, with a reason that says an app router package depends on it, because the app router may render its components as server components (round 2 of PR 908). A package is a **single-page app** when the code shows three things: `vite` or `react-scripts` in `dependencies` or `devDependencies` (a tool only in `peerDependencies` or `optionalDependencies` is a plugin or a library), the tool's HTML entry (`<root>/index.html` for Vite, `<root>/public/index.html` for Create React App) and none of the server frameworks in `SERVER_FRAMEWORKS` in any dependency list. Without the entry (Vite's library mode, a Node package that uses Vite only for its tests) `src/` is not browser code by that rule. The list: Next.js, Nuxt, Astro, SvelteKit, Remix (`@remix-run/express` included), React Router's framework mode (`@react-router/express` included), SolidStart, TanStack Start, Qwik City, Vike, Waku, Nitro, Vinxi, h3, Express, Fastify, Koa, Hono (`@hono/vite-dev-server` included), NestJS, hapi, Electron, Wrangler and `@cloudflare/vite-plugin`, `vite-plugin-node`, `@vercel/node`, `firebase-functions`, Analog and `@angular/ssr`. A `package.json` that cannot be read is not a single-page app. The rule is the input from PR 807 on #458, narrowed by the EM ruling on PR 908. An HTML entry the scan does not hand to the checker reads as missing, which leaves `src/` not determined (the safe direction). The full scan hands the checker every file; `camerata-check` and the write-time gate collect files by the rule's globs, which are JavaScript and TypeScript only, so `BrowserProviderChecker::extra_interest_paths` asks for the files the decision reads that are not code (#945): in each folder above each JavaScript or TypeScript file it reads, the repository root included, the `package.json` and the HTML entry of each tool in `SPA_BUILDERS` (`runtime::decision_paths_above`, built from the same table, so a new build tool's entry is asked for without a second list). The walk reads those that exist (`arch_check_runner::add_named_files`): a request is read only when every folder on the way is a real folder and the file a regular file, each checked without following a link (`reached_without_links`), so a `public` folder that is a symlink to a folder outside the repository is skipped, as the walk itself skips it, and the request never leaves the tree (PR 950 round 1). So a call in a Vite app's `src/` is the same Defect in `camerata-check`, at write time and in the scan. A repository with no file worth reading asks for nothing, since the rule then reads nothing. `browser_provider/walk_tests.rs` and `crates/camerata-check/tests/browser_runtime_walk.rs` compare the walk with the scan on a Vite app, a Create React App, the twin without an HTML entry and a Create React App whose `public` folder is a symlink out of the repository; `arch_check_runner`'s `a_named_file_behind_a_symlinked_folder_is_never_read` pins a link on the way, inside or outside the root.
 
 **Python.** A Python file is server code, a worker when it defines a Celery task (`@shared_task`, or `@<app>.task` in a file that imports `celery`, `from .celery import app` included) or a Dramatiq actor (`@dramatiq.actor`, or `@actor` in a file that imports `dramatiq`). It is not determined when it imports Pyodide, PyScript, Brython's `browser` module or the browser's `js` module (as a top-level module: `app.browser` is not one), and when the highlighter cannot read it within its limits (the worker signal is then unknown). All signals are read from code tokens, so a comment or a string that names Celery is never one.
 
@@ -8957,15 +9216,53 @@ never follows a link and finds nothing in a folder it cannot read. Before an `Af
 removes a run folder or list, `purge::list_still_needed` reads the list again: a list that now names
 an id the plan did not read (the project chat or a development console step listed a session after
 the plan) or that can no longer be read is kept and the item reads failed, so deleting again finds
-the id (both deletes; `client_source/list_reread_tests.rs`). Two writers on one list in one process
-are not yet locked against each other (#940). `purge::find_session_paths` walks the Claude Code project folders in name
+the id (both deletes; `client_source/list_reread_tests.rs`).
+
+**One lock per list (#940).** The re-read alone left a window: a write could land between it and the
+removal (appended to a list about to go, or to a file already unlinked) and its id was lost while
+its session file stayed. Every list now has one lock, `camerata_llm::session_sink::ListLock`: the
+operating system's exclusive advisory lock (`File::lock`, like a run's `lock.json`) on an empty
+`<list>.lock` beside the list (`list_lock_path`), so it holds across the app, `camerata inspect`
+and a recheck in another process, and the kernel lets go when a holder dies. `SessionSink::try_record`
+takes it (`ListLock::for_writer`) around `repair_tail` and the append, so two writers never
+interleave either. Every remover takes it (`ListLock::for_delete`, which creates nothing when the
+list's folder is gone) around the re-read and the removal, in one helper,
+`purge::remove_after_sessions` (`remove_after_sessions_with` for the cleanup, which removes
+`run.json` first): the `AfterSessions` step of "Delete source" and of "Delete project and all its
+data", a run's own "Delete source" (`run_sessions::delete_run_sessions`, whose list a recheck writes
+without the run's lock) and the saved-run cleanup (`run_store::prune_runs_in_with`). So a write and a
+delete never interleave: a write under way when the delete reaches the list finishes first and the
+re-read sees its id (the list stays, the item reads failed, deleting again removes the late session's
+file and then the list), and a write that starts while the delete holds the list waits, then starts a
+new list holding only its own id (the removed ids never come back). A run's list never creates its folder (#940 round 1):
+`session_lists::sink_for_run_dir` (and so `sink_for_run`) builds
+`SessionSink::journaled_in_existing_folder`, whose writer takes `ListLock::for_writer_in_existing_folder`
+and appends with no `create_dir_all`. Once a delete has removed `runs/<id>/` (the project delete or the
+saved-run cleanup; a run's own "Delete source" removes only the list and keeps the folder), a write to that run's list fails at the
+lock file's open and the call is refused ("could not be written ... (its lock could not be taken:
+...)"): a recreated folder would hold only a list and no `run.json`, so `list_runs_in`,
+`runs_covering`, `runs_of_project` and "Finish deleting" would never read the id. The project's own
+list under `model-sessions/` keeps `SessionSink::journaled`, which creates its folder
+(`list_lock_race_tests.rs`: `a_write_to_a_removed_runs_list_is_refused_and_never_brings_the_folder_back`,
+`writers_to_a_runs_list_during_and_after_the_project_delete_are_refused`). A remover that removed the list
+removes the lock file too, while it holds it, so nothing of the list is left; a taker that waited on
+that file then finds its path gone or holding a new file (compared by device and inode) and takes
+the lock again, so it cannot hold a lock nobody else sees. A lock that cannot be taken refuses the
+write ("could not be written ... (its lock could not be taken: ...)", no call is made) or keeps the list (the item reads failed). Tests force
+each interleaving through `session_sink::list_hooks` (compiled only under `test`/`test-support`; the
+points are `Waiting`, `Appending` and `Removing`, keyed by list path) and assert what the other party
+was doing, with no sleep: `llm/src/session_sink/list_lock/tests.rs`,
+`client_source/list_lock_race_tests.rs` and `run_store/tests/prune_sessions.rs`.
+
+`purge::find_session_paths` walks the Claude Code project folders in name
 order, so a record lists them the same way on every attempt
 (`client_source/session_id_fallback_tests.rs`); `later_attempts` holds the retry's date and
 `render_text` shows both attempts and the date of each. `RepoSourceStatus::Deleted.sessions_left` (the same test, `left_session_items`)
 drives the card's "Finish deleting" (`source_ui::FinishDeleting`); `delete_all` always re-plans, and its
 preview carries `extra_run_sentences` (the command line runs of the same checkouts it removes too). The saved-run cleanup
-(`run_store::prune_runs_in_with`) calls `client_source::run_sessions::remove_listed_sessions` under
-the run's lock before it removes `run.json`, and keeps the run when that fails. A run no project
+(`run_store::prune_runs_in_with`) calls `client_source::run_sessions::remove_listed_session_ids` under
+the run's lock before it removes `run.json` (under the list's lock, against the ids it read), and
+keeps the run when that fails or the list names a session listed since. A run no project
 owns has its own delete: `run_sessions::delete_run_sessions` (route
 `POST /api/inspections/:id/delete-source`, `camerata run delete-source --run <id>`) refuses a run
 that belongs to a project, was imported (`InspectionStore::find_run`), is live or has a list that cannot
@@ -9035,8 +9332,10 @@ git steps go through `GitRemotes`, which tests point at local bare repositories.
 the platform data directory for the state folder (`camerata/` is appended to both); `AppState::from_data_dir` is the restart seam.
 
 **Reading code for a finding** (`read.rs`, `onboard/finding_context.rs`): from the inspected commit
-through git objects (`git cat-file blob <sha>:<path>`, size-capped and redacted), never the working
-tree, so a finding shows the code the inspection saw. Statuses added to the contract:
+through git objects, read in process by gitoxide (`read_git_blob_at`, #733: the commit's tree walked
+one stored name at a time, a regular file only, the size taken from the object header before the
+blob is read, then redacted), never the working tree, so a finding shows the code the inspection
+saw. Statuses added to the contract:
 `source_deleted` (with the date) and `commit_unavailable` (the one labelled working-tree fallback).
 Responses are `Cache-Control: no-store`.
 
@@ -9058,12 +9357,24 @@ blocking pool under timeouts; if the block and highlight stage is slow the lines
 (`skipped`, no `block`). Read-only; `no-store`.
 
 **Symbol references for the code viewer** (`GET /api/onboard/symbol-refs?repo&symbol[&sha][&project]`,
-`onboard/symbol_refs.rs`): one read-only `git grep -z -n -w -I -F --no-color --no-recurse-submodules
--e <symbol> <sha> --` in the repo dir (no shell; the symbol follows `-e`, so a leading `-` is a
-pattern character, and `-F` makes a `.` a dot). It goes through the same `source_for_read` as
-source-file (exact `owner/name` a project owns, 40-hex sha, a deleted source answers
-`source_deleted` before any process is started) and the same status words and source labels. It
-runs through the one shared `workspace::git_command` builder (below) and the read gate. The
+`onboard/symbol_refs.rs`): one read-only search with the rules of `git grep -z -n -w -I -F
+--no-color --no-recurse-submodules -e <symbol> <sha> --` in the repo dir, made in process through
+gitoxide (`onboard/symbol_search.rs`, #734; no process, no shell). It produces git grep's own output
+bytes, so the parser and every limit below are those of the command it replaced. Kept from git
+grep: at a commit every regular file of the tree, in the working tree every regular file of the
+index read from disk (assume-unchanged from the index, skip-worktree not searched, a file gone or
+no longer regular skipped); links, submodules and untracked files never count; no fallback to a
+plain folder; from a folder inside the repository only that folder, paths relative to it; path
+order. Binary (`-I`): the `diff` attribute first (`diff` text, `-diff` or `binary` binary, a driver
+name per `diff.<name>.binary`), else a NUL in the first 8000 bytes; a file the attribute marks
+binary is never read, and a working file is probed (its first 8000 bytes) before it is read whole.
+Whole word (`-w -F`): lines
+split at LF; an occurrence counts when the bytes either side are not ASCII letters, digits or `_`;
+after a failed one the search resumes past the next non-word byte, as git's loop does (a `.` is a
+dot and a leading `-` a character). It goes through the same `source_for_read` as source-file
+(exact `owner/name` a project owns, 40-hex sha, a deleted source answers `source_deleted` before
+any search is started) and the same status words and source labels. It takes a read gate slot
+(below) that moves into the walk and is released when the walk ends. The
 symbol rule (`camerata_api_types::symbol::is_valid_symbol`, shared with the UI) is 1 to 128 bytes of
 letters, digits and `_ $ - . :` with at least one letter, digit or `_`; anything else is a 400
 `invalid_symbol` before anything is read. Response: `{status, source?, commit?, head_differs?,
@@ -9071,9 +9382,10 @@ reason?, symbol, hits: [{path, line, text}], more}`. `ok` is a search at the ins
 (`source: "git"`) or, when the inspection recorded no commit, of the working tree
 (`source: "working_tree"`); `commit_unavailable` (object missing) means the working tree WAS
 searched in its place and says so; `source_deleted`; `file_missing` (no project owns the repo or
-no folder); `unavailable` (`FindingContextOutcome::SearchFailed`: git would not start, not a
-repository, an error exit; or `Busy`: no read slot freed in 3 s; no `source`, `hits: []`);
-`too_large` (`SearchTooSlow`: over 15 s; no `source`, `hits: []`). The UI treats `unavailable`
+no folder); `unavailable` (`FindingContextOutcome::SearchFailed`: not a repository, an index or
+object that could not be read; or `Busy`: no read slot freed in 3 s; no `source`, `hits: []`);
+`too_large` (`SearchTooSlow`: over 15 s, the walk stopped at its next file; no `source`,
+`hits: []`). The UI treats `unavailable`
 and `too_large` as a failure heading ("Could not search for ..."), never as an empty list. Noise
 paths (`is_noise_path` with the operator's `CAMERATA_SCAN_EXCLUDE_DIRS`, as the scan applies
 them: vendored, build and generated directories, lockfiles, minified bundles) are dropped, every
@@ -9081,9 +9393,9 @@ hit line is redacted (`redact_block`, then cut at 240 characters; a line that is
 behind list decoration, is shown as `[redacted]` because the per-line redactor cannot see the
 `-----BEGIN` line above it: `camerata_secrets::is_key_body_line`, built on the block detector's own
 body-line shape), and at most 200 hits are returned with `more: true` when there were others. The
-output is read up to 8 MB (`SearchLimits::max_output`) and the process is killed beyond that; only
+output is produced up to 8 MB (`SearchLimits::max_output`) and the search stops beyond that; only
 whole records before the last line feed are parsed, so a half line is never redacted and shown.
-`-c grep.column=false --no-column` keep an operator's `grep.column` from breaking the `-z` parse.
+No `grep.*` setting of the operator's is read, so none can change the hits.
 The endpoint is an existence oracle (`path:line` even for a `[redacted]` hit); that is accepted for
 a search surface. Read-only; `no-store`.
 
@@ -9139,8 +9451,9 @@ the slots taken in all and the commit checks, so the tests assert a 200-tuple, 4
 at most `READ_CONCURRENCY` slots, takes exactly 40 and checks the commit once.
 
 **Starting git for code reads** (`workspace::git_command`, `GitEnv`, `GitReadGate`): the one
-builder for every `git` this crate starts (`workspace::git`, `read_git_blob_at`, `ls-tree`, the symbol
-search). It removes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+builder for every `git` this crate starts (`workspace::git` and the shell-outs listed under "Other
+shell-outs" in section 8; the code view at a commit and the symbol search start none since #733 and
+#734). It removes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
 `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_NAMESPACE` and `GIT_CEILING_DIRECTORIES`
 from the environment and sets `GIT_OPTIONAL_LOCKS=0`; reads of client code (`GitEnv::Isolated`)
 also remove every `GIT_CONFIG*`, while network steps (`GitEnv::Network`) keep the indexed
@@ -9150,7 +9463,8 @@ the process (every git any parallel test starts inherits the process environment
 an unrelated test fail with "missing config key GIT_CONFIG_KEY_0"): `workspace::test_seams`
 (`#[cfg(test)]`, thread-local) puts `url.<local>.insteadOf` on the network commands built by that
 test's own thread, so the race cannot exist.
-`GIT_READS` bounds object reads and symbol searches to 4 at once with a 3 second wait for a slot,
+`GIT_READS` bounds object reads and symbol searches (gitoxide reads of client code) to 4 at once
+with a 3 second wait for a slot,
 then the shared `Busy` outcome (`unavailable`). It is a process-wide static rather than a field
 of `AppState` so `read_git_blob_at`, which has no state, shares it. `tests/git_env_isolation.rs`
 sets `GIT_DIR` and `GIT_CONFIG_*` in a process of its own and checks the builder ignores them.
@@ -9230,11 +9544,10 @@ untrusted: soundness uses no unchecked addition (`usize::MAX` is tested).
 `crates/ui/src/cockpit/stack.rs`, split into `stack/cards.rs`, `view.rs` and `host.rs`).
 The door is `PaneCommand::OpenStack` (`B`, scoped exactly like
 `O`; the viewer's map maps it to nothing) plus a "Stack" button in the pane and a "Review all N
-stacked" button per group in `DeviationBulkBar`, both calling the Queue's one `open_stack`
-callback with the group's header line (`rule_group_label`, the value the table groups by), where
+stacked" button on each deviation group's header (`QueueRuleHeader`), both calling the Queue's one `open_stack`
+callback with the group's header line (`rule_group_label`, the deviation sentence the header shows), where
 `rows_of_group` selects the rows of that group among the table's rows in the current order preset
-(`is_stackable`: deviation or defect; a column filter does not narrow it, the same as the bulk
-bar). The rows are a SNAPSHOT taken at open, held by `StackState` with the page, the card cursor
+(`is_stackable`: deviation or defect; a column filter does not narrow it, the same as the header's bulk buttons). The rows are a SNAPSHOT taken at open, held by `StackState` with the page, the card cursor
 and the curator's explicit checkbox choices; a card's status and checked state are derived from the
 disposition map every render (`is_checked`: the explicit choice, else checked while undecided), so
 a decision made in the stack, in the viewer or by an undo needs nothing else kept in step. An
@@ -9268,7 +9581,7 @@ of the rows from the table and ONE undo entry for the whole set (`undo_restore` 
 re-inserted in ascending position order). `apply_rows` is the only write+remove+undo path in the
 Queue's decision doors: the pane's keys and buttons, the viewer, the stack, every toolbar button
 (`toolbar_decide`: Confirm, Save as tech debt and each "Move to ..."), the toolbar reason prompt
-(`commit_toolbar_reason`) and the rule-level bar's "Confirm all N" all call it, so every one
+(`commit_toolbar_reason`) and a rule group header's "Confirm all N" all call it, so every one
 gets the required-reason refusal (`reason_required_message`, which names the count), the
 five-second undo (`Confirmed 29 findings.`) and the table removal. `TriageModel::bulk_confirm` and
 `bulk_false_positive` were removed: they took a `DeviationGroup` (a defect group has no headline),
@@ -9380,7 +9693,7 @@ no disposition is written from memory. `C` and `T` open nothing and take no reas
 `begin_prompt` calls `shared_prefill(checked_rows, all_rows, dispositions, state)`, which is the
 common reason only when every checked card is offered the same one and empty otherwise, into the
 existing `QueueReasonPrompt` (no new prompt). `StackLink` gained `all_findings` for it. The toolbar's
-selection prompts (Ignore, False positive and "Move to Ignored") and the rule-level bar's "False
+selection prompts (Ignore, False positive and "Move to Ignored") and a rule group header's "False
 positive all N" call the same `shared_prefill`. An undo while the pane's prompt is open cancels it
 first (`cancel_pane_prompt`, shared with Esc), because the undo moves the cursor to the restored
 row and the prompt would otherwise write its reason there; the viewer host cancels its own prompt
@@ -9568,7 +9881,7 @@ fail).
 `group_columns` in `scan.rs`, `table::apply_grouping`). `OrderPreset` is `Curated` (default),
 `ByFile`, `ByRule` or `CriticalFirst`; `order_findings` / `order_rows` are the orders and
 `OrderPreset::grouping` is the grouping, which `group_columns` maps onto chorale columns (rule is
-always the hidden `RULE_GROUP_COLUMN`). Every order leads with enforcement status, then: curated
+always the `type` column, `RULE_COLUMN`, the rule id). Every order leads with enforcement status, then: curated
 and critical-first are `queue_sort_key` (critical-first is the curated key ungrouped, since that
 key is severity-led); by file is path, rule id, line; by rule is rule id, severity, path, line.
 chorale builds a group at its first row, so row order is group order. The preset is a
@@ -9578,7 +9891,7 @@ draft opaque). At mount the rows are built in the preset's order and `CamerataTa
 grouping (and `load_all`, so a flat list is one view the cursor can walk end to end). Changing the
 preset on a live table runs `recut_table`: `set_rows` with the same `RowId`s reordered (selection
 put back, since `set_rows` clears it), `clear_sort` (a column sort would hide the new order),
-`apply_grouping` (the sequence `CamerataTable` runs on mount: group, load all, collapse), then
+`apply_grouping` (the sequence `CamerataTable` runs on mount: group, load all when asked, collapse), then
 `reach_finding` on the cursor's key, which opens only the groups that hold it. The cursor holds a
 finding key and is resolved against the visible rows, so the pane's existing rule keeps it on the
 same finding. That key is `triage::focused_key(cursor, visible)`, the RESOLVED focus, used by
@@ -9908,6 +10221,9 @@ processes whose current folder has been removed.
 | The history count of a secret's file (what `git rev-list --all --count -- <path>` gave) | `onboard.rs` `commits_touching_paths` | one walk per repository for every secret path, from `HEAD` and every ref, with git's default history simplification: a commit counts when the path differs from each parent; a merge that keeps one parent's version follows only that parent. Each commit is read once, with a 64 MiB object cache. A commit the repository lists as shallow is a root, as for git, and the finding then says the history it counted is partial (a shallow copy) |
 | The tracked file list (what `git ls-files -z` gave), for the reader's union of committed files a `.gitignore` hides | `onboard/files.rs` `git_tracked_files` | the index (`index_or_empty`), narrowed to the folder asked for when it is inside the repository; an entry in conflict is named once |
 | The dependency files osv-scanner and the code tools are given (what `git ls-files -z` gave in `scan_mirror.rs`) | `scan_mirror.rs` `dependency_files` | the same index read, so a committed lockfile under `vendor/` is given and an untracked or ignored one is not |
+| The code view of a finding at the inspected commit (what `git ls-tree -z <sha> -- <path>` and `git cat-file blob <sha>:<path>` gave) | `onboard/finding_context.rs` `read_git_blob_at` | `find_commit`, then the tree walked one stored name at a time (a name git's command line would read as a pathspec, such as `:colon.rs`, is that file: the earlier `ls-tree` missed it), a regular file only (mode 100644 or 100755), the size from `find_header` before `find_blob`. An object that cannot be read is "file not found", never an empty file |
+| The references to a symbol beside a finding (what `git grep -z -n -w -I -F --no-recurse-submodules` gave) | `onboard/symbol_search.rs` `grep_output` | the commit's tree (`traverse().breadthfirst`, sorted to git's path order) or the index read from the working tree; the `diff` attribute from `attributes_only`; git grep's binary rule and whole-word loop in process; git grep's output bytes, so the parser, caps and redaction are unchanged |
+| The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether a tracked file in it changed, git diff's `-dirty`; an untracked file inside a submodule changes its status code only). It changes exactly when the git output digest did. A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
 | The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full |
 
 HTTPS goes through gitoxide's reqwest transport: reqwest 0.13 (the major gitoxide pins, beside
@@ -9966,7 +10282,9 @@ start is tested.
 
 **Tests with an empty PATH.** `janitor_no_git_tests.rs`, `remote_no_git_tests.rs`,
 `refetch_no_git_tests.rs` (the whole re-fetch for both targets and the deletion guard staying
-refused), `onboard/git_reads_tests.rs` (the inspection's reads) and `git_requirement.rs` each
+refused), `onboard/git_reads_tests.rs` (the inspection's reads), `onboard/commit_blob_tests.rs`
+(the code view at a commit), `onboard/symbol_search_tests.rs` (the symbol references),
+`run_store/tree_state_tests.rs` (a run saved and resumed) and `git_requirement.rs` each
 re-run their key test in a child process whose `PATH` is empty and require that the child cannot
 start `git`. The remote tests serve a gitoxide-made repository over
 git's smart HTTP protocol (version 1) from a small server inside the test on 127.0.0.1, with a
@@ -10014,13 +10332,50 @@ worktree check, with nothing removed (tested). `reinspection/diff_map/git.rs`
 and without git it refuses in a plain sentence rather than return an empty map. Moving it to
 gitoxide (#896) blocks #428, the first run that would call it (PO ruling).
 
-Three readers of an inspected repository still use the system git and degrade without it (#587
-follow-ups #733, #734 and #735): the finding code view at the inspected commit (`onboard/finding_context.rs`, `git
-ls-tree` and `git cat-file`: the view falls back to the stored snippet with its reason), the
-symbol references beside a finding (`onboard/symbol_refs.rs`, `git grep`: not available) and the
-resume's tree check (`run_store::tree_state`, `git rev-parse`, `git status` and `git diff`: the
-tree reads as no commit and not clean, so a resumed run is refused rather than run on a tree it
-cannot vouch for). None of them changes a finding or a report.
+The last three readers of an inspected repository that used the system git (#587 follow-ups
+#733, #734 and #735) read through gitoxide now (the table above): the finding code view at the
+inspected commit, the symbol references beside a finding and the resume's tree check. A static
+test (`symbol_refs::tests::git_is_started_in_one_place_for_every_code_read`) holds that none of
+`onboard/symbol_refs.rs`, `onboard/symbol_search.rs`, `onboard/finding_context.rs`,
+`run_store.rs` and `run_store/tree_state.rs` starts git, directly or through
+`workspace::git_command`. When gitoxide cannot read, each refuses: the code view says the file
+was not found and falls back to the stored snippet with its reason, the references answer
+`unavailable` (never an empty list) and the tree check refuses the resume, naming the
+repository and why it could not be read.
+
+**The resume's tree digest is versioned** (#735). A saved run stores a digest of each repo's tree
+at its start and end. Runs saved before #735 hold a SHA-256 of git's own output bytes (bare hex,
+version 1); the gitoxide reader writes `tree-v2:<hex>`. `tree_state::compare` reads either: a
+version 2 digest is compared as is; the version 1 digest of an empty status and an empty diff (a
+clean tree, or a folder git could not read) matches a tree that is clean now (or still in no
+repository); any other version 1 digest is refused ("had uncommitted changes when run ... was
+made, and an earlier version of Camerata recorded them in a form this version cannot compare;
+start a new run"), because git's diff bytes cannot be rebuilt without git. So a run saved on a
+clean tree resumes across the upgrade, and one saved with changes is run again instead.
+`run_store/tree_state_tests.rs` holds the reader to git: over twenty-two tree states made in one
+repository with a submodule (an edit, a second edit, the edit put back, untracked files, an
+ignored file and folder, a staged file, an edit staged, another version staged with the working
+file kept, a mode change, a deletion, a staged deletion with the file left untracked, the
+submodule moved to another commit, that move staged, an untracked file inside the submodule, an
+edit inside it, both taken back, a file replaced by a link) two states share a version 2 digest
+exactly when they share the git digest, and the clean flag and changed paths agree. It also tests
+the reading of version 1 digests, refuses a repository that cannot be read (a garbage index, a
+`.git` file naming a gitdir that does not exist: before #735 the first resumed and the second was
+refused as "at commit (none)") and resumes a run in a child with an empty `PATH`.
+
+**Agreement tests for the code view and the symbol search.** `onboard/commit_blob_tests.rs`
+compares the code view at a commit with git's full listing of the commit (`ls-tree -r
+--full-tree`, no path argument, then `cat-file blob` of the listed object): a regular file, an
+executable, links to a file and to a folder, a submodule, a folder, files at and over the cap, an
+empty file, odd names (spaces, `:colon.rs`, `:(top)odd.rs`, a leading dash, `*`, non-ASCII, a
+colon in a folder name) and paths that name nothing (`src/`, `./src/lib.rs`, `src//lib.rs`, a path
+through a link or into a submodule). A commit not in the clone is compared too. `onboard/symbol_search_tests.rs`
+compares the hits with `git grep`'s at a commit and in the working tree for six symbols on a
+fixture with a real submodule holding the symbol (never counted), a binary file, files the
+`diff` attribute marks binary or text, a NUL past the first 8000 bytes, a link, an executable, a
+line ending in `\r`, a last line with no line feed, an edited, a deleted and an untracked file,
+paths with spaces and colons and whole-word edge cases. It also searches from a folder inside the
+repository. Both re-run with an empty `PATH`, and both check no git process is started.
 
 ---
 
@@ -10666,6 +11021,61 @@ triage Ignore and Tech debt and the two comment controls show the notice sentenc
 (`delivery_notice::Delivery` tells a refusal from a failure so a refusal never reads as a missing
 token permission).
 
+### Client engagement run hold (#913)
+
+PR feedback resolution (`pr_resolve_run.rs`), the branch update (`update_branch_run.rs`) and the
+investigation (`investigation_run.rs`) always build their agent with the `claude` command line
+driver and `RoleRules::Corpus`, whatever the project's backend and rule selection. A client project
+stays API only (#663), so on a client engagement each refuses at start until #663 and #662 build
+the governed path; only the development run runs on a client engagement.
+
+The one decision is `RunEngagement::refuse(run)` in `crates/server/src/client_run_hold.rs`. A
+`RunEngagement` holds the project store, the run's project (captured when the run is asked for:
+an id, no active project or a store that could not be read), the unit's repository and, from
+`RunEngagement::for_unit` or `with_unit`, the project that made the unit (`UnitOfWork::project_id`)
+and every repository of its Intake scope. It fails closed: no active project, an unreadable store,
+an unknown project id and a client engagement refuse. A unit keeps the engagement of the project
+that made it: when that project is a client engagement the run refuses whichever project is
+active, and when it no longer exists the engagement is unknown and the run refuses. On an
+internal project the run refuses when the unit's repository, a repository of its Intake scope or
+any repository the project lists is listed by a client engagement or when
+`ProjectStore::repo_listing` cannot tell (a client engagement entry that does not parse, a
+poisoned lock). A unit or scope repository that is not a plain `owner/repo` after
+`client_delivery::normalize_repo` refuses. An unlisted repository on an
+internal project does not refuse: a run admits any repository, a delivery does not (#785).
+
+It is asked at every entry point, before any model call or git write:
+
+| Entry point | Where | Refusal |
+| --- | --- | --- |
+| `POST /api/uow/:story_id/begin-investigation` | `uow_begin_investigation`, before the Intake to Investigating transition | 409 |
+| `POST /api/uow/:story_id/rerun-investigation` | `uow_rerun_investigation`, before the live-mode check | 409 |
+| `POST /api/uow/:story_id/update-branch` | `uow_update_branch`, first | 409 |
+| `POST /api/uow/:story_id/pr/resolve` | `uow_pr_resolve`, before the PR lookup on the code host | 409 |
+| Any other caller of `spawn_investigation_agent_run` | after the run is created | the run fails with the notice |
+| `execute_pr_resolve_run`, `execute_update_branch_run`, `execute_investigation_run` | after the cancel check, before the live-mode check, the checkout, the merge and `run_engine::prepare` | the run fails with the notice |
+| `resume_investigation_after_clarification` (answering a clarification) | first, with the project read when the answer came in | the run fails with the notice |
+
+The routes ask `refuse_held_run` with the active project and the unit's repository (read with
+`UowStore::repo_for`, as the run itself reads it: a tracked story that is not stored yet,
+`OWNER/REPO#N`, names its repository in its key, and a refusal creates no unit). The run start
+and the resume after a clarification read it the same way. Each route hands its `RunEngagement` to the run,
+which asks again at its start, so turning Client engagement on between the request and the run
+still refuses. The refusal has the shape of #785's: `409` with `{ ok: false, refused:
+"client_engagement_run", message, error, reason, run }`, where `reason` is `client_engagement`,
+`no_active_project` or `engagement_unknown` and `run` is `investigation`, `update_branch` or
+`pr_resolve`. The message (`client_run_hold::notice`) names the run, says client engagements run
+only the development run until the governed path lands and names the way on. There is no command
+line verb for these runs; the command line reaches them only through the server.
+
+In the UI (`crates/ui/src/run_hold_notice.rs`) the four controls (Begin investigation, Re-run
+investigation, Update branch and Resolve with agent) map the refusal to `Refused(message)` on
+`StartRunOutcome` or `BeginInvestigationOutcome` and show the server's sentence under the control
+(`RunHoldNotice`, marked `run-hold-notice:<control>`), not as a toast. Tests:
+`crates/server/src/client_run_hold/tests.rs` (each route, each run start, the resume and the
+decision), `crates/ui/src/cockpit/uow/tests/run_hold_click_tests.rs` (a real click on each control)
+and `crates/ui/tests/clickthrough/client_run_hold.rs` (Begin investigation in the whole app).
+
 ### Structured clarifications (auto-saved + resumable)
 
 The `ClarificationStore` (in `crates/server/src/clarify.rs`) is now disk-backed
@@ -11310,10 +11720,61 @@ architect re-pasting context.
 ### Chorale tables
 
 The brownfield audit findings table and the proposed-rules table use
-`chorale-core` and `chorale-dioxus` (the headless table library from
-`github.com/zernst3/rust-chorale`). Columns are defined with `ColumnDef`,
+`chorale-core` and `chorale-dioxus` 0.3.0 from crates.io (the headless table library from
+`github.com/zernst3/rust-chorale`; no git or path dependency). Columns are defined with `ColumnDef`,
 rendered with `Table` / `CellRenderer` / `RowCellRenderer`. The cockpit overrides
 chorale's CSS variables to match the app's warm terracotta palette.
+
+**Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
+uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
+old hidden `RULE_GROUP_COLUMN` (whose value was the deviation sentence, just to get the text onto
+chorale's old header) and the rule-level bar above the table are gone. The renderer
+(`FindingsTable`) draws, beside chorale's chevron and group checkbox, either `QueueRuleHeader` (the
+rule id as the hub link, the sentence from `deviation_groups`, the row count, the rule-level
+decisions and the Option button) or `QueueLabelHeader` (a file's path and count). A chorale
+header is drawn by a plain callback, so every stateful piece is its own component: the Option
+popover is `OptionPopover`, which holds the open flag. The popover is `position: fixed`, placed
+from the button's rect and the window height read once in the click handler by the pure function
+`popover_place`: below the button, unless there is under `POPOVER_MIN_ROOM_BELOW` (240 px) of room
+below and more room above, in which case it opens above the button. The bulk decisions recompute their rows from
+the Queue's own `deviation_groups` (chorale exposes a group's label and row count, not its member
+rows), through the same `apply_rows`, `open_stack` and `ToolbarReasonPrompt` paths the bar used. The
+decisions are on a rule header only when the rule is the outer group (`RuleHeaderInfo::bulk`), since
+under the By file cut a rule header is one file's share. One line is CSS (`.queue-hdr`: flex, the
+sentence `overflow: hidden; text-overflow: ellipsis`, the buttons `flex: none`).
+
+**A filter and the header's numbers.** The Queue's column filter narrows the rows chorale shows in a
+group, but a rule-level bulk decision covers the whole rule (as it always did: a column filter does
+not narrow a bulk act). So that one line never shows two different counts unexplained,
+`header_count_text` says "2 of 3 rows shown" when the shown count and the bulk count differ, and
+"N rows" when they agree.
+
+**Header ids.** Every header control id comes from the chorale group key (`group_slug`), not the
+rule id, because under By file one rule has a header under each file. **G** resolves the cursor's
+own enclosing rule-depth header (`header_key_for_cursor`) and focuses that group's id.
+
+**Keyboard path.** chorale's grid handler stops every key that reaches it and a Tab from a cell
+never enters a header, so **G** is heard by a capture-phase `keydown` listener at the document
+(`QUEUE_KEYS_JS`, the review bridge's pattern; it reports a bare "g" only from the grid's own
+keyboard container), and `go_to_group_header` focuses the rule's first header control
+(`header_key_for_cursor` resolves the cursor's own enclosing rule-depth group key from chorale's active cell). **Esc** from a header control
+(`leave_group_header`) writes the active cell of the first row under the header into the table state
+and focuses the grid container.
+
+**Rule options.** The standalone rule alternatives panel is gone. `RuleOptionsHost`
+(`scan/rule_options.rs`) owns the staged overrides, the accepted set, the Why? modal and the re-run
+flow, derives every multi-option rule's line once (`rule_option_entries`, pure) and provides it as
+`RuleOptionsCtx` to its two readers: `OptionPopover` on a rule's header and `RuleOptionsView`, the
+**Rule options (n)** view, which is the same `CamerataTable` component over one row per multi-option
+rule (zero-violation rules included). Their Change selects call the same `on_pick`, so a pick from
+either is one staged override. `rescan_button_label` says "inspection".
+
+**Collapse.** chorale 0.3.0's `collapse_all_groups` sees every group on every page, so the page-size
+bump that `apply_grouping` used to make before collapsing is gone (a test collapses a group that
+sits on page 3). `load_all` is a separate need and still sets one view with
+`LOAD_ALL_PAGE_SIZE`. Camerata writes no `GroupedPaginationMode` through the state signal (the
+two writes in tests set a local state before mounting); any future write goes through
+`handle.set_grouped_pagination`.
 
 ### Chat: the focused finding (#454)
 
@@ -11373,7 +11834,7 @@ inspection settings (`Stage::Chat`) or by a pick in the chat box while the proje
 model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`.
 
 **The per-question input limit.** `Settings::chat_input_token_cap` (app settings, `None` means
-`DEFAULT_CHAT_INPUT_TOKEN_CAP` = 400,000; `POST /api/settings/chat-input-cap`, read back in
+`DEFAULT_CHAT_INPUT_TOKEN_CAP` = 500,000, raised from 400,000 when the two guides passed it; `POST /api/settings/chat-input-cap`, read back in
 `GET /api/settings` as `chat_input_token_cap` and `chat_input_token_cap_default`). The `chat`
 handler estimates the input (`estimated_input_tokens`: system prompt plus the rendered prompt with its
 history, four bytes a token) after the client lock and before the completer is built; over the limit
@@ -11605,6 +12066,20 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     limit pauses the first attempt, a credit error stops the second), so the app run itself has
     no such check.
 
+    **Where the full size runs.** The command line's full size rehearsal runs in CI, on its own
+    runner from the test archive (the `rehearsal` job, "Full size rehearsal", which `govern`
+    requires), and in the local gate's `full-size-rehearsal` step. It once passed on macOS and
+    failed on a Linux runner (#631): the resume under the spend limit was not stopped. The cause
+    was the machine, not the platform. Its previews then ran the `ruff` and `eslint` found on the
+    machine's `PATH`. The Mac had both, so their thousands of lint findings priced the group
+    review far above the limit and the resume paused before it; the runner had neither, so the
+    group review was priced from the finder's rows alone and the resume finished under the limit.
+    Since #587 the previews run only Camerata's own provisioned tools (in the rehearsal, the rig's
+    fixture tools; `scan_tools::provisioned_tools_tests` pins that no tool resolves from `PATH`),
+    and since #719 the limit is set from the rig's own deterministic figures, so every machine
+    gets the same figures and the resume pauses before the group review on Linux as on macOS. The
+    app's full size rehearsal stays in the local gate step only.
+
     **Parity.** The app rehearsal first runs the command line rehearsal at the same size, then
     compares the two client packages entry by entry: JSON field by field, the workbook's inner
     sheets as text and README.txt line by line. Only the fields in the test's `NORMALIZED` list
@@ -11674,6 +12149,62 @@ together with its tests (`--all-targets`, `--tests`, `--benches`). Since `anthro
 `ANTHROPIC_API_BASE` give the host with no literal, the model input guard
 (`crates/llm/tests/model_input_guard.rs`) counts both as send markers: a new file that calls them
 must be a listed send site.
+
+**OpenRouter and OpenAI on the same dead address (#914).** Every OpenRouter URL (the chat call of
+the completer and of the agent loop, the registry's model list, provider catalog and per-model
+endpoints) is built by `api_base::openrouter_url`, production `https://openrouter.ai`, and an
+OpenAI URL by `api_base::openai_url`, production `https://api.openai.com` (no production code
+calls OpenAI today; a call added later builds its URL there). Under a `DeadApiGuard`, or in a test
+build started offline, both point at the same local listener as the Anthropic URLs, under the
+provider's own prefix (`/openrouter`, `/openai`), so a test that saves a made-up OpenRouter key
+fails at once instead of trying the real host. The listener names the provider in its 403 and in
+its record (`Anthropic API POST /v1/messages`, `OpenRouter API GET /api/v1/models`), and
+`assert_no_model_calls` fails on any of them made after the stack opened, as it does for the
+Anthropic calls. `api_base_tests.rs` holds the guard to it: no production source under
+`crates/*/src` but `api_base.rs` names `https://api.anthropic.com`, `https://openrouter.ai/api` or
+`https://api.openai.com`, since a call site that wrote the host itself would go past the dead
+address. `openrouter_url(`, `OPENROUTER_API_BASE`, `openai_url(` and `OPENAI_API_BASE` are send
+markers in the model input guard, as the Anthropic builder is.
+
+**Timing in the shared suite (#704, #629).** The gate runs on busy machines (a 16 GB Mac at load
+30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as much
+as what the code costs. The wall-clock bound test of the command line transport and the two 30,000
+site tests no longer hold code to a fixed wall time or race a real timer against a process they
+started. New tests follow the three patterns below. A loose watchdog far above the expected time,
+which only stops a hang, is allowed (the 120 s bounds in `ai_only_tool_set_tests.rs` and
+`intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a 300 ms probe deadline in the two
+`probe_deadline_tests.rs`). The remaining tight wall-time checks are not converted yet and are
+tracked in #994: `highlight.rs` (1 s, 1 s and 5 s), `inspect_operator_stop_e2e.rs` (5 s),
+`key_material_round2.rs` (5 s) and `claude_version.rs` (a real 1 s timer against a started process,
+under 10 s). The three patterns:
+
+- **An ordering proof** when the test is about what happens when a bound passes. The command line
+  transport's wall-clock bound is `tokio::time::timeout` in production; a test can put its own
+  deadline in its place (`CliPieceAgent::with_deadline`, test builds only, `CallDeadline` in
+  `cli_agent.rs`), and only then is the call raced against it with a biased `select!`.
+  `a_call_that_passes_the_wall_clock_bound_fails_inside_it_with_the_trace_usage` passes the bound
+  only after the engine has read every record the stand-in printed, so "the trace is kept" no
+  longer depends on the stand-in starting inside two seconds. It proves the call was stopped and
+  not waited out by order too: the stand-in leaves a mark when its 30 second sleep runs out, and
+  the mark is absent when the run returns. The production timer has its own test on a paused
+  tokio clock (`with_no_test_deadline_the_timer_of_the_bound_stops_the_call`), where the bound
+  passes in virtual time with no real wait.
+- **A counted bound** where the property is a count (the Fix counts cache: three shells, one walk
+  of the report).
+- **A work meter** when the test truly measures speed (`review_view/work_meter.rs`). While the
+  measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
+  sorting, none of the product's code) and counts the units it finishes. The check is that count:
+  the 30,000 site tree view composes within 750 units (about 315 when quiet, the old 2 s bound's
+  2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 23,000
+  (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). Load slows both threads over
+  the same window, so it moves the count far less than the wall time; code that does more work
+  raises the count whatever the load. The wall time is printed for the log and never asserted.
+  Thread CPU time was the other candidate; the workspace forbids `unsafe` and has no crate that
+  reads it, and a reference measured before or after a single long first read sees other load.
+
+Under induced load (16 busy loops on 4 cores, the test process at a lower priority) the old tests
+failed with the symptoms seen on the gate and the new ones passed; each new check still fails when
+the behaviour it guards is broken (`docs/MUTATION_TESTING.md`, the #704 and #629 row).
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
@@ -12046,7 +12577,13 @@ another folder with no `--export` writes the package relative to the folder it r
 
 A resume is also refused for a run started in the other place: a cockpit run is resumed in the
 cockpit (**Run what remains**), a command line run with `--resume`. `--resume latest` picks the newest
-run with work left that the asking place started (with `--repo`, of that project). When the resume
+run with work left that the asking place started (with `--repo`, of that project) and that a resume
+can take at all (`run_store::resolve_run_to_resume`, #622): it passes over a held run and a run with
+a released package, the two refusals `check_resume` makes whatever the folders and the build, and
+when every run with work left is one of those it refuses with a sentence naming each run and what to
+do (decide the held rows in the app; `--recheck-saved` with a new `--export` for a released one).
+`--rerun-deterministic latest` resolves the same way. `--recheck-saved latest` keeps
+`run_store::resolve_run`, which counts a held run: finishing a held run is what a recheck is for. When the resume
 starts it prints what remains, how many model calls are stored and will not be sent again, how many
 will be sent again, the estimate for the remaining work and what the stored calls cost (a spend limit
 counts it). A group review or an agent finder stored reply is replayed through the same code a fresh
@@ -12142,7 +12679,10 @@ started on another commit is `other_build`: `resumable_here` is false, the row s
 known) in place of "Run what remains", and `POST /api/inspections/:id/resume` refuses it with 409
 before any job exists. "Start again on this build" calls `POST /api/inspections/:id/restart`, which
 starts the saved request again from scratch as a NEW run that records `RunRecord.restarted_from`,
-with the incremental cache off, so no stored reply of the other build is reused.
+with the incremental cache off, so no stored reply of the other build is reused. A restart is a
+fresh start, so it makes the spend checks of one (`AuditJobOptions::spend_checks`, #564 and #634):
+a client inspection whose saved request has no spend limit, or a limit under the projection, fails
+the job with Start's sentence before any run is saved or any model is called.
 
 **The builds in the package (issue #341).** The scan saves the build it ran on as
 `ScanProvenance.scanned_with` (`ScanBuild`: version, commit, dirty, rule library), from the run's pin,

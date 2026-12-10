@@ -44,8 +44,8 @@
 //! and highlight) is slow, the response degrades to plain lines with `highlight: "skipped"` and
 //! no `block`. If even the first stage is slow the file is reported `too_large`.
 //!
-//! Read-only by construction: a GET, no filesystem write, and the only subprocesses are the
-//! read-only `git cat-file` and `git ls-tree` in `finding_context`.
+//! Read-only by construction: a GET, no filesystem write and no subprocess: a file at a commit is
+//! read through gitoxide in `finding_context` (#733).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -213,7 +213,7 @@ pub(crate) async fn read_bytes(
                 .map_err(|_| Refused::FileMissing)
         }
         Origin::Git { dir, sha } => {
-            // No process runs for a path that is refused.
+            // Nothing is read for a path that is refused.
             ensure_plain(rel_path)?;
             let commit = VerifiedCommit::verify(dir, sha).await.map_err(refused_of)?;
             read_git_blob_at(&commit, rel_path, cap)

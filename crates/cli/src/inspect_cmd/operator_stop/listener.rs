@@ -1,6 +1,6 @@
 //! The stop listener (#583) and its forced exit (#697).
 //!
-//! The listener hears SIGINT and SIGTERM on a thread of its own, with its own runtime, so it works
+//! The listener hears SIGINT, SIGTERM and SIGHUP (#851) on a thread of its own, with its own runtime, so it works
 //! even while the pipeline's thread is blocked. The first signal starts the stop
 //! ([`super::run_stoppable`] calls [`RunControl::stop`]). From then on the listener's thread ends
 //! the process itself: at once on a second signal, else when the stop has not finished near the end
@@ -207,11 +207,11 @@ pub(crate) trait SignalSource {
     async fn next(&mut self) -> StopSignal;
 }
 
-/// Start listening for SIGINT and SIGTERM now, on a thread of its own with its own runtime, and
+/// Start listening for SIGINT, SIGTERM and SIGHUP now, on a thread of its own with its own runtime, and
 /// return the listener, whose future resolves on the first one, with which it was. The listener is
 /// installed before this returns, so a Ctrl+C at any moment from here on is the operator's stop,
 /// never the default kill. From the first signal on, the listener's thread itself ends the
-/// process: on a second signal (130 for Ctrl+C, 143 for SIGTERM), else near the end of
+/// process: on a second signal (130 for Ctrl+C, 143 for SIGTERM, 129 for SIGHUP), else near the end of
 /// [`STOP_EXIT_WINDOW`] with the first one's code when the stop has not finished. Before either
 /// exit it cancels the live batches it can reach and writes a stop note (see the module docs).
 /// Both work even while the pipeline's own thread is blocked or the stop is slow to finish.
@@ -495,12 +495,23 @@ async fn write_note(
     None
 }
 
-/// The signals the stop listens for: SIGINT and SIGTERM, every delivery.
+/// The signals the stop listens for: SIGINT, SIGTERM and SIGHUP, every delivery. SIGHUP is what a
+/// terminal sends when it is closed; left to its default it would end the process with no stop,
+/// so the live batches would keep running and billing unrecorded (#851).
 struct Signals {
     #[cfg(unix)]
     interrupt: tokio::signal::unix::Signal,
     #[cfg(unix)]
     terminate: tokio::signal::unix::Signal,
+    /// `None` when SIGHUP was ignored at start (`nohup`): it stays ignored.
+    #[cfg(unix)]
+    hangup: Option<tokio::signal::unix::Signal>,
+    /// The standard streams that were terminals at start, pointed at `/dev/null` on the first
+    /// SIGHUP: the terminal is gone and a print to it would panic.
+    #[cfg(unix)]
+    terminals: super::hangup::TerminalStreams,
+    #[cfg(unix)]
+    quieted: bool,
 }
 
 impl Signals {
@@ -509,9 +520,20 @@ impl Signals {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{signal, SignalKind};
+            // Read before any handler is installed: the streams while they are still terminals,
+            // and SIGHUP's disposition before tokio's handler would replace an ignored one.
+            let terminals = super::hangup::TerminalStreams::now();
+            let hangup = if super::hangup::ignored_at_start() {
+                None
+            } else {
+                Some(signal(SignalKind::hangup()).ok()?)
+            };
             Some(Self {
                 interrupt: signal(SignalKind::interrupt()).ok()?,
                 terminate: signal(SignalKind::terminate()).ok()?,
+                hangup,
+                terminals,
+                quieted: false,
             })
         }
         #[cfg(not(unix))]
@@ -525,11 +547,24 @@ impl SignalSource for Signals {
     async fn next(&mut self) -> StopSignal {
         #[cfg(unix)]
         {
-            tokio::select! {
+            let hangup = self.hangup.as_mut();
+            let heard = tokio::select! {
                 Some(()) = self.interrupt.recv() => StopSignal::Interrupt,
                 Some(()) = self.terminate.recv() => StopSignal::Terminate,
+                Some(()) = async move {
+                    match hangup {
+                        Some(hangup) => hangup.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => StopSignal::Hangup,
                 else => std::future::pending::<StopSignal>().await,
+            };
+            // Before the signal is handed on: every print of the stop after this is safe.
+            if heard == StopSignal::Hangup && !self.quieted {
+                self.quieted = true;
+                self.terminals.quiet();
             }
+            heard
         }
         #[cfg(not(unix))]
         {

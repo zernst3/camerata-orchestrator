@@ -1212,6 +1212,16 @@ impl Stack {
             .unwrap_or_else(|e| panic!("pressing {key} failed: {e}"));
     }
 
+    /// A real mouse press at the page point (`x`, `y`), with no scroll-into-view wait and no
+    /// target check. After a real Esc key press headless Chrome stops producing frames, so the
+    /// wait inside [`Self::click`] (which resolves on a frame) never returns; a bare press still
+    /// lands. The caller says what is under the point (`elementFromPoint`) and what the press did.
+    pub fn press_at(&self, x: f64, y: f64) {
+        self.tab
+            .click_point(headless_chrome::browser::tab::point::Point { x, y })
+            .unwrap_or_else(|e| panic!("pressing at ({x}, {y}) failed: {e}"));
+    }
+
     /// Press a key with Control held.
     pub fn ctrl_key(&self, key: &str) {
         self.tab

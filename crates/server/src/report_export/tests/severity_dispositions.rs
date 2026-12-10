@@ -550,7 +550,7 @@ fn unresolved_high_severity_low_effort_is_do_now() {
     );
 
     assert_eq!(json.matrix.do_now.len(), 1);
-    assert_eq!(json.executive_summary.open, 1);
+    assert_eq!(json.counts.fixes.to_do, 1, "unresolved is still work to do");
     assert_eq!(
         json.curated_findings[0].sites[0].disposition,
         "Open (recommended: First)"

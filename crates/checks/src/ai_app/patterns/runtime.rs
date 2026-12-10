@@ -60,7 +60,7 @@ use crate::arch_checker::matches_any_glob;
 use crate::extract::paths::is_test_path;
 use crate::extract::resolver::build_import_graph;
 
-pub use packages::Package;
+pub use packages::{decision_paths_above, Package};
 
 /// Why a file's runtime is not determined, when nothing more specific applies.
 pub const NOT_SHOWN: &str =

@@ -49,6 +49,7 @@ pub mod clarify_resume;
 pub mod client_delivery;
 pub mod client_lock;
 pub mod client_provenance;
+pub mod client_run_hold;
 pub mod client_source;
 pub mod client_text;
 pub mod connections;
@@ -156,6 +157,7 @@ pub mod scan_routing;
 pub mod scan_tools;
 pub mod schedule_facts;
 pub mod schedule_history;
+pub mod scheduler_entry;
 pub mod schedules;
 pub mod scope_registration;
 pub mod seed;
@@ -328,6 +330,10 @@ pub struct AppState {
     /// state built by `new()` can touch nothing outside a checkout; only `from_env()` installs
     /// the real ones. See [`crate::client_source::storage`].
     storage_roots: Arc<crate::client_source::storage::StorageRoots>,
+    /// Where and how the scheduler entry (#794) is installed. A state built by `new()` has the
+    /// host that installs nothing and answers as off the Mac; only `from_env()` installs the real
+    /// one, so no test can reach the owner's LaunchAgents folder or launchd.
+    scheduler: Arc<crate::scheduler_entry::SchedulerHost>,
     /// Where the scan tools are provisioned and downloaded from (#587). `None` is the product's
     /// ([`crate::pinned_tools::ToolEnv::product`]); a test installs fake tools with
     /// [`AppState::with_tool_env`].
@@ -454,6 +460,7 @@ impl AppState {
             source_ops: crate::client_source::ops::SourceOps::new(),
             git_remotes: crate::client_source::remote::GitRemotes::default(),
             storage_roots: Arc::new(crate::client_source::storage::StorageRoots::default()),
+            scheduler: Arc::new(crate::scheduler_entry::SchedulerHost::none()),
             tool_env: None,
             last_scan: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             recent_scan: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -1323,6 +1330,19 @@ impl AppState {
         self
     }
 
+    /// Replace the scheduler entry's host (#794): a temporary home folder and a recording launchd
+    /// in tests. Production installs the real one in [`AppState::from_env`] and never calls this.
+    #[must_use]
+    pub fn with_scheduler_host(mut self, host: crate::scheduler_entry::SchedulerHost) -> Self {
+        self.scheduler = Arc::new(host);
+        self
+    }
+
+    /// The scheduler entry's host (#794).
+    pub(crate) fn scheduler_host(&self) -> Arc<crate::scheduler_entry::SchedulerHost> {
+        self.scheduler.clone()
+    }
+
     /// Replace where the scan tools are provisioned and downloaded from. The test seam that
     /// serves fake tools from memory; production never calls this.
     #[must_use]
@@ -1576,6 +1596,9 @@ impl AppState {
         // deletion removes copies of client code from exactly these.
         state.storage_roots =
             Arc::new(crate::client_source::storage::StorageRoots::from_environment());
+        // The ONE place the real scheduler entry host is installed (#794): the owner's home
+        // folder, the `camerata` program beside this server and `launchctl` on the Mac.
+        state.scheduler = Arc::new(crate::scheduler_entry::SchedulerHost::production());
         // (The production credential store, the OS keychain, was installed at the top of this
         // function so the provider could be chosen from the GitHub token saved in the app.)
         // NOTE: the Anthropic API key is deliberately NOT copied into process env here (or
@@ -1700,6 +1723,20 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/projects/:id/scan-exclusions/remove",
             post(remove_scan_exclusion_handler),
+        )
+        // The scheduler entry (#794): one per Mac, installed and removed only on the owner's
+        // click in the Schedule health view.
+        .route(
+            camerata_api_types::scheduler_entry::ROUTE,
+            get(crate::scheduler_entry::routes::get_entry),
+        )
+        .route(
+            camerata_api_types::scheduler_entry::INSTALL_ROUTE,
+            post(crate::scheduler_entry::routes::install_entry),
+        )
+        .route(
+            camerata_api_types::scheduler_entry::REMOVE_ROUTE,
+            post(crate::scheduler_entry::routes::remove_entry),
         )
         // Every limit the console uses (#673): read and saved per project.
         .route(
@@ -2854,7 +2891,11 @@ pub(crate) async fn start_audit_job(
         // held (the run store, which holds the run's lock): its end is held until then.
         jobs.hold_end(&jid);
         let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
-        run_job_body_with_panic_guard(&jobs, &jid, async move {
+        // Boxed (#738): the panic guard, the agent override and the stage efforts each hold the
+        // body by value, and in a debug build every one of their poll frames keeps a slot the
+        // size of the whole body. Unboxed, those frames took over half of a 2 MiB worker's stack
+        // before the first stage ran.
+        let body = Box::pin(async move {
             // Held to the end of the body (normal end, cancel, panic): closes any row left running.
             let _sweep = sweep;
             if sources.is_empty() {
@@ -3029,7 +3070,9 @@ pub(crate) async fn start_audit_job(
             // producer the command line uses (#635), before the run is saved. A plan that cannot be
             // built stops the start, so the run never goes without the spend checkpoints the
             // command line's has. A resume starts from the checkpoint its earlier attempt left
-            // (`arm_checkpoint` below), as on the command line. No model call, no plan.
+            // (`arm_checkpoint` below), as on the command line. No model call, no plan. The same
+            // pre-flight gives the estimate the new run saves, as the command line's does (#852).
+            let mut preflight_estimate_usd = None;
             if resume_run.is_none()
                 && run_ai_review
                 && !matches!(
@@ -3037,15 +3080,29 @@ pub(crate) async fn start_audit_job(
                     crate::llm::BackendResolution::Blocked { .. }
                 )
             {
-                match Box::pin(crate::preflight::new_run_checkpoint_plan(
+                let calls = crate::preflight::NewRunCalls {
+                    backend: engagement_project
+                        .as_ref()
+                        .map(|p| p.backend)
+                        .unwrap_or_default(),
+                    batch: mode == crate::ai_audit::ScanMode::Batch,
+                    model: model.as_deref(),
+                    calibration_model: calibration_model.as_deref(),
+                    incremental: prior.is_some(),
+                };
+                match Box::pin(crate::preflight::new_run_preflight(
                     &run_controls,
                     &sources,
                     &selected,
                     corpus.as_ref(),
+                    &calls,
                 ))
                 .await
                 {
-                    Ok(plan) => run_controls.checkpoint.plan = plan,
+                    Ok(pf) => {
+                        run_controls.checkpoint.plan = pf.plan;
+                        preflight_estimate_usd = pf.estimate_usd;
+                    }
                     Err(why) => {
                         body_jobs.fail(&body_jid, why);
                         return;
@@ -3191,7 +3248,7 @@ pub(crate) async fn start_audit_job(
                     models: models_record,
                     ai_scan_key,
                     args: request_json,
-                    estimate_usd: None,
+                    estimate_usd: preflight_estimate_usd,
                     include_alternatives: corpus.is_some(),
                     origin: rs::RunOrigin::Cockpit,
                     restarted_from: restarted_from.clone(),
@@ -3517,11 +3574,11 @@ pub(crate) async fn start_audit_job(
                 // rows only after enrichment, so the live view never shows an unlabelled row. The
                 // wait is bounded: both feeds share `vuln_intel::ENRICHMENT_BUDGET` (45 s), after
                 // which a feed counts as failed (cache, or not checked) and the rows are released.
-                crate::vuln_intel::enrich_dependency_findings(
+                Box::pin(crate::vuln_intel::enrich_dependency_findings(
                     &mut report,
                     runtime_rows_in,
                     &osv_runs,
-                )
+                ))
                 .await;
                 if report.findings.len() > runtime_rows_in {
                     body_jobs.add_findings(&body_jid, report.findings[runtime_rows_in..].to_vec());
@@ -3568,50 +3625,56 @@ pub(crate) async fn start_audit_job(
                     run_control.clone(),
                     Box::pin(crate::checkpoint::with_run_checkpoints(
                         run_store.as_ref().map(|s| s.checkpoint_dir()),
-                        crate::prompt_frame::with_seed(token_seed, Box::pin(async {
-                            // Rule fit (#616), before the group reviewer so a fitted finding is
-                            // read with its library rule's group. A failed judge call is a failed
-                            // part, and an id left not judged holds the run.
-                            Box::pin(crate::rule_fit::judge::fit_invented_rules_in_scan(
-                                &mut report,
-                                model_seam,
-                                &review_controls,
-                                corpus.as_ref(),
-                                &selected,
-                                llm_backend == crate::llm::Backend::Cli,
-                                mode == crate::ai_audit::ScanMode::Batch,
-                                Some((&body_jobs, &body_jid)),
-                                Some((&transcripts, SCAN_AUDIT_KEY)),
-                            ))
-                            .await;
-                            // An app run's hold names the resume, not the command line's recheck
-                            // (#712).
-                            crate::rule_fit::mark_app_run(&mut report);
-                            Box::pin(crate::ai_audit::group_review::review_scan_report(
-                                &mut report,
-                                model_seam,
-                                &review_controls,
-                                &rules,
-                                llm_backend == crate::llm::Backend::Cli,
-                                mode == crate::ai_audit::ScanMode::Batch,
-                                Some((&body_jobs, &body_jid)),
-                                Some((&transcripts, SCAN_AUDIT_KEY)),
-                                corpus.as_ref(),
-                            ))
-                            .await;
-                            // The possible-duplicate check reads the Fix ids the group reviewer
-                            // just made; a failure of it is a note, never a failed part.
-                            Box::pin(crate::possible_duplicate::check::check_possible_duplicates(
-                                &mut report,
-                                model_seam,
-                                &review_controls,
-                                llm_backend == crate::llm::Backend::Cli,
-                                mode == crate::ai_audit::ScanMode::Batch,
-                                Some((&body_jobs, &body_jid)),
-                                Some((&transcripts, SCAN_AUDIT_KEY)),
-                            ))
-                            .await;
-                        })),
+                        crate::prompt_frame::with_seed(
+                            token_seed,
+                            Box::pin(async {
+                                // Rule fit (#616), before the group reviewer so a fitted
+                                // finding is read with its library rule's group. A failed judge
+                                // call is a failed part, and an id left not judged holds the run.
+                                Box::pin(crate::rule_fit::judge::fit_invented_rules_in_scan(
+                                    &mut report,
+                                    model_seam,
+                                    &review_controls,
+                                    corpus.as_ref(),
+                                    &selected,
+                                    llm_backend == crate::llm::Backend::Cli,
+                                    mode == crate::ai_audit::ScanMode::Batch,
+                                    Some((&body_jobs, &body_jid)),
+                                    Some((&transcripts, SCAN_AUDIT_KEY)),
+                                ))
+                                .await;
+                                // An app run's hold names the resume, not the command line's
+                                // recheck (#712).
+                                crate::rule_fit::mark_app_run(&mut report);
+                                Box::pin(crate::ai_audit::group_review::review_scan_report(
+                                    &mut report,
+                                    model_seam,
+                                    &review_controls,
+                                    &rules,
+                                    llm_backend == crate::llm::Backend::Cli,
+                                    mode == crate::ai_audit::ScanMode::Batch,
+                                    Some((&body_jobs, &body_jid)),
+                                    Some((&transcripts, SCAN_AUDIT_KEY)),
+                                    corpus.as_ref(),
+                                ))
+                                .await;
+                                // The possible-duplicate check reads the Fix ids the group
+                                // reviewer just made; a failure of it is a note, never a failed
+                                // part.
+                                Box::pin(
+                                    crate::possible_duplicate::check::check_possible_duplicates(
+                                        &mut report,
+                                        model_seam,
+                                        &review_controls,
+                                        llm_backend == crate::llm::Backend::Cli,
+                                        mode == crate::ai_audit::ScanMode::Batch,
+                                        Some((&body_jobs, &body_jid)),
+                                        Some((&transcripts, SCAN_AUDIT_KEY)),
+                                    ),
+                                )
+                                .await;
+                            }),
+                        ),
                     )),
                 )
                 .await;
@@ -3736,8 +3799,8 @@ pub(crate) async fn start_audit_job(
             }
 
             body_jobs.finish(&body_jid, report);
-        })
-        .await;
+        });
+        run_job_body_with_panic_guard(&jobs, &jid, body).await;
         jobs.release_end(&jid);
     };
     tokio::spawn(crate::ai_audit::with_run_stage_efforts(
@@ -5569,6 +5632,12 @@ mod cockpit_stop_resume_tests;
 
 #[cfg(test)]
 mod app_preflight_plan_tests;
+
+#[cfg(test)]
+mod app_job_stack_tests;
+
+#[cfg(test)]
+mod restart_spend_tests;
 
 #[cfg(test)]
 mod greenfield_lock_tests;

@@ -505,7 +505,9 @@ fn the_entry_path_is_the_label_under_the_home_launch_agents_folder() {
     let entry = default_entry();
     assert_eq!(
         entry.path,
-        PathBuf::from("/Users/auditor/Library/LaunchAgents/dev.camerata.schedule-run-due.plist")
+        PathBuf::from(
+            "/Users/auditor/Library/LaunchAgents/com.cantusworks.camerata.scheduler.plist"
+        )
     );
     assert!(entry
         .path
@@ -519,16 +521,35 @@ fn the_entry_path_is_the_label_under_the_home_launch_agents_folder() {
         build_launchd_entry(&inputs(PROGRAM, 60, LOG_FOLDER, "/Users/auditor/")).expect("valid");
     assert_eq!(
         entry.path,
-        PathBuf::from("/Users/auditor/Library/LaunchAgents/dev.camerata.schedule-run-due.plist")
+        PathBuf::from(
+            "/Users/auditor/Library/LaunchAgents/com.cantusworks.camerata.scheduler.plist"
+        )
     );
 }
 
+/// PO ruling 1 on #794 (2026-12-07): reverse DNS of the owned domain, locked before the install
+/// part ships, because a label cannot be renamed without stranding installed entries.
 #[test]
-fn the_label_is_in_the_repository_dev_camerata_form() {
-    assert!(LABEL.starts_with("dev.camerata."));
+fn the_label_is_the_ruled_reverse_dns_of_the_owned_domain() {
+    assert_eq!(LABEL, "com.cantusworks.camerata.scheduler");
+    assert!(
+        !LABEL.starts_with("dev.camerata."),
+        "dev.camerata.* is the developer tooling namespace on the same Mac"
+    );
     assert!(LABEL
         .chars()
         .all(|c| c.is_ascii_lowercase() || c == '.' || c == '-'));
+}
+
+#[test]
+fn the_entry_file_of_a_home_is_the_built_entry_path() {
+    let entry = default_entry();
+    assert_eq!(entry_file(Path::new(HOME)), entry.path);
+    assert_eq!(
+        entry_file(Path::new("/Users/auditor/")),
+        entry.path,
+        "a trailing slash places the file in the same place"
+    );
 }
 
 #[test]

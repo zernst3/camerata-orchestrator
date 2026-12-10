@@ -2960,8 +2960,34 @@ impl crate::ai_audit::agent_finder::api_agent::FinderWire for DroppingFinderWire
     }
 }
 
+/// How the agent finder's one minute step ended in the Stop test (#901).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FinderStepEnd {
+    /// Dropped while held: the Stop woke the network wait.
+    WokenByTheStop,
+    /// Held to its release: nothing woke the wait, and the test let it go.
+    Released,
+}
+
+/// Held across the agent finder's one minute step. Dropped before the step was released, the
+/// Stop cut it short; the first end recorded is the one that counts.
+struct FinderStep {
+    ended: Arc<std::sync::OnceLock<FinderStepEnd>>,
+}
+
+impl Drop for FinderStep {
+    fn drop(&mut self) {
+        let _ = self.ended.set(FinderStepEnd::WokenByTheStop);
+    }
+}
+
 /// The cockpit's Stop while the agent finder waits out the network (#582, #583): the agent's wait
 /// honors the run's control, so the waiting piece never sends again and no other piece sends.
+///
+/// The pause holds the one minute step until the test releases it, so only the Stop waking the
+/// wait can end it while the test watches: past the mark taken a second and a half after the
+/// Stop, and with no clock that a slow run could outlast (#901). The test asserts the Stop cut
+/// the step short, so a Stop that only refused the next send, after the step ran out, fails.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
 async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_more() {
@@ -2972,10 +2998,14 @@ async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_mo
     let job: Arc<std::sync::OnceLock<(crate::jobs::JobStore, String)>> = Arc::default();
     let wire = Arc::new(DroppingFinderWire::default());
     let canceled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let step_end: Arc<std::sync::OnceLock<FinderStepEnd>> = Arc::default();
+    let release = Arc::new(tokio::sync::Notify::new());
     let pause: crate::ai_audit::agent_finder::api_agent::PauseFn = {
         let (job, canceled, settled) = (job.clone(), canceled.clone(), wire.settled.clone());
+        let (step_end, release) = (step_end.clone(), release.clone());
         Arc::new(move |d| {
             let (job, canceled, settled) = (job.clone(), canceled.clone(), settled.clone());
+            let (step_end, release) = (step_end.clone(), release.clone());
             Box::pin(async move {
                 // Keyed on the one minute step (#830): the finder's quick retries are jittered
                 // (a 30 second retry can come out above 30 seconds), its network steps are not,
@@ -2998,7 +3028,14 @@ async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_mo
                 });
                 // What the cockpit's Stop does (`routes::onboarding`).
                 jobs.cancel(id);
-                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                // Held until the Stop wakes the wait (this future is dropped) or the test lets it
+                // go: never by a clock, so the step cannot end before the mark on its own.
+                let step = FinderStep {
+                    ended: step_end.clone(),
+                };
+                release.notified().await;
+                let _ = step_end.set(FinderStepEnd::Released);
+                drop(step);
             })
         })
     };
@@ -3023,8 +3060,31 @@ async fn the_cockpit_stop_during_the_agent_finders_network_wait_sends_nothing_mo
         scan_rig_hooked("down", true, Some(&hook)),
     )
     .await;
-    // The job reads "cancelled" at once; wait for the agent's sends to stay quiet.
+    // The job reads "cancelled" at once. A working Stop wakes the held step within its cancel
+    // poll; one that does not leaves it held, and the test lets it go only at the deadline.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while step_end.get().is_none() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    if step_end.get().is_none() {
+        assert!(
+            canceled.load(Ordering::SeqCst),
+            "the agent finder never reached its one minute network wait step"
+        );
+        // `notify_one` keeps its permit for a step not yet waiting, so the release is not lost.
+        release.notify_one();
+        let released_by = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while step_end.get().is_none() && std::time::Instant::now() < released_by {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+    assert_eq!(
+        step_end.get().copied(),
+        Some(FinderStepEnd::WokenByTheStop),
+        "the Stop did not wake the agent finder's network wait: its one minute step was held \
+         until the test let it go"
+    );
+    // Then wait for the agent's sends to stay quiet.
     while !wire.settled.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }

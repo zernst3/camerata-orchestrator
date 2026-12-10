@@ -19,6 +19,10 @@
 //! [`rules_with_invalid_framework_refs`] and [`rules_with_stale_framework_refs`]. Both are pure
 //! functions of the corpus, the registry and a `today` the caller passes in, and both report
 //! every problem as `"<rule id>: [[frameworks]][<i>] <what is wrong>"`, sorted.
+//!
+//! The stale gate trips on a calendar day, so [`framework_due_report`] (#921, `frameworks/due.rs`)
+//! lists every mapping and registry entry inside its warning lead before it does; `camerata corpus
+//! check` prints it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -27,6 +31,12 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{days_from_civil, parse_ymd, CorpusFreshness, RuleSet};
+
+mod due;
+pub use due::{
+    format_framework_due, framework_due_report, FrameworkDue, FrameworkDueReport,
+    FrameworkDueSubject, FrameworkNotAged,
+};
 
 /// One framework mapping on a rule: a `[[frameworks]]` block.
 ///

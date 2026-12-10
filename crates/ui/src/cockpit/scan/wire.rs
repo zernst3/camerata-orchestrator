@@ -327,6 +327,22 @@ pub(in crate::cockpit) struct DeepReportView {
 pub(in crate::cockpit) struct CoverageNoteView {
     pub tool: String,
     pub message: String,
+    /// The repository the note is about (`CoverageNote::repo`), so the scan results panel can say
+    /// which one on a scan of several (#894). `None` for a note about the whole scan, or one
+    /// stored before notes carried their repository.
+    #[serde(default)]
+    pub repo: Option<String>,
+}
+
+impl CoverageNoteView {
+    /// The repository the panel names on this note: `None` when the note carries none (a blank one
+    /// is none), so the panel never shows an empty or guessed name.
+    pub fn named_repo(&self) -> Option<&str> {
+        self.repo
+            .as_deref()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+    }
 }
 
 /// One audited repo's git identity, mirroring `camerata_server::onboard::AuditedRef` on the

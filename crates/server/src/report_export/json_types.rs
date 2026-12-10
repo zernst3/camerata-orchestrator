@@ -301,9 +301,6 @@ pub struct ExecutiveSummaryJson {
     pub do_next: usize,
     pub plan: usize,
     pub accepted: usize,
-    /// Rows with no ruling or a Confirmed one, less the held rows: a legacy row tally no client
-    /// sentence prints, neither the open nor the to do of `review_tree/places.rs`.
-    pub open: usize,
     /// W6: one explicit sentence per audit pass that FAILED or timed out this run (e.g. the
     /// alternative-recommendation pass hitting the CLI hang timeout) — see
     /// `failed_pass_disclosures`'s doc comment. Empty on the happy path. Rendered in the

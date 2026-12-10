@@ -320,9 +320,12 @@ applies to this repository's code, not just the agents'. What is enforced today,
 every push and pull request, by `.github/workflows/ci.yml`:
 
 - **`unsafe_code = "forbid"`**, workspace-wide. Set in the `[workspace.lints.rust]`
-  table and opted into by every crate (`[lints] workspace = true`). Unsafe code
-  cannot land; it is a compile error, not a review note. The codebase has zero
-  unsafe blocks, so this is a kept promise, not an aspiration.
+  table and opted into by every crate (`[lints] workspace = true`) but one. Unsafe
+  code cannot land; it is a compile error, not a review note. The one exception is
+  owner approved: `crates/sighup-probe` holds a single read-only `sigaction` block
+  (it reads whether SIGHUP was ignored at start), with `unsafe_code = "deny"` and one
+  allow on that block. Its test `tests/unsafe_pin.rs` fails if `unsafe` appears in
+  any other crate or a second time in that one.
 - **Zero warnings.** CI runs `cargo clippy --workspace --all-targets -- -D warnings`.
   Any clippy or rustc warning fails the build. This is the standard serious-Rust
   bar, enforced, not assumed.

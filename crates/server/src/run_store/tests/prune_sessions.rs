@@ -104,3 +104,62 @@ fn a_run_with_no_list_is_cleaned_up_as_before() {
     let deleted = prune_runs_in_with(&root, "p", 3, None);
     assert_eq!(deleted, ["20261002", "20261001"]);
 }
+
+/// #940: a session listed while the cleanup removes the run (a recheck of the run writes to its
+/// list without the run's lock) is never lost with the folder. The write is put part way through
+/// (the list open, about to append) when the cleanup reaches the run; the cleanup waits for it
+/// under the list's lock, re-reads the list, finds the new id and keeps the run.
+#[test]
+fn cleanup_keeps_a_run_whose_list_names_a_session_written_while_it_was_removed() {
+    use camerata_llm::session_sink::{list_hooks, ListPoint, ListRole};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Mutex};
+
+    const S3: &str = "33333333-3333-4333-8333-333333333333";
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, claude) = (tmp.path().join("runs"), tmp.path().join("claude"));
+    let files = five_runs(&root, &claude, &[("-a", S1)]);
+    let list = root.join("20261001").join(SESSION_LIST_FILE);
+
+    let (said, heard) = mpsc::channel::<()>();
+    let (go, wait_go) = mpsc::channel::<()>();
+    let wait_go = Mutex::new(wait_go);
+    let let_go = go.clone();
+    let first = AtomicBool::new(true);
+    let _hook = list_hooks::set(&list, move |point| match point {
+        ListPoint::Appending if first.swap(false, Ordering::SeqCst) => {
+            said.send(()).unwrap();
+            let _ = wait_go.lock().unwrap().recv();
+        }
+        ListPoint::Waiting(ListRole::Delete) => {
+            let _ = let_go.send(());
+        }
+        _ => {}
+    });
+    let writer = {
+        let list = list.clone();
+        std::thread::spawn(move || {
+            SessionSink::journaled(list).try_record(ModelSession {
+                session_id: S3.to_string(),
+                cwd: "/work".to_string(),
+                created_at: String::new(),
+            })
+        })
+    };
+    heard.recv().unwrap();
+    let deleted = prune_runs_in_with(&root, "p", 3, Some(&claude));
+    let _ = go.send(());
+    writer.join().unwrap().unwrap();
+
+    assert!(files.iter().all(|f| !f.exists()), "the listed session went");
+    assert!(
+        !deleted.contains(&"20261001".to_string()),
+        "the run that names a new session is kept: {deleted:?}"
+    );
+    let ids: Vec<String> = camerata_llm::session_sink::read_session_list(&list)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.session_id)
+        .collect();
+    assert_eq!(ids, [S1, S3], "no id is lost");
+}
