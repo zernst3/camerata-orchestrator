@@ -330,3 +330,62 @@ fn the_held_line_leaving_after_a_decision_moves_nothing() {
     assert_unmoved("the held line leaving", &before, &tops(&stack));
     stack.assert_no_model_calls();
 }
+
+/// #799: the reload that follows a decision keeps the site table and the pane on the page. It
+/// used to empty the open sub-group's rows until the new page came in: the table gave way to
+/// "Loading sites" and the pane to "Select a site", the page grew shorter, the browser pulled a
+/// scrolled view back up and every control moved, if only for a moment. The final layout reads
+/// the same either way, so this watches the page while the reload runs.
+#[test]
+fn the_reload_after_a_decision_keeps_the_table_and_the_pane_on_the_page() {
+    let model = Model::load();
+    let stack = Stack::open(Seed::Moved);
+    let decided = moved_place(&model, "sql-03");
+    open_sql_subgroup(&stack);
+    stack.click(".site-row .col-loc", &decided);
+    stack.wait_for(
+        "the stale decision",
+        "T.count('.site-detail-decision .site-detail-line-action') === 2",
+    );
+    stack.settle(stack.mark(), &[]);
+    // Note every table and pane taken off the page, and every loading or empty line put on it,
+    // from here on.
+    stack.js(
+        "(() => {
+            window.__left = [];
+            const named = (n, sel) => n.nodeType === 1 && (n.matches(sel) || n.querySelector(sel));
+            new MutationObserver(ms => {
+                for (const m of ms) {
+                    for (const n of m.removedNodes) {
+                        if (named(n, '.site-table')) window.__left.push('the site table left');
+                        if (named(n, '.site-detail')) window.__left.push('the pane left');
+                    }
+                    for (const n of m.addedNodes) {
+                        if (named(n, '.sites-loading')) window.__left.push('a loading line came: ' + n.textContent);
+                        if (named(n, '.pane-empty')) window.__left.push('an empty pane came: ' + n.textContent);
+                    }
+                }
+            }).observe(document.querySelector('.app-root'), { childList: true, subtree: true });
+            return 1;
+        })()",
+    );
+
+    stack.click("#site-detail-decide-confirmed", "Confirmed");
+    // The reload after the write: the stale decision leaves and the detail reads what the
+    // decision replaced.
+    stack.wait_for(
+        "the stale decision to leave",
+        "T.count('.site-detail-decision .site-detail-line-action') === 0",
+    );
+    stack.wait_for(
+        "the replaces line",
+        "T.count('.site-detail-replaces') === 1",
+    );
+    stack.settle(stack.mark(), &[]);
+    assert_eq!(
+        stack.js_string("window.__left.join('; ')"),
+        "",
+        "the reload after the decision took the table or the pane off the page"
+    );
+    stack.assert_no_model_calls();
+}

@@ -1484,7 +1484,8 @@ buttons, not above the fields. A line that leaves on the reload after your decis
 buttons, a chip of the head) keeps its room, empty, until you open another site. The bar above the
 Tree and the Escalations lanes keeps its place the same way, and the offer a group decision leaves
 (**Apply to them too**, **Keep their own**) appears beside its undo bar, not under it, so neither
-moves the columns.
+moves the columns. While the page reloads after a write, the open sites table and the pane keep
+what they show until the new page is in; no "Loading sites" line takes their place.
 
 **A fresh decision on a row with a stale decision.** A row whose code moved shows its earlier
 decision as stale. Pressing a decision on it (Confirmed, Ignored, Tech debt, False positive or a

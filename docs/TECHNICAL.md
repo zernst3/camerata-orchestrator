@@ -6831,6 +6831,14 @@ the reviewer's own write, each of which could turn a quick second press into ano
   after a write can leave the lane with no focused site for a moment, which unmounts the pane; a
   memory the pane held was lost with it, the head lost a chip's line and the browser's scroll
   anchoring moved the whole pane on a scrolled page.
+- **The table and the pane leaving during the reload.** `TreeState::reload_under`
+  (`crates/ui-core/src/tree/state.rs`) used to drop the rows of every open sub-group under the
+  written node until the new page came in. For that moment the table gave way to "Loading sites"
+  and the pane to "Select a node or a site.", the page grew shorter, the browser pulled a scrolled
+  view back up and every control moved. It now keeps the rows and marks the entry `refreshing`:
+  `SiteTable` draws the rows it has, shows no "Loading the next sites" line and keeps the "Show
+  more" button in its place (a press asks for nothing while the page is loading). `apply_page`
+  replaces the rows and `apply_failure` clears the mark.
 
 `.pane-kept` is `visibility: hidden; pointer-events: none`. Not covered: a field value whose
 height changes with the edit it shows, a chip or line that arrives with new words and a decision
@@ -6842,7 +6850,13 @@ Tests: `crates/ui-core/src/edits/anchor.rs` (what `PaneMemory` keeps), the real 
 button, every decision button and the first table row before the press and once the reload has
 settled, for the undo bar and the stale edit (Reapply), the notice (Discard), the dock with the kept
 offer (Confirm all), the held line (Confirmed on a held critical row) and the stale decision
-(Confirmed on a moved row).
+(Confirmed on a moved row). A sixth watches the page while the reload after a decision runs and
+fails if the table or the pane leaves it, or a loading or empty line arrives;
+`a_reload_keeps_the_rows_on_screen_until_the_new_page_lands` in `crates/ui-core/src/tree/state.rs`
+checks the state the same way. `pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere`
+in `crates/ui/tests/clickthrough.rs` reads the bar's place once the first press has landed: the
+harness scrolls a target to the middle of the view before it presses, and the second press of a
+double click lands where the pointer is after that scroll.
 
 ### A fresh decision names the stale decision it replaces (#798)
 

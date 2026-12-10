@@ -628,14 +628,18 @@ fn SiteTable(
                             }
                         }
                     },
-                    Load::Loading if !first_load => rsx! {
+                    // A refresh after a write keeps the rows and says nothing: a line that came
+                    // and went under the table would move the tree below it (#799).
+                    Load::Loading if !first_load && !loaded.refreshing => rsx! {
                         p { class: "sites-loading", "Loading the next sites" }
                     },
                     _ => rsx! {},
                 }
             }
             if let Some(label) = more_label {
-                if loaded.load == Load::Idle {
+                // Kept through a refresh after a write, so the tree below does not move; a press
+                // then asks for nothing until the page is in (`request_more`).
+                if loaded.load == Load::Idle || loaded.refreshing {
                     div { class: "sites-more",
                         button {
                             class: "btn-edit-sm",

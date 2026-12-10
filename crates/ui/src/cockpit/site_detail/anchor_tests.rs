@@ -339,7 +339,7 @@ fn the_room_of_lines_that_left_survives_the_pane_being_drawn_again() {
     MOUNTED.with(|m| *m.borrow_mut() = true);
     let mut vdom = VirtualDom::new(lane);
     vdom.rebuild_in_place();
-    let mut redraw = |vdom: &mut VirtualDom| {
+    let redraw = |vdom: &mut VirtualDom| {
         vdom.mark_dirty(ScopeId::APP);
         let _ = vdom.render_immediate_to_vec();
         dioxus_ssr::render(vdom)
