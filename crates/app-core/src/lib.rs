@@ -15,6 +15,7 @@ pub mod escalation;
 pub mod fix_family;
 pub mod fix_state;
 pub mod inspection_schedule;
+pub mod launchd_drift;
 pub mod launchd_entry;
 pub mod lifecycle;
 pub mod project;
