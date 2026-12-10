@@ -425,7 +425,7 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
     // nothing re-runs after the popover opens.
     let mut button_el = use_signal(|| None::<std::rc::Rc<MountedData>>);
     let mut place = use_signal(|| (0.0_f64, 0.0_f64));
-    let change_for_mount = change_id.clone();
+    let change_for_click = change_id.clone();
     rsx! {
         span {
             class: "queue-opt",
@@ -447,7 +447,9 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                 "aria-expanded": "{open()}",
                 title: "The option this rule is evaluated against. Open it to see why, or to change it.",
                 onmounted: move |e| button_el.set(Some(e.data())),
-                onclick: move |_| async move {
+                onclick: move |_| {
+                    let change = change_for_click.clone();
+                    async move {
                     if open() {
                         open.set(false);
                         return;
@@ -458,6 +460,14 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                         }
                     }
                     open.set(true);
+                    // The popover is not in the page yet: this logs the move (and tries it), and
+                    // the script keeps trying for a moment until the Change select exists.
+                    super::viewer::focus_element(&change);
+                    dioxus::document::eval(&format!(
+                        "var n=0,t=setInterval(function(){{var e=document.getElementById('{change}');\
+                         if(e){{e.focus();clearInterval(t);}}else if(++n>40)clearInterval(t);}},25);"
+                    ));
+                }
                 },
                 "{label}"
             }
@@ -473,7 +483,6 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                     id: "{header_control_id(\"pop\", &group_slug)}",
                     class: "queue-opt-pop",
                     style: "top: {place().0}px; left: max(0px, calc({place().1}px - 360px)); max-height: calc(100vh - {place().0}px - 8px);",
-                    onmounted: move |_| super::viewer::focus_element(&change_for_mount),
                     role: "dialog",
                     "aria-label": "Options for {rule_id}",
                     RuleAlternativeControls {

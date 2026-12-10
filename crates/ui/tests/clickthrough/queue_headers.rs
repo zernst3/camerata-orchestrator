@@ -223,6 +223,11 @@ fn the_option_popover_opens_unclipped_and_esc_and_the_backdrop_close_it() {
         ),
         "the open popover is not clipped: its Change select is the topmost element at its centre"
     );
+    // Opening it moved the keyboard inside: the Change select has the focus.
+    stack.wait_for(
+        "the focus in the popover",
+        "document.activeElement && document.activeElement.closest('.queue-opt-pop') !== null",
+    );
     stack.key("Escape");
     stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
     assert!(
