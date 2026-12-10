@@ -6752,6 +6752,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .scan-coverage-notes-title { font-size: 12px; font-weight: 700; color: var(--ink); margin: 0 0 2px; }
 .scan-coverage-note { display: flex; gap: 8px; align-items: baseline; font-size: 12px; }
 .scan-coverage-note-tool { font-weight: 700; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.scan-coverage-note-repo { font-weight: 600; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .scan-coverage-note-msg { color: var(--ink-soft); }
 
 /* `.test-flag` was the "Test" chip the removed "Needs review" cell renderer drew for an

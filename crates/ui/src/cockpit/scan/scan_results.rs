@@ -1279,6 +1279,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     for note in report.coverage_notes.iter() {
                         div { class: "scan-coverage-note",
                             span { class: "scan-coverage-note-tool", "{note.tool}" }
+                            // #894: the repository the note is about, so a scan of several says
+                            // which one.
+                            if let Some(repo) = note.named_repo() {
+                                span { class: "scan-coverage-note-repo", "{repo}" }
+                            }
                             span { class: "scan-coverage-note-msg", " — {note.message}" }
                         }
                     }
