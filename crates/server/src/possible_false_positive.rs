@@ -237,9 +237,15 @@ fn in_test_code_only(f: &Finding) -> bool {
 /// faults read as style. Only a `Deviation` row is a convention's: the convention pass tags a
 /// finder row that departs from the standard as one, and a row that does not depart as a
 /// `Defect`. A row with no kind is a finder row that pass never tagged, so it is not a departure.
+///
+/// A row a deterministic checker wrote under a rule with options is counted toward the
+/// departures and written as a `Deviation` too (`conventions::tag`), but the checker is sure of
+/// it: it never carries this doubt. The convention engine's own departure rows
+/// (`conventions::CONVENTION_PLACE_CAPTURE`) are the departures this reason is for, so they keep it.
 fn convention_rule_at_medium_or_higher(f: &Finding) -> bool {
     use camerata_api_types::audit::FindingKind;
     matches!(f.kind, Some(FindingKind::Deviation(_)))
+        && (!is_deterministic(f) || crate::conventions::is_engine_departure(f))
         && crate::ai_audit::is_convention_rule_row(f)
         && rank(&f.severity) >= rank("medium")
 }
@@ -291,3 +297,5 @@ mod tests;
 
 #[cfg(test)]
 mod agent_tests;
+#[cfg(test)]
+mod convention_tests;
