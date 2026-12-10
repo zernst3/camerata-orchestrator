@@ -274,6 +274,17 @@ fn review_a_constant_with_only_a_computed_key_is_not_a_later_key() {
     }
 }
 
+/// A dict with only a computed key and a `**` after it has no `model` key to replace: the
+/// reason stays "computed at runtime", not "spreads another object after its `model` key"
+/// (round 2 review of PR 961).
+#[test]
+fn review_python_a_computed_key_then_a_splat_is_no_spread_after_the_model_key() {
+    let site = one("app/a.py", fixture!("computed_key_then_splat.py"));
+    let reason = model_reason(&site);
+    assert!(reason.contains("computed at runtime"), "{reason}");
+    assert!(!reason.contains("spreads"), "{reason}");
+}
+
 /// The fix keeps item 4: a computed key after the model key still gives an entry on a receiver
 /// the file does not construct, with the model not determined.
 #[test]

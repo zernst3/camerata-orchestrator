@@ -467,17 +467,18 @@ fn dict_value<'t>(dict: Node<'t>, key: &str, source: &str) -> DictEntry<'t> {
         }
     });
     match found {
+        // A computed key with no pair of `key` before it is no later key, and a `**` after it
+        // replaces no `key`: the key is missing, as it was before #872. Tried before the splat
+        // arm so the reason does not name a `key` the dict lacks (round 2 review of PR 961).
+        Some((at, DictEntry::ComputedKey)) if !names_key_before(&members[..at], key, source) => {
+            DictEntry::Missing
+        }
         Some((at, _))
             if members[at + 1..]
                 .iter()
                 .any(|m| m.kind() == "dictionary_splat") =>
         {
             DictEntry::Replaced
-        }
-        // A computed key with no pair of `key` before it is no later key: the key is missing,
-        // as it was before #872.
-        Some((at, DictEntry::ComputedKey)) if !names_key_before(&members[..at], key, source) => {
-            DictEntry::Missing
         }
         Some((_, entry)) => entry,
         None => DictEntry::Missing,
