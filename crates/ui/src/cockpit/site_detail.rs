@@ -1328,7 +1328,8 @@ pub(crate) struct DetailCtl {
 }
 
 /// One controller for the lane that calls this. `on_changed` runs after every write that
-/// succeeds; `on_closed` runs when a form closes, so the lane can focus its region again.
+/// succeeds, and after a refusal that says the row was out of date (#798); `on_closed` runs when
+/// a form closes, so the lane can focus its region again.
 pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> DetailCtl {
     let from_context = use_context::<ReviewApi>();
     let api = use_signal(|| from_context.clone());
@@ -1530,6 +1531,11 @@ impl DetailCtl {
                     this.on_closed.call(());
                 }
                 Err(message) => {
+                    // The row's stale decision changed since it was read (a merge over it): the
+                    // lane reads the row again so the next try sends what it is now (#798).
+                    if camerata_ui_core::edits::replaces::read_again_after(&message) {
+                        this.on_changed.call(());
+                    }
                     let mut mode = this.mode;
                     let shown = mode.peek().clone();
                     mode.set(shown.with_error(message));
@@ -1575,10 +1581,17 @@ impl DetailCtl {
                 notice.set(outcome.notice);
                 self.on_changed.call(());
             }
-            Err(message) => notice.set(Some(DetailNotice {
-                warn: true,
-                text: message,
-            })),
+            Err(message) => {
+                // A Reapply of a stale decision that another tab decided or discarded meanwhile:
+                // the lane reads the row again, so the stale line it showed goes (#798).
+                if camerata_ui_core::edits::replaces::read_again_after(&message) {
+                    self.on_changed.call(());
+                }
+                notice.set(Some(DetailNotice {
+                    warn: true,
+                    text: message,
+                }));
+            }
         }
     }
 
@@ -1722,6 +1735,14 @@ impl RulingsDone {
         let tail = camerata_ui_core::edits::replaces::replaced_count_sentence(self.replaced)?;
         let head = camerata_ui_core::tree::batch::TreeUndo::for_batch("", self.decided, state, 0);
         Some(format!("{} {tail}", head.message))
+    }
+
+    /// Whether a refusal says a row was out of date (#798), so the lane must read its rows again
+    /// even when nothing was decided.
+    pub(crate) fn reads_again(&self) -> bool {
+        self.refused
+            .iter()
+            .any(|m| camerata_ui_core::edits::replaces::read_again_after(m))
     }
 }
 

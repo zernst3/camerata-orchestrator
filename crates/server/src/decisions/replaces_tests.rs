@@ -298,3 +298,45 @@ async fn a_group_decision_links_each_row_it_writes_over_a_stale_decision() {
         "a row with nothing waiting replaces nothing"
     );
 }
+
+/// The merge route writes a Merged-into decision too: on a moved row with a stale decision
+/// waiting it names the one it replaces, as `/decisions` does, and never retires it silently.
+#[tokio::test]
+async fn a_merge_on_a_moved_row_records_the_stale_decision_it_replaces() {
+    let (state, app, pid) = app_with_project();
+    let (_, new_key, earlier_id, second) = moved_after_a_decision(&state, &app, &pid).await;
+    let target = second
+        .report
+        .findings
+        .iter()
+        .find(|f| f.path == "src/b.rs")
+        .unwrap()
+        .site_key
+        .clone();
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/merge"),
+        Some(serde_json::json!({
+            "key": new_key,
+            "target": target,
+            "reason": "the same secret read twice",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let merged: Decision = serde_json::from_value(body).unwrap();
+    assert_eq!(merged.state, DecisionState::MergedInto(target));
+    assert_eq!(
+        merged.replaces.as_deref(),
+        Some(earlier_id.as_str()),
+        "the merge names the stale decision it replaces"
+    );
+
+    // The earlier record and its reason stay in the file; the stale one no longer shows.
+    let after = standings(&app, &pid).await;
+    let kept = after.decisions.iter().find(|d| d.id == earlier_id).unwrap();
+    assert_eq!(kept.reason, EARLIER_REASON);
+    let s = after.standings.iter().find(|s| s.key == new_key).unwrap();
+    assert!(s.stale.is_none(), "{s:?}");
+}

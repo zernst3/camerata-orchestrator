@@ -1499,7 +1499,9 @@ its bar adds "N of them replace an earlier decision." **Reapply** and **Discard*
 before. If the stale decision a row showed is no longer the one waiting on it when the decision
 reaches the server (someone else decided or discarded it meanwhile), nothing is recorded and the
 app says: "The earlier decision this row showed is no longer the one waiting on it. Nothing was
-recorded. Read the row again and decide."
+recorded. Read the row again and decide." The lane reads its rows again at once, so the row shows
+what is waiting on it now and your next decision goes through. A **Merge into** on such a row
+names the stale decision it replaces the same way.
 
 **Merge into (key M).** Opens "Merge this site into another (the row stays in the tree)". Search by
 `path:line` or rule, pick the target, give a reason ("Why these are one problem (required)").

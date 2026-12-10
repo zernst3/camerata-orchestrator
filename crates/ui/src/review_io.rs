@@ -262,6 +262,14 @@ pub fn refusal_message(status: u16, body: &[u8]) -> String {
     {
         return FIX_WAS_SPLIT_MESSAGE.to_string();
     }
+    // The row's stale decision changed since it was read (#798): the lanes know these words and
+    // read the row again, so they are the shared ones whatever the body says.
+    if serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| {
+        v.get("code").and_then(|c| c.as_str())
+            == Some(camerata_api_types::decisions::REPLACES_CHANGED_CODE)
+    }) {
+        return camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE.to_string();
+    }
     if let Ok(e) = serde_json::from_slice::<ReviewViewError>(body) {
         return e.message;
     }

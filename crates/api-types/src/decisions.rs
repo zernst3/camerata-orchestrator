@@ -553,6 +553,15 @@ pub struct RevokeResp {
     pub revoked_at: String,
 }
 
+/// The code of the refusal of a site decision whose `replaces` names a stale decision that is no
+/// longer the one waiting on the row (#798): another tab or person decided or discarded it since
+/// the row was read. The app reads the lane again on it, so the next press sees the row as it is.
+pub const REPLACES_CHANGED_CODE: &str = "replaces_changed";
+
+/// The words of that refusal, the same on the server and in the app.
+pub const REPLACES_CHANGED_MESSAGE: &str = "The earlier decision this row showed is no longer the \
+     one waiting on it. Nothing was recorded. Read the row again and decide.";
+
 /// The body of every refusal from the decision routes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionError {

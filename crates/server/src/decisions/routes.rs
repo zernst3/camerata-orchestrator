@@ -21,7 +21,7 @@ use super::{
     apply_to, disposition_state, translate_draft, Decision, DecisionCtx, DecisionError,
     DecisionRecorded, DecisionState, DecisionStoreError, DecisionsResp, DraftDisposition,
     MigrateDraftReq, MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp,
-    Scope, MIGRATED_BY,
+    Scope, MIGRATED_BY, REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
 };
 use crate::AppState;
 
@@ -159,7 +159,9 @@ fn moved_links(
 /// The stale decision waiting on each moved row of the latest run, by the row's key: the id of
 /// the earlier record [`apply_to`] shows beside it (D10). The one reading the detail and the
 /// review counts use, so what a decision replaces is exactly what the screen showed as stale.
-fn pending_stale(
+/// Every route that writes a site decision links through it (`post_decisions` and the merge
+/// route), so none retires a stale decision silently.
+pub(crate) fn pending_stale(
     state: &AppState,
     project_id: &str,
     latest: &crate::inspections::InspectionEntry,
@@ -277,9 +279,8 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 if pending.as_deref() != Some(sent) {
                     return refusal(
                         StatusCode::CONFLICT,
-                        "replaces_changed",
-                        "The earlier decision this row showed is no longer the one waiting on it. \
-                         Nothing was recorded. Read the row again and decide.",
+                        REPLACES_CHANGED_CODE,
+                        REPLACES_CHANGED_MESSAGE,
                     );
                 }
             }

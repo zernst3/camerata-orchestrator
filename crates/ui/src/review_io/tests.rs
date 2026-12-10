@@ -364,6 +364,24 @@ fn a_refusal_is_read_whatever_route_wrote_it() {
     );
 }
 
+/// #798: the refusal of a decision whose row's stale decision changed comes back in the shared
+/// words, which the lanes know and read the row again on.
+#[test]
+fn a_decision_refused_because_the_stale_decision_changed_says_the_shared_words() {
+    use camerata_api_types::decisions::{
+        DecisionError, REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
+    };
+    let body = serde_json::to_vec(&DecisionError {
+        ok: false,
+        code: REPLACES_CHANGED_CODE.to_string(),
+        message: "an older server's own wording".to_string(),
+    })
+    .unwrap();
+    let said = refusal_message(409, &body);
+    assert_eq!(said, REPLACES_CHANGED_MESSAGE);
+    assert!(camerata_ui_core::edits::replaces::read_again_after(&said));
+}
+
 #[test]
 fn a_decision_refused_because_its_fix_was_split_says_so_in_plain_words() {
     use camerata_api_types::decisions::DecisionError;

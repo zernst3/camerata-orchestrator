@@ -12,6 +12,14 @@ use camerata_api_types::review_view::SiteRow;
 
 use crate::tree::{decision_label, short_date, thousands};
 
+/// Whether a refused decision means the row the reviewer decided on is out of date: the server
+/// refused it because the stale decision it named is no longer the one waiting (another tab or
+/// person decided or discarded it). The lane then reads its rows again, so the next press sends
+/// what the row is now instead of being refused the same way.
+pub fn read_again_after(refusal: &str) -> bool {
+    refusal == camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE
+}
+
 /// The stale decision waiting on `row`, by id: the one a decision made on it now replaces. A row
 /// with a decision of its own shows nothing stale.
 pub fn pending_stale_id(row: &SiteRow) -> Option<String> {
@@ -89,6 +97,17 @@ mod tests {
     use super::*;
     use crate::tree::batch::TreeUndo;
     use crate::triage::TriageState;
+
+    #[test]
+    fn only_the_stale_decision_changed_refusal_reads_the_lane_again() {
+        assert!(read_again_after(
+            camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE
+        ));
+        assert!(!read_again_after(
+            "a decision on a group always needs a reason"
+        ));
+        assert!(!read_again_after(""));
+    }
 
     #[test]
     fn the_bar_names_the_decision_it_replaced_by_state_and_date() {

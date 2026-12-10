@@ -6875,7 +6875,18 @@ on a row with a stale decision waiting:
   `decision_request` (`crates/ui-core/src/edits.rs`). It is a cross-check, not the source: the
   server records its own answer, and when the request names a stale decision that is no longer the
   one waiting on the row it refuses with 409 `replaces_changed` and records nothing (fail closed).
-  A request that names none is recorded with the server's link.
+  A request that names none is recorded with the server's link. The code and its words are
+  `REPLACES_CHANGED_CODE` and `REPLACES_CHANGED_MESSAGE` in `crates/api-types/src/decisions.rs`;
+  `refusal_message` (`crates/ui/src/review_io.rs`) answers the shared words for that code.
+- On that refusal the lane reads its rows again (`read_again_after` in
+  `crates/ui-core/src/edits/replaces.rs`): the Tree's and the Escalations lane's site decision and
+  their stacked decisions (`RulingsDone::reads_again`) call the lane's `after_write`, and the
+  detail's own writes (merge, Reapply of a stale decision) call `on_changed`, which is the same
+  callback. Without it the row kept its out-of-date stale decision and every later press sent the
+  same `replaces` and was refused again. Any other refusal leaves the rows as they are.
+- The merge route (`post_merge` in `crates/server/src/edits/routes.rs`) writes a Merged-into
+  decision with the same link from `pending_stale`, so no route that writes a site decision
+  retires a stale one silently.
 - The earlier record stays in the file with its reason; the stale chip goes as before.
 - `GET /review/sites` fills `DecisionView.replaces` (`ReplacedDecisionView`: id, state, reason,
   `decided_at`) from the live record the decision names (`decision_of` in
@@ -6891,8 +6902,12 @@ on a row with a stale decision waiting:
 
 `PostDecisionsReq::Decide` is boxed: the request with `replaces` is several times the size of a
 migration. The wire format is unchanged. Tests: `crates/server/src/decisions/replaces_tests.rs`
-(store and route), `crates/ui/src/cockpit/tree/replaces_tests.rs` (the real tree lane: press
-Confirmed, the request names the stale id, the bar and the detail say what was replaced) and the
+(store, the decisions route and the merge route), `crates/ui/src/cockpit/tree/replaces_tests.rs`
+(the real tree lane: press Confirmed, the request names the stale id, the bar and the detail say
+what was replaced; a `replaces_changed` refusal reads the lane again and another refusal does not;
+Confirm all on a sub-group says how many rows replaced one),
+`a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar` in
+`crates/ui/src/cockpit/queue/ruling_tests.rs` (the Escalations lane's place ruling) and the
 click-through `a_fresh_decision_on_a_moved_row_names_the_one_it_replaces_and_moves_nothing`.
 
 ## 6i. `camerata inspect` and the other commands: every flag, every default

@@ -1054,6 +1054,11 @@ pub(crate) fn QueueHost(
                         after_write.call(());
                     }
                     Err(message) => {
+                        // The row's stale decision changed since it was read: read the lane
+                        // again, or every press sends the same out-of-date `replaces` (#798).
+                        if camerata_ui_core::edits::replaces::read_again_after(&message) {
+                            after_write.call(());
+                        }
                         if let Some(p) = prompt.write().as_mut() {
                             p.error = Some(message);
                         } else {
@@ -1181,6 +1186,8 @@ pub(crate) fn QueueHost(
                         )
                         .with_note(note),
                     ));
+                    after_write.call(());
+                } else if done.reads_again() {
                     after_write.call(());
                 }
                 if let Some(text) = done.replaced_toast(st) {
