@@ -8,7 +8,7 @@ use serde_json::json;
 use super::support::{Seed, SeededProject, Stack};
 
 /// Open the seeded project, run the zero-token inspection and open the Queue kind tab.
-fn open_queue() -> Stack {
+pub(super) fn open_queue() -> Stack {
     let stack = Stack::open_app(Seed::Inspect);
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.open_project("Acme Portal", &super::full_app::INSPECTION);

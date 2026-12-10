@@ -7,6 +7,8 @@
 //!   `show_below` is a view flag and writes nothing (U5).
 //! - `GET /api/projects/:id/review/engine-check` and `POST .../review/engine-check/:key`.
 //! - `GET /api/projects/:id/review/export-gate`: what the release gate refuses.
+//! - `GET /api/projects/:id/review/tasks`: the client package's Tasks and the Task of each row,
+//!   for the review table's By Task view and Task column (#936). Read-only.
 //! - `GET /api/projects/:id/review/settings`.
 //! - `POST /api/projects/:id/escalation-budget/preview`: the line for a proposed rate and floor;
 //!   writes nothing. `POST /api/projects/:id/escalation-budget`: the same, and saves the setting.
@@ -54,6 +56,7 @@ pub(crate) fn review_routes() -> Router<AppState> {
             post(post_engine_check_verdict),
         )
         .route("/api/projects/:id/review/export-gate", get(get_export_gate))
+        .route("/api/projects/:id/review/tasks", get(get_tasks))
         .route("/api/projects/:id/review/settings", get(get_settings))
         .route(
             "/api/projects/:id/escalation-budget/preview",
@@ -531,6 +534,24 @@ pub(crate) async fn get_export_gate(
         let mut gate = c.export_gate();
         gate.corpus_problem = problem;
         Json(gate).into_response()
+    })
+}
+
+/// `GET /api/projects/:id/review/tasks` (#936): the Tasks the client package draws and the Task
+/// each row is in. The corpus is read as the export gate reads it, so a rule's severity bound
+/// agrees with the package.
+pub(crate) async fn get_tasks(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<RunQuery>,
+) -> Response {
+    let latest_run = state
+        .inspections
+        .latest(&id)
+        .and_then(|latest| latest.report.run_id);
+    let (corpus, _problem) = load_review_corpus_checked(&state, &id, latest_run.as_deref()).await;
+    with_composer_using(&state, &id, q.run_id.as_deref(), corpus.as_ref(), |c| {
+        Json(c.tasks()).into_response()
     })
 }
 

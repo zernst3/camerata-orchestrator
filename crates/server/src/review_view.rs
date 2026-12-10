@@ -62,6 +62,8 @@ mod promoted_tests;
 #[cfg(test)]
 mod severity_bounds_tests;
 #[cfg(test)]
+mod tasks_tests;
+#[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
@@ -467,6 +469,14 @@ impl<'a> ReviewComposer<'a> {
                 },
             }
         })
+    }
+
+    // ── the Tasks of the review table (#936) ────────────────────────────────────────────────
+
+    /// `GET /api/projects/:id/review/tasks`: the Tasks of the run and the Task each row is in, for
+    /// the review table's By Task view and Task column. Read-only.
+    pub fn tasks(&self) -> camerata_api_types::review_view::ReviewTasksView {
+        crate::xlsx_export::review_tasks(self.inputs.reviewed, self.inputs.corpus)
     }
 
     // ── section 10: the export gate ───────────────────────────────────────────────────────

@@ -394,6 +394,10 @@ impl ReviewSource for HttpReviewSource {
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView> {
         Box::pin(self.get_json("review/settings", Vec::new()))
     }
+
+    fn tasks(&self) -> SourceFuture<'_, camerata_api_types::review_view::ReviewTasksView> {
+        Box::pin(self.get_json("review/tasks", self.run_query()))
+    }
 }
 
 impl ReviewWrites for HttpReviewSource {
