@@ -52,6 +52,7 @@ fn saved(id: &str, project: &str, origin: RunOrigin, status: RunStatus) -> RunRe
         segments: Vec::new(),
         export_held: false,
         reopened_from: None,
+        raw_model_input: None,
         inspection_started_at: None,
     };
     write(&record);
