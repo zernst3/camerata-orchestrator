@@ -699,7 +699,10 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
   `orig`, `tmp`, `swp`) and words of digits at the end. On the folded name: `EnvFile` is `.env`
   followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:
-  `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied); `SSH_KEY_NAMES` widens
+  `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied), and since #1004 direnv's
+  `.envrc` the same way (`.envrc.local`) and any name with the `env` extension (`prod.env`,
+  `app.env`; checked last, so `secret.env` keeps `SecretNamedFile`; a dotted `env` part that is
+  not the extension is not read, so `README.env.md` is copied); `SSH_KEY_NAMES` widens
   `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
   (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`. `credential` counts as
   `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`

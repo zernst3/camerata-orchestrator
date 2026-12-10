@@ -235,8 +235,9 @@ The other forms a secret takes stay out as well:
   qualifier, so `token_auth.py` and `token.service.ts` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
   `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
   `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
-  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`);
-  `.envoy.yml` is copied.
+  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`),
+  direnv's `.envrc` (also with a suffix) and any file with the `env` extension (`prod.env`,
+  `app.env`); `.envoy.yml`, `env.ts` and `README.env.md` are copied.
 - **Separators.** Every character that is not a letter or digit separates words as a dot does
   (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
   ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,

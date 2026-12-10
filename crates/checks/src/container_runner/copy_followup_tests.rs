@@ -279,3 +279,54 @@ fn names_in_other_scripts_with_unreadable_characters_are_still_copied() {
         "notes\u{2219}draft.md",
     ]);
 }
+
+// ---- Item 4: the `env` extension and direnv's `.envrc` are env files ----
+
+#[test]
+fn a_file_with_the_env_extension_or_an_envrc_stays_out() {
+    assert_rule(
+        &[
+            "prod.env",
+            "app.env",
+            "APP.ENV",
+            "docker/web.env",
+            ".envrc",
+            ".envrc.local",
+            ".envrc~",
+        ],
+        ExclusionRule::EnvFile,
+    );
+}
+
+#[test]
+fn code_and_names_that_only_hold_env_are_still_copied() {
+    assert_copied(&[
+        "env.ts",
+        "environment.ts",
+        "config.env.ts",
+        "env.d.ts",
+        ".envoy.yml",
+        "envrc.md",
+        "dotenv.rs",
+        "prod.environment.json",
+        // A dotted `env` part is not the extension (`docs/README.env.md` is pinned copied).
+        "README.env.md",
+    ]);
+}
+
+#[test]
+fn an_env_extension_file_is_left_out_of_a_real_copy() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "deploy/prod.env", "ACME_API_KEY=made-up");
+    write(src.path(), ".envrc", "export ACME_API_KEY=made-up");
+    write(src.path(), "src/env.ts", "export const env = {}");
+    let copy = copy_worktree(src.path()).unwrap();
+    assert_eq!(
+        left_out(&copy),
+        vec![
+            (".envrc".to_string(), ExclusionRule::EnvFile),
+            ("deploy/prod.env".to_string(), ExclusionRule::EnvFile),
+        ]
+    );
+    assert!(copy.path().join("src/env.ts").is_file());
+}

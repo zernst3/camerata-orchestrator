@@ -9,7 +9,8 @@
 //! (native modules, virtual environments) are for the wrong machine. Files that are secret by
 //! convention stay out as well ([`exclusion_rule`]): the install step has network, and a client's
 //! install script could send them out. The rule is the product owner's (#671, rounds 2 and 3):
-//! the `.env` family, key and certificate files, private SSH keys, `.git-credentials` (always),
+//! the `.env` family (with direnv's `.envrc` and the `env` extension since #1004), key and
+//! certificate files, private SSH keys, `.git-credentials` (always),
 //! `.netrc` and `.pypirc`; the package registry configs (`.npmrc`, `.yarnrc.yml`); and any file
 //! with "secret" or "credentials" in its name UNLESS it has a known source code extension
 //! ([`SOURCE_EXTENSIONS`], one list for both words, with no shell or script-runner extension on
@@ -74,7 +75,8 @@ pub const SKIPPED_DIRS: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ExclusionRule {
     /// `.env`, or `.env` followed by any character that is not a letter or digit (`.env.local`,
-    /// `.env-production`, `.env~`, `.env copy`; EM ruling round 1 on PR 949).
+    /// `.env-production`, `.env~`, `.env copy`; EM ruling round 1 on PR 949); direnv's `.envrc`
+    /// the same way, and a file with the `env` extension (`prod.env`, `app.env`; #1004).
     EnvFile,
     /// A key or certificate file (`.pem`, `.key`, `.p12`, `.pfx`).
     KeyOrCertificate,
@@ -661,9 +663,10 @@ fn hides_a_rule(folded: &str, meets_rule: impl Fn(&str) -> bool) -> bool {
 fn rule_for_folded(base: &str) -> Option<ExclusionRule> {
     let extension = base.rsplit_once('.').map(|(_, ext)| ext);
     let has_source_extension = extension.is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext));
-    if is_name_with_suffix(base, ".env") {
+    if is_name_with_suffix(base, ".env") || is_name_with_suffix(base, ".envrc") {
         // `.env` and `.env` with any suffix after a separator (`.env.local`, `.env-production`,
-        // `.env~`, `.env copy`; EM ruling round 1 on PR 949).
+        // `.env~`, `.env copy`; EM ruling round 1 on PR 949), and direnv's `.envrc` the same way
+        // (#1004).
         Some(ExclusionRule::EnvFile)
     } else if matches!(extension, Some("pem" | "key" | "p12" | "pfx")) {
         Some(ExclusionRule::KeyOrCertificate)
@@ -709,6 +712,10 @@ fn rule_for_folded(base: &str) -> Option<ExclusionRule> {
     } else if has_source_extension && qualified_key_or_token_name(base) {
         // A qualifier before the word names a kind of key or token on a source file (#1004).
         Some(ExclusionRule::QualifiedKeyOrTokenName)
+    } else if extension == Some("env") {
+        // The `env` extension (`prod.env`, `app.env`; #1004), last so a name another rule knows
+        // keeps that rule's reason (`secret.env` is a secret named file).
+        Some(ExclusionRule::EnvFile)
     } else {
         None
     }
