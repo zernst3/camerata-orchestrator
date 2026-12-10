@@ -381,3 +381,28 @@ fn the_g_bridge_only_hears_the_grids_own_container() {
     );
     assert!(QUEUE_KEYS_JS.contains(", true);"), "capture phase");
 }
+
+/// A header near the bottom of the window gets its popover above the button, with the room above
+/// as its height; one with room below keeps it below.
+#[test]
+fn the_popover_opens_upward_when_there_is_little_room_below() {
+    use super::super::scan::popover_place;
+    // Button spans 770..794 in an 800 px window: 6 px below, 758 above.
+    let near_bottom = popover_place(770.0, 794.0, 800.0);
+    assert_eq!(near_bottom.top, None, "not below: {near_bottom:?}");
+    assert_eq!(near_bottom.bottom, Some(800.0 - 770.0 + 4.0));
+    assert!(
+        near_bottom.max_height > 400.0,
+        "the room above, not a sliver: {near_bottom:?}"
+    );
+    // Button near the top: below.
+    let near_top = popover_place(100.0, 124.0, 800.0);
+    assert_eq!(near_top.top, Some(128.0));
+    assert!(near_top.max_height > 600.0, "{near_top:?}");
+    // Little room on both sides (a short window): the larger side.
+    let short = popover_place(150.0, 174.0, 300.0);
+    assert!(
+        short.top.is_none() || short.max_height >= 100.0,
+        "{short:?}"
+    );
+}

@@ -233,19 +233,86 @@ fn the_option_popover_opens_unclipped_and_esc_and_the_backdrop_close_it() {
     assert!(
         stack.js_bool("document.activeElement.getAttribute('data-control') === 'queue-hdr-option'")
     );
+    // Esc took the backdrop away with the popover, so the next press reaches the page. (After a
+    // real Esc, headless Chrome stops producing frames, which the harness's `click` waits for;
+    // a bare press still lands, so this one is `press_at`.)
+    assert_eq!(stack.js("T.count('.queue-opt-backdrop')").as_u64(), Some(0));
+    let (x, y) = centre_of(&stack, OPTION);
+    stack.press_at(x, y);
+    stack.wait_for("the popover open again", "T.count('.queue-opt-pop') > 0");
 }
 
-// A real mouse press that follows a real Esc key press never gets its answer from headless
-// Chrome in this harness (it reproduces on the Review stacked panel too, which has no popover),
-// so each story ends on its Esc.
+const OPTION: &str = "[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]";
+
+/// The page point at the middle of the first element matching `selector`.
+fn centre_of(stack: &Stack, selector: &str) -> (f64, f64) {
+    let at = stack.js_string(&format!(
+        "(() => {{ const r = document.querySelector('{}').getBoundingClientRect(); return (r.x + r.width / 2) + ',' + (r.y + r.height / 2); }})()",
+        selector.replace('\'', "\\'")
+    ));
+    let (x, y) = at.split_once(',').expect("a point");
+    (x.parse().expect("x"), y.parse().expect("y"))
+}
+
+/// A real click outside the popover lands on the backdrop (nothing above it catches the press),
+/// closes the popover and does nothing else.
 #[test]
-fn a_click_outside_the_option_popover_closes_it() {
+fn a_real_click_outside_the_option_popover_closes_it_and_acts_on_nothing_else() {
     let stack = open_saved_queue();
+    let counts_before = stack.js_string(
+        "[...document.querySelectorAll('.triage-switch .triage-tab')].map(e => e.textContent.trim()).join('|')",
+    );
     click_option(&stack);
     stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
-    // The backdrop covers the page behind the popover: a click anywhere outside lands on it.
-    stack.js("document.querySelector('.queue-opt-backdrop').click()");
+    // A point outside the popover: just under the triage switch.
+    let at = stack.js_string(
+        "(() => { const r = document.querySelector('.triage-switch').getBoundingClientRect(); return (r.x + 10) + ',' + (r.bottom + 20); })()",
+    );
+    let (x, y) = at.split_once(',').expect("a point");
+    let (x, y): (f64, f64) = (x.parse().expect("x"), y.parse().expect("y"));
+    let top = stack.js_string(&format!(
+        "(() => {{ const e = document.elementFromPoint({x}, {y}); return e && e.classList.contains('queue-opt-backdrop') ? 'backdrop' : (e ? e.outerHTML.slice(0, 120) : 'nothing'); }})()"
+    ));
+    assert_eq!(top, "backdrop", "what a click there would land on: {top}");
+    stack.press_at(x, y);
     stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
+    assert_eq!(stack.js("T.count('.queue-opt-backdrop')").as_u64(), Some(0));
+    let counts_after = stack.js_string(
+        "[...document.querySelectorAll('.triage-switch .triage-tab')].map(e => e.textContent.trim()).join('|')",
+    );
+    assert_eq!(counts_before, counts_after, "nothing else acted");
+    stack.assert_no_model_calls();
+}
+
+/// A header near the bottom of the window opens its popover upward: the popover lies inside the
+/// viewport and its Change select is the topmost element at its centre.
+#[test]
+fn the_popover_opens_upward_for_a_header_near_the_bottom_of_the_window() {
+    let stack = open_saved_queue();
+    // Give the scroll box room to put the button at the bottom, then scroll it there.
+    let gap = stack.js_string(
+        "(() => { const b = document.querySelector('[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]'); let n = b.parentElement; while (n && !(n.scrollHeight > n.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowY))) n = n.parentElement; const holder = n || document.scrollingElement; const spacer = document.createElement('div'); spacer.style.height = '3000px'; (n || document.body).appendChild(spacer); b.scrollIntoView({ block: 'end' }); const r = b.getBoundingClientRect(); return String(window.innerHeight - r.bottom); })()",
+    );
+    let gap: f64 = gap.parse().expect("a number");
+    assert!(
+        gap < 120.0,
+        "the button sits near the bottom of the window ({gap} px under it)"
+    );
+    let (x, y) = centre_of(&stack, OPTION);
+    stack.press_at(x, y);
+    stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
+    assert!(
+        stack.js_bool(
+            "(() => { const p = document.querySelector('.queue-opt-pop').getBoundingClientRect(); return p.top >= 0 && p.bottom <= window.innerHeight + 1; })()"
+        ),
+        "the popover lies inside the window"
+    );
+    assert!(
+        stack.js_bool(
+            "(() => { const s = document.querySelector('.queue-opt-pop select'); const r = s.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === s; })()"
+        ),
+        "the Change select is the topmost element at its centre"
+    );
 }
 
 #[test]

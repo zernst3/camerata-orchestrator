@@ -424,7 +424,7 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
     // button's, just below it, never taller than the room under it. No effect is involved, so
     // nothing re-runs after the popover opens.
     let mut button_el = use_signal(|| None::<std::rc::Rc<MountedData>>);
-    let mut place = use_signal(|| (0.0_f64, 0.0_f64));
+    let mut place = use_signal(|| (PopoverPlace::below(0.0, 600.0), 0.0_f64));
     let change_for_click = change_id.clone();
     rsx! {
         span {
@@ -456,7 +456,11 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                     }
                     if let Some(el) = button_el() {
                         if let Ok(r) = el.get_client_rect().await {
-                            place.set((r.max_y() + 4.0, r.max_x()));
+                            let vh = dioxus::document::eval("dioxus.send(window.innerHeight);")
+                                .recv::<f64>()
+                                .await
+                                .unwrap_or(f64::MAX / 4.0);
+                            place.set((popover_place(r.min_y(), r.max_y(), vh), r.max_x()));
                         }
                     }
                     open.set(true);
@@ -482,7 +486,7 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                 div {
                     id: "{header_control_id(\"pop\", &group_slug)}",
                     class: "queue-opt-pop",
-                    style: "top: {place().0}px; left: max(0px, calc({place().1}px - 360px)); max-height: calc(100vh - {place().0}px - 8px);",
+                    style: "{place().0.css()} left: max(0px, calc({place().1}px - 360px));",
                     role: "dialog",
                     "aria-label": "Options for {rule_id}",
                     RuleAlternativeControls {
@@ -495,6 +499,58 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                 }
             }
         }
+    }
+}
+
+/// Below this much room under its button the popover opens upward, if there is more room above.
+const POPOVER_MIN_ROOM_BELOW: f64 = 240.0;
+
+/// Where the Option popover sits: under its button (`top`) or above it (`bottom`, measured from
+/// the viewport's bottom edge), and the tallest it may be (it scrolls inside beyond that).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::cockpit) struct PopoverPlace {
+    pub top: Option<f64>,
+    pub bottom: Option<f64>,
+    pub max_height: f64,
+}
+
+impl PopoverPlace {
+    fn below(button_bottom: f64, viewport_h: f64) -> Self {
+        Self {
+            top: Some(button_bottom + 4.0),
+            bottom: None,
+            max_height: (viewport_h - button_bottom - 12.0).max(0.0),
+        }
+    }
+
+    /// The inline style for the placement.
+    fn css(&self) -> String {
+        let edge = match (self.top, self.bottom) {
+            (Some(t), _) => format!("top: {t}px;"),
+            (None, Some(b)) => format!("bottom: {b}px;"),
+            (None, None) => "top: 0px;".to_string(),
+        };
+        format!("{edge} max-height: {}px;", self.max_height)
+    }
+}
+
+/// Place the popover for a button spanning `button_top`..`button_bottom` in a viewport
+/// `viewport_h` tall: below it, unless there is little room below and more above.
+pub(in crate::cockpit) fn popover_place(
+    button_top: f64,
+    button_bottom: f64,
+    viewport_h: f64,
+) -> PopoverPlace {
+    let below = viewport_h - button_bottom - 12.0;
+    let above = button_top - 12.0;
+    if below < POPOVER_MIN_ROOM_BELOW && above > below {
+        PopoverPlace {
+            top: None,
+            bottom: Some(viewport_h - button_top + 4.0),
+            max_height: above.max(0.0),
+        }
+    } else {
+        PopoverPlace::below(button_bottom, viewport_h)
     }
 }
 
@@ -619,6 +675,9 @@ fn RuleOptionEvaluatedCell(rule_id: String) -> Element {
         strong { "{row.evaluated_label}" }
         if !row.applicable {
             span { class: "rec-not-applicable", " Not applicable to this repo" }
+        }
+        if let Some(ev) = row.evidence.clone() {
+            span { class: "rec-evidence", " Evidence: {ev}" }
         }
     }
 }

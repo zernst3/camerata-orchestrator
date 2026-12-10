@@ -11347,7 +11347,7 @@ own enclosing rule-depth header (`header_key_for_cursor`) and focuses that group
 never enters a header, so **G** is heard by a capture-phase `keydown` listener at the document
 (`QUEUE_KEYS_JS`, the review bridge's pattern; it reports a bare "g" only from the grid's own
 keyboard container), and `go_to_group_header` focuses the rule's first header control
-(`header_rule_for_cursor` decides the rule from chorale's active cell). **Esc** from a header control
+(`header_key_for_cursor` resolves the cursor's own enclosing rule-depth group key from chorale's active cell). **Esc** from a header control
 (`leave_group_header`) writes the active cell of the first row under the header into the table state
 and focuses the grid container.
 

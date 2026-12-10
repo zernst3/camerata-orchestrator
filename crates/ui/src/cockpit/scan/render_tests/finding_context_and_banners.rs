@@ -1237,8 +1237,8 @@ fn rule_options_view_renders_many_rules() {
 
 /// P7 (the codebase-inspection hardening notes): each rule's control line must show the
 /// evidence `file:line` the pick was grounded in, and an applicability marker when the model
-/// judged the rule not applicable to this repo. The line is the one the header popover draws
-/// (`RuleAlternativeControls`), from the same `rule_option_entries` source as the view.
+/// judged the rule not applicable to this repo. The Rule options view draws it in its
+/// "Evaluated against" cell (the header popover draws it through `RuleAlternativeControls`).
 #[test]
 fn rule_option_lines_render_evidence_and_not_applicable_marker() {
     let rules = vec![
@@ -1278,30 +1278,37 @@ fn rule_option_lines_render_evidence_and_not_applicable_marker() {
             false,
         ),
     );
-    let entries = rule_option_entries(
-        &rules,
-        &[],
-        &["owner/repo".to_string()],
-        &recommendations,
-        &[],
-        &std::collections::HashMap::new(),
-        &std::collections::HashSet::new(),
-    );
+    #[derive(Props, Clone, PartialEq)]
+    struct ViewProps {
+        rules: Vec<ProposedRuleView>,
+        recommendations: std::collections::HashMap<String, RuleRecommendationView>,
+    }
+    // The Rule options view itself, under its host: the zero-violation rules (these have no
+    // group header and so no popover) show their evidence line here.
     #[component]
-    fn Lines(rows: Vec<AlternativeControlsRow>) -> Element {
+    fn View(props: ViewProps) -> Element {
+        use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+        use_context_provider(|| Signal::new(std::collections::HashMap::<String, String>::new()));
+        let audit = use_signal(|| None::<ScanReportView>);
         rsx! {
-            for row in rows {
-                RuleAlternativeControls {
-                    key: "{row.rule_id}",
-                    row,
-                    on_why: Callback::new(|()| {}),
-                    on_pick: Callback::new(|_: String| {}),
-                }
+            RuleOptionsHost {
+                project_id: "proj-1".to_string(),
+                proposed_rules: props.rules.clone(),
+                findings: vec![],
+                repos: vec!["owner/repo".to_string()],
+                recommendations: props.recommendations.clone(),
+                audit,
+                RuleOptionsView {}
             }
         }
     }
-    let rows: Vec<AlternativeControlsRow> = entries.into_iter().map(|e| e.row).collect();
-    let mut vdom = VirtualDom::new_with_props(Lines, LinesProps { rows });
+    let mut vdom = VirtualDom::new_with_props(
+        View,
+        ViewProps {
+            rules,
+            recommendations,
+        },
+    );
     vdom.rebuild_in_place();
     let html = dioxus_ssr::render(&vdom);
     assert!(

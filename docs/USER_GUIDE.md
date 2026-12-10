@@ -1197,8 +1197,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    click outside closes it. The **Rule options (n)** button beside the Queue's other view buttons
    (Unresolved, Confirmed and the rest) switches the same table to one row per multi-option rule
    the inspection evaluated, including rules with zero violations (so the operator can still
-   review and override them): the rule, what it is evaluated against, the badge, its violations,
-   **Why?** and **Change**. The badge is **AI recommended**, **Your choice** (the operator has already
+   review and override them): the rule, what it is evaluated against (with the **Evidence: file:line** the model's pick was
+   grounded in, when it gave one), the badge, its violations, **Why?** and **Change**. The badge is **AI recommended**, **Your choice** (the operator has already
    overrode it), **Override, pending re-run** (staged but not yet re-run) or **Accepted** (the
    selection is saved to the ruleset). Clicking any Unresolved, Confirmed or other triage button
    switches back to the findings.
