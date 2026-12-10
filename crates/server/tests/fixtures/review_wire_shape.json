@@ -774,6 +774,7 @@
       "flat_rows": "number",
       "tree_undecided": "number"
     },
+    "read_only": "bool",
     "run_id": "string",
     "stale": {
       "moved": "number",
