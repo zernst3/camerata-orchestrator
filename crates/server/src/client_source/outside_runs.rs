@@ -17,6 +17,10 @@
 //! - no project lists it (the same test the inspections list applies);
 //! - it was never imported (an imported run's sessions are reached through its project).
 //!
+//! A saved run whose `run.json` is there and cannot be read but that keeps a session list (#997)
+//! is listed too, by its folder's name, with the note [`RECORD_UNREADABLE_NOTE`] and Delete source
+//! only: no project can place it, so this is the one place its sessions are found.
+//!
 //! It searches every state folder deletion searches ([`super::storage::StorageRoots::state_dirs`]),
 //! the folder in use first, so every run it lists is one the run-level delete finds. A session
 //! list that cannot be read is never read as empty: the row says so.
@@ -57,9 +61,17 @@ pub struct OutsideRun {
     pub backend: String,
     /// The backend in plain words.
     pub backend_label: String,
-    /// Where it was started: `cli` (`camerata inspect`) or `repeatability`.
-    pub origin: RunOrigin,
-    pub status: InspectionStatus,
+    /// Where it was started: `cli` (`camerata inspect`), `repeatability` or `cockpit` (the app).
+    /// `None` when the run's record could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<RunOrigin>,
+    /// `None` when the run's record could not be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<InspectionStatus>,
+    /// Why the run is listed here when it is not a command line run of no project, in one plain
+    /// sentence: its record could not be read (#997).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub session_files: SessionFiles,
     /// [`Self::session_files`] in the one sentence the app and the command line print.
     pub session_files_line: String,
@@ -186,6 +198,9 @@ fn session_files_of(present: Option<&BTreeSet<String>>, run_dir: &Path) -> Sessi
     }
 }
 
+/// The note on a run whose `run.json` cannot be read (#997).
+pub const RECORD_UNREADABLE_NOTE: &str = "The run record could not be read.";
+
 /// Whether `record` is a command line run that no project owns or lists.
 fn is_outside(sets: &[crate::routes::ProjectRepoSet], record: &RunRecord) -> bool {
     matches!(record.origin, RunOrigin::Cli | RunOrigin::Repeatability)
@@ -215,6 +230,9 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
         dirs.sort();
         for dir in dirs {
             let Ok(record) = crate::run_store::read_record_in(&dir) else {
+                if let Some(row) = unreadable_run(state, present.as_ref(), &dir, &mut seen) {
+                    out.push(row);
+                }
                 continue;
             };
             // The folder in use comes first: a run left in two folders is the first one's, as
@@ -234,8 +252,9 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
                 repos: record.repos.iter().map(|r| r.name.clone()).collect(),
                 backend: record.models.backend.clone(),
                 backend_label: backend_label(&record.models.backend),
-                origin: record.origin,
-                status,
+                origin: Some(record.origin),
+                status: Some(status),
+                note: None,
                 session_files_line: session_files.line(),
                 can_delete_source: !live && session_files != SessionFiles::None,
                 can_import: !live && record.origin == RunOrigin::Cli,
@@ -247,6 +266,45 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
     out
 }
 
+/// The row of the run in `dir` whose `run.json` is there and cannot be read (#997), when it keeps
+/// a session list: no project can place it, so this list is the one place its sessions are found
+/// and its own Delete source removes them. It has no date, repositories or backend to show; its id
+/// is its folder's name. `None` for a folder with no record (a delete's marked record is the
+/// delete's to finish), with no list, already seen in an earlier state folder, or imported.
+fn unreadable_run(
+    state: &AppState,
+    present: Option<&BTreeSet<String>>,
+    dir: &Path,
+    seen: &mut BTreeSet<String>,
+) -> Option<OutsideRun> {
+    if !dir.join("run.json").is_file() {
+        return None;
+    }
+    if std::fs::symlink_metadata(crate::session_lists::run_list_path(dir)).is_err() {
+        return None;
+    }
+    let id = dir.file_name()?.to_str()?.to_string();
+    if !seen.insert(id.clone()) || state.inspections.find_run(&id).is_some() {
+        return None;
+    }
+    let live = crate::run_store::liveness_of(dir) == crate::run_store::Liveness::Live;
+    let session_files = session_files_of(present, dir);
+    Some(OutsideRun {
+        id,
+        started: String::new(),
+        repos: Vec::new(),
+        backend: String::new(),
+        backend_label: String::new(),
+        origin: None,
+        status: None,
+        note: Some(RECORD_UNREADABLE_NOTE.to_string()),
+        session_files_line: session_files.line(),
+        can_delete_source: !live && session_files != SessionFiles::None,
+        can_import: false,
+        session_files,
+    })
+}
+
 /// The list as the command line prints it: one block per run, then the two commands.
 pub fn render_text(runs: &[OutsideRun]) -> String {
     if runs.is_empty() {
@@ -254,15 +312,22 @@ pub fn render_text(runs: &[OutsideRun]) -> String {
     }
     let mut out = String::new();
     for run in runs {
-        out.push_str(&format!(
-            "{}  started {}  {}  {}  ({})\n  {}\n",
-            run.id,
-            run.started,
-            run.repos.join(" + "),
-            run.backend_label,
-            run.origin.label(),
-            run.session_files_line
-        ));
+        match run.origin {
+            Some(origin) => out.push_str(&format!(
+                "{}  started {}  {}  {}  ({})\n  {}\n",
+                run.id,
+                run.started,
+                run.repos.join(" + "),
+                run.backend_label,
+                origin.label(),
+                run.session_files_line
+            )),
+            // A run whose record could not be read: its id, its sessions and the note.
+            None => out.push_str(&format!("{}\n  {}\n", run.id, run.session_files_line)),
+        }
+        if let Some(note) = &run.note {
+            out.push_str(&format!("  {note}\n"));
+        }
     }
     out.push_str(
         "\nRemove a run's Claude Code session files with `camerata run delete-source --run <id>`.\n\

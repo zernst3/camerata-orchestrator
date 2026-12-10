@@ -117,6 +117,24 @@ fn a_run_outside_every_project_is_listed_with_its_sessions_and_both_actions() {
     assert!(!html.contains("Delete source code"), "{html}");
 }
 
+/// #997: a run whose record could not be read reads by its id with the server's note, and offers
+/// Delete source only.
+#[test]
+fn a_run_whose_record_could_not_be_read_shows_its_note_and_delete_source_only() {
+    let unreadable: OutsideRun = serde_json::from_value(serde_json::json!({
+        "id": "r8", "session_files_line": LISTED,
+        "note": "The run record could not be read.",
+        "can_delete_source": true, "can_import": false
+    }))
+    .unwrap();
+    let html = render(vec![unreadable]);
+    assert!(html.contains("Run r8."), "{html}");
+    assert!(html.contains("The run record could not be read."), "{html}");
+    assert!(html.contains(LISTED), "{html}");
+    assert!(html.contains(">Delete source<"), "{html}");
+    assert!(!html.contains(">Import into a project<"), "{html}");
+}
+
 /// A run with no session list offers no delete; a run that cannot be imported offers no import;
 /// no run renders nothing.
 #[test]

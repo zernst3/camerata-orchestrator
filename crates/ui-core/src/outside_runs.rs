@@ -25,10 +25,16 @@ pub struct OutsideRun {
     /// The backend in plain words ("Claude Code subscription", "API").
     #[serde(default)]
     pub backend_label: String,
-    /// `cli` (`camerata inspect`) or `repeatability`.
+    /// `cli` (`camerata inspect`), `repeatability` or `cockpit` (the app). Empty when the run's
+    /// record could not be read.
     #[serde(default)]
     pub origin: String,
-    pub status: SavedStatus,
+    /// `None` when the run's record could not be read.
+    #[serde(default)]
+    pub status: Option<SavedStatus>,
+    /// Why the run is listed here, in one plain sentence, when there is more to say (#997).
+    #[serde(default)]
+    pub note: Option<String>,
     /// Whether its Claude Code session files remain, in one sentence.
     #[serde(default)]
     pub session_files_line: String,
@@ -66,8 +72,12 @@ pub const MATCHING_PROJECT: &str = "The project whose repositories are the run's
 
 impl OutsideRun {
     /// "2026-12-01T10:00:00Z on acme/widget: complete. Claude Code subscription, command line."
+    /// A run whose record could not be read: "Run run-1." (its note says why).
     pub fn line(&self) -> String {
-        let state = match self.status {
+        let Some(status) = self.status else {
+            return format!("Run {}.", self.id);
+        };
+        let state = match status {
             SavedStatus::Interrupted => "interrupted",
             SavedStatus::Incomplete => "did not finish",
             SavedStatus::Live => "running now",
@@ -75,6 +85,7 @@ impl OutsideRun {
         };
         let origin = match self.origin.as_str() {
             "repeatability" => "repeatability command",
+            "cockpit" => "app",
             _ => "command line",
         };
         format!(
@@ -136,6 +147,22 @@ mod tests {
              repeatability command."
         );
         assert!(!row.can_delete_source && !row.can_import);
+    }
+
+    #[test]
+    fn a_run_whose_record_cannot_be_read_reads_by_its_id_with_its_note() {
+        let row = run(serde_json::json!({
+            "id": "run-3",
+            "session_files_line": "No Claude Code session file is left of the 1 session listed.",
+            "note": "The run record could not be read.",
+            "can_delete_source": true
+        }));
+        assert_eq!(row.line(), "Run run-3.");
+        assert_eq!(
+            row.note.as_deref(),
+            Some("The run record could not be read.")
+        );
+        assert!(row.can_delete_source && !row.can_import);
     }
 
     #[test]

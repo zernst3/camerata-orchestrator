@@ -203,6 +203,9 @@ pub(super) fn OutsideRunsList(
                         rsx! {
                             li { key: "{run.id}", class: "outside-run-row",
                                 span { class: "outside-run-line", "{run.line()}" }
+                                if let Some(note) = &run.note {
+                                    p { class: "outside-run-note", "{note}" }
+                                }
                                 p { class: "outside-run-sessions", "{run.session_files_line}" }
                                 if deletable {
                                     RunDeleteSource {

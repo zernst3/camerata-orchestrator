@@ -9579,7 +9579,18 @@ project lists are listed by `client_source::outside_runs` (#906): `list_outside_
 use first, so each row is one `delete_run_sessions` finds) and keeps a run started on the command
 line (origin `Cli` or `Repeatability`) that records no project, that no project lists
 (`routes::run_belongs_to_project` false for every project, the inspections list's own test) and
-that `InspectionStore::find_run` does not find. A row carries the date, repositories, recorded
+that `InspectionStore::find_run` does not find. A run whose `run.json` is there and cannot be read
+(damaged, or another layout version) but that keeps a session list is listed as well (#997 item 1,
+`outside_runs::unreadable_run`): no project can place it (`runs_of_project` and `runs_covering`
+skip a record they cannot read), so this list is the one place its sessions are found. Its row is
+keyed by the folder's name, has no date, repositories, backend, origin or status (`origin` and
+`status` are `None`, left out of the JSON), carries the note `RECORD_UNREADABLE_NOTE` ("The run
+record could not be read.") and offers Delete source only (`can_import` false; `can_delete_source`
+when not live). A folder with no `run.json` (a delete's marked record, or nothing) is not listed:
+the delete that marked it finishes it. `delete_run_sessions` removes such a run's sessions by its
+list alone: a record it cannot read is no project's, so it is not refused as `run_unreadable` any
+more; it still takes the run's lock, so a live run is refused
+(`client_source/outside_runs_unreadable_tests.rs`). A row carries the date, repositories, recorded
 backend (`backend_label`), origin, status and `SessionFiles`: `None` (no list), `Listed { listed,
 left }` (`left` counts the listed ids found in `present_session_ids`, which walks the Claude Code
 folder once per list with `purge::find_session_paths`'s rules: real project folders only, a plain
