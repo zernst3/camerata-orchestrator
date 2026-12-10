@@ -28,9 +28,9 @@
 //!
 //! # Bounded
 //!
-//! The walk checks `stop` before each file, so a search stopped by its time limit ends at the
-//! next file, and it stops producing output once it passes `max_output` bytes (returning
-//! whether it was cut).
+//! The walk checks `stop` before each file and every few thousand lines of a file, so a search
+//! stopped by its time limit ends promptly. It stops producing output once it passes
+//! `max_output` bytes (returning whether it was cut).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,6 +41,9 @@ use crate::client_source::git::{commit_of, is_full_sha, open_trusted};
 
 /// git's `FIRST_FEW_BYTES`: a NUL among these many leading bytes makes a file binary.
 const BINARY_PROBE_BYTES: usize = 8000;
+
+/// How many lines of one file are matched between two checks of the stop flag.
+const LINES_PER_STOP_CHECK: usize = 4096;
 
 /// Where one search runs.
 #[derive(Debug, Clone)]
@@ -80,6 +83,10 @@ pub(crate) fn grep_output(
         Scope::WorkingTree => index_files(&repo, &index, prefix.as_bstr()).map_err(failed)?,
         Scope::Commit(sha) => commit_files(&repo, sha, prefix.as_bstr()).map_err(failed)?,
     };
+    // Listing a large tree takes time of its own.
+    if stop.load(Ordering::Relaxed) {
+        return Err(NotSearched::Stopped);
+    }
     let source = if repo.workdir().is_some() {
         gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping
     } else {
@@ -119,6 +126,12 @@ pub(crate) fn grep_output(
             continue;
         }
         for (number, line) in lines(&bytes).enumerate() {
+            // A long file is checked as it is read too, so one file cannot outlast the limit.
+            if number % LINES_PER_STOP_CHECK == LINES_PER_STOP_CHECK - 1
+                && stop.load(Ordering::Relaxed)
+            {
+                return Err(NotSearched::Stopped);
+            }
             if !has_whole_word(line, symbol.as_bytes()) {
                 continue;
             }
@@ -442,6 +455,10 @@ mod tests {
         let stopped = AtomicBool::new(true);
         assert_eq!(
             grep_output(tmp.path(), &scope, "needle", 1024, &stopped),
+            Err(NotSearched::Stopped)
+        );
+        assert_eq!(
+            grep_output(tmp.path(), &Scope::WorkingTree, "needle", 1024, &stopped),
             Err(NotSearched::Stopped)
         );
     }

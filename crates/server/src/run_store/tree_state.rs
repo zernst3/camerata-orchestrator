@@ -168,9 +168,7 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
                 let (code, index_commit) = match change {
                     ChangeRef::Addition { entry_mode, id, .. } => (
                         b'A',
-                        entry_mode
-                            .is_submodule()
-                            .then(|| id.to_owned().into_owned()),
+                        entry_mode.is_submodule().then(|| id.clone().into_owned()),
                     ),
                     ChangeRef::Deletion { .. } => (b'D', None),
                     ChangeRef::Modification {
@@ -186,9 +184,7 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
                         };
                         (
                             code,
-                            entry_mode
-                                .is_submodule()
-                                .then(|| id.to_owned().into_owned()),
+                            entry_mode.is_submodule().then(|| id.clone().into_owned()),
                         )
                     }
                     ChangeRef::Rewrite { .. } => {
