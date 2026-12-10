@@ -1413,8 +1413,8 @@ keeps the value. A setting saved while a run is going applies from the next run 
   `schedule_facts::spend_limit` and refuses while it is not set (section 6v); saved limits that
   cannot be read count as not set. The spend guard (#496) will read the amount itself. Reset to
   defaults clears it, as it clears the budgets.
-- **Inspection stage effort.** Both inspection starts (`start_audit_job` and the synchronous
-  `onboard_audit`) read the project's stage efforts with `inspection_stage_efforts` and run the
+- **Inspection stage effort.** The inspection start (`start_audit_job`, the app's only one since
+  #829) reads the project's stage efforts with `inspection_stage_efforts` and run the
   inspection inside `ai_audit::with_run_stage_efforts` (a tokio task-local around the job's
   task). `ai_audit::run_stage_effort` reads it for every stage request (`stage_effort`,
   `with_stage_effort`, `fix_effort`, the rule fit judge) and every cap sized from the effort
@@ -2456,11 +2456,10 @@ subprocess, no batches endpoint) it is `Parallel` and the run says so once (the 
 `batch_default` off it is `Parallel` (batch is opt-in, as before rank 2). `ScanMode::parse`
 accepts `auto`, `parallel`, `sequential` and `batch` (blank or absent means `auto`); any
 other value is an error naming the choices, never a silent fallback (the app returns it as
-the scan's error, the background job fails with it). The SYNCHRONOUS desktop endpoint
-(`onboard_audit`, no job) never runs a batch, whatever the mode resolved to: it runs in real
-time and adds `SYNCHRONOUS_SCAN_REALTIME_NOTICE` to the scan notes once, because a batch can
-run for hours and that request has no job to record the batch id on; batch runs on the job
-path, where `JobStore::set_batch_id` records it. "Background job" sends `auto` and runs
+the scan's error, the background job fails with it). Batch runs on the job path, where
+`JobStore::set_batch_id` records the batch id; it is the app's only scan path since #829 removed
+the synchronous endpoint, which had no job to record a batch id on and ran a resolved batch in
+real time. "Background job" sends `auto` and runs
 detached: the UI gets a job id and polls `JobState` (status / done / total / live `findings`
 preview / final `report`). The cockpit's estimate prices `auto` and `job` as batch on the
 API backend and parallel on the CLI backend (`camerata_ui_core::scan::estimate_mode`).
@@ -2989,10 +2988,9 @@ overlap the floor. `dedup_preview_against_floor` (`lib.rs`) in
   are NOT merged (a false-kept row is cheaper than a silently-dropped real
   finding). See `docs/decisions/2026-06-22_scan_floor_semgrep_dedup.md`.
 
-**Wiring.** `run_scan_tools` is invoked at both audit entry points via a shared
-`merge_scan_preview` helper (`lib.rs`): `onboard_audit` (sync) and
-`onboard_audit_start` (async job; the preview merges into the report the job
-stores, which `onboard_audit_job` serves). The triage table's **Authority** column
+**Wiring.** `run_scan_tools` is invoked through a shared `merge_scan_preview` helper by the
+app's audit job (`onboard_audit_start`; the preview merges into the report the job stores,
+which `onboard_audit_job` serves) and by `camerata inspect`. The triage table's **Authority** column
 has a third tier — `preview` ("Preview · not enforced until wired"), distinct from
 the green "Rule · enforced" floor badge and the blue "AI · advisory" badge —
 filterable, with `preview` + `preview_tool` added to the CSV export. See
@@ -3000,8 +2998,8 @@ filterable, with `preview` + `preview_tool` added to the CSV export. See
 
 ### Scan-type selector and deterministic progress
 
-**Scan-type selector.** At audit-start the architect picks WHICH passes run. `AuditReq` (both
-`/api/onboard/audit` and `/api/onboard/audit/start`) carries `run_ai_review: bool` and
+**Scan-type selector.** At audit-start the architect picks WHICH passes run. `AuditReq`
+(`/api/onboard/audit/start`) carries `run_ai_review: bool` and
 `run_deterministic: bool`, BOTH `#[serde(default = "default_true")]` so an old/omitting client
 keeps today's both-scans behavior. `effective_scan_modes(run_ai_review, run_deterministic)`
 resolves the pair: if BOTH arrive false it forces both back to true (returns
@@ -5392,11 +5390,10 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   (`agent_finder/api_agent.rs`, the network steps of `RetryPolicy::AGENT_FINDER`). Three surfaces build that seam, each with its own
   `operator_stop::RunControl` in scope (`with_run_control`) for the audit and for the stages after
   it (rule fit, group reviewer, possible-duplicate check): `camerata inspect`, the app's scan job
-  (`start_audit_job`) and the synchronous `POST /api/onboard/audit` (`onboard_audit`, #699). The
-  synchronous route saves no run, so its seam has no journal, and it never runs a batch
-  (`synchronous_scan_mode`), so there is no batch to cancel. It has no job, so no cockpit Stop: the
-  caller ending the request is its stop, and the request's work, a call waiting out the network
-  included, ends with it and sends nothing more (`audit_endpoint_seam_tests.rs`). A test sleeper
+  (`start_audit_job`); the synchronous `POST /api/onboard/audit` built it too (#699) until #829
+  removed that route. A brief drop costs the job a wait and never the run
+  (`audit_endpoint_seam_tests.rs`); a long drop stops it and a Stop during a network wait sends
+  nothing more (`cockpit_resume_tests.rs`). A test sleeper
   that stands for the network wait keys on its one minute step (`NETWORK_WAIT_ONLY_STEP` in
   `cockpit_resume_tests.rs`), never on its first: 30 seconds is also the transport's last quick
   retry of a dropped connection, so a test keyed on it passes with the long wait removed (#830).
@@ -7192,8 +7189,7 @@ loudly: a run that stops early is incomplete, and says so everywhere.
 
 * Without it there is no limit. The pre-flight still prints the expected cost.
 * **A client inspection started from the app needs one** (#564). On `POST /api/onboard/audit/start`
-  (in the job, through `AuditJobOptions::spend_checks`, set only by that route) and on the
-  synchronous `POST /api/onboard/audit`, a client engagement (`Project::client_engagement`, or no
+  (in the job, through `AuditJobOptions::spend_checks`, set only by that route), a client engagement (`Project::client_engagement`, or no
   project) whose limit is blank, zero or not a positive number does not start: "This client
   inspection did not start: it needs a spend limit. Enter a spend limit above zero in US dollars (the
   pre-flight suggests one), then start again. Nothing was read and no model was called." A limit a
@@ -7275,7 +7271,7 @@ spend limit has no checkpoint.
   job with a plain sentence that names the repository: nothing is saved and no model is called. The
   engine finder has no plan on either path. The plan's builder in `preflight::wording` is
   crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
-  handler does not set it; that route has no caller and is filed for deletion (#829).
+  handler, which did not set it, is gone (#829).
 * **The cost panel** (`crates/ui/src/cockpit/scan/cost_panel.rs`): a "Cost" heading with "Spent $X of
   $Y approved", a bar, "Projected $Z for the finder stage" (or "with the group review" or "with the
   <name> stage"), and "N pieces done, M left". It shows while a run goes and after it ends, and says
@@ -8868,7 +8864,7 @@ record: an operator who cloned the repo back by hand has source.
 | `POST /api/projects/:id/repos/:repo/source/refetch` | Body `{ target: { kind: "latest" } or { kind: "commit", sha } }`. Full-history clone through gitoxide (never a depth limit), `origin` rewritten to the tokenless URL, the reflog and every failure message token-redacted. |
 | `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. Returns an ordinary audit job id. |
 
-`POST /api/onboard/scan`, `/audit`, `/audit/start`, `/apply`, `/apply/preflight`, `/arm`,
+`POST /api/onboard/scan`, `/audit/start`, `/apply`, `/apply/preflight`, `/arm`,
 `/open-pr`, `POST /api/projects/:id/rescan-alternatives` and `POST /api/projects/:id/emit-local` pass
 through a scope gate (`source_gate`) that returns 409 `source_deleted` with the date before any of
 them resolves a folder. The gate checks every repo the request names, and a request that names none
@@ -8881,8 +8877,9 @@ repo, no path, not a directory, a symlinked path, a protected path (home, worksp
 of either, Camerata's own stores or program, another checkout), not a git repo, no or unreadable or
 non-GitHub `origin`, an `origin` that is a different repo, a typed name that is not the repo's name
 byte for byte, uncommitted work and unpushed commits without the second tick, a scan or other source
-operation running or an unfinished governed run on the repo (per-(project, repo) claims in `ops.rs`; the synchronous scan handlers and the
-alternatives rescan register as running scans), and a registered worktree that is itself a symlink or
+operation running or an unfinished governed run on the repo (per-(project, repo) claims in `ops.rs`; the floor-only scan handler and the
+alternatives rescan register as running scans, and a running audit job counts through
+`JobStore::has_running_for_project`), and a registered worktree that is itself a symlink or
 a protected location. A target whose `.git` is a FILE is a linked worktree and is refused
 (`linked_worktree`, naming the clone it belongs to), so deleting never leaves the main clone behind
 while the repo reads as deleted. `git::linked_worktrees` prunes stale registrations first, drops
@@ -8896,11 +8893,11 @@ failed: registered git worktrees, the checkout (and its empty `<owner>` parent u
 root), the repo's slice of `scan-cache.json`, the CLI's cache and ledger for that checkout (the key
 function is shared with the CLI in `scan_cache/state_dir.rs`), the Claude Code session files for the
 exact session ids the inspection recorded (every model call is tagged `--session-id`), and the
-in-memory copies (transcripts, finished jobs). Both scan entry points (`start_audit_job` and
-`onboard_audit`) take the run's `SessionSink` snapshot again after stage 2, just before the run and
+in-memory copies (transcripts, finished jobs). The app's scan entry point (`start_audit_job`)
+takes the run's `SessionSink` snapshot again after stage 2, just before the run and
 the inspection are saved, so the sessions of the rule fit judge, the group reviewer and the
 possible-duplicate check are recorded too (#831; `client_source/stage2_sessions_tests.rs` drives
-both paths over a stand-in `claude` that writes session files, then deletes). `camerata inspect`
+the job over a stand-in `claude` that writes session files, then deletes). `camerata inspect`
 does the same after its stage 2 block (#890), so its saved `report.json` names stage 2's
 sessions (`cli/tests/inspect_session_list_e2e.rs`,
 `a_finished_command_line_run_records_its_stage_two_sessions_on_the_report`).
@@ -8917,8 +8914,7 @@ newline, so a damaged list is never read as shorter than it is. Every run has it
 list shared by runs: `model-sessions.jsonl` in the run's folder (`session_lists::run_list_path`),
 opened by the app's scan job, the resume, `camerata inspect` and the recheck's lazy model
 (`inspect_cmd/recheck.rs::LazyLlm`, through `sink_for_run_dir`), so a resume appends to the same
-file and keeps the earlier attempt's ids. A call with no run folder (the synchronous audit route,
-an alternatives rescan) uses `<state folder>/model-sessions/<project id>.jsonl` (`sink_for_loose`);
+file and keeps the earlier attempt's ids. A call with no run folder (an alternatives rescan) uses `<state folder>/model-sessions/<project id>.jsonl` (`sink_for_loose`);
 with no project it gets `SessionSink::refusing`. `AppState::llm_for_project(Some(project))` on the
 `Cli` backend attaches the same project list (#902), so every development console step built
 through it (`step_llm`, `step_llm_port`, `chat_llm_for(Some(_))`: decomposition, clarification,
@@ -9961,7 +9957,7 @@ this computer. Camerata uses git only for ... Install git and start it again. No
 a model."). `git_on_path` looks for the program on a PATH value without starting it.
 Every run start calls it beside the machine check, through `ToolEnv::git_refusal(sources)`: the
 command line's real run (`provision_run_tools`), `camerata inspect --plan-only` and the app's
-synchronous scan and audit job (`crates/server/src/lib.rs`). The needed list is
+audit job (`crates/server/src/lib.rs`). The needed list is
 `operations_for_inspection(sources)`, which is empty: an inspection reads its folders through
 gitoxide and fetches nothing through `remote.rs` (the PO's ruling of 2026-12-01: the inspection's
 own reads move to gitoxide rather than require git). A test-only seam
@@ -11731,10 +11727,10 @@ and saved with the run (PO ruling, 2026-12-05). `RunStore::create` reads the run
 whole seconds), before any part runs. Nothing changes it after that: a resume (`camerata inspect
 --resume`, the app's "Run what remains"), a rerun and a recheck all keep it, so a run started before
 midnight UTC and resumed after it prints the day it started. Each caller that finishes a scan
-(`camerata inspect`, the cockpit's scan job, the synchronous audit route) copies it onto the report's
+(`camerata inspect`, the cockpit's scan job) copies it onto the report's
 provenance with `run_store::stamp_inspection_date`, beside the build it was scanned with; a scan that
-saves no run (the synchronous route, an internal `camerata inspect` with no run folder) cannot be
-resumed and is dated by its own start. Every surface reads it through one function,
+saves no run (an internal `camerata inspect` with no run folder, an app job on the API backend
+whose run could not be saved) cannot be resumed and is dated by its own start. Every surface reads it through one function,
 `report_export::scan_instant`: the PDF cover's "Inspection started" row and page footers
 ("Confidential, prepared for <client> on <date>"), the PDF's creation time, the workbook's sheet
 footers, its Index row "Inspection started" and its document properties and the manifest's
@@ -11829,8 +11825,7 @@ check that itself failed (a folder that could not be walked) refuses too. The me
 problem in one line (`plain_problem`: a TOML error keeps its position and its last line, an I/O
 error says the file could not be read, a folder failure says "the folder ...", an unreadable
 subfolder says "the rule library could not be read at <subfolder>"). The start paths:
-the app's synchronous `POST /api/onboard/audit` (a blocked report, before every other refusal
-after the mode check) and `start_audit_job` (the job fails at once, before every other refusal,
+`start_audit_job` (the job fails at once, before every other refusal,
 with `JobStore::fail_on_rule_library`), which serves `POST /api/onboard/audit/start`, the resume,
 the restart and the delta rescan (`rescan_changes` checks the library first of all, before it
 claims the repository or reads a file, and refuses with the code `rule_library_not_loaded`, so a
@@ -11847,8 +11842,7 @@ file and its problem. A later start, resume or request for an inspection clears 
 route's error starts with the prefix; the route adds `rule_file` from `current_rule_file_problem`)
 shows the refusal in `RuleLibraryRefusalNote`, in place of the figures, with **Show** when a file is
 named. Its Start is off with `aria-disabled`, not `disabled`, so it keeps focus and hover: its title
-and its `aria-describedby` are the refusal. The server still refuses a start (`start_audit_job`,
-`onboard_audit`), so a stale page or an API call gets nowhere. **Rescan changes** (the repository
+and its `aria-describedby` are the refusal. The server still refuses a start (`start_audit_job`), so a stale page or an API call gets nowhere. **Rescan changes** (the repository
 card's `RescanChangesButton` and a unit's retest) takes the refusal body `{ code:
 "rule_library_not_loaded", message, rule_file }` (`Refusal::with_rule_file`) and shows the same
 note inline, since a toast cannot hold a link. The agent finder's own check
@@ -11958,10 +11952,28 @@ body's future has ended, and the run control lets go of the store when the body 
 (`ReleaseStoreOnDrop`), since the cancel watch's task can hold the control a moment longer. A
 plan of "Run what remains" made the instant the job reads its end is therefore never refused as
 busy, and the `run.json` it reads already holds the segment's end. This holds for a panic too: the
-panic guard's own `fail` is held the same way. The synchronous route (`onboard_audit_in_run`) saves
-no run, so it holds no lock. The cockpit's Stop is the one exception: `JobStore::cancel` marks the
+panic guard's own `fail` is held the same way. The cockpit's Stop is the one exception: `JobStore::cancel` marks the
 job cancelled at the click, while the body is still on its way out, so a resume asked in that
 moment can still be refused as busy and goes ahead when asked again.
+
+*One app scan start: the synchronous audit route is gone (#829).* `POST /api/onboard/audit`
+(`onboard_audit` and its body `onboard_audit_in_run`) ran an inspection inside the request and
+saved no run, so its result could never be resumed. It had no product caller since #699: the
+scan screen starts every inspection as a job (`POST /api/onboard/audit/start`, `start_audit_job`),
+the command line runs its own pipeline (`inspect_cmd.rs`) and no chat tool called it. The route,
+its handler, the handler-only `synchronous_scan_mode` (and `SYNCHRONOUS_SCAN_REALTIME_NOTICE`),
+`AuditReq::run_controls_for` outside tests and the UI's test-only `audit_against` are removed. A
+request to the old path, by any method, gets the router's plain 404 and runs nothing
+(`crates/server/tests/sync_audit_route_removed.rs`). Every behavior its tests proved is proven on
+the job: most already had a job twin beside them; the brief network drop
+(`audit_endpoint_seam_tests.rs`), deletion refused while a scan reads the checkout
+(`client_source/e2e_tests.rs`), a git read failure named on the report (`git_read_notes_tests.rs`),
+the old CLI client engagement refusal (`tests/old_project_defaults.rs`), the repository with no
+local folder (`lib_multirepo_tests.rs`), the client lock's `cli` backend cases
+(`tests/credentials_engagement.rs`) and a session list that cannot be written
+(`cockpit_resume_tests.rs`, on a resume, where the list is the run folder's) moved there. The loose
+per-project session list (`session_lists::sink_for_loose`) now serves only the alternatives rescan
+and the development console steps.
 
 **Resume rules** (`run_store::check_resume`, the one function behind both the command line and the
 cockpit; each refusal is a plain sentence naming what differs). In the order the code checks them:

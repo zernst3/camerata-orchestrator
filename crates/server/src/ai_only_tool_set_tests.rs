@@ -142,17 +142,6 @@ fn assert_refused_on_typst(message: Option<&str>) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
-async fn an_ai_only_synchronous_scan_provisions_typst_before_any_model_call() {
-    let fx = ai_only_offline_with_no_typst();
-    let Json(report) = onboard_audit(State(fx.state.clone()), Json(ai_only_request())).await;
-    assert_refused_on_typst(report.ai_error.as_deref());
-    assert!(!fx.mark.exists(), "no model was asked");
-    assert!(report.actual_usage.is_none(), "nothing was spent");
-    assert!(!fx.tooling.join("pinned").exists(), "nothing was installed");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
 async fn an_ai_only_audit_job_provisions_typst_before_any_model_call() {
     let fx = ai_only_offline_with_no_typst();
     let id = start_audit_job(&fx.state, ai_only_request(), AuditJobOptions::default()).await;
@@ -169,6 +158,7 @@ async fn an_ai_only_audit_job_provisions_typst_before_any_model_call() {
     assert_refused_on_typst(job.message.as_deref());
     assert!(!fx.mark.exists(), "no model was asked");
     assert!(job.report.is_none(), "no report was made");
+    assert!(!fx.tooling.join("pinned").exists(), "nothing was installed");
 }
 
 /// The one computation both app paths call: the deterministic pass's tools only when it runs, and

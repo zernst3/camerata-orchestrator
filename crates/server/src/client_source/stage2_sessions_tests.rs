@@ -9,9 +9,9 @@
 //! (`purge::plan`), so a stage 2 id that never reaches the report is a client file that survives
 //! "delete".
 //!
-//! Both scan entry points are driven end to end over a stand-in `claude` (no network, no spend):
-//! the app's scan job ([`crate::start_audit_job`]) and the synchronous audit route
-//! (`POST /api/onboard/audit`). The stand-in persists every call's session the way Claude Code
+//! The app's scan job ([`crate::start_audit_job`], its only scan entry point since #829 removed
+//! the synchronous audit route) is driven end to end over a stand-in `claude` (no network, no
+//! spend). The stand-in persists every call's session the way Claude Code
 //! does, under `<projects>/<cwd with "/" and "." as "-">/<session id>.jsonl`, inside the
 //! fixture's sandboxed projects folder: no real session folder is read or written.
 
@@ -170,20 +170,6 @@ pub(super) async fn inspect_with_job(fx: &Fx) {
     assert_eq!(job.status, "done", "{:?}", job.message);
 }
 
-/// Inspect through the synchronous audit route.
-pub(super) async fn inspect_synchronously(fx: &Fx) {
-    let axum::Json(report) = crate::onboard_audit(
-        axum::extract::State(fx.state.clone()),
-        axum::Json(scan_request()),
-    )
-    .await;
-    assert!(
-        report.ai_error.is_none(),
-        "the synchronous inspection finished: {:?}",
-        report.ai_error
-    );
-}
-
 /// Every session file under `projects_dir`: session id to the file's path and text.
 pub(super) fn session_files(projects_dir: &Path) -> BTreeMap<String, (PathBuf, String)> {
     let mut out = BTreeMap::new();
@@ -309,18 +295,5 @@ async fn job_path_records_and_deletes_stage_two_sessions() {
     }
     let rig = rig();
     inspect_with_job(&rig.fx).await;
-    assert_every_session_recorded_and_deleted(&rig).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
-async fn synchronous_route_records_and_deletes_stage_two_sessions() {
-    if !camerata_test_env::python3_on_path_for(
-        "synchronous_route_records_and_deletes_stage_two_sessions",
-    ) {
-        return;
-    }
-    let rig = rig();
-    inspect_synchronously(&rig.fx).await;
     assert_every_session_recorded_and_deleted(&rig).await;
 }

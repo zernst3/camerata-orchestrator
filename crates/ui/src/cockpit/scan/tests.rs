@@ -1005,6 +1005,10 @@ fn the_audit_request_carries_no_thorough_option() {
     assert!(body.get("model").is_none(), "{body}");
     assert!(body.get("calibration_model").is_none(), "{body}");
     assert_eq!(body["rules"][0]["id"], "ARCH-1");
+    // What the removed synchronous call's test also pinned (#829): an incremental pick and the
+    // rule's repo binding reach the body the job start sends.
+    assert_eq!(body["incremental"], true, "{body}");
+    assert_eq!(body["rules"][0]["repos"][0], "owner/repo", "{body}");
 }
 
 // ── resolve_gf_directive ──────────────────────────────────────────────────
@@ -1308,55 +1312,6 @@ async fn complete_onboarding_reads_ok_flag() {
     let ok = super::complete_onboarding().await;
 
     assert!(ok, "ok:true means onboarding completed");
-}
-
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn audit_against_posts_full_request_body() {
-    use wiremock::matchers::{body_json, method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/onboard/audit"))
-        .and(body_json(serde_json::json!({
-            "repos": ["owner/a"],
-            "rules": [ { "id": "R1", "directive": "do it", "repos": ["owner/a"] } ],
-            "mode": "parallel",
-            "incremental": true,
-            "deep": false,
-            "run_ai_review": true,
-            "run_deterministic": true,
-            "max_cost_usd": null,
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "files_scanned": 4, "findings": [], "proposed_rules": [], "gated": false
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let rules = vec![super::SelectedAuditRule {
-        id: "R1".to_string(),
-        directive: "do it".to_string(),
-        repos: vec!["owner/a".to_string()],
-    }];
-
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let report = super::audit_against(
-        &["owner/a".to_string()],
-        &rules,
-        "parallel",
-        true,
-        false,
-        true,
-        true,
-        None,
-    )
-    .await;
-
-    let report = report.expect("audit report parses");
-    assert_eq!(report.files_scanned, 4);
 }
 
 #[tokio::test]

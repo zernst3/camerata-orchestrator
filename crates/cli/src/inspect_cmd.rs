@@ -8,8 +8,8 @@
 //! functions —
 //! - [`camerata_server::onboard::scan_repos`] (stack detection + rule proposal),
 //! - [`camerata_server::split_scannable_rules`] / [`camerata_server::merge_scan_preview`] (the
-//!   same rule-tiering + scan-time mechanical-preview pass `onboard_audit`'s HTTP handler
-//!   runs),
+//!   same rule-tiering + scan-time mechanical-preview pass the app's scan job
+//!   (`start_audit_job`) runs),
 //! - [`camerata_server::onboard::audit_repos`] (the two-tier scan: the deterministic floor +
 //!   the AI review, calibration, and per-rule alternative recommendation whenever a corpus is
 //!   supplied — see that function's own doc comment on `corpus`/`chosen_options`),
@@ -1545,7 +1545,7 @@ async fn run_inspect_pipeline_as(
     // ── Phase 3: the two-tier scan (deterministic floor + AI review), calibration, and
     // per-rule alternative recommendation (when the corpus resolves a rule's alternatives —
     // the "investigation" of which option actually applies) — ALL inside `audit_repos`, the
-    // exact function `onboard_audit`'s HTTP handler calls. `chosen_options` stays empty: no
+    // function the app's scan job (`start_audit_job`) calls. `chosen_options` stays empty: no
     // project-level override exists headlessly, so the model recommends fully automatically —
     // the curation-default state. ──
     // The run is saved from here on: every model reply is stored as it returns, so an
@@ -1818,7 +1818,7 @@ async fn run_inspect_pipeline_as(
     // `report` is sealed.
     camerata_server::report_export::apply_evidence_gate(&mut report);
     // Corpus severity bounds over the FINAL row set (preview, dep-audit and evidence-gate rows
-    // are appended after `audit_repos`' own bounding) — mirrors `onboard_audit`'s call site.
+    // are appended after `audit_repos`' own bounding), as the app's scan job does.
     camerata_server::severity_bounds::apply_scan_severity_bounds(
         &mut report.findings,
         corpus.as_ref(),

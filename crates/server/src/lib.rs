@@ -333,7 +333,7 @@ pub struct AppState {
     /// [`AppState::with_tool_env`].
     tool_env: Option<crate::pinned_tools::ToolEnv>,
     /// Per-project last completed scan report. Written the instant any scan handler finishes
-    /// (both the synchronous `onboard_audit` path and the async job path). Read by
+    /// (the async audit job and the floor-only scan). Read by
     /// `active_project_context` as the authoritative source for grounding, with the
     /// UI-round-tripped draft as a first-priority fallback. In-memory only (v1); does not
     /// survive a process restart (a v2 concern).
@@ -1038,7 +1038,7 @@ impl AppState {
     }
 
     /// Store the last completed scan report for the given project. Called the instant a
-    /// scan handler finishes on either the synchronous or async path. Fail-soft on lock
+    /// scan handler finishes (the audit job or the floor-only scan). Fail-soft on lock
     /// poisoning: recovers the inner value rather than panicking the handler.
     ///
     /// Also updates [`Self::recent_scan`] so the project-agnostic fallback always reflects
@@ -1751,10 +1751,6 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/onboard/scan",
             post(onboard_scan).layer(source_gate.clone()),
-        )
-        .route(
-            "/api/onboard/audit",
-            post(onboard_audit).layer(source_gate.clone()),
         )
         .route(
             "/api/onboard/audit/start",
@@ -2611,608 +2607,6 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
 
 // ── handlers ────────────────────────────────────────────────────────────────
 
-async fn onboard_audit(
-    State(state): State<AppState>,
-    Json(req): Json<AuditReq>,
-) -> Json<crate::onboard::ScanReport> {
-    // The project's limits (#673), read at the inspection start: a saved stage effort that cannot
-    // be read refuses the inspection with the sentence naming it, before anything is read or
-    // sent. Every request of the inspection asks for the saved stage efforts.
-    let stage_efforts = match inspection_stage_efforts(state.projects.active().as_ref()) {
-        Ok(efforts) => efforts,
-        Err(why) => {
-            let repos: Vec<String> = req
-                .repos
-                .iter()
-                .filter(|r| !r.trim().is_empty())
-                .cloned()
-                .collect();
-            return Json(client_lock_blocked_report(&repos, why));
-        }
-    };
-    crate::ai_audit::with_run_stage_efforts(stage_efforts, onboard_audit_in_run(state, req)).await
-}
-
-/// The body of [`onboard_audit`], run inside the inspection's stage efforts.
-async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onboard::ScanReport> {
-    // The spend checks of a start (#564) need the whole request; they run after the client lock
-    // and the build check below, before any repository is located.
-    let spend_req = req.clone();
-    let run_controls = req.run_controls_for(&state);
-    let scan_scope = run_controls.scope.clone();
-    let repos: Vec<String> = req
-        .repos
-        .into_iter()
-        .filter(|r| !r.trim().is_empty())
-        .collect();
-    if repos.is_empty() {
-        let mut r = crate::onboard::ScanReport::gated(&repos);
-        r.gated = false;
-        r.message = Some("No repos to audit.".to_string());
-        return Json(r);
-    }
-    // An unknown scan mode is refused before anything runs (never a silent fallback).
-    let requested_mode = match crate::ai_audit::ScanMode::parse(req.mode.as_deref()) {
-        Ok(m) => m,
-        Err(e) => {
-            let mut r = crate::onboard::ScanReport::gated(&repos);
-            r.gated = false;
-            r.ai_error = Some(e.clone());
-            r.message = Some(e);
-            return Json(r);
-        }
-    };
-    let selected: Vec<crate::onboard::SelectedRule> = req
-        .rules
-        .into_iter()
-        .filter(|r| !r.id.trim().is_empty())
-        .map(|r| crate::onboard::SelectedRule {
-            id: r.id,
-            directive: r.directive,
-            repos: r.repos,
-        })
-        .collect();
-    // W4: `split_scannable_rules` no longer excludes anything on CI-tier grounds (see its doc
-    // comment), so `excluded_mechanical` is always empty now. It still derives `preview_rules`
-    // (the scan-runnable mechanical subset that feeds the SCAN-TIME PREVIEW pass below) and
-    // loads `corpus` for reuse. `audit_repos` gets the FULL curated `selected` (unchanged from
-    // before): it needs every id, CI-tier included, both to arm the deterministic
-    // architectural engine (`repo_selected_ids`) and, as of W4, to build its own semantic/AI
-    // prompt (every selected, code-auditable rule now reaches the model).
-    let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
-        split_scannable_rules(selected.clone()).await;
-    // #816: a rule library that did not load in full starts nothing (no model call, no run).
-    if let Err(refusal) = refuse_short_rule_library(&corpus_load_failures) {
-        return Json(client_lock_blocked_report(&repos, refusal.message));
-    }
-    // A project being deleted with all its data starts nothing.
-    if let Some(why) = state
-        .projects
-        .active()
-        .and_then(|p| state.source_ops.deleting_refusal(&p.id))
-    {
-        return Json(client_lock_blocked_report(&repos, why));
-    }
-    // The client-engagement lock, before any repository is located or read.
-    if let Some(why) = client_lock_refusal_for_scan(
-        state.projects.active().as_ref(),
-        Some(&step_model_or(
-            &state,
-            crate::project::StepKind::Audit,
-            req.model.as_deref(),
-        )),
-        Some(&step_model_or(
-            &state,
-            crate::project::StepKind::Calibration,
-            req.calibration_model.as_deref(),
-        )),
-        req.deep,
-        &run_controls,
-    ) {
-        return Json(client_lock_blocked_report(&repos, why));
-    }
-    // A client inspection starts only on a build that can be named exactly (a commit, no
-    // uncommitted changes); the lock above has already refused a scan with no project.
-    if let Some(why) = state.projects.active().and_then(|p| {
-        crate::run_store::engine_pin::client_start_refusal(
-            p.client_engagement,
-            &crate::run_store::engine_pin::BuildId::current(),
-        )
-    }) {
-        return Json(client_lock_blocked_report(&repos, why));
-    }
-    // A client inspection needs a spend limit, and a limit under the projection refuses (#564).
-    if let Some(why) =
-        start_spend_refusal(&state, state.projects.active().as_ref(), &spend_req).await
-    {
-        return Json(client_lock_blocked_report(&repos, why));
-    }
-    // Local-first: the audit reads the repos' local working trees, not GitHub.
-    let LocalSources {
-        sources,
-        mut notes,
-        unresolved,
-    } = resolve_local_sources(&state, &repos);
-    if let Some(why) = partial_run_refusal(&unresolved, repos.len(), req.allow_partial) {
-        // The same shape a client-engagement refusal has (`blocked`, with the reason), which the
-        // desktop already renders as a refusal banner. A bare message on an otherwise empty
-        // report would show as a successful scan that found nothing.
-        return Json(client_lock_blocked_report(&repos, why));
-    }
-    // A file over the read limit that the project does not exclude by agreement is a warning,
-    // never a refusal: it is not read for the inspection and, with the security floor on, the
-    // secret checks still search it. A pattern that matches nothing still refuses the start.
-    let (refusal, start_warnings) = crate::onboard::scope::start_check(
-        state.projects.active().as_ref(),
-        &sources,
-        effective_scan_modes(req.run_ai_review, req.run_deterministic).1,
-    )
-    .await;
-    if let Some(why) = refusal {
-        return Json(client_lock_blocked_report(&repos, why));
-    }
-    notes.extend(start_warnings);
-    // Audit + calibration are UI-PICKED non-fleet steps: an explicit request model wins;
-    // otherwise the active project's per-step default applies (DEFAULT_MODEL floor only with
-    // no active project). Each is resolved to a concrete id (never `None`) so there is no
-    // downstream env/const fallback once a project exists.
-    let model = Some(step_model_or(
-        &state,
-        crate::project::StepKind::Audit,
-        req.model.as_deref(),
-    ));
-    let calibration_model = Some(step_model_or(
-        &state,
-        crate::project::StepKind::Calibration,
-        req.calibration_model.as_deref(),
-    ));
-    // Scan-type selector: resolve the two flags (both-false coerces to both-true).
-    let (run_ai_review, run_deterministic, _coerced) =
-        effective_scan_modes(req.run_ai_review, req.run_deterministic);
-    // Fresh transcript for this audit run so the live feedback panel starts clean.
-    state.transcripts.clear(SCAN_AUDIT_KEY);
-    // However this scan ends, no row of it stays "running".
-    let _sweep = crate::transcript::SweepOnDrop::new(state.transcripts.clone(), SCAN_AUDIT_KEY);
-    // Incremental scan: load this project's prior manifest unless the user forced a full scan.
-    let active_project = state.projects.active();
-    let project_id = active_project.as_ref().map(|p| p.id.clone());
-    // This request holds the checkout open for as long as it runs. Register it, so deleting the
-    // source is refused (not raced) until it returns; released when the handler does.
-    let _scan_claim = project_id
-        .as_deref()
-        .map(|id| state.source_ops.begin_scan(id));
-    let prior = if uses_prior_manifest(req.incremental, run_controls.review.finder) {
-        project_id
-            .as_deref()
-            .and_then(|id| state.scan_cache.get(id))
-    } else {
-        None
-    };
-    // The compliance-safety gate: resolve BEFORE the scan runs, from this project's own
-    // `backend` setting and whether an Anthropic key is present. See
-    // `resolve_backend_for_project`'s doc comment.
-    let backend_resolution = resolve_backend_for_project(&state, active_project.as_ref());
-    // Rank 2: with no mode forced, the API backend runs the scan as a Message Batch.
-    let mode = scan_mode_for_run(
-        requested_mode,
-        &backend_resolution,
-        run_controls.efficiency,
-        &mut notes,
-    );
-    // This request has no job to record a batch id on, and a batch can run for hours: a dropped
-    // connection would orphan a running, billed batch. Batch runs on the job path only.
-    let mode = synchronous_scan_mode(mode, &mut notes);
-    // The cli backend launches the local Claude Code, which refuses a model it predates: check
-    // every model the run will call now, before any call. Same refusal shape as the lock above.
-    if let Some(why) = crate::scan_cli_version::cli_version_refusal_for_scan(
-        matches!(backend_resolution, crate::llm::BackendResolution::Cli),
-        run_ai_review,
-        model.as_deref(),
-        calibration_model.as_deref(),
-        req.deep,
-        &selected,
-        &run_controls,
-        crate::claude_version::check_run_models,
-    ) {
-        return Json(client_lock_blocked_report(&repos, why));
-    }
-
-    // PANIC GUARD: this handler has no background job to fail into (unlike
-    // `onboard_audit_start`'s spawned task) — a bare panic anywhere in the pipeline below
-    // would otherwise unwind straight through the handler, dropping the connection and
-    // leaving the caller with an opaque network error instead of an explained failure.
-    // `catch_unwind` turns that into a normal JSON response carrying `ai_error`, so the
-    // SAME banner the UI already renders for an AI-review failure covers a crash too —
-    // never a silent, blank result. `AssertUnwindSafe` is required because the block
-    // below captures locals (accumulating `report`, loop state) that aren't automatically
-    // UnwindSafe; nothing here is observed again after a panic except through `report`,
-    // which this function constructs fresh either way (real or synthesized), so there is
-    // no stale/partially-mutated state a caller could see.
-    use futures::FutureExt;
-    // The review tree's stage 2 reads the final report with the run's own controls, and never
-    // runs where the compliance gate blocked the AI review.
-    let review_controls = run_controls.clone();
-    let ai_review_blocked = matches!(
-        &backend_resolution,
-        crate::llm::BackendResolution::Blocked { .. }
-    );
-    let review_backend = match &backend_resolution {
-        crate::llm::BackendResolution::Api => crate::llm::Backend::Api,
-        _ => crate::llm::Backend::Cli,
-    };
-    // The agent finder's setup, built by the one function the command line uses (this request has
-    // no run folder of its own, so the rooms go under the per-user state folder).
-    let finder_setup = match crate::ai_audit::agent_finder::run::finder_setup_for_run(
-        &run_controls,
-        ai_review_blocked,
-        review_backend,
-        state.credential_store.as_ref(),
-        None,
-        active_project.as_ref().is_none_or(|p| p.client_engagement),
-    ) {
-        Ok(setup) => setup,
-        Err(why) => {
-            let mut r = crate::onboard::ScanReport::gated(&repos);
-            r.gated = false;
-            r.ai_error = Some(why.clone());
-            r.message = Some(why);
-            return Json(r);
-        }
-    };
-    // Every scan tool and runtime this scan needs is provisioned now, before the first model call
-    // (#587). A tool set that cannot be provisioned refuses the scan here, with nothing spent.
-    let tools = match state.scan_tool_env() {
-        Ok(tools) => tools,
-        Err(why) => {
-            let mut r = crate::onboard::ScanReport::gated(&repos);
-            r.gated = false;
-            r.ai_error = Some(why.clone());
-            r.message = Some(why);
-            return Json(r);
-        }
-    };
-    // Intel Macs are not supported (the owner's ruling): one plain line, before any model call.
-    if let Some(line) = tools.machine_refusal() {
-        let mut r = crate::onboard::ScanReport::gated(&repos);
-        r.gated = false;
-        r.ai_error = Some(line.to_string());
-        r.message = Some(line.to_string());
-        return Json(r);
-    }
-    // A scan that needs the system git, on a machine without it (#587): one plain line, before
-    // any model call.
-    if let Some(line) = tools.git_refusal(&sources) {
-        let mut r = crate::onboard::ScanReport::gated(&repos);
-        r.gated = false;
-        r.ai_error = Some(line.clone());
-        r.message = Some(line);
-        return Json(r);
-    }
-    // Typst for the PDF report is required even with only the AI review on.
-    let required = crate::pinned_tools::required_tool_set_for_run(
-        &sources,
-        &preview_rules,
-        corpus.as_ref(),
-        &scan_scope,
-        run_deterministic,
-    );
-    let client = active_project.as_ref().is_none_or(|p| p.client_engagement);
-    if let Err(refusal) = crate::pinned_tools::provision_tool_set(&tools, &required, client).await {
-        let why = format!("this inspection did not start: {refusal}. Nothing was sent to a model.");
-        let mut r = crate::onboard::ScanReport::gated(&repos);
-        r.gated = false;
-        r.ai_error = Some(why.clone());
-        r.message = Some(why);
-        return Json(r);
-    }
-    // TEST SUPPORT: a test's scripted model client, read in the request's task as the job reads
-    // it (`with_app_run_model`). Production builds have no such seam.
-    #[cfg(any(test, feature = "test-support"))]
-    let test_run_model = crate::network_wait::app_run_model_in_scope();
-    let outcome = std::panic::AssertUnwindSafe(async move {
-        let chosen_options = active_project
-            .as_ref()
-            .map(project_chosen_options)
-            .unwrap_or_default();
-        // The run's model seam, built exactly as the app's scan job builds its own (#699): the
-        // real client (or a test's stand-in) with the long network wait around every send and
-        // the run's control, so a short drop costs minutes, never the run, and a long one trips
-        // the outage stop and no later stage sends. This route saves no run, so the seam has no
-        // journal, and it never runs a batch (`synchronous_scan_mode`).
-        // Each session goes on this project's list on disk before its call is made (#889), so a
-        // run that returns early or crashes still leaves the ids "Delete source" needs.
-        let sessions = crate::session_lists::sink_for_loose(project_id.as_deref());
-        let real = crate::onboard::build_llm(
-            state.credential_store.as_ref(),
-            review_backend,
-            Some(state.usage_ledger.clone()),
-        )
-        .with_session_sink(sessions.clone());
-        #[cfg(any(test, feature = "test-support"))]
-        let base: &dyn crate::llm::LlmPort = match &test_run_model {
-            Some(model) => model.as_ref(),
-            None => &real,
-        };
-        #[cfg(not(any(test, feature = "test-support")))]
-        let base: &dyn crate::llm::LlmPort = &real;
-        let run_control = std::sync::Arc::new(crate::operator_stop::RunControl::new());
-        let run_seam = crate::network_wait::run_model_seam(base, None, run_control.clone());
-        let model_seam: &dyn crate::llm::LlmPort = run_seam.as_ref();
-        // The build this scan runs on, as the package will state it (issue #341). This route
-        // saves no run, so the pin is the running binary's and the rules it loaded.
-        let scanned_with = crate::run_store::engine_pin::ScanBuild::from_pin(
-            &crate::run_store::engine_pin::EnginePin::for_run(corpus.as_ref(), &run_controls),
-        );
-        // The run's control is in scope, so the meters the audit makes link the run's outage
-        // stop to it: a call that is waiting out the network never sends after the stop.
-        let audit = Box::pin(crate::operator_stop::with_run_control(
-            run_control.clone(),
-            Box::pin(crate::onboard::audit_repos_with_llm_controlled(
-                model_seam,
-                &sources,
-                &selected,
-                notes,
-                model.as_deref(),
-                calibration_model.as_deref(),
-                mode,
-                req.thorough,
-                Some((&state.transcripts, SCAN_AUDIT_KEY)),
-                None,
-                prior.as_ref(),
-                req.deep,
-                state.feature_flags.soc2,
-                run_ai_review,
-                run_deterministic,
-                backend_resolution,
-                corpus.as_ref(),
-                &chosen_options,
-                run_controls,
-            )),
-        ));
-        let (mut report, mut manifest) =
-            crate::ai_audit::agent_finder::run::with_optional_finder_setup(finder_setup, audit)
-                .await;
-        // Stage 1's sessions, on any report this route returns early; stage 2's are added below.
-        report.provenance.model_sessions = sessions.snapshot();
-        // A repo that could not be read is on the report as not inspected, never just absent,
-        // and the manifest is corrected for it before it is stored.
-        record_unresolved_repos_before_storing(
-            &mut report,
-            &mut manifest,
-            &unresolved,
-            &selected,
-            corpus.as_ref(),
-        );
-        report.provenance.scanned_with = Some(scanned_with);
-        // This route saves no run, so the inspection date is this scan's own start (#780).
-        crate::run_store::stamp_inspection_date(&mut report, None);
-        // Persist the fresh manifest (even after a forced full scan) so the NEXT scan can be
-        // incremental. Only when there's an active project to key it to.
-        if let Some(id) = &project_id {
-            state.scan_cache.put(id, manifest);
-        }
-        report.excluded_mechanical_rules = excluded_mechanical;
-        // The engagement this scan ran under, with the models that actually ran.
-        report
-            .ledger
-            .record_engagement(engagement_record_for_scan(active_project.as_ref(), &report));
-        // SCAN-TIME deterministic PREVIEW pass: run the selected mechanical rules' own tools
-        // and fold their findings into triage as preview findings (advisory, not enforced).
-        // Gated on the deterministic selection — deselecting deterministic scans skips it too.
-        // (No job here, so no live deterministic progress on the synchronous path.)
-        if run_deterministic {
-            // A tool that could not be provisioned mid-run makes the run incomplete (#587): the
-            // reason is the run's error, so the report says the run did not finish.
-            if let Err(stop) = merge_scan_preview(
-                &mut report,
-                &sources,
-                &preview_rules,
-                corpus.as_ref(),
-                None,
-                project_client_tooling(active_project.as_ref()),
-                &scan_scope,
-                &tools,
-            )
-            .await
-            {
-                report.ai_error = Some(stop.to_string());
-                report.message = Some(stop.to_string());
-                return report;
-            }
-        }
-
-        // ── Always-on dep-audit (osv-scanner) — runs LAST, hard-bounded ──────────────
-        // Runs after preview linters so a slow osv-scanner never blocks them.
-        // osv-scanner is provisioned first, outside the bound; a provisioning failure stops the
-        // run (#587). Only the scan is bounded, at 60 s; a scan past it is a disclosed note.
-        // Gated on run_deterministic; CAMERATA_DISABLE_DEP_AUDIT bypasses for test isolation.
-        if run_deterministic {
-            use tokio::time::Duration;
-            let dep_audit_timeout = Duration::from_secs(60);
-            // Pass-1 W1 seal fix: snapshotted so the whole loop's net additions get ONE ledger
-            // stage entry (a no-op when every repo's dep-audit found nothing new) — see
-            // `crate::scan_ledger::record_addition_stage`'s doc comment.
-            // Runtime and framework end of life and known runtime vulnerabilities: the rows join
-            // the enrichment range below, so a known-exploited runtime vulnerability is labelled
-            // and floored exactly like a dependency one.
-            let runtime_rows_in = report.findings.len();
-            crate::runtime_audit::run_runtime_audit(&mut report, &sources, &scan_scope).await;
-            let dep_audit_rows_in = report.findings.len();
-            let mut osv_runs: Vec<crate::vuln_intel::OsvRun> = Vec::new();
-            for (spec, dir) in crate::dep_audit::sources_to_audit(&mut report, &sources) {
-                let spec = spec.as_str();
-                let repo_scope = scan_scope.for_repo(spec);
-                // osv-scanner is provisioned outside the 60 s bound; a failure there stops the run
-                // (#587, the run-integrity rule). Only the scan is bounded.
-                let run = crate::dep_audit::run_dep_audit_bounded(
-                    spec,
-                    dir,
-                    &repo_scope,
-                    &tools,
-                    dep_audit_timeout,
-                );
-                let (dep_findings, dep_note, dep_files) = match run.await {
-                    Ok(result) => result,
-                    Err(stop) => {
-                        report.ai_error = Some(stop.to_string());
-                        report.message = Some(stop.to_string());
-                        return report;
-                    }
-                };
-                let dep_note = dep_note.map(|mut note| {
-                    note.repo.get_or_insert_with(|| spec.to_string());
-                    note
-                });
-                osv_runs.push(crate::vuln_intel::OsvRun::from_note(
-                    spec,
-                    dep_note.as_ref(),
-                ));
-                crate::dep_audit::record_audited_files(&mut report, dep_files, osv_runs.last());
-                if !dep_findings.is_empty() {
-                    report.findings.extend(dep_findings);
-                }
-                if let Some(note) = dep_note {
-                    report.coverage_notes.push(note);
-                }
-            }
-            // KEV / EPSS enrichment and the "vulnerability data as of" stamp, once per run over
-            // the rows this loop added (the one implementation, shared with the CLI).
-            // ORDER: this MUST stay before `apply_scan_severity_bounds` below. The KEV floor to
-            // critical is written first and the corpus bounds get the last word; see
-            // `vuln_intel::apply` and `tests/vuln_intel_call_order.rs`.
-            crate::vuln_intel::enrich_dependency_findings(&mut report, runtime_rows_in, &osv_runs)
-                .await;
-            crate::scan_ledger::record_addition_stage(
-                &mut report.ledger,
-                "dependency-audit-merge",
-                dep_audit_rows_in,
-                report.findings.len(),
-                "dep_audit_findings",
-            );
-        }
-
-        // ── Pass-1 W1 seal fix: evidence-of-violation gate — LAST row-adding pass ────
-        // Runs strictly after every other pass above (the floor/AI/architectural merges
-        // inside `audit_repos`, the preview-linter merge, the dependency audit) and strictly
-        // before `report` is persisted into `last_scan`/`scan_cache` or returned to the
-        // caller — this IS the "row set is final" point for this scan. See
-        // `report_export::apply_evidence_gate`'s doc comment.
-        crate::report_export::apply_evidence_gate(&mut report);
-        // Corpus severity bounds over the FINAL row set — see the block comment on the async
-        // path below and `severity_bounds`.
-        crate::severity_bounds::apply_scan_severity_bounds(&mut report.findings, corpus.as_ref());
-
-        // ── Stage 2, the group reviewer: the architect's first reader of each rule ──
-        // On the final row set, with the run's own controls (see the job path).
-        if run_ai_review && !ai_review_blocked {
-            let rules: Vec<(String, String)> = selected
-                .iter()
-                .map(|r| (r.id.clone(), r.directive.clone()))
-                .collect();
-            // Through the run's seam and under its control, as on the job path: after a stop
-            // the rule fit judge, the group reviewer and the duplicate check send nothing.
-            crate::operator_stop::with_run_control(
-                run_control.clone(),
-                Box::pin(async {
-                    // Rule fit (#616), before the group reviewer so a fitted finding is read with
-                    // its library rule's group. A failed judge call is a failed part, and an id
-                    // left not judged holds the run until a recheck has had it judged.
-                    Box::pin(crate::rule_fit::judge::fit_invented_rules_in_scan(
-                        &mut report,
-                        model_seam,
-                        &review_controls,
-                        corpus.as_ref(),
-                        &selected,
-                        review_backend == crate::llm::Backend::Cli,
-                        false,
-                        None,
-                        Some((&state.transcripts, SCAN_AUDIT_KEY)),
-                    ))
-                    .await;
-                    crate::rule_fit::mark_app_run(&mut report);
-                    Box::pin(crate::ai_audit::group_review::review_scan_report(
-                        &mut report,
-                        model_seam,
-                        &review_controls,
-                        &rules,
-                        review_backend == crate::llm::Backend::Cli,
-                        // The synchronous endpoint has no job to record a batch id on: real time.
-                        false,
-                        None,
-                        Some((&state.transcripts, SCAN_AUDIT_KEY)),
-                        corpus.as_ref(),
-                    ))
-                    .await;
-                    // The possible-duplicate check reads the Fix ids the group reviewer just made.
-                    Box::pin(crate::possible_duplicate::check::check_possible_duplicates(
-                        &mut report,
-                        model_seam,
-                        &review_controls,
-                        review_backend == crate::llm::Backend::Cli,
-                        false,
-                        None,
-                        Some((&state.transcripts, SCAN_AUDIT_KEY)),
-                    ))
-                    .await;
-                }),
-            )
-            .await;
-        }
-        // The tool causes are decided after the group reviewer, which re-sorts the rows of a rule.
-        settle_tool_causes(&mut report, corpus.as_ref());
-        // A development-only advisory is lowered before the Fixes are grouped (#692).
-        dep_scope::settle_dependency_scopes(&mut report, &sources);
-        dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
-
-        // ── Enforcement-catch ledger capture (terminal point 2: scan completion) ─────
-        // After a scan completes, write one floor/catch record for each ACTIVE floor
-        // finding to the enforcement ledger. Best-effort / fail-soft: runs in a
-        // background task so the response is never delayed by ledger writes. Errors
-        // inside are logged and swallowed.
-        {
-            let ledger = state.enforcement_ledger.clone();
-            let all_findings = report.findings.clone();
-            tokio::spawn(async move {
-                crate::enforcement_ledger::capture_scan_findings(&ledger, &all_findings).await;
-            });
-        }
-
-        // Every Claude Code session the run created, stage 2's included (#831): the snapshot after
-        // stage 1 misses the rule fit judge, the group reviewer and the duplicate check, whose
-        // prompts carry the client's paths, findings and code excerpts. Taken again here, after
-        // the last model call and before the report is stored, so source deletion finds them all.
-        report.provenance.model_sessions = sessions.snapshot();
-
-        // ── Write last_scan (synchronous path) ───────────────────────────────────────
-        // Store the completed report immediately so chat grounding can read it regardless
-        // of whether the UI has round-tripped the draft back yet (timing race fixed).
-        report.assign_site_keys();
-        if let Some(id) = &project_id {
-            state.set_last_scan(id.clone(), report.clone());
-        }
-
-        report
-    })
-    .catch_unwind()
-    .await;
-
-    let report = match outcome {
-        Ok(report) => report,
-        Err(panic) => {
-            let msg = panic_message(&panic);
-            crate::onboard::ScanReport::crashed(
-                &repos,
-                format!(
-                    "The scan crashed unexpectedly: {msg}. Please retry; if it keeps \
-                     happening, this is a bug worth reporting."
-                ),
-            )
-        }
-    };
-
-    Json(report)
-}
-
 /// True when a finished audit job records its enforcement catches: a fresh full scan only (see
 /// the call in [`start_audit_job`]).
 pub(crate) fn captures_enforcement_catches(is_resume: bool, is_delta_retest: bool) -> bool {
@@ -3232,9 +2626,10 @@ pub(crate) fn inspection_stage_efforts(
     }
 }
 
-/// Start the audit job for `req` and return its id. The asynchronous body of
-/// [`onboard_audit_start`], shared with the delta rescan (`client_source::rescan`) so there is
-/// ONE implementation of "run an audit as a job". See [`AuditJobOptions`].
+/// Start the audit job for `req` and return its id. The body of [`onboard_audit_start`] (the
+/// app's only audit start since #829 removed the synchronous route), shared with the delta
+/// rescan (`client_source::rescan`) so there is ONE implementation of "run an audit as a job".
+/// See [`AuditJobOptions`].
 pub(crate) async fn start_audit_job(
     state: &AppState,
     req: AuditReq,
@@ -3272,8 +2667,8 @@ pub(crate) async fn start_audit_job(
             repos: r.repos,
         })
         .collect();
-    // W4: see the sync `onboard_audit` handler's identical comment (a few hundred lines up) —
-    // `excluded_mechanical` is always empty now (nothing is excluded on CI-tier grounds);
+    // W4: `split_scannable_rules` no longer excludes anything on CI-tier grounds (see its doc
+    // comment), so `excluded_mechanical` is always empty now;
     // `preview_rules` keeps its original, narrower meaning (the scan-runnable mechanical
     // subset for the SCAN-TIME PREVIEW below). `audit_repos` gets the FULL `selected` — it
     // needs every id both to arm the deterministic architectural engine and to build its own
@@ -3388,9 +2783,8 @@ pub(crate) async fn start_audit_job(
     let engagement_project = active_project.clone();
     let job_id = state.jobs.create("audit", project_id.clone());
     state.transcripts.clear(SCAN_AUDIT_KEY);
-    // The compliance-safety gate: resolved up front (same as the synchronous `onboard_audit`
-    // handler) from this project's `backend` setting and key presence, then moved into the
-    // spawned task below.
+    // The compliance-safety gate: resolved up front from this project's `backend` setting and
+    // key presence (see `resolve_backend_for_project`), then moved into the spawned task below.
     let backend_resolution = resolve_backend_for_project(&state, active_project.as_ref());
     // An unknown scan mode fails the job before anything runs (never a silent fallback); with
     // no mode forced, the API backend runs the scan as a Message Batch (rank 2).
@@ -4065,9 +3459,10 @@ pub(crate) async fn start_audit_job(
             if run_deterministic {
                 use tokio::time::Duration;
                 let dep_audit_timeout = Duration::from_secs(60);
-                // Pass-1 W1 seal fix: see the identical comment in `onboard_audit`'s synchronous
-                // path — one ledger stage entry for the whole loop's net additions.
-                // Runtime end of life and runtime vulnerabilities (see `onboard_audit`).
+                // Pass-1 W1 seal fix: snapshotted so the whole loop's net additions get ONE ledger
+                // stage entry (see `crate::scan_ledger::record_addition_stage`).
+                // Runtime and framework end of life and known runtime vulnerabilities: the rows
+                // join the enrichment range below, labelled and floored like a dependency one.
                 let runtime_rows_in = report.findings.len();
                 Box::pin(crate::runtime_audit::run_runtime_audit(
                     &mut report,
@@ -4118,7 +3513,7 @@ pub(crate) async fn start_audit_job(
                     }
                 }
                 // KEV / EPSS enrichment and the "vulnerability data as of" stamp, once per run
-                // (see the identical call in `onboard_audit`). The job receives the dependency
+                // (the one implementation, shared with the CLI). The job receives the dependency
                 // rows only after enrichment, so the live view never shows an unlabelled row. The
                 // wait is bounded: both feeds share `vuln_intel::ENRICHMENT_BUDGET` (45 s), after
                 // which a feed counts as failed (cache, or not checked) and the rows are released.
@@ -4141,7 +3536,7 @@ pub(crate) async fn start_audit_job(
             }
 
             // ── Pass-1 W1 seal fix: evidence-of-violation gate — LAST row-adding pass ────
-            // Mirrors the synchronous `onboard_audit` handler's own call site exactly — see
+            // Runs after every other row-adding pass, so the row set is final here; see
             // `report_export::apply_evidence_gate`'s doc comment. Must run before `report` is
             // written into `last_scan`/`recent_scan` or handed to `body_jobs.finish` below.
             crate::report_export::apply_evidence_gate(&mut report);
@@ -4249,7 +3644,7 @@ pub(crate) async fn start_audit_job(
             // Every Claude Code session the run created, stage 2's included (#831): taken again
             // after the last model call and before the run and the inspection are saved, so
             // source deletion finds the rule fit judge's, the group reviewer's and the duplicate
-            // check's session files too. See the synchronous route's identical call.
+            // check's session files too.
             report.provenance.model_sessions = sessions.snapshot();
             if let Some(store) = &run_store {
                 report.run_id = Some(store.run_id());
@@ -4267,9 +3662,9 @@ pub(crate) async fn start_audit_job(
             }
 
             // ── Enforcement-catch ledger capture (terminal point 2: scan completion) ─────
-            // The cockpit runs every scan as this job, so the capture the synchronous
-            // `onboard_audit` handler makes runs here too. Same background-spawn pattern,
-            // best-effort: a failed write is logged and swallowed.
+            // The cockpit runs every scan as this job (the only app scan start since #829), so
+            // the capture runs here, in the background, best-effort: a failed write is logged
+            // and swallowed.
             // Only a fresh full scan: a resume re-opens a run whose earlier attempt may already
             // have recorded its catches, and a delta retest re-reads files an earlier scan
             // recorded; the capture has no dedup, so either would record them twice.

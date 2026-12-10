@@ -281,8 +281,8 @@ mod render_tests {
     //
     // The tests above drive `LoadingCount` directly to prove `BombeBg`'s own class logic. This
     // one instead goes through `crate::loading::provide_loading_context` +
-    // `crate::loading::LoadingGuard` — the exact mechanism every AI call site (`audit_against`,
-    // `poll_job`, chat sends, escalation/clarification answers, …) uses — so a regression that
+    // `crate::loading::LoadingGuard`, the exact mechanism every AI call site
+    // (`rescan_alternatives`, `poll_job`, chat sends, escalation/clarification answers, …) uses — so a regression that
     // breaks the guard's wiring into the context `BombeBg` reads would fail HERE, not just in
     // `loading::tests`. (There is deliberately no "while held" counterpart in a single-shot SSR
     // render: `rsx! { BombeBg {} }` only builds a LAZY description — the child doesn't actually
