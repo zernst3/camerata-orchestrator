@@ -16,13 +16,18 @@
 //!   part.
 //! - **Changed lines** come from git's default line diff (Myers, then git's indent heuristic to
 //!   place a change that could sit in more than one place), on each blob as stored: no text
-//!   conversion, no external diff, no `diff.algorithm` from the repository. A file is binary when
-//!   its first 8,000 bytes hold a NUL, it is above `core.bigFileThreshold` or its attributes say
-//!   so, as for git.
-//! - **Kinds**: a mode change alone shows no lines; a type change (a link that became a file)
-//!   removes the old file and adds the new one; folders are not files and are skipped. A
-//!   submodule that was added, removed or moved is refused: the files under it are not in the
-//!   diff and would read as unchanged.
+//!   conversion, no external diff command and no `diff.algorithm`, driver algorithm or
+//!   `diff.indentHeuristic` from the repository. A file is binary as git decides without its text
+//!   conversion: its attributes say so (`-diff`, `binary`, a driver with `binary = true`), it is
+//!   above `core.bigFileThreshold` or, when nothing says, its first 8,000 bytes hold a NUL. For a
+//!   file under a driver with a `textconv`, gitoxide answers "text", so `TextconvDrivers` puts
+//!   git's rule back. One known difference fails closed: a file whose `diff` attribute is set (no
+//!   driver named) and that holds a NUL is text for git and binary here, so its lines are refused.
+//! - **Kinds**: a mode change alone shows no lines; a link whose target changed is a one-line
+//!   change; a type change (a link that became a file) removes the old file and adds the new one;
+//!   folders are not files and are skipped. A submodule that was added, removed, pointed at
+//!   another commit or moved is refused: the files under it are not in the diff and would read as
+//!   unchanged.
 //!
 //! Each sha must name a commit (an annotated tag is peeled to its commit, as `<sha>^{commit}`
 //! does); a tree or a blob is refused. What gitoxide cannot read (no repository, a missing commit

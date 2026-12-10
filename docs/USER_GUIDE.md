@@ -4590,7 +4590,7 @@ no schedule is saved and no scheduled inspection runs until it is.
 | Container timeout | 120 minutes | The longest a cloud container may run one piece of work. |
 | Work in progress | 5 | The most pieces of work started and not yet finished at once. |
 | Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
-| Rename limit | 1000 files | The most removed and added files git pairs up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. |
+| Rename limit | 1000 files | The most removed and added files paired up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. A high value can make a comparison take long: the search grows with the square of the files. |
 
 Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
 Camerata starts today. The scheduled inspection spend limit is read when a schedule is saved

@@ -9646,14 +9646,23 @@ inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs
     spans as git scores them. Copies are not looked for; empty files are never paired.
   - **Changed lines** come from git's default line diff: Myers, then git's indent heuristic to place
     a change that could sit in more than one place, on each blob as stored (no text conversion, no
-    external diff, no `diff.algorithm` from the repository). Lines keep their line ends, so a
-    `\r` before one or a last line without one is a change, as it is for git. A file is binary
-    when its first 8,000 bytes hold a NUL, it is above `core.bigFileThreshold` or its attributes say
-    so, as for git.
-  - **Kinds.** A mode change alone shows no lines. A type change (a link that became a file)
-    removes the old file and adds the new one. Folders are not files: a folder rename is read
-    through its files' renames. A **submodule** that was added, removed, moved to another commit or
-    replaced by a file is refused (`DiffMapError::Unsupported`, "the submodule at <path>
+    external diff command and no `diff.algorithm`, driver algorithm or `diff.indentHeuristic` from
+    the repository). Lines keep their line ends, so a `\r` before one or a last line without one is
+    a change, as it is for git. A file is binary as git decides without its text conversion
+    (`--no-textconv`): when its attributes say so (`-diff`, the `binary` macro, a driver with
+    `binary = true`), when it is above `core.bigFileThreshold` or, when nothing says, when its first
+    8,000 bytes hold a NUL. gitoxide reads a file under a driver with a `textconv` as text (it
+    expects the conversion to run), so for those files the reader applies git's rule itself
+    (`TextconvDrivers`, PR 952 round 1). Attributes are read from the repository's index, where
+    git reads the working tree's files: they differ only while a `.gitattributes` edit is not
+    staged. One known difference is kept: a file whose `diff` attribute is set (no driver named)
+    and that holds a NUL is text for git and binary here, so its lines are refused rather than
+    followed (fail closed).
+  - **Kinds.** A mode change alone shows no lines. A link whose target changed is a one-line
+    change, as for git. A type change (a link that became a file) removes the old file and adds
+    the new one. Folders are not files: a folder rename is read
+    through its files' renames. A **submodule** that was added, removed, pointed at another commit,
+    moved to another path or replaced by a file is refused (`DiffMapError::Unsupported`, "the submodule at <path>
     changed"): the files under it are not in the diff, so they would read as unchanged and every
     problem in them as still open at the same place. The delta rescan refuses submodules for the
     same reason. Before #896 the git text showed a submodule as its one pointer line and the map
@@ -9707,8 +9716,11 @@ inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs
   "removed". The repository's own `diff.renames` and `diff.renameLimit` play no part. No run calls
   it yet; #428 and #429 will, and the setting says "Takes effect when #428 lands." until then.
   How long a comparison may take at a high Rename limit (the search grows with the square of the
-  files, up to 32,767 squared) is not bounded here: the search itself cannot be stopped midway, so
-  a time limit is #428's call when it first runs the comparison (asked on the PR).
+  files, up to 32,767 squared) is not bounded here, and the setting's help says a high value can
+  take long. The rename search itself cannot be stopped midway: a dropped future stops the
+  comparison only at its next check, after the search, which is weaker than the removed
+  shell-out, whose git process was killed when its future was dropped. A time limit that refuses
+  plainly is #428's (EM ruling on PR 952).
 - **Tests.** `diff_map_parity_tests.rs` maps each repository both ways, through gitoxide and
   through the real git run exactly as the removed shell-out ran it, and requires the same map or
   the same refusal: the #426 sample repository (`acme-shop`, every pair of its three commits both
@@ -9716,7 +9728,14 @@ inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs
   being searched), a repository with every kind of change under repository settings that change
   how git prints a diff and 24 seeded random repositories (edit scripts over shared lines,
   renames at every similarity, files moved under a shared name, removals, additions, mode, CRLF,
-  binary and final-newline changes) at three limits, both ways. `diff_map_repo_tests.rs`
+  binary and final-newline changes) at three limits, both ways. `diff_map_settings_tests.rs` does
+  the same for what attributes and settings decide: a driver with a text conversion (a file that
+  holds a NUL, a driver with `binary = true`), `-diff`, the `binary` macro, `diff` set, a driver
+  git does not know, an external diff command and `core.bigFileThreshold`, with a binary file
+  renamed with edits, a link to link change and a file made executable and renamed with edits; it
+  checks that `diff.algorithm` (histogram, patience, minimal), a driver's algorithm and
+  `diff.indentHeuristic=false` leave the gitoxide map as it was (the first three are seen to
+  move git's own answer), and pins the `diff`-set-plus-NUL difference. `diff_map_repo_tests.rs`
   (repositories made with gitoxide): no git command is built for a comparison, and it works in a
   child process whose `PATH` is empty; a changed submodule is refused; a tree or blob sha is
   refused and a tag is peeled; no repository, a missing commit and missing file content are
