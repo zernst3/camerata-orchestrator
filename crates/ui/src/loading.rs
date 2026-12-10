@@ -274,9 +274,8 @@ mod tests {
     #[test]
     fn error_or_early_return_still_clears_the_guard_no_stuck_animation() {
         // A guard held across a fallible operation that returns early on failure (the shape
-        // every `Option<T>`-returning call site in this codebase uses, e.g.
-        // `rescan_alternatives` returning `None` on a bad response) must still decrement via
-        // Drop, proving the call site's SUCCESS path is not what clears the Bombe, so a request
+        // every `Option<T>`-returning call site in this codebase uses, e.g. a scan request
+        // returning `None` on a bad response) must still decrement via Drop, proving the call site's SUCCESS path is not what clears the Bombe, so a request
         // error can never leave the animation stuck on.
         fn maybe_fails(count: LoadingCount, fail: bool) -> Option<()> {
             let _guard = LoadingGuard::new();
@@ -309,8 +308,8 @@ mod tests {
     }
 
     /// Auditable proof for the reported miss (owner: the Bombe did not animate for "Audit code
-    /// against selected rules"). The AI call sites of `cockpit::scan` (`rescan_alternatives`, and
-    /// `audit_against` until #829 removed it with the synchronous route) declare
+    /// against selected rules"). The AI call sites of `cockpit::scan` (`audit_against` until #829
+    /// removed it with the synchronous route, and the scan's other request helpers) declare
     /// `let _guard = LoadingGuard::new();` as their FIRST statement, before doing any network
     /// work, and let normal Rust scope-exit drop it after the work resolves (success or failure):
     /// the exact shape this test drives. `cockpit::scan::poll_job` follows the SAME
@@ -324,9 +323,9 @@ mod tests {
     /// regression check for IT: moving the guard to only wrap part of the call, or dropping it
     /// early, would no longer match this "declared first, held through return" shape.
     #[test]
-    fn guard_declared_first_covers_the_whole_call_like_rescan_alternatives_and_poll_job() {
+    fn guard_declared_first_covers_the_whole_call_like_a_scan_request_and_poll_job() {
         fn simulated_ai_call(count: LoadingCount) -> &'static str {
-            // Mirrors scan.rs's `rescan_alternatives` / `poll_job`: guard first, "network round
+            // Mirrors the scan's request helpers and `poll_job`: guard first, "network round
             // trip" (here, a stand-in synchronous check) second, guard dropped on return either
             // way.
             let _guard = LoadingGuard::new();
