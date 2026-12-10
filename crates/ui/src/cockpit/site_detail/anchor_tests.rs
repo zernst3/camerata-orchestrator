@@ -147,6 +147,7 @@ fn the_notice_arrives_under_the_decision_buttons_not_above_the_fields() {
                 warn: false,
                 text: "Stale edit discarded. The field keeps the engine's text.".into(),
             }),
+            room: None,
         },
     )
     .html();
@@ -302,4 +303,67 @@ fn the_lanes_dock_is_always_there_and_the_kept_offer_sits_beside_the_bar_in_it()
     );
     assert!(!both.contains("pane-kept"), "{both}");
     assert!(both.contains("12 rows confirmed."));
+}
+
+thread_local! {
+    static MOUNTED: RefCell<bool> = const { RefCell::new(true) };
+}
+
+/// A lane in miniature: it owns the room, as `DetailCtl` does, and draws the pane only while a
+/// site is focused. A reload can drop the focused site for a moment, which unmounts the pane.
+fn lane() -> Element {
+    let room = use_hook(super::PaneRoom::new);
+    let (row, panel) = SHOWN.with(|s| s.borrow().clone().expect("a row to show"));
+    if !MOUNTED.with(|m| *m.borrow()) {
+        return rsx! { p { class: "pane-empty", "Select a node or a site." } };
+    }
+    rsx! {
+        SiteDetailView {
+            row,
+            ctx: DetailContext::default(),
+            position: "1 of 2",
+            panel: DetailPanel { room: Some(room), ..panel },
+            ticked: false,
+            unticked: std::collections::BTreeSet::new(),
+        }
+    }
+}
+
+/// The pane unmounted between two reads (the lane had no focused site for a moment) still keeps
+/// the room of the lines that left: the memory is the lane's, not the pane's. Held by the pane,
+/// it was lost, and the head and every line under it moved up under the pointer.
+#[test]
+fn the_room_of_lines_that_left_survives_the_pane_being_drawn_again() {
+    let row = row_with_every_leaving_line();
+    SHOWN.with(|s| *s.borrow_mut() = Some((row.clone(), DetailPanel::default())));
+    MOUNTED.with(|m| *m.borrow_mut() = true);
+    let mut vdom = VirtualDom::new(lane);
+    vdom.rebuild_in_place();
+    let mut redraw = |vdom: &mut VirtualDom| {
+        vdom.mark_dirty(ScopeId::APP);
+        let _ = vdom.render_immediate_to_vec();
+        dioxus_ssr::render(vdom)
+    };
+
+    // The reload: for a moment no site, then the decided row.
+    MOUNTED.with(|m| *m.borrow_mut() = false);
+    let empty = redraw(&mut vdom);
+    assert!(empty.contains("Select a node or a site."), "{empty}");
+    let mut decided = row;
+    decided.held = None;
+    decided.edits.clear();
+    decided.stale_decision = None;
+    SHOWN.with(|s| *s.borrow_mut() = Some((decided, DetailPanel::default())));
+    MOUNTED.with(|m| *m.borrow_mut() = true);
+    let after = redraw(&mut vdom);
+    for kept in [
+        "site-detail-held-kept pane-kept",
+        "site-detail-stale-kept pane-kept",
+        "site-detail-decision-now pane-kept",
+    ] {
+        assert!(
+            after.contains(kept),
+            "{kept} keeps its room after a remount: {after}"
+        );
+    }
 }

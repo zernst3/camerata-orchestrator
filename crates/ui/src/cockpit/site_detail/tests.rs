@@ -723,6 +723,7 @@ fn the_undo_bar_is_drawn_above_the_fields_and_the_notice_under_the_decision_butt
             warn: true,
             text: "Finding added, but the evidence check held it: not found.".into(),
         }),
+        room: None,
     };
     let html = page(plain(), panel);
     clean(&html);
@@ -767,6 +768,7 @@ fn a_closed_undo_bar_keeps_its_place_without_a_live_button_until_the_pane_moves_
             mode: DetailMode::Viewing,
             undo: Some(closed),
             notice: None,
+            room: None,
         },
     );
     clean(&html);
@@ -1694,6 +1696,7 @@ fn a_used_undo_is_spent_inside_its_window_and_keeps_its_role_and_hidden_words() 
             mode: DetailMode::Viewing,
             undo: Some(pressed),
             notice: None,
+            room: None,
         },
     );
     assert!(!failed_html.contains("Undone"), "{failed_html}");
@@ -1708,6 +1711,7 @@ fn a_used_undo_is_spent_inside_its_window_and_keeps_its_role_and_hidden_words() 
             mode: DetailMode::Viewing,
             undo: Some(spent),
             notice: None,
+            room: None,
         },
     );
     let at = html.find("site-detail-undo spent").expect("a spent bar");
@@ -1744,6 +1748,7 @@ fn a_bar_spent_by_its_window_keeps_its_words_and_says_undo_no_longer_available()
             mode: DetailMode::Viewing,
             undo: Some(closed),
             notice: None,
+            room: None,
         },
     );
     let bar = &html[html.find("site-detail-undo spent").unwrap()..];

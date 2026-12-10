@@ -47,16 +47,25 @@ fn tops(stack: &Stack) -> String {
             ];
             for (const b of document.querySelectorAll('.site-detail-actions .pane-dispose')) parts.push(at(b.id || b.textContent, b));
             parts.push(at('first-row', document.querySelector('.site-row')));
-            return parts.join(' ');
+            // What a failure prints beside the tops: every ancestor's children, with their tops
+            // and heights, so a move can be traced to the element that caused it.
+            const layout = [];
+            for (let e = document.querySelector('.site-detail-actions'); e && e.parentElement; e = e.parentElement) {
+                layout.push([...e.parentElement.children].map(k => (k === e ? '*' : '') + k.tagName.toLowerCase() + '.' + k.className + ' ' + Math.round(k.getBoundingClientRect().top) + '+' + Math.round(k.getBoundingClientRect().height)).join(' | '));
+            }
+            return parts.join(' ') + '\n' + layout.join('\n');
         })()",
     )
 }
 
-/// Assert that every control is where it was.
+/// Assert that every control is where it was. Only the first line of each reading (the tops) is
+/// compared; the rest is the layout around them, printed when they differ.
 fn assert_unmoved(what: &str, before: &str, after: &str) {
+    let first = |s: &str| s.lines().next().unwrap_or_default().to_string();
     assert_eq!(
-        after, before,
-        "{what} moved a control under the pointer:\nbefore {before}\nafter  {after}"
+        first(after),
+        first(before),
+        "{what} moved a control under the pointer:\nbefore {before}\n\nafter  {after}"
     );
 }
 

@@ -6826,6 +6826,11 @@ the reviewer's own write, each of which could turn a quick second press into ano
   words taken from a `data-label` attribute by CSS so no reader, copy or text search finds them,
   the buttons out of the tab order), until the pane opens another site. The stale decision's room
   shares a grid cell with the decision's new words, so the line keeps the taller of the two.
+  The memory belongs to the lane, not the pane: `DetailCtl` holds it (`PaneRoom`, a `CopyValue`,
+  so writing to it re-renders nothing) and hands it to the pane in `DetailPanel.room`. The reload
+  after a write can leave the lane with no focused site for a moment, which unmounts the pane; a
+  memory the pane held was lost with it, the head lost a chip's line and the browser's scroll
+  anchoring moved the whole pane on a scrolled page.
 
 `.pane-kept` is `visibility: hidden; pointer-events: none`. Not covered: a field value whose
 height changes with the edit it shows, a chip or line that arrives with new words and a decision

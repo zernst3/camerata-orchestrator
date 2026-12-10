@@ -21,7 +21,7 @@ use camerata_api_types::decisions::Decision;
 use camerata_api_types::edits::{Edit, EditField, FindingAdded};
 use camerata_api_types::review::PossibleFalsePositive;
 use camerata_api_types::review_view::SiteRow;
-use camerata_ui_core::edits::anchor::PaneMemory;
+use camerata_ui_core::edits::anchor::{Leaving, PaneMemory};
 use camerata_ui_core::edits::{
     ack_detail, ack_line, ack_state, added_message, added_outcome, chord_hint, chord_letter,
     commit, control_for, decision_line, duplicate_entries, edit_tip, field_label, field_state,
@@ -124,6 +124,36 @@ pub(crate) struct DetailPanel {
     pub mode: DetailMode,
     pub undo: Option<DetailBanner>,
     pub notice: Option<DetailNotice>,
+    /// The lane's memory of what the pane drew for the site it shows (#799). It lives with the
+    /// lane, not the pane: a reload can unmount the pane for a moment, and a memory held by the
+    /// pane would be lost with it, and with it the room of every line that left. `None` (a
+    /// gallery page, a test of one state) gives the pane a memory of its own.
+    pub room: Option<PaneRoom>,
+}
+
+/// The lane's [`PaneMemory`], shared with the pane it draws. Writing to it re-renders nothing:
+/// the pane notes what it drew while it draws.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PaneRoom(CopyValue<PaneMemory>);
+
+impl PaneRoom {
+    /// A memory owned by the calling scope: it lasts as long as that scope does.
+    pub(crate) fn new() -> Self {
+        Self(CopyValue::new(PaneMemory::default()))
+    }
+
+    /// Note what `row` draws now; answer the lines that left since the pane opened on it.
+    pub(crate) fn observe(&self, row: &SiteRow, ctx: &DetailContext) -> Leaving {
+        let mut memory = self.0;
+        let gone = memory.write().observe(row, ctx);
+        gone
+    }
+}
+
+impl std::fmt::Debug for PaneRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PaneRoom")
+    }
 }
 
 // ── The empty state ───────────────────────────────────────────────────────────────────────
@@ -204,8 +234,8 @@ pub(crate) fn SiteDetailView(
     let has_form = |f: EditField| editing(f);
     // The lines that left since the pane opened on this site keep their room until it moves on
     // (#799): a reload after the reviewer's own write never moves a control under the pointer.
-    let memory = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(PaneMemory::default())));
-    let gone = memory.borrow_mut().observe(&row, &ctx);
+    let own = use_hook(PaneRoom::new);
+    let gone = panel.room.unwrap_or(own).observe(&row, &ctx);
     // A row the engine threw out is in no package. The server takes only two decisions on it, so
     // the pane offers only those two and none it would refuse.
     let thrown_out = is_thrown_out(&row);
@@ -1293,6 +1323,8 @@ pub(crate) struct DetailCtl {
     on_changed: Callback<()>,
     /// The form closed: the lane takes the keyboard back.
     on_closed: Callback<()>,
+    /// What the pane drew for the site it shows, kept here so it outlives the pane (#799).
+    room: PaneRoom,
 }
 
 /// One controller for the lane that calls this. `on_changed` runs after every write that
@@ -1304,6 +1336,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     let mode = use_signal(DetailMode::default);
     let undo = use_signal(|| Option::<DetailUndo>::None);
     let notice = use_signal(|| Option::<DetailNotice>::None);
+    let room = use_hook(PaneRoom::new);
     let mut now_ms = use_signal(|| 0u64);
     // The undo clock: four ticks a second, only while an undo's window is open (the last tick
     // lands after it closes and draws the bar spent).
@@ -1329,6 +1362,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
         epoch,
         on_changed,
         on_closed,
+        room,
     }
 }
 
@@ -1340,6 +1374,7 @@ impl DetailCtl {
             mode: self.mode.read().clone(),
             undo: undo_banner(self.undo.read().as_ref(), now),
             notice: self.notice.read().clone(),
+            room: Some(self.room),
         }
     }
 
