@@ -151,11 +151,13 @@ fn save_the_inspection(project: &SeededProject) {
             ],
         })
     };
-    let recommendation = json!({
-        "repo": "", "recommended_option_id": "versioned",
-        "recommendation_reasoning": "Most endpoints already do.", "hallucinated": false,
-        "operator_chosen": false, "evidence": null, "applicable": true,
-    });
+    let recommendation = |evidence: serde_json::Value| {
+        json!({
+            "repo": "", "recommended_option_id": "versioned",
+            "recommendation_reasoning": "Most endpoints already do.", "hallucinated": false,
+            "operator_chosen": false, "evidence": evidence, "applicable": true,
+        })
+    };
     let report = json!({
         "files_scanned": 12, "gated": false, "repos": ["acme/portal"],
         "findings": [
@@ -167,7 +169,10 @@ fn save_the_inspection(project: &SeededProject) {
             },
         ],
         "proposed_rules": [rule("API-1", "Version the API"), rule("CLEAN-1", "A rule nothing violates")],
-        "recommendations": { "API-1": recommendation, "CLEAN-1": recommendation },
+        "recommendations": {
+            "API-1": recommendation(serde_json::Value::Null),
+            "CLEAN-1": recommendation(json!("src/api/v1.rs:3")),
+        },
     });
     project.post(
         "/api/onboard/draft",
@@ -352,6 +357,39 @@ fn the_popover_change_and_the_rule_options_view_stage_overrides() {
         lit.matches('|').count(),
         0,
         "one view button lit, not: {lit}"
+    );
+}
+
+/// The Rule options table has a fixed row height (virtual scrolling assumes it), so a rule with
+/// evidence must not draw a taller row: the evidence is its own one-line column.
+#[test]
+fn an_evidenced_rule_option_row_is_as_tall_as_one_without_evidence() {
+    let stack = open_saved_queue();
+    stack.click("[data-control=\"rule-options-tab\"]", "");
+    stack.wait_for(
+        "the view",
+        "T.count('[data-control=\"rule-options-view\"]') > 0",
+    );
+    let row = |rule: &str| {
+        format!(
+            "(() => {{ const v = document.querySelector('[data-control=\"rule-options-view\"]'); const r = [...v.querySelectorAll('tr')].find(t => t.querySelector('td') && t.textContent.includes('{rule}')); return r ? String(r.getBoundingClientRect().height) : 'none'; }})()"
+        )
+    };
+    let api = stack.js_string(&row("API-1"));
+    let clean = stack.js_string(&row("CLEAN-1"));
+    assert_ne!(api, "none", "the API-1 row is drawn");
+    // Equal to the pixel: Chrome reports a row's height at a fractional offset to half a pixel.
+    let (api_h, clean_h): (f64, f64) = (api.parse().unwrap(), clean.parse().unwrap());
+    assert!(
+        (api_h - clean_h).abs() < 1.0,
+        "CLEAN-1 (with evidence, {clean_h}) is as tall as API-1 ({api_h})"
+    );
+    assert!(
+        stack.js_bool(
+            "(() => { const e = [...document.querySelectorAll('.rule-options-evidence')].find(x => x.textContent === 'src/api/v1.rs:3'); if (!e) return false; e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); const at = document.elementFromPoint(r.x + Math.min(r.width / 2, 20), r.y + r.height / 2); return !!at && (at === e || e.contains(at)); })()"
+        ),
+        "the evidence text is visible at its own point: {}",
+        stack.page_text()
     );
 }
 

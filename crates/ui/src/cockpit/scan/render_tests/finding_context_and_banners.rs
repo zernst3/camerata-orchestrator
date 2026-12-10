@@ -1237,8 +1237,8 @@ fn rule_options_view_renders_many_rules() {
 
 /// P7 (the codebase-inspection hardening notes): each rule's control line must show the
 /// evidence `file:line` the pick was grounded in, and an applicability marker when the model
-/// judged the rule not applicable to this repo. The Rule options view draws it in its
-/// "Evaluated against" cell (the header popover draws it through `RuleAlternativeControls`).
+/// judged the rule not applicable to this repo. The Rule options view draws the evidence in its own
+/// Evidence column and the marker in its "Evaluated against" cell (the header popover draws it through `RuleAlternativeControls`).
 #[test]
 fn rule_option_lines_render_evidence_and_not_applicable_marker() {
     let rules = vec![
@@ -1316,17 +1316,17 @@ fn rule_option_lines_render_evidence_and_not_applicable_marker() {
         "evidence file:line rendered; html=\n{html}"
     );
     assert!(
-        html.contains("rec-evidence"),
-        "evidence line uses its own class; html=\n{html}"
+        html.contains("rule-options-evidence"),
+        "evidence cell uses its own class; html=\n{html}"
     );
     assert!(
         html.contains("Not applicable to this repo"),
         "not-applicable marker rendered; html=\n{html}"
     );
     assert_eq!(
-        html.matches("rec-evidence").count(),
+        html.matches("rule-options-evidence").count(),
         1,
-        "only the evidenced rule (ARCH-1) renders an evidence line; html=\n{html}"
+        "only the evidenced rule (ARCH-1) renders an evidence cell; html=\n{html}"
     );
 }
 

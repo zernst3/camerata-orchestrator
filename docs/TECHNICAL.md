@@ -11326,7 +11326,10 @@ chorale's old header) and the rule-level bar above the table are gone. The rende
 rule id as the hub link, the sentence from `deviation_groups`, the row count, the rule-level
 decisions and the Option button) or `QueueLabelHeader` (a file's path and count). A chorale
 header is drawn by a plain callback, so every stateful piece is its own component: the Option
-popover is `OptionPopover`, which holds the open flag. The bulk decisions recompute their rows from
+popover is `OptionPopover`, which holds the open flag. The popover is `position: fixed`, placed
+from the button's rect and the window height read once in the click handler by the pure function
+`popover_place`: below the button, unless there is under `POPOVER_MIN_ROOM_BELOW` (240 px) of room
+below and more room above, in which case it opens above the button. The bulk decisions recompute their rows from
 the Queue's own `deviation_groups` (chorale exposes a group's label and row count, not its member
 rows), through the same `apply_rows`, `open_stack` and `ToolbarReasonPrompt` paths the bar used. The
 decisions are on a rule header only when the rule is the outer group (`RuleHeaderInfo::bulk`), since

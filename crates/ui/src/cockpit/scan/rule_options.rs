@@ -420,9 +420,10 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
     let pick_rule = rule_id.clone();
     let button_for_focus = button_id.clone();
     // The popover is `position: fixed` (the table's scroll box would clip an absolute one), so it
-    // is placed from the button's rect, read once in the click handler: its right edge on the
-    // button's, just below it, never taller than the room under it. No effect is involved, so
-    // nothing re-runs after the popover opens.
+    // is placed from the button's rect and the window height, read once in the click handler:
+    // its right edge on the button's, below it (never taller than the room under it), or above it
+    // when there is under `POPOVER_MIN_ROOM_BELOW` of room below and more above (`popover_place`).
+    // No effect is involved, so nothing re-runs after the popover opens.
     let mut button_el = use_signal(|| None::<std::rc::Rc<MountedData>>);
     let mut place = use_signal(|| (PopoverPlace::below(0.0, 600.0), 0.0_f64));
     let change_for_click = change_id.clone();
@@ -599,6 +600,8 @@ pub(in crate::cockpit) struct RuleOptionRow {
     pub title: String,
     pub evaluated: String,
     pub violations: usize,
+    /// The `file:line` the pick was grounded in, empty when there is none.
+    pub evidence: String,
 }
 
 fn rule_option_rows(entries: &[RuleOptionEntry]) -> Vec<(RowId, RuleOptionRow)> {
@@ -612,6 +615,7 @@ fn rule_option_rows(entries: &[RuleOptionEntry]) -> Vec<(RowId, RuleOptionRow)> 
                     title: e.row.title.clone(),
                     evaluated: e.row.evaluated_label.clone(),
                     violations: e.row.finding_count,
+                    evidence: e.row.evidence.clone().unwrap_or_default(),
                 },
             )
         })
@@ -621,6 +625,7 @@ fn rule_option_rows(entries: &[RuleOptionEntry]) -> Vec<(RowId, RuleOptionRow)> 
 const RULE_COL: ColumnId = ColumnId("rule");
 const TITLE_COL: ColumnId = ColumnId("title");
 const EVALUATED_COL: ColumnId = ColumnId("evaluated");
+const EVIDENCE_COL: ColumnId = ColumnId("evidence");
 const BASIS_COL: ColumnId = ColumnId("basis");
 const VIOLATIONS_COL: ColumnId = ColumnId("violations");
 const WHY_COL: ColumnId = ColumnId("why");
@@ -644,6 +649,11 @@ fn rule_option_columns() -> Vec<ColumnDef<RuleOptionRow>> {
         })
         .sortable()
         .initial_width(240.0),
+        ColumnDef::new(EVIDENCE_COL, "Evidence", |r: &RuleOptionRow| {
+            CellValue::Text(r.evidence.clone())
+        })
+        .filter(FilterKind::Text)
+        .initial_width(220.0),
         ColumnDef::new(BASIS_COL, "Basis", |_r: &RuleOptionRow| {
             CellValue::Text(String::new())
         })
@@ -676,8 +686,26 @@ fn RuleOptionEvaluatedCell(rule_id: String) -> Element {
         if !row.applicable {
             span { class: "rec-not-applicable", " Not applicable to this repo" }
         }
-        if let Some(ev) = row.evidence.clone() {
-            span { class: "rec-evidence", " Evidence: {ev}" }
+    }
+}
+
+/// The "Evidence" cell: the `file:line` the pick was grounded in, on one line (the table's rows
+/// have a fixed height), the full text in the tooltip.
+#[component]
+fn RuleOptionEvidenceCell(rule_id: String) -> Element {
+    let ctx = use_context::<RuleOptionsCtx>();
+    let Some(row) = ctx.entry(&rule_id) else {
+        return rsx! {};
+    };
+    let Some(ev) = row.evidence.clone() else {
+        return rsx! {};
+    };
+    rsx! {
+        span {
+            class: "rule-options-evidence",
+            title: "{ev}",
+            style: "display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;",
+            "{ev}"
         }
     }
 }
@@ -787,6 +815,12 @@ pub(in crate::cockpit) fn RuleOptionsView() -> Element {
             EVALUATED_COL,
             std::sync::Arc::new(|r: &RuleOptionRow, _v: &CellValue| {
                 rsx! { RuleOptionEvaluatedCell { rule_id: r.rule_id.clone() } }
+            }) as RowCellRenderer<RuleOptionRow>,
+        );
+        m.insert(
+            EVIDENCE_COL,
+            std::sync::Arc::new(|r: &RuleOptionRow, _v: &CellValue| {
+                rsx! { RuleOptionEvidenceCell { rule_id: r.rule_id.clone() } }
             }) as RowCellRenderer<RuleOptionRow>,
         );
         m.insert(
