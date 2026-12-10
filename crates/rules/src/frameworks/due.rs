@@ -336,6 +336,10 @@ mod tests {
             (2027, 1, 1),
             (2028, 2, 29),
             (2100, 3, 1),
+            // Before year 0 the era division rounds the other way (the `z < 0` branch).
+            (-1, 12, 31),
+            (-400, 3, 1),
+            (-401, 2, 28),
         ] {
             assert_eq!(
                 civil_from_days(days_from_civil(y, m, d)),

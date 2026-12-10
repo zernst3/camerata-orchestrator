@@ -349,10 +349,10 @@ mod tests {
 
     #[test]
     fn framework_section_never_says_nothing_is_due_when_rule_files_did_not_load() {
-        let out = render_framework_due(&empty_report(14), 2);
+        let out = render_framework_due(&empty_report(14), 1);
         assert!(!out.contains("nothing due"), "{out}");
         assert!(out.contains("incomplete"), "{out}");
-        assert!(out.contains("2 rule file(s) did not load"), "{out}");
+        assert!(out.contains("1 rule file(s) did not load"), "{out}");
     }
 
     #[test]
