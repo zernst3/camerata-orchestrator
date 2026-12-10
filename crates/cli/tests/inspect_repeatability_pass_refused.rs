@@ -22,7 +22,7 @@ struct Env {
 }
 
 fn env() -> Env {
-    let state = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().expect("a state folder");
     let guard = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
     Env {
         _state: state,
@@ -103,7 +103,7 @@ fn the_refusal(result: Result<camerata::inspect_cmd::InspectOutcome, InspectErro
 }
 
 fn repo_dir() -> (tempfile::TempDir, PathBuf) {
-    let repo = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().expect("a repository folder");
     let path = repo.path().to_path_buf();
     (repo, path)
 }
