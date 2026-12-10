@@ -26,6 +26,10 @@ mod held_tree;
 #[path = "clickthrough/client_delivery.rs"]
 mod client_delivery;
 
+/// #913: PR-resolve, update-branch and investigation runs refuse on a client engagement.
+#[path = "clickthrough/client_run_hold.rs"]
+mod client_run_hold;
+
 /// The whole-app server: the router in this process, with the recorded judgments in scope.
 #[path = "clickthrough/app_server.rs"]
 mod app_server;

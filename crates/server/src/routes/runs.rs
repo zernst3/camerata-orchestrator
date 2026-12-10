@@ -2002,6 +2002,13 @@ pub(crate) async fn answer_clarification(
                 let repo_dir = state.active_repo_dir();
                 // MULTI-REPO READ scope: ALL the active project's repo clones (read-only).
                 let read_dirs = state.active_repo_dirs();
+                // #913: the run's project and the unit's repository, read now: a client
+                // engagement refuses the resume before the driver.
+                let engagement = crate::client_run_hold::RunEngagement::for_unit(
+                    &state.projects,
+                    &state.uow,
+                    &ctx.story_id,
+                );
                 tokio::spawn(async move {
                     crate::investigation_run::resume_investigation_after_clarification(
                         runs,
@@ -2012,6 +2019,7 @@ pub(crate) async fn answer_clarification(
                         answer_summary,
                         repo_dir,
                         read_dirs,
+                        engagement,
                     )
                     .await;
                 });
