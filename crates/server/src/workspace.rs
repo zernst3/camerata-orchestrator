@@ -860,6 +860,13 @@ pub struct RepoResolution {
     /// RFC3339 time of that deletion, when `source_deleted`.
     #[serde(default)]
     pub deleted_at: Option<String>,
+    /// Why the repo needs attention, when it has a code: `not_repo_root`
+    /// ([`crate::repo_path_rule::NOT_REPO_ROOT`]) for a saved folder inside its repository (#834).
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The repository's own folder, when the saved folder `path` is inside it and not its root.
+    #[serde(default)]
+    pub root: Option<String>,
 }
 
 impl RepoResolution {
@@ -872,6 +879,22 @@ impl RepoResolution {
             reason,
             source_deleted: false,
             deleted_at: None,
+            code: None,
+            root: None,
+        }
+    }
+
+    /// A saved folder `path` that is inside the repository at `root`, not its root (#834): it
+    /// needs attention, naming the root.
+    fn not_root(repo: &str, path: String, root: &Path) -> Self {
+        let reason = format!(
+            "the saved folder {}.",
+            crate::repo_path_rule::not_root_reason(Path::new(&path), root)
+        );
+        Self {
+            code: Some(crate::repo_path_rule::NOT_REPO_ROOT.to_string()),
+            root: Some(root.to_string_lossy().into_owned()),
+            ..Self::on_disk(repo, Some(path), false, reason)
         }
     }
 }
@@ -892,6 +915,17 @@ pub async fn repo_resolution(
         );
     };
     let path_str = dir.to_string_lossy().into_owned();
+    // #834: a saved folder inside its repository (saved before #788 refused one) reads through git
+    // as the whole repository, so it would pass the origin check below. It needs attention,
+    // naming the root; a check that cannot run leaves it unresolved with the reason.
+    let saved = override_path.is_some_and(|p| !p.trim().is_empty());
+    if saved && dir.is_dir() {
+        match crate::repo_path_rule::enclosing_root(&dir).await {
+            Ok(None) => {}
+            Ok(Some(root)) => return RepoResolution::not_root(repo, path_str, &root),
+            Err(why) => return RepoResolution::on_disk(repo, Some(path_str), false, why),
+        }
+    }
     // A repo outside GitHub has no GitHub identity to compare: its folder resolves when it is a
     // git repository whose origin is absent or on another host.
     if is_non_github_repo(repo) {

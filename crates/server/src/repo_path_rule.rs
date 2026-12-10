@@ -66,6 +66,27 @@ impl InsideRepository {
     }
 }
 
+/// Why a folder inside its repository cannot be used as the repository's folder, naming the root
+/// and the fix (#834): "<folder> is inside the repository at <root>, not its root. Resolve it to
+/// <root>". Repo health prefixes "the saved folder"; an inspection's refusal uses it as it is.
+pub fn not_root_reason(folder: &Path, root: &Path) -> String {
+    format!(
+        "{} is inside the repository at {}, not its root. Resolve it to {}",
+        folder.display(),
+        root.display(),
+        root.display()
+    )
+}
+
+/// [`enclosing_root_blocking`] off the async runtime: the root of the repository `folder` is
+/// inside when that is not `folder` itself. `Err` when the check could not run.
+pub async fn enclosing_root(folder: &Path) -> Result<Option<PathBuf>, String> {
+    let dir = folder.to_path_buf();
+    tokio::task::spawn_blocking(move || enclosing_root_blocking(&dir))
+        .await
+        .map_err(|e| format!("the repository check stopped ({e})"))?
+}
+
 /// The folder `path` resolves to for comparison: its canonical form when it exists (symlinks and
 /// `..` resolved), else the path as given with trailing separators dropped.
 fn comparable(path: &Path) -> PathBuf {
