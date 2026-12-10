@@ -12,8 +12,9 @@ use super::counts_check::{place_key_of, place_rank, severity_slot, text};
 use crate::report_export::GridTagJson;
 
 /// What a grid tag can name of a place: (repo, path, line, and for a whole-file place its rule).
-/// A grid tag carries no advisory package, so two whole-file places of one rule in one lockfile
-/// share this key; they stay two entries, never one.
+/// The export keeps dependency advisories out of the problem places, so no grid tag names one; a
+/// place whose key carries an advisory's package (after the rule) matches no tag and is refused
+/// (fail closed).
 pub(super) type TagKey = (String, String, String, String);
 
 /// One place of the package's problem rows, as the grid sees it.
@@ -44,8 +45,6 @@ pub(super) fn grid_places(rows: &[Value]) -> Vec<GridPlace> {
                 .min()
                 .unwrap_or(3);
             let buckets: Vec<String> = members.iter().map(|m| text(m, "bucket")).collect();
-            // The gate's key puts an advisory's package after the rule; a grid tag has no package.
-            let rule = rule.split('\n').next().unwrap_or_default().to_string();
             GridPlace {
                 tag_key: (repo, path, line, rule),
                 severity: ["critical", "high", "medium", "low"][worst.min(3)],
