@@ -150,8 +150,8 @@ fn a_key_is_top_level_only_directly_inside_its_object() {
 #[test]
 fn bound_options_that_open_on_the_next_line_are_read() {
     let src = "\"use client\";\n\
-const request =\n\
-    { url: \"https://api.openai.com/v1/chat/completions\", headers: { Authorization: k } };\n\
+const request =\n    \
+{ url: \"https://api.openai.com/v1/chat/completions\", headers: { Authorization: k } };\n\
 export const ask = () => axios(request);\n";
     let v = one(PATH, src);
     assert_eq!(v.len(), 1, "{v:?}");
