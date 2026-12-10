@@ -140,6 +140,13 @@ to the stub and what the screen then shows. The pattern is the `Mounted` helper 
 button, each empty, loading, error and refusal state. It is fast and runs everywhere, but the server
 is a stub and the page is not a browser.
 
+A test that answers a folder or file dialog scripts it through `click_harness::dialog()` (or
+`pick_next`), never through `camerata_ui::platform::install`. The platform is installed once per
+process, and plain `cargo test` runs the whole crate in one process, so a second install panics in
+whichever test comes second (#922; nextest runs each test in its own process and hides it). The
+guard `click_harness::tests::only_the_harness_and_liveview_install_a_platform` fails on any other
+file under `crates/ui/src` that calls `platform::install`.
+
 ---
 
 ## Tier 4: the click-through harness (whole flows)
@@ -167,10 +174,11 @@ Two mounts:
   judgments of the zero-token rehearsal (#568, the shared kit in `crates/cli/tests/rehearsal`). The
   finder's turns go to the real API transport over the rehearsal's scripted wire, every other pass
   to its scripted model behind a fake Message Batches API. The scripted replies never reach the
-  usage meter, and the developer's provider keys are taken out of the environment. Every provider
-  client is pointed at the harness's own proxy (`Refusals`), which refuses each connection and keeps
-  what it asked for: a call that went around the seams never succeeds, so the meter alone could not
-  show it. In a whole-app stack `assert_no_model_calls` therefore also fails when a model provider
+  usage meter, and the developer's provider keys are taken out of the environment. Every
+  Anthropic, OpenRouter and OpenAI URL goes to the test rig's dead local address (#887, #914) and
+  every other provider client to the harness's own proxy (`Refusals`); each refuses every request
+  and keeps what it asked for: a call that went around the seams never succeeds, so the meter alone
+  could not show it. In a whole-app stack `assert_no_model_calls` therefore also fails when a model provider
   (Anthropic, OpenRouter, OpenAI) was asked anything after the stack opened (saving a provider key
   in the seed makes the app read that provider's model list, which is listed but allowed).
   `full_app.rs` is the smoke test: open Projects, open the seeded project, click every nav tab,

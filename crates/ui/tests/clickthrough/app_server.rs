@@ -18,9 +18,10 @@
 //! The rehearsal kit is the command line's (`crates/cli/tests/rehearsal`), shared, not copied.
 //! Here it plays no fault: no 429 burst, no slow batch, no credit error. Nothing reaches a network
 //! and no keychain is read. The developer's provider keys are taken out of the environment. Every
-//! Anthropic URL is the test rig's dead local address (`camerata_server::api_base`), which
-//! refuses each request and keeps what it asked for; every other provider client finds the
-//! harness's own proxy ([`Refusals`]), which does the same. The usage meter alone cannot show a
+//! Anthropic, OpenRouter and OpenAI URL is the test rig's dead local address
+//! (`camerata_server::api_base`, #887 and #914), which refuses each request and keeps what it
+//! asked for; every other provider client finds the harness's own proxy ([`Refusals`]), which
+//! does the same. The usage meter alone cannot show a
 //! call that bypassed the seams, because a refused call never succeeds; `assert_no_model_calls`
 //! also checks that neither the dead address nor the proxy saw anything after the stack opened.
 
@@ -398,10 +399,11 @@ impl AppServer {
                 .filter(|line| MODEL_HOSTS.iter().any(|host| line.contains(host)))
                 .collect()
         };
-        // Anthropic calls go to the dead address, around the proxy: its record is read as well.
+        // Model API calls go to the dead address, around the proxy: its record is read as well. Each
+        // entry already names its provider (`Anthropic API POST /v1/messages`, #914).
         let dead = camerata_server::api_base::refused_calls();
         let dead_open = self.dead_at_open.load(Ordering::SeqCst);
-        let dead_line = |call: &String| format!("Anthropic API {call} (dead address)");
+        let dead_line = |call: &String| format!("{call} (dead address)");
         let mut after = models(refusals.since(open));
         after.extend(dead.iter().skip(dead_open).map(dead_line));
         let mut during = models(seed);
@@ -536,6 +538,54 @@ fn a_call_to_the_dead_address_after_the_stack_opened_is_reported_as_a_model_call
     assert!(
         after_open[0].contains("POST /v1/messages"),
         "{after_open:?}"
+    );
+    drop(server);
+}
+
+/// #914: a made-up OpenRouter key saved after the stack opened starts the model registry's
+/// OpenRouter lookup (the key-save refresh). It goes to the dead address, not the real host or the
+/// refusing proxy, fails at once and is reported as a model call, so `assert_no_model_calls` sees
+/// it exactly as it sees an Anthropic call.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_made_up_openrouter_key_saved_after_the_stack_opened_is_reported_at_once_as_a_model_call() {
+    let _harness = crate::support::serial();
+    let dirs = tempfile::tempdir().expect("a temp folder");
+    let (data, state) = (dirs.path().join("seed"), dirs.path().join("state"));
+    for dir in [&data, &state] {
+        std::fs::create_dir_all(dir).expect("a folder");
+    }
+    let proxy_at_start = Refusals::shared().count();
+    let server = AppServer::start(&data, &state);
+    server.opened();
+    let (status, body) = crate::support::post_json(
+        &format!(
+            "http://127.0.0.1:{}/api/credentials/openrouter_api_key",
+            server.port
+        ),
+        &serde_json::json!({ "value": crate::support::made_up_secret(&["sk", "or", "v1"]) }),
+    );
+    assert_eq!(status, 200, "{body}");
+    // The refresh runs on a task of its own: its refusal is recorded as soon as it is made.
+    let started = std::time::Instant::now();
+    let after_open = loop {
+        let (after_open, _) = server.provider_connections();
+        if !after_open.is_empty() || started.elapsed() > Duration::from_secs(2) {
+            break after_open;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(
+        after_open,
+        vec!["OpenRouter API GET /api/v1/models (dead address)".to_string()],
+        "the OpenRouter lookup must reach the dead address at once and be reported"
+    );
+    assert!(
+        Refusals::shared()
+            .since(proxy_at_start)
+            .iter()
+            .all(|line| !line.contains("openrouter.ai")),
+        "nothing went to the refusing proxy for the OpenRouter host"
     );
     drop(server);
 }
