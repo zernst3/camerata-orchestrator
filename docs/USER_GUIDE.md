@@ -314,7 +314,10 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   chat, which Camerata lists before each call is made (a step whose list cannot be written is not
   sent). The dialog first
   shows what it will remove and what it keeps, and the button stays off until the operator types the
-  project name. To remove only the code and keep the findings, use **Delete source code from this
+  project name. While a saved run of the project is being worked on (a scan, a resume, or a
+  `camerata inspect` in another process) the delete is refused, names the run and removes nothing;
+  Camerata locks each saved run before it deletes it, so a run that starts or resumes after the dialog
+  opened refuses the delete the same way. Wait for the run to finish or stop it, then delete again. To remove only the code and keep the findings, use **Delete source code from this
   machine** instead (§5a).
 - **Import** a project config; it **upserts** into the operator's local projects. If the operator already has a
   project with the same name, Camerata **warns before overwriting**. The operator's own workspace settings are
@@ -2734,7 +2737,7 @@ session files that hold the code it sent to the model, including those of a scan
 stopped or never saved an inspection (Camerata lists each session on disk before the model call is made, and removes the session files first: the saved run that holds the list stays until every session on it is gone, so if one cannot be removed, the card then reads **Source deleted** with **Finish deleting**: type the repo name and press it to remove what was left; the deletion record stays one record and shows both attempts with their dates). If the operator has uncommitted changes, or commits
 that are not on GitHub, it says so in amber and the button stays off until the operator also ticks **Delete
 uncommitted work too**. Type the repo name exactly (`acme/app`) to enable **Delete source code**.
-Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it), and nothing is removed from any folder that is not this repo's clone
+Nothing is removed until then (and not while a scan or a governed run is still working on the repo: wait for it or stop it). It is also refused, with nothing removed, while a saved run of the checkout is being worked on, in the app or in a `camerata inspect` started from the command line: the message names the run ("A saved run of this repository is being worked on right now: run-... (process ...). Wait for it to finish or stop it, then delete again. Nothing was deleted."). Camerata locks each saved run before it deletes it, so a run that starts or resumes after the dialog opened is never deleted while it writes; **Finish deleting** works the same way. Nothing is removed from any folder that is not this repo's clone
 (a symlinked path, the operator's home folder, a different repo or Camerata's own folder are all refused with
 the reason).
 

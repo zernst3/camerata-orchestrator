@@ -82,6 +82,8 @@ mod rescan_tests;
 #[cfg(test)]
 mod resurrection_tests;
 #[cfg(test)]
+mod run_lock_delete_tests;
+#[cfg(test)]
 mod session_id_fallback_tests;
 #[cfg(test)]
 mod session_list_round2_tests;

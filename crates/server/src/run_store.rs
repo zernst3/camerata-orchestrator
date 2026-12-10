@@ -46,10 +46,11 @@
 //!   same path and locks that one while the first still holds the old one. Removed after the
 //!   unlock, a second taker can lock the old file in between, and a third then creates a new file
 //!   and locks it too: two holders of one run. A kept file is one file, so one lock. The file
-//!   goes only with the delete of a whole run: the cleanup's, made under the run's lock with
-//!   `run.json` removed first, so the run is no longer one anything can open; and a project
-//!   delete or a checkout purge, which delete the run folders they cover without taking the lock
-//!   (moving them to the lock is #815).
+//!   goes only with the delete of a whole run, always made under the run's lock with `run.json`
+//!   removed first, so the run is no longer one anything can open: the cleanup's, and a project
+//!   delete's or a checkout purge's (#815). Those two take the lock of every run folder they
+//!   cover ([`lock_for_delete`]) before they remove anything, refuse the whole delete when any of
+//!   those runs is live, and hold the locks until each folder is gone.
 //! * **The cleanup locks only what it may delete.** The listed record rules a run out (not
 //!   complete with no newer complete run of the same commits, or a client engagement's) without
 //!   its lock; only a run the listing allows is locked, and then decided again on the record read
@@ -2286,13 +2287,84 @@ fn lock_saved_run(dir: &Path) -> Result<RunLock, RunStoreError> {
     RunLock::take(path, file)
 }
 
+/// What a delete of a whole run folder holds while it removes it ([`lock_for_delete`]).
+pub enum DeleteLock {
+    /// The run's lock, held: nothing can open, resume or clean up the run until it is dropped,
+    /// and the folder is deleted before it is.
+    Held(RunLock),
+    /// The folder is not there: nothing to lock and nothing to delete.
+    Absent,
+}
+
+/// Take the lock on the run in `dir` for a delete of its whole folder: a project delete or a
+/// checkout purge (#815), the same order as the cleanup's (see the module docs). Refused as
+/// [`RunStoreError::Busy`] while another process (or another handle in this one) holds it, with
+/// the run named (`<run id> (process <pid>)`): a run a live process works on is never deleted.
+///
+/// Unlike [`lock_saved_run`], a folder whose `run.json` is gone is still locked, not refused:
+/// what is left of a run an earlier delete could not finish (its record marked
+/// [`DELETING_RECORD_FILE`]) is listed again by the delete planners and removed under the lock
+/// too.
+pub fn lock_for_delete(dir: &Path) -> Result<DeleteLock, RunStoreError> {
+    lock_hook(LockPoint::BeforeTake, dir);
+    match std::fs::symlink_metadata(dir) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DeleteLock::Absent),
+        Err(e) => return Err(RunStoreError::Io(format!("{}: {e}", dir.display()))),
+    }
+    let path = dir.join("lock.json");
+    // The folder can be deleted between the look above and here: nothing is made in its place.
+    let file = match open_lock_file(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DeleteLock::Absent),
+        Err(e) => return Err(RunStoreError::Io(format!("{}: {e}", path.display()))),
+    };
+    match RunLock::take(path.clone(), file) {
+        Ok(lock) => Ok(DeleteLock::Held(lock)),
+        Err(RunStoreError::Busy(_)) => {
+            let id = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| dir.display().to_string());
+            Err(RunStoreError::Busy(match read_json::<LockFile>(&path) {
+                Some(lock) => format!("{id} (process {})", lock.pid),
+                None => id,
+            }))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn load_record(dir: &Path) -> Result<RunRecord, RunStoreError> {
     load_record_bytes(dir).map(|(record, _)| record)
 }
 
+/// The name `run.json` is given, under the run's lock, by a delete of the whole run folder, just
+/// before the folder is removed (#815). From then on the run cannot be opened, listed or resumed
+/// (nothing reads this name but the two delete planners, [`runs_covering`] and
+/// [`runs_of_project`]), yet a folder whose removal stopped part way is still attributed to its
+/// project and checkouts, so the next delete lists it, locks it and removes the rest.
+pub const DELETING_RECORD_FILE: &str = "run.json.deleting";
+
+/// The record a delete plans from: `run.json`, or, when it is not there, the record an earlier
+/// delete marked ([`DELETING_RECORD_FILE`]) before it could not finish removing the folder.
+fn load_record_for_delete(dir: &Path) -> Result<RunRecord, RunStoreError> {
+    match std::fs::symlink_metadata(dir.join("run.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            load_record_file(dir, DELETING_RECORD_FILE).map(|(record, _)| record)
+        }
+        _ => load_record(dir),
+    }
+}
+
 /// The run's record and the bytes of `run.json` it was read from.
 fn load_record_bytes(dir: &Path) -> Result<(RunRecord, Vec<u8>), RunStoreError> {
-    let bytes = std::fs::read(dir.join("run.json")).map_err(|_| no_saved_run(dir))?;
+    load_record_file(dir, "run.json")
+}
+
+/// The record in the file `name` of the run folder `dir`, and the bytes it was read from.
+fn load_record_file(dir: &Path, name: &str) -> Result<(RunRecord, Vec<u8>), RunStoreError> {
+    let bytes = std::fs::read(dir.join(name)).map_err(|_| no_saved_run(dir))?;
     let record: RunRecord = serde_json::from_slice(&bytes).map_err(|_| no_saved_run(dir))?;
     if record.schema != STORE_SCHEMA_VERSION {
         return Err(RunStoreError::Refused(format!(
@@ -3031,7 +3103,9 @@ pub fn finish_run(
 /// The saved runs under `runs_root` that cover `checkout` (a run lists the folders it inspected).
 /// A run holds model answers derived from the client's code, so deleting a checkout deletes
 /// these too. A multi-repo run that includes the checkout goes whole, as the project cache does.
-/// The list is read without any run's lock, and the purge that deletes it takes none (#815).
+/// The list is read without any run's lock; the purge that deletes it takes each run's lock
+/// ([`lock_for_delete`]) before it removes anything (#815). A run folder an earlier delete could
+/// not finish removing is listed by its marked record ([`DELETING_RECORD_FILE`]).
 pub fn runs_covering(runs_root: &Path, checkout: &Path) -> Vec<PathBuf> {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let wanted = canon(checkout);
@@ -3042,7 +3116,7 @@ pub fn runs_covering(runs_root: &Path, checkout: &Path) -> Vec<PathBuf> {
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|dir| {
-            load_record(dir).is_ok_and(|r| {
+            load_record_for_delete(dir).is_ok_and(|r| {
                 r.repos
                     .iter()
                     .any(|repo| canon(Path::new(&repo.dir)) == wanted)
@@ -3071,7 +3145,8 @@ pub struct ProjectRuns {
 /// run (no project recorded) belongs to the project when it covers one of `own_dirs`, unless it
 /// also covers one of `other_dirs` (another project's checkout), when it is `shared` and kept.
 /// `live` is a look at each run's lock, not the lock itself: the project delete that follows takes
-/// no run's lock (#815).
+/// each run's lock ([`lock_for_delete`]) before it removes anything (#815). A run folder an earlier
+/// delete could not finish removing is listed by its marked record ([`DELETING_RECORD_FILE`]).
 pub fn runs_of_project(
     runs_root: &Path,
     project_id: &str,
@@ -3088,7 +3163,7 @@ pub fn runs_of_project(
     let mut dirs: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
     dirs.sort();
     for dir in dirs {
-        let Ok(record) = load_record(&dir) else {
+        let Ok(record) = load_record_for_delete(&dir) else {
             continue;
         };
         let covered: Vec<PathBuf> = record
