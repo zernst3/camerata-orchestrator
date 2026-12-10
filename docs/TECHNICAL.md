@@ -1405,10 +1405,21 @@ inspection spend limit stay; every other row travels, the Loop guard included.
   and effort settings and replaces its travelling rows with the file's (a row the file does not
   carry goes back to its default). The Loop guard stays the project's `max_iterations`, never a
   map entry; `dev_run_spend_limit_cents` is untouched on an overwrite and `None` on a new project.
+  An overwrite returns `ImportOutcome::Overwritten(project, LimitsBefore)`: the project's
+  `max_iterations` and `limits` as they were, read under the same lock as the write, so there is
+  no gap between reading them and replacing them.
 - Response: the import's `{ ok, project, overwritten }` gains `limits`, an `ImportedLimits`:
-  `brought_in` (each travelling row the file set away from its default, in Settings order, with
-  label, value and unit) and `left_out` (staying rows the file carried). The Projects page toast
-  is `projects_home::imported_toast`, built from `ImportedLimits::summary()`.
+  `brought_in`, `left_out` (staying rows the file carried) and `overwrite`. For a new project,
+  `brought_in` is each travelling row the file set away from its default, in Settings order, with
+  label, value and unit. For an overwrite, `CheckedImport::overwrite_summary` compares the
+  travelling rows before (`LimitsBefore`, the Loop guard from the old `max_iterations`, a row with
+  no saved value counted at its default) with the rows after, and `brought_in` is every row whose
+  value changed, each with `was`, the old value: a tightened cap the file leaves out, and so sends
+  back to its default, is named. The summary reads "Limits brought in: ..." or "No limits brought
+  in: every limit is at its default." for a new project and "Limits changed (1): Agents at once
+  3 runs (was 1)." (the count first, then every changed row) or "No limits changed." for an
+  overwrite. The Projects page toast is `projects_home::imported_toast`, built from
+  `ImportedLimits::summary()`.
 
 **Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
 keeps the value. A setting saved while a run is going applies from the next run start.
@@ -8853,7 +8864,7 @@ JSON files in `dirs::data_dir()/camerata/`:
 
 | File | Store type | Contents |
 |---|---|---|
-| `projects.json` | `ProjectStore` (`crates/server/src/project.rs`) | All projects: id, name, repos list, `ProjectRuleset` (selections/cross-repo/process/custom), onboarded repo set, `TierMap` (fleet bands + fallback chains), `DesignerBand` (enabled + model), `StepModels` (per-step helper models), `ModelProfile` (Balanced/MaxEfficiency/MaxQuality/Custom), `L3ReviewConfig` (enabled + model), stall thresholds, loop guard, the soft-context layers (product brief, operating principles, curated memory; see 5b), and the work `HierarchySchema` (work-item `WorkType`s + `TypeRelation` nesting rules, the design-page work-type graph; `GET`/`POST /api/projects/:id/hierarchy`). All of these travel with the project export. Of the Limits settings (#673) every Run limits row marked `Travel::WithProject` travels (#877; the loop guard as `max_iterations`); the budgets (`Travel::StaysOnMachine`) are left out of the file and never read from one, and the effort settings are not read on import. `POST /api/projects/import` checks every travelling row against its bounds before anything is created or overwritten and refuses a value outside them, or one that is not a whole number, naming the field, the value and the range (`check_import_limits`, see Per-project limits); it is never clamped. The Projects page shows that sentence in its error toast, and on success a toast listing the limits brought in. |
+| `projects.json` | `ProjectStore` (`crates/server/src/project.rs`) | All projects: id, name, repos list, `ProjectRuleset` (selections/cross-repo/process/custom), onboarded repo set, `TierMap` (fleet bands + fallback chains), `DesignerBand` (enabled + model), `StepModels` (per-step helper models), `ModelProfile` (Balanced/MaxEfficiency/MaxQuality/Custom), `L3ReviewConfig` (enabled + model), stall thresholds, loop guard, the soft-context layers (product brief, operating principles, curated memory; see 5b), and the work `HierarchySchema` (work-item `WorkType`s + `TypeRelation` nesting rules, the design-page work-type graph; `GET`/`POST /api/projects/:id/hierarchy`). All of these travel with the project export. Of the Limits settings (#673) every Run limits row marked `Travel::WithProject` travels (#877; the loop guard as `max_iterations`); the budgets (`Travel::StaysOnMachine`) are left out of the file and never read from one, and the effort settings are not read on import. `POST /api/projects/import` checks every travelling row against its bounds before anything is created or overwritten and refuses a value outside them, or one that is not a whole number, naming the field, the value and the range (`check_import_limits`, see Per-project limits); it is never clamped. The Projects page shows that sentence in its error toast, and on success a toast listing the limits brought in or, on an overwrite, every limit it changed with its old value. |
 | `settings.json` | `SettingsStore` (`crates/server/src/settings.rs`) | `workspace_root` (the dir under which repos are cloned) + `repo_paths` (machine-local per-repo path overrides; never travels in export) + `bombe_enabled` (global animation on/off). Credentials (OpenRouter key, GitHub token) are stored in the system keychain, not in this file. |
 | `onboarding-draft-<project>.json` (one file per project, each with its own `.bak` and set-aside copies; the old shared `onboarding-draft.json` is split on first start and kept as `onboarding-draft.json.shared-backup`) | `DraftStore` (`crates/server/src/draft.rs`) | In-flight brownfield onboarding state, a `{ project_id: draft }` map in each project's file (one draft PER PROJECT, opaque JSON the UI owns) — opening a project with a draft prompts continue/start-over. Survives a restart; lost only if the scan hasn't produced output yet. |
 | `uow.json` | `UowStore` (`crates/server/src/uow.rs`, methods under `crates/server/src/uow/`) | `HashMap<story_id, UnitOfWork>`. Each UoW holds `branch`, `DevStatus`, the precise `UowStage` lifecycle, `history`, `gate_provenance`, `sign_off`, `evidence`, and a `decisions` read-cache (durable home is the `ArtifactStore`). See §10. |

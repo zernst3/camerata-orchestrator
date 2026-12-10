@@ -57,7 +57,8 @@ impl LimitKey {
     }
 }
 
-/// One travelling limit an import set away from its default.
+/// One travelling limit an import set: away from its default on a new project, or to a new value
+/// on an overwrite.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BroughtIn {
     pub key: LimitKey,
@@ -66,6 +67,10 @@ pub struct BroughtIn {
     pub value: u64,
     /// What the number counts.
     pub unit: String,
+    /// On an overwrite, the value this machine held before it (`None` when the row was not set).
+    /// Always `None` on a new project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<u64>,
 }
 
 /// What an import did with the run limits in its file, for the import summary.
@@ -78,20 +83,31 @@ pub struct ImportedLimits {
     /// row name, in Settings order. None of them was imported.
     #[serde(default)]
     pub left_out: Vec<String>,
+    /// Whether the import overwrote a project on this machine: then `brought_in` lists every
+    /// travelling limit whose value changed, a row sent back to its default included.
+    #[serde(default)]
+    pub overwrite: bool,
 }
 
 impl ImportedLimits {
     /// The sentences the import summary shows about limits.
     pub fn summary(&self) -> String {
-        let mut summary = if self.brought_in.is_empty() {
-            "No limits brought in: every limit in the file is at its default.".to_string()
-        } else {
-            let listed: Vec<String> = self
-                .brought_in
-                .iter()
-                .map(|b| format!("{} {} {}", b.label, b.value, b.unit))
-                .collect();
-            format!("Limits brought in: {}.", listed.join(", "))
+        let listed: Vec<String> = self
+            .brought_in
+            .iter()
+            .map(|b| match (self.overwrite, b.was) {
+                (true, Some(was)) => format!("{} {} {} (was {was})", b.label, b.value, b.unit),
+                (true, None) => format!("{} {} {} (was not set)", b.label, b.value, b.unit),
+                (false, _) => format!("{} {} {}", b.label, b.value, b.unit),
+            })
+            .collect();
+        let mut summary = match (self.overwrite, listed.is_empty()) {
+            // A file with no limits block brings in nothing and leaves every row at its default.
+            (false, true) => "No limits brought in: every limit is at its default.".to_string(),
+            (false, false) => format!("Limits brought in: {}.", listed.join(", ")),
+            (true, true) => "No limits changed.".to_string(),
+            // The count first, so a long list reads at a glance in the toast.
+            (true, false) => format!("Limits changed ({}): {}.", listed.len(), listed.join(", ")),
         };
         if !self.left_out.is_empty() {
             summary.push_str(&format!(
@@ -168,10 +184,49 @@ pub fn check_import(run: &BTreeMap<String, Value>) -> Result<CheckedImport, Stri
                 label: spec.label.to_string(),
                 value,
                 unit: spec.unit.to_string(),
+                was: None,
             });
         }
     }
     Ok(checked)
+}
+
+impl CheckedImport {
+    /// What an overwrite did to the project's limits on this machine: every travelling row whose
+    /// value changed, a row the file leaves out and so sends back to its default included.
+    /// `before` holds the project's run limits as they were before the overwrite, by
+    /// [`LimitKey::id`], with its Loop guard (`max_iterations`) under `loop_guard`. A row with
+    /// no saved value counts as its default.
+    pub fn overwrite_summary(&self, before: &BTreeMap<String, Value>) -> ImportedLimits {
+        let value_in = |run: &BTreeMap<String, Value>, key: LimitKey| {
+            run.get(key.id())
+                .and_then(Value::as_u64)
+                .or(key.spec().default)
+        };
+        let brought_in = LimitKey::ALL
+            .into_iter()
+            .filter(|key| key.travel() == Travel::WithProject)
+            .filter_map(|key| {
+                let was = value_in(before, key);
+                let now = value_in(&self.run, key)?;
+                (was != Some(now)).then(|| {
+                    let spec = key.spec();
+                    BroughtIn {
+                        key,
+                        label: spec.label.to_string(),
+                        value: now,
+                        unit: spec.unit.to_string(),
+                        was,
+                    }
+                })
+            })
+            .collect();
+        ImportedLimits {
+            brought_in,
+            left_out: self.summary.left_out.clone(),
+            overwrite: true,
+        }
+    }
 }
 
 impl SavedLimits {

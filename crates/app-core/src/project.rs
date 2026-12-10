@@ -932,13 +932,24 @@ pub struct ProjectImport {
     pub hierarchy_schema: HierarchySchema,
 }
 
+/// The limits a project held just before an import overwrote it (#877).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LimitsBefore {
+    /// The Loop guard, stored as the project's `max_iterations`.
+    pub max_iterations: usize,
+    /// Every saved run limit and effort setting.
+    pub limits: camerata_api_types::limits::SavedLimits,
+}
+
 /// Outcome of a `ProjectStore::import_or_overwrite` call.
 #[derive(Debug)]
 pub enum ImportOutcome {
     /// No project with the same name existed; a new one was created.
     Created(Project),
-    /// A project with the same name existed and was overwritten in place (same id).
-    Overwritten(Project),
+    /// A project with the same name existed and was overwritten in place (same id). Carries the
+    /// limits the project held just before, taken under the same lock as the write, so the
+    /// import summary can name every limit the overwrite changed (#877).
+    Overwritten(Project, LimitsBefore),
     /// A project with the same name existed and `overwrite=false`; nothing was changed.
     Conflict,
 }
@@ -947,7 +958,7 @@ impl ImportOutcome {
     /// Unwrap the project from `Created` or `Overwritten`; panics on `Conflict`.
     pub fn into_project(self) -> Project {
         match self {
-            ImportOutcome::Created(p) | ImportOutcome::Overwritten(p) => p,
+            ImportOutcome::Created(p) | ImportOutcome::Overwritten(p, _) => p,
             ImportOutcome::Conflict => panic!("ImportOutcome::Conflict has no project"),
         }
     }
@@ -955,7 +966,7 @@ impl ImportOutcome {
     /// Whether this outcome produced a project (i.e. not `Conflict`).
     pub fn project(&self) -> Option<&Project> {
         match self {
-            ImportOutcome::Created(p) | ImportOutcome::Overwritten(p) => Some(p),
+            ImportOutcome::Created(p) | ImportOutcome::Overwritten(p, _) => Some(p),
             ImportOutcome::Conflict => None,
         }
     }

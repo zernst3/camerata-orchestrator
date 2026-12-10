@@ -249,3 +249,43 @@ async fn any_travelling_row_out_of_range_refuses_the_import_by_field_value_and_r
         "{refused}"
     );
 }
+
+/// An overwrite resets every travelling row the file does not carry. The summary names each row
+/// whose value changed on this machine, a row sent back to its default included, so a tightened
+/// cap that goes back to its default is never hidden behind "No limits brought in".
+#[tokio::test]
+async fn an_overwrite_names_every_limit_it_changed_even_one_sent_back_to_its_default() {
+    let (_state, app, id) = app_with_project();
+    let mut req = SaveLimitsReq::defaults();
+    req.run.insert(LimitKey::AgentsAtOnce, Some(5));
+    let (status, saved) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{id}/limits"),
+        Some(serde_json::to_value(req).unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    let doc = json!({ "name": "Acme", "overwrite": true });
+    let (_, imported) = call(&app, "POST", "/api/projects/import", Some(doc)).await;
+    assert_eq!(imported["overwritten"], true, "{imported}");
+    let summary: camerata_api_types::limits::ImportedLimits =
+        serde_json::from_value(imported["limits"].clone()).unwrap();
+    let summary = summary.summary();
+    assert!(
+        summary.contains("Agents at once 3 runs (was 5)"),
+        "the reset row is named with its old and new value: {summary}"
+    );
+    assert!(
+        !summary.contains("No limits brought in"),
+        "the summary does not say nothing changed: {summary}"
+    );
+
+    // The same file again changes nothing, and says so.
+    let doc = json!({ "name": "Acme", "overwrite": true });
+    let (_, again) = call(&app, "POST", "/api/projects/import", Some(doc)).await;
+    let again: camerata_api_types::limits::ImportedLimits =
+        serde_json::from_value(again["limits"].clone()).unwrap();
+    assert_eq!(again.summary(), "No limits changed.");
+}

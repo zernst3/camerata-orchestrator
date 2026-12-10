@@ -22,10 +22,10 @@ use serde::{Deserialize, Serialize};
 pub use camerata_app_core::project::{
     default_hierarchy_schema, default_max_iterations, default_model, default_operating_principles,
     default_routine_secs, default_watched_secs, export_ruleset, parse_ruleset, CustomRule,
-    HierarchySchema, ImportOutcome, L3ReviewConfig, MemoryEntry, MemoryKind, MemoryStatus,
-    ModelProfile, OperatingPrinciple, Project, ProjectBackend, ProjectImport, ProjectRuleset,
-    ReviewOnError, ReviewSettings, ReviewTier, RuleSelection, StallThresholds, StepKind,
-    StepModels, TypeRelation, WorkType, DEFAULT_MODEL,
+    HierarchySchema, ImportOutcome, L3ReviewConfig, LimitsBefore, MemoryEntry, MemoryKind,
+    MemoryStatus, ModelProfile, OperatingPrinciple, Project, ProjectBackend, ProjectImport,
+    ProjectRuleset, ReviewOnError, ReviewSettings, ReviewTier, RuleSelection, StallThresholds,
+    StepKind, StepModels, TypeRelation, WorkType, DEFAULT_MODEL,
 };
 
 use crate::model_tier::TierMap;
@@ -368,6 +368,11 @@ impl ProjectStore {
                 if !overwrite {
                     return Some(ImportOutcome::Conflict);
                 }
+                // What the project held before, read under this same lock (#877).
+                let before = LimitsBefore {
+                    max_iterations: existing.max_iterations,
+                    limits: existing.limits.clone(),
+                };
                 // Overwrite in place — keep the same id, replace the full transferable config.
                 existing.repos = import.repos;
                 existing.ruleset = import.ruleset;
@@ -392,7 +397,7 @@ impl ProjectStore {
                 existing.hierarchy_schema = import.hierarchy_schema.resolve_effective();
                 let updated = existing.clone();
                 s.active = Some(updated.id.clone());
-                ImportOutcome::Overwritten(updated)
+                ImportOutcome::Overwritten(updated, before)
             } else {
                 s.counter += 1;
                 let id = format!("proj-{}", s.counter);
@@ -1017,7 +1022,7 @@ mod tests {
             )
             .unwrap();
         let overwritten = match outcome {
-            ImportOutcome::Overwritten(p) => p,
+            ImportOutcome::Overwritten(p, _) => p,
             other => panic!("expected Overwritten, got {other:?}"),
         };
         // Same id preserved.

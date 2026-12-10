@@ -176,7 +176,7 @@ fn the_summary_names_each_limit_brought_in_and_each_left_out() {
     let none = check_import(&file(&[(LimitKey::LoopGuard, json!(1))])).unwrap();
     assert_eq!(
         none.summary.summary(),
-        "No limits brought in: every limit in the file is at its default."
+        "No limits brought in: every limit is at its default."
     );
 }
 
@@ -232,4 +232,52 @@ fn an_import_keeps_this_machines_staying_rows_and_effort_and_takes_the_files_tra
          carry goes back to its default); the Loop guard is kept as the project's own field"
     );
     assert_eq!(merged.automatic_effort, own.automatic_effort);
+}
+
+#[test]
+fn an_overwrite_names_every_limit_it_changed_on_this_machine() {
+    // This machine had tightened Agents at once and the Usage line, and set the Loop guard to 3.
+    let before = file(&[
+        (LimitKey::AgentsAtOnce, json!(1)),
+        (LimitKey::UsageLinePercent, json!(50)),
+        (LimitKey::LoopGuard, json!(3)),
+        (LimitKey::ReviewRounds, json!(4)),
+        (LimitKey::PerUnitBudgetDollars, json!(40)),
+    ]);
+    // The file leaves Agents at once and the Usage line out (they go back to their defaults),
+    // moves the Loop guard to 2 and keeps Review rounds at 4. An older export also left a
+    // per-unit budget in.
+    let checked = check_import(&file(&[
+        (LimitKey::LoopGuard, json!(2)),
+        (LimitKey::ReviewRounds, json!(4)),
+        (LimitKey::PerUnitBudgetDollars, json!(9)),
+    ]))
+    .unwrap();
+    assert_eq!(
+        checked.overwrite_summary(&before).summary(),
+        "Limits changed (3): Agents at once 3 runs (was 1), Loop guard 2 passes (was 3), Usage line \
+         90 percent (was 50). Not imported, each machine sets its own: Per-unit budget."
+    );
+    // The same file over the same values changes nothing, and says so.
+    let unchanged = check_import(&before).unwrap();
+    let mut before_unchanged = before.clone();
+    before_unchanged.remove(LimitKey::PerUnitBudgetDollars.id());
+    let again = check_import(&before_unchanged).unwrap();
+    assert_eq!(
+        again.overwrite_summary(&before_unchanged).summary(),
+        "No limits changed."
+    );
+    assert_eq!(
+        unchanged.overwrite_summary(&before).summary(),
+        "No limits changed. Not imported, each machine sets its own: Per-unit budget."
+    );
+}
+
+#[test]
+fn a_new_project_with_no_limits_in_the_file_says_every_limit_is_at_its_default() {
+    let none = check_import(&BTreeMap::new()).unwrap();
+    assert_eq!(
+        none.summary.summary(),
+        "No limits brought in: every limit is at its default."
+    );
 }

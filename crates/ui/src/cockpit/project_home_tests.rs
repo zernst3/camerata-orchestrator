@@ -275,6 +275,28 @@ fn imported_with_limits() -> serde_json::Value {
     })
 }
 
+/// An overwrite answer: every limit the overwrite changed on this machine, with its old value.
+fn overwritten_with_limits() -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "overwritten": true,
+        "project": { "id": "p-1", "name": "Acme", "repos": [] },
+        "limits": {
+            "overwrite": true,
+            "brought_in": [
+                { "key": "agents_at_once", "label": "Agents at once", "value": 3, "unit": "runs", "was": 1 },
+                { "key": "usage_line_percent", "label": "Usage line", "value": 90, "unit": "percent", "was": 50 }
+            ],
+            "left_out": []
+        }
+    })
+}
+
+/// A row the overwrite sent back to its default is named with the value it had.
+const OVERWRITE_SUMMARY: &str =
+    "Imported. Limits changed (2): Agents at once 3 runs (was 1), Usage \
+     line 90 percent (was 50). Resolve the repo paths in the Rules view.";
+
 const IMPORT_SUMMARY: &str = "Imported. Limits brought in: Agents at once 2 runs, Loop guard 4 \
      passes. Not imported, each machine sets its own: Per-unit budget. Resolve the repo paths in \
      the Rules view.";
@@ -324,7 +346,8 @@ async fn the_import_summary_lists_the_limits_it_brought_in() {
     assert!(messages.iter().any(|m| m == IMPORT_SUMMARY), "{messages:?}");
 }
 
-/// #877: an import that overwrites a project, confirmed in the modal, shows the same summary.
+/// #877: an import that overwrites a project, confirmed in the modal, names every limit it
+/// changed on this machine, a row sent back to its default included.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn an_overwrite_confirmed_in_the_modal_lists_the_limits_it_brought_in() {
@@ -353,7 +376,7 @@ async fn an_overwrite_confirmed_in_the_modal_lists_the_limits_it_brought_in() {
     Mock::given(method("POST"))
         .and(path("/api/projects/import"))
         .and(body_partial_json(serde_json::json!({ "overwrite": true })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(imported_with_limits()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(overwritten_with_limits()))
         .mount(&server)
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -376,5 +399,8 @@ async fn an_overwrite_confirmed_in_the_modal_lists_the_limits_it_brought_in() {
     pump(&mut vdom, &mut w, 600).await;
 
     let messages = toast_messages();
-    assert!(messages.iter().any(|m| m == IMPORT_SUMMARY), "{messages:?}");
+    assert!(
+        messages.iter().any(|m| m == OVERWRITE_SUMMARY),
+        "{messages:?}"
+    );
 }

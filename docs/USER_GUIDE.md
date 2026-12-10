@@ -4643,12 +4643,21 @@ value is never clamped. A file that names a limit this version of Camerata does 
 refused the same way. The effort settings do not travel: a project an import creates starts with
 them at their defaults, and an overwrite keeps its own.
 
-The toast after an import lists the limits it brought in, each with its value, for example
-"Imported. Limits brought in: Agents at once 2 runs, Loop guard 4 passes. Resolve the repo paths
-in the Rules view." A row at its default is not listed; with none away from its default the toast
-says "No limits brought in: every limit in the file is at its default." An export made before
-this rule may still carry a budget; the toast then adds "Not imported, each machine sets its own:
-Per-unit budget." (naming each one).
+The toast after an import that creates a project lists the limits it brought in, each with its
+value, for example "Imported. Limits brought in: Agents at once 2 runs, Loop guard 4 passes.
+Resolve the repo paths in the Rules view." A row at its default is not listed; with none away from
+its default the toast says "No limits brought in: every limit is at its default."
+
+An import that overwrites a project replaces every travelling row, so a row the file does not
+carry goes back to its default, even a cap you had tightened on this machine. The toast then names
+every limit whose value changed, with the value it had before, after the number of rows changed,
+for example "Imported. Limits changed (2): Agents at once 3 runs (was 1), Usage line 90 percent
+(was 50). Resolve the repo paths in the Rules view." With nothing changed it says "No limits changed." Check the list before you start
+a run: a limit you tightened on purpose and that now shows its default is one to set again in
+Settings.
+
+An export made before this rule may still carry a budget; the toast then adds "Not imported, each
+machine sets its own: Per-unit budget." (naming each one).
 
 #### Commit / PR gate (the VCS gate)
 

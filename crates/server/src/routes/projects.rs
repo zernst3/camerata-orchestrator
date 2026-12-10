@@ -331,7 +331,7 @@ pub(crate) async fn import_project(
         ruleset: req.ruleset,
         onboarded: req.onboarded,
         max_iterations: loop_guard,
-        run_limits: limits.run,
+        run_limits: limits.run.clone(),
         tier_map: req.tier_map,
         process_rule_config: req.process_rule_config,
         step_models: req.step_models,
@@ -354,10 +354,22 @@ pub(crate) async fn import_project(
                 "ok": true, "project": p, "overwritten": false, "limits": limits.summary
             }))
         }
-        Some(ImportOutcome::Overwritten(p)) => {
+        Some(ImportOutcome::Overwritten(p, before)) => {
             import_project_routines(&state, &p.id, &imported_routines);
+            // Name every limit the overwrite changed on this machine, a row the file leaves out
+            // and so sends back to its default included (#877).
+            let mut before_run = before.limits.run;
+            before_run.insert(
+                camerata_api_types::limits::LimitKey::LoopGuard
+                    .id()
+                    .to_string(),
+                serde_json::Value::from(before.max_iterations),
+            );
             Json(serde_json::json!({
-                "ok": true, "project": p, "overwritten": true, "limits": limits.summary
+                "ok": true,
+                "project": p,
+                "overwritten": true,
+                "limits": limits.overwrite_summary(&before_run)
             }))
         }
         Some(ImportOutcome::Conflict) => Json(serde_json::json!({
