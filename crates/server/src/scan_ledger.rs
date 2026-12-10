@@ -1806,8 +1806,9 @@ impl SkippedFileList {
     pub fn finish(self) -> (Vec<SkippedFile>, usize) {
         // Binary files (#861) and files of a type nothing recognizes come after every other row
         // of every repo (#855 review round 2), so one repo full of images never pushes another
-        // repo's skipped files out of the PDF's capped list; the binary rows first, then the
-        // types nobody has listed. Every other row keeps its order.
+        // repo's skipped files out of the PDF's capped list; the types nobody has listed first,
+        // then the binary rows last, so images never push a type nobody has listed (which may be
+        // code) out of the list either (#861 review round 1). Every other row keeps its order.
         let (mut listed, last): (Vec<SkippedFile>, Vec<SkippedFile>) =
             self.listed.into_iter().partition(|f| {
                 !matches!(
@@ -1818,8 +1819,8 @@ impl SkippedFileList {
         let (binary, unrecognized): (Vec<SkippedFile>, Vec<SkippedFile>) = last
             .into_iter()
             .partition(|f| f.reason == SkipReason::BinaryFile);
-        listed.extend(binary);
         listed.extend(unrecognized);
+        listed.extend(binary);
         (listed, self.beyond_cap_total)
     }
 }

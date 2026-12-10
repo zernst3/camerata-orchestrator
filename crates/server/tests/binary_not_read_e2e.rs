@@ -208,9 +208,9 @@ async fn coverage_names_the_binary_group_and_leaves_not_recognized_for_the_rest(
     assert_eq!(
         rows,
         [
+            ("a.zzz", UNRECOGNIZED),
             ("font.woff2", BINARY),
-            ("logo.png", BINARY),
-            ("a.zzz", UNRECOGNIZED)
+            ("logo.png", BINARY)
         ],
         "{:?}",
         gaps.skipped_files

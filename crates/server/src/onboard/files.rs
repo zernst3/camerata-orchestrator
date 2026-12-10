@@ -725,9 +725,12 @@ pub fn unrecognized_type_in_a_list() -> String {
     camerata_api_types::audit::UNRECOGNIZED_TYPE_IN_A_LIST.to_string()
 }
 
-/// Images, fonts, media, archives, office documents and compiled binaries (#861): file types that
-/// are not code, named under their own Not read group ([`binary_label`]) so "File type not
-/// recognized" is left for types nobody has listed. Extensions with a dot, matched without case
+/// Images, fonts, media, archives, office documents and binary data (#861): file types that are
+/// not code, named under their own Not read group ([`binary_label`]) so "File type not
+/// recognized" is left for types nobody has listed. Compiled code and packaged builds (`.exe`,
+/// `.dll`, `.so`, `.dylib`, `.class`, `.pyc`, `.wasm`, `.bin`, `.jar`, `.war`, `.ear`) are code,
+/// so they are not here: they stay under File type not recognized, which fails closed, until they
+/// get a group of their own (#996). Extensions with a dot, matched without case
 /// on the file's [`type_key`]. Consulted only for a file nothing else claims: the exclusion list,
 /// the noise filter, every admission list and [`NOT_INSPECTED_TYPES`] win, and none of them holds
 /// one of these (`no_binary_type_is_admitted_listed_or_noise`), so a binary key store (`.p12`,
@@ -739,12 +742,11 @@ pub(crate) const BINARY_TYPES: &[&str] = &[
     ".heic", ".heif", ".avif", // Fonts.
     ".woff", ".woff2", ".ttf", ".otf", ".eot", // Audio and video.
     ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".mp4", ".webm", ".mov", ".avi", ".mkv",
-    // Archives and packaged builds.
-    ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".jar", ".war", ".ear",
-    // Office documents.
+    // Archives.
+    ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", // Office documents.
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp",
-    // Compiled code and binary data.
-    ".exe", ".dll", ".so", ".dylib", ".class", ".pyc", ".wasm", ".bin", ".sqlite", ".sqlite3",
+    // Binary data.
+    ".sqlite", ".sqlite3",
 ];
 
 /// Whether a file of type `type_key` (as [`type_key`] gives it) is one of [`BINARY_TYPES`].

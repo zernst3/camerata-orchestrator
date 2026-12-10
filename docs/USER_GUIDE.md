@@ -644,14 +644,17 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. Smart
    contract code (`.sol`, `.vy`, `.move` and `.cairo`) is not read, billed or searched for secrets and is listed as
    "Smart contract code (outside this inspection)": checking contracts is not part of this inspection. Images,
-   fonts, audio and video, archives, office documents and compiled binaries (a `.png`, a `.woff2`, a `.zip`, a
-   `.pdf`, a `.dll`) are not code: they are not read, billed or searched for secrets and are listed under their own
-   group, one line per type with its count, "Images, fonts and other binary files (not code) (.png, 2 files)".
+   fonts, audio and video, archives, office documents and binary data files (a `.png`, a `.woff2`, a `.zip`, a
+   `.pdf`, a `.sqlite`) are not code: they are not read, billed or searched for secrets and are listed under their
+   own group, one line per type with its count, "Images, fonts and other binary files (not code) (.png, 2 files)".
+   Compiled code and packaged builds (a `.dll`, a `.class`, a `.jar`, a `.wasm`) are code, so they are not in that
+   group: they stay under File type not recognized.
    Every other file of a type nothing reads or lists (a `.zzz` file) is listed too, never dropped: as "File type not
    recognized (.zzz, 2 files)" under Not read in Coverage, and in `camerata count` and the start warning. An `.svg`
    is text that can carry script, so it stays under File type not recognized. In the desktop's pre-start check each
    group is a row (one per type for binary files and types not recognized) that expands to its file paths when you
-   click it; the rows are information only and Start stays on. The workbook lists every path. Coverage says what each class of file gets. A file that declares itself generated in a header is
+   click it; the rows are information only and Start stays on. In the PDF's list of files not read, binary files
+   come last, after the types not recognized. The workbook lists every path. Coverage says what each class of file gets. A file that declares itself generated in a header is
    "generated: searched for secrets and by the linters, not billed" (the linters run over the folder
    as they do over any file); a generated file the secret checks could not open is "generated: not
    billed, not searched for secrets, run through the linters". Build output, vendored code and

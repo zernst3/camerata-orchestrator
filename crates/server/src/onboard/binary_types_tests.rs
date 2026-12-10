@@ -1,6 +1,7 @@
 //! #861: images, fonts and other binary files are their own Not read group. The list never
 //! overlaps what the walk reads, lists or prunes. Each type line names its group, and the ledger
-//! records the group with its own reason, binary types first.
+//! records the group with its own reason. Compiled code and packaged builds are code, never in
+//! the group.
 
 use super::files::{
     is_admissible_text, is_binary_type, is_noise_path, is_not_inspected_type, not_read_type_line,
@@ -59,6 +60,69 @@ fn each_type_line_names_its_group() {
     assert_eq!(SkipReason::BinaryFile.label(), BINARY);
 }
 
+/// Compiled code and packaged builds are code (round 1 ruling on #861), so none is under the
+/// "(not code)" group: they stay under File type not recognized, which fails closed, until they
+/// get a group of their own (#996). An image and a plain archive stay in the group, through the
+/// list, each type line, the walk and the ledger.
+#[test]
+fn compiled_and_packaged_code_stays_under_file_type_not_recognized() {
+    for code in [
+        ".exe", ".dll", ".so", ".dylib", ".class", ".pyc", ".wasm", ".bin", ".jar", ".war", ".ear",
+    ] {
+        assert!(!BINARY_TYPES.contains(&code), "{code} is code");
+        assert_eq!(
+            not_read_type_line(code, 1),
+            format!("File type not recognized ({code}, 1 file)")
+        );
+    }
+    assert_eq!(
+        not_read_type_line(".zip", 1),
+        format!("{BINARY} (.zip, 1 file)")
+    );
+    let dir = tempfile::tempdir().unwrap();
+    for rel in [
+        "src/a.ts",
+        "lib/App.dll",
+        "java/Main.class",
+        "logo.png",
+        "src.zip",
+    ] {
+        let path = dir.path().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "export const a = 1;\n").unwrap();
+    }
+    let extracted =
+        super::files::read_local_repo_files(dir.path(), &super::scope::RepoScope::none()).unwrap();
+    let (binary, rest) = split_unrecognized(&extracted.unrecognized);
+    assert_eq!(binary, ["logo.png", "src.zip"]);
+    assert_eq!(rest, ["java/Main.class", "lib/App.dll"]);
+    let sizes = std::collections::HashMap::new();
+    let mut list = SkippedFileList::default();
+    let unrecognized: Vec<&str> = extracted.unrecognized.iter().map(String::as_str).collect();
+    let tally = super::files::type_tally(&extracted.unrecognized);
+    let types: Vec<(&str, usize)> = tally.iter().map(|(t, n)| (t.as_str(), *n)).collect();
+    list.record_repo("acme/app", skips(&unrecognized, &types, &sizes));
+    let totals = list.totals();
+    assert_eq!((totals.binary_file, totals.unrecognized_type), (2, 2));
+    let mut rows: Vec<(String, SkipReason)> = list
+        .finish()
+        .0
+        .into_iter()
+        .filter(|f| f.reason != SkipReason::NameNotText)
+        .map(|f| (f.path, f.reason))
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        rows,
+        [
+            ("java/Main.class".to_string(), SkipReason::UnrecognizedType),
+            ("lib/App.dll".to_string(), SkipReason::UnrecognizedType),
+            ("logo.png".to_string(), SkipReason::BinaryFile),
+            ("src.zip".to_string(), SkipReason::BinaryFile),
+        ]
+    );
+}
+
 #[test]
 fn split_unrecognized_keeps_the_order_given_in_each_group() {
     let paths: Vec<String> = ["b.zzz", "logo.png", "a.yyy", "font.woff2"]
@@ -93,11 +157,12 @@ fn skips<'a>(
     }
 }
 
-/// The ledger counts the group under its own reason, lists its types before the types nobody has
-/// listed in each repo, and puts its rows after every other repo's rows, before the types not
-/// recognized, so a repo full of images never pushes another repo's files out of the PDF's list.
+/// The ledger counts the group under its own reason and lists its types before the types nobody
+/// has listed in each repo. Its rows come last, after every other repo's rows and after the types
+/// not recognized, so a repo full of images never pushes another repo's files or a type nobody
+/// has listed out of the PDF's capped list.
 #[test]
-fn the_ledger_records_binary_files_under_their_own_reason_binary_first() {
+fn the_ledger_records_binary_files_under_their_own_reason_and_their_rows_last() {
     let sizes = std::collections::HashMap::new();
     let mut list = SkippedFileList::default();
     list.record_repo(
@@ -143,10 +208,10 @@ fn the_ledger_records_binary_files_under_their_own_reason_binary_first() {
         [
             ("caf\\xE9.py".to_string(), SkipReason::NameNotText),
             ("caf\\xE9.py".to_string(), SkipReason::NameNotText),
-            ("logo.png".to_string(), SkipReason::BinaryFile),
-            ("font.woff2".to_string(), SkipReason::BinaryFile),
             ("a.zzz".to_string(), SkipReason::UnrecognizedType),
             ("b.zzz".to_string(), SkipReason::UnrecognizedType),
+            ("logo.png".to_string(), SkipReason::BinaryFile),
+            ("font.woff2".to_string(), SkipReason::BinaryFile),
         ]
     );
 }
