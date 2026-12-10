@@ -67,7 +67,7 @@ fn project_list_with_a_planned_session(fx: &Fx) -> (PathBuf, PathBuf) {
 /// is joined once the delete is done; the sender lets that writer go if the delete never asked
 /// (with no lock there is nothing to wait for).
 struct WriteUnderWay {
-    writer: std::thread::JoinHandle<Result<(), String>>,
+    writer: Writer,
     go: mpsc::Sender<()>,
     _hook: list_hooks::HookGuard,
 }
@@ -116,9 +116,12 @@ impl WriteUnderWay {
 /// A writer started at the instant the delete has re-read `list` and is about to remove it, while
 /// the delete holds the list. The delete goes on only once that writer is either waiting for the
 /// lock or done; what it was is recorded for the test to assert.
+/// A writer thread and what its `try_record` returned.
+type Writer = std::thread::JoinHandle<Result<(), String>>;
+
 struct WriteDuringRemoval {
     seen: Arc<Mutex<Option<&'static str>>>,
-    writer: Arc<Mutex<Option<std::thread::JoinHandle<Result<(), String>>>>>,
+    writer: Arc<Mutex<Option<Writer>>>,
     _hook: list_hooks::HookGuard,
 }
 
