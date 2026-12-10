@@ -190,14 +190,23 @@ pub const OFFLINE_ENV: &str = "CAMERATA_OFFLINE";
 /// (`credentials::NO_KEYCHAIN_ENV` in `camerata-llm`; this crate depends on nothing of Camerata's).
 pub const NO_KEYCHAIN_ENV: &str = "CAMERATA_NO_KEYCHAIN";
 
+/// The variable that marks a Camerata binary as started by a test
+/// (`camerata_api_types::state_dir::TEST_SPAWN_ENV`; a test holds the two names equal). With it
+/// and no `CAMERATA_STATE_DIR`, the binary refuses this machine's real state folders and exits,
+/// so the test fails instead of touching them (#632).
+pub const TEST_SPAWN_ENV: &str = "CAMERATA_TEST_SPAWN";
+
 /// A command for a Camerata binary that runs offline: a tool it is missing is a refusal, never a
 /// download (#587). It also never reads the OS keychain, so a fresh build cannot block on a macOS
-/// Keychain prompt. The one shared helper for a test that starts a Camerata binary and builds
-/// the command over several statements; a single builder chain may instead set the switch itself.
+/// Keychain prompt. It is marked as started by a test ([`TEST_SPAWN_ENV`]), so a binary
+/// given no `CAMERATA_STATE_DIR` refuses the real state folders under any runner (#632). The one
+/// shared helper for a test that starts a Camerata binary and builds the command over several
+/// statements; a single builder chain may instead set the switch itself.
 pub fn offline_command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut cmd = std::process::Command::new(program);
     cmd.env(OFFLINE_ENV, "1");
     cmd.env(NO_KEYCHAIN_ENV, "1");
+    cmd.env(TEST_SPAWN_ENV, "1");
     cmd
 }
 
@@ -310,5 +319,27 @@ mod tests {
             std::env::var_os(K).is_none(),
             "the unwinding guard must restore the variable"
         );
+    }
+
+    // ---- the spawn helper: offline, no keychain and marked as started by a test (#632) ----
+
+    #[test]
+    fn the_spawn_helper_marks_the_command_as_started_by_a_test() {
+        let cmd = offline_command("camerata");
+        let envs: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        for name in [OFFLINE_ENV, NO_KEYCHAIN_ENV, TEST_SPAWN_ENV] {
+            assert!(
+                envs.contains(&(name.to_string(), Some("1".to_string()))),
+                "{name} is set on the command: {envs:?}"
+            );
+        }
     }
 }
