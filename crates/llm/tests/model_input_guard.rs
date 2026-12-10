@@ -350,6 +350,24 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/ai_app/patterns/browser_provider/destination_tests.rs",
+        "the browser rule's destination tests (#839): client-source fixtures with fetch and axios \
+         calls that name model API hosts (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/walk_tests.rs",
+        "the browser rule's file walk tests (#945): a made-up Vite app whose fetch names a model \
+         API host, written to a temp folder and read by the rule",
+        &["reqwest::", "Command::new", ".spawn(", ".output(", ".post("],
+    ),
+    (
+        "crates/camerata-check/tests/browser_runtime_walk.rs",
+        "the browser rule through `camerata-check` (#945): a made-up Vite app whose fetch names a \
+         model API host; it runs the `camerata-check` binary on it, which makes no model call",
+        &["reqwest::", "Command::new", ".spawn(", ".post("],
+    ),
+    (
         "crates/server/src/onboard/propose/ai_detect_tests.rs",
         "onboarding tests: client-source fixtures that name model API hosts, fed to AI-app \
          detection",
