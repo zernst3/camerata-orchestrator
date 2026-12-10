@@ -149,6 +149,24 @@ pub fn typst_on_path_for(test: &str) -> bool {
     typst_gate(typst_installed(), std::env::var_os("CI").is_some(), test)
 }
 
+/// The decision behind [`require_typst`], with whether typst runs passed in so it can be tested
+/// without touching the machine's `PATH`: a missing typst fails the test with a sentence naming
+/// typst, under CI or not.
+pub fn typst_required_gate(present: bool, test: &str) {
+    assert!(
+        present,
+        "{test}: typst is not on PATH, and this test cannot run without it. It never skips: \
+         install typst (scripts/ci-install-typst.sh installs the pinned version) and run it again."
+    );
+}
+
+/// For a typst-dependent test that must never skip, on any machine (a release gate check such
+/// as the compiled-PDF key check, #832): a missing typst FAILS the test, naming typst, rather
+/// than returning early as [`typst_on_path`] lets a local run do.
+pub fn require_typst(test: &str) {
+    typst_required_gate(typst_installed(), test);
+}
+
 /// The same gate for `python3`, which the fake `claude` of the end-to-end tests is written in:
 /// present, the test runs; missing under CI, PANIC (a quiet skip would hide a broken resume
 /// path); missing elsewhere, a visible banner and `false`.
@@ -250,6 +268,17 @@ mod tests {
     #[should_panic(expected = "typst is not on PATH")]
     fn typst_missing_under_ci_fails_the_test_instead_of_skipping() {
         typst_gate(false, true, "the_test_that_needs_it");
+    }
+
+    #[test]
+    fn typst_required_and_present_runs_the_test() {
+        typst_required_gate(true, "t");
+    }
+
+    #[test]
+    #[should_panic(expected = "the_release_gate_test: typst is not on PATH")]
+    fn typst_required_and_missing_fails_the_test_even_outside_ci() {
+        typst_required_gate(false, "the_release_gate_test");
     }
 
     // Each test uses a variable name private to it, so these tests cannot race with each
