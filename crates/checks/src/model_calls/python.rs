@@ -39,10 +39,18 @@ pub(super) fn calls(source: &str) -> Result<Vec<Recognized>, Reason> {
         imports,
         names,
         clients: Scoped::default(),
+        functions: local_functions(&nodes, source),
     };
     for node in &nodes {
         if node.kind() == "call" {
             file.bind_construction(*node);
+        }
+    }
+    // A second pass, once every construction is stored: a client a same-file function returns
+    // may be held in a variable inside that function (#998).
+    for node in &nodes {
+        if node.kind() == "call" {
+            file.bind_returned(*node);
         }
     }
     Ok(nodes
@@ -178,7 +186,14 @@ struct File<'s, 't> {
     /// Clients by the expression they are stored in (`client`, `self.client`): a listed client,
     /// an unlisted class of a listed SDK, or an imported class that is not an SDK's.
     clients: Scoped<Held>,
+    /// The functions the file defines with `def`, by name. A name defined more than once has
+    /// every definition.
+    functions: HashMap<String, Vec<Node<'t>>>,
 }
+
+/// How many same-file functions a returned client is followed through before the extractor
+/// stops.
+const MAX_RETURN_HOPS: usize = 4;
 
 impl<'s, 't> File<'s, 't> {
     fn qualify(&self, base: &Base<'_>, segments: &[String]) -> Option<String> {
@@ -260,6 +275,83 @@ impl<'s, 't> File<'s, 't> {
         }))
     }
 
+    /// Record the client a call of a same-file function returns (`c = make_client()`), when it
+    /// returns one (#998).
+    fn bind_returned(&mut self, call: Node<'t>) {
+        let Some(key) = values::assigned_key(call, self.source) else {
+            return;
+        };
+        let held = self.returned(call, 0);
+        if held.is_empty() {
+            return;
+        }
+        let visible = visible_range(call, &key, self.source);
+        for h in held {
+            self.clients.insert(key.clone(), visible.clone(), h);
+        }
+    }
+
+    /// What a call of a function the file defines may return, when that may be an SDK client:
+    /// each `return` read as a construction ([`File::held_of`]), a call of another same-file
+    /// function, or a name holding a stored client at that point. A return the file does not
+    /// settle is an object that is not an SDK's ([`Held::Other`]), so the provider is not
+    /// determined; `None` is no object and is skipped. Empty when the callee is imported (not
+    /// followed), defined more than once or not at all, or returns no SDK client.
+    fn returned(&self, call: Node<'_>, hops: usize) -> Vec<Held> {
+        if hops >= MAX_RETURN_HOPS || call.kind() != "call" {
+            return Vec::new();
+        }
+        let Some(callee) = call.child_by_field_name("function").map(values::unwrap) else {
+            return Vec::new();
+        };
+        if callee.kind() != "identifier" {
+            return Vec::new();
+        }
+        let name = text(callee, self.source);
+        if self.imports.get(name).is_some() {
+            return Vec::new();
+        }
+        let [function] = self
+            .functions
+            .get(name)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        else {
+            return Vec::new();
+        };
+        let mut held = Vec::new();
+        for value in returned_values(*function) {
+            let value = values::unwrap(value);
+            match value.kind() {
+                "none" => {}
+                "call" => {
+                    let mut inner = self.held_of(value).into_iter().collect::<Vec<_>>();
+                    if inner.is_empty() {
+                        inner = self.returned(value, hops + 1);
+                    }
+                    if inner.is_empty() {
+                        held.push(Held::Other);
+                    }
+                    held.extend(inner);
+                }
+                "identifier" => {
+                    let stored = self
+                        .clients
+                        .get(text(value, self.source), value.start_byte());
+                    if stored.is_empty() {
+                        held.push(Held::Other);
+                    }
+                    held.extend(stored);
+                }
+                _ => held.push(Held::Other),
+            }
+        }
+        if held.iter().all(|h| matches!(h, Held::Other)) {
+            return Vec::new();
+        }
+        held
+    }
+
     fn recognize(&self, call: Node<'t>) -> Option<Recognized> {
         match self.named(call) {
             Some(Named::Call(sdk, shape)) => return Some(self.bound(call, sdk, shape, None)),
@@ -274,13 +366,26 @@ impl<'s, 't> File<'s, 't> {
                 if inline.kind() != "call" {
                     return None;
                 }
-                let held = [self.held_of(*inline)?];
-                return match self.client_method(call, &held, &segments.join(".")) {
-                    None if receiver::only_unlisted(&held) => self.by_shape(call, &segments),
+                let held: Vec<Held> = match self.held_of(*inline) {
+                    Some(h) => vec![h],
+                    None => self.returned(*inline, 0),
+                };
+                if held.is_empty() {
+                    return None;
+                }
+                let path = segments.join(".");
+                return match self.client_method(call, &held, &path) {
+                    None if receiver::only_unlisted(&held) => self
+                        .by_shape(call, &segments)
+                        .or_else(|| self.unlisted_method(call, &held, &path)),
+                    None => self.unlisted_method(call, &held, &path),
                     found => found,
                 };
             }
         };
+        // Unlisted classes alone whose rows lack the method, kept for the fail-closed rule once
+        // the shape rule has had its turn.
+        let mut unlisted_only: Option<(Vec<Held>, String)> = None;
         for split in (0..=segments.len()).rev() {
             let mut key = receiver.clone();
             for segment in &segments[..split] {
@@ -291,17 +396,61 @@ impl<'s, 't> File<'s, 't> {
             if bindings.is_empty() {
                 continue;
             }
-            // Unlisted classes alone whose rows lack the method say nothing: the call stays open
-            // to the shape rule, as before #872.
-            let found = self.client_method(call, &bindings, &segments[split..].join("."));
-            if found.is_some() || !receiver::only_unlisted(&bindings) {
+            // A method the table does not list that names a model is still an entry (#998).
+            // Unlisted classes alone whose rows lack the method say nothing yet: the call stays
+            // open to the shape rule, as before #872.
+            let path = segments[split..].join(".");
+            let found = self.client_method(call, &bindings, &path);
+            if found.is_some() {
                 return found;
             }
+            if !receiver::only_unlisted(&bindings) {
+                return self.unlisted_method(call, &bindings, &path);
+            }
+            unlisted_only.get_or_insert((bindings, path));
         }
-        if self.imports.get(&receiver).is_some_and(is_sdk_path) {
+        if let Some(path) = self.imports.get(&receiver).filter(|p| is_sdk_path(p)) {
+            return self.module_unlisted_method(call, path, &segments);
+        }
+        self.by_shape(call, &segments).or_else(|| {
+            let (held, path) = unlisted_only?;
+            self.unlisted_method(call, &held, &path)
+        })
+    }
+
+    /// A method the table does not list on a receiver that may hold an SDK client, when the
+    /// call passes the keyword `model` ([`receiver::unlisted_method`], #998).
+    fn unlisted_method(&self, call: Node<'t>, held: &[Held], path: &str) -> Option<Recognized> {
+        if !values::has_keyword(call, "model", self.source) {
             return None;
         }
-        self.by_shape(call, &segments)
+        let found = receiver::unlisted_method(held, path)?;
+        let mut site = self.bound(call, found.sdk, &table::UNLISTED_PYTHON, found.provider);
+        site.library = found.library;
+        site.operation = found.operation;
+        Some(site)
+    }
+
+    /// A method the table does not list on a module that is itself a client
+    /// (`openai.acme.run(model=...)`, #998), when the call passes the keyword `model`. A name
+    /// that starts with a capital is a class of the module, not a method, so it is not one.
+    fn module_unlisted_method(
+        &self,
+        call: Node<'t>,
+        module: &str,
+        segments: &[String],
+    ) -> Option<Recognized> {
+        let sdk = table::sdks_for(SdkLang::Python)
+            .find(|sdk| sdk.module_client && sdk.modules.contains(&module))?;
+        let last = segments.last()?;
+        if last.starts_with(|c: char| c.is_ascii_uppercase())
+            || !values::has_keyword(call, "model", self.source)
+        {
+            return None;
+        }
+        let mut site = self.bound(call, sdk, &table::UNLISTED_PYTHON, None);
+        site.operation = resolve::unlisted_method(&segments.join("."));
+        Some(site)
     }
 
     /// A method `path` on a receiver that holds one of `held` ([`receiver::method_on`]).
@@ -361,6 +510,38 @@ impl<'s, 't> File<'s, 't> {
             model,
         ))
     }
+}
+
+/// The functions `nodes` define with `def`, by name.
+fn local_functions<'t>(nodes: &[Node<'t>], source: &str) -> HashMap<String, Vec<Node<'t>>> {
+    let mut out: HashMap<String, Vec<Node<'t>>> = HashMap::new();
+    for node in nodes.iter().filter(|n| n.kind() == "function_definition") {
+        if let Some(name) = node.child_by_field_name("name") {
+            out.entry(text(name, source).to_string())
+                .or_default()
+                .push(*node);
+        }
+    }
+    out
+}
+
+/// The value of each `return` in a function's body, outside the functions, lambdas and classes
+/// nested in it.
+fn returned_values(function: Node<'_>) -> Vec<Node<'_>> {
+    fn walk<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
+        for child in named_children(node) {
+            match child.kind() {
+                "function_definition" | "lambda" | "class_definition" => {}
+                "return_statement" => out.extend(named_children(child).into_iter().next()),
+                _ => walk(child, out),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(body) = function.child_by_field_name("body") {
+        walk(body, &mut out);
+    }
+    out
 }
 
 /// Whether a dotted import path is inside one of the table's Python modules.

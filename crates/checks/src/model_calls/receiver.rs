@@ -115,6 +115,56 @@ pub(crate) fn method_on(held: &[Held], path: &str) -> Option<MethodCall> {
         _ => None,
     });
     let (sdk, shape) = listed_first.or_else(|| shapes.first().copied())?;
+    libraries.sort_unstable();
+    libraries.dedup();
+    let shape_refs: Vec<&Shape> = shapes.iter().map(|(_, s)| *s).collect();
+    Some(MethodCall {
+        sdk,
+        shape,
+        library: libraries.join(" or "),
+        provider: provider_of(held),
+        operation: resolve::shared_operation(&shape_refs),
+    })
+}
+
+/// A call of a method the table does not list, as [`unlisted_method`] reads it.
+pub(crate) struct UnlistedCall {
+    /// The first SDK the receiver may hold; its own provider applies when nothing else does.
+    pub(crate) sdk: &'static Sdk,
+    /// Every library the receiver may hold, sorted (`anthropic or openai`).
+    pub(crate) library: String,
+    pub(crate) provider: Option<Fact<String>>,
+    pub(crate) operation: Fact<Operation>,
+}
+
+/// A method the table does not list, called with a `model` key on a receiver that may hold an
+/// SDK client (#998): the next endpoint an SDK adds, or one the table left out. It is listed
+/// with the operation not determined, never dropped, as long as the receiver may hold an object
+/// of a listed SDK. The caller checks the `model` key. `None` when the receiver may hold no
+/// object of a listed SDK, or when `path` is empty (the receiver itself is called).
+pub(crate) fn unlisted_method(held: &[Held], path: &str) -> Option<UnlistedCall> {
+    if path.is_empty() {
+        return None;
+    }
+    let sdk = held.iter().find_map(|h| match h {
+        Held::Client(b) => Some(b.sdk),
+        Held::Unlisted(u) => u.rows.first().copied(),
+        Held::Other => None,
+    })?;
+    let mut libraries: Vec<&str> = held.iter().filter_map(Held::library).collect();
+    libraries.sort_unstable();
+    libraries.dedup();
+    Some(UnlistedCall {
+        sdk,
+        library: libraries.join(" or "),
+        provider: provider_of(held),
+        operation: resolve::unlisted_method(path),
+    })
+}
+
+/// Why the provider of a call on a receiver that may hold any of `held` is not the SDK's own,
+/// or `None` when it is.
+fn provider_of(held: &[Held]) -> Option<Fact<String>> {
     let mut held_libraries: Vec<&str> = held.iter().filter_map(Held::library).collect();
     held_libraries.sort_unstable();
     held_libraries.dedup();
@@ -128,7 +178,7 @@ pub(crate) fn method_on(held: &[Held], path: &str) -> Option<MethodCall> {
             _ => None,
         })
     };
-    let provider = if held_libraries.len() > 1 {
+    if held_libraries.len() > 1 {
         Some(resolve::several_sdks())
     } else if held.iter().any(|h| matches!(h, Held::Other)) {
         Some(resolve::client_or_other_object())
@@ -140,15 +190,5 @@ pub(crate) fn method_on(held: &[Held], path: &str) -> Option<MethodCall> {
         Some(resolve::own_base_url())
     } else {
         None
-    };
-    libraries.sort_unstable();
-    libraries.dedup();
-    let shape_refs: Vec<&Shape> = shapes.iter().map(|(_, s)| *s).collect();
-    Some(MethodCall {
-        sdk,
-        shape,
-        library: libraries.join(" or "),
-        provider,
-        operation: resolve::shared_operation(&shape_refs),
-    })
+    }
 }
