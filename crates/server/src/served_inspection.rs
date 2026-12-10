@@ -48,6 +48,10 @@ pub enum Access {
     /// Reads something kept for the latest inspection only. An earlier inspection is refused with
     /// [`NOT_KEPT`]: nothing of it is kept to serve.
     LatestOnly,
+    /// Builds a client-facing report. An earlier inspection is refused with [`NOT_REBUILT`]: its
+    /// report would carry today's decisions, not what was delivered then, and what was delivered
+    /// is not recorded until #416.
+    ClientReport,
 }
 
 /// One route that serves an inspection: its method, its path as the router registers it, and
@@ -141,7 +145,11 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
     // (`routes/rewrite_advisory_route.rs`).
     route("GET", "/api/projects/:id/rewrite-advisory", Access::Read),
     // The exports (`lib.rs`).
-    route("POST", "/api/projects/:id/audit-report", Access::Read),
+    route(
+        "POST",
+        "/api/projects/:id/audit-report",
+        Access::ClientReport,
+    ),
     // Records the released package on the inspection it came from: a write.
     route("POST", "/api/projects/:id/product-export", Access::Write),
     route(
@@ -174,6 +182,10 @@ pub const READ_ONLY: &str = camerata_api_types::review_view::EARLIER_INSPECTION_
 /// The refusal of a read of something only the latest inspection keeps.
 pub const NOT_KEPT: &str =
     "Only the latest inspection's deep report is kept, so this earlier inspection has none to show.";
+
+/// The refusal of a client report of an earlier inspection (#790, round 1 ruling).
+pub const NOT_REBUILT: &str = "A client report is built from the latest inspection only: this \
+earlier inspection's report would carry today's decisions, not what was delivered then.";
 
 /// The refusal of an id the project does not have: one sentence.
 pub fn unknown_inspection(id: &str) -> String {
@@ -259,6 +271,11 @@ pub(crate) fn writable(
 /// The refusal of a read of something only the latest inspection keeps.
 pub(crate) fn not_kept() -> Response {
     refusal(StatusCode::CONFLICT, "not_kept", NOT_KEPT)
+}
+
+/// The refusal of a client report of an earlier inspection ([`NOT_REBUILT`]).
+pub(crate) fn not_rebuilt() -> Response {
+    refusal(StatusCode::CONFLICT, "not_rebuilt", NOT_REBUILT)
 }
 
 /// `{ ok: false, code, message }`, the shape every review, decision and edit route refuses with.

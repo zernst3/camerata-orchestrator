@@ -19,7 +19,10 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-use super::{unknown_inspection, Access, InspectionRoute, INSPECTION_ROUTES, NOT_KEPT, READ_ONLY};
+use super::{
+    unknown_inspection, Access, InspectionRoute, INSPECTION_ROUTES, NOT_KEPT, NOT_REBUILT,
+    READ_ONLY,
+};
 use crate::inspections::{InspectionEntry, InspectionKind};
 use crate::onboard::{Finding, ScanReport};
 use crate::{router, AppState};
@@ -461,6 +464,11 @@ async fn check_route(method: &str, path: &str) {
             assert_eq!(code(&body), "not_kept", "{method} {path}: {body}");
             assert_eq!(body["message"], NOT_KEPT, "{body}");
         }
+        Access::ClientReport => {
+            assert_eq!(status, StatusCode::CONFLICT, "{method} {path}: {body}");
+            assert_eq!(code(&body), "not_rebuilt", "{method} {path}: {body}");
+            assert_eq!(body["message"], NOT_REBUILT, "{body}");
+        }
         Access::Read => {
             assert!(
                 !matches!(
@@ -727,4 +735,88 @@ async fn reading_an_earlier_inspections_engine_check_lane_records_no_draw() {
         vec![key],
         "the latest still records its draw (the fixture draws)"
     );
+}
+
+/// One project never reaches another's inspection by its id (round 1 ruling, must-fix 3). Project
+/// A's routes are called with each of project B's inspection ids: every one answers that A has
+/// no such inspection, and neither project's review changes.
+#[tokio::test]
+async fn a_project_cannot_read_or_write_another_projects_inspection_by_its_id() {
+    let a = Fixture::new().await;
+    let b_pid = a
+        .state
+        .projects
+        .create("Other", vec!["acme/other".to_string()])
+        .unwrap()
+        .id;
+    let b_earlier = a
+        .state
+        .inspections
+        .append(proposed_inspection(
+            &b_pid,
+            "src/c.rs",
+            "2026-11-02T10:00:00Z",
+        ))
+        .unwrap();
+    let b_latest = a
+        .state
+        .inspections
+        .append(proposed_inspection(
+            &b_pid,
+            "src/d.rs",
+            "2026-11-09T10:00:00Z",
+        ))
+        .unwrap();
+    let b = Fixture {
+        state: a.state.clone(),
+        app: a.app.clone(),
+        pid: b_pid,
+        earlier: b_earlier,
+        latest: b_latest,
+        decision_id: String::new(),
+        edit_id: String::new(),
+    };
+    // Project B has a decision of its own, so a write that leaked into it would show.
+    let (status, body) = b
+        .send(
+            "POST",
+            &format!("/api/projects/{}/decisions", b.pid),
+            Some(json!({
+                "scope": "site", "key": b.latest_key(), "state": "ignored",
+                "reason": "accepted for now", "decided_by": "reviewer"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (a_before, b_before) = (a.snapshot(), b.snapshot());
+    for route in INSPECTION_ROUTES {
+        for other in [&b.earlier.id, &b.latest.id] {
+            let (status, body, _) = a.call(route, Some(other)).await;
+            let what = format!("{} {} with project B's {other}", route.method, route.path);
+            assert_eq!(status, StatusCode::NOT_FOUND, "{what}: {body}");
+            assert_eq!(code(&body), "no_such_inspection", "{what}: {body}");
+            assert_eq!(
+                body["message"],
+                unknown_inspection(other).as_str(),
+                "{what}"
+            );
+        }
+    }
+    assert_eq!(a.snapshot(), a_before, "project A's review changed");
+    assert_eq!(b.snapshot(), b_before, "project B's review changed");
+}
+
+/// A finished inspection of one AI-proposed row at `path`, for a second project.
+fn proposed_inspection(pid: &str, path: &str, started: &str) -> InspectionEntry {
+    inspection(
+        pid,
+        proposed(row(
+            "SEC-NO-RAW-SQL-CONCAT-1",
+            path,
+            10,
+            "let c = secret_c();",
+        )),
+        started,
+    )
 }

@@ -4701,12 +4701,15 @@ async fn export_audit_report(
         return crate::edits::routes::corrupt_response();
     }
 
-    // The inspection asked for, or the latest (#790). A PDF records nothing, so an earlier
-    // inspection's PDF is a read.
-    let (report, earlier_id) = match exported_scan(&state, &id, q.id()) {
-        Ok(found) => found,
-        Err(r) => return r,
-    };
+    // The latest inspection only (#790): an id the project does not have is refused, and so is
+    // an earlier inspection, whose client report would carry today's decisions rather than what
+    // was delivered then (round 1 ruling; what was delivered is recorded from #416).
+    match crate::served_inspection::served(&state, &id, q.id()) {
+        Err(refused) => return refused,
+        Ok(Some(shown)) if shown.earlier => return crate::served_inspection::not_rebuilt(),
+        Ok(_) => {}
+    }
+    let report = state.get_last_scan(&id);
     let Some(report) = report else {
         return (
             StatusCode::NOT_FOUND,
@@ -4742,13 +4745,7 @@ async fn export_audit_report(
 
     // The reviewer's overlay (decisions, edits, additions, merges, splits) over the sealed rows:
     // after the seal, before the gate, in every export.
-    let reviewed = reviewed_for_export_of(
-        &state,
-        &id,
-        &report,
-        &req.dispositions,
-        earlier_id.as_deref(),
-    );
+    let reviewed = reviewed_for_export(&state, &id, &report, &req.dispositions);
 
     // The release gate, the same one the package route passes: every check over the package this
     // PDF belongs to, so a held row, an incomplete run, a secret or an unsynced change refuses
