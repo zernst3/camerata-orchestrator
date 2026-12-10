@@ -41,7 +41,7 @@ fn section_rows(stages: &ModelStagesJson) -> Vec<Value> {
 #[test]
 fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
     let saved: Value = serde_json::from_str(SAVED_RUNS).expect("saved runs");
-    let before: Value = serde_json::from_str(BEFORE_EXPORT).expect("the before export");
+    let mut before: Value = serde_json::from_str(BEFORE_EXPORT).expect("the before export");
     for name in ["older_run", "recorded_run"] {
         let report: ScanReport =
             serde_json::from_value(saved[name].clone()).expect("the saved run loads");
@@ -49,6 +49,16 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
         assert!(!stages.stages.is_empty(), "{name}: the run used models");
         let list = serde_json::to_value(&stages).expect("serializes");
         let mut after = export_surfaces(&report);
+        // #850: the executive summary's legacy row tally `open`, which nothing printed or read,
+        // is gone from the PDF data. It is the one key the export before has and this one lacks.
+        let retired = before[name]["pdf"]["executive_summary"]
+            .as_object_mut()
+            .and_then(|s| s.remove("open"));
+        assert!(retired.is_some(), "{name}: the export before had the tally");
+        assert!(
+            after["pdf"]["executive_summary"].get("open").is_none(),
+            "{name}: the tally is retired"
+        );
         let was = &before[name];
 
         // The PDF data's cover gains the list; nothing else in the PDF data changes.

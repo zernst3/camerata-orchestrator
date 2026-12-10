@@ -44,6 +44,7 @@ mod consistency;
 mod counts_check;
 pub mod engine_check;
 pub mod evidence;
+mod grid_places;
 pub mod held;
 pub mod holds;
 pub mod junk;
@@ -1100,6 +1101,9 @@ mod unsynced_tests;
 
 #[cfg(test)]
 mod pdf_route_tests;
+
+#[cfg(test)]
+mod own_grouping_tests;
 
 /// A clean report, for other modules' tests.
 #[cfg(test)]
