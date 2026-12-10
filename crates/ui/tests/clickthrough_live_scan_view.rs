@@ -15,6 +15,10 @@
 //! * #197: the usage meter in the nav counts the finder's calls and the batch rows: before the fix
 //!   it read zero calls after an inspection whose report shows what it spent.
 //!
+//! The finder's pieces are held (the harness's finder gate) until the page has shown the
+//! deterministic panel of the running job: the recorded run is fast enough to end inside one of
+//! the live view's polls, and then no poll would see it running.
+//!
 //! Run it with `scripts/clickthrough.sh`.
 
 // The shared harness: this binary uses part of it, the other lanes use the rest.
@@ -89,14 +93,29 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
         "!!document.querySelector('#preflight-start:not([disabled])')",
     );
     assert_eq!(stack.js(WATCH), json!(true), "the watcher is in place");
+    // The recorded run can end inside one of the live view's polls (every second and a half), so
+    // the finder's pieces are held until the page has shown the deterministic panel of the
+    // running job: the test then looks at the live view, not at a race with it.
+    let gate = stack.app_server().finder_gate.clone();
+    gate.close();
     stack.click("#preflight-start", "Start inspection");
+    stack.wait_for(
+        "the deterministic panel of the running inspection",
+        "!!document.querySelector('.det-tool') && !!document.querySelector('.det-progress-count')",
+    );
+    gate.open();
 
-    // The run ends on its results, with the actual cost the run's own meter recorded.
+    // The run ends on its results, with the actual cost the run's own meter recorded. The
+    // estimate before the run uses the same value class, so the wait reads the label: the
+    // estimate is on screen from the start and would not wait for the run at all.
     stack.wait_for(
         "the run's actual cost on the results",
-        "!!document.querySelector('.audit-cost-val')",
+        "[...document.querySelectorAll('.audit-cost-label')].some(e => \
+         e.textContent.trim() === 'Actual cost')",
     );
-    let shown: Value = stack.js("window.__liveView");
+    // The harness returns an object read by reference as null, so the notes come back as text.
+    let shown: Value = serde_json::from_str(&stack.js_string("JSON.stringify(window.__liveView)"))
+        .expect("the watcher's notes are JSON");
     let rows = shown["rows"].as_array().cloned().unwrap_or_default();
     let counts: Vec<String> = shown["counts"]
         .as_array()
