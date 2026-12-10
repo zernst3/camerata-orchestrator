@@ -7080,11 +7080,22 @@ moved while `CAMERATA_STATE_DIR` is set. Source deletion searches the folder in 
 default folder and the staging folder (`StorageRoots::state_dirs`), and the old copies waiting for
 removal (`.state-removing-*`) in each.
 
-A test never resolves the real folders: a cargo test binary, or a binary started under nextest (it
-inherits `NEXTEST_RUN_ID`), gets `<temp>/camerata-test-state/camerata` whenever either default
-folder is outside the temp folder. Cargo sets `CARGO_TARGET_TMPDIR` only while it compiles an
-integration test, so under plain `cargo test` a spawned binary inherits no harness variable. There
-the guard is `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`: it checks each spawn of a
+A test never resolves the real folders. Whenever either default folder is outside the temp
+folder, a cargo test binary (the test's own process, or a copy of it the test re-runs) gets
+`<temp>/camerata-test-state/camerata`, and a Camerata binary a test started refuses (#632): it
+prints one line, `[camerata] Refused: a test started this Camerata binary without
+CAMERATA_STATE_DIR, ...`, naming both real folders. It exits with code 86
+(`state_dir::TEST_SPAWN_REFUSAL_EXIT`) before it reads, moves or writes anything there, so the test
+that started it fails instead of passing on a folder it did not choose. A binary counts as started
+by a test when it inherits nextest's `NEXTEST_RUN_ID` (or `CARGO_TARGET_TMPDIR` from a runner that
+passes it on) or carries `CAMERATA_TEST_SPAWN` (`state_dir::TEST_SPAWN_ENV`), which the shared
+spawn helper `camerata_test_env::offline_command` sets on every command it makes; the mark is what
+arms the guard under plain `cargo test`, which gives a spawned binary no harness variable.
+`crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs` plays both triggers on a made-up home
+(before #632 the helper's spawn moved that home's saved run) and the case done right. Cargo sets
+`CARGO_TARGET_TMPDIR` only while it compiles an integration test, so a binary spawned under plain
+`cargo test` with a bare `Command::new` has neither; for it, and as the first line for every
+spawn, the guard is the source scan in the same file: it checks each spawn of a
 built binary in a workspace test (`Command::new` of a built binary, the shared offline helper
 `camerata_test_env::offline_command` or `assert_cmd`'s `cargo_bin`) and requires
 `CAMERATA_STATE_DIR` on that same command. A spawn of another program carries the comment
@@ -11752,6 +11763,20 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     command line half makes the same checks at its size; the app's own stops are different (its
     limit pauses the first attempt, a credit error stops the second), so the app run itself has
     no such check.
+
+    **Where the full size runs.** The command line's full size rehearsal runs in CI, on its own
+    runner from the test archive (the `rehearsal` job, "Full size rehearsal", which `govern`
+    requires), and in the local gate's `full-size-rehearsal` step. It once passed on macOS and
+    failed on a Linux runner (#631): the resume under the spend limit was not stopped. The cause
+    was the machine, not the platform. Its previews then ran the `ruff` and `eslint` found on the
+    machine's `PATH`. The Mac had both, so their thousands of lint findings priced the group
+    review far above the limit and the resume paused before it; the runner had neither, so the
+    group review was priced from the finder's rows alone and the resume finished under the limit.
+    Since #587 the previews run only Camerata's own provisioned tools (in the rehearsal, the rig's
+    fixture tools; `scan_tools::provisioned_tools_tests` pins that no tool resolves from `PATH`),
+    and since #719 the limit is set from the rig's own deterministic figures, so every machine
+    gets the same figures and the resume pauses before the group review on Linux as on macOS. The
+    app's full size rehearsal stays in the local gate step only.
 
     **Parity.** The app rehearsal first runs the command line rehearsal at the same size, then
     compares the two client packages entry by entry: JSON field by field, the workbook's inner
