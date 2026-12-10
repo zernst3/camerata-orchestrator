@@ -218,8 +218,28 @@ fn kill_child(c: &mut Child) {
 fn terminal() -> (rustix::fd::OwnedFd, std::fs::File) {
     use rustix::pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags};
     use std::os::unix::fs::OpenOptionsExt;
-    // CLOEXEC: a master the child inherited would keep the terminal open.
+    // Close-on-exec: a master the child inherited would keep the terminal open. rustix takes the
+    // flag in `openpt` only where the kernel does (Linux, FreeBSD, NetBSD); elsewhere (macOS) it
+    // is set right after the open. nextest runs each test in a process of its own, so no other
+    // test spawns a child in between.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ))]
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).unwrap();
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    )))]
+    let master = {
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).unwrap();
+        master
+    };
     grantpt(&master).unwrap();
     unlockpt(&master).unwrap();
     let name = ptsname(&master, Vec::new()).unwrap();
