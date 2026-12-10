@@ -141,7 +141,14 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
     route("POST", "/api/projects/:id/audit-report", Access::Read),
     // Records the released package on the inspection it came from: a write.
     route("POST", "/api/projects/:id/product-export", Access::Write),
-    route("GET", "/api/projects/:id/triage-log.csv", Access::Read),
+    route(
+        "GET",
+        concat!(
+            "/api/projects/:id/",
+            camerata_api_types::pkg_triage_log_file!()
+        ),
+        Access::Read,
+    ),
     // The deep report is the project's newest deep audit job, not a record of an inspection.
     route("GET", "/api/projects/:id/deep-report", Access::LatestOnly),
 ];
