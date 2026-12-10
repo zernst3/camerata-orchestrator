@@ -11,8 +11,11 @@
 //!
 //! # Not in the table
 //!
-//! - Image, audio, embedding-only and moderation endpoints beyond the ones listed: the map's
-//!   operations are generation, embedding and agent runs (#836 adds operations for them).
+//! - Endpoints that are not one of the map's operations (generation, embedding, agent run, image,
+//!   speech, transcription, translation, moderation; #836 added the last five): video
+//!   generation (Google's `generateVideos`, the Vercel AI SDK's `experimental_generateVideo`),
+//!   Mistral's custom `classifiers.classify` and its OCR, OpenAI's realtime sessions. The
+//!   Anthropic SDK has no image, audio, embedding or moderation endpoint at all.
 //! - Anthropic's `messages.batches.create`: the model sits in each request's `params`, which no
 //!   [`ModelArg`] position can express yet.
 //! - OpenAI's older `beta.chat.completions.runTools`: the current helpers page names only
@@ -94,6 +97,34 @@ const fn embedding(name: &'static str, model: ModelArg) -> Shape {
         operation: Some(Operation::Embedding),
         model,
     }
+}
+
+const fn kind(name: &'static str, operation: Operation, model: ModelArg) -> Shape {
+    Shape {
+        name,
+        operation: Some(operation),
+        model,
+    }
+}
+
+const fn image(name: &'static str, model: ModelArg) -> Shape {
+    kind(name, Operation::Image, model)
+}
+
+const fn speech(name: &'static str, model: ModelArg) -> Shape {
+    kind(name, Operation::Speech, model)
+}
+
+const fn transcription(name: &'static str, model: ModelArg) -> Shape {
+    kind(name, Operation::Transcription, model)
+}
+
+const fn translation(name: &'static str, model: ModelArg) -> Shape {
+    kind(name, Operation::Translation, model)
+}
+
+const fn moderation(name: &'static str, model: ModelArg) -> Shape {
+    kind(name, Operation::Moderation, model)
 }
 
 const fn agent_run(name: &'static str, model: ModelArg) -> Shape {
@@ -264,6 +295,14 @@ const OPENAI_JS_METHODS: &[Shape] = &[
     embedding("embeddings.create", MODEL_KEY),
     // On the SDK's helpers page (the row's `also`): a loop of model calls that runs tools.
     agent_run("chat.completions.runTools", MODEL_KEY),
+    // The Images, Audio and Moderations sections of `api.md` (#836).
+    image("images.generate", MODEL_KEY),
+    image("images.edit", MODEL_KEY),
+    image("images.createVariation", MODEL_KEY),
+    speech("audio.speech.create", MODEL_KEY),
+    transcription("audio.transcriptions.create", MODEL_KEY),
+    translation("audio.translations.create", MODEL_KEY),
+    moderation("moderations.create", MODEL_KEY),
 ];
 
 const OPENAI_PY_METHODS: &[Shape] = &[
@@ -277,6 +316,14 @@ const OPENAI_PY_METHODS: &[Shape] = &[
     generation("responses.stream", MODEL_KW),
     generation("completions.create", MODEL_KW),
     embedding("embeddings.create", MODEL_KW),
+    // The Images, Audio and Moderations sections of `api.md` (#836).
+    image("images.generate", MODEL_KW),
+    image("images.edit", MODEL_KW),
+    image("images.create_variation", MODEL_KW),
+    speech("audio.speech.create", MODEL_KW),
+    transcription("audio.transcriptions.create", MODEL_KW),
+    translation("audio.translations.create", MODEL_KW),
+    moderation("moderations.create", MODEL_KW),
 ];
 
 // ── Anthropic ───────────────────────────────────────────────────────────────────────────────
@@ -345,6 +392,12 @@ const GOOGLE_GENAI_JS_METHODS: &[Shape] = &[
     embedding("models.embedContent", MODEL_KEY),
     generation("chats.create", MODEL_KEY),
     generation("interactions.create", MODEL_KEY),
+    // The image methods of `Models` in `src/models.ts` (#836).
+    image("models.generateImages", MODEL_KEY),
+    image("models.editImage", MODEL_KEY),
+    image("models.upscaleImage", MODEL_KEY),
+    image("models.recontextImage", MODEL_KEY),
+    image("models.segmentImage", MODEL_KEY),
 ];
 
 const GOOGLE_GENAI_PY_METHODS: &[Shape] = &[
@@ -357,6 +410,17 @@ const GOOGLE_GENAI_PY_METHODS: &[Shape] = &[
     generation("aio.models.generate_content_stream", MODEL_KW),
     embedding("aio.models.embed_content", MODEL_KW),
     generation("aio.chats.create", MODEL_KW),
+    // The image methods of `Models` and `AsyncModels` in `google/genai/models.py` (#836).
+    image("models.generate_images", MODEL_KW),
+    image("models.edit_image", MODEL_KW),
+    image("models.upscale_image", MODEL_KW),
+    image("models.recontext_image", MODEL_KW),
+    image("models.segment_image", MODEL_KW),
+    image("aio.models.generate_images", MODEL_KW),
+    image("aio.models.edit_image", MODEL_KW),
+    image("aio.models.upscale_image", MODEL_KW),
+    image("aio.models.recontext_image", MODEL_KW),
+    image("aio.models.segment_image", MODEL_KW),
 ];
 
 /// The older JavaScript SDK makes a model object; the operation is the method called on it.
@@ -374,6 +438,12 @@ const MISTRAL_JS_METHODS: &[Shape] = &[
     generation("fim.complete", MODEL_KEY),
     generation("fim.stream", MODEL_KEY),
     embedding("embeddings.create", MODEL_KEY),
+    // The Audio.Speech, Audio.Transcriptions and Classifiers pages of the SDK's docs (#836).
+    speech("audio.speech.complete", MODEL_KEY),
+    transcription("audio.transcriptions.complete", MODEL_KEY),
+    transcription("audio.transcriptions.stream", MODEL_KEY),
+    moderation("classifiers.moderate", MODEL_KEY),
+    moderation("classifiers.moderateChat", MODEL_KEY),
 ];
 
 const MISTRAL_PY_METHODS: &[Shape] = &[
@@ -387,6 +457,18 @@ const MISTRAL_PY_METHODS: &[Shape] = &[
     generation("fim.stream_async", MODEL_KW),
     embedding("embeddings.create", MODEL_KW),
     embedding("embeddings.create_async", MODEL_KW),
+    // The Audio.Speech, Audio.Transcriptions and Classifiers pages of the SDK's docs, and the
+    // `_async` twins in its source (#836).
+    speech("audio.speech.complete", MODEL_KW),
+    speech("audio.speech.complete_async", MODEL_KW),
+    transcription("audio.transcriptions.complete", MODEL_KW),
+    transcription("audio.transcriptions.complete_async", MODEL_KW),
+    transcription("audio.transcriptions.stream", MODEL_KW),
+    transcription("audio.transcriptions.stream_async", MODEL_KW),
+    moderation("classifiers.moderate", MODEL_KW),
+    moderation("classifiers.moderate_async", MODEL_KW),
+    moderation("classifiers.moderate_chat", MODEL_KW),
+    moderation("classifiers.moderate_chat_async", MODEL_KW),
 ];
 
 /// Every SDK the extractor recognizes. Read through [`sdks`].
@@ -396,9 +478,10 @@ const SDKS: &[Sdk] = &[
         provider: Some("openai"),
         clients: &[client("default"), client("OpenAI"), hosted("AzureOpenAI")],
         methods: OPENAI_JS_METHODS,
-        also: &[refetched(
-            "https://github.com/openai/openai-node/blob/master/docs/helpers.md",
-        )],
+        also: &[
+            refetched("https://github.com/openai/openai-node/blob/master/docs/helpers.md"),
+            checked_again("https://github.com/openai/openai-node/blob/master/api.md"),
+        ],
         ..sdk(
             SdkLang::Ecma,
             &["openai", "@openai/openai"],
@@ -416,6 +499,9 @@ const SDKS: &[Sdk] = &[
         ],
         methods: OPENAI_PY_METHODS,
         module_client: true,
+        also: &[checked_again(
+            "https://github.com/openai/openai-python/blob/main/api.md",
+        )],
         ..sdk(
             SdkLang::Python,
             &["openai"],
@@ -563,6 +649,9 @@ const SDKS: &[Sdk] = &[
         provider: Some("google"),
         clients: &[client("GoogleGenAI")],
         methods: GOOGLE_GENAI_JS_METHODS,
+        also: &[checked_again(
+            "https://github.com/googleapis/js-genai/blob/main/src/models.ts",
+        )],
         ..sdk(
             SdkLang::Ecma,
             &["@google/genai"],
@@ -574,6 +663,9 @@ const SDKS: &[Sdk] = &[
         provider: Some("google"),
         clients: &[client("Client")],
         methods: GOOGLE_GENAI_PY_METHODS,
+        also: &[checked_again(
+            "https://github.com/googleapis/python-genai/blob/main/google/genai/models.py",
+        )],
         ..sdk(
             SdkLang::Python,
             &["google.genai"],
@@ -622,6 +714,15 @@ const SDKS: &[Sdk] = &[
         provider: Some("mistral"),
         clients: &[client("Mistral")],
         methods: MISTRAL_JS_METHODS,
+        also: &[
+            checked_again("https://github.com/mistralai/client-ts/blob/main/docs/sdks/speech/README.md"),
+            checked_again(
+                "https://github.com/mistralai/client-ts/blob/main/docs/sdks/transcriptions/README.md",
+            ),
+            checked_again(
+                "https://github.com/mistralai/client-ts/blob/main/docs/sdks/classifiers/README.md",
+            ),
+        ],
         ..sdk(
             SdkLang::Ecma,
             &["@mistralai/mistralai"],
@@ -633,6 +734,20 @@ const SDKS: &[Sdk] = &[
         provider: Some("mistral"),
         clients: &[client("Mistral")],
         methods: MISTRAL_PY_METHODS,
+        also: &[
+            checked_again(
+                "https://github.com/mistralai/client-python/blob/main/docs/sdks/speech/README.md",
+            ),
+            checked_again(
+                "https://github.com/mistralai/client-python/blob/main/docs/sdks/transcriptions/README.md",
+            ),
+            checked_again(
+                "https://github.com/mistralai/client-python/blob/main/docs/sdks/classifiers/README.md",
+            ),
+            checked_again(
+                "https://github.com/mistralai/client-python/blob/main/src/mistralai/client/classifiers.py",
+            ),
+        ],
         ..sdk(
             SdkLang::Python,
             &["mistralai"],
@@ -648,6 +763,29 @@ const SDKS: &[Sdk] = &[
             generation("streamObject", MODEL_KEY),
             embedding("embed", MODEL_KEY),
             embedding("embedMany", MODEL_KEY),
+            // Image, speech and transcription (#836): each directory's `index.ts` exports the
+            // current name and the `experimental_` name earlier releases used, which the 4.x,
+            // 5.x and 6.x packages on npm also export.
+            image("generateImage", MODEL_KEY),
+            image("experimental_generateImage", MODEL_KEY),
+            speech("generateSpeech", MODEL_KEY),
+            speech("experimental_generateSpeech", MODEL_KEY),
+            speech("experimental_streamSpeech", MODEL_KEY),
+            transcription("transcribe", MODEL_KEY),
+            transcription("experimental_transcribe", MODEL_KEY),
+            transcription("streamTranscription", MODEL_KEY),
+            transcription("experimental_streamTranscribe", MODEL_KEY),
+        ],
+        also: &[
+            checked_again(
+                "https://github.com/vercel/ai/blob/main/packages/ai/src/generate-image/index.ts",
+            ),
+            checked_again(
+                "https://github.com/vercel/ai/blob/main/packages/ai/src/generate-speech/index.ts",
+            ),
+            checked_again(
+                "https://github.com/vercel/ai/blob/main/packages/ai/src/transcribe/index.ts",
+            ),
         ],
         ..sdk(
             SdkLang::Ecma,

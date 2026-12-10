@@ -102,7 +102,9 @@ fn the_rows_with_a_second_page_are_the_ones_read_from_two_pages() {
     assert_eq!(
         rows,
         vec![
-            (SdkLang::Ecma, "openai", 1),
+            // OpenAI's main page read again for the image, audio and moderation methods (#836).
+            (SdkLang::Ecma, "openai", 2),
+            (SdkLang::Python, "openai", 1),
             // The Bedrock row's second page is its Mantle client's source.
             (SdkLang::Ecma, "@anthropic-ai/bedrock-sdk", 2),
             (SdkLang::Ecma, "@anthropic-ai/vertex-sdk", 1),
@@ -112,6 +114,12 @@ fn the_rows_with_a_second_page_are_the_ones_read_from_two_pages() {
             (SdkLang::Ecma, "@anthropic-ai/foundry-sdk", 2),
             (SdkLang::Ecma, "@anthropic-ai/google-cloud-sdk", 2),
             (SdkLang::Python, "anthropic", 1),
+            // The image, audio and moderation methods each read from the SDK's own page (#836).
+            (SdkLang::Ecma, "@google/genai", 1),
+            (SdkLang::Python, "google.genai", 1),
+            (SdkLang::Ecma, "@mistralai/mistralai", 3),
+            (SdkLang::Python, "mistralai", 4),
+            (SdkLang::Ecma, "ai", 3),
         ]
     );
 }
