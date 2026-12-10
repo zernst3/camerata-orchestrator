@@ -124,7 +124,13 @@ with the operator's environment, which is what the host runners do (`sh -c` in t
   extension is left out, never let through; no shell or script-runner extension counts as
   source, a dotted `secret`, `secrets` or `credentials` part leaves a name out whatever its
   extension, and a name the rule cannot tell from code (a dotted part that only holds one of
-  the words, or `secrets.prod.js`) is left out as unsure, #909). A job can opt any named left-out file back in; the
+  the words, or `secrets.prod.js`) is left out as unsure, #909). Since #935 every file below a
+  secret folder (`secrets/`, `.secrets/`, `.ssh/`, `.gnupg/`, `.aws/`, `k8s-secrets/`) stays out,
+  a file named for a key or token with no source code extension stays out (`api_key.sh`), `-`
+  and `_` separate words as a dot does (`prod-secrets.js` is unsure), names are read with
+  look-alike letters folded and invisible characters dropped (an unreadable letter that could
+  complete a watched word is unsure), the `d` code role holds only for `.d.ts`, `.d.mts` and
+  `.d.cts`, and a file with a second name (a hard link) stays out. A job can opt any named left-out file back in; the
   run record lists every file left out with the rule that matched, every file opted in and every
   opt-in entry that matched nothing. The
   copy carries a marker the container checks first, so an engine that mounts an empty folder in

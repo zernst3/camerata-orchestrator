@@ -656,10 +656,49 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   fail closed as `UnsureSecretName`, whose record line says the rule was unsure and that the job
   can opt the file in: a dotted part that only holds "secret" or "credentials"
   (`prod.secret_key.exs`, `.git-credentials.rs`), and a first part that is exactly `secret`,
-  `secrets` or `credentials` followed by a middle part outside `CODE_ROLE_PARTS` (`spec`, `test`,
-  `service`, `d`), such as `secrets.prod.js` or `secret.local.exs`
-  (`secret_first_part_with_config_role`; EM ruling on PR 928). `secret.go`,
-  `secrets.service.ts`, `secrets.spec.ts` and `credentials.service.ts` are still copied. The rule leaves out what it does not know. A
+  `secrets` or `credentials` followed by a middle part that is not a code role
+  (`secret_first_part_with_config_role`, `is_code_role`; EM ruling on PR 928), such as
+  `secrets.prod.js` or `secret.local.exs`. The code roles are `CODE_ROLE_PARTS` (`spec`, `test`,
+  `service`) and `TYPE_DECLARATION_PART` (`d`) only with one of `TYPE_DECLARATION_EXTENSIONS`
+  (`ts`, `mts`, `cts`), so `secrets.d.ts` is copied and `secrets.d.js` is unsure (#935).
+  `secret.go`, `secrets.service.ts`, `secrets.spec.ts` and `credentials.service.ts` are still
+  copied.
+  **The other forms (#935).** Every name, of a file or a folder, is folded first
+  (`copy_names.rs::fold`): ASCII letters lower-cased, known look-alikes read as the letter they
+  imitate (Cyrillic, Greek, Armenian and small capital look-alikes, fullwidth ASCII, the
+  mathematical letters and digits, circled letters, Latin letters with marks), non-ASCII dots,
+  hyphens and low lines read as `.`, `-` and `_`, and characters that show nothing dropped
+  (zero-width spaces and joiners, direction marks, the soft hyphen, the byte order mark, variation
+  selectors, combining marks, tag characters). A letter the fold does not know becomes a
+  placeholder: `UNREAD`, or `OTHER_SCRIPT` for a script with no Latin look-alikes (Hebrew, Arabic,
+  the Indic scripts, Thai, Lao, Hangul, Kana, the CJK ideographs).
+  `could_hide_watched_word` leaves the name out as `UnsureLookAlike` when a window of the name can
+  spell one of `WATCHED_WORDS` (`secret`, `credential`, `key`, `token`, `env`, `ssh`, `id_`,
+  `pem`, `p12`, `pfx`, `netrc`, `pypirc`, `npmrc`, `yarnrc`) with each placeholder standing for
+  any letter; a window with an `OTHER_SCRIPT` placeholder must also hold a letter the fold read,
+  so a name wholly in Japanese is copied and `t口ken.sh` is not. On the folded name:
+  `SSH_KEY_NAMES` widens `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms.
+  `separated_secret_name` makes `-` and `_` separate words: a first part that ends in a word of
+  `SECRET_WORDS` after one, with no code role word in it (`prod-secrets.js`, `aws_credentials.py`;
+  `test_credentials.py` is copied), or any secret word beside one of `ENVIRONMENT_WORDS` (`prod`,
+  `production`, `dev`, `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`,
+  `sandbox`) is `SeparatedSecretName`, unsure; a name that only starts with a secret word or holds
+  it in the middle is copied (`secret-store.ts`, `secrets_manager.rs`, `test_secret_rotation.py`).
+  A word of `KEY_OR_TOKEN_WORDS` (`key`, `keys`, `token`, `tokens`, `apikey`, `apikeys`) in a name
+  with no source code extension is `KeyOrTokenNamedFile` (`api_key.sh`, a bare `token`,
+  `service-account-key.json`); on a source file, as or inside a dotted part or beside an
+  environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
+  `cache_key.rs` are copied). `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
+  `.aws`, a secret word that is the whole name, in a dot folder, the last word or beside an
+  environment word (`secrets`, `.secrets`, `k8s-secrets`, `secrets-prod`), and a dot folder with a
+  key or token word (`.keys`, `.api-keys`) give `SecretFolder`; a folder name that may hide a
+  watched word gives `UnsureLookAlike`. `copy_dir` carries the folder's rule down to every entry
+  below it, links and nested folders included, and creates the folder in the copy only when an
+  opted-in file goes into it; a file's own rule comes first. A folder whose name is not valid text
+  gives `FolderNameNotText`. A regular file no name rule leaves out but whose link count is above
+  one is `HardLink` (`has_other_names`, `MetadataExt::nlink`): its other name may be a secret file
+  in the worktree or outside it. Where links cannot be counted (`cfg(not(unix))`) the copy fails
+  with a plain sentence and the check is "Could not run". The rule leaves out what it does not know. A
   job opts any named left-out file back in with `ContainerJob::opt_in_files` (a path from the
   worktree root, or a bare name matched at any depth); `CopyOptions::opt_in` carries it to the
   copy. Every file left out is named with the rule that matched (`WorktreeCopy::left_out`, sorted

@@ -208,8 +208,43 @@ whatever its extension (`prod.secret.exs`, `config.secrets.js`, `aws.credentials
 rule cannot tell from code stays out too, and the run record says the rule was unsure, so you can
 opt it in if it is code: a dotted part that only holds one of the words (`prod.secret_key.exs`),
 or a name whose first part is exactly one of the words, followed by a part that does not mark code
-in a role (`secrets.prod.js`; `secrets.service.ts`, `secrets.spec.ts` and `secrets.d.ts` are copied). A job can opt a named left-out file back
-in, for a private registry or a test fixture that really needs it. The run record names every file
+in a role (`secrets.prod.js`; `secrets.service.ts`, `secrets.spec.ts` and `secrets.d.ts` are copied).
+The middle part `d` counts as code only on a type declaration file (`.d.ts`, `.d.mts`, `.d.cts`),
+so `secrets.d.js` stays out.
+
+The other forms a secret takes stay out as well:
+
+- **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws`, below a folder named `secret`,
+  `secrets` or `credentials`, below a dot folder holding one of those words (`.secrets`), below a
+  folder whose name ends in one (`k8s-secrets`) or pairs one with an environment name
+  (`secrets-prod`), and below a dot folder named for a key or token (`.keys`, `.api-keys`), whatever
+  the file is called. A folder about secrets keeps its code (`secret-store`, `secrets_manager`).
+  A folder whose name is not valid text cannot be checked, so its files stay out.
+- **Key or token names.** A file with `key`, `keys`, `token`, `tokens`, `apikey` or `apikeys` as a
+  word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
+  `service-account-key.json`). A source file with one of those words as a dotted part or beside an
+  environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
+  `cache_key.rs` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
+  `id_ecdsa_sk` and `id_ed25519_sk`.
+- **Separators.** `-` and `_` separate words as a dot does: a source file whose name ends in
+  `secret`, `secrets` or `credentials` after one (`prod-secrets.js`, `aws_credentials.py`), or
+  that pairs one of those words with an environment name (`prod`, `production`, `dev`,
+  `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`, `sandbox`), stays out
+  as unsure. A name that starts with the word, holds it in the middle or has a `test`, `spec` or
+  `service` word is copied (`secret-store.ts`, `test_secret_rotation.py`, `test_credentials.py`).
+- **Look-alike letters.** Names are read in lower case with look-alike letters read as the
+  letters they imitate (a Cyrillic `е`, a Greek `ο`, fullwidth, mathematical and accented letters)
+  and invisible characters dropped, so `sеcrets.yml` with a Cyrillic `е` stays out like
+  `secrets.yml`. A letter the rules cannot read that could stand for a letter of a watched word
+  (`secret`, `credential`, `key`, `token`, `env`, `ssh` and the key file names) leaves the file
+  out as unsure. A name written in Chinese, Japanese, Korean, Arabic, Hebrew, an Indic script or
+  Thai is copied.
+- **Hard links.** A file with more than one name stays out, because its other name may be a
+  secret file inside or outside the repository.
+
+A job can opt a named left-out file back
+in, for a private registry or a test fixture that really needs it (a file below a secret folder is
+named by its path, or by its bare name at any depth). The run record names every file
 left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
 and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A
 client test that needs a `.env.test` file must create it itself. Before anything is copied, the
