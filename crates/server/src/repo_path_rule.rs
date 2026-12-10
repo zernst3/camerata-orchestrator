@@ -30,6 +30,9 @@ pub const INSIDE_REPOSITORY: &str = "inside_repository";
 pub const CONFIRM_CHANGE: &str = "confirm_change";
 /// The refusal code for a folder the rule could not be checked on.
 pub const UNCHECKED: &str = "repo_path_unchecked";
+/// The repo health code for a saved local folder that is inside its repository, not its root: a
+/// folder saved before rule 1 existed (#834).
+pub const NOT_REPO_ROOT: &str = "not_repo_root";
 
 /// A picked folder that sits inside a repository whose own folder (its git root) is above it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +64,27 @@ impl InsideRepository {
             "message": self.notice(),
         })
     }
+}
+
+/// Why a folder inside its repository cannot be used as the repository's folder, naming the root
+/// and the fix (#834): "<folder> is inside the repository at <root>, not its root. Resolve it to
+/// <root>". Repo health prefixes "the saved folder"; an inspection's refusal uses it as it is.
+pub fn not_root_reason(folder: &Path, root: &Path) -> String {
+    format!(
+        "{} is inside the repository at {}, not its root. Resolve it to {}",
+        folder.display(),
+        root.display(),
+        root.display()
+    )
+}
+
+/// [`enclosing_root_blocking`] off the async runtime: the root of the repository `folder` is
+/// inside when that is not `folder` itself. `Err` when the check could not run.
+pub async fn enclosing_root(folder: &Path) -> Result<Option<PathBuf>, String> {
+    let dir = folder.to_path_buf();
+    tokio::task::spawn_blocking(move || enclosing_root_blocking(&dir))
+        .await
+        .map_err(|e| format!("the repository check stopped ({e})"))?
 }
 
 /// The folder `path` resolves to for comparison: its canonical form when it exists (symlinks and

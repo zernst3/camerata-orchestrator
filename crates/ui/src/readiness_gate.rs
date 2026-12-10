@@ -82,6 +82,7 @@ fn parse_readiness(v: &serde_json::Value) -> Readiness {
                         .get("deleted_at")
                         .and_then(|s| s.as_str())
                         .map(str::to_string),
+                    root: it.get("root").and_then(|s| s.as_str()).map(str::to_string),
                 })
                 .collect()
         })
@@ -294,6 +295,14 @@ pub fn ResolveModal(
                     {
                         let repo_id = repo.repo.clone();
                         let prompt = resolve_prompt_text(&repo_id);
+                        // #834: a saved folder that is there but is not the repository's root.
+                        let not_root = repo.root.as_deref().map(|root| {
+                            camerata_ui_core::readiness::not_root_text(
+                                &repo.path,
+                                root,
+                                "Select existing clone\u{2026} and pick",
+                            )
+                        });
                         let is_busy = busy_repo().as_deref() == Some(repo_id.as_str());
                         let err = link_error()
                             .filter(|(r, _)| r == &repo_id)
@@ -307,7 +316,11 @@ pub fn ResolveModal(
                         rsx! {
                             div { key: "{repo_id}", class: "readiness-repo",
                                 p { class: "readiness-repo-name", "{repo_id}" }
-                                p { class: "readiness-repo-prompt", "{prompt}" }
+                                if let Some(line) = not_root {
+                                    p { class: "readiness-repo-prompt readiness-repo-not-root", "{line}" }
+                                } else {
+                                    p { class: "readiness-repo-prompt", "{prompt}" }
+                                }
                                 div { class: "readiness-repo-actions",
                                     // ── Clone → pick a destination parent, reuse checkout ──
                                     button {
@@ -428,6 +441,10 @@ pub fn ResolveModal(
 /// #788: the modal's confirm, clicked on the real component.
 #[cfg(test)]
 mod confirm_tests;
+
+/// #834: a saved folder that is not its repository's root, named in the modal.
+#[cfg(test)]
+mod not_root_tests;
 
 #[cfg(test)]
 mod tests {
@@ -602,6 +619,7 @@ mod tests {
                             reason: "no local match".to_string(),
                             source_deleted: false,
                             deleted_at: None,
+                            root: None,
                         }],
                     },
                     open_modal: move |_| {},
@@ -642,6 +660,7 @@ mod tests {
             reason: "source deleted".to_string(),
             source_deleted: true,
             deleted_at: Some("2026-10-24T17:40:19Z".to_string()),
+            root: None,
         }
     }
 

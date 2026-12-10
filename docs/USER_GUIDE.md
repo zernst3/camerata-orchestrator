@@ -446,6 +446,21 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    Workspace tab. A folder Camerata could not check (a broken `.git` file, say) is refused under the
    picker with the reason. While a pick is being checked and saved its buttons are off, so a double
    click saves once.
+
+   **A folder saved before this rule can still be a subfolder.** Before Camerata refused folders
+   inside a repository, a pick could save one (`src/api` inside a clone of `acme/widgets`, say) as the
+   repository's local folder. Such a folder needs attention: opening the project pauses it, and the
+   **Link this project's repo** dialog says "The saved folder /work/acme-widgets/src/api is inside the
+   repository at /work/acme-widgets, not its root. Select existing clone... and pick
+   /work/acme-widgets." A paused project shows no tab until it is linked, so click **Link repo**,
+   then **Select existing clone...** and pick the root. Wherever the repo health panel is shown it
+   draws the same line, with **Resolve…** in place of **Select existing clone...**. Picking the root
+   follows the rules above, so it asks first when another project has the repository, and the
+   project is no longer paused once it is saved. Until it is resolved an inspection of that
+   repository is refused with a sentence that names the root; with **allow partial** the report
+   lists the repository as not inspected, for the same reason. A saved folder inside a different
+   repository is not offered that repository's root: it says the folder is a different repo and
+   names that repository's origin.
    Starting a new repository from scratch never takes over a name already in use: if the name
    already has a saved folder, or another project has a repository with that name, Camerata refuses
    it before anything is created and asks for another name.
