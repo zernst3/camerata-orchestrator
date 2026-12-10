@@ -109,7 +109,13 @@ async fn a_state_built_for_tests_installs_nothing_and_answers_as_off_the_mac() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], NOT_MAC_SENTENCE);
     assert_eq!(body["view"]["state"], "not_mac");
-    let (status, body) = call(&app, "POST", REMOVE_ROUTE, None).await;
+    let (status, body) = call(
+        &app,
+        "POST",
+        REMOVE_ROUTE,
+        Some(json!({ "confirmed": true })),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"], NOT_MAC_SENTENCE);
 }
@@ -150,7 +156,13 @@ async fn install_then_remove_through_the_routes() {
     );
     assert_eq!(std::fs::read_to_string(s.entry()).unwrap(), text);
 
-    let (status, view) = call(&s.app, "POST", REMOVE_ROUTE, None).await;
+    let (status, view) = call(
+        &s.app,
+        "POST",
+        REMOVE_ROUTE,
+        Some(json!({ "confirmed": true })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["state"], "not_installed");
     assert!(!s.entry().exists());
@@ -228,7 +240,13 @@ async fn installing_and_removing_the_entry_never_touches_a_schedule_or_its_histo
         before,
         "install left every schedule as it was"
     );
-    let (status, _) = call(&s.app, "POST", REMOVE_ROUTE, None).await;
+    let (status, _) = call(
+        &s.app,
+        "POST",
+        REMOVE_ROUTE,
+        Some(json!({ "confirmed": true })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         snapshot(&data),
@@ -242,4 +260,52 @@ async fn installing_and_removing_the_entry_never_touches_a_schedule_or_its_histo
         .unwrap(),
         EntryState::NotInstalled
     );
+}
+
+/// Review round 2: a removal is a JSON request, so a page in the owner's browser cannot send it
+/// as a plain form post (a JSON body needs a preflight the server never grants).
+#[tokio::test]
+async fn a_remove_that_is_not_a_confirmed_json_request_removes_nothing() {
+    let s = served();
+    let (_, view) = call(&s.app, "GET", ROUTE, None).await;
+    let text = view["install_text"].as_str().unwrap().to_string();
+    let (status, _) = call(
+        &s.app,
+        "POST",
+        INSTALL_ROUTE,
+        Some(json!({ "shown_text": text })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let calls = s.launchd.calls().len();
+
+    // No body, as a cross-site form post or a no-cors fetch sends it.
+    let resp = s
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(REMOVE_ROUTE)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("confirmed=true"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(resp.status().is_client_error(), "{}", resp.status());
+    let (status, _) = call(&s.app, "POST", REMOVE_ROUTE, None).await;
+    assert!(status.is_client_error(), "{status}");
+    let (status, body) = call(
+        &s.app,
+        "POST",
+        REMOVE_ROUTE,
+        Some(json!({ "confirmed": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "Not removed: the removal was not confirmed.");
+
+    assert!(s.entry().exists(), "the entry is still there");
+    assert_eq!(s.launchd.calls().len(), calls, "launchd was not asked");
 }

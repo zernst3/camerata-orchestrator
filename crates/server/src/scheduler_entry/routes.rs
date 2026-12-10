@@ -8,7 +8,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use camerata_api_types::scheduler_entry::{InstallReq, Refused, SchedulerEntryView};
+use camerata_api_types::scheduler_entry::{
+    not_removed_because, InstallReq, Refused, RemoveReq, SchedulerEntryView, NOT_CONFIRMED_REASON,
+};
 
 use super::SchedulerHost;
 use crate::AppState;
@@ -71,10 +73,21 @@ pub(crate) async fn install_entry(
     .unwrap_or_else(|resp| resp)
 }
 
-/// `POST /api/schedule/scheduler-entry/remove`: unregister the entry and delete its file. Only
-/// the owner's click on **Remove** in the question sends it.
-pub(crate) async fn remove_entry(State(state): State<AppState>) -> Response {
-    on_pool(&state, |host| answer(host, host.remove()))
-        .await
-        .unwrap_or_else(|resp| resp)
+/// `POST /api/schedule/scheduler-entry/remove` with `{ "confirmed": true }`: unregister the entry
+/// and delete its file. Only the owner's click on **Remove** in the question sends it; the JSON
+/// body keeps a plain form post from another page out.
+pub(crate) async fn remove_entry(
+    State(state): State<AppState>,
+    Json(req): Json<RemoveReq>,
+) -> Response {
+    on_pool(&state, move |host| {
+        let outcome = if req.confirmed {
+            host.remove()
+        } else {
+            Err(not_removed_because(NOT_CONFIRMED_REASON))
+        };
+        answer(host, outcome)
+    })
+    .await
+    .unwrap_or_else(|resp| resp)
 }

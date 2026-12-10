@@ -9,9 +9,9 @@
 //! The words and the shapes are `camerata_api_types::scheduler_entry`, shared with the server.
 
 use camerata_api_types::scheduler_entry::{
-    dialog_interval, EntryState, InstallReq, Refused, RowButton, RowStatus, SchedulerEntryView,
-    DIALOG_AFTER_INTERVAL, DIALOG_COMMAND, DIALOG_INTRO, INSTALL_ROUTE, REMOVE_QUESTION,
-    REMOVE_ROUTE, ROUTE, ROW_NAME,
+    dialog_interval, EntryState, InstallReq, Refused, RemoveReq, RowButton, RowStatus,
+    SchedulerEntryView, DIALOG_AFTER_INTERVAL, DIALOG_COMMAND, DIALOG_INTRO, INSTALL_ROUTE,
+    REMOVE_QUESTION, REMOVE_ROUTE, ROUTE, ROW_NAME,
 };
 use dioxus::prelude::*;
 
@@ -83,13 +83,10 @@ pub(crate) async fn fetch_entry() -> Option<SchedulerEntryView> {
 /// server sees it after the refusal (`None` when the server did not say).
 type Outcome = Result<SchedulerEntryView, (String, Option<SchedulerEntryView>)>;
 
-async fn post(route: &str, body: Option<&InstallReq>, refused: fn(&str) -> String) -> Outcome {
-    let client = reqwest::Client::new();
-    let request = match body {
-        Some(body) => client.post(url(route)).json(body),
-        None => client.post(url(route)),
-    };
-    let resp = request
+async fn post(route: &str, body: &impl serde::Serialize, refused: fn(&str) -> String) -> Outcome {
+    let resp = reqwest::Client::new()
+        .post(url(route))
+        .json(body)
         .send()
         .await
         .map_err(|_| (refused(NO_ANSWER), None))?;
@@ -109,17 +106,17 @@ async fn post(route: &str, body: Option<&InstallReq>, refused: fn(&str) -> Strin
 pub(crate) async fn install_entry(shown_text: String) -> Outcome {
     post(
         INSTALL_ROUTE,
-        Some(&InstallReq { shown_text }),
+        &InstallReq { shown_text },
         camerata_api_types::scheduler_entry::not_installed_because,
     )
     .await
 }
 
-/// `POST` remove.
+/// `POST` remove, confirmed: the owner clicked **Remove** in the question.
 pub(crate) async fn remove_entry() -> Outcome {
     post(
         REMOVE_ROUTE,
-        None,
+        &RemoveReq { confirmed: true },
         camerata_api_types::scheduler_entry::not_removed_because,
     )
     .await

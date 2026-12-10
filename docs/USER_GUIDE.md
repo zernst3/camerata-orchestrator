@@ -2326,9 +2326,20 @@ environment value; models and rules come from the project settings each time it 
 Installed. **Cancel** writes nothing.
 
 If writing or registering fails, the dialog stays open with "Not installed: " and the system's
-reason, and nothing is left half done: the file is removed again. Until the scheduled run command
-(`camerata schedule run-due`) is part of your Camerata, **Install** is refused with that reason, so
-the row never says Installed for an entry that would run nothing.
+reason, and nothing is left half done: the entry is unregistered and its file removed again. If even
+that clean-up fails, the sentence says what may be left (for example that the entry may still be
+registered with launchd), so you are never told Not installed about an entry that may still run. A
+failed **Reinstall** leaves no entry at all, the old one included; click **Install scheduler entry**
+to try again. Until the scheduled run command (`camerata schedule run-due`) is part of your
+Camerata, **Install** is refused with that reason, so the row never says Installed for an entry that
+would run nothing.
+
+If you opened Camerata straight from your Downloads folder or a disk image, macOS may run it from a
+temporary copy that is gone once the app quits. **Install** is then refused and asks you to move
+Camerata to Applications and open it from there.
+
+**Reinstall** can take up to a minute if a scheduled inspection is running at that moment: the old
+entry is stopped first.
 
 **Show entry** opens the same dialog read-only, with the file exactly as it is on disk, and
 **Copy**.

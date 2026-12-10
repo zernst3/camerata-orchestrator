@@ -65,6 +65,8 @@ struct Held {
     /// The sentence the next install is refused with.
     refuse_install: Option<String>,
     refuse_remove: Option<String>,
+    /// How long each install or removal takes to answer.
+    delay: std::time::Duration,
 }
 
 async fn stub(start: SchedulerEntryView) -> (MockServer, Arc<Mutex<Held>>) {
@@ -74,6 +76,7 @@ async fn stub(start: SchedulerEntryView) -> (MockServer, Arc<Mutex<Held>>) {
         posts: Vec::new(),
         refuse_install: None,
         refuse_remove: None,
+        delay: std::time::Duration::ZERO,
     }));
     let h = held.clone();
     Mock::given(method("GET"))
@@ -95,22 +98,27 @@ async fn stub(start: SchedulerEntryView) -> (MockServer, Arc<Mutex<Held>>) {
                     .set_body_json(json!({ "error": error, "view": held.view }));
             }
             held.view = view(EntryState::Installed);
-            ResponseTemplate::new(200).set_body_json(held.view.clone())
+            ResponseTemplate::new(200)
+                .set_body_json(held.view.clone())
+                .set_delay(held.delay)
         })
         .mount(&server)
         .await;
     let h = held.clone();
     Mock::given(method("POST"))
         .and(path(REMOVE_ROUTE))
-        .respond_with(move |_: &Request| {
+        .respond_with(move |req: &Request| {
             let mut held = h.lock().unwrap();
-            held.posts.push((REMOVE_ROUTE.to_string(), Value::Null));
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            held.posts.push((REMOVE_ROUTE.to_string(), body));
             if let Some(error) = held.refuse_remove.clone() {
                 return ResponseTemplate::new(409)
                     .set_body_json(json!({ "error": error, "view": held.view }));
             }
             held.view = view(EntryState::NotInstalled);
-            ResponseTemplate::new(200).set_body_json(held.view.clone())
+            ResponseTemplate::new(200)
+                .set_body_json(held.view.clone())
+                .set_delay(held.delay)
         })
         .mount(&server)
         .await;
@@ -433,6 +441,11 @@ async fn remove_asks_first_then_sends_one_request_and_the_row_reads_not_installe
     let sent = posts(&held);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, REMOVE_ROUTE);
+    assert_eq!(
+        sent[0].1,
+        json!({ "confirmed": true }),
+        "a confirmed JSON request, which a page elsewhere cannot send as a form post"
+    );
     let h = html(&m);
     assert!(!has_mark(&h, "scheduler-entry-remove-question"));
     assert!(has_mark(&h, "scheduler-entry-install"));
@@ -550,4 +563,31 @@ async fn a_server_that_does_not_answer_shows_a_sentence_and_check_again() {
         !has_mark(&h, "scheduler-entry-install"),
         "nothing is offered on a guess"
     );
+}
+
+// ── Review round 2 ──────────────────────────────────────────────────────────────────────────
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_double_click_on_install_or_remove_sends_one_request() {
+    let (server, held) = stub(view(EntryState::NotInstalled)).await;
+    held.lock().unwrap().delay = std::time::Duration::from_millis(400);
+    let (mut m, _env) = open(&server).await;
+    click(&mut m, "scheduler-entry-install").await;
+    m.click("scheduler-entry-confirm-install");
+    m.click("scheduler-entry-confirm-install");
+    m.until("the row reads Installed", |h| {
+        h.contains("Installed. Checks every 60 minutes and at login.")
+    })
+    .await;
+    assert_eq!(posts(&held).len(), 1, "{:?}", posts(&held));
+
+    click(&mut m, "scheduler-entry-remove").await;
+    m.click("scheduler-entry-remove-confirm");
+    m.click("scheduler-entry-remove-confirm");
+    m.until("the row reads Not installed", |h| {
+        h.contains(NOT_INSTALLED_SENTENCE)
+    })
+    .await;
+    assert_eq!(posts(&held).len(), 2, "{:?}", posts(&held));
 }

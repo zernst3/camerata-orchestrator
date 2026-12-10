@@ -27,6 +27,15 @@ pub(crate) struct Recording {
     pub(crate) fail_bootout: Mutex<Option<String>>,
     /// launchd accepts the bootstrap but does not list the job after it.
     pub(crate) drop_after_bootstrap: Mutex<bool>,
+    /// After a bootstrap, asking whether the job is listed fails with this (a `launchctl print`
+    /// that timed out).
+    pub(crate) fail_is_loaded_after_bootstrap: Mutex<Option<String>>,
+    /// `bootout` reports this failure although launchd did let the job go (a bootout that
+    /// outlasted its time limit).
+    pub(crate) bootout_fails_after_unloading: Mutex<Option<String>>,
+    /// After a bootout, launchd still lists the job for this many more questions.
+    pub(crate) bootout_lingers: Mutex<usize>,
+    bootstrapped: Mutex<bool>,
 }
 
 impl Recording {
@@ -41,6 +50,16 @@ impl Recording {
 impl Launchd for Recording {
     fn is_loaded(&self, label: &str) -> Result<bool, String> {
         self.note(format!("is_loaded {label}"));
+        if *self.bootstrapped.lock().unwrap() {
+            if let Some(why) = self.fail_is_loaded_after_bootstrap.lock().unwrap().clone() {
+                return Err(why);
+            }
+        }
+        let mut lingers = self.bootout_lingers.lock().unwrap();
+        if *lingers > 0 && !*self.loaded.lock().unwrap() {
+            *lingers -= 1;
+            return Ok(true);
+        }
         Ok(*self.loaded.lock().unwrap())
     }
     fn bootstrap(&self, plist: &Path) -> Result<(), String> {
@@ -50,6 +69,7 @@ impl Launchd for Recording {
             return Err(why);
         }
         *self.loaded.lock().unwrap() = !*self.drop_after_bootstrap.lock().unwrap();
+        *self.bootstrapped.lock().unwrap() = true;
         Ok(())
     }
     fn bootout(&self, label: &str) -> Result<(), String> {
@@ -58,6 +78,9 @@ impl Launchd for Recording {
             return Err(why);
         }
         *self.loaded.lock().unwrap() = false;
+        if let Some(why) = self.bootout_fails_after_unloading.lock().unwrap().clone() {
+            return Err(why);
+        }
         Ok(())
     }
 }
@@ -382,7 +405,7 @@ fn a_job_launchd_does_not_list_after_registering_is_not_installed() {
 }
 
 #[test]
-fn a_file_that_cannot_be_written_is_not_installed_and_launchd_is_not_asked() {
+fn a_file_that_cannot_be_written_is_not_installed_and_never_registered() {
     let r = rig();
     // A file where the LaunchAgents folder should be: nothing can be written inside it.
     std::fs::create_dir_all(r.home.join("Library")).unwrap();
@@ -463,9 +486,11 @@ fn reinstall_unregisters_the_old_entry_then_writes_and_registers_the_new_one() {
         vec![
             format!("is_loaded {LABEL}"),
             format!("bootout {LABEL}"),
+            format!("is_loaded {LABEL}"),
             format!("bootstrap {}", r.entry_path().display()),
             format!("is_loaded {LABEL}"),
-        ]
+        ],
+        "the old job is let go and launchd no longer lists it before the new one is registered"
     );
 }
 
@@ -549,4 +574,111 @@ fn removing_when_nothing_is_installed_asks_launchd_and_changes_nothing() {
     let view = r.host.remove().expect("nothing to remove");
     assert_eq!(view.state, EntryState::NotInstalled);
     assert!(r.tree().is_empty());
+}
+
+// ── Review round 2 ──────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_registration_launchd_cannot_confirm_is_unregistered_again_before_the_file_goes() {
+    let r = rig();
+    *r.launchd.fail_is_loaded_after_bootstrap.lock().unwrap() =
+        Some("launchctl did not finish within 20 seconds".into());
+    let err = r.host.install(&r.expected_text()).unwrap_err();
+    assert_eq!(
+        err,
+        "Not installed: launchctl did not finish within 20 seconds."
+    );
+    assert!(
+        r.launchd.calls().contains(&format!("bootout {LABEL}")),
+        "the job launchd took is unregistered again: {:?}",
+        r.launchd.calls()
+    );
+    assert!(
+        !*r.launchd.loaded.lock().unwrap(),
+        "no job is left registered"
+    );
+    assert_eq!(r.on_disk(), None, "the file is removed again");
+}
+
+#[test]
+fn a_failed_install_that_cannot_be_taken_back_says_what_is_left() {
+    let r = rig();
+    *r.launchd.fail_is_loaded_after_bootstrap.lock().unwrap() =
+        Some("launchctl did not finish within 20 seconds".into());
+    *r.launchd.fail_bootout.lock().unwrap() =
+        Some("Boot-out failed: 1: Operation not permitted".into());
+    let err = r.host.install(&r.expected_text()).unwrap_err();
+    assert_eq!(
+        err,
+        "Not installed: launchctl did not finish within 20 seconds; the entry may still be \
+         registered with launchd, because unregistering it failed: Boot-out failed: 1: \
+         Operation not permitted."
+    );
+}
+
+#[test]
+fn a_remove_whose_unregister_reports_a_failure_after_launchd_let_go_still_deletes_the_file() {
+    let r = rig();
+    r.host.install(&r.expected_text()).unwrap();
+    *r.launchd.bootout_fails_after_unloading.lock().unwrap() =
+        Some("/bin/launchctl did not finish within 60 seconds".into());
+    let view = r
+        .host
+        .remove()
+        .expect("launchd no longer lists it, so it is removed");
+    assert_eq!(view.state, EntryState::NotInstalled);
+    assert_eq!(r.on_disk(), None);
+}
+
+#[test]
+fn reinstall_waits_until_launchd_lets_the_old_job_go_before_registering_the_new_one() {
+    let r = rig();
+    plant(&r, &r.expected_text().replace("<true/>", "<false/>"));
+    *r.launchd.loaded.lock().unwrap() = true;
+    *r.launchd.bootout_lingers.lock().unwrap() = 2;
+    let view = r.host.install(&r.expected_text()).expect("reinstalled");
+    assert_eq!(view.state, EntryState::Installed);
+    let calls = r.launchd.calls();
+    let bootout = calls.iter().position(|c| c.starts_with("bootout")).unwrap();
+    let bootstrap = calls
+        .iter()
+        .position(|c| c.starts_with("bootstrap"))
+        .unwrap();
+    assert_eq!(
+        calls[bootout + 1..bootstrap]
+            .iter()
+            .filter(|c| c.starts_with("is_loaded"))
+            .count(),
+        3,
+        "asked until launchd no longer listed the old job: {calls:?}"
+    );
+}
+
+#[test]
+fn a_program_running_from_a_translocated_copy_is_refused_before_anything_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let bin = dir
+        .path()
+        .join("AppTranslocation/0A1B/d/Camerata.app/Contents/MacOS");
+    std::fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("camerata");
+    std::fs::write(&program, "made-up program").unwrap();
+    let launchd = Arc::new(Recording::default());
+    let host = SchedulerHost::with_parts(HostParts {
+        mac: true,
+        home: Some(home.clone()),
+        program: Some(program.clone()),
+        launchd: launchd.clone(),
+        probe: Arc::new(Probe::default()),
+    });
+    let text = host.view().install_text.unwrap();
+    assert_eq!(
+        host.install(&text).unwrap_err(),
+        "Not installed: Camerata is running from a temporary copy macOS made of it, which is \
+         gone once the app quits; move Camerata to Applications and open it from there."
+    );
+    assert!(launchd.calls().is_empty());
+    assert!(!home.join("Library").exists(), "nothing written");
 }

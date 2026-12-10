@@ -79,6 +79,19 @@ const NO_PROGRAM: &str = "Camerata cannot find its camerata program beside the a
 const NOT_LISTED: &str = "launchd does not list the entry after registering it";
 /// The file read back is not what was written.
 const READ_BACK_DIFFERS: &str = "the file read back differs from what Camerata wrote";
+/// launchd still lists a job it was asked to let go.
+const STILL_LISTED: &str = "launchd still lists the old entry after unregistering it";
+/// The program is a copy macOS made to run a quarantined app (App Translocation): it is gone
+/// once the app quits, so an entry pointing at it would be out of date at the next login.
+const TRANSLOCATED: &str = "Camerata is running from a temporary copy macOS made of it, which is \
+     gone once the app quits; move Camerata to Applications and open it from there";
+/// The folder name macOS gives such a copy's path.
+const TRANSLOCATION_FOLDER: &str = "AppTranslocation";
+/// How often a Reinstall asks whether launchd has let the old job go, and how many times. A
+/// registration sent while launchd is still tearing the old job down fails with an input/output
+/// error.
+const SETTLE_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+const SETTLE_TRIES: usize = 25;
 
 /// What Camerata asks launchd. Production runs `launchctl` in the owner's GUI domain; every test
 /// passes a recording stand-in, so no test calls the real launchd.
@@ -266,19 +279,56 @@ impl SchedulerHost {
                 program.display()
             )));
         }
+        if program
+            .components()
+            .any(|c| c.as_os_str() == TRANSLOCATION_FOLDER)
+        {
+            return Err(refuse(TRANSLOCATED));
+        }
         self.probe.runs_due(program).map_err(|why| refuse(&why))?;
         if self.launchd.is_loaded(LABEL).map_err(|why| refuse(&why))? {
-            self.launchd.bootout(LABEL).map_err(|why| refuse(&why))?;
+            self.unregister(true).map_err(|why| refuse(&why))?;
         }
-        if let Err(why) = self.write_register_read_back(&entry) {
-            self.undo(&entry.path);
-            return Err(refuse(&why));
+        let mut registering = false;
+        if let Err(why) = self.write_register_read_back(&entry, &mut registering) {
+            return Err(match self.undo(&entry.path, registering) {
+                None => refuse(&why),
+                Some(left) => refuse(&format!("{why}; {left}")),
+            });
         }
         Ok(self.view())
     }
 
-    /// Steps 3 and 4 of an install. Any error leaves the cleanup to the caller.
-    fn write_register_read_back(&self, entry: &LaunchdEntry) -> Result<(), String> {
+    /// Unregisters the job. A bootout that reports a failure after launchd did let the job go
+    /// (one that outlasted its time limit while the job stopped) counts as done. With `settle`,
+    /// waits until launchd no longer lists the job, so a registration right after it is not
+    /// refused while launchd is still tearing the old one down.
+    fn unregister(&self, settle: bool) -> Result<(), String> {
+        if let Err(why) = self.launchd.bootout(LABEL) {
+            return match self.launchd.is_loaded(LABEL) {
+                Ok(false) => Ok(()),
+                _ => Err(why),
+            };
+        }
+        if !settle {
+            return Ok(());
+        }
+        for _ in 0..SETTLE_TRIES {
+            if !self.launchd.is_loaded(LABEL)? {
+                return Ok(());
+            }
+            std::thread::sleep(SETTLE_POLL);
+        }
+        Err(STILL_LISTED.to_string())
+    }
+
+    /// Steps 3 and 4 of an install. Any error leaves the cleanup to the caller; `registering`
+    /// is set once launchd has been asked to register the file, whatever it answered.
+    fn write_register_read_back(
+        &self,
+        entry: &LaunchdEntry,
+        registering: &mut bool,
+    ) -> Result<(), String> {
         let folder = entry
             .path
             .parent()
@@ -290,6 +340,7 @@ impl SchedulerHost {
                 .map_err(|e| format!("cannot create {}: {e}", log_folder.display()))?;
         }
         write_atomically(&entry.path, &entry.text)?;
+        *registering = true;
         self.launchd.bootstrap(&entry.path)?;
         let back = std::fs::read_to_string(&entry.path)
             .map_err(|e| format!("cannot read {} back: {e}", entry.path.display()))?;
@@ -302,13 +353,26 @@ impl SchedulerHost {
         Ok(())
     }
 
-    /// Takes a failed install back to Not installed: unregister if launchd lists the job, then
-    /// delete the file. Best effort; the row read after it says what is left.
-    fn undo(&self, path: &Path) {
-        if matches!(self.launchd.is_loaded(LABEL), Ok(true)) {
-            let _ = self.launchd.bootout(LABEL);
+    /// Takes a failed install back to Not installed: unregister the job if launchd was asked to
+    /// register it (whatever it answered: a registration that timed out may have been taken),
+    /// then delete the file. Returns what could not be taken back, as words for the refusal, so
+    /// the owner is never told "Not installed" about an entry that may still run.
+    fn undo(&self, path: &Path, registering: bool) -> Option<String> {
+        let mut left = Vec::new();
+        if registering {
+            if let Err(why) = self.unregister(false) {
+                left.push(format!(
+                    "the entry may still be registered with launchd, because unregistering it \
+                     failed: {why}"
+                ));
+            }
         }
-        let _ = std::fs::remove_file(path);
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => left.push(format!("its file is still at {}: {e}", path.display())),
+        }
+        (!left.is_empty()).then(|| left.join("; "))
     }
 
     /// Unregisters the entry and deletes its file, or says in one sentence why not.
@@ -330,8 +394,7 @@ impl SchedulerHost {
             .is_loaded(LABEL)
             .map_err(|why| not_removed_because(&why))?
         {
-            self.launchd
-                .bootout(LABEL)
+            self.unregister(false)
                 .map_err(|why| not_removed_because(&why))?;
         }
         match std::fs::remove_file(&path) {

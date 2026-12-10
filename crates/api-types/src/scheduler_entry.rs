@@ -207,6 +207,16 @@ pub struct InstallReq {
     pub shown_text: String,
 }
 
+/// `POST` [`REMOVE_ROUTE`]: the owner confirmed the removal in the question. A JSON body, so a
+/// page elsewhere in the owner's browser cannot send it as a plain form post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveReq {
+    pub confirmed: bool,
+}
+
+/// Why an unconfirmed removal removes nothing.
+pub const NOT_CONFIRMED_REASON: &str = "the removal was not confirmed";
+
 /// The body of a refused install or removal: the sentence to show, and the row as it is after
 /// the refusal (nothing half done).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -14,6 +14,9 @@ use super::{Launchd, RunDueProbe};
 
 /// How long one `launchctl` call may take.
 const LAUNCHCTL_TIME_LIMIT: Duration = Duration::from_secs(20);
+/// How long a `launchctl bootout` may take: it waits for a running check to stop, and launchd
+/// gives a job 20 seconds to exit before it kills it.
+const BOOTOUT_TIME_LIMIT: Duration = Duration::from_secs(60);
 /// How long `camerata schedule run-due --help` may take.
 const PROBE_TIME_LIMIT: Duration = Duration::from_secs(10);
 /// `launchctl print` exits with this when the job is not loaded ("Could not find service").
@@ -130,7 +133,11 @@ impl Launchd for Launchctl {
 
     fn bootout(&self, label: &str) -> Result<(), String> {
         let target = format!("{}/{label}", Self::domain()?);
-        let done = Self::call(&["bootout", &target])?;
+        let done = run(
+            Path::new(Self::PROGRAM),
+            &["bootout", &target],
+            BOOTOUT_TIME_LIMIT,
+        )?;
         match done.code {
             Some(0) => Ok(()),
             _ => Err(reason("launchctl bootout", &done)),
