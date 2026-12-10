@@ -49,10 +49,16 @@ pub(crate) fn resolve_local_sources(state: &AppState, repos: &[String]) -> Local
             }
             Some(dir) => {
                 // #834: a folder inside its repository (saved before #788) is named with its
-                // root, so the refusal says what to do; a check that cannot run says why.
+                // root, so the refusal says what to do; a folder inside a different repository
+                // is named as that; a check that cannot run says why.
                 let why = if dir.is_dir() {
                     match crate::repo_path_rule::enclosing_root_blocking(&dir) {
-                        Ok(Some(root)) => crate::repo_path_rule::not_root_reason(&dir, &root),
+                        Ok(Some(root)) => {
+                            match crate::workspace::root_is_repo_blocking(&root, spec) {
+                                Ok(()) => crate::repo_path_rule::not_root_reason(&dir, &root),
+                                Err(other) => format!("{}: {other}", dir.display()),
+                            }
+                        }
                         Ok(None) => format!("{} is not a local git clone", dir.display()),
                         Err(e) => format!("{} cannot be checked: {e}", dir.display()),
                     }

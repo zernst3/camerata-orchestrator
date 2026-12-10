@@ -411,11 +411,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    follows the rules above, so it asks first when another project has the repository, and the
    project is no longer paused once it is saved. Until it is resolved an inspection of that
    repository is refused with a sentence that names the root; with **allow partial** the report
-   lists the repository as not inspected, for the same reason. On the command line,
-   `camerata repo-health` shows the same check for every project in the app (or one, with
-   `--project <id>`; `--json` for the rows as JSON): each repository with its folder, or "needs
-   attention" with the root and the fix. It changes nothing and exits 1 when any repository needs
-   attention, so a script can stop before an inspection the app would refuse.
+   lists the repository as not inspected, for the same reason. A saved folder inside a different
+   repository is not offered that repository's root: it says the folder is a different repo and
+   names that repository's origin.
    Starting a new repository from scratch never takes over a name already in use: if the name
    already has a saved folder, or another project has a repository with that name, Camerata refuses
    it before anything is created and asks for another name.
