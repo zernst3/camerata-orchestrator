@@ -32,10 +32,11 @@
 //!
 //! The verification inspects each repository at its merged commit, and only the Families
 //! merged into it count as delivered work. Every other Family (delivered but not merged, or not
-//! delivered) is listed in [`VerificationStart::not_merged`], shown in the dialog
-//! ("The verification covers merged work only. 2 Families are not merged.") and carried into
-//! the package as not merged. A repository with no merged Family is listed with no commit and
-//! is not inspected.
+//! delivered) is listed in [`VerificationStart::not_merged`], counted and named in the dialog
+//! ("The verification covers merged work only. 2 Families are not merged.", then "Not merged:
+//! F-3 in acme-shop/web (delivered, not merged) and F-4 in acme-shop/api (not delivered).") and
+//! carried into the package as not merged. A repository with no merged Family is listed with no
+//! commit and is not inspected; its Families are still named on the not merged line.
 //!
 //! # Reopening blocks export
 //!
@@ -226,8 +227,31 @@ impl VerificationStart {
         }
     }
 
-    /// The dialog: the original inspection, the pinned rules, one line per repository and the
-    /// not merged line.
+    /// "Not merged: F-3 in acme-shop/web (delivered, not merged) and F-4 in acme-shop/api (not
+    /// delivered).": each Family that is not merged, with its repository and how far it got, or
+    /// `None` when every Family is merged.
+    #[must_use]
+    pub fn not_merged_names_line(&self) -> Option<String> {
+        if self.not_merged.is_empty() {
+            return None;
+        }
+        let names: Vec<String> = self
+            .not_merged
+            .iter()
+            .map(|f| {
+                let how_far = if f.delivered {
+                    "delivered, not merged"
+                } else {
+                    "not delivered"
+                };
+                format!("{} in {} ({how_far})", f.family, f.repository)
+            })
+            .collect();
+        Some(format!("Not merged: {}.", join_and(&names)))
+    }
+
+    /// The dialog: the original inspection, the pinned rules, one line per repository, the not
+    /// merged line and the line naming each Family that is not merged.
     #[must_use]
     pub fn dialog(&self) -> StartDialog {
         let mut lines = vec![
@@ -249,6 +273,7 @@ impl VerificationStart {
             });
         }
         lines.extend(self.not_merged_line());
+        lines.extend(self.not_merged_names_line());
         StartDialog {
             title: DIALOG_TITLE,
             lines,

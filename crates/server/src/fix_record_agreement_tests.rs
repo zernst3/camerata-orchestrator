@@ -147,6 +147,40 @@ fn a_line_that_cannot_be_written_is_refused() {
         "The fix record cannot be written: Fix 1 reads Delivered but Family F-1 is merged."
     );
 
+    // A Family is as far as its least advanced Fix, so a delivered or merged Family cannot hold
+    // a Fix below Verified.
+    let r = line_for(in_fix("fx03", WorkState::StillOpen, false)).unwrap_err();
+    assert_eq!(
+        r.sentence(),
+        "The fix record cannot be written: Fix 3 reads Still open but Family F-2 is merged."
+    );
+    let r = line_for(in_fix("fx05", WorkState::ToDo, false)).unwrap_err();
+    assert_eq!(
+        r.sentence(),
+        "The fix record cannot be written: Fix 5 reads To do but Family F-3 is delivered, not merged."
+    );
+    for state in [
+        WorkState::ToDo,
+        WorkState::Building,
+        WorkState::AwaitingApproval,
+        WorkState::CouldNotVerify,
+        WorkState::StillOpen,
+    ] {
+        for fix in ["fx01", "fx03", "fx05"] {
+            assert!(
+                matches!(
+                    line_for(in_fix(fix, state, false)),
+                    Err(RecordError::DeliveryDisagrees { .. })
+                ),
+                "{fix} at {state:?} in a delivered or merged Family"
+            );
+        }
+        assert!(
+            line_for(in_fix("fx06", state, false)).is_ok(),
+            "{state:?} in F-4"
+        );
+    }
+
     // A fixed mark on a state that never counts as fixed, or none on Verified.
     let r = line_for(in_fix("fx06", WorkState::StillOpen, true)).unwrap_err();
     assert_eq!(

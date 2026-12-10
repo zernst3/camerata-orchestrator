@@ -20,7 +20,7 @@
 //! | In a delivered Fix, not verified | Fix 3 in Family F-2, delivered at `<commit>`, not verified, not merged |
 //! | In a verified Fix never delivered | Fixed in Fix 3, Family F-2, not delivered |
 //! | In a Fix not requested | Not requested |
-//! | In a Fix in any other state | Fix 3 in Family F-2: `<state>` (Still open, Could not verify and so on) |
+//! | In a Fix in any other state, in a Family not delivered | Fix 3 in Family F-2: `<state>` (Still open, Could not verify and so on) |
 //! | Accepted at Fix time | Accepted by the client |
 //! | Accepted in the sealed inspection | Accepted in the original inspection |
 //! | Ruled out at Fix time | Ruled out by the client |
@@ -30,7 +30,9 @@
 //! The word "fixed" appears only on a finding that counts as fixed (#404, #413). `<commit>` is
 //! the Family's delivered commit, shortened to seven characters. A line that cannot be written
 //! (the Fix is not in the hand-over, or the outcome and the Family's delivery disagree) is a
-//! [`RecordError`]: the record is refused, never guessed.
+//! [`RecordError`]: the record is refused, never guessed. A Family is as far as its least
+//! advanced Fix, so a delivered or merged Family holding a Fix below Verified (To do,
+//! Building, Awaiting approval, Could not verify or Still open) is such a disagreement.
 //!
 //! # The agreement check
 //!
@@ -327,7 +329,14 @@ impl<'a> FixRecord<'a> {
             (WorkState::Merged | WorkState::Delivered | WorkState::Verified, _) => {
                 Err(disagrees(family, is))
             }
-            (other, _) => Ok(format!("{label} in Family {family}: {}", other.label())),
+            // A Family is as far as its least advanced Fix: a Fix below Verified is only ever
+            // in a Family that is not delivered.
+            (other, FamilyDelivery::NotDelivered) => {
+                Ok(format!("{label} in Family {family}: {}", other.label()))
+            }
+            (_, FamilyDelivery::Delivered { .. } | FamilyDelivery::Merged { .. }) => {
+                Err(disagrees(family, is))
+            }
         }
     }
 }

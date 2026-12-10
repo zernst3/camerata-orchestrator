@@ -97,6 +97,7 @@ fn the_dialog_names_the_inspection_the_rules_each_repository_and_the_unmerged_fa
             "acme-shop/web: inspect commit 1111111, merged F-1 and F-2.".to_string(),
             "acme-shop/api: nothing merged, not inspected.".to_string(),
             "The verification covers merged work only. 2 Families are not merged.".to_string(),
+            "Not merged: F-3 in acme-shop/web (delivered, not merged) and F-4 in acme-shop/api (not delivered).".to_string(),
         ]
     );
     assert_eq!(dialog.start_label, "Start with merged work only");
@@ -127,6 +128,14 @@ fn one_unmerged_family_is_singular() {
     assert_eq!(
         start.not_merged_line().as_deref(),
         Some("The verification covers merged work only. 1 Family is not merged.")
+    );
+    let lines = start.dialog().lines;
+    assert_eq!(
+        lines[lines.len() - 2..],
+        [
+            "The verification covers merged work only. 1 Family is not merged.".to_string(),
+            "Not merged: F-3 in acme-shop/web (delivered, not merged).".to_string(),
+        ]
     );
 }
 
