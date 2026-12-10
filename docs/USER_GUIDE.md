@@ -1531,7 +1531,12 @@ server refuses a blank reason either way.
    (the other rules that fire at the same place; each has a checkbox "Include this rule in the place
    decision", its own severity, kind and hold; a **Decide alone** button opens that rule's
    own row, whose decision wins over the place's), **Carried by** (with **Go to carrier**) and, for a
-   row the engine doubts, **Possible false positive** with its reasons.
+   row the engine doubts, **Possible false positive** with its reasons. When a row of another rule
+   was merged into this one (it is listed under **Also flagged by**), the fix written for this row
+   also covers that rule's row, at its own place, following the option your project chose for that
+   rule. In the exported report that rule's standard fix
+   text stays beside the written fix, so a run made before the fix stage did this still shows a fix
+   for every merged rule.
 9. **Wording flags**: the plain-text checks that flagged the row's wording (a "methodology leak",
    for instance).
 10. **Decision.** The row's decision in words with its reason; `inherited from its group` when it came
@@ -3835,16 +3840,26 @@ problem once except All source rows. The full list, with the glossary, is in
 action in one repo, not one lockfile. A direct dependency gets "Upgrade <package> to >= <version>",
 with the highest fixed version among its advisories, and the fix lists every advisory that upgrade
 closes, across every lockfile of the repo. A package that comes in through another package is grouped
-under the direct dependency that brings it in, at any depth, and its fix tells you to act on that
-parent, not to install the package yourself, because the package manager picks the version inside
-the version ranges of the parent's dependency tree. The fix names the parent, its version in your
-lockfile, the package with the advisory and the lowest version that fixes it, for example: "Upgrade
-web from version 1.0.0 to a version that pulls in qs 6.2.0 or later. qs is not a direct dependency.
-It comes in through web, so web is the package to upgrade." The inspection does not look up which
-release of the parent does that. If the version ranges inside the parent's dependency tree already
-allow the fixed version (when qs comes in through body-parser, which web depends on, the range that
-matters is body-parser's), updating the lockfile is enough. Otherwise check the parent's releases
-for one that does, and if none does yet, add an override for the package until one ships. Each
+under the direct dependencies that bring it in, at any depth, and its fix never tells you to install
+the package yourself, because the package manager picks the version inside the version ranges of
+the parents' dependency trees. The inspection reads those ranges from your lockfile, with no network
+call. When every range on the way already allows the fixed version (when qs comes in through
+body-parser, which web depends on, the range that matters is body-parser's), the fix is a lockfile
+refresh, for example: "Update the lockfile so it pulls in qs 6.2.0 or later. qs is not a direct
+dependency. It comes in through web, and the version ranges on the way already allow qs 6.2.0 or
+later, so web does not need an upgrade." Otherwise the fix names every parent whose ranges hold the
+package back, its version in your lockfile, the package with the advisory and the lowest version
+that fixes it, for example: "Upgrade web from version 1.0.0 to a version that pulls in qs 6.2.0 or
+later. qs is not a direct dependency. It comes in through web, so web is the package to upgrade."
+When two parents bring the package in, both are named: upgrading only one would leave the advisory
+open through the other. The inspection does not look up which release of the parent pulls the fix
+in: check the parent's releases for one that does, and if none does yet, add an override for the
+package until one ships. When a range is one the inspection does not read (an `npm:` alias, a git
+or file source, a tag such as `latest`), when your root `package.json` pins the package (npm
+`overrides`, Yarn `resolutions` or `pnpm.overrides`, which keep the pinned version on a refresh),
+when that file cannot be read or when the package is bundled inside its parent, the fix names every parent and says that updating the
+lockfile is enough only if the ranges inside the parent's dependency tree already allow the fixed
+version. An advisory a refresh fixes and one that needs the parent upgraded are two fixes. Each
 advisory's own fix in the app and its What to do cell on the Dependencies sheet name that
 advisory's lowest fixed version. The fix, its worked example and the PDF use the same wording but
 name every package the parent brings in, each with the highest of its lowest fixed versions: two
