@@ -62,6 +62,11 @@ mod not_read_groups;
 /// #800: the Queue's group headers, the Rule options view and the G / Esc keys.
 #[path = "clickthrough/queue_headers.rs"]
 mod queue_headers;
+
+/// #877: an export and import carries every travelling Run limit and no budget.
+#[path = "clickthrough/project_import_limits.rs"]
+mod project_import_limits;
+
 /// #787: the agent finder's Rule index row in Inspection settings.
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;

@@ -478,3 +478,7 @@ async fn an_import_keeps_a_loop_guard_in_range_and_refuses_one_outside_it_by_nam
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(state.projects.get(&imported).unwrap().max_iterations, 7);
 }
+
+/// #877: every Run limits row in a project export, by one rule.
+#[path = "project_limits_travel_tests.rs"]
+mod travel;

@@ -301,8 +301,9 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   that was not finished, a dialog called **Onboarding in progress** asks whether to **Continue where
   you left off** or **Start over** (start over throws away the unfinished draft only).
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
-  only that project's repos (`owner/repo`), ruleset and which repos are onboarded. It does **not**
-  include local paths or the operator's workspace settings.
+  that project's repos (`owner/repo`), ruleset, which repos are onboarded, its settings and the
+  Run limits that travel (§17, Limits). It does **not** include local paths, the operator's
+  workspace settings or the budgets, which stay on each machine.
 - **Reset onboarding** (asks **Confirm reset**): clears the project's onboarded state so the repos can be
   scanned again. The repos and the ruleset are kept.
 - **Remove from list** (asks **Confirm remove**): takes the project off the list. It does not delete the
@@ -317,7 +318,8 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   machine** instead (§5a).
 - **Import** a project config; it **upserts** into the operator's local projects. If the operator already has a
   project with the same name, Camerata **warns before overwriting**. The operator's own workspace settings are
-  never touched. After import the repos have no local paths yet; resolve them in the Rules view (§5).
+  never touched. The toast lists the Run limits the import brought in. After import the repos have
+  no local paths yet; resolve them in the Rules view (§5).
 
 **Project config vs. project data:** the exported JSON contains only the project's transferable
 config (repos, ruleset, onboarded state, tier map). Units of Work, the story spine, onboarding
@@ -4829,26 +4831,26 @@ limit's bounds shows "Type a whole number from 1 to N." The two budgets may be l
 means no budget. The scheduled inspection spend limit may be left blank too, which means not set:
 no schedule is saved and no scheduled inspection runs until it is.
 
-| Limit | Default | What it bounds |
-|---|---|---|
-| Agents at once | 3 | The most governed runs that hold an agent at the same time. Counts runs. A run that starts helper agents counts once. #664 will count every agent. A start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."), whether it comes from the Run button, the orchestrator chat, a routine or a resume. A run waiting on you does not count. |
-| Compiling agents | 3 | The most agents that build or run tests at the same time. |
-| Review rounds | 3 | The review rounds a piece of work gets before it comes to you. Not the **Loop guard**, the next row. |
-| Loop guard | 1 | How often one run's automatic checks send its work back before it stops. Not Review rounds, which counts reviews. It is stored with the project, and this row is the one place to set it. |
-| Messages per agent | 10 | The most messages one agent may send to other agents in a run. |
-| Open questions | 1 | The most questions one agent may have waiting on you at once. |
-| Agent turns | 40 | The most model turns one agent on the API takes before it stops and reports what it has. |
-| CLI turns | 40 | The most turns one agent on the Claude CLI takes before the CLI stops it. |
-| CLI time | 60 minutes | The longest one agent on the Claude CLI may run before it is stopped. |
-| CLI daily tokens | 5,000,000 | The most tokens the Claude CLI may use on this project in one day. |
-| Escalation steps | 2 | How many times work may move to a stronger model before it comes to you. |
-| Engagement budget | not set | The most the whole engagement may spend on model calls. |
-| Per-unit budget | not set | The most one development run may spend on model calls, in whole US dollars. A client engagement needs it set. It is the same setting as the development run spend limit. |
-| Scheduled inspection spend limit | not set | The most one scheduled inspection may spend on model calls, in whole US dollars. It has no default on purpose: `camerata schedule set` refuses until it is set, and so will a scheduled run. |
-| Container timeout | 120 minutes | The longest a cloud container may run one piece of work. |
-| Work in progress | 5 | The most pieces of work started and not yet finished at once. |
-| Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
-| Rename limit | 1000 files | The most removed and added files git pairs up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. |
+| Limit | Default | In an export | What it bounds |
+|---|---|---|---|
+| Agents at once | 3 | Travels | The most governed runs that hold an agent at the same time. Counts runs. A run that starts helper agents counts once. #664 will count every agent. A start past it is refused with the reason ("Not started: 3 of 3 agents are already running..."), whether it comes from the Run button, the orchestrator chat, a routine or a resume. A run waiting on you does not count. |
+| Compiling agents | 3 | Travels | The most agents that build or run tests at the same time. |
+| Review rounds | 3 | Travels | The review rounds a piece of work gets before it comes to you. Not the **Loop guard**, the next row. |
+| Loop guard | 1 | Travels | How often one run's automatic checks send its work back before it stops. Not Review rounds, which counts reviews. It is stored with the project, and this row is the one place to set it. |
+| Messages per agent | 10 | Travels | The most messages one agent may send to other agents in a run. |
+| Open questions | 1 | Travels | The most questions one agent may have waiting on you at once. |
+| Agent turns | 40 | Travels | The most model turns one agent on the API takes before it stops and reports what it has. |
+| CLI turns | 40 | Travels | The most turns one agent on the Claude CLI takes before the CLI stops it. |
+| CLI time | 60 minutes | Travels | The longest one agent on the Claude CLI may run before it is stopped. |
+| CLI daily tokens | 5,000,000 | Travels | The most tokens the Claude CLI may use on this project in one day. |
+| Escalation steps | 2 | Travels | How many times work may move to a stronger model before it comes to you. |
+| Engagement budget | not set | Stays | The most the whole engagement may spend on model calls. |
+| Per-unit budget | not set | Stays | The most one development run may spend on model calls, in whole US dollars. A client engagement needs it set. It is the same setting as the development run spend limit. |
+| Scheduled inspection spend limit | not set | Stays | The most one scheduled inspection may spend on model calls, in whole US dollars. It has no default on purpose: `camerata schedule set` refuses until it is set, and so will a scheduled run. |
+| Container timeout | 120 minutes | Travels | The longest a cloud container may run one piece of work. |
+| Work in progress | 5 | Travels | The most pieces of work started and not yet finished at once. |
+| Usage line | 90 percent | Travels | The share of the week's usage after which no new piece starts. |
+| Rename limit | 1000 files | Travels | The most removed and added files git pairs up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. |
 
 Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
 Camerata starts today. The scheduled inspection spend limit is read when a schedule is saved
@@ -4884,7 +4886,36 @@ read (edited by hand, or out of its bounds), the section shows the sentence nami
 in Settings, This project, Limits.", and no run or inspection starts until the limits are saved
 again. Camerata never falls back to a default on its own.
 
-The **Loop guard** travels with an exported project, as it always has; the other Run limits do not yet, so an imported project starts at their defaults. An import checks the Loop guard against its bounds (1 to 20): a value outside them refuses the whole import with "The Loop guard in this import is N, which is outside 1 to 20. Nothing was imported. Fix the value in the file and import again." and is never clamped.
+**Run limits in a project export** follow one rule for every row (the **In an export** column
+above). The money rows stay on each machine: **Engagement budget**, **Per-unit budget** and
+**Scheduled inspection spend limit** are never written into an export and never read from one. A
+project an import creates starts with them not set; an import that overwrites a project keeps the
+values that project already had. Every other row is project policy and travels with the export, as
+the Loop guard always has. A travelling row the file does not carry starts at its default.
+
+An import checks every travelling row against its bounds, like a save. A value outside them, or
+one that is not a whole number, refuses the whole import with the field, the value and the range,
+for example "The Agents at once in this import is 40, which is outside 1 to 32. Nothing was
+imported. Fix the value in the file and import again." Nothing is created or overwritten, and the
+value is never clamped. A file that names a limit this version of Camerata does not know is
+refused the same way. The effort settings do not travel: a project an import creates starts with
+them at their defaults, and an overwrite keeps its own.
+
+The toast after an import that creates a project lists the limits it brought in, each with its
+value, for example "Imported. Limits brought in: Agents at once 2 runs, Loop guard 4 passes.
+Resolve the repo paths in the Rules view." A row at its default is not listed; with none away from
+its default the toast says "No limits brought in: every limit is at its default."
+
+An import that overwrites a project replaces every travelling row, so a row the file does not
+carry goes back to its default, even a cap you had tightened on this machine. The toast then names
+every limit whose value changed, with the value it had before, after the number of rows changed,
+for example "Imported. Limits changed (2): Agents at once 3 runs (was 1), Usage line 90 percent
+(was 50). Resolve the repo paths in the Rules view." With nothing changed it says "No limits changed." Check the list before you start
+a run: a limit you tightened on purpose and that now shows its default is one to set again in
+Settings.
+
+An export made before this rule may still carry a budget; the toast then adds "Not imported, each
+machine sets its own: Per-unit budget." (naming each one).
 
 #### Commit / PR gate (the VCS gate)
 

@@ -78,6 +78,9 @@ pub fn takes_effect_line(story: &str) -> String {
     format!("Takes effect when {story} lands.")
 }
 
+mod travel;
+pub use travel::{check_import, BroughtIn, CheckedImport, ImportedLimits, Travel};
+
 // ── Run limits ────────────────────────────────────────────────────────────────────────────────
 
 /// One run limit. The serde name (`agents_at_once`) is the key a project saves it under and the
