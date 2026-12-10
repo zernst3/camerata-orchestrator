@@ -45,6 +45,10 @@ mod story_extension;
 #[path = "clickthrough/subfolder_refuse.rs"]
 mod subfolder_refuse;
 
+/// #834: a local folder saved before #788 that is not its repository's root needs attention.
+#[path = "clickthrough/saved_subfolder.rs"]
+mod saved_subfolder;
+
 /// #673: Settings, This project, Limits: change a limit, save, reload, see it kept.
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;

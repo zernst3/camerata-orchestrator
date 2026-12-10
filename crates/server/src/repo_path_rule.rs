@@ -30,6 +30,9 @@ pub const INSIDE_REPOSITORY: &str = "inside_repository";
 pub const CONFIRM_CHANGE: &str = "confirm_change";
 /// The refusal code for a folder the rule could not be checked on.
 pub const UNCHECKED: &str = "repo_path_unchecked";
+/// The repo health code for a saved local folder that is inside its repository, not its root: a
+/// folder saved before rule 1 existed (#834).
+pub const NOT_REPO_ROOT: &str = "not_repo_root";
 
 /// A picked folder that sits inside a repository whose own folder (its git root) is above it.
 #[derive(Debug, Clone, PartialEq, Eq)]

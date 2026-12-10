@@ -17,6 +17,12 @@ pub(in crate::cockpit) struct RepoResolutionView {
     pub source_deleted: bool,
     #[serde(default)]
     pub deleted_at: Option<String>,
+    /// Why the repo needs attention, when the server names it (`not_repo_root`, #834).
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The repository's own folder, when the saved folder `path` is inside it, not its root.
+    #[serde(default)]
+    pub root: Option<String>,
 }
 
 pub(in crate::cockpit) async fn fetch_repo_health(

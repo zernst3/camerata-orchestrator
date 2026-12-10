@@ -316,4 +316,5 @@ async fn resolve_never_offers_another_repositorys_root() {
     assert_eq!(repo_path_posts(&server).await.len(), 1);
 }
 
+mod not_root;
 mod notice;

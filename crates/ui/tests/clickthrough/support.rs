@@ -653,6 +653,14 @@ impl Stack {
         Self::open_with(seed, None, |_| {}, Mount::App)
     }
 
+    /// [`Self::open_app`], with `prepare` run over the seeded data folder before the server starts:
+    /// for a store state the app's own routes refuse to make now, such as a local folder saved
+    /// before a rule existed (#834).
+    #[allow(dead_code)]
+    pub fn open_app_with(seed: Seed, prepare: impl FnOnce(&Path)) -> Self {
+        Self::open_with(seed, None, prepare, Mount::App)
+    }
+
     /// The same as [`Self::open`], with the proxy holding every read whose path ends with
     /// `ends_with` for `delay` before it reaches the server. It makes a boot read land late on
     /// purpose, so a test can show that [`Self::open`] still waits for it.

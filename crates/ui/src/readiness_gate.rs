@@ -82,6 +82,10 @@ fn parse_readiness(v: &serde_json::Value) -> Readiness {
                         .get("deleted_at")
                         .and_then(|s| s.as_str())
                         .map(str::to_string),
+                    root: it
+                        .get("root")
+                        .and_then(|s| s.as_str())
+                        .map(str::to_string),
                 })
                 .collect()
         })
@@ -429,6 +433,10 @@ pub fn ResolveModal(
 #[cfg(test)]
 mod confirm_tests;
 
+/// #834: a saved folder that is not its repository's root, named in the modal.
+#[cfg(test)]
+mod not_root_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,6 +610,7 @@ mod tests {
                             reason: "no local match".to_string(),
                             source_deleted: false,
                             deleted_at: None,
+                            root: None,
                         }],
                     },
                     open_modal: move |_| {},
@@ -642,6 +651,7 @@ mod tests {
             reason: "source deleted".to_string(),
             source_deleted: true,
             deleted_at: Some("2026-10-24T17:40:19Z".to_string()),
+            root: None,
         }
     }
 
