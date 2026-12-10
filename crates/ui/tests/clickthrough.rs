@@ -51,6 +51,9 @@ mod limits_settings;
 
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
+/// #800: the Queue's group headers, the Rule options view and the G / Esc keys.
+#[path = "clickthrough/queue_headers.rs"]
+mod queue_headers;
 /// #787: the agent finder's Rule index row in Inspection settings.
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;
