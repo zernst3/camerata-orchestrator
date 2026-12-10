@@ -218,6 +218,11 @@ impl RunEngagement {
         }
     }
 
+    /// The engagement of a run of unit `story_id` on the ACTIVE project.
+    pub fn for_unit(projects: &ProjectStore, uow: &crate::uow::UowStore, story_id: &str) -> Self {
+        Self::active(projects, uow.repo_for(story_id).as_deref())
+    }
+
     /// The engagement of a run on project `project_id`, working in `repo`.
     pub fn of(projects: &ProjectStore, project_id: Option<&str>, repo: Option<&str>) -> Self {
         Self {

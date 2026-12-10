@@ -259,8 +259,8 @@ fn refuse_held_run(
     story_id: &str,
     run: crate::client_run_hold::HeldRun,
 ) -> Result<(), crate::client_run_hold::RunRefusal> {
-    let unit_repo = state.uow.repo_for(story_id);
-    crate::client_run_hold::RunEngagement::active(&state.projects, unit_repo.as_deref()).refuse(run)
+    crate::client_run_hold::RunEngagement::for_unit(&state.projects, &state.uow, story_id)
+        .refuse(run)
 }
 
 /// Shared machinery for kicking ONE single gated investigation-agent run: resolve the

@@ -240,6 +240,163 @@ async fn a_client_repository_story_not_stored_yet_is_refused_before_anything_sta
     }
 }
 
+/// A unit keeps the engagement of the project that made it (EM ruling, round 2 on PR 938). A
+/// client engagement that lists no repository makes a native unit with no repository; the
+/// operator then switches to an internal project (a stale tab, a direct call). Every start route
+/// and the clarification resume still refuse it: no run, the stage still Intake.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_unit_made_under_a_client_engagement_is_refused_under_an_internal_project() {
+    let empty = TempDir::new().unwrap();
+    let _path = camerata_test_env::EnvGuard::set("PATH", empty.path().to_str().unwrap());
+    for (run, uri, body, mode) in starts() {
+        let rig = rig(OWN_REPO);
+        let p = &rig.state.projects;
+        p.update(&rig.client, |p| p.repos.clear()).unwrap();
+        p.set_active(&rig.client);
+        let unit = rig
+            .state
+            .uow
+            .create_native(None, Some(rig.client.clone()))
+            .unwrap();
+        let key = unit.story_id.clone();
+        assert_eq!(
+            rig.state.uow.repo_for(&key),
+            None,
+            "the unit names no repository"
+        );
+        p.set_active(&rig.internal);
+        let uri = uri.replace(UNIT, &key);
+        let (status, json) = call(&rig.state, &uri, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{uri}: {json}");
+        assert_eq!(json["refused"], REFUSED, "{uri}: {json}");
+        assert_eq!(
+            json["message"],
+            notice(run, HoldCause::ClientEngagement),
+            "{uri}: {json}"
+        );
+        assert!(
+            rig.state
+                .runs
+                .latest_run_for_story_and_mode(&key, mode)
+                .is_none(),
+            "{uri}: a run was created"
+        );
+        assert_eq!(
+            rig.state.uow.get(&key).map(|u| u.stage),
+            Some(crate::lifecycle::UowStage::Intake),
+            "{uri}: the unit's stage moved"
+        );
+    }
+
+    // The clarification resume: an investigation of that unit parked on a question.
+    let rig = rig(OWN_REPO);
+    let p = &rig.state.projects;
+    p.update(&rig.client, |p| p.repos.clear()).unwrap();
+    p.set_active(&rig.client);
+    let key = rig
+        .state
+        .uow
+        .create_native(None, Some(rig.client.clone()))
+        .unwrap()
+        .story_id;
+    p.set_active(&rig.internal);
+    let run_id = rig
+        .state
+        .runs
+        .create(&key, "investigation", crate::run::RunKind::Watched);
+    let asked = rig.state.clarifications.post(&key, "Which one?", "agent");
+    rig.state.clarify_resume.put(
+        &asked.id,
+        crate::clarify_resume::ClarifyResumeContext {
+            run_id: run_id.clone(),
+            story_id: key.clone(),
+            story_title: "A story".to_string(),
+            story_desc: String::new(),
+            model: "claude-sonnet-5".to_string(),
+            phase: crate::clarify_resume::PausedPhase::Investigation,
+            original_task: "Investigate.".to_string(),
+            asked_question: "Which one?".to_string(),
+        },
+    );
+    let uri = format!("/api/clarifications/{}/answer", asked.id);
+    let (status, json) = call(
+        &rig.state,
+        &uri,
+        serde_json::json!({ "answer": "The first one.", "answered_by": "me" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{uri}: {json}");
+    // The resume runs in a spawned task: wait for it to end the run.
+    for _ in 0..500 {
+        if rig.state.runs.get(&run_id).is_some_and(|r| r.done) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let got = rig.state.runs.get(&run_id).expect("the run exists");
+    assert!(got.done, "the resume ended the run");
+    assert_eq!(
+        got.failure_reason.as_deref(),
+        Some(notice(HeldRun::Investigation, HoldCause::ClientEngagement).as_str()),
+        "the resume was not refused: {:?}",
+        got.events.iter().map(|e| &e.detail).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        rig.state.uow.get(&key).map(|u| u.stage),
+        Some(crate::lifecycle::UowStage::Intake),
+        "the resume moved the stage"
+    );
+}
+
+/// A unit whose making project was deleted cannot be placed, so it refuses; a scope repository a
+/// client engagement lists refuses under an internal project; the unit of an internal project
+/// passes (EM ruling, round 2 on PR 938).
+#[test]
+fn the_decision_reads_the_unit_project_and_its_scope() {
+    let rig = rig(OWN_REPO);
+    let p = &rig.state.projects;
+    p.set_active(&rig.internal);
+    let refuse = |story: &str| {
+        RunEngagement::for_unit(p, &rig.state.uow, story)
+            .refuse(HeldRun::Investigation)
+            .map_err(|r| r.cause)
+    };
+    let own = rig
+        .state
+        .uow
+        .create_native(None, Some(rig.internal.clone()))
+        .unwrap()
+        .story_id;
+    assert_eq!(refuse(&own), Ok(()));
+    let gone = rig
+        .state
+        .uow
+        .create_native(None, Some("proj-gone".to_string()))
+        .unwrap()
+        .story_id;
+    assert_eq!(refuse(&gone), Err(HoldCause::EngagementUnknown));
+    // An Intake scope over two repositories names no single repository, so `repo()` is `None`;
+    // the client engagement's one still refuses.
+    rig.state
+        .uow
+        .set_intake_repos(
+            &own,
+            [OWN_REPO, CLIENT_REPO]
+                .into_iter()
+                .map(|r| crate::uow::RepoScope {
+                    repo: r.to_string(),
+                    branch: crate::uow::BranchMode::Existing {
+                        branch_name: "work".to_string(),
+                    },
+                })
+                .collect(),
+        )
+        .unwrap();
+    assert_eq!(rig.state.uow.repo_for(&own), None);
+    assert_eq!(refuse(&own), Err(HoldCause::ClientEngagement));
+}
+
 /// An internal project that also lists a client engagement's repository is refused for the
 /// investigation, which reads every repository of the project.
 #[tokio::test]
