@@ -2900,10 +2900,12 @@ development run, or turn off Client engagement in this project's Settings if thi
 development." No run starts, the unit's stage does not move and nothing is merged, committed or
 pushed. A resumed investigation that is refused ends as failed with the same sentence on its trail.
 
-**It is decided by the project and the repositories.** The run refuses when the open project is a
-client engagement, when the unit's repository or any repository the open project lists is also
-listed by a client engagement, when there is no open project and when the project list cannot be
-read. A unit repository that is not written as `owner/repo` refuses too.
+**It is decided by the project and the repositories.** The run refuses when the active project is
+a client engagement, when the unit was made in a client engagement (even if another project is
+active now), when the unit's repositories or any repository the active project lists are also
+listed by a client engagement, when there is no active project and when the project list cannot be
+read. A unit made in a project that has since been deleted refuses too, as does a unit repository
+that is not written as `owner/repo`.
 
 **Your own projects** (Client engagement turned off) work as before.
 

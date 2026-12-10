@@ -2004,10 +2004,10 @@ pub(crate) async fn answer_clarification(
                 let read_dirs = state.active_repo_dirs();
                 // #913: the run's project and the unit's repository, read now: a client
                 // engagement refuses the resume before the driver.
-                let unit_repo = state.uow.repo_for(&ctx.story_id);
-                let engagement = crate::client_run_hold::RunEngagement::active(
+                let engagement = crate::client_run_hold::RunEngagement::for_unit(
                     &state.projects,
-                    unit_repo.as_deref(),
+                    &state.uow,
+                    &ctx.story_id,
                 );
                 tokio::spawn(async move {
                     crate::investigation_run::resume_investigation_after_clarification(

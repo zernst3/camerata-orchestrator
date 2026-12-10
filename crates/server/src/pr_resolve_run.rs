@@ -269,6 +269,7 @@ pub async fn execute_pr_resolve_run(
     // checkout and the driver.
     if let Err(refusal) =
         crate::client_run_hold::RunEngagement::of(&projects, project_id.as_deref(), Some(&repo))
+            .with_unit(&uow, &story_id)
             .refuse(crate::client_run_hold::HeldRun::PrResolve)
     {
         fail(&runs, &uow, refusal.notice());

@@ -10684,12 +10684,17 @@ the governed path; only the development run runs on a client engagement.
 
 The one decision is `RunEngagement::refuse(run)` in `crates/server/src/client_run_hold.rs`. A
 `RunEngagement` holds the project store, the run's project (captured when the run is asked for:
-an id, no active project or a store that could not be read) and the unit's repository. It fails
-closed: no active project, an unreadable store, an unknown project id and a client engagement
-refuse; on an internal project the run refuses when the unit's repository or any repository the
-project lists is listed by a client engagement or when `ProjectStore::repo_listing` cannot tell
-(a client engagement entry that does not parse, a poisoned lock). A unit repository that is not a
-plain `owner/repo` after `client_delivery::normalize_repo` refuses. An unlisted repository on an
+an id, no active project or a store that could not be read), the unit's repository and, from
+`RunEngagement::for_unit` or `with_unit`, the project that made the unit (`UnitOfWork::project_id`)
+and every repository of its Intake scope. It fails closed: no active project, an unreadable store,
+an unknown project id and a client engagement refuse. A unit keeps the engagement of the project
+that made it: when that project is a client engagement the run refuses whichever project is
+active, and when it no longer exists the engagement is unknown and the run refuses. On an
+internal project the run refuses when the unit's repository, a repository of its Intake scope or
+any repository the project lists is listed by a client engagement or when
+`ProjectStore::repo_listing` cannot tell (a client engagement entry that does not parse, a
+poisoned lock). A unit or scope repository that is not a plain `owner/repo` after
+`client_delivery::normalize_repo` refuses. An unlisted repository on an
 internal project does not refuse: a run admits any repository, a delivery does not (#785).
 
 It is asked at every entry point, before any model call or git write:

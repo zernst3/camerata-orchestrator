@@ -2464,8 +2464,6 @@ async fn rerun_investigation_spawns_run_for_investigating_story_without_409() {
 
 // ── Evidence assembly (issue #53) ─────────────────────────────────────────
 
-/// Build a synthetic run with `n_denies` deny events and `n_allows` allow events,
-/// store it in the given `RunStore`, and return the run id.
 /// The seeded state with an internal project active. Investigation runs refuse on a client
 /// engagement or with no active project (#913), so the tests that start one need this.
 fn seeded_internal() -> AppState {
@@ -2480,6 +2478,8 @@ fn seeded_internal() -> AppState {
     state
 }
 
+/// Build a synthetic run with `n_denies` deny events and `n_allows` allow events,
+/// store it in the given `RunStore`, and return the run id.
 fn make_run(store: &RunStore, story: &str, n_allows: usize, n_denies: usize) -> String {
     let id = store.create(story, "scripted", crate::run::RunKind::Watched);
     for i in 0..n_denies {

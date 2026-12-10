@@ -33,10 +33,13 @@
 //! - no active project refuses (no setup says it is not client work);
 //! - a project that cannot be read refuses (the engagement kind is unknown);
 //! - a client engagement refuses;
-//! - on an internal project, the run refuses when the unit's repository or any repository the
-//!   project lists is also listed by a client engagement, or when that cannot be read (the store,
-//!   or a client engagement entry that does not parse). A unit repository that is not a plain
-//!   `owner/repo` refuses too. A repository no project lists does not refuse on an internal
+//! - a unit keeps the engagement of the project that made it: when that project is a client
+//!   engagement the run refuses under any active project, and when it no longer exists the
+//!   engagement is unknown, so it refuses;
+//! - on an internal project, the run refuses when the unit's repository, any repository of its
+//!   Intake scope or any repository the project lists is also listed by a client engagement, or
+//!   when that cannot be read (the store, or a client engagement entry that does not parse). A
+//!   unit or scope repository that is not a plain `owner/repo` refuses too. A repository no project lists does not refuse on an internal
 //!   project: a run admits any repository, a delivery does not.
 //!
 //! # The refusal
@@ -187,6 +190,12 @@ pub struct RunEngagement {
     project: RunProject,
     /// The unit's repository, when the run has one.
     repo: Option<String>,
+    /// The project that made the unit, when the unit records one (a native unit or a draft).
+    /// A unit keeps that project's engagement whichever project is active later.
+    unit_project: Option<String>,
+    /// Every repository of the unit's Intake scope. With more than one, the unit names no
+    /// single repository, so they are read here one by one.
+    scope_repos: Vec<String>,
 }
 
 /// The run's project, as found when the run was asked for.
@@ -215,12 +224,36 @@ impl RunEngagement {
             projects: projects.clone(),
             project,
             repo: repo.map(str::to_string),
+            unit_project: None,
+            scope_repos: Vec::new(),
         }
     }
 
-    /// The engagement of a run of unit `story_id` on the ACTIVE project.
+    /// The engagement of a run of unit `story_id` on the ACTIVE project: the unit's repository,
+    /// the project that made it and its Intake scope. Reads without creating a unit.
     pub fn for_unit(projects: &ProjectStore, uow: &crate::uow::UowStore, story_id: &str) -> Self {
-        Self::active(projects, uow.repo_for(story_id).as_deref())
+        Self::active(projects, uow.repo_for(story_id).as_deref()).with_unit(uow, story_id)
+    }
+
+    /// Add what unit `story_id` itself says about its engagement: the project that made it and
+    /// every repository of its Intake scope. Reads without creating a unit.
+    #[must_use]
+    pub fn with_unit(mut self, uow: &crate::uow::UowStore, story_id: &str) -> Self {
+        let unit = uow.get_or_default(story_id);
+        self.unit_project = unit
+            .project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        self.scope_repos = unit
+            .intake
+            .repos
+            .iter()
+            .map(|scope| scope.repo.trim().to_string())
+            .filter(|repo| !repo.is_empty())
+            .collect();
+        self
     }
 
     /// The engagement of a run on project `project_id`, working in `repo`.
@@ -232,6 +265,8 @@ impl RunEngagement {
                 None => RunProject::NoActiveProject,
             },
             repo: repo.map(str::to_string),
+            unit_project: None,
+            scope_repos: Vec::new(),
         }
     }
 
@@ -252,11 +287,23 @@ impl RunEngagement {
         if project.client_engagement {
             return refused(HoldCause::ClientEngagement);
         }
-        // The repositories: the unit's own (which must be a plain owner/repo) and every one the
+        // The project that made the unit: a unit keeps its engagement when another project is
+        // active. One that no longer exists cannot be placed, so it refuses.
+        if let Some(unit_project) = self.unit_project.as_deref() {
+            if unit_project != project.id {
+                match self.projects.get(unit_project) {
+                    None => return refused(HoldCause::EngagementUnknown),
+                    Some(p) if p.client_engagement => return refused(HoldCause::ClientEngagement),
+                    Some(_) => {}
+                }
+            }
+        }
+        // The repositories: the unit's own and every one of its Intake scope (each must be a
+        // plain owner/repo: one that is not cannot be checked, so it refuses) and every one the
         // project lists (one it lists that does not parse is skipped, as the store's own listing
         // does for an internal project).
         let mut repos: Vec<String> = Vec::new();
-        if let Some(repo) = self.repo.as_deref() {
+        for repo in self.repo.iter().chain(self.scope_repos.iter()) {
             let normalized = crate::client_delivery::normalize_repo(repo);
             if camerata_api_types::uow::validate_repo_name(&normalized).is_err() {
                 return refused(HoldCause::EngagementUnknown);

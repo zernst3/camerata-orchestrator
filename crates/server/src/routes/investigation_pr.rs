@@ -308,10 +308,10 @@ pub(crate) async fn spawn_investigation_agent_run(
     // window for the investigation agent (cwd stays the primary `repo_dir`; each repo is
     // added read-only via `--add-dir`).
     let read_dirs = state.active_repo_dirs();
-    // #913: the run's project and the unit's repository, checked again at the run's start.
-    let unit_repo = state.uow.repo_for(story_id);
+    // #913: the run's project, the unit's repository, the project that made it and its Intake
+    // scope, checked again at the run's start.
     let engagement =
-        crate::client_run_hold::RunEngagement::active(&state.projects, unit_repo.as_deref());
+        crate::client_run_hold::RunEngagement::for_unit(&state.projects, &state.uow, story_id);
 
     // Create a run the UI can poll, then kick the single gated investigation agent.
     let run_id = state
@@ -744,7 +744,8 @@ pub(crate) async fn uow_update_branch(
             .unwrap_or_default();
         // #913: the run's project and repository, checked again at the run's start.
         let engagement =
-            crate::client_run_hold::RunEngagement::active(&state.projects, Some(&repo));
+            crate::client_run_hold::RunEngagement::active(&state.projects, Some(&repo))
+                .with_unit(&state.uow, &story_id);
         // LIFECYCLE-1: register the abort handle so a Stop can reap a run blocked inside the
         // live agent subprocess (kill_on_drop). Cleared when the run finishes.
         let runs_for_clear = state.runs.clone();
