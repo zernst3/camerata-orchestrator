@@ -4986,7 +4986,7 @@ no schedule is saved and no scheduled inspection runs until it is.
 | Container timeout | 120 minutes | Travels | The longest a cloud container may run one piece of work. |
 | Work in progress | 5 | Travels | The most pieces of work started and not yet finished at once. |
 | Usage line | 90 percent | Travels | The share of the week's usage after which no new piece starts. |
-| Rename limit | 1000 files | Travels | The most removed and added files git pairs up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. |
+| Rename limit | 1000 files | Travels | The most removed and added files paired up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. A high value can make a comparison take long: the search grows with the square of the files. |
 | Importer files | 50 files | Travels | The most files that did not change a re-inspection also reads because they import a changed file, when **Also read files that import a changed file** is ticked. Past it the re-inspection refuses: raise the limit or untick the box. |
 
 Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs

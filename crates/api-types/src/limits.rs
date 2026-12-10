@@ -61,9 +61,9 @@ pub const AGENTS_AT_ONCE_HELP: &str = "Counts runs. A run that starts helper age
      #664 will count every agent.";
 
 /// The Rename limit row's help line (PO ruling on #427): what it bounds and what to do past it.
-pub const RENAME_LIMIT_HELP: &str = "The most removed and added files git pairs up to find \
+pub const RENAME_LIMIT_HELP: &str = "The most removed and added files paired up to find \
      renamed files when a re-inspection compares two commits. Past it the re-inspection refuses: \
-     compare closer commits.";
+     compare closer commits. A high value can make a comparison take long.";
 
 /// The Importer files row's help line (#791): what it bounds and what happens past it.
 pub const IMPORTER_FILES_HELP: &str = "The most files that did not change a re-inspection also \
@@ -1005,7 +1005,7 @@ impl Limits {
         as_count(self.run.loop_guard)
     }
 
-    /// Rename limit: the most removed and added files git pairs up to find renamed files when a
+    /// Rename limit: the most removed and added files paired up to find renamed files when a
     /// re-inspection compares two commits.
     pub fn rename_limit(&self) -> u64 {
         self.run.rename_limit
