@@ -274,7 +274,7 @@ fn the_popover_change_and_the_rule_options_view_stage_overrides() {
     );
     // Only one view button is lit while the view is open.
     let lit = stack.js_string(
-        "[...document.querySelectorAll('.triage-tab.active')].map(e => e.textContent.trim()).join(' | ')",
+        "[...document.querySelectorAll('.triage-switch .triage-tab.active')].map(e => e.textContent.trim()).join(' | ')",
     );
     assert_eq!(
         lit.matches('|').count(),
