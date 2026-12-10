@@ -1740,7 +1740,7 @@ impl ScanReport {
     /// merges (all inside [`audit_repos`]), the scan-time external-tool preview pass
     /// (`crate::merge_scan_preview`), the dependency audit, and the evidence-of-violation gate
     /// (`crate::report_export::apply_evidence_gate`) — see each of those call sites in
-    /// `lib.rs`'s `onboard_audit`/`onboard_audit_start` and `camerata-cli`'s
+    /// `lib.rs`'s `start_audit_job` and `camerata-cli`'s
     /// `run_inspect_with_key_presence` for the exact order.
     ///
     /// This is a type-level guarantee, not a convention: [`crate::report_export::

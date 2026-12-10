@@ -3495,7 +3495,7 @@ evidence the seal holds.
 
 `seal()` must be called as the LAST step of a scan pipeline. The exact ordering of
 the row-adding passes is documented on `ScanReport::seal`'s own doc comment and is
-observable at the call sites in `lib.rs`'s `onboard_audit` / `onboard_audit_start`
+observable at the call sites in `lib.rs`'s `start_audit_job` (the app's scan job)
 and `camerata-cli`'s `run_inspect_with_key_presence`.
 
 One more pre-seal gate runs alongside the evidence gate:
@@ -4523,7 +4523,7 @@ thing:
 - **`README.txt`**, the orientation note.
 
 **Vulnerability intelligence on dependency rows** (`crates/server/src/vuln_intel.rs`). After the
-osv-scanner pass over every repo, `onboard_audit`, `onboard_audit_start` and `camerata inspect`
+osv-scanner pass over every repo, the app's scan job (`start_audit_job`) and `camerata inspect`
 each call `vuln_intel::enrich_dependency_findings` once over the rows that pass added (one
 implementation for the desktop app and the CLI). It fetches two deterministic feeds, nothing
 scraped: the CISA KEV catalog (JSON) and the FIRST.org EPSS API, queried by CVE in batches of
@@ -4602,8 +4602,7 @@ lines "Runtime end-of-life data unavailable in this scan" and "Runtime vulnerabi
 unavailable in this scan", and a clean runtime produces no finding and no claim. The two rules are
 emit-only (`inspectable = false`): they never enter the AI pass or the scan ledger, so they can
 never be listed as verified clean. The pass runs before `enrich_dependency_findings` at each of the
-three scan call sites (`onboard_audit`, `onboard_audit_start`, `camerata inspect`). Tests use the
-recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
+two scan call sites (`start_audit_job` and `camerata inspect`). Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
 
 **The workbook is partitioned by finding KIND**, which replaced a single flat
 findings sheet on 2026-10-11. A row renders where its own columns mean something,
