@@ -101,7 +101,8 @@ fn the_projects_home_lists_a_run_outside_every_project_and_deletes_its_session_f
     );
     let line = stack.text(".outside-run-line");
     assert!(
-        line.contains("on acme/widget: complete. Claude Code subscription, command line."),
+        // The seed creates the run and lets it go unfinished, so it reads interrupted.
+        line.contains("on acme/widget: interrupted. Claude Code subscription, command line."),
         "{line}"
     );
     assert_eq!(
