@@ -12359,7 +12359,19 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   stamps its own writes. Its hook (`stack.pack_sample()`) commits a client's edit to the clone and
   re-runs the token-free check at the new commit: a deterministic-only re-inspection through the
   server's own start route, which is where the pack's check runs (#554). A client inspection
-  refuses to start on a build with uncommitted changes, so the hook needs a committed build. A watchdog
+  refuses to start on a build with uncommitted changes, so the hook needs a committed build. The
+  Fix tier's lane (#789) has its own test binary too (`crates/ui/tests/clickthrough_fix_tier.rs`):
+  one walk of the whole Fix tier owner flow (section 2 of the Fix tier flow on #247) on the made-up
+  sample `acme-shop-planted` (two repositories, seven Fixes, one excluded, one needing a decision,
+  one Family that edits a test, one conflicting pair). Its seed, `Seed::ShopPlanted`, makes the
+  client project through the server's own routes, inspects both clones with the deterministic
+  checks only, decides each row the release gate holds and saves the results as the project's
+  onboarding draft. Its stub script builder plans the Families with the real planner (#668) and
+  says what the stubbed model and code host answer; its unit tests run in CI
+  (`crates/ui/tests/fix_tier_script.rs`), with real git for the merge checks. A step that is not
+  built yet stops the walk with a sentence naming the step and its issue; it never skips. The walk
+  is a ratchet: `#[should_panic]` on the step it stops at today, moved forward by each Fix story
+  that makes a step clickable, so the Mac gate stays green. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 **The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
