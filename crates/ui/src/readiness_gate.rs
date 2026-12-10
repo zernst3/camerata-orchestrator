@@ -298,6 +298,14 @@ pub fn ResolveModal(
                     {
                         let repo_id = repo.repo.clone();
                         let prompt = resolve_prompt_text(&repo_id);
+                        // #834: a saved folder that is there but is not the repository's root.
+                        let not_root = repo.root.as_deref().map(|root| {
+                            camerata_ui_core::readiness::not_root_text(
+                                &repo.path,
+                                root,
+                                "Select existing clone\u{2026} and pick",
+                            )
+                        });
                         let is_busy = busy_repo().as_deref() == Some(repo_id.as_str());
                         let err = link_error()
                             .filter(|(r, _)| r == &repo_id)
@@ -311,7 +319,11 @@ pub fn ResolveModal(
                         rsx! {
                             div { key: "{repo_id}", class: "readiness-repo",
                                 p { class: "readiness-repo-name", "{repo_id}" }
-                                p { class: "readiness-repo-prompt", "{prompt}" }
+                                if let Some(line) = not_root {
+                                    p { class: "readiness-repo-prompt readiness-repo-not-root", "{line}" }
+                                } else {
+                                    p { class: "readiness-repo-prompt", "{prompt}" }
+                                }
                                 div { class: "readiness-repo-actions",
                                     // ── Clone → pick a destination parent, reuse checkout ──
                                     button {

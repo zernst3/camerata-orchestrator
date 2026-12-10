@@ -50,14 +50,17 @@ fn folders(saved: impl Fn(&Path) -> PathBuf) -> (Folders, String) {
     for d in [&f.data, &f.state, &f.home] {
         std::fs::create_dir_all(d).unwrap();
     }
-    let state = camerata_server::AppState::from_data_dir(&f.data.join("camerata"));
-    let project = state
-        .projects
+    // The app's own stores in its data folder, as the app keeps them.
+    let store = f.data.join("camerata");
+    std::fs::create_dir_all(&store).unwrap();
+    let projects = camerata_server::project::ProjectStore::load_or_new(store.join("projects.json"));
+    let project = projects
         .create("Acme Portal", vec!["acme/widgets".to_string()])
         .unwrap();
     // Written straight into the settings, the way a build before #788 could save it: the app's
     // routes refuse a subfolder now.
-    state.settings.set_repo_path(
+    let settings = camerata_server::settings::SettingsStore::load_or_new(store.join("settings.json"));
+    settings.set_repo_path(
         "acme/widgets",
         Some(saved(&f.clone).to_string_lossy().into_owned()),
     );

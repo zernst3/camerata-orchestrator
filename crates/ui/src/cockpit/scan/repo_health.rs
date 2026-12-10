@@ -101,6 +101,10 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
         .filter(|r| !r.resolved && !r.source_deleted)
         .count();
     let deleted = repos.iter().filter(|r| r.source_deleted).count();
+    // #834: a saved folder inside its repository, not its root (saved before #788).
+    let not_root = repos
+        .iter()
+        .any(|r| !r.resolved && !r.source_deleted && r.root.is_some());
     rsx! {
         div { class: "repo-health",
             if broken == 0 && deleted == 0 {
@@ -109,6 +113,9 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                 div { class: "repo-health-warn",
                     span { class: "repo-health-warn-h", "⚠ {broken} repo path(s) need resolving" }
                     p { class: "section-hint", "These repos don't point at a local git checkout on this machine (common right after importing a project). Resolve each before working on it." }
+                    if not_root {
+                        p { class: "section-hint", "{camerata_ui_core::readiness::NOT_ROOT_HINT}" }
+                    }
                 }
             }
             for r in repos.iter() {
@@ -118,6 +125,14 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                     let reason = r.reason.clone();
                     let path = r.path.clone().unwrap_or_default();
                     let source_deleted = r.source_deleted;
+                    // #834: the saved folder and the root it is inside, named on the row.
+                    let not_root_line = r.root.as_deref().map(|root| {
+                        camerata_ui_core::readiness::not_root_text(
+                            &path,
+                            root,
+                            "Click Resolve\u{2026} and pick",
+                        )
+                    });
                     let deleted_block = camerata_ui_core::readiness::ScanBlock {
                         repos: vec![(r.repo.clone(), r.deleted_at.clone().unwrap_or_default())],
                     };
@@ -132,7 +147,11 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                             } else if resolved {
                                 span { class: "repo-health-path", "{path}" }
                             } else {
-                                span { class: "repo-health-reason", "{reason}" }
+                                if let Some(line) = not_root_line {
+                                    span { class: "repo-health-reason repo-health-not-root", "{line}" }
+                                } else {
+                                    span { class: "repo-health-reason", "{reason}" }
+                                }
                                 button {
                                     class: "btn-edit-sm",
                                     "data-control": super::repo_picker::mark::RESOLVE,

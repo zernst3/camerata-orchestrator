@@ -10,48 +10,18 @@
 //! The command exits 1 when any repo needs attention or the store cannot be read, so a script can
 //! stop before it starts an inspection the app would refuse.
 
-use serde::Serialize;
-
+use camerata_server::client_source::resolution::{health_report, ProjectHealth};
 use camerata_server::workspace::RepoResolution;
 use camerata_server::AppState;
 
-/// One project's repos, as repo health resolves them.
-#[derive(Serialize)]
-pub struct ProjectHealth {
-    pub id: String,
-    pub name: String,
-    pub repos: Vec<RepoResolution>,
-}
-
-/// The repo health of `project` (every project when `None`) in the app's store under `state`.
-/// `Err` names an unknown project.
-pub async fn report(state: &AppState, project: Option<&str>) -> Result<Vec<ProjectHealth>, String> {
-    let projects = match project {
-        Some(id) => vec![state
-            .projects
-            .get(id)
-            .ok_or_else(|| format!("there is no project {id} in the app."))?],
-        None => state.projects.list(),
-    };
-    let mut out = Vec::with_capacity(projects.len());
-    for p in projects {
-        let repos = camerata_server::client_source::resolution::resolve_all(state, &p).await;
-        out.push(ProjectHealth {
-            id: p.id.clone(),
-            name: p.name.clone(),
-            repos,
-        });
-    }
-    Ok(out)
-}
-
-/// [`report`] over the app's store in its data folder.
+/// The repo health of `project` (every project when `None`) over the app's store in its data
+/// folder. `Err` names what could not be read.
 pub async fn report_here(project: Option<&str>) -> Result<Vec<ProjectHealth>, String> {
     let dir = camerata_server::app_dirs::camerata_dir().ok_or_else(|| {
         "the app's data folder cannot be found; set CAMERATA_DATA_DIR to it.".to_string()
     })?;
     let state = AppState::from_data_dir(&dir);
-    report(&state, project).await
+    health_report(&state, project).await
 }
 
 /// Whether a repo needs attention: it does not resolve, and its source was not deleted on purpose
