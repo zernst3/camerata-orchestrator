@@ -106,9 +106,11 @@ fn the_rows_with_a_second_page_are_the_ones_read_from_two_pages() {
             // The Bedrock row's second page is its Mantle client's source.
             (SdkLang::Ecma, "@anthropic-ai/bedrock-sdk", 2),
             (SdkLang::Ecma, "@anthropic-ai/vertex-sdk", 1),
-            (SdkLang::Ecma, "@anthropic-ai/aws-sdk", 1),
-            (SdkLang::Ecma, "@anthropic-ai/foundry-sdk", 1),
-            (SdkLang::Ecma, "@anthropic-ai/google-cloud-sdk", 1),
+            // The three clients that extend `Anthropic` also cite the main SDK's changelog for
+            // the legacy `completions` they keep (#872).
+            (SdkLang::Ecma, "@anthropic-ai/aws-sdk", 2),
+            (SdkLang::Ecma, "@anthropic-ai/foundry-sdk", 2),
+            (SdkLang::Ecma, "@anthropic-ai/google-cloud-sdk", 2),
             (SdkLang::Python, "anthropic", 1),
         ]
     );

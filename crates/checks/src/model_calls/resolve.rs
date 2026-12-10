@@ -191,6 +191,15 @@ pub(crate) fn overridden_by_spread(name: &str, key: &str) -> ModelId {
     ))
 }
 
+/// An object member whose key the code computes (`[key]: ...`, a Python dict key that is not a
+/// string literal) follows the model key, so it can replace the model id (#872).
+pub(crate) fn computed_key() -> ModelId {
+    not_determined(
+        "a later key in the same object is one the code computes when it runs, which can replace \
+         the model id, so it is not determined",
+    )
+}
+
 pub(crate) fn request_built_elsewhere() -> ModelId {
     not_determined(
         "the request is built outside this call, so the model id it carries is not determined",
@@ -246,6 +255,14 @@ pub(crate) fn client_or_other_object() -> Fact<String> {
         "the variable may hold an SDK client or another object, and the code chooses which at \
          runtime, so the provider is not determined",
     )
+}
+
+/// The client is a class of a listed SDK that the table does not list (#872).
+pub(crate) fn unlisted_class(class: &str, module: &str) -> Fact<String> {
+    provider_not_determined(format!(
+        "the client is `{class}` from `{module}`, a class the table of SDKs does not list, so \
+         the provider is not determined; the call is recognized by the shape of its SDK's methods"
+    ))
 }
 
 pub(crate) fn several_sdks() -> Fact<String> {

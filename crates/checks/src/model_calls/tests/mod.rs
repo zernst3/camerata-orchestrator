@@ -11,6 +11,7 @@ mod review_clients;
 mod review_round3;
 mod review_values;
 mod sample;
+mod silent_drops;
 
 use super::*;
 use crate::ai_app::inventory::{CallSite, ModelId, Operation};

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::ecma_values::{self as values, Names};
-use super::receiver::{self, ClientBinding};
+use super::receiver::{self, ClientBinding, Held, UnlistedClass};
 use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
 use super::table::{self, Client, Sdk, SdkLang, Shape};
@@ -254,9 +254,9 @@ struct File<'s, 't> {
     source: &'s str,
     imports: Imports,
     names: Names<'t>,
-    /// Clients by the expression they are stored in. `None` marks a construction of an imported
-    /// class that is not an SDK client.
-    clients: Scoped<Option<ClientBinding>>,
+    /// Clients by the expression they are stored in: a listed client, an unlisted class of a
+    /// listed SDK, or an imported class that is not an SDK's.
+    clients: Scoped<Held>,
     factories: HashMap<String, FactoryBinding>,
 }
 
@@ -301,34 +301,41 @@ impl<'s, 't> File<'s, 't> {
             }
             return;
         }
-        let binding = match self.client_of(node) {
-            Some((sdk, client)) => Some(ClientBinding {
-                sdk,
-                client,
-                base_url: values::has_option(node, &["baseURL"], self.source),
-            }),
-            // An imported class that is not an SDK client: its methods are known not to be
-            // model calls. A class the file defines itself stays open to the shape rule.
-            None if self.constructs_import(node) => None,
-            None => return,
+        // A class the file defines itself is not stored: it stays open to the shape rule.
+        let Some(held) = self.held_of(node) else {
+            return;
         };
         let visible = visible_range(node, &key, self.source);
-        self.clients.insert(key, visible, binding);
+        self.clients.insert(key, visible, held);
     }
 
-    /// Whether a `new` expression constructs an imported class that is known not to be an SDK
-    /// client. A class imported from a module a table row lists, or from a listed vendor's npm
-    /// scope (`@anthropic-ai/`), is not known: the next cloud client the SDK adds stays open to
-    /// the shape rule instead of being dropped.
-    fn constructs_import(&self, construction: Node<'_>) -> bool {
-        construction
-            .child_by_field_name("constructor")
-            .is_some_and(|callee| {
-                let (base, segments) = chain(callee, self.source);
-                // The module object itself (`new genai()` on a `require`) is no class at all.
-                self.qualify(&base, &segments)
-                    .is_some_and(|(module, path)| path.is_empty() || !from_listed_sdk(&module))
-            })
+    /// What a `new` expression of an imported class makes: a listed client; an unlisted class
+    /// of a module a table row lists, or of a listed vendor's npm scope (`@anthropic-ai/`), which
+    /// is read against its vendor's rows so the next cloud client an SDK adds is not dropped
+    /// (#872); or a class that is not an SDK's. `None` for a class the file defines itself.
+    fn held_of(&self, construction: Node<'_>) -> Option<Held> {
+        if let Some((sdk, client)) = self.client_of(construction) {
+            return Some(Held::Client(ClientBinding {
+                sdk,
+                client,
+                base_url: values::has_option(construction, &["baseURL"], self.source),
+            }));
+        }
+        if construction.kind() != "new_expression" {
+            return None;
+        }
+        let callee = construction.child_by_field_name("constructor")?;
+        let (base, segments) = chain(callee, self.source);
+        let (module, path) = self.qualify(&base, &segments)?;
+        // The module object itself (`new genai()` on a `require`) is no class at all.
+        if path.is_empty() || !from_listed_sdk(&module) {
+            return Some(Held::Other);
+        }
+        Some(Held::Unlisted(UnlistedClass {
+            class: path.join("."),
+            rows: listed_rows(&module),
+            module,
+        }))
     }
 
     /// A Vercel AI SDK provider factory call (`createOpenAI({...})`).
@@ -370,13 +377,8 @@ impl<'s, 't> File<'s, 't> {
             Base::Name(name) => Some(name.clone()),
             Base::This => Some("this".to_string()),
             Base::Inline(inline) => {
-                let (sdk, client) = self.client_of(*inline)?;
-                let binding = ClientBinding {
-                    sdk,
-                    client,
-                    base_url: values::has_option(*inline, &["baseURL"], self.source),
-                };
-                return self.client_method(node, &[Some(binding)], &segments.join("."));
+                let held = self.held_of(*inline)?;
+                return self.client_method(node, &[held], &segments.join("."));
             }
         };
         let receiver_key = receiver_key?;
@@ -405,14 +407,9 @@ impl<'s, 't> File<'s, 't> {
         self.by_shape(node, &segments)
     }
 
-    /// A method `path` on a receiver that holds one of `bindings` ([`receiver::method_on`]).
-    fn client_method(
-        &self,
-        node: Node<'t>,
-        bindings: &[Option<ClientBinding>],
-        path: &str,
-    ) -> Option<Recognized> {
-        let call = receiver::method_on(bindings, path)?;
+    /// A method `path` on a receiver that holds one of `held` ([`receiver::method_on`]).
+    fn client_method(&self, node: Node<'t>, held: &[Held], path: &str) -> Option<Recognized> {
+        let call = receiver::method_on(held, path)?;
         let mut found = self.bound(node, call.sdk, call.shape, call.provider);
         found.library = call.library;
         found.operation = call.operation;
@@ -585,16 +582,28 @@ fn visible_range(node: Node<'_>, key: &str, source: &str) -> std::ops::Range<usi
 
 /// Whether `module` is one a table row lists, or is inside the npm scope of one (`@anthropic-ai/`).
 fn from_listed_sdk(module: &str) -> bool {
-    let scope = |m: &str| {
-        m.starts_with('@')
-            .then(|| m.split('/').next().unwrap_or(m).to_string())
+    !listed_rows(module).is_empty()
+}
+
+/// The rows an unlisted class of `module` is read against: the rows that list `module` itself,
+/// or, when none does, every row in its npm scope.
+fn listed_rows(module: &str) -> Vec<&'static Sdk> {
+    let own: Vec<&'static Sdk> = table::sdks_for(SdkLang::Ecma)
+        .filter(|sdk| sdk.modules.contains(&module))
+        .collect();
+    if !own.is_empty() {
+        return own;
+    }
+    let Some((scope, _)) = module.split_once('/').filter(|_| module.starts_with('@')) else {
+        return Vec::new();
     };
-    let wanted = scope(module);
-    table::sdks_for(SdkLang::Ecma).any(|sdk| {
-        sdk.modules
-            .iter()
-            .any(|m| *m == module || (wanted.is_some() && scope(m) == wanted))
-    })
+    table::sdks_for(SdkLang::Ecma)
+        .filter(|sdk| {
+            sdk.modules
+                .iter()
+                .any(|m| m.split_once('/').is_some_and(|(s, _)| s == scope))
+        })
+        .collect()
 }
 
 /// Whether `function` declares the variable `name` itself: a parameter, or a `let`, `const` or

@@ -215,6 +215,26 @@ const CHECKED_ON: &str = "2026-12-06";
 /// The date the rows the round 1 review named were checked again, each against its own page.
 const RECHECKED_ON: &str = "2026-12-07";
 
+/// The date the rows for the image, audio and moderation endpoints (#836) and the legacy
+/// completions of the cloud clients (#872) were checked, each against its own page.
+const THIRD_CHECKED_ON: &str = "2026-12-10";
+
+/// Every date a row was checked on. A row's date is one of these.
+#[cfg(test)]
+pub const CHECK_DATES: &[&str] = &[CHECKED_ON, RECHECKED_ON, THIRD_CHECKED_ON];
+
+const fn checked_again(source: &'static str) -> Checked {
+    Checked::Fetched {
+        date: THIRD_CHECKED_ON,
+        source,
+    }
+}
+
+/// The main SDK's changelog: its Text Completions entries (deprecated, still shipped) up to
+/// 0.137.0, the last release below 1.0.0.
+const ANTHROPIC_TS_CHANGELOG: Checked =
+    checked_again("https://github.com/anthropics/anthropic-sdk-typescript/blob/main/CHANGELOG.md");
+
 const fn fetched(source: &'static str) -> Checked {
     Checked::Fetched {
         date: CHECKED_ON,
@@ -273,9 +293,9 @@ const ANTHROPIC_JS_METHODS: &[Shape] = &[
     generation("completions.create", MODEL_KEY),
 ];
 
-/// The cloud clients of the JavaScript SDK (Bedrock and its Mantle client, Vertex, AWS, Foundry and
-/// Google Cloud) carry the main SDK's `messages` and `beta`
-/// resources (their `client.ts`), with no `completions`.
+/// The Bedrock (with its Mantle client) and Vertex clients of the JavaScript SDK extend
+/// `BaseAnthropic` and carry the main SDK's `messages` and `beta` resources (their `client.ts`),
+/// with no `completions`.
 const ANTHROPIC_HOSTED_JS_METHODS: &[Shape] = &[
     generation("messages.create", MODEL_KEY),
     generation("messages.stream", MODEL_KEY),
@@ -285,6 +305,25 @@ const ANTHROPIC_HOSTED_JS_METHODS: &[Shape] = &[
     generation("beta.messages.parse", MODEL_KEY),
     agent_run("messages.toolRunner", MODEL_KEY),
     agent_run("beta.messages.toolRunner", MODEL_KEY),
+];
+
+/// The AWS, Foundry and Google Cloud clients extend `Anthropic` itself (`export class AnthropicAws
+/// extends Anthropic` in their `client.ts`), so they keep every resource of the installed
+/// `@anthropic-ai/sdk` they do not override. Below 1.0.0 that SDK has the legacy Text Completions
+/// resource (`completions`; the 0.137.0 package ships `resources/completions.js`, 1.0.0 does
+/// not), and the 0.x releases of these packages require it (`>=0.50.3 <1` and later `<1` ranges
+/// in their npm metadata, read 2026-12-10). Foundry overrides `messages` and `beta` without
+/// their `batches` and sets `models` to `undefined`; none of those are in the table.
+const ANTHROPIC_EXTENDED_JS_METHODS: &[Shape] = &[
+    generation("messages.create", MODEL_KEY),
+    generation("messages.stream", MODEL_KEY),
+    generation("messages.parse", MODEL_KEY),
+    generation("beta.messages.create", MODEL_KEY),
+    generation("beta.messages.stream", MODEL_KEY),
+    generation("beta.messages.parse", MODEL_KEY),
+    agent_run("messages.toolRunner", MODEL_KEY),
+    agent_run("beta.messages.toolRunner", MODEL_KEY),
+    generation("completions.create", MODEL_KEY),
 ];
 
 const ANTHROPIC_PY_METHODS: &[Shape] = &[
@@ -438,10 +477,13 @@ const SDKS: &[Sdk] = &[
     Sdk {
         provider: Some("anthropic"),
         clients: &[hosted_default("AnthropicAws"), hosted("AnthropicAws")],
-        methods: ANTHROPIC_HOSTED_JS_METHODS,
-        also: &[refetched(
-            "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/aws-sdk/src/index.ts",
-        )],
+        methods: ANTHROPIC_EXTENDED_JS_METHODS,
+        also: &[
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/aws-sdk/src/index.ts",
+            ),
+            ANTHROPIC_TS_CHANGELOG,
+        ],
         ..sdk(
             SdkLang::Ecma,
             &["@anthropic-ai/aws-sdk"],
@@ -453,10 +495,13 @@ const SDKS: &[Sdk] = &[
     Sdk {
         provider: Some("anthropic"),
         clients: &[hosted_default("AnthropicFoundry"), hosted("AnthropicFoundry")],
-        methods: ANTHROPIC_HOSTED_JS_METHODS,
-        also: &[refetched(
-            "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/foundry-sdk/src/index.ts",
-        )],
+        methods: ANTHROPIC_EXTENDED_JS_METHODS,
+        also: &[
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/foundry-sdk/src/index.ts",
+            ),
+            ANTHROPIC_TS_CHANGELOG,
+        ],
         ..sdk(
             SdkLang::Ecma,
             &["@anthropic-ai/foundry-sdk"],
@@ -468,10 +513,13 @@ const SDKS: &[Sdk] = &[
     Sdk {
         provider: Some("anthropic"),
         clients: &[hosted_default("AnthropicGoogleCloud"), hosted("AnthropicGoogleCloud")],
-        methods: ANTHROPIC_HOSTED_JS_METHODS,
-        also: &[refetched(
-            "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/google-cloud-sdk/src/index.ts",
-        )],
+        methods: ANTHROPIC_EXTENDED_JS_METHODS,
+        also: &[
+            refetched(
+                "https://github.com/anthropics/anthropic-sdk-typescript/blob/main/packages/google-cloud-sdk/src/index.ts",
+            ),
+            ANTHROPIC_TS_CHANGELOG,
+        ],
         ..sdk(
             SdkLang::Ecma,
             &["@anthropic-ai/google-cloud-sdk"],

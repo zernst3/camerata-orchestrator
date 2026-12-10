@@ -26,7 +26,10 @@
 //!   itself a client (Python `openai.chat.completions.create`). When one variable holds clients
 //!   of more than one SDK (`if a: client = OpenAI() else: client = Anthropic()`), the call is
 //!   listed when any of them has the method, with every such library named and the provider not
-//!   determined;
+//!   determined. A class the table does not list but that comes from a listed SDK's module or
+//!   npm scope (`AnthropicNext` from `@anthropic-ai/sdk`) is read against that SDK's rows, alone,
+//!   inline or sharing a variable with a listed client, with the provider not determined (#872).
+//!   A client assigned through Python's `global` or `nonlocal` is visible where that name lives;
 //! - a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`,
 //!   `generateText({ model: openai("...") })`, `GenerativeModel("...")`);
 //! - a method whose path is a table method but whose client is made in another file
@@ -48,7 +51,9 @@
 //! the constant's name; the default of an environment lookup (`process.env.X ?? "..."`,
 //! `os.getenv("X", "...")`) with the variable's name; or not determined with the reason (a
 //! function parameter, an import from another file, an environment variable with no default, no
-//! model named at all). Imports are never followed into another file: a model id defined in
+//! model named at all, a later key the code computes in the same object). A later member of an
+//! object literal replaces an earlier one, whether it is a pair, a shorthand, a computed literal
+//! key (`["model"]`) or an accessor (#872). Imports are never followed into another file: a model id defined in
 //! another module is not determined (the default on #458's open question). A literal longer than
 //! [`MAX_MODEL_ID_CHARS`] or shaped like a key or token is never copied.
 //!

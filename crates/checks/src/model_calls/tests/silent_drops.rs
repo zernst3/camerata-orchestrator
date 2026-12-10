@@ -1,0 +1,226 @@
+//! The model call extractor's remaining silent drops (#872, after the round 3 review of PR 823):
+//! each case either gives the call an entry or records why its model id is not determined.
+//! Every case reads a small fixture file under `tests/fixtures/model-calls/silent-drops`. The
+//! pins at the end hold three branches no test reached before (the parameter arm and the
+//! nested-function skip of `function_declares`, the exact-module arm of `from_listed_sdk`).
+
+use super::*;
+
+macro_rules! fixture {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../../tests/fixtures/model-calls/silent-drops/",
+            $name
+        ))
+    };
+}
+
+/// The call site whose model id is the literal `value`.
+#[track_caller]
+fn with_model<'a>(found: &'a [CallSite], value: &str) -> &'a CallSite {
+    found
+        .iter()
+        .find(|s| s.model == literal(value))
+        .unwrap_or_else(|| panic!("no call site with model {value}: {found:#?}"))
+}
+
+#[track_caller]
+fn provider_reason(site: &CallSite) -> String {
+    site.provider
+        .reason()
+        .unwrap_or_else(|| panic!("expected the provider not determined: {site:#?}"))
+        .as_str()
+        .to_string()
+}
+
+// ── 1: the legacy `completions` of the cloud clients that extend `Anthropic` ────────────────
+
+#[test]
+fn one_completions_on_the_aws_foundry_and_google_cloud_clients_are_call_sites() {
+    let found = sites(&[("src/legacy.ts", fixture!("hosted_completions.ts"))]);
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for (model, library, class) in [
+        ("acme-legacy-aws", "@anthropic-ai/aws-sdk", "AnthropicAws"),
+        (
+            "acme-legacy-foundry",
+            "@anthropic-ai/foundry-sdk",
+            "AnthropicFoundry",
+        ),
+        (
+            "acme-legacy-gcp",
+            "@anthropic-ai/google-cloud-sdk",
+            "AnthropicGoogleCloud",
+        ),
+    ] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, library);
+        assert_eq!(operation(site), Some(Operation::Generation));
+        assert!(provider_reason(site).contains(class), "{site:#?}");
+    }
+}
+
+#[test]
+fn one_twin_completions_on_the_bedrock_and_vertex_clients_are_not_call_sites() {
+    none("src/legacy.ts", fixture!("hosted_completions_twin.ts"));
+}
+
+// ── 2: an unlisted class of a listed SDK that shares a variable with a listed client ────────
+
+#[test]
+fn two_javascript_a_listed_and_an_unlisted_client_in_one_variable_keep_the_call() {
+    let found = sites(&[("src/reply.ts", fixture!("unlisted_shares_variable.ts"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    let messages = with_model(&found, "acme-sonnet-1");
+    assert_eq!(messages.library, "@anthropic-ai/sdk");
+    assert_eq!(operation(messages), Some(Operation::Generation));
+    assert!(provider_reason(messages).contains("more than one SDK"));
+    // The listed client has the method and the Anthropic rows do not, so only `openai` is named;
+    // the variable may hold the other class, so the provider is not settled.
+    let chat = with_model(&found, "acme-chat-1");
+    assert_eq!(chat.library, "openai");
+    assert!(provider_reason(chat).contains("more than one SDK"));
+}
+
+#[test]
+fn two_python_a_listed_and_an_unlisted_client_in_one_variable_keep_the_call() {
+    let found = sites(&[("app/reply.py", fixture!("unlisted_shares_variable.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    let messages = with_model(&found, "acme-sonnet-1");
+    assert_eq!(messages.library, "anthropic");
+    assert!(provider_reason(messages).contains("more than one SDK"));
+    let chat = with_model(&found, "acme-chat-1");
+    assert_eq!(chat.library, "openai");
+    assert!(provider_reason(chat).contains("more than one SDK"));
+}
+
+#[test]
+fn two_an_inline_unlisted_class_is_a_call_site_with_the_model_not_determined() {
+    for (path, source) in [
+        ("src/reply.ts", fixture!("unlisted_inline.ts")),
+        ("app/reply.py", fixture!("unlisted_inline.py")),
+    ] {
+        let site = one(path, source);
+        assert!(model_reason(&site).contains("parameter `model`"), "{path}");
+        let reason = provider_reason(&site);
+        assert!(reason.contains("AnthropicNext"), "{path}: {reason}");
+        assert!(reason.contains("does not list"), "{path}: {reason}");
+    }
+}
+
+#[test]
+fn two_an_unlisted_class_with_a_model_the_code_does_not_show_still_has_an_entry() {
+    let site = one("src/reply.ts", fixture!("unlisted_hidden_model.ts"));
+    assert_eq!(site.library, "@anthropic-ai/sdk");
+    assert!(model_reason(&site).contains("built outside"));
+}
+
+#[test]
+fn two_twin_a_class_from_an_unrelated_package_in_the_variable_gives_no_entry() {
+    none("src/send.ts", fixture!("unlisted_twin.ts"));
+}
+
+// ── 3: Python `nonlocal` ────────────────────────────────────────────────────────────────────
+
+#[test]
+fn three_a_client_assigned_through_nonlocal_is_visible_in_the_enclosing_function() {
+    let site = one("app/reply.py", fixture!("nonlocal_client.py"));
+    assert_eq!(site.library, "anthropic");
+    assert_eq!(site.model, literal("acme-sonnet-1"));
+    assert!(provider_reason(&site).contains("more than one SDK"));
+}
+
+#[test]
+fn three_nonlocal_binds_the_nearest_function_that_has_the_name() {
+    let site = one("app/reply.py", fixture!("nonlocal_skips_a_function.py"));
+    assert_eq!(site.model, literal("acme-sonnet-1"));
+    assert!(provider_reason(&site).contains("more than one SDK"));
+}
+
+#[test]
+fn three_twin_a_local_of_the_same_name_without_nonlocal_stays_in_its_function() {
+    let site = one("app/reply.py", fixture!("nonlocal_twin.py"));
+    assert_eq!(site.library, "openai");
+    assert_eq!(provider(&site), Some("openai"));
+}
+
+// ── 4: a later shorthand, computed key or accessor replaces the earlier value ───────────────
+
+#[test]
+fn four_a_later_shorthand_in_a_constant_object_replaces_the_value() {
+    let site = one("src/a.ts", fixture!("later_shorthand_constant.ts"));
+    assert_eq!(site.model.value(), Some("acme-b"), "{:?}", site.model);
+}
+
+#[test]
+fn four_a_later_computed_key_with_a_literal_replaces_the_value() {
+    let found = sites(&[("src/a.ts", fixture!("later_literal_computed_key.ts"))]);
+    let models: Vec<Option<&str>> = found.iter().map(|s| s.model.value()).collect();
+    assert_eq!(
+        models,
+        vec![Some("acme-b"), Some("acme-c"), Some("acme-d")],
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn four_a_later_computed_key_leaves_the_model_not_determined() {
+    let found = sites(&[("src/a.ts", fixture!("later_computed_key.ts"))]);
+    assert_eq!(found.len(), 3, "{found:#?}");
+    for site in &found {
+        let reason = model_reason(site);
+        assert!(reason.contains("computes"), "{reason}");
+    }
+}
+
+#[test]
+fn four_a_later_accessor_leaves_the_model_not_determined() {
+    let site = one("src/a.ts", fixture!("later_accessor.ts"));
+    assert!(!model_reason(&site).is_empty());
+}
+
+#[test]
+fn four_python_a_later_computed_dict_key_leaves_the_model_not_determined() {
+    let site = one("app/a.py", fixture!("later_computed_key.py"));
+    assert!(model_reason(&site).contains("computes"));
+}
+
+#[test]
+fn four_twin_computed_and_other_keys_before_the_model_key_do_not_replace_it() {
+    let found = sites(&[("src/a.ts", fixture!("later_key_twin.ts"))]);
+    let models: Vec<Option<&str>> = found.iter().map(|s| s.model.value()).collect();
+    assert_eq!(models, vec![Some("acme-a"), Some("acme-b")], "{found:#?}");
+    let site = one("app/a.py", fixture!("later_key_twin.py"));
+    assert_eq!(site.model.value(), Some("acme-a"));
+}
+
+// ── Pins for branches no test reached ───────────────────────────────────────────────────────
+
+/// `function_declares`, parameter arm: an assignment to a parameter stays in its function, so
+/// the module's client keeps its own provider.
+#[test]
+fn pin_an_assignment_to_a_parameter_stays_in_the_function() {
+    let found = sites(&[("src/a.ts", fixture!("pin_parameter_scope.ts"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    let chat = with_model(&found, "acme-chat-1");
+    assert_eq!(provider(chat), Some("openai"));
+    assert_eq!(chat.library, "openai");
+}
+
+/// `function_declares`, nested-function skip: a `let client` inside a nested function does not
+/// make the outer function declare `client`, so its assignment writes the module's variable.
+#[test]
+fn pin_a_declaration_in_a_nested_function_does_not_scope_the_outer_assignment() {
+    let site = one("src/a.ts", fixture!("pin_nested_declaration.ts"));
+    assert_eq!(site.model, literal("acme-sonnet-1"));
+    assert_eq!(site.library, "@anthropic-ai/sdk");
+}
+
+/// `from_listed_sdk`, exact arm for a module with no npm scope: an unlisted class of `openai`
+/// stays open to the table instead of being taken for an unrelated class.
+#[test]
+fn pin_an_unlisted_class_of_an_unscoped_listed_module_stays_open() {
+    let site = one("src/a.ts", fixture!("pin_unscoped_listed_module.ts"));
+    assert_eq!(site.model, literal("acme-chat-1"));
+    assert_eq!(site.library, "openai");
+    assert!(site.provider.reason().is_some(), "{site:#?}");
+}

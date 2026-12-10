@@ -260,11 +260,11 @@ fn f8_python_twin_a_raw_response_call_outside_the_table_is_not_a_call_site() {
 fn f5_every_row_and_page_names_how_it_was_checked() {
     let check = |checked: &Checked, row: &str| match checked {
         Checked::Fetched { date, source } => {
-            assert!(date.starts_with("2026-12-0"), "{row}: {date}");
+            assert!(table::CHECK_DATES.contains(date), "{row}: {date}");
             assert!(source.starts_with("https://github.com/"), "{row}: {source}");
         }
         Checked::NotFetched { date, reason } => {
-            assert!(date.starts_with("2026-12-0"), "{row}: {date}");
+            assert!(table::CHECK_DATES.contains(date), "{row}: {date}");
             assert!(reason.len() > 20, "{row}: {reason}");
         }
     };
