@@ -518,6 +518,15 @@ pub struct ScanLedger {
     #[serde(skip)]
     merged: OnceLock<BTreeMap<String, RuleLedgerEntry>>,
     stages: Vec<StageLedgerEntry>,
+    /// The keyed digests of every key value the secret search found (#924,
+    /// [`crate::key_values`]): every export is checked against them. A ledger saved before they
+    /// were recorded loads as `SavedBeforeRecording`, and a record that does not load as
+    /// `Unreadable`; both refuse every export.
+    #[serde(
+        default = "crate::key_values::KeyValueRecord::saved_before_recording",
+        deserialize_with = "crate::key_values::lenient"
+    )]
+    key_values: crate::key_values::KeyValueRecord,
     /// Rule ids queued for [`RuleLedgerEntry::coverage_note`] via
     /// [`Self::note_config_gated_rule`], consumed by every subsequent [`Self::record_rule`]
     /// call for the same id. Transient scan-time plumbing only — a rule's settled
@@ -2008,6 +2017,16 @@ impl PathHygiene {
 impl ScanLedger {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The key values the run's secret search found (#924).
+    pub fn key_values(&self) -> &crate::key_values::KeyValueRecord {
+        &self.key_values
+    }
+
+    /// Record the key values the run's secret search found (#924).
+    pub fn record_key_values(&mut self, record: crate::key_values::KeyValueRecord) {
+        self.key_values = record;
     }
 
     pub fn is_empty(&self) -> bool {

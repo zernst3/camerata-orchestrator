@@ -578,18 +578,35 @@ impl JobStore {
     /// deep report yet.
     #[must_use]
     pub fn latest_deep_report(&self, project_id: &str) -> Option<crate::ai_audit::DeepReport> {
+        self.latest_deep_report_with_key_values(project_id)
+            .map(|(deep, _)| deep)
+    }
+
+    /// [`Self::latest_deep_report`] with the key values its run's secret search found (#924), so
+    /// the export can refuse a deep report that holds one.
+    pub fn latest_deep_report_with_key_values(
+        &self,
+        project_id: &str,
+    ) -> Option<(
+        crate::ai_audit::DeepReport,
+        crate::key_values::KeyValueRecord,
+    )> {
         let guard = self.inner.lock().ok()?;
         guard
             .values()
             .filter(|j| j.project_id.as_deref() == Some(project_id))
             .filter_map(|j| {
-                let deep = j.report.as_ref()?.deep.clone()?;
+                let report = j.report.as_ref()?;
+                let deep = report.deep.clone()?;
                 // Order by completion time; a completed deep job always has completed_at_ms,
                 // but default to 0 defensively so a stamped job never loses to an unstamped one.
-                Some((j.completed_at_ms.unwrap_or(0), deep))
+                Some((
+                    j.completed_at_ms.unwrap_or(0),
+                    (deep, report.ledger.key_values().clone()),
+                ))
             })
             .max_by_key(|(ts, _)| *ts)
-            .map(|(_, deep)| deep)
+            .map(|(_, found)| found)
     }
 
     /// Whether a scan job that could be touching `project_id`'s repos is still `running`. A job

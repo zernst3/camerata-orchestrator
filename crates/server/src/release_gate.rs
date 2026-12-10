@@ -47,6 +47,7 @@ pub mod evidence;
 pub mod held;
 pub mod holds;
 pub mod junk;
+mod key_values;
 pub mod needs_decision;
 mod operator_only;
 // Public so a test can check the operator roots the gate builds (#592), not a copy of them.
@@ -137,6 +138,9 @@ pub struct ProductPackage {
     /// The package is for the operator's own review. Only an internal package may record an
     /// incomplete run, and only [`release_internal`] releases it.
     pub internal: bool,
+    /// The key values the run's secret search found (#924), from the report's ledger: no file of
+    /// the package, nor the PDF's data, may hold one ([`key_values`]).
+    pub key_values: crate::key_values::KeyValueRecord,
 }
 
 /// Proof that the caller is the release module, and the only way to compile the client's PDF:
@@ -445,6 +449,7 @@ pub(crate) fn assemble_package(
         critical_or_unsure_without_decision,
         operator_roots: operator_paths::roots(&options.operator_roots),
         internal: options.internal,
+        key_values: report.ledger.key_values().clone(),
     })
 }
 
@@ -956,7 +961,27 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
     // The archive pass above held the workbook and the CSV to the JSON rows, and the sheet
     // footers to each other; this pass also holds the PDF's rows, cover summary and
     // confidentiality line to them.
-    if let Ok(entries) = read_zip_entries(bytes) {
+    let entries = read_zip_entries(bytes);
+    if let Err(e) = &entries {
+        // The value-aware seal sweep cannot read the package, so it refuses on its own account
+        // (the dataset set check refuses too; the sweep does not lean on it).
+        report.record(
+            CheckId::Secrets,
+            vec![Problem::new(
+                "(package)",
+                "key values",
+                format!("the package cannot be read, so it cannot be checked for the key values the secret search found: {e}"),
+                None,
+            )],
+        );
+    }
+    if let Ok(entries) = entries {
+        // The value-aware seal sweep (#924): every member and the PDF's data, held to the key
+        // values the run's secret search found. Internal packages too: a key is a key.
+        report.record(
+            CheckId::Secrets,
+            key_values::package_problems(&package.key_values, &entries, &package.data_json),
+        );
         report.record(
             CheckId::Counts,
             pdf_count_reconciliation_problems(&entries, &package.report_json),
@@ -1088,6 +1113,9 @@ mod panel_names_tests;
 
 #[cfg(test)]
 mod triage_log_tests;
+
+#[cfg(test)]
+mod key_values_tests;
 
 #[cfg(test)]
 mod run_complete_tests;
