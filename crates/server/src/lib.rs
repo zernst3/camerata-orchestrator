@@ -1239,6 +1239,33 @@ impl AppState {
         self.inspections.latest(project_id).map(|e| e.report)
     }
 
+    /// Save the key-value record the check of a saved inspection made (#1005) everywhere an
+    /// export reads that inspection from: the persisted entry, the in-memory last scan and the
+    /// finished jobs that hold it. Only the copies of the inspection that started at
+    /// `started_at` take it. `Ok(false)` when no copy is that inspection any more (a newer one
+    /// was saved while the check ran): nothing was written.
+    pub(crate) fn record_backfilled_key_values(
+        &self,
+        project_id: &str,
+        started_at: &str,
+        record: &crate::key_values::KeyValueRecord,
+    ) -> Result<bool, std::io::Error> {
+        let stored = self
+            .inspections
+            .record_key_values(project_id, started_at, record.clone())?;
+        let mut guard = self.last_scan.lock().unwrap_or_else(|e| e.into_inner());
+        let in_memory = match guard.get_mut(project_id) {
+            Some(report) if report.provenance.started_at == started_at => {
+                report.ledger.record_key_values(record.clone());
+                true
+            }
+            _ => false,
+        };
+        drop(guard);
+        self.jobs.record_key_values(project_id, started_at, record);
+        Ok(stored || in_memory)
+    }
+
     /// Retrieve the most recently completed scan, regardless of which project it belonged to.
     ///
     /// ISOLATION (A5): this was a last-resort fallback in `active_project_context`, but it
@@ -2220,6 +2247,12 @@ pub fn router(state: AppState) -> Router {
         )
         // ── Deep-report export ────────────────────────────────────────────────
         .route("/api/projects/:id/deep-report", get(export_deep_report))
+        // #1005: the key-value check of the saved inspection, offered by every export refusal
+        // for a missing key-value record. Reads files and git data only: no model call.
+        .route(
+            "/api/projects/:id/key-value-check",
+            post(crate::key_values::check_route::check_key_values),
+        )
         // ── Triage log (the operator's file, never in the client package) ─────
         .route(
             concat!(

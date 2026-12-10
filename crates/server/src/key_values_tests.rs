@@ -21,7 +21,7 @@ fn recorded(files: &[(String, String)]) -> KeyValueRecord {
 
 fn origins(record: &KeyValueRecord) -> Vec<String> {
     match record {
-        KeyValueRecord::Recorded { set } => set
+        KeyValueRecord::Recorded { set, .. } => set
             .origins()
             .into_iter()
             .map(|o| format!("{} at {}", o.kind, o.source))
@@ -211,7 +211,10 @@ fn an_ai_only_run_records_the_values_of_the_files_it_does_not_read() {
         &secret_only,
         &mut used,
     );
-    let found = origins(&KeyValueRecord::Recorded { set: part });
+    let found = origins(&KeyValueRecord::Recorded {
+        set: part,
+        backfill: None,
+    });
     assert!(
         found.iter().any(
             |o| o == "wallet private key at acme/chain-donations: dist/assets/index.js, line 1"

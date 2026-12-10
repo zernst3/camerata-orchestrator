@@ -436,6 +436,30 @@ impl InspectionStore {
         })
     }
 
+    /// Save the key-value record the check of a saved inspection made (#1005) on the latest
+    /// entry of `project_id`, when that entry is the inspection that started at `started_at`.
+    /// `Ok(false)` when it is not (a newer inspection was saved meanwhile): nothing is written.
+    /// The report is not marked amended: no row changed.
+    pub fn record_key_values(
+        &self,
+        project_id: &str,
+        started_at: &str,
+        record: crate::key_values::KeyValueRecord,
+    ) -> Result<bool, std::io::Error> {
+        let mut guard = self.lock();
+        let Some(list) = guard.get_mut(project_id) else {
+            return Ok(false);
+        };
+        let Some(last) = list.last_mut() else {
+            return Ok(false);
+        };
+        if last.started_at != started_at {
+            return Ok(false);
+        }
+        last.report.ledger.record_key_values(record);
+        self.persist_locked(project_id, list).map(|()| true)
+    }
+
     /// Remember one more Claude Code session on the latest entry (an alternatives rescan makes
     /// model calls after the inspection finished). Skips an id already recorded.
     pub fn record_model_session(

@@ -1,0 +1,363 @@
+//! The key-value check of a saved inspection (#1005): it writes the record a run writes, where a
+//! run writes it, with no model call, and refuses (writing nothing) whenever a repository is not
+//! the code the inspection read. Every value is made up at runtime by `camerata_secrets::fixtures`;
+//! a failing assertion never prints text that may hold one.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use axum::http::StatusCode;
+use camerata_secrets::fixtures::{recovery_phrase, wallet_hex_key};
+use http_body_util::BodyExt;
+
+use crate::inspections::{InspectionEntry, InspectionKind};
+use crate::key_values::KeyValueRecord;
+use crate::onboard::{AuditedRef, ScanReport};
+use crate::AppState;
+
+pub(super) const REPO: &str = "acme/chain-donations";
+
+/// Run git in `dir` with no user or system configuration and a fixed identity and date.
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_COUNT", "0")
+        .env("GIT_AUTHOR_NAME", "Acme tester")
+        .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+        .env("GIT_COMMITTER_NAME", "Acme tester")
+        .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+        .env("GIT_AUTHOR_DATE", "2026-11-02T10:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2026-11-02T10:00:00Z")
+        .output()
+        .expect("git runs");
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+pub(super) fn write(root: &Path, rel: &str, content: impl AsRef<[u8]>) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("dirs");
+    std::fs::write(path, content).expect("write");
+}
+
+/// A data folder with one project, its repository a git checkout of `files` at one commit, and
+/// one saved inspection of that commit made by a build before #924 (no key-value record).
+pub(super) struct Saved {
+    pub(super) _data: tempfile::TempDir,
+    pub(super) checkout: PathBuf,
+    pub(super) state: AppState,
+    pub(super) project_id: String,
+    pub(super) sha: String,
+}
+
+impl Saved {
+    pub(super) fn new(files: &[(&str, String)]) -> Self {
+        Self::with_state(files, |dir| AppState::from_data_dir(dir))
+    }
+
+    pub(super) fn with_state(
+        files: &[(&str, String)],
+        make: impl FnOnce(&Path) -> AppState,
+    ) -> Self {
+        let data = tempfile::tempdir().expect("tempdir");
+        let checkout = data.path().join("clones").join("acme-chain-donations");
+        std::fs::create_dir_all(&checkout).expect("checkout dir");
+        git(&checkout, &["init", "-q", "-b", "main"]);
+        for (rel, text) in files {
+            write(&checkout, rel, text);
+        }
+        git(&checkout, &["add", "-A"]);
+        git(
+            &checkout,
+            &["commit", "-q", "-m", "The code the inspection read"],
+        );
+        let sha = git(&checkout, &["rev-parse", "HEAD"]);
+        let state = make(&data.path().join("camerata"));
+        let project = state
+            .projects
+            .create("Acme", vec![REPO.to_string()])
+            .expect("project created");
+        state
+            .settings
+            .set_repo_path(REPO, Some(checkout.to_string_lossy().into_owned()));
+        let saved = Self {
+            _data: data,
+            checkout,
+            state,
+            project_id: project.id,
+            sha,
+        };
+        saved.save_inspection(Vec::new());
+        saved
+    }
+
+    /// Save a pre-#924 inspection of the checkout's commit, its rows `findings`.
+    pub(super) fn save_inspection(&self, findings: Vec<crate::onboard::Finding>) {
+        let mut report = ScanReport::gated(&[REPO.to_string()]);
+        report.gated = false;
+        report.findings = findings;
+        report.provenance.started_at = "2026-11-02T10:05:00Z".to_string();
+        report.provenance.finished_at = "2026-11-02T10:09:00Z".to_string();
+        report.provenance.audited_refs = vec![AuditedRef {
+            repo: REPO.to_string(),
+            sha: Some(self.sha.clone()),
+            branch: Some("main".to_string()),
+            dirty: false,
+            ..Default::default()
+        }];
+        // Saved by a build that kept no record: the field is not in the file.
+        let mut saved = serde_json::to_value(&report).expect("report json");
+        saved["ledger"]
+            .as_object_mut()
+            .expect("ledger")
+            .remove("key_values");
+        let report: ScanReport = serde_json::from_value(saved).expect("loads");
+        assert_eq!(
+            report.ledger.key_values(),
+            &KeyValueRecord::SavedBeforeRecording
+        );
+        let entry = InspectionEntry::from_report(&self.project_id, report, InspectionKind::Full);
+        self.state.inspections.append(entry).expect("saved");
+        self.state
+            .inspections
+            .attach_rule_snapshot(&self.project_id, &camerata_rules::RuleSet::default())
+            .expect("rules kept");
+    }
+
+    /// Post the check, returning the status and the body text.
+    pub(super) async fn check(&self) -> (StatusCode, String) {
+        let resp = super::super::check_route::check_key_values(
+            axum::extract::State(self.state.clone()),
+            axum::extract::Path(self.project_id.clone()),
+        )
+        .await;
+        body_of(resp).await
+    }
+
+    /// Download the triage log, an export every record state refuses or passes the same way.
+    pub(super) async fn triage_log(&self) -> (StatusCode, String) {
+        let resp = crate::export_triage_log(
+            axum::extract::State(self.state.clone()),
+            axum::extract::Path(self.project_id.clone()),
+        )
+        .await;
+        body_of(resp).await
+    }
+
+    /// The record every export of the project reads now.
+    pub(super) fn record(&self) -> KeyValueRecord {
+        self.state
+            .get_last_scan(&self.project_id)
+            .expect("an inspection")
+            .ledger
+            .key_values()
+            .clone()
+    }
+
+    /// The record the store has on disk, read by a fresh store.
+    pub(super) fn record_on_disk(&self) -> KeyValueRecord {
+        let dir = self
+            .state
+            .inspections
+            .dir()
+            .expect("a file store")
+            .to_path_buf();
+        crate::inspections::InspectionStore::at(dir)
+            .latest(&self.project_id)
+            .expect("an entry on disk")
+            .report
+            .ledger
+            .key_values()
+            .clone()
+    }
+}
+
+pub(super) async fn body_of(resp: axum::response::Response) -> (StatusCode, String) {
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.expect("body").to_bytes();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The files of a clean repository with one key in a file no export quotes.
+pub(super) fn files_with_a_key(key: &str) -> Vec<(&'static str, String)> {
+    vec![
+        ("package.json", "{\"name\":\"acme-chain-donations\"}\n".to_string()),
+        (
+            "src/payout/signer.ts",
+            format!(
+                "import {{ Wallet }} from \"ethers\";\nconst signer = new Wallet(\n  \"{key}\",\n);\n"
+            ),
+        ),
+    ]
+}
+
+fn origins(record: &KeyValueRecord) -> Vec<String> {
+    match record {
+        KeyValueRecord::Recorded { set, .. } => set
+            .origins()
+            .into_iter()
+            .map(|o| format!("{} at {}", o.kind, o.source))
+            .collect(),
+        other => panic!("not recorded: {}", state_of(other)),
+    }
+}
+
+/// The record's state, never its contents.
+pub(super) fn state_of(record: &KeyValueRecord) -> &'static str {
+    match record {
+        KeyValueRecord::NotSearched => "not searched",
+        KeyValueRecord::Recorded { .. } => "recorded",
+        KeyValueRecord::SavedBeforeRecording => "saved before recording",
+        KeyValueRecord::Unreadable { .. } => "unreadable",
+    }
+}
+
+// ── Item 1: the check writes the record a run writes, and the export then passes ──────────────
+
+#[tokio::test]
+async fn the_check_writes_the_record_and_the_export_then_passes() {
+    let key = wallet_hex_key(21);
+    let saved = Saved::new(&files_with_a_key(&key));
+    // Before: every export refuses, naming the missing record.
+    let (status, _) = saved.triage_log().await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "refused before");
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+
+    // The record a run writes, where a run writes it: the saved report's ledger, in memory and
+    // in the inspection's file.
+    let expected = "wallet private key at acme/chain-donations: src/payout/signer.ts, line 3";
+    assert!(
+        origins(&saved.record()).iter().any(|o| o == expected),
+        "the check did not record the key: {:?}",
+        origins(&saved.record())
+    );
+    assert!(
+        origins(&saved.record_on_disk())
+            .iter()
+            .any(|o| o == expected),
+        "the record is not in the saved file"
+    );
+    // The same record a fresh run of the same code makes.
+    let sources = vec![(REPO.to_string(), saved.checkout.clone())];
+    let (run, _) = crate::onboard::audit_repos_controlled(
+        &crate::credentials::MemoryCredentialStore::new(),
+        &sources,
+        &[],
+        Vec::new(),
+        None,
+        None,
+        crate::ai_audit::ScanMode::Parallel,
+        false,
+        None,
+        None,
+        None,
+        false,
+        true,
+        false,
+        true,
+        None,
+        crate::llm::BackendResolution::Api,
+        None,
+        &HashMap::new(),
+        crate::cost_cap::RunControls::default(),
+    )
+    .await;
+    let mut from_run = origins(run.ledger.key_values());
+    let mut from_check = origins(&saved.record());
+    from_run.sort();
+    from_check.sort();
+    assert_eq!(
+        from_check, from_run,
+        "the check found other values than a run"
+    );
+
+    // After: the export passes.
+    let (status, _) = saved.triage_log().await;
+    assert_eq!(status, StatusCode::OK, "the triage log is still refused");
+}
+
+/// A row of the saved report whose invented rule name quotes `phrase`: the triage log lists it.
+fn a_row_quoting(phrase: &str) -> crate::onboard::Finding {
+    let mut row = crate::release_gate::tests::scan_report().findings[0].clone();
+    row.repo = REPO.to_string();
+    row.rule_id = format!("AI-{}", phrase.to_uppercase().replace(' ', "-"));
+    row.confidence = Some("high".to_string());
+    row
+}
+
+#[tokio::test]
+async fn a_value_the_check_finds_still_refuses_an_export_that_would_ship_it() {
+    let phrase = recovery_phrase(12, 22);
+    let saved = Saved::new(&[(
+        "config/wallet.yaml",
+        format!("wallet:\n  mnemonic: {phrase}\n"),
+    )]);
+    saved.save_inspection(vec![a_row_quoting(&phrase)]);
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    assert!(
+        !body.contains(&phrase),
+        "the check's answer holds the phrase"
+    );
+
+    let (status, body) = saved.triage_log().await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the triage log shipped a value the check found"
+    );
+    assert!(
+        body.contains("\"gate\":\"key_values\""),
+        "not refused by the sweep"
+    );
+    assert!(
+        body.contains("wallet recovery phrase"),
+        "the refusal does not name the kind of key"
+    );
+    assert!(!body.contains(&phrase), "the refusal holds the phrase");
+}
+
+/// A credential store that fails the test the moment anything asks it for a key: every model
+/// client on the API backend is built from a key read here.
+struct NoModelClient;
+
+impl camerata_llm::credentials::CredentialStore for NoModelClient {
+    fn set(&self, name: &str, _: &str) -> Result<(), camerata_llm::credentials::CredentialError> {
+        panic!("the key-value check saved the credential {name}: a model client was being set up")
+    }
+    fn get(
+        &self,
+        name: &str,
+    ) -> Result<Option<String>, camerata_llm::credentials::CredentialError> {
+        panic!("the key-value check read the credential {name}: a model client was being built")
+    }
+    fn delete(&self, name: &str) -> Result<(), camerata_llm::credentials::CredentialError> {
+        panic!("the key-value check deleted the credential {name}")
+    }
+}
+
+#[tokio::test]
+async fn the_check_builds_no_model_client_and_makes_no_model_call() {
+    let key = wallet_hex_key(23);
+    let saved = Saved::with_state(&files_with_a_key(&key), |dir| {
+        let mut state = AppState::from_data_dir(dir);
+        state.credential_store = std::sync::Arc::new(NoModelClient);
+        state
+    });
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    assert!(matches!(saved.record(), KeyValueRecord::Recorded { .. }));
+    let usage = saved.state.usage_ledger.snapshot();
+    assert_eq!(usage.calls, 0, "a model was called");
+    assert_eq!(usage.input_tokens, 0, "tokens were spent");
+}

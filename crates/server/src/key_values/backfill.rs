@@ -1,0 +1,215 @@
+//! The key-value check of a saved inspection (#1005): the record of the key values the secret
+//! search finds ([`super::KeyValueRecord`]), made for an inspection saved before runs kept one
+//! (#924), with no model call of any kind.
+//!
+//! Every export of such an inspection refuses ([`super::KeyValueRecord::for_export`]) until the
+//! values its run could have shown a model are known. A rerun would make the record, but a rerun
+//! costs model money. This check reads the saved inspection's repositories again, by the same
+//! walk, the same secret search, the same ceilings and byte budgets and the same record writer as
+//! a run ([`super::RunKeyValues`], [`super::record_unread_files`]), and saves the record in the
+//! same place a run does: the ledger of the saved report.
+//!
+//! Fail closed: the check reads a repository only when it is the code the inspection read. A
+//! repository with no folder on this machine, one that cannot be read, one whose commit is not the
+//! one the inspection saved, or one with uncommitted changes (then or now) refuses the whole
+//! check, naming the repository and the problem. Nothing is written unless every repository was
+//! read: the record is all of them or none, and the export stays refused.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::{KeyValueRecord, RunKeyValues};
+use crate::onboard::scope::ScanScope;
+use crate::onboard::AuditedRef;
+
+/// The words of the action every refusal for a missing record offers (the UI button and the
+/// sentence of the refusal).
+pub const ACTION_LABEL: &str = "Check this inspection for key values";
+
+/// How a record made by this check is told apart from a run's own: when, and the commits read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyValueBackfill {
+    /// RFC3339 UTC time the check ran.
+    pub at: String,
+    /// Per repository, in the inspection's order, the commit the check read: always the one the
+    /// inspection saved.
+    pub commits: Vec<BackfillCommit>,
+}
+
+/// One repository's commit, as the check read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackfillCommit {
+    pub repo: String,
+    pub sha: String,
+}
+
+/// One repository of the saved inspection: what the inspection saved about it and the folder it
+/// resolves to on this machine (`None` when none is set).
+#[derive(Debug, Clone)]
+pub struct BackfillSource {
+    pub saved: AuditedRef,
+    pub dir: Option<PathBuf>,
+}
+
+/// Why the check wrote nothing: the repository (when one is to blame) and the problem, in plain
+/// words. Never a value, never file contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackfillRefusal {
+    pub repo: Option<String>,
+    pub problem: String,
+}
+
+impl BackfillRefusal {
+    fn of(repo: &str, problem: impl Into<String>) -> Self {
+        Self {
+            repo: Some(repo.to_string()),
+            problem: problem.into(),
+        }
+    }
+
+    fn whole(problem: impl Into<String>) -> Self {
+        Self {
+            repo: None,
+            problem: problem.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for BackfillRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.repo {
+            Some(repo) => write!(f, "The key-value check could not read {repo}: ")?,
+            None => f.write_str("The key-value check could not run: ")?,
+        }
+        write!(
+            f,
+            "{}. Nothing was written, and every export of this inspection stays refused.",
+            self.problem.trim_end_matches('.')
+        )
+    }
+}
+
+impl std::error::Error for BackfillRefusal {}
+
+/// Make the key-value record of a saved inspection from `sources`, its repositories in the order
+/// the inspection read them (the byte budgets are spent across repositories in that order, as a
+/// run spends them). `scope` is the project's exclusion list: a file on it is never read.
+/// `at` is the time the record says it was made.
+///
+/// No model is called and no model client is built: this reads files and git data only.
+pub async fn check_saved_inspection(
+    sources: Vec<BackfillSource>,
+    scope: &ScanScope,
+    at: String,
+) -> Result<KeyValueRecord, BackfillRefusal> {
+    let _ = at;
+    if sources.is_empty() {
+        return Err(BackfillRefusal::whole(
+            "the inspection saved no repository to read",
+        ));
+    }
+    let mut run = RunKeyValues::start();
+    // The two byte budgets of the run's secret search, spent across repositories in order.
+    let mut used = (0u64, 0u64);
+    for source in &sources {
+        let repo = source.saved.repo.trim();
+        let Some(dir) = source.dir.clone() else {
+            return Err(BackfillRefusal::of(
+                repo,
+                "no folder for it is set on this machine",
+            ));
+        };
+        read_repo(&mut run, repo, dir, scope, &mut used).await?;
+    }
+    match run.into_record() {
+        KeyValueRecord::Recorded { set, .. } => Ok(KeyValueRecord::Recorded {
+            set,
+            backfill: None,
+        }),
+        KeyValueRecord::Unreadable { reason } => Err(BackfillRefusal::whole(format!(
+            "the record could not be made ({reason})"
+        ))),
+        // `RunKeyValues::into_record` makes only the two above.
+        other => Err(BackfillRefusal::whole(format!(
+            "the record came out in an unexpected state ({})",
+            state_name(&other)
+        ))),
+    }
+}
+
+/// The record's state by name, never its contents.
+fn state_name(record: &KeyValueRecord) -> &'static str {
+    match record {
+        KeyValueRecord::NotSearched => "not searched",
+        KeyValueRecord::Recorded { .. } => "recorded",
+        KeyValueRecord::SavedBeforeRecording => "saved before recording",
+        KeyValueRecord::Unreadable { .. } => "unreadable",
+    }
+}
+
+/// Record every key value of one repository the way a run does: the walk the inspection reads
+/// with ([`crate::onboard::files::read_local_repo_files`]), every file it reads, its reference
+/// and long-line files, then the over-limit, generated, build output, vendored and lockfiles by
+/// the same reader, ceilings and budgets as the run's secret search
+/// ([`super::record_unread_files`]).
+async fn read_repo(
+    run: &mut RunKeyValues,
+    repo: &str,
+    dir: PathBuf,
+    scope: &ScanScope,
+    used: &mut (u64, u64),
+) -> Result<(), BackfillRefusal> {
+    let repo_scope = scope.for_repo(repo);
+    let part = run.part();
+    let (repo_name, mut spent) = (repo.to_string(), *used);
+    let joined = tokio::task::spawn_blocking(move || {
+        let extracted = crate::onboard::files::read_local_repo_files(&dir, &repo_scope)
+            .map_err(|e| format!("it could not be read ({e:#})"))?;
+        if let Some(why) = &extracted.git_read_failure {
+            return Err(format!(
+                "the list of its committed files could not be read ({why})"
+            ));
+        }
+        let mut part = part;
+        if let Some(p) = part.as_mut() {
+            let candidates: Vec<String> = extracted
+                .secret_searchable
+                .iter()
+                .chain(&extracted.generated)
+                .cloned()
+                .collect();
+            super::record_unread_files(
+                p,
+                &dir,
+                &repo_name,
+                &candidates,
+                &extracted.skipped_sizes,
+                &extracted.secret_only,
+                &mut spent,
+            );
+        }
+        Ok((extracted, part, spent))
+    })
+    .await;
+    let (extracted, part, spent) = match joined {
+        Ok(Ok(read)) => read,
+        Ok(Err(why)) => return Err(BackfillRefusal::of(repo, why)),
+        Err(_) => {
+            return Err(BackfillRefusal::of(
+                repo,
+                "the read of it stopped before it finished",
+            ))
+        }
+    };
+    run.record_files(repo, &extracted.files);
+    run.record_files(repo, &extracted.reference_files);
+    run.record_files(repo, &extracted.long_line_contents);
+    run.merge(part);
+    *used = spent;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "backfill_tests.rs"]
+mod tests;

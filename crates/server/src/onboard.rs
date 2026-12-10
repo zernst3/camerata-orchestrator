@@ -4830,7 +4830,10 @@ fn commits_touching_paths_blocking(
 /// never mistaken for that: each read that failed is returned with its reason, for the
 /// inspection's coverage notes ([`GIT_READ_PASS`]), and a tree whose changes cannot be read is
 /// marked as having them, never as clean.
-async fn capture_audited_ref(spec: &str, dir: &std::path::Path) -> (AuditedRef, Vec<String>) {
+pub(crate) async fn capture_audited_ref(
+    spec: &str,
+    dir: &std::path::Path,
+) -> (AuditedRef, Vec<String>) {
     let (spec, dir) = (spec.to_string(), dir.to_path_buf());
     let fallback = AuditedRef {
         repo: spec.clone(),

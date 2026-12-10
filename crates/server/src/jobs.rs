@@ -632,6 +632,34 @@ impl JobStore {
             .map(|(_, found)| found)
     }
 
+    /// Put the key-value record of a saved inspection (#1005) on every finished job of
+    /// `project_id` whose report is that inspection (the run that started at `started_at`), so
+    /// the deep report export reads the same record as the other exports. Returns how many jobs
+    /// took it.
+    pub fn record_key_values(
+        &self,
+        project_id: &str,
+        started_at: &str,
+        record: &crate::key_values::KeyValueRecord,
+    ) -> usize {
+        let Ok(mut guard) = self.inner.lock() else {
+            return 0;
+        };
+        let mut n = 0;
+        for job in guard.values_mut() {
+            if job.project_id.as_deref() != Some(project_id) {
+                continue;
+            }
+            if let Some(report) = job.report.as_mut() {
+                if report.provenance.started_at == started_at {
+                    report.ledger.record_key_values(record.clone());
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
     /// Whether a scan job that could be touching `project_id`'s repos is still `running`. A job
     /// created with no active project (`project_id == None`) might be scanning ANY repo, so it
     /// counts for every project: source deletion errs toward refusing, never toward removing a

@@ -19,6 +19,9 @@
 use camerata_secrets::{KeyValueHit, KeyValueSet};
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod backfill;
+pub(crate) mod check_route;
+
 /// The way out every fail closed refusal names (PO ruling on PR 969): the key-value check of the
 /// saved inspection, which reads its code again with no model call (#1005). Never a rerun, which
 /// costs model money. One sentence, so #1005 swaps in its button's wording here when it lands.
@@ -35,7 +38,14 @@ pub enum KeyValueRecord {
     #[default]
     NotSearched,
     /// The digests of every value the search found (none is a valid, clean record).
-    Recorded { set: KeyValueSet },
+    Recorded {
+        set: KeyValueSet,
+        /// Set when the record was made by the key-value check of a saved inspection
+        /// ([`backfill`], #1005) instead of by the run itself: when, and the commits it read.
+        /// A run's own record has none, and is saved exactly as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backfill: Option<backfill::KeyValueBackfill>,
+    },
     /// The report was saved by a build that did not record the values. What a saved ledger
     /// without the field loads as.
     SavedBeforeRecording,
@@ -54,8 +64,8 @@ impl KeyValueRecord {
     pub fn for_export(&self) -> Result<Option<&KeyValueSet>, String> {
         match self {
             KeyValueRecord::NotSearched => Ok(None),
-            KeyValueRecord::Recorded { set } if set.is_empty() => Ok(None),
-            KeyValueRecord::Recorded { set } => Ok(Some(set)),
+            KeyValueRecord::Recorded { set, .. } if set.is_empty() => Ok(None),
+            KeyValueRecord::Recorded { set, .. } => Ok(Some(set)),
             KeyValueRecord::SavedBeforeRecording => Err(format!(
                 "This inspection was saved by a build that did not record the key values its \
                  secret search found, so no export of it can be checked for them yet. \
@@ -196,7 +206,10 @@ impl RunKeyValues {
     /// The record the run's ledger keeps.
     pub fn into_record(self) -> KeyValueRecord {
         match self.set {
-            Ok(set) => KeyValueRecord::Recorded { set },
+            Ok(set) => KeyValueRecord::Recorded {
+                set,
+                backfill: None,
+            },
             Err(reason) => KeyValueRecord::Unreadable { reason },
         }
     }
