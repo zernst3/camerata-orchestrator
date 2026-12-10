@@ -65,7 +65,7 @@ use std::ops::Range;
 
 use camerata_ai_detect::provider_host_in;
 
-use super::code::{word_boundary, CodeView};
+use super::code::{is_ident_char, word_boundary, CodeView};
 use super::runtime::{decision_paths_above, RepoRuntimes, NOT_SHOWN};
 use super::{skipped_path, JS_TS_GLOBS};
 use crate::ai_app::inventory::Runtime;
@@ -429,7 +429,7 @@ fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>>
                 view,
                 arg.start + view.code[arg].find('{').unwrap_or(0),
             ));
-        } else if is_identifier(text) {
+        } else if view.identifiers_in(arg).as_slice() == [text] {
             direct.extend(
                 view.initializer_of(text)
                     .and_then(|init| object_of(view, init)),
@@ -480,16 +480,6 @@ fn object_at(view: &CodeView<'_>, open: usize) -> Option<Range<usize>> {
         .then(|| open..closing(bytes, open, b'{', b'}').map_or(bytes.len(), |close| close + 1))
 }
 
-/// Whether `text` is one plain identifier.
-fn is_identifier(text: &str) -> bool {
-    text.chars()
-        .next()
-        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
-        && text
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '$')
-}
-
 /// The bracket depth of `at` inside the object whose `{` starts `object`: 1 directly inside it.
 fn depth_in(view: &CodeView<'_>, object: &Range<usize>, at: usize) -> usize {
     let mut depth = 0usize;
@@ -528,11 +518,9 @@ fn top_level_spreads<'v>(view: &'v CodeView<'_>, object: Range<usize>) -> Vec<&'
         .filter_map(|at| {
             let rest = &code[at + 3..];
             let name = rest.trim_start();
-            let end = name
-                .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-                .unwrap_or(name.len());
+            let end = name.find(|c: char| !is_ident_char(c)).unwrap_or(name.len());
             let name = &name[..end];
-            is_identifier(name).then_some(name)
+            (!name.is_empty()).then_some(name)
         })
         .collect()
 }

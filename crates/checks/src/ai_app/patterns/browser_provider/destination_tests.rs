@@ -144,3 +144,31 @@ fn a_key_is_top_level_only_directly_inside_its_object() {
         .collect();
     assert_eq!(got, ["1", "3"]);
 }
+
+/// A bound options object may open on the line after its `=`, indented: the object is found
+/// past every space and line end before its brace.
+#[test]
+fn bound_options_that_open_on_the_next_line_are_read() {
+    let src = "\"use client\";\n\
+const request =\n\
+    { url: \"https://api.openai.com/v1/chat/completions\", headers: { Authorization: k } };\n\
+export const ask = () => axios(request);\n";
+    let v = one(PATH, src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].line, 3);
+}
+
+/// A spread name is a whole identifier, `_` and `$` included.
+#[test]
+fn a_spread_name_with_an_underscore_or_a_dollar_is_followed() {
+    for name in ["acme_defaults", "$acmeDefaults"] {
+        let src = format!(
+            "\"use client\";\n\
+const {name} = {{ baseURL: \"https://api.groq.com/openai/v1\" }};\n\
+export const api = axios.create({{ ...{name}, headers: {{ Authorization: k }} }});\n"
+        );
+        let v = one(PATH, &src);
+        assert_eq!(v.len(), 1, "{name}: {v:?}");
+        assert_eq!(v[0].line, 2, "{name}");
+    }
+}
