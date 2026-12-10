@@ -302,6 +302,7 @@ impl Fixture {
                 run_id: String::new(),
                 decided_at: String::new(),
                 ruling_scope: None,
+                replaces: None,
             }),
             "/api/projects/:id/decisions/:decision_id/revoke" => json!({}),
             "/api/projects/:id/decisions/:decision_id/apply-to-kept" => json!({}),

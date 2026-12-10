@@ -966,6 +966,7 @@ async fn an_opened_inspection_rides_on_every_read_and_every_write() {
             run_id: String::new(),
             decided_at: String::new(),
             ruling_scope: None,
+            replaces: None,
         })
         .await
         .unwrap_err();
