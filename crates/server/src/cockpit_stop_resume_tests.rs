@@ -650,3 +650,85 @@ fn a_failed_part_of_an_app_inspection_offers_the_diagnostic_bundle() {
         assert_eq!(status, StatusCode::NOT_FOUND);
     });
 }
+
+// ── #942: a job reads its end only once its run's lock is free ──────────────────────────────
+
+/// The runs of the state folder something is working on right now (the run's lock is held).
+fn live_runs() -> Vec<String> {
+    let mut live: Vec<String> = std::fs::read_dir(crate::run_store::runs_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| crate::run_store::liveness_of(&e.path()) == crate::run_store::Liveness::Live)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    live.sort();
+    live
+}
+
+/// #942: an app job reads done or failed only once its run's lock is let go, on the way out of a
+/// credit stop, of the "Run what remains" that follows it and of a job that fails after its run was
+/// saved. The job store's test hook looks at the run folder at the very instant the job reads its
+/// end, so nothing here waits or retries: before the fix the job read done while the job's own
+/// run store (which holds the lock) was still alive, and the plan of "Run what remains" made at
+/// that instant was refused as busy.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_app_job_reads_its_end_only_after_its_run_lock_is_let_go() {
+    on_big_stacks(async {
+        if !camerata_test_env::python3_on_path_for("an_app_job_reads_its_end_only_after") {
+            return;
+        }
+        let rig = rig();
+        let ends: Arc<Mutex<Vec<String>>> = Arc::default();
+        let _hook = {
+            let ends = ends.clone();
+            rig.state.jobs.on_end_for_tests(Arc::new(move |id, job| {
+                ends.lock().unwrap().push(format!(
+                    "{id} read {}: runs still locked {:?}",
+                    job.status,
+                    live_runs()
+                ));
+            }))
+        };
+
+        // A credit stop.
+        *rig.agent.credit_out_for.lock().unwrap() = Some("beta".to_string());
+        let job = rig.start(None).await;
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        let run_id = rig
+            .last_scan()
+            .run_id
+            .expect("the inspection was saved as a run");
+        let plan = rig.plan(&run_id).await;
+        assert!(
+            plan["refusal"].is_null(),
+            "Run what remains is planned at once: {plan}"
+        );
+
+        // "Run what remains", with the credit back.
+        *rig.agent.credit_out_for.lock().unwrap() = None;
+        let job = rig
+            .resume(&run_id, None)
+            .await
+            .unwrap_or_else(|(s, why)| panic!("{s} {why}"));
+        assert_eq!(job.status, "done", "{:?}", job.message);
+
+        // A job that fails after its run was saved (after stage 1's model calls).
+        {
+            let _fail =
+                camerata_test_env::EnvGuard::set("CAMERATA_TEST_FAIL_JOB_AFTER_STAGE_ONE", "1");
+            let job = rig.start(None).await;
+            assert_eq!(job.status, "failed", "{:?}", job.message);
+        }
+
+        let ends = ends.lock().unwrap().clone();
+        assert_eq!(ends.len(), 3, "one end for each job: {ends:#?}");
+        for end in &ends {
+            assert!(
+                end.ends_with("runs still locked []"),
+                "a job read its end while its run was still locked: {ends:#?}"
+            );
+        }
+    });
+}
