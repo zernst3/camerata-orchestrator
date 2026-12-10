@@ -45,6 +45,22 @@ pub fn deep_rust_source_at(depth: usize) -> String {
     text
 }
 
+/// How many inline arrays [`deep_cargo_manifest`] nests: inside the `toml` crate's own recursion
+/// limit (128), so its parser recurses all the way down, and past the about 106 levels at which it
+/// overflows even a fresh 2 MiB thread in a debug build (#990).
+pub const DEEP_TOML_ARRAYS: usize = 120;
+
+/// A `Cargo.toml` whose `[package.metadata]` holds [`DEEP_TOML_ARRAYS`] nested inline arrays: a
+/// hostile manifest no real project writes.
+pub fn deep_cargo_manifest() -> String {
+    format!(
+        "[package]\nname = \"acme-three\"\nversion = \"0.1.0\"\n\n[package.metadata]\n\
+         deep = {}1{}\n",
+        "[".repeat(DEEP_TOML_ARRAYS),
+        "]".repeat(DEEP_TOML_ARRAYS)
+    )
+}
+
 /// Write [`deep_rust_source`] to [`DEEP_RUST_FILE`] in the git repository at `repo` and commit it,
 /// so the scan sees it as part of the checkout.
 pub fn add_deep_rust_file(repo: &Path) {

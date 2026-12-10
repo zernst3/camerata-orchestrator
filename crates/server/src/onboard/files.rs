@@ -30,6 +30,22 @@ pub fn long_line_label() -> String {
     )
 }
 
+/// The reason a TOML file nested too deep to parse safely is not read (#990): "nested more than
+/// 32 levels deep, too deep to read safely", from the guard's own limit so the two never differ.
+pub fn too_deep_label() -> String {
+    camerata_ai_detect::toml_guard::too_deep_label()
+}
+
+/// Whether the engine parses this file as TOML (`Cargo.toml`, `pyproject.toml`,
+/// `supabase/config.toml`, `.camerata/*.toml`, any other `.toml`), so the walk measures its
+/// nesting before admitting it.
+pub(crate) fn is_toml_path(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.'))
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("toml"))
+}
+
 /// The file types the inspection reads, as the method text and the workbook's About sheet state
 /// them. Built from the lists that admit them ([`MARKUP_EXTS`], [`BUILD_BASENAMES`], [`DOCS_EXTS`],
 /// [`STYLES_EXTS`]), so the sentence names exactly what is admitted and no more.
@@ -1107,6 +1123,15 @@ pub struct ExtractedRepo {
     /// floor's secret-shaped rules only (`audit::audit_long_line_secrets`): the file is not read,
     /// billed or counted, but a token or key inside it must still be found. Never persisted.
     pub long_line_contents: Vec<(String, String)>,
+    /// Admissible TOML files NOT read because they nest deeper than the parsers can read on a
+    /// runtime worker's stack ([`too_deep_label`], #990). Refused by name before any parser
+    /// (stack detection, the dead code checker, the architecture config) sees the text, so a
+    /// hostile manifest cannot abort the inspection; listed under Coverage.
+    pub skipped_too_deep: Vec<String>,
+    /// The text of each file in `skipped_too_deep`, by path, for the deterministic floor's
+    /// secret-shaped rules only (pattern checks, no parser): never read for the inspection,
+    /// billed, counted or persisted.
+    pub too_deep_contents: Vec<(String, String)>,
     /// The size in bytes of each file named in the three `skipped_*` lists, by path, so Coverage
     /// states how big the file was. Every skipped file the walk could measure is here.
     pub skipped_sizes: std::collections::HashMap<String, u64>,
@@ -1182,7 +1207,8 @@ pub struct ExtractedRepo {
 pub struct OverLimitFile {
     pub path: String,
     pub bytes: u64,
-    /// Why it cannot be read: empty for the 1 MB file size limit, else [`long_line_label`].
+    /// Why it cannot be read: empty for the 1 MB file size limit, else [`long_line_label`] or
+    /// [`too_deep_label`].
     #[serde(default)]
     pub reason: String,
     /// The path as an Excluded by agreement pattern writes it (`repo/path`, or `owner/repo/path`
@@ -1211,6 +1237,12 @@ impl ExtractedRepo {
             bytes: self.skipped_sizes.get(path).copied().unwrap_or(0),
             display: String::new(),
             reason: long_line_label(),
+        }));
+        out.extend(self.skipped_too_deep.iter().map(|path| OverLimitFile {
+            path: path.clone(),
+            bytes: self.skipped_sizes.get(path).copied().unwrap_or(0),
+            display: String::new(),
+            reason: too_deep_label(),
         }));
         out.sort_by(|a, b| a.path.cmp(&b.path));
         out
@@ -1320,6 +1352,10 @@ struct AdmittedSink {
     long_line: Vec<String>,
     /// The decoded text of each `long_line` file, kept for the secrets floor only.
     long_line_contents: Vec<(String, String)>,
+    /// TOML files nested past `camerata_ai_detect::toml_guard::MAX_TOML_NESTING` (#990).
+    too_deep: Vec<String>,
+    /// The decoded text of each `too_deep` file, kept for the secrets floor only.
+    too_deep_contents: Vec<(String, String)>,
     /// Sizes of the files in `oversize`, `beyond_cap` and `unreadable`, by path.
     sizes: std::collections::HashMap<String, u64>,
 }
@@ -1335,6 +1371,8 @@ impl AdmittedSink {
             unreadable: Vec::new(),
             long_line: Vec::new(),
             long_line_contents: Vec::new(),
+            too_deep: Vec::new(),
+            too_deep_contents: Vec::new(),
             sizes: std::collections::HashMap::new(),
         }
     }
@@ -1374,6 +1412,15 @@ impl AdmittedSink {
             self.sizes.insert(rel.clone(), len);
             self.long_line.push(rel.clone());
             self.long_line_contents.push((rel, content));
+            return false;
+        }
+        // A TOML file nested deeper than its parsers can read on a runtime worker's stack is
+        // refused by name before any of them sees it (#990): the parse would abort the process.
+        // Named, not read for the inspection; the secret checks still search its text.
+        if is_toml_path(&rel) && !camerata_ai_detect::toml_guard::within_limit(&content) {
+            self.sizes.insert(rel.clone(), len);
+            self.too_deep.push(rel.clone());
+            self.too_deep_contents.push((rel, content));
             return false;
         }
         self.files.push((rel, content));
@@ -1635,6 +1682,8 @@ impl WalkSink {
             skipped_unreadable: self.admitted.unreadable,
             skipped_long_line: self.admitted.long_line,
             long_line_contents: self.admitted.long_line_contents,
+            skipped_too_deep: self.admitted.too_deep,
+            too_deep_contents: self.admitted.too_deep_contents,
             generated: self.generated,
             not_inspected: self.not_inspected,
             ai_detection_only: self.ai_detection_only,
@@ -3611,6 +3660,43 @@ mod tests {
         assert!(agreed.over_limit_files().is_empty());
     }
 
+    /// #990: a TOML file nested deeper than its parsers can read on a runtime worker's stack is
+    /// refused by name before any parser sees it: not read for the inspection, listed with the
+    /// reason, warned about at the start, its text kept for the secret checks only. A real
+    /// manifest and a deep file of another type are read as before.
+    #[test]
+    fn a_toml_file_nested_past_the_depth_limit_is_not_read_and_is_listed() {
+        let limit = camerata_ai_detect::toml_guard::MAX_TOML_NESTING;
+        let arrays = |n: usize| format!("x = {}1{}\n", "[".repeat(n), "]".repeat(n));
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "Cargo.toml",
+            "[package]\nname = \"acme\"\n\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\n",
+        );
+        write(dir.path(), "config/at_limit.toml", &arrays(limit));
+        write(dir.path(), "config/Deep.TOML", &arrays(limit + 1));
+        write(dir.path(), "data/deep.json", &arrays(limit + 1));
+        let extracted = scan(dir.path());
+        assert_eq!(
+            paths(&extracted),
+            ["Cargo.toml", "config/at_limit.toml", "data/deep.json"]
+        );
+        assert_eq!(extracted.skipped_too_deep, ["config/Deep.TOML"]);
+        assert_eq!(
+            extracted.too_deep_contents,
+            [("config/Deep.TOML".to_string(), arrays(limit + 1))]
+        );
+        let listed = extracted.over_limit_files();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path, "config/Deep.TOML");
+        assert_eq!(listed[0].reason, too_deep_label());
+        assert_eq!(
+            too_deep_label(),
+            "nested more than 32 levels deep, too deep to read safely"
+        );
+    }
+
     /// GitHub #338: every entry of the not-inspected list is a type no admission list reads, so a
     /// file is never both read and listed as not read; and the walk lists such a file only when
     /// nothing prunes or excludes it first.
@@ -3681,6 +3767,7 @@ mod tests {
         list.record_repo(
             "acme/app",
             crate::scan_ledger::RepoSkips {
+                too_deeply_nested: Vec::new(),
                 oversize: Vec::new(),
                 beyond_cap: Vec::new(),
                 not_text: Vec::new(),
@@ -3905,6 +3992,7 @@ mod tests {
         list.record_repo(
             "acme/app",
             crate::scan_ledger::RepoSkips {
+                too_deeply_nested: Vec::new(),
                 oversize: extracted.skipped_oversize.clone(),
                 beyond_cap: extracted.skipped_beyond_cap.clone(),
                 not_text: extracted.skipped_unreadable.clone(),
@@ -4109,6 +4197,7 @@ mod tests {
         list.record_repo(
             "acme/app",
             crate::scan_ledger::RepoSkips {
+                too_deeply_nested: Vec::new(),
                 oversize: extracted.skipped_oversize.clone(),
                 beyond_cap: extracted.skipped_beyond_cap.clone(),
                 not_text: extracted.skipped_unreadable.clone(),

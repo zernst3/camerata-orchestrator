@@ -373,8 +373,9 @@ fn cargo_manifests(dir: &Path, root_real: &Path) -> Vec<String> {
     let Some(root) = read_inside(&dir.join("Cargo.toml"), root_real) else {
         return texts;
     };
-    let members: Vec<String> = root
-        .parse::<toml::Table>()
+    // Every parse here is behind the depth check (#990): a manifest or lockfile nested too deep
+    // to parse safely is unknown, which makes the whole lockfile unknown (fail closed).
+    let members: Vec<String> = camerata_ai_detect::toml_guard::parse_table(&root)
         .ok()
         .and_then(|d| {
             d.get("workspace")?.get("members")?.as_array().map(|a| {
@@ -429,7 +430,7 @@ fn cargo_manifests(dir: &Path, root_real: &Path) -> Vec<String> {
 /// lockfile unknown) when a local package of the lockfile has no manifest read here, or a
 /// dependency of one is not declared in its manifest.
 fn cargo_index(lock: &str, manifests: &[String]) -> Option<Index> {
-    let doc = lock.parse::<toml::Table>().ok()?;
+    let doc = camerata_ai_detect::toml_guard::parse_table(lock).ok()?;
     let packages = doc.get("package")?.as_array()?;
     struct Node {
         name: String,
@@ -460,7 +461,7 @@ fn cargo_index(lock: &str, manifests: &[String]) -> Option<Index> {
     // The workspace's shared dependency table: key -> crate name.
     let parsed: Vec<toml::Table> = manifests
         .iter()
-        .filter_map(|m| m.parse::<toml::Table>().ok())
+        .filter_map(|m| camerata_ai_detect::toml_guard::parse_table(m).ok())
         .collect();
     let mut workspace_deps: BTreeMap<String, String> = BTreeMap::new();
     for doc in &parsed {

@@ -1299,6 +1299,9 @@ pub struct SkippedTotals {
     /// Files with a line longer than the room's read page: not read.
     #[serde(default)]
     pub long_line: usize,
+    /// TOML files nested deeper than the parsers can read safely (#990): not read.
+    #[serde(default)]
+    pub too_deeply_nested: usize,
     /// Files that declare themselves generated: not read, billed or counted; the secret checks
     /// searched each. The one stated exception to read equals billed.
     #[serde(default)]
@@ -1461,6 +1464,7 @@ impl SkippedTotals {
             SkipReason::NotText => self.not_text,
             SkipReason::ExcludedByAgreement => self.excluded_by_agreement,
             SkipReason::LongLine => self.long_line,
+            SkipReason::TooDeeplyNested => self.too_deeply_nested,
             SkipReason::Generated => self.generated,
             SkipReason::GeneratedUnsearched => self.generated_unsearched,
             SkipReason::NotInspectedType => self.not_inspected_type,
@@ -1482,6 +1486,7 @@ impl SkippedTotals {
             + self.not_text
             + self.excluded_by_agreement
             + self.long_line
+            + self.too_deeply_nested
             + self.generated
             + self.generated_unsearched
             + self.not_inspected_type
@@ -1500,6 +1505,7 @@ impl SkippedTotals {
             SkipReason::NotText => self.not_text += 1,
             SkipReason::ExcludedByAgreement => self.excluded_by_agreement += 1,
             SkipReason::LongLine => self.long_line += 1,
+            SkipReason::TooDeeplyNested => self.too_deeply_nested += 1,
             SkipReason::Generated => self.generated += 1,
             SkipReason::GeneratedUnsearched => self.generated_unsearched += 1,
             SkipReason::NotInspectedType => self.not_inspected_type += 1,
@@ -1667,6 +1673,9 @@ pub struct RepoSkips<'a> {
     pub excluded_by_agreement: Vec<String>,
     /// Files with a line longer than the room's read page.
     pub long_line: Vec<String>,
+    /// TOML files nested deeper than the parsers can read safely
+    /// (`onboard::files::too_deep_label`, #990).
+    pub too_deeply_nested: Vec<String>,
     /// Files that declare themselves generated (`onboard::files::declares_generated`) and whose
     /// contents the secret checks searched.
     pub generated: Vec<String>,
@@ -1751,6 +1760,7 @@ impl SkippedFileList {
             (skips.not_text, SkipReason::NotText),
             (skips.excluded_by_agreement, SkipReason::ExcludedByAgreement),
             (skips.long_line, SkipReason::LongLine),
+            (skips.too_deeply_nested, SkipReason::TooDeeplyNested),
             (skips.generated, SkipReason::Generated),
             (skips.generated_unsearched, SkipReason::GeneratedUnsearched),
             (not_inspected_plain, SkipReason::NotInspectedType),
@@ -1875,6 +1885,11 @@ pub enum SkipReason {
     ExcludedByAgreement,
     /// A line longer than the room's read page: the file cannot be read in full.
     LongLine,
+    /// A TOML file nested deeper than its parser can read on a runtime worker's stack
+    /// (`camerata_ai_detect::toml_guard::MAX_TOML_NESTING`, #990): refused before any parser
+    /// reads it, so a hostile manifest cannot abort the inspection. The secret checks still
+    /// search its text.
+    TooDeeplyNested,
     /// The file declares itself generated in a comment near its top (a tool's own marker): it is
     /// not read for the inspection, billed or counted, but the secret checks searched it.
     Generated,
@@ -1923,6 +1938,7 @@ impl SkipReason {
             SkipReason::NotText => "not UTF-8 text".to_string(),
             SkipReason::ExcludedByAgreement => "excluded by agreement".to_string(),
             SkipReason::LongLine => crate::onboard::files::long_line_label(),
+            SkipReason::TooDeeplyNested => crate::onboard::files::too_deep_label(),
             SkipReason::Generated => crate::onboard::files::generated_label(),
             SkipReason::GeneratedUnsearched => crate::onboard::files::generated_unsearched_label(),
             SkipReason::NotInspectedType => crate::onboard::files::not_inspected_label(),
@@ -5315,6 +5331,7 @@ mod tests {
             not_text: Vec::new(),
             excluded_by_agreement: Vec::new(),
             long_line: Vec::new(),
+            too_deeply_nested: Vec::new(),
             generated: Vec::new(),
             generated_unsearched: Vec::new(),
             not_inspected_type: Vec::new(),
@@ -5364,6 +5381,7 @@ mod tests {
                 not_text: Vec::new(),
                 excluded_by_agreement: vec!["seeds/data.js".to_string()],
                 long_line: Vec::new(),
+                too_deeply_nested: Vec::new(),
                 generated: Vec::new(),
                 generated_unsearched: Vec::new(),
                 not_inspected_type: Vec::new(),

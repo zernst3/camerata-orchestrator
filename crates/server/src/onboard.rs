@@ -2791,6 +2791,8 @@ pub async fn audit_repos_with_llm_controlled(
                     skipped_unreadable,
                     skipped_long_line,
                     long_line_contents,
+                    skipped_too_deep,
+                    too_deep_contents,
                     skipped_sizes,
                     matched_patterns,
                     file_cap,
@@ -2817,6 +2819,7 @@ pub async fn audit_repos_with_llm_controlled(
                 key_values.record_files(spec, &files);
                 key_values.record_files(spec, &reference_files);
                 key_values.record_files(spec, &long_line_contents);
+                key_values.record_files(spec, &too_deep_contents);
                 if let Some(why) = git_read_failure {
                     git_read_notes.push((
                         spec.to_string(),
@@ -2829,7 +2832,8 @@ pub async fn audit_repos_with_llm_controlled(
                 }
                 // H9: the path-only floor rules still run over every file the walk named but
                 // could not read: a 2 MB `.pem` or a binary `.p12` is a secret file by its name.
-                // A long-line file is not here: `long_line_contents` carries its text, and the
+                // A long-line file is not here: `long_line_contents` carries its text (and
+                // `too_deep_contents` a TOML file nested too deep to parse, #990), and the
                 // secret-shaped rules (path included) run over it below, so it is scanned once.
                 //
                 // A file over the file size limit and not over the secret search ceiling is
@@ -2912,7 +2916,9 @@ pub async fn audit_repos_with_llm_controlled(
                         }
                     }
                     secret_search_totals.push((
-                        secret_searched_oversize.len() + skipped_long_line.len(),
+                        secret_searched_oversize.len()
+                            + skipped_long_line.len()
+                            + skipped_too_deep.len(),
                         skipped_oversize.len() - secret_searchable.len() + oversize_grown,
                         oversize_not_text,
                         oversize_over_budget,
@@ -3053,6 +3059,7 @@ pub async fn audit_repos_with_llm_controlled(
                         not_text: skipped_unreadable,
                         excluded_by_agreement,
                         long_line: skipped_long_line,
+                        too_deeply_nested: skipped_too_deep,
                         generated,
                         symlink: symlinks,
                         name_not_text: names_not_text,
@@ -3171,6 +3178,12 @@ pub async fn audit_repos_with_llm_controlled(
                     floor.extend(audit::audit_long_line_secrets(
                         spec,
                         &long_line_contents,
+                        &files,
+                    ));
+                    // The same pattern checks (no parser) over a TOML file too deep to parse.
+                    floor.extend(audit::audit_long_line_secrets(
+                        spec,
+                        &too_deep_contents,
                         &files,
                     ));
                     floor.extend(oversize_secret_findings);

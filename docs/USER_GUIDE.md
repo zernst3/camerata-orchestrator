@@ -695,7 +695,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the inspection, sent to a model, billed or counted. The secret checks still search its
    contents by pattern, never by the model, so a token or key inside it is found and reported with
    its path and line, masked like any other. With "AI review only" the security floor is off, so
-   the warning says the file is not searched for secrets in this run. Add the file to Excluded by agreement if you want it
+   the warning says the file is not searched for secrets in this run. A TOML file (a `Cargo.toml`,
+   `pyproject.toml` or any other `.toml`) nested more than 32 levels deep is treated the same way:
+   no real manifest nests that deep, and reading one could stop the inspection, so it is not read,
+   listed as "nested more than 32 levels deep, too deep to read safely" before the start and under
+   Coverage, and still searched for secrets. Add the file to Excluded by agreement if you want it
    left alone completely; it is then never opened. Searching holds for a file up to 20 MB, and for 200 MB of such files in all in one run (the secret search budget): files are searched in path order, and a file that does not fit in what is left of the budget is checked by name only, with its own warning before the start. Coverage
    counts these files in one sentence ("4 files were
    not read for the inspection: ...") and then says how many of them were still searched for

@@ -139,3 +139,55 @@ fn the_onboard_audit_route_on_a_deeply_nested_file_fits_a_runtime_workers_two_mi
         );
     });
 }
+
+/// #990: a scanned repository's `Cargo.toml` nested far past what the `toml` parser can take on a
+/// 2 MiB stack is refused by name before any parser reads it, and the app inspection finishes on
+/// 2 MiB runtime workers with the file listed under Coverage as not read, with the reason. Before
+/// the depth check the stack detection's parse of the manifest overflowed the worker.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_manifest_nested_past_the_toml_depth_limit_is_listed_not_read_on_two_mib_workers() {
+    on_runtime_workers(async {
+        if !camerata_test_env::python3_on_path_for(
+            "a_manifest_nested_past_the_toml_depth_limit_is_listed_not_read_on_two_mib",
+        ) {
+            return;
+        }
+        let rig = rig();
+        let repo = std::path::PathBuf::from(
+            rig.state
+                .settings
+                .repo_path("acme/three")
+                .expect("the rig sets the folder"),
+        );
+        deep_nesting::commit_file(&repo, "Cargo.toml", &deep_nesting::deep_cargo_manifest());
+        let job_id = crate::ai_audit::agent_finder::run::with_agent_override(
+            Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>,
+            start_audit_job(&rig.state, request(), AuditJobOptions::default()),
+        )
+        .await;
+        let job = finished(&rig.state, &job_id).await;
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        let report = rig
+            .state
+            .get_last_scan(&rig.project_id)
+            .expect("the inspection is the project's last scan");
+        let gaps = crate::report_export::coverage_gaps::coverage_gaps(&report);
+        let listed: Vec<(&str, &str)> = gaps
+            .skipped_files
+            .iter()
+            .map(|s| (s.path.as_str(), s.reason.as_str()))
+            .collect();
+        assert!(
+            listed.contains(&(
+                "Cargo.toml",
+                "nested more than 32 levels deep, too deep to read safely"
+            )),
+            "the manifest is listed as not read, with the reason: {listed:?}"
+        );
+        assert_eq!(
+            report.files_scanned, 3,
+            "the rig's three files were scanned; the manifest was not read"
+        );
+    });
+}

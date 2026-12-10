@@ -3248,6 +3248,55 @@ route even unboxed. The stop and resume, pre-flight plan and restart tests
 (`cockpit_stop_resume_tests`, `app_preflight_plan_tests`, `restart_spend_tests`) run on 2 MiB
 workers too (`cockpit_stop_resume_tests::on_runtime_workers`). None raises a stack size.
 
+### The TOML depth check (#990)
+
+`syn` reads a Rust file only behind the nesting guard (`camerata_checks::extract::nesting`). The
+`toml` parser (0.8, through `toml_edit`) had no such check in front of it, and it recurses once per
+level of inline array or table nesting and once per part of a table header or dotted key. Its own
+recursion limit (128) is far past a 2 MiB stack in a debug build: on a fresh 2 MiB thread it
+overflows at about 106 nested inline arrays and 96 inline tables (about 19 to 21 KB a level; a
+header or dotted key part costs about 7 KB). Inside a scan the parse runs under every poll frame
+of the path, so a hostile manifest in a scanned repository (a `Cargo.toml` with
+`deep = [[[...]]]` 120 deep) aborted the inspection: stack detection's parse of the manifest
+overflowed the runtime worker.
+
+`camerata_ai_detect::toml_guard` is the check. `toml_depth` measures the nesting in one linear
+pass with a constant call stack (a heap stack of open brackets): how many tables and arrays hold
+the deepest value, each header part, each dotted key part before the last and each inline array or
+table counting one level, comments and strings skipped. `parse_table` and `from_str` refuse a text
+past `MAX_TOML_NESTING` (32) before the parser sees it (`TomlReadError::TooDeep`). Every level
+counts the same, so 32 levels cost at most about 700 KB of stack, the budget the scan path tests
+prove for a Rust file 32 braces deep; a real `Cargo.toml` or `pyproject.toml` nests five to seven.
+It lives in `camerata-ai-detect`, the lowest crate that parses a scanned repository's TOML, and
+`camerata_checks::extract::nesting` re-exports it beside the other guards.
+
+Every `toml` parse of a scanned repository's file goes through it: stack detection
+(`camerata_ai_detect`: `Cargo.toml`, `pyproject.toml`), the dead code checker's entry points
+(`Cargo.toml`, `pyproject.toml`), `supabase/config.toml`, `.camerata/architecture.toml` and
+`.camerata/checks.toml`, the dependency scope (`dep_scope`: `Cargo.toml` and `Cargo.lock`) and the
+runtime audit (`pyproject.toml`, `poetry.lock`, `uv.lock`, `Pipfile`).
+`crates/server/tests/toml_depth_guard_parity.rs` holds those files to it: outside their tests,
+no direct call of the `toml` parser. Each fails closed on a refusal: a manifest that cannot be
+read safely gives no entry points, no AI signal and no declared runtime, and makes the
+dependency scope of its lockfile unknown; a config is a parse error.
+
+The file walk refuses the file by name (`AdmittedSink::admit`): an admitted `.toml` file
+(`files::is_toml_path`) past the limit is not read for the inspection, billed or counted, goes in
+`ExtractedRepo::skipped_too_deep` and is listed under Coverage as "nested more than 32 levels
+deep, too deep to read safely" (`SkipReason::TooDeeplyNested`, `files::too_deep_label`), and in the
+pre-start warning (`over_limit_files`) like a file with a long line. So no parser that reads the
+walk's files sees it. The secret-shaped floor rules still search its text
+(`ExtractedRepo::too_deep_contents`, `audit::audit_long_line_secrets`, pattern checks with no
+parser). The 2 MiB test
+`app_job_stack_tests::a_manifest_nested_past_the_toml_depth_limit_is_listed_not_read_on_two_mib_workers`
+runs a whole app inspection of a repository whose `Cargo.toml` nests 120 inline arrays (inside the
+`toml` crate's own limit, past where it overflows) on 2 MiB runtime workers; the guard's own test
+(`toml_guard::tests`) refuses 100,000 levels on a 2 MiB thread and parses the limit on one.
+
+Not walked, so not named by the walk: the lockfiles (`Cargo.lock`, `poetry.lock`, `uv.lock`) and
+`Pipfile`, which the dependency scope and the runtime audit read from disk. The guard refuses them
+there (fail closed) without a crash, but the report does not yet list them as not read.
+
 ---
 
 ## 6a. Finding kinds, the report seal, and the client deliverable

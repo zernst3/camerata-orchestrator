@@ -568,7 +568,9 @@ pub fn read_runtime_txt(path: &str, text: &str) -> Vec<Declaration> {
 
 /// `pyproject.toml`: `project.requires-python` and Poetry's `python` dependency.
 pub fn read_pyproject(path: &str, text: &str) -> Vec<Declaration> {
-    let Ok(doc) = text.parse::<toml::Table>() else {
+    // Every TOML parse here is behind the depth check (#990): a file too deep to parse safely
+    // declares nothing, and the scan's file walk lists a `.toml` one as not read.
+    let Ok(doc) = camerata_ai_detect::toml_guard::parse_table(text) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -887,7 +889,7 @@ fn python_framework(name: &str) -> Option<Product> {
 
 /// `poetry.lock` and `uv.lock`: Django from the `[[package]]` tables.
 pub fn read_python_lock(path: &str, text: &str) -> Vec<Declaration> {
-    let Ok(doc) = text.parse::<toml::Table>() else {
+    let Ok(doc) = camerata_ai_detect::toml_guard::parse_table(text) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -1432,7 +1434,7 @@ fn requirement_name(requirement: &str) -> String {
 fn python_project_lists_django(rd: SiblingReader, dir: &Path) -> bool {
     let in_pyproject = rd
         .beside(dir, "pyproject.toml")
-        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| camerata_ai_detect::toml_guard::parse_table(&t).ok())
         .is_some_and(|doc| {
             let pep621 = doc
                 .get("project")
@@ -1454,7 +1456,7 @@ fn python_project_lists_django(rd: SiblingReader, dir: &Path) -> bool {
     in_pyproject
         || rd
             .beside(dir, "Pipfile")
-            .and_then(|t| t.parse::<toml::Table>().ok())
+            .and_then(|t| camerata_ai_detect::toml_guard::parse_table(&t).ok())
             .and_then(|doc| doc.get("packages").and_then(|p| p.as_table()).cloned())
             .is_some_and(|pkgs| pkgs.keys().any(|k| requirement_name(k) == "django"))
 }

@@ -139,6 +139,7 @@ fn skips<'a>(
     sizes: &'a std::collections::HashMap<String, u64>,
 ) -> RepoSkips<'a> {
     RepoSkips {
+        too_deeply_nested: Vec::new(),
         oversize: Vec::new(),
         beyond_cap: Vec::new(),
         not_text: Vec::new(),

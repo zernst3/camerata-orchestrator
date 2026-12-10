@@ -280,6 +280,7 @@ fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup>
         (SkipReason::BeyondFileCap, &extracted.skipped_beyond_cap),
         (SkipReason::NotText, &extracted.skipped_unreadable),
         (SkipReason::LongLine, &extracted.skipped_long_line),
+        (SkipReason::TooDeeplyNested, &extracted.skipped_too_deep),
         (SkipReason::Generated, &extracted.generated),
         (SkipReason::NotInspectedType, &plain),
         (SkipReason::NotInspectedVersionsOnly, &versions),
