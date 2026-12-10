@@ -199,9 +199,9 @@ What the container gets: a copy of the repository (not your checkout itself; the
 afterwards) without its git data and none of your environment variables. Files that are secret by
 convention stay out of the copy: `.env` files, keys and certificates, private SSH keys,
 `.git-credentials`, `.netrc`, `.pypirc`, the registry configs `.npmrc` and `.yarnrc.yml` (they
-often hold a registry token) and any file with "secret" or "credentials" in its name unless it
-has a source code extension (`config/secrets.yml`, `secrets.tfvars`, `credentials.json` and a
-bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). Shell and
+often hold a registry token) and any file with "secret", "credential" or "credentials" in its
+name unless it has a source code extension (`config/secrets.yml`, `secrets.tfvars`,
+`credentials.json`, `gcp-credential.json` and a bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). Shell and
 other script files are not source code for this rule, so `credentials.sh` and `secrets.sh` stay out
 (`deploy.sh` is copied). A name with a dotted `secret`, `secrets` or `credentials` part stays out
 whatever its extension (`prod.secret.exs`, `config.secrets.js`, `aws.credentials.js`). A name the
@@ -215,19 +215,28 @@ so `secrets.d.js` stays out.
 The other forms a secret takes stay out as well:
 
 - **Secret folders.** Every file below `.ssh`, `.gnupg` or `.aws`, below a folder named `secret`,
-  `secrets` or `credentials`, below a dot folder holding one of those words (`.secrets`), below a
-  folder whose name ends in one (`k8s-secrets`) or pairs one with an environment name
-  (`secrets-prod`), and below a dot folder named for a key or token (`.keys`, `.api-keys`), whatever
-  the file is called. A folder about secrets keeps its code (`secret-store`, `secrets_manager`).
-  A folder whose name is not valid text cannot be checked, so its files stay out.
+  `secrets`, `credential` or `credentials`, below a dot folder holding one of those words
+  (`.secrets`), below a folder whose name ends in one (`k8s-secrets`; a copy marker or number at
+  the end does not count, so `secrets_backup` and `credentials_2024` are secret folders too) or
+  pairs one with an environment name (`secrets-prod`), and below a dot folder named for a key or
+  token (`.keys`, `.api-keys`), whatever the file is called. Below any other folder whose name
+  holds "secret" or "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no
+  source code extension stay out as unsure and source files are copied, so a folder about secrets
+  keeps its code. A folder whose name is not valid text cannot be checked, so its files stay out.
 - **Key or token names.** A file with `key`, `keys`, `token`, `tokens`, `apikey` or `apikeys` as a
   word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
   `service-account-key.json`). A source file with one of those words as a dotted part or beside an
   environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
   `cache_key.rs` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
-  `id_ecdsa_sk` and `id_ed25519_sk`.
-- **Separators.** `-` and `_` separate words as a dot does: a source file whose name ends in
-  `secret`, `secrets` or `credentials` after one (`prod-secrets.js`, `aws_credentials.py`), or
+  `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
+  `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
+  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`);
+  `.envoy.yml` is copied.
+- **Separators.** Every character that is not a letter or digit separates words as a dot does
+  (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
+  ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,
+  `aws_credentials.py`, `prod secrets.js`; a copy marker or number at the end does not count, so
+  `prod-secrets (1).js` and `acme-secrets copy.js` stay out too), or
   that pairs one of those words with an environment name (`prod`, `production`, `dev`,
   `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`, `sandbox`), stays out
   as unsure. A name that starts with the word, holds it in the middle or has a `test`, `spec` or
@@ -235,10 +244,12 @@ The other forms a secret takes stay out as well:
 - **Look-alike letters.** Names are read in lower case with look-alike letters read as the
   letters they imitate (a Cyrillic `е`, a Greek `ο`, fullwidth, mathematical and accented letters)
   and invisible characters dropped, so `sеcrets.yml` with a Cyrillic `е` stays out like
-  `secrets.yml`. A letter the rules cannot read that could stand for a letter of a watched word
-  (`secret`, `credential`, `key`, `token`, `env`, `ssh` and the key file names) leaves the file
-  out as unsure. A name written in Chinese, Japanese, Korean, Arabic, Hebrew, an Indic script or
-  Thai is copied.
+  `secrets.yml`. A character the rules cannot read leaves the file out as unsure when it could
+  hide a name the rules leave out: as a swapped letter of a watched word (`secret`, `credential`,
+  `key`, `token`, `env`, `ssh`, `gnupg`, `aws` and the key file names), as an added mark or as a
+  separator (read removed, as a dot and as a hyphen). A name written in Chinese, Japanese,
+  Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
+  rule.
 - **Hard links.** A file with more than one name stays out, because its other name may be a
   secret file inside or outside the repository.
 

@@ -669,17 +669,30 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   mathematical letters and digits, circled letters, Latin letters with marks), non-ASCII dots,
   hyphens and low lines read as `.`, `-` and `_`, and characters that show nothing dropped
   (zero-width spaces and joiners, direction marks, the soft hyphen, the byte order mark, variation
-  selectors, combining marks, tag characters). A letter the fold does not know becomes a
+  selectors, combining marks, tag characters); Unicode white space (U+00A0, U+2000 to U+200A,
+  U+202F, U+205F, U+3000) is read as a space. A letter the fold does not know becomes a
   placeholder: `UNREAD`, or `OTHER_SCRIPT` for a script with no Latin look-alikes (Hebrew, Arabic,
   the Indic scripts, Thai, Lao, Hangul, Kana, the CJK ideographs).
-  `could_hide_watched_word` leaves the name out as `UnsureLookAlike` when a window of the name can
-  spell one of `WATCHED_WORDS` (`secret`, `credential`, `key`, `token`, `env`, `ssh`, `id_`,
-  `pem`, `p12`, `pfx`, `netrc`, `pypirc`, `npmrc`, `yarnrc`) with each placeholder standing for
-  any letter; a window with an `OTHER_SCRIPT` placeholder must also hold a letter the fold read,
-  so a name wholly in Japanese is copied and `t口ken.sh` is not. On the folded name:
-  `SSH_KEY_NAMES` widens `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms.
-  `separated_secret_name` makes `-` and `_` separate words: a first part that ends in a word of
-  `SECRET_WORDS` after one, with no code role word in it (`prod-secrets.js`, `aws_credentials.py`;
+  The rules run on the folded name (`rule_for_folded`, `folder_rule_for_folded`); when none
+  matches and the name holds a placeholder, it is `UnsureLookAlike` if either of two checks
+  hits (EM ruling round 1 on PR 949). `could_hide_watched_word` (a swapped letter): a window of
+  the name can spell one of `WATCHED_WORDS` (`secret`, `credential`, `key`, `token`, `env`,
+  `ssh`, `id_`, `pem`, `p12`, `pfx`, `netrc`, `pypirc`, `npmrc`, `yarnrc`, `gnupg`, `aws`) with
+  each placeholder standing for any letter; a window with an `OTHER_SCRIPT` placeholder must also
+  hold a letter the fold read, so a name wholly in Japanese is copied and `t口ken.sh` is not.
+  `placeholder_variants` (an added mark or a separator): the rules read the name again with every
+  placeholder removed, read as `.` and read as `-` (`se\u{0483}crets.yml`, `\u{A4F8}env`,
+  `prod\u{2219}secret.exs`). `names::words` splits on every ASCII character that is not a letter
+  or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
+  `orig`, `tmp`, `swp`) and words of digits at the end. On the folded name: `EnvFile` is `.env`
+  followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:
+  `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied); `SSH_KEY_NAMES` widens
+  `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
+  (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`. `credential` counts as
+  `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`
+  (`gcp-credential.json`, `aws.credential.js`). `separated_secret_name` reads the other
+  separators as a dot: a first part whose meaningful words end in a word of `SECRET_WORDS`, with
+  no code role word in it (`prod-secrets.js`, `aws_credentials.py`, `prod-secrets (1).js`;
   `test_credentials.py` is copied), or any secret word beside one of `ENVIRONMENT_WORDS` (`prod`,
   `production`, `dev`, `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`,
   `sandbox`) is `SeparatedSecretName`, unsure; a name that only starts with a secret word or holds
@@ -689,12 +702,17 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `service-account-key.json`); on a source file, as or inside a dotted part or beside an
   environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
   `cache_key.rs` are copied). `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
-  `.aws`, a secret word that is the whole name, in a dot folder, the last word or beside an
-  environment word (`secrets`, `.secrets`, `k8s-secrets`, `secrets-prod`), and a dot folder with a
-  key or token word (`.keys`, `.api-keys`) give `SecretFolder`; a folder name that may hide a
-  watched word gives `UnsureLookAlike`. `copy_dir` carries the folder's rule down to every entry
-  below it, links and nested folders included, and creates the folder in the copy only when an
-  opted-in file goes into it; a file's own rule comes first. A folder whose name is not valid text
+  `.aws`, a secret word that is the whole name, in a dot folder, the last meaningful word or beside
+  an environment word (`secrets`, `.secrets`, `k8s-secrets`, `secrets_backup`, `credentials_2024`,
+  `secrets-prod`), and a dot folder with a key or token word (`.keys`, `.api-keys`) give
+  `SecretFolder`; any other folder name holding `secret` or `credential` (`secrets.d`,
+  `secret_files`, `secret-store`) gives `FileInSecretNamedFolder`, under which only an entry with
+  no source code extension is left out (`folder_rule_leaves_out`); a folder name that may hide one
+  of these gives `UnsureLookAlike`. `copy_dir` carries the folder's rule down to every entry below
+  it, links and nested folders included, and creates the folder in the copy only when an
+  opted-in file goes into it; a file's own rule comes first. Below a `FileInSecretNamedFolder`
+  folder an inner folder's own rule wins (`secret-store/.ssh/` is a `SecretFolder`); below any
+  other folder rule the outer rule holds. A folder whose name is not valid text
   gives `FolderNameNotText`. A regular file no name rule leaves out but whose link count is above
   one is `HardLink` (`has_other_names`, `MetadataExt::nlink`): its other name may be a secret file
   in the worktree or outside it. Where links cannot be counted (`cfg(not(unix))`) the copy fails

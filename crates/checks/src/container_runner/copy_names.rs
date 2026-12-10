@@ -6,9 +6,11 @@
 //! characters that show nothing (a zero-width space, a soft hyphen, a combining mark) are
 //! dropped. A non-ASCII dot, hyphen or low line is read as `.`, `-` or `_`.
 //!
-//! A letter the fold does not know cannot be read. It is kept as a placeholder, and
-//! [`could_hide_watched_word`] asks whether it could stand for a letter of a watched word, so an
-//! unknown look-alike fails closed. A letter of a script with no Latin look-alikes (Chinese,
+//! A letter the fold does not know cannot be read. It is kept as a placeholder, and the copy
+//! fails closed on it in two ways: [`could_hide_watched_word`] asks whether it could stand for a
+//! letter of a watched word (a swapped letter), and [`placeholder_variants`] gives the name with
+//! every placeholder removed (an inserted mark) and read as `.` or `-` (a separator), which the
+//! rules then read again (EM ruling round 1 on PR 949). A letter of a script with no Latin look-alikes (Chinese,
 //! Japanese, Korean, Arabic, Hebrew, the Indic scripts, Thai) only counts beside a letter the
 //! rules can read (`t口ken`), so a name written wholly in one of those scripts is copied.
 
@@ -35,10 +37,17 @@ pub const WATCHED_WORDS: &[&str] = &[
     "pypirc",
     "npmrc",
     "yarnrc",
+    "gnupg",
+    "aws",
 ];
 
 /// The words a name part must be for the secret rules (`prod-secrets.js`, `secrets/`).
-pub(super) const SECRET_WORDS: &[&str] = &["secret", "secrets", "credentials"];
+pub(super) const SECRET_WORDS: &[&str] = &["secret", "secrets", "credential", "credentials"];
+
+/// Words a copy or backup adds after a name (`prod-secrets copy.js`, `secrets_backup/`). With
+/// words of digits only (`(1)`, `2024`) they are not read as the name's last word.
+pub(super) const COPY_MARKER_WORDS: &[&str] =
+    &["copy", "bak", "backup", "old", "orig", "tmp", "swp"];
 
 /// The words a name part must be for the key and token rules (`api_key.sh`, `prod.token.js`).
 pub(super) const KEY_OR_TOKEN_WORDS: &[&str] =
@@ -113,12 +122,39 @@ pub(super) fn could_hide_watched_word(folded: &str) -> bool {
     })
 }
 
-/// The words of a folded name: its parts between `.`, `-` and `_`, empty parts dropped.
+/// The words of a folded name: its parts between ASCII characters that are not letters or
+/// digits (`.`, `-`, `_`, a space, `~`, `+`, brackets), empty parts dropped. A placeholder is
+/// not ASCII, so it stays inside its word.
 pub(super) fn words(folded: &str) -> Vec<&str> {
     folded
-        .split(['.', '-', '_'])
+        .split(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect()
+}
+
+/// `words` without the copy markers and numbers at the end (`prod-secrets (1)` gives `prod`,
+/// `secrets`), so a copy of a file is read as the file.
+pub(super) fn meaningful_words<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    let mut words = words.to_vec();
+    while words
+        .last()
+        .is_some_and(|w| COPY_MARKER_WORDS.contains(w) || w.chars().all(|c| c.is_ascii_digit()))
+    {
+        words.pop();
+    }
+    words
+}
+
+/// Whether the folded name holds a character the fold could not read.
+pub(super) fn has_placeholder(folded: &str) -> bool {
+    folded.contains([UNREAD, OTHER_SCRIPT])
+}
+
+/// The folded name with every placeholder removed, read as `.` and read as `-`, for a character
+/// the fold could not read that was inserted (a mark) or stands for a separator.
+pub(super) fn placeholder_variants(folded: &str) -> [String; 3] {
+    let with = |to: &str| folded.replace([UNREAD, OTHER_SCRIPT], to);
+    [with(""), with("."), with("-")]
 }
 
 /// Characters that show nothing in a file name: zero-width spaces and joiners, direction marks,
@@ -167,6 +203,13 @@ fn other_script(c: char) -> bool {
 /// The ASCII letter, digit or separator `c` imitates, if the fold knows it.
 fn fold_char(c: char) -> Option<char> {
     let cp = c as u32;
+    // Unicode white space separates words as a space does.
+    if matches!(
+        c,
+        '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
+    ) {
+        return Some(' ');
+    }
     // Fullwidth ASCII (`ｓ`, `．`).
     if (0xFF01..=0xFF5E).contains(&cp) {
         return char::from_u32(cp - 0xFEE0).map(|a| a.to_ascii_lowercase());

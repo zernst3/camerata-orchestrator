@@ -126,10 +126,14 @@ with the operator's environment, which is what the host runners do (`sh -c` in t
   extension, and a name the rule cannot tell from code (a dotted part that only holds one of
   the words, or `secrets.prod.js`) is left out as unsure, #909). Since #935 every file below a
   secret folder (`secrets/`, `.secrets/`, `.ssh/`, `.gnupg/`, `.aws/`, `k8s-secrets/`) stays out,
-  a file named for a key or token with no source code extension stays out (`api_key.sh`), `-`
-  and `_` separate words as a dot does (`prod-secrets.js` is unsure), names are read with
-  look-alike letters folded and invisible characters dropped (an unreadable letter that could
-  complete a watched word is unsure), the `d` code role holds only for `.d.ts`, `.d.mts` and
+  a file below any other folder holding "secret" or "credential" (`secrets.d/`) stays out unless
+  it has a source code extension, a file named for a key or token with no source code extension
+  stays out (`api_key.sh`), every character that is not a letter or digit separates words as a
+  dot does (`prod-secrets.js` and `prod secrets (1).js` are unsure), `.env` and the SSH key names
+  match with any suffix after a separator (`.env-production`, `id_rsa.bak`), the singular
+  `credential` counts as `credentials`, names are read with look-alike letters folded and
+  invisible characters dropped (an unreadable character that could be a swapped letter of a
+  watched word, an added mark or a separator is unsure), the `d` code role holds only for `.d.ts`, `.d.mts` and
   `.d.cts`, and a file with a second name (a hard link) stays out. A job can opt any named left-out file back in; the
   run record lists every file left out with the rule that matched, every file opted in and every
   opt-in entry that matched nothing. The

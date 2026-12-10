@@ -23,11 +23,15 @@
 //! (`prod.secret_key.exs`), or a first part that is exactly one of the words followed by a middle
 //! part that is not a code role (`secrets.prod.js`; `secrets.service.ts` and `secrets.spec.ts`
 //! are copied). #935 adds the other forms a secret takes: every file below a folder named for
-//! secrets ([`folder_rule`]: `secrets/`, `.secrets/`, `.ssh/`, `.gnupg/`, `.aws/`), a file with
-//! `key` or `token` as a word of its name and no source code extension (`api_key.sh`), a source
-//! file with a dotted key or token part (`prod.token.js`) or a secret word after a `-` or `_`
-//! separator (`prod-secrets.js`), any name spelled with look-alike letters (read as the letters
-//! they imitate, see `copy_names.rs`) and any file with a second name (a hard link). The rule
+//! secrets ([`folder_rule`]: `secrets/`, `.secrets/`, `.ssh/`, `.gnupg/`, `.aws/`) and every
+//! file with no source code extension below another folder holding "secret" or "credential"
+//! (`secrets.d/`), a file with `key` or `token` as a word of its name and no source code
+//! extension (`api_key.sh`), a source file with a dotted key or token part (`prod.token.js`) or a
+//! secret word after a separator (`prod-secrets.js`, `prod secrets (1).js`), `.env` and the SSH
+//! key names with any suffix after a separator (`.env-production`, `id_rsa.bak`), any name
+//! spelled with look-alike letters (read as the letters they imitate, see `copy_names.rs`) or
+//! holding a character the rules cannot read where it could hide one of these names, and any
+//! file with a second name (a hard link). The rule
 //! leaves out what it does not know: a name with one of those words and an extension nobody
 //! listed is out, and the run record shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
 //! really needs it; the record lists every opt-in. Every file left out is named, with the rule that
@@ -68,17 +72,20 @@ pub const SKIPPED_DIRS: &[&str] = &[
 /// rule that matched ([`LeftOutFile`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ExclusionRule {
-    /// `.env` or `.env.*`.
+    /// `.env`, or `.env` followed by any character that is not a letter or digit (`.env.local`,
+    /// `.env-production`, `.env~`, `.env copy`; EM ruling round 1 on PR 949).
     EnvFile,
     /// A key or certificate file (`.pem`, `.key`, `.p12`, `.pfx`).
     KeyOrCertificate,
     /// A private SSH key (`id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` and the `_sk` security
-    /// key forms; see [`SSH_KEY_NAMES`]).
+    /// key forms; see [`SSH_KEY_NAMES`]), also followed by any character that is not a letter or
+    /// digit (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`.
     SshKey,
-    /// A credentials file: `.git-credentials` always, any name with "credentials" in it and no
-    /// known source code extension (`credentials`, `credentials.json`, `credentials.sh`), and any
-    /// name with a dotted part that is exactly `credentials`, whatever the extension
-    /// (`aws.credentials.js`; EM ruling on PR 928).
+    /// A credentials file: `.git-credentials` always, any name with "credential" or
+    /// "credentials" in it and no known source code extension (`credentials`, `credentials.json`,
+    /// `credentials.sh`, `gcp-credential.json`), and any name with a dotted part that is exactly
+    /// `credential` or `credentials`, whatever the extension (`aws.credentials.js`; EM rulings on
+    /// PR 928 and, for the singular, round 1 on PR 949).
     CredentialsFile,
     /// A login file for a package host (`.netrc`, `.pypirc`).
     PackageLogin,
@@ -115,18 +122,26 @@ pub enum ExclusionRule {
     /// environment name (`prod-token.js`): it may hold a key or token, so it fails closed as
     /// unsure (#935).
     UnsureKeyOrTokenName,
-    /// A source file whose first part ends in `secret`, `secrets` or `credentials` after a `-` or
-    /// `_` separator (`prod-secrets.js`), or pairs one of those words with an environment name
+    /// A source file whose first part ends in `secret`, `secrets`, `credential` or `credentials`
+    /// after a separator (`prod-secrets.js`, `prod secrets (1).js`; copy markers and numbers at
+    /// the end are not counted), or pairs one of those words with an environment name
     /// (`secrets-prod.js`): it may be per-environment config, so it fails closed as unsure
     /// (#935).
     SeparatedSecretName,
-    /// A name with a letter the rules cannot read (not ASCII and not a known look-alike) where
-    /// it could stand for a letter of a watched word (`secret`, `token`, `env` and the rest of
-    /// `WATCHED_WORDS`), so it fails closed as unsure (#935).
+    /// A name with a character the rules cannot read (not ASCII and not a known look-alike) that
+    /// could hide a name the rules leave out: as a swapped letter of a watched word (`secret`,
+    /// `token`, `env` and the rest of `WATCHED_WORDS`), as an added mark (`se\u{0483}crets.yml`)
+    /// or as a separator (`prod\u{2219}secret.exs`), so it fails closed as unsure (#935; EM ruling
+    /// round 1 on PR 949).
     UnsureLookAlike,
     /// A file with more than one name (a hard link). Its other name may be a secret file, in the
     /// worktree or outside it, and the copy cannot see that name, so it fails closed (#935).
     HardLink,
+    /// A file with no source code extension inside a folder whose name holds "secret" or
+    /// "credential" but is not a [`ExclusionRule::SecretFolder`] (`secrets.d/`, `secret_files/`,
+    /// `secret-store/`; EM ruling round 1 on PR 949). Source files there are copied, as for a
+    /// file named with one of the words.
+    FileInSecretNamedFolder,
 }
 
 impl ExclusionRule {
@@ -171,15 +186,20 @@ impl ExclusionRule {
                  opt it in if it is source code)"
             }
             ExclusionRule::SeparatedSecretName => {
-                "a name that ends in \"secret\", \"secrets\" or \"credentials\" after a - or _ \
-                 separator, or pairs one of those words with an environment name, which may name \
+                "a name that ends in \"secret\", \"secrets\", \"credential\" or \"credentials\" \
+                 after a separator, or pairs one of those words with an environment name, which may name \
                  a secret file (unsure, so left out to be safe; a job can opt it in if it is \
                  source code)"
             }
             ExclusionRule::UnsureLookAlike => {
-                "a name (of the file or a folder above it) with a letter that is not plain text \
-                 and may stand for a letter of \"secret\", \"token\" or another watched word \
-                 (unsure, so left out to be safe; a job can opt it in)"
+                "a name (of the file or a folder above it) with a character that is not plain \
+                 text and may hide \"secret\", \"token\" or another name the rules leave out, as \
+                 a swapped letter, an added mark or a separator (unsure, so left out to be safe; \
+                 a job can opt it in)"
+            }
+            ExclusionRule::FileInSecretNamedFolder => {
+                "a file with no source code extension inside a folder with \"secret\" or \
+                 \"credential\" in its name (unsure, so left out to be safe; a job can opt it in)"
             }
             ExclusionRule::HardLink => {
                 "a file with more than one name (a hard link): its other name may be a secret \
@@ -427,7 +447,8 @@ fn stem_words(base: &str) -> Vec<&str> {
 /// (`test_credentials.py`).
 fn separated_secret_name(base: &str) -> bool {
     let first = base.split('.').next().unwrap_or("");
-    let first_words = names::words(first);
+    // A copy marker or a number at the end does not hide the word (`prod-secrets (1).js`).
+    let first_words = names::meaningful_words(&names::words(first));
     // A code role word beside it marks a test or a service (`test_credentials.py`).
     let ends_in_secret_word = first_words.len() >= 2
         && first_words
@@ -457,22 +478,43 @@ fn unsure_key_or_token_name(base: &str) -> bool {
     dotted || with_environment
 }
 
-/// The rule that leaves out every file below the folder named `name`, at any depth, whatever the
-/// files are called, or `None` (#935). The name is read as a file name is (letter case ignored,
-/// look-alike letters folded, `.`, `-` and `_` separating its words). Left out: `.ssh`, `.gnupg`
-/// and `.aws`, which hold keys and logins by convention; a folder named for a secret word
-/// (`secret`, `secrets`, `credentials`) when it is that word alone (`secrets/`), a dot folder
-/// (`.secrets/`), ends in it (`k8s-secrets/`, `config.secrets/`) or pairs it with an environment
-/// name (`secrets-prod/`); and a dot folder named for a key or token (`.keys/`, `.api-keys/`).
-/// A folder about secrets keeps its code (`secret-store/`, `secrets_manager/`). A folder name
-/// with a letter the rules cannot read where it could complete a watched word is unsure.
+/// The rule a folder named `name` passes down to every entry below it, at any depth, or `None`
+/// (#935). The name is read as a file name is (letter case ignored, look-alike letters folded,
+/// every ASCII character that is not a letter or digit separating its words).
+///
+/// [`ExclusionRule::SecretFolder`] leaves out every file below, whatever it is called: `.ssh`,
+/// `.gnupg` and `.aws`, which hold keys and logins by convention; a folder named for a secret
+/// word (`secret`, `secrets`, `credential`, `credentials`) when it is that word alone
+/// (`secrets/`), a dot folder (`.secrets/`), ends in it (`k8s-secrets/`, `config.secrets/`,
+/// with copy markers and numbers at the end not counted: `secrets_backup/`, `credentials_2024/`)
+/// or pairs it with an environment name (`secrets-prod/`); and a dot folder named for a key or
+/// token (`.keys/`, `.api-keys/`).
+///
+/// [`ExclusionRule::FileInSecretNamedFolder`] leaves out only the files with no source code
+/// extension: any other folder whose name holds "secret" or "credential" (`secrets.d/`,
+/// `secret_files/`, `secret-store/`; EM ruling round 1 on PR 949), so a folder about secrets
+/// keeps its code. A folder name with a character the rules cannot read that could hide one of
+/// these names is [`ExclusionRule::UnsureLookAlike`], which leaves out every file below.
 pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
     let folded = names::fold(name);
-    if matches!(folded.as_str(), ".ssh" | ".gnupg" | ".aws") {
+    if let Some(rule) = folder_rule_for_folded(&folded) {
+        return Some(rule);
+    }
+    let hidden = names::has_placeholder(&folded)
+        && (names::could_hide_watched_word(&folded)
+            || names::placeholder_variants(&folded)
+                .iter()
+                .any(|variant| folder_rule_for_folded(variant).is_some()));
+    hidden.then_some(ExclusionRule::UnsureLookAlike)
+}
+
+/// [`folder_rule`] on a name already folded, without the look-alike check.
+fn folder_rule_for_folded(folded: &str) -> Option<ExclusionRule> {
+    if matches!(folded, ".ssh" | ".gnupg" | ".aws") {
         return Some(ExclusionRule::SecretFolder);
     }
     let dot = folded.starts_with('.');
-    let words = names::words(&folded);
+    let words = names::meaningful_words(&names::words(folded));
     let named_for_secret = words.iter().any(|w| SECRET_WORDS.contains(w))
         && (dot
             || words.len() == 1
@@ -481,11 +523,36 @@ pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
     let dot_key_or_token = dot && words.iter().any(|w| KEY_OR_TOKEN_WORDS.contains(w));
     if named_for_secret || dot_key_or_token {
         Some(ExclusionRule::SecretFolder)
-    } else if names::could_hide_watched_word(&folded) {
-        Some(ExclusionRule::UnsureLookAlike)
+    } else if folded.contains("secret") || folded.contains("credential") {
+        Some(ExclusionRule::FileInSecretNamedFolder)
     } else {
         None
     }
+}
+
+/// Whether the folder rule `rule` leaves out the entry named `name` below it: every entry,
+/// except under [`ExclusionRule::FileInSecretNamedFolder`], which leaves out only an entry with
+/// no source code extension.
+fn folder_rule_leaves_out(rule: ExclusionRule, name: Option<&str>) -> bool {
+    rule != ExclusionRule::FileInSecretNamedFolder || !name.is_some_and(has_source_extension)
+}
+
+/// Whether the file named `name` has one of [`SOURCE_EXTENSIONS`], read on the folded name.
+fn has_source_extension(name: &str) -> bool {
+    let folded = names::fold(name);
+    folded
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| SOURCE_EXTENSIONS.contains(&ext))
+}
+
+/// Whether `base` is `prefix` followed by the end of the name or by a character that is not an
+/// ASCII letter or digit (`.env`, `.env-production`, `.env copy`; not `.envoy.yml`).
+fn is_name_with_suffix(base: &str, prefix: &str) -> bool {
+    base.strip_prefix(prefix).is_some_and(|rest| {
+        rest.chars()
+            .next()
+            .is_none_or(|c| !c.is_ascii_alphanumeric())
+    })
 }
 
 /// The rule that keeps the file named `name` out of the copy, or `None` when it is copied. The
@@ -496,17 +563,41 @@ pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
 /// source file does not need to build. A job's opt-in is applied by the copy, not here.
 pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
     let base = names::fold(name);
+    if let Some(rule) = rule_for_folded(&base) {
+        return Some(rule);
+    }
+    // A character the fold cannot read fails closed when it may be a swapped letter of a watched
+    // word, an inserted mark, or a separator: the rules read the name again with it removed and
+    // with it read as `.` and as `-` (#935; EM ruling round 1 on PR 949).
+    let hidden = names::has_placeholder(&base)
+        && (names::could_hide_watched_word(&base)
+            || names::placeholder_variants(&base)
+                .iter()
+                .any(|variant| rule_for_folded(variant).is_some()));
+    hidden.then_some(ExclusionRule::UnsureLookAlike)
+}
+
+/// [`exclusion_rule`] on a name already folded, without the look-alike check.
+fn rule_for_folded(base: &str) -> Option<ExclusionRule> {
     let extension = base.rsplit_once('.').map(|(_, ext)| ext);
     let has_source_extension = extension.is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext));
-    if base == ".env" || base.starts_with(".env.") {
+    if is_name_with_suffix(base, ".env") {
+        // `.env` and `.env` with any suffix after a separator (`.env.local`, `.env-production`,
+        // `.env~`, `.env copy`; EM ruling round 1 on PR 949).
         Some(ExclusionRule::EnvFile)
     } else if matches!(extension, Some("pem" | "key" | "p12" | "pfx")) {
         Some(ExclusionRule::KeyOrCertificate)
-    } else if SSH_KEY_NAMES.contains(&base.as_str()) {
+    } else if !base.ends_with(".pub")
+        && SSH_KEY_NAMES
+            .iter()
+            .any(|key| is_name_with_suffix(base, key))
+    {
+        // A key name with any suffix after a separator (`id_rsa.bak`, `id_ed25519_work`,
+        // `id_rsa~`), but not the public key (`id_rsa.pub`).
         Some(ExclusionRule::SshKey)
     } else if base == ".git-credentials"
-        || dotted_parts(&base).any(|part| part == "credentials")
-        || (base.contains("credentials") && !has_source_extension)
+        || dotted_parts(base).any(|part| part == "credential" || part == "credentials")
+        || (base.contains("credential") && !has_source_extension)
     {
         // A dotted `credentials` part is the hard rule, as for `secret` (EM ruling on PR 928).
         Some(ExclusionRule::CredentialsFile)
@@ -514,31 +605,27 @@ pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
         Some(ExclusionRule::PackageLogin)
     } else if base == ".npmrc" || base == ".yarnrc.yml" {
         Some(ExclusionRule::RegistryConfig)
-    } else if dotted_parts(&base).any(|part| part == "secret" || part == "secrets") {
+    } else if dotted_parts(base).any(|part| part == "secret" || part == "secrets") {
         // A dotted `secret` or `secrets` part leaves the name out whatever the extension (#909).
         Some(ExclusionRule::DottedSecretPart)
     } else if base.contains("secret") && !has_source_extension {
         Some(ExclusionRule::SecretNamedFile)
-    } else if dotted_parts(&base)
-        .any(|part| part.contains("secret") || part.contains("credentials"))
-        || secret_first_part_with_config_role(&base)
+    } else if dotted_parts(base).any(|part| part.contains("secret") || part.contains("credential"))
+        || secret_first_part_with_config_role(base)
     {
         // Fail closed: the name may name a secret file and the rules cannot settle it.
         Some(ExclusionRule::UnsureSecretName)
-    } else if separated_secret_name(&base) {
+    } else if separated_secret_name(base) {
         // `-` and `_` separate a name's words as a dot does (#935).
         Some(ExclusionRule::SeparatedSecretName)
     } else if !has_source_extension
-        && names::words(&base)
+        && names::words(base)
             .iter()
             .any(|w| KEY_OR_TOKEN_WORDS.contains(w))
     {
         Some(ExclusionRule::KeyOrTokenNamedFile)
-    } else if unsure_key_or_token_name(&base) {
+    } else if unsure_key_or_token_name(base) {
         Some(ExclusionRule::UnsureKeyOrTokenName)
-    } else if names::could_hide_watched_word(&base) {
-        // A letter the fold cannot read may imitate a letter of a watched word (#935).
-        Some(ExclusionRule::UnsureLookAlike)
     } else {
         None
     }
@@ -580,11 +667,14 @@ fn copy_dir(
         // `file_type` does not follow links.
         let kind = entry.file_type()?;
         if kind.is_symlink() {
-            // A link inside a left-out folder is left out with it (#935).
-            if let Some(rule) = folder {
+            // A link inside a left-out folder is left out with it (#935), by the same test as a
+            // file below a folder that only holds a secret word.
+            if let Some(rule) = folder.filter(|rule| folder_rule_leaves_out(*rule, name)) {
                 if !keep_opted_in(&path, name, rule, options, counts) {
                     continue;
                 }
+            }
+            if folder.is_some() {
                 fs::create_dir_all(to)?;
             }
             copy_link(&source, &target)?;
@@ -593,12 +683,18 @@ fn copy_dir(
             if skipped {
                 continue;
             }
-            // A folder inside a left-out folder keeps the outer rule. A folder name that is
-            // not valid text cannot be checked, so its files stay out (#935, fail closed).
-            let rule = folder.or_else(|| match name {
-                Some(name) => folder_rule(name),
-                None => Some(ExclusionRule::FolderNameNotText),
-            });
+            // A folder inside a folder that leaves out everything keeps the outer rule; below a
+            // folder that only holds a secret word, the inner folder's own rule wins when it has
+            // one. A folder name that is not valid text cannot be checked, so its files stay out
+            // (#935, fail closed).
+            let rule = match folder {
+                Some(outer) if outer != ExclusionRule::FileInSecretNamedFolder => Some(outer),
+                _ => match name {
+                    Some(name) => folder_rule(name),
+                    None => Some(ExclusionRule::FolderNameNotText),
+                }
+                .or(folder),
+            };
             if rule.is_none() {
                 fs::create_dir(&target)?;
             }
@@ -610,7 +706,7 @@ fn copy_dir(
                 Some(name) => exclusion_rule(name),
                 None => Some(ExclusionRule::NameNotText),
             }
-            .or(folder);
+            .or(folder.filter(|rule| folder_rule_leaves_out(*rule, name)));
             let rule = match rule {
                 Some(rule) => Some(rule),
                 None if has_other_names(&entry.metadata()?)? => Some(ExclusionRule::HardLink),
@@ -737,3 +833,7 @@ mod script_tests;
 #[cfg(test)]
 #[path = "copy_form_tests.rs"]
 mod form_tests;
+
+#[cfg(test)]
+#[path = "copy_bypass_tests.rs"]
+mod bypass_tests;

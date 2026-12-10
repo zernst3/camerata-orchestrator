@@ -45,7 +45,7 @@ fn every_file_under_a_secret_folder_stays_out_and_each_is_named() {
         "secrets/production.yml",
         "secrets/nested/deeper/app.js",
         ".secrets/x.txt",
-        ".ssh/id_ecdsa_made_up",
+        ".ssh/known_hosts",
         ".ssh/config",
         ".gnupg/pubring.kbx",
         ".aws/config",
@@ -173,18 +173,24 @@ fn folder_rule_reads_names_like_the_file_rule() {
             "{name}"
         );
     }
+    // A folder that only holds a secret word leaves out its files with no source code
+    // extension, so its code is still copied (EM ruling round 1 on PR 949).
     for name in [
-        "src",
         "secret-store",
         "secrets_manager",
         "test_secret_rotation",
         "secretary",
-        "keys",
-        "tokens",
-        "keyboard",
-        ".github",
-        ".config",
+        "secrets.d",
+        "secret_files",
+        "secrets2",
     ] {
+        assert_eq!(
+            folder_rule(name),
+            Some(ExclusionRule::FileInSecretNamedFolder),
+            "{name}"
+        );
+    }
+    for name in ["src", "keys", "tokens", "keyboard", ".github", ".config"] {
         assert_eq!(folder_rule(name), None, "{name}");
     }
 }
