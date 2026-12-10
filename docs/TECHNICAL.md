@@ -1687,7 +1687,8 @@ hash without the `sha256:` prefix is a legacy baseline and is reported as `chang
 `camerata corpus confirm` after a reviewed sweep), `warn_after_days` (default 90) and
 `warn_lead_days` (default 14), each with per-domain overrides. `CorpusFreshness::report` yields
 three disjoint groups: OVERDUE (past the window), DUE SOON (inside the lead, with days remaining)
-and NEVER CONFIRMED. Surfaces, all non-fatal: `camerata corpus check` (the three groups), one
+and NEVER CONFIRMED. Surfaces, all non-fatal: `camerata corpus check` (the three groups, then
+the framework due soon report below), one
 `warn!` line at server startup, the `corpus_freshness` object in `/api/updates/check` (`null`
 when unknown), and a line in the cockpit's update banner (loud for overdue/due soon, a quiet
 count-only note for never-confirmed). It never blocks a scan or export, and a gate
@@ -1764,6 +1765,22 @@ not https on a publisher host, no title, relation outside the vocabulary, a bad 
 `confirmed`, a repeated reference) and `rules_with_stale_framework_refs` (`confirmed` older than
 the freshness window above for the rule's domain). Unlike the domain watermark, a stale mapping
 fails the build: a mapping is client-read evidence, so it must be confirmed again on schedule.
+
+That gate trips on a calendar day with no code change, on every open branch at once, so
+`camerata corpus check` prints a **due soon report** (#921) under the domain freshness groups.
+`framework_due_report` (`crates/rules/src/frameworks/due.rs`, pure, TODAY passed in) ages every
+mapping against its rule's domain window and lead and every registry entry's `confirmed` against
+the default `warn_after_days` and `warn_lead_days` (90 and 14): OVERDUE (past the window),
+DUE SOON (inside the lead, with days left) and NOT AGED (no usable date: a registry entry with no
+`confirmed`, or a date that is not real or is in the future). Each line names the item (a mapping
+as the gates do, a registry entry as `FRAMEWORKS.toml [frameworks.<id>]`), its `confirmed`
+date and the first day past the window, which for a mapping is the day the gate starts to fail
+(`confirmed` + window + 1). Nothing to list prints one line, `Framework mappings and registry:
+nothing due for reconfirmation within 14 days.`; a corpus file that did not load turns that line
+into an incomplete notice, and a registry that does not load makes the command exit with an
+error after the domain groups. The report reuses the gate's arithmetic (`age > window`), and
+`the_report_and_the_gate_agree_on_every_day` checks over 120 days that a mapping is OVERDUE
+exactly when the gate fails. The gate is unchanged; no gate reads a registry entry's age.
 `framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
 citation text in the PDF data, `json/inspection.json`, the workbook and the datasets against a
 snapshot taken before #479 and checks that an export with a mapping on every rule is byte
@@ -7011,7 +7028,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata schedule show <PROJECT>` | Print the schedule's summary line (the Schedule panel's: "Monthly on day 3 at 09:00. Next: 2027-01-03 09:00.", or "Paused. ..." in place of the next due time, or "No schedule. ...") and the spend limit line. A schedule file that cannot be read prints the unreadable sentence and counts as no schedule. Changes nothing. | 0 |
 | `camerata schedule pause <PROJECT>` / `resume <PROJECT>` | Pause needs no check. Resume runs the same key check as a save and prints "Resumed." and the summary. Both refuse for no schedule or an unreadable file. | 0 done, 1 refused |
 | `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A line cut off part way (wherever it sits) or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
-| `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
+| `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | `check`: 0 printed, 1 the watermark file or the framework registry could not be read |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
 | `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. | |

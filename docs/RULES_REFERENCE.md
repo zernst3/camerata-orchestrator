@@ -1174,6 +1174,25 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
   `CORPUS_FRESHNESS.toml` sets for the rule's top level domain (`warn_after_days`, 90 days
   unless a domain override says otherwise), so a mapping must be confirmed again at least that
   often. Confirmation stays a human step: nothing fetches the publisher's pages.
+- **Due soon report (#921).** The stale gate trips on a calendar day with no code change, on
+  every open branch at once, so `camerata corpus check` lists what is about to trip it, under
+  the domain freshness report. `framework_due_report` (`crates/rules/src/frameworks/due.rs`)
+  ages every mapping against its rule's domain window and lead (`warn_after_days` and
+  `warn_lead_days`, 90 and 14 days unless a domain override says otherwise) and every registry
+  entry's `confirmed` against the default window and lead. Each line gives the item's id (a
+  mapping as the gates name it, `"<rule id>: [[frameworks]][<i>] \"<reference>\" of
+  \"<framework>\""`, a registry entry as `FRAMEWORKS.toml [frameworks.<id>]`), its `confirmed`
+  date, its age and window, the days left and the first day past the window: for a mapping, the
+  day the build gate starts to fail (`confirmed` plus the window plus one). Three groups:
+  OVERDUE (past the window; for a mapping the gate is already failing), DUE SOON (14 days or
+  fewer left, the last day of the window included) and NOT AGED (a registry entry with no
+  `confirmed`, or a date that is not real or is in the future, so nothing unaged is ever called
+  fresh). With nothing to list it prints one line, `Framework mappings and registry: nothing due
+  for reconfirmation within 14 days.`; when a rule file did not load it says the report is
+  incomplete instead. The report uses the gate's arithmetic, so a mapping is OVERDUE exactly
+  when the gate fails (`the_report_and_the_gate_agree_on_every_day`,
+  `crates/rules/tests/framework_due_report.rs`). The gate itself is unchanged, and no gate reads
+  a registry entry's age: the report is where a stale entry shows.
 
 ---
 
@@ -2103,6 +2122,7 @@ gates, never runtime refusals (a scan must never refuse to run over corpus state
 | `corpus_files_with_unknown_fields` (`lib.rs:2208`) + `req_w14_no_corpus_rule_carries_an_unknown_field` | any TOML key outside the declared vocabulary, at eight nesting levels (a `[[frameworks]]` key is reported with the rule id and the block) | `deny_unknown_fields` is off by design; this is the stronger replacement (gotcha 9) |
 | `rules_with_invalid_framework_refs` (`frameworks.rs`) + `the_real_corpus_passes_every_framework_gate` (`crates/rules/tests/framework_registry.rs`) | a `[[frameworks]]` mapping names an unknown or retired framework (the message names the current edition), has a reference outside the framework's forms, a url that is not https on a publisher host, no title, a relation outside the vocabulary, a `confirmed` that is not a real date or is in the future or a reference repeated on the rule | buyers read exact names and numbers; a typo or an outdated edition is a credibility hit, refused before any human review (section 3.24) |
 | `rules_with_stale_framework_refs` (`frameworks.rs`) + the same test | a mapping's `confirmed` is older than the freshness window of the rule's domain | a mapping nobody has checked for a quarter may no longer match the published text (section 3.24) |
+| `framework_due_report` (`frameworks/due.rs`), printed by `camerata corpus check` + `crates/rules/tests/framework_due_report.rs` | ADVISORY, never build-failing: lists every mapping and `FRAMEWORKS.toml` entry due for reconfirmation within the warning lead (14 days by default) with its id, `confirmed` date and the day it passes its window, plus any already past it or with no usable date; one line when nothing is due | the stale gate above trips on a calendar day on every branch at once; this says which mapping or entry to confirm again before it does (section 3.24) |
 | `corpus_rules_losing_qualifies_text_to_sources` (`lib.rs:2369`) | a rule's authored `qualifies` sits inside `[[sources]]` AND the rule therefore loses its summary | ten `go/` rules shipped with a discarded summary (gotcha 17) |
 | `corpus_rules_with_qualifies_nested_in_sources` + `req_w18_no_corpus_rule_authors_qualifies_inside_a_sources_block` | ANY `[[sources]]` block authors `qualifies`, summary-losing or not | the general shape, which the two narrower gates left a gap in: 19 annotations sat in it as a passing state until W18 gave them `relevance` (gotcha 17) |
 | `req_w17_decision_with_floor_has_exactly_one_member` (`crates/rules/tests/w17_decision_with_floor_kind.rs:212`) | the `decision_with_floor` population differs from the approved roster | adding a rule to the fourth kind is a classification decision with recorded self-evidence, not a drive-by (section 3.6) |
