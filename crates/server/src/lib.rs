@@ -3163,6 +3163,9 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
         // A development-only advisory is lowered before the Fixes are grouped (#692).
         dep_scope::settle_dependency_scopes(&mut report, &sources);
         dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
+        // #937: after the last stage that adds, merges or fits a row, the Not reviewed rows about
+        // findings from another check count the rows the app shows.
+        report.restate_not_reviewed_rows(&|_| true);
 
         // ── Enforcement-catch ledger capture (terminal point 2: scan completion) ─────
         // After a scan completes, write one floor/catch record for each ACTIVE floor
@@ -4221,6 +4224,9 @@ pub(crate) async fn start_audit_job(
             // A development-only advisory is lowered before the Fixes are grouped (#692).
             dep_scope::settle_dependency_scopes(&mut report, &sources);
             dep_upgrade_groups::settle_dependency_upgrades(&mut report, &sources);
+            // #937: after the last stage that adds, merges or fits a row, the Not reviewed rows
+            // about findings from another check count the rows the app shows.
+            report.restate_not_reviewed_rows(&|_| true);
 
             // The run is complete when no part failed or was left out; a scan that is not can be
             // resumed with "Run what remains". The export is the operator's own later step.

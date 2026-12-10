@@ -26,6 +26,7 @@ pub mod files;
 pub mod finding_context;
 pub mod finding_context_batch;
 pub mod greenfield;
+mod not_reviewed_rows;
 pub mod patterns_matrix;
 pub mod placeholder_paths;
 pub mod propose;
@@ -1791,6 +1792,9 @@ impl ScanReport {
         // that ship. A mark is recomputed here, so a carried row never keeps a stale one.
         let content = crate::junk_finding::mark_rows(&mut self.findings);
         self.ledger.record_content_check(content);
+        // #937: the Not reviewed rows about findings from another check are written again from
+        // the rows that ship, after every engine stage that adds, merges or fits a row.
+        self.restate_not_reviewed_rows(&|_| true);
         SealedReport(self)
     }
 }

@@ -4262,7 +4262,14 @@ takes it, `routes::run_belongs_to_project` lists it under no project,
 with no default ledger: the one in the repo's folder is the last inspection's).
 The diagnostic bundle keeps the origin value (`decisions::enums::RUN_ORIGIN`).
 An explicit pass id given to `inspect --resume`, `--rerun-deterministic` or
-`--recheck-saved` is refused because its saved arguments are not `inspect`'s. Its sessions are
+`--recheck-saved` is refused by name (#939): beside each one's cockpit origin check,
+`repo_folders::refuse_repeatability_pass` refuses a `Repeatability` run before its saved
+arguments are read, with "run <id> is a pass of `camerata repeatability`: it measures how much
+the findings drift between passes and writes no report, so `camerata inspect <flag>` has nothing
+to carry on. To measure again, run `camerata repeatability` again; for a report, start an
+inspection with `camerata inspect`. `camerata run delete-source --run <id>` removes the pass's
+Claude Code sessions" (`tests/inspect_repeatability_pass_refused.rs`). Before it the user read
+only that the run "did not save the arguments it was started with". Its sessions are
 removed like any run's: `camerata run delete-source --run <id>`, or a
 project's "Delete source", whose `runs_of_project` and `runs_covering` go by
 the checkouts a run covers, whatever its origin. A build from before this
@@ -5455,7 +5462,26 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   run for with that repository's own text (`tests/other_check_row_text_repos.rs`). The
   integrity gate reads it as a tool that did not run (`SkipClass::ToolFailed`); the row's cell
   state drops the leading "Not reviewed: ", which the cell label adds back once
-  (`tests/other_check_row_text.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
+  (`tests/other_check_row_text.rs`).
+  The form is chosen from the final rows, never from the preview pass's count (#937). Rule fit,
+  the duplicate check and a reviewer's ruling change how many findings sit under the rule after
+  the preview pass writes the row, so `ScanReport::restate_not_reviewed_rows`
+  (`onboard/not_reviewed_rows.rs`) writes every such ledger row and disclosure again from the
+  rows, with `not_reviewed_row_for_final_rows`: at the end of both app engine paths (the report
+  the app's scan screen shows), at the seal and in the reviewer overlay
+  (`report_export/overlay.rs`, after every ruling and merge, and again for an older client's
+  dispositions), which every export and the review screen read. A row counts under the rule as
+  the preview pass counted it (`finding_grounds_to`: its own rule, its tool's floor rule or a rule
+  merged into it) or when rule fit filed it there, and a row a reviewer ruled out (False positive,
+  the counts' `ruled_out`) does not count. With no finding left the row reads "Not reviewed:
+  <pass> did not run." (`not_reviewed_with_no_finding_left`), which claims no finding and which
+  the integrity gate and the PDF read like the other two forms (`is_not_reviewed_row`); the builder
+  asserts a count above zero. The merged rows count from the same final counts
+  (`ScanLedger::final_findings_under_rule`, never persisted: an entry not counted yet reads its
+  `findings_emitted`). Repositories a partly checked rule did not run for that name the same pass
+  share one text with their findings added up (`gap_reason`: two repositories with one finding
+  each read the plural), and a row of no single repository counts every repository's findings
+  once, never beside their own rows (`other_check_findings`) (`tests/other_check_row_text_final.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
   and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
   (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
   billing refusal.
