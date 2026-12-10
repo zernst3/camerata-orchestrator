@@ -8302,7 +8302,7 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 
 **Saved runs.** The counts and every sentence are built from the saved report with no model call, so `--recheck-saved` (which regroups the dependency rows first) gives the same headline a fresh run gives.
 
-**Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the shell with the counts at the tree view's budget on 30,000 sites.
+**Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the first shell with the counts on 30,000 sites to one walk of the report and to a speed budget counted by the work meter (section 13, "Timing in the shared suite").
 
 ## 6p. Rule fit: finder-named ids, library rules and rule candidates (#616)
 
@@ -12132,6 +12132,46 @@ Anthropic calls. `api_base_tests.rs` holds the guard to it: no production source
 `https://api.openai.com`, since a call site that wrote the host itself would go past the dead
 address. `openrouter_url(`, `OPENROUTER_API_BASE`, `openai_url(` and `OPENAI_API_BASE` are send
 markers in the model input guard, as the Anthropic builder is.
+
+**Timing in the shared suite (#704, #629).** The gate runs on busy machines (a 16 GB Mac at load
+30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as much
+as what the code costs. The wall-clock bound test of the command line transport and the two 30,000
+site tests no longer hold code to a fixed wall time or race a real timer against a process they
+started. New tests follow the three patterns below. A loose watchdog far above the expected time,
+which only stops a hang, is allowed (the 120 s bounds in `ai_only_tool_set_tests.rs` and
+`intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a 300 ms probe deadline in the two
+`probe_deadline_tests.rs`). The remaining tight wall-time checks are not converted yet and are
+tracked in #994: `highlight.rs` (1 s, 1 s and 5 s), `inspect_operator_stop_e2e.rs` (5 s),
+`key_material_round2.rs` (5 s) and `claude_version.rs` (a real 1 s timer against a started process,
+under 10 s). The three patterns:
+
+- **An ordering proof** when the test is about what happens when a bound passes. The command line
+  transport's wall-clock bound is `tokio::time::timeout` in production; a test can put its own
+  deadline in its place (`CliPieceAgent::with_deadline`, test builds only, `CallDeadline` in
+  `cli_agent.rs`), and only then is the call raced against it with a biased `select!`.
+  `a_call_that_passes_the_wall_clock_bound_fails_inside_it_with_the_trace_usage` passes the bound
+  only after the engine has read every record the stand-in printed, so "the trace is kept" no
+  longer depends on the stand-in starting inside two seconds. It proves the call was stopped and
+  not waited out by order too: the stand-in leaves a mark when its 30 second sleep runs out, and
+  the mark is absent when the run returns. The production timer has its own test on a paused
+  tokio clock (`with_no_test_deadline_the_timer_of_the_bound_stops_the_call`), where the bound
+  passes in virtual time with no real wait.
+- **A counted bound** where the property is a count (the Fix counts cache: three shells, one walk
+  of the report).
+- **A work meter** when the test truly measures speed (`review_view/work_meter.rs`). While the
+  measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
+  sorting, none of the product's code) and counts the units it finishes. The check is that count:
+  the 30,000 site tree view composes within 750 units (about 315 when quiet, the old 2 s bound's
+  2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 23,000
+  (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). Load slows both threads over
+  the same window, so it moves the count far less than the wall time; code that does more work
+  raises the count whatever the load. The wall time is printed for the log and never asserted.
+  Thread CPU time was the other candidate; the workspace forbids `unsafe` and has no crate that
+  reads it, and a reference measured before or after a single long first read sees other load.
+
+Under induced load (16 busy loops on 4 cores, the test process at a lower priority) the old tests
+failed with the symptoms seen on the gate and the new ones passed; each new check still fails when
+the behaviour it guards is broken (`docs/MUTATION_TESTING.md`, the #704 and #629 row).
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:

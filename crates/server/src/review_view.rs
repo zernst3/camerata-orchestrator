@@ -65,6 +65,8 @@ mod severity_bounds_tests;
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod work_meter;
 
 pub use tree::{decode_cursor, encode_cursor, severity_rank};
 
