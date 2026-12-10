@@ -41,6 +41,8 @@ pub mod symbol_refs;
 mod symbol_search;
 
 #[cfg(test)]
+mod binary_types_tests;
+#[cfg(test)]
 mod git_reads_tests;
 
 // ── Re-exports (keep crate::onboard::X paths stable) ────────────────────────────
