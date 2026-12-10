@@ -12920,8 +12920,8 @@ holds reads as nothing working on the run, and a file with content that nobody h
 that died (stale, taken over as before). Removing the file in either order would let a second taker lock a new file at
 the same path while the first still held the old one. The file goes only with the deletes of a
 whole run, and every one of them is made under the run's lock with `run.json` taken away first
-(removed by the cleanup, renamed by a project delete or a checkout purge), so nothing can open the
-run between the decision and the delete: the cleanup, and a project delete or
+(renamed to `run.json.deleting` by the cleanup, a project delete and a checkout purge alike,
+`purge::remove_run_folder`), so nothing can open the run between the decision and the delete: the cleanup, and a project delete or
 a checkout purge (#815). A project delete ("Delete project and all its data") and a checkout purge
 ("Delete source", and its retry) take the lock of every run folder they cover
 (`run_store::lock_for_delete`, held in `purge::HeldRuns`) after the plan and before anything is
@@ -12937,7 +12937,14 @@ keeps the list and the run, and the item reads failed until the late session is 
 record; only the two delete planners (`runs_of_project`, `runs_covering`) fall back to it when
 `run.json` is absent, so a folder whose removal stopped part way is still attributed to its project
 or checkout, and the next delete lists it, locks it and removes the rest instead of reporting the
-project removed with the folder still on disk. A folder whose lock cannot
+project removed with the folder still on disk. The saved-run cleanup removes a folder the same way
+(#1011, `run_store::prune_runs_report_in`): it no longer removes `run.json` outright and ignores a
+failed folder removal; a removal that stops part way leaves the marked record, the run is reported
+in `Pruned::failed` (the app and `camerata inspect` print it) instead of `deleted`, and the next
+cleanup of the project finishes it first (`finish_marked_runs`, under `lock_for_delete`, sessions
+first as for any run), as does the next project delete (`run_store/tests/prune_half_removed.rs`,
+`client_source/run_lock_delete_tests.rs`:
+`a_project_delete_after_a_cleanup_half_removed_a_run_folder_removes_the_rest`). A folder whose lock cannot
 be taken for another reason (permissions) is kept and its item reads failed; a run folder is never
 removed without its lock. The cleanup rules a run
 out on the listed record without its lock and locks only a run the listing allows, deciding again on

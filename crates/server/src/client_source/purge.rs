@@ -903,7 +903,7 @@ pub(super) async fn remove_saved_run(
 /// nothing can open or list the run even if the rest cannot be removed, while the next delete
 /// still finds the folder by its marked record and removes the rest; then the folder with
 /// `lock.json`. A link is removed as a link: what it points to is not followed.
-fn remove_run_folder(path: &Path) -> PurgeOutcome {
+pub(crate) fn remove_run_folder(path: &Path) -> PurgeOutcome {
     let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     if !is_link {
         let record = path.join("run.json");
@@ -927,11 +927,11 @@ fn remove_run_folder(path: &Path) -> PurgeOutcome {
 /// Run folders whose removal a test makes fail once, after the record step: a folder that cannot
 /// be removed part way, for every user, root included.
 #[cfg(test)]
-pub(super) static FAIL_FOLDER_REMOVAL: std::sync::Mutex<Vec<PathBuf>> =
+pub(crate) static FAIL_FOLDER_REMOVAL: std::sync::Mutex<Vec<PathBuf>> =
     std::sync::Mutex::new(Vec::new());
 
 /// Whether a test made the removal of the folder at `path` fail (once). Outside tests, never.
-fn folder_removal_fails(path: &Path) -> bool {
+pub(crate) fn folder_removal_fails(path: &Path) -> bool {
     #[cfg(test)]
     {
         let mut fail = FAIL_FOLDER_REMOVAL

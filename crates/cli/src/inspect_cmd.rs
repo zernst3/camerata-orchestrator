@@ -1571,13 +1571,19 @@ async fn run_inspect_pipeline_as(
                     if let Some(prior) = &incremental_prior {
                         store.save_prior_manifest(prior);
                     }
-                    let _ = camerata_server::run_store::prune_runs(
+                    let pruned = camerata_server::run_store::prune_runs(
                         &project_key,
                         camerata_server::run_store::DEFAULT_KEEP_RUNS,
                         camerata_server::client_source::storage::StorageRoots::from_environment()
                             .claude_projects_dir
                             .as_deref(),
                     );
+                    for (run_id, why) in &pruned.failed {
+                        eprintln!(
+                            "The cleanup of older saved runs could not remove run {run_id} \
+                             ({why}). It is kept, and the next cleanup or delete finishes it."
+                        );
+                    }
                     Some(store)
                 }
                 // A client engagement is paid for: without its run folder an interruption or a
