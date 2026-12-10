@@ -158,6 +158,23 @@ pub(super) fn build_standard() -> DecisionTable {
         t.insert(&format!("ledger.stages[].{list}[][0]"), Node::Leaf(Text));
         t.insert(&format!("ledger.stages[].{list}[][1]"), Node::Leaf(Number));
     }
+    // #924: the key values the secret search found, as keyed digests. The run's digest key, the
+    // digests and where each value was found never go in a bundle; the state, the form and the
+    // kind of key say what was recorded.
+    t.leaves(
+        "ledger.key_values",
+        &[("state", Enum(e::KEY_VALUES_STATE)), ("reason", Text)],
+    );
+    t.insert("ledger.key_values.set.key", Node::Leaf(Drop));
+    t.leaves(
+        "ledger.key_values.set.windows[]",
+        &[
+            ("digest", Drop),
+            ("form", Enum(e::KEY_VALUE_FORM)),
+            ("kind", Text),
+            ("source", Drop),
+        ],
+    );
     t.insert("ledger.not_a_problem_notes[]", Node::Leaf(Text));
     t.leaves(
         "ledger.input",

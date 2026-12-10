@@ -111,6 +111,16 @@ pub mod enums {
         "consensus",
     ];
 
+    /// `KeyValueRecord`'s `state` tag (#924).
+    pub const KEY_VALUES_STATE: &[&str] = &[
+        "not_searched",
+        "recorded",
+        "saved_before_recording",
+        "unreadable",
+    ];
+    /// `camerata_secrets::ValueForm` (#924).
+    pub const KEY_VALUE_FORM: &[&str] = &["hex", "words", "bytes"];
+
     /// Every list, for the leak check's set of engine words.
     pub const ALL: &[&[&str]] = &[
         RUN_STATUS,
@@ -129,6 +139,8 @@ pub mod enums {
         FINDER,
         LINE_ENDING,
         LEDGER_STAGE,
+        KEY_VALUES_STATE,
+        KEY_VALUE_FORM,
     ];
 }
 

@@ -66,7 +66,7 @@ pub(crate) fn bip39_english() -> &'static [&'static str] {
 }
 
 /// The BIP-39 English words as a set, for the membership check.
-fn bip39_set() -> &'static HashSet<&'static str> {
+pub(crate) fn bip39_set() -> &'static HashSet<&'static str> {
     static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
     SET.get_or_init(|| bip39_english().iter().copied().collect())
 }

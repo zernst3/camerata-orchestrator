@@ -3,25 +3,38 @@
 use super::*;
 
 /// Fetch and return the Markdown deep report for the active project from
-/// `GET /api/projects/:id/deep-report`. Returns the Markdown string on success.
+/// `GET /api/projects/:id/deep-report`: the Markdown on success, else the server's own sentence
+/// (`message`), so a refusal reaches the operator. #924: the route refuses with 422
+/// `{ok:false, gate:"key_values", message, problems}` when the report holds a key value the run's
+/// secret search found, and the message names the file and the line, never the value.
 ///
 /// BUG 3 fix: SOC-2 inclusion is decided SERVER-SIDE via the `soc2` feature flag
 /// (`export_deep_report` drives it off `state.feature_flags.soc2`). The client used
 /// to send `?include_soc2=<bool>`, but the server ignored it — the query param was a
 /// dead lever giving false control. It is dropped; the server owns the decision.
-pub(in crate::cockpit) async fn fetch_deep_report(project_id: &str) -> Option<String> {
+pub(in crate::cockpit) async fn fetch_deep_report(project_id: &str) -> Result<String, String> {
     let url = format!(
         "{}/api/projects/{}/deep-report",
         crate::bff_base(),
         project_id,
     );
-    let resp = reqwest::get(url).await.ok()?;
+    let resp = reqwest::get(url).await.map_err(|e| e.to_string())?;
     if resp.status().is_success() {
-        resp.text().await.ok()
-    } else {
-        None
+        return resp.text().await.map_err(|e| e.to_string());
     }
+    Err(resp
+        .json::<serde_json::Value>()
+        .await
+        .ok()
+        .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
+        .unwrap_or_else(|| {
+            "The deep report could not be exported. Run an audit with the deep tier first."
+                .to_string()
+        }))
 }
+
+/// The `data-control` mark of the deep report export button (the click tests find it by it).
+pub(in crate::cockpit) const EXPORT_DEEP_REPORT_MARK: &str = "export-deep-report";
 
 /// The deep-report export panel: a single button that calls the export endpoint and
 /// shows the resulting Markdown in a scrollable modal. The SOC-2 section is only
@@ -50,6 +63,7 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
             }
             button {
                 class: "btn-run",
+                "data-control": EXPORT_DEEP_REPORT_MARK,
                 disabled: loading(),
                 onclick: move |_| {
                     let pid = project_id.clone();
@@ -58,11 +72,11 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
                         let _guard = crate::loading::LoadingGuard::new();
                         // SOC-2 inclusion is feature-flag-driven server-side; no client param.
                         match fetch_deep_report(&pid).await {
-                            Some(md) => report_md.set(Some(md)),
-                            None => crate::toast::push_toast(
+                            Ok(md) => report_md.set(Some(md)),
+                            Err(msg) => crate::toast::push_toast(
                                 toasts,
                                 crate::toast::ToastKind::Error,
-                                "Deep report export failed — run an audit with deep tier enabled first.",
+                                msg,
                             ),
                         }
                         loading.set(false);

@@ -86,6 +86,7 @@ pub mod grounding;
 pub mod inspections;
 pub mod investigation_run;
 pub mod jobs;
+pub mod key_values;
 // `lifecycle` (UowStage state machine + transitions) is now the framework-agnostic
 // `camerata_app_core::lifecycle` (RUST-HEADLESS-CORE-1); re-exported so `crate::lifecycle::*` call
 // sites (uow, lib) are unchanged.
@@ -4524,8 +4525,8 @@ async fn export_deep_report(State(state): State<AppState>, Path(id): Path<String
     // ROUTES-5: find THIS project's most recent completed deep report (filtered by
     // project_id, newest by completion time). Previously this returned an arbitrary job's
     // deep report regardless of which project it belonged to.
-    let deep_report = state.jobs.latest_deep_report(&id);
-    let Some(deep) = deep_report else {
+    let deep_report = state.jobs.latest_deep_report_with_key_values(&id);
+    let Some((deep, key_values)) = deep_report else {
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({
@@ -4537,6 +4538,13 @@ async fn export_deep_report(State(state): State<AppState>, Path(id): Path<String
     };
 
     let markdown = deep_report_markdown(deep, state.feature_flags.soc2);
+    // The value-aware seal sweep (#924): a deep report that holds a key value its run's secret
+    // search found is not written.
+    if let Err(refusal) =
+        crate::key_values::refuse_text(&key_values, DEEP_REPORT_FILENAME, &markdown)
+    {
+        return key_value_refusal_response(&refusal);
+    }
     (
         StatusCode::OK,
         [
@@ -4603,6 +4611,9 @@ async fn export_triage_log(State(state): State<AppState>, Path(id): Path<String>
     ) {
         Ok(csv) => csv,
         Err(e) => {
+            if let Some(refusal) = e.downcast_ref::<crate::key_values::KeyValueRefusal>() {
+                return key_value_refusal_response(refusal);
+            }
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "ok": false, "message": format!("{e:#}") })),
@@ -4631,6 +4642,30 @@ async fn export_triage_log(State(state): State<AppState>, Path(id): Path<String>
 /// from the job store, so it is redacted here, at the export, whatever path stored it. It is
 /// labelled as the operator's working notes ([`DEEP_REPORT_OPERATOR_LABEL`]); it is not a client
 /// deliverable.
+/// The 422 for a file the value-aware seal sweep refused (#924): `{ ok: false, gate:
+/// "key_values", message, problems }`, each problem the place in the file and why. Never a value.
+fn key_value_refusal_response(refusal: &crate::key_values::KeyValueRefusal) -> Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    let problems: Vec<serde_json::Value> = refusal
+        .problems
+        .iter()
+        .map(
+            |(at, why)| serde_json::json!({ "file": refusal.file, "location": at, "message": why }),
+        )
+        .collect();
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(serde_json::json!({
+            "ok": false,
+            "gate": "key_values",
+            "message": refusal.to_string(),
+            "problems": problems,
+        })),
+    )
+        .into_response()
+}
+
 fn deep_report_markdown(mut deep: crate::ai_audit::DeepReport, soc2_enabled: bool) -> String {
     crate::onboard::redact::redact_deep_report(&mut deep);
     render_deep_report_markdown(&deep, soc2_enabled)
