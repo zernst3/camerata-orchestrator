@@ -195,7 +195,7 @@ fn open_saved_queue() -> Stack {
 }
 
 #[test]
-fn the_header_buttons_the_option_popover_and_the_rule_options_view_work_in_the_browser() {
+fn the_header_says_its_rule_and_its_buttons() {
     let stack = open_saved_queue();
     let header = ".queue-hdr[data-rule=\"API-1\"]";
     let text = stack.text(header);
@@ -209,9 +209,12 @@ fn the_header_buttons_the_option_popover_and_the_rule_options_view_work_in_the_b
     ] {
         assert!(text.contains(want), "the header says {want:?}: {text}");
     }
+    stack.assert_no_model_calls();
+}
 
-    // Option: the popover opens, is fully visible (not cut by the table's scroll box), Change
-    // stages an override, Esc closes it and keeps the keyboard on the Option button.
+#[test]
+fn the_option_popover_opens_unclipped_and_esc_and_the_backdrop_close_it() {
+    let stack = open_saved_queue();
     click_option(&stack);
     stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
     assert!(
@@ -220,6 +223,23 @@ fn the_header_buttons_the_option_popover_and_the_rule_options_view_work_in_the_b
         ),
         "the open popover is not clipped: its Change select is the topmost element at its centre"
     );
+    stack.key("Escape");
+    stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
+    assert!(
+        stack.js_bool("document.activeElement.getAttribute('data-control') === 'queue-hdr-option'")
+    );
+    // Again, closed by the backdrop that covers the page behind the popover.
+    click_option(&stack);
+    stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
+    stack.js("document.querySelector('.queue-opt-backdrop').click()");
+    stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
+}
+
+#[test]
+fn the_popover_change_and_the_rule_options_view_stage_overrides() {
+    let stack = open_saved_queue();
+    click_option(&stack);
+    stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
     stack.js(
         "(() => { const s = document.querySelector('.queue-opt-pop select'); s.value = 'header'; s.dispatchEvent(new Event('change', { bubbles: true })); })()",
     );
@@ -227,21 +247,7 @@ fn the_header_buttons_the_option_popover_and_the_rule_options_view_work_in_the_b
         "the staged override's re-run bar",
         "document.body.innerText.includes('Re-run inspection for 1 changed rule')",
     );
-    stack.key("Escape");
-    stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
-    assert!(
-        stack.js_bool("document.activeElement.getAttribute('data-control') === 'queue-hdr-option'")
-    );
-
-    // A click outside closes it too.
-    stack.js(
-        "document.querySelector('[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]').click()",
-    );
-    stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
-    // The backdrop covers the page behind the popover: a click anywhere outside lands on it.
     stack.js("document.querySelector('.queue-opt-backdrop').click()");
-    stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
-
     // The Rule options view lists both rules, the one nothing violates included, and its
     // Change stages another override.
     stack.click("[data-control=\"rule-options-tab\"]", "");
@@ -260,19 +266,15 @@ fn the_header_buttons_the_option_popover_and_the_rule_options_view_work_in_the_b
     );
     // Only one view button is lit while the view is open.
     assert_eq!(stack.js("T.count('.triage-tab.active')").as_u64(), Some(1));
-    stack.click(".triage-tab", "Unresolved");
-    stack.wait_for(
-        "the Queue again",
-        "T.count('.queue-hdr[data-rule=\"API-1\"]') > 0",
-    );
+}
 
-    // Review stacked opens the stacked view; Esc closes it.
+#[test]
+fn review_stacked_opens_the_stack_and_false_positive_all_asks_for_a_reason() {
+    let stack = open_saved_queue();
     stack.click("[data-control=\"queue-hdr-stack\"]", "");
     stack.wait_for("the stacked view", "T.count('.sk-panel') > 0");
     stack.key("Escape");
     stack.wait_for("the stacked view closed", "T.count('.sk-panel') === 0");
-
-    // False positive all N asks for the reason first; nothing moves until it is written.
     stack.click("[data-control=\"queue-hdr-false-positive-all\"]", "");
     stack.wait_for("the reason prompt", "T.count('textarea') > 0");
     stack.assert_no_model_calls();
