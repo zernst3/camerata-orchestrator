@@ -172,3 +172,49 @@ export const api = axios.create({{ ...{name}, headers: {{ Authorization: k }} }}
         assert_eq!(v[0].line, 2, "{name}");
     }
 }
+
+/// A bound options object passed with a type assertion (`as`, `satisfies` or the non-null `!`)
+/// is the same binding: its top-level `url` is the destination.
+#[test]
+fn a_bound_options_object_passed_with_a_cast_is_still_read() {
+    for arg in [
+        "request as AxiosRequestConfig",
+        "request satisfies AxiosRequestConfig",
+        "request!",
+    ] {
+        let src = format!(
+            "\"use client\";\n\
+const request = {{ url: \"https://api.openai.com/v1/chat/completions\", headers: {{ Authorization: k }} }};\n\
+export const ask = () => axios({arg});\n"
+        );
+        let v = one(PATH, &src);
+        assert_eq!(v.len(), 1, "{arg}: {v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::Defect, "{arg}");
+        assert_eq!(v[0].line, 2, "{arg}");
+    }
+}
+
+/// The binding a cast argument names is the leading identifier, and only when what follows it is
+/// the cast: a property, a call or a sum is not the binding.
+#[test]
+fn only_a_bare_or_cast_identifier_names_a_binding() {
+    for (arg, want) in [
+        ("request", Some("request")),
+        ("  request  ", Some("request")),
+        ("request as AxiosRequestConfig", Some("request")),
+        ("request satisfies AxiosRequestConfig", Some("request")),
+        ("request!", Some("request")),
+        ("request! as AxiosRequestConfig", Some("request")),
+        ("$acme_request as const", Some("$acme_request")),
+        ("request.inner", None),
+        ("request()", None),
+        ("request + other", None),
+        ("requestas", Some("requestas")),
+        ("request assert", None),
+        ("request!.inner", None),
+        ("1request", None),
+        ("", None),
+    ] {
+        assert_eq!(bound_name(arg), want, "{arg:?}");
+    }
+}

@@ -417,9 +417,10 @@ fn destinations(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
 
 /// The options objects of the call whose argument range (parentheses included) is `args`, each
 /// as the range of its braces. An options object is an argument that is an object literal or
-/// that names a same-file binding whose initializer is one (one step); the object of each binding
-/// spread at the top level of one of those (`{ ...defaults, headers }`, one step) is one too. An object inside an argument (a
-/// body built with `JSON.stringify({ .. })`, a helper's own options) is not the call's.
+/// that names a same-file binding whose initializer is one (one step, the name bare or cast:
+/// [`bound_name`]); the object of each binding spread at the top level of one of those
+/// (`{ ...defaults, headers }`, one step) is one too. An object inside an argument (a body built
+/// with `JSON.stringify({ .. })`, a helper's own options) is not the call's.
 fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
     let mut direct = Vec::new();
     for arg in arguments(view, args) {
@@ -429,9 +430,9 @@ fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>>
                 view,
                 arg.start + view.code[arg].find('{').unwrap_or(0),
             ));
-        } else if view.identifiers_in(arg).as_slice() == [text] {
+        } else if let Some(name) = bound_name(text) {
             direct.extend(
-                view.initializer_of(text)
+                view.initializer_of(name)
                     .and_then(|init| object_of(view, init)),
             );
         }
@@ -443,6 +444,29 @@ fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>>
         .filter_map(|init| object_of(view, init))
         .collect();
     direct.into_iter().chain(spread).collect()
+}
+
+/// The binding an argument names: the argument is a bare identifier, or an identifier followed
+/// by a type assertion (`request as AxiosRequestConfig`, `request satisfies AxiosRequestConfig`,
+/// `request!`, `request! as AxiosRequestConfig`). Anything else after it (a property, a call, an
+/// operator) makes the argument a value built from the binding, not the binding.
+fn bound_name(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let starts = text
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$');
+    if !starts {
+        return None;
+    }
+    let end = text.find(|c: char| !is_ident_char(c)).unwrap_or(text.len());
+    let (name, rest) = text.split_at(end);
+    let rest = rest.trim_start_matches('!').trim_start();
+    let cast = ["as", "satisfies"].iter().any(|kw| {
+        rest.strip_prefix(kw)
+            .is_some_and(|after| after.starts_with(char::is_whitespace))
+    });
+    (rest.is_empty() || cast).then_some(name)
 }
 
 /// The argument ranges inside a call's parentheses, split at the commas outside any bracket.

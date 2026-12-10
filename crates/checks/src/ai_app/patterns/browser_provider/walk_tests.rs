@@ -228,3 +228,38 @@ async fn the_write_time_gate_bounces_a_call_in_a_vite_app() {
         "{outcome:?}"
     );
 }
+
+/// A `public` folder that is a symlink to a folder outside the repository is never read through:
+/// the walk does not follow it, so the rule's request for `public/index.html` is skipped and the
+/// walk and the scan agree that nothing shows where the code runs.
+#[cfg(unix)]
+#[test]
+fn an_html_entry_behind_a_symlinked_folder_is_not_read() {
+    let outer = tempfile::tempdir().expect("tempdir");
+    let root = outer.path().join("acme-shop");
+    let elsewhere = outer.path().join("elsewhere");
+    write(
+        &root,
+        &[
+            (
+                "package.json",
+                "{\"name\": \"acme-shop\", \"dependencies\": {\"react-scripts\": \"5.0.1\"}}",
+            ),
+            ("src/lib/ask.ts", CALL),
+        ],
+    );
+    write(&elsewhere, &[("index.html", "<div id=\"root\"></div>\n")]);
+    std::os::unix::fs::symlink(&elsewhere, root.join("public")).expect("symlink");
+
+    let walked = walked_files(&root);
+    assert!(
+        walked.iter().all(|(path, _)| path != "public/index.html"),
+        "{walked:?}"
+    );
+    let scan = rows(&every_file(&root));
+    assert_eq!(
+        scan,
+        [(ViolationGrade::NotAssessed, "src/lib/ask.ts".to_string(), 2)]
+    );
+    assert_eq!(rows(&walked), scan);
+}
