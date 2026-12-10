@@ -9131,15 +9131,53 @@ never follows a link and finds nothing in a folder it cannot read. Before an `Af
 removes a run folder or list, `purge::list_still_needed` reads the list again: a list that now names
 an id the plan did not read (the project chat or a development console step listed a session after
 the plan) or that can no longer be read is kept and the item reads failed, so deleting again finds
-the id (both deletes; `client_source/list_reread_tests.rs`). Two writers on one list in one process
-are not yet locked against each other (#940). `purge::find_session_paths` walks the Claude Code project folders in name
+the id (both deletes; `client_source/list_reread_tests.rs`).
+
+**One lock per list (#940).** The re-read alone left a window: a write could land between it and the
+removal (appended to a list about to go, or to a file already unlinked) and its id was lost while
+its session file stayed. Every list now has one lock, `camerata_llm::session_sink::ListLock`: the
+operating system's exclusive advisory lock (`File::lock`, like a run's `lock.json`) on an empty
+`<list>.lock` beside the list (`list_lock_path`), so it holds across the app, `camerata inspect`
+and a recheck in another process, and the kernel lets go when a holder dies. `SessionSink::try_record`
+takes it (`ListLock::for_writer`) around `repair_tail` and the append, so two writers never
+interleave either. Every remover takes it (`ListLock::for_delete`, which creates nothing when the
+list's folder is gone) around the re-read and the removal, in one helper,
+`purge::remove_after_sessions` (`remove_after_sessions_with` for the cleanup, which removes
+`run.json` first): the `AfterSessions` step of "Delete source" and of "Delete project and all its
+data", a run's own "Delete source" (`run_sessions::delete_run_sessions`, whose list a recheck writes
+without the run's lock) and the saved-run cleanup (`run_store::prune_runs_in_with`). So a write and a
+delete never interleave: a write under way when the delete reaches the list finishes first and the
+re-read sees its id (the list stays, the item reads failed, deleting again removes the late session's
+file and then the list), and a write that starts while the delete holds the list waits, then starts a
+new list holding only its own id (the removed ids never come back). A run's list never creates its folder (#940 round 1):
+`session_lists::sink_for_run_dir` (and so `sink_for_run`) builds
+`SessionSink::journaled_in_existing_folder`, whose writer takes `ListLock::for_writer_in_existing_folder`
+and appends with no `create_dir_all`. Once a delete has removed `runs/<id>/` (the project delete or the
+saved-run cleanup; a run's own "Delete source" removes only the list and keeps the folder), a write to that run's list fails at the
+lock file's open and the call is refused ("could not be written ... (its lock could not be taken:
+...)"): a recreated folder would hold only a list and no `run.json`, so `list_runs_in`,
+`runs_covering`, `runs_of_project` and "Finish deleting" would never read the id. The project's own
+list under `model-sessions/` keeps `SessionSink::journaled`, which creates its folder
+(`list_lock_race_tests.rs`: `a_write_to_a_removed_runs_list_is_refused_and_never_brings_the_folder_back`,
+`writers_to_a_runs_list_during_and_after_the_project_delete_are_refused`). A remover that removed the list
+removes the lock file too, while it holds it, so nothing of the list is left; a taker that waited on
+that file then finds its path gone or holding a new file (compared by device and inode) and takes
+the lock again, so it cannot hold a lock nobody else sees. A lock that cannot be taken refuses the
+write ("could not be written ... (its lock could not be taken: ...)", no call is made) or keeps the list (the item reads failed). Tests force
+each interleaving through `session_sink::list_hooks` (compiled only under `test`/`test-support`; the
+points are `Waiting`, `Appending` and `Removing`, keyed by list path) and assert what the other party
+was doing, with no sleep: `llm/src/session_sink/list_lock/tests.rs`,
+`client_source/list_lock_race_tests.rs` and `run_store/tests/prune_sessions.rs`.
+
+`purge::find_session_paths` walks the Claude Code project folders in name
 order, so a record lists them the same way on every attempt
 (`client_source/session_id_fallback_tests.rs`); `later_attempts` holds the retry's date and
 `render_text` shows both attempts and the date of each. `RepoSourceStatus::Deleted.sessions_left` (the same test, `left_session_items`)
 drives the card's "Finish deleting" (`source_ui::FinishDeleting`); `delete_all` always re-plans, and its
 preview carries `extra_run_sentences` (the command line runs of the same checkouts it removes too). The saved-run cleanup
-(`run_store::prune_runs_in_with`) calls `client_source::run_sessions::remove_listed_sessions` under
-the run's lock before it removes `run.json`, and keeps the run when that fails. A run no project
+(`run_store::prune_runs_in_with`) calls `client_source::run_sessions::remove_listed_session_ids` under
+the run's lock before it removes `run.json` (under the list's lock, against the ids it read), and
+keeps the run when that fails or the list names a session listed since. A run no project
 owns has its own delete: `run_sessions::delete_run_sessions` (route
 `POST /api/inspections/:id/delete-source`, `camerata run delete-source --run <id>`) refuses a run
 that belongs to a project, was imported (`InspectionStore::find_run`), is live or has a list that cannot
