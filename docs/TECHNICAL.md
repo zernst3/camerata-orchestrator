@@ -8107,7 +8107,7 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 
 **Saved runs.** The counts and every sentence are built from the saved report with no model call, so `--recheck-saved` (which regroups the dependency rows first) gives the same headline a fresh run gives.
 
-**Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the shell with the counts at the tree view's budget on 30,000 sites.
+**Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the first shell with the counts on 30,000 sites to one walk of the report and to a speed budget counted by the work meter (section 13, "Timing in the shared suite").
 
 ## 6p. Rule fit: finder-named ids, library rules and rule candidates (#616)
 
@@ -11678,6 +11678,38 @@ together with its tests (`--all-targets`, `--tests`, `--benches`). Since `anthro
 `ANTHROPIC_API_BASE` give the host with no literal, the model input guard
 (`crates/llm/tests/model_input_guard.rs`) counts both as send markers: a new file that calls them
 must be a listed send site.
+
+**Timing in the shared suite (#704, #629).** The gate runs on busy machines (a 16 GB Mac at load
+30 to 110, shared CI runners), so no test in the normal suite holds code to a fixed wall time or
+races a real timer against a process it started. A wall time measures how long the test waited for
+a core as much as what the code costs. Three patterns take its place:
+
+- **An ordering proof** when the test is about what happens when a bound passes. The command line
+  transport's wall-clock bound is a timer in production; a test can put its own deadline in its
+  place (`CliPieceAgent::with_deadline`, test builds only, `CallDeadline` in `cli_agent.rs`).
+  `a_call_that_passes_the_wall_clock_bound_fails_inside_it_with_the_trace_usage` passes the bound
+  only after the engine has read every record the stand-in printed, so "the trace is kept" no
+  longer depends on the stand-in starting inside two seconds. It proves the call was stopped and
+  not waited out by order too: the stand-in leaves a mark when its 30 second sleep runs out, and
+  the mark is absent when the run returns. The production timer has its own test on a paused
+  tokio clock (`with_no_test_deadline_the_timer_of_the_bound_stops_the_call`), where the bound
+  passes in virtual time with no real wait.
+- **A counted bound** where the property is a count (the Fix counts cache: three shells, one walk
+  of the report).
+- **A work meter** when the test truly measures speed (`review_view/work_meter.rs`). While the
+  measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
+  sorting, none of the product's code) and counts the units it finishes. The check is that count:
+  the 30,000 site tree view composes within 750 units (about 315 when quiet, the old 2 s bound's
+  2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 23,000
+  (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). Load slows both threads over
+  the same window, so it moves the count far less than the wall time; code that does more work
+  raises the count whatever the load. The wall time is printed for the log and never asserted.
+  Thread CPU time was the other candidate; the workspace forbids `unsafe` and has no crate that
+  reads it, and a reference measured before or after a single long first read sees other load.
+
+Under induced load (16 busy loops on 4 cores, the test process at a lower priority) the old tests
+failed with the symptoms seen on the gate and the new ones passed; each new check still fails when
+the behaviour it guards is broken (`docs/MUTATION_TESTING.md`, the #704 and #629 row).
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:

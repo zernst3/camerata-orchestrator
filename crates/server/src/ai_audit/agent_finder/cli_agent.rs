@@ -65,7 +65,34 @@ pub struct CliPieceAgent {
     trace_dir: Option<PathBuf>,
     /// The calls made so far, to number the trace files.
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// What passes the bound in a test, in place of the timer (see [`CallDeadline`]).
+    #[cfg(test)]
+    deadline: Option<CallDeadline>,
 }
+
+/// A test's stand-in for the timer that ends a call at its wall-clock bound: given the bound and
+/// the call's stream sink, a future that completes when the bound is to count as passed. A test
+/// uses it to pass the bound at a fixed point of the call (after the stand-in program's records
+/// were read), so the outcome follows from the order of events and not from how busy the machine
+/// is. Production always uses the timer.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct CallDeadline(
+    pub(crate)  std::sync::Arc<
+        dyn Fn(Duration, SessionSink) -> futures::future::BoxFuture<'static, ()> + Send + Sync,
+    >,
+);
+
+#[cfg(test)]
+impl std::fmt::Debug for CallDeadline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallDeadline(..)")
+    }
+}
+
+/// The call ran past its wall-clock bound and was dropped (its child process killed).
+#[derive(Debug)]
+struct BoundPassed;
 
 impl CliPieceAgent {
     pub fn new(model: impl Into<String>, work_dir: PathBuf, engagement: EngagementKind) -> Self {
@@ -77,6 +104,8 @@ impl CliPieceAgent {
             wall_clock: None,
             trace_dir: None,
             calls: std::sync::Arc::default(),
+            #[cfg(test)]
+            deadline: None,
         }
     }
 
@@ -135,6 +164,28 @@ impl CliPieceAgent {
         self
     }
 
+    /// Pass the wall-clock bound when `deadline` completes instead of on the timer (tests only).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_deadline(mut self, deadline: CallDeadline) -> Self {
+        self.deadline = Some(deadline);
+        self
+    }
+
+    /// When the bound of one call passes: the timer of `bound`, or a test's own deadline.
+    fn deadline(
+        &self,
+        bound: Duration,
+        sink: &SessionSink,
+    ) -> futures::future::BoxFuture<'static, ()> {
+        #[cfg(test)]
+        if let Some(CallDeadline(at)) = &self.deadline {
+            return at(bound, sink.clone());
+        }
+        let _ = sink;
+        Box::pin(tokio::time::sleep(bound))
+    }
+
     /// A client engagement may not use this backend: its session data would hold client code.
     /// Checked before anything is written or started.
     fn refuse_client(&self) -> anyhow::Result<()> {
@@ -188,8 +239,14 @@ impl CliPieceAgent {
             .with_room_max_turns(limits.max_turns);
         let bound = self.wall_clock.unwrap_or_else(|| limits.wall_clock());
         // The child is killed when the future is dropped (`kill_on_drop`), so a call that passes
-        // the bound is stopped, not left running.
-        let reply = tokio::time::timeout(bound, llm.complete(request)).await;
+        // the bound is stopped, not left running. The call is polled first (`biased`), as
+        // `tokio::time::timeout` does: a call that is ready when the bound passes is kept.
+        let deadline = self.deadline(bound, &sink);
+        let reply = tokio::select! {
+            biased;
+            reply = llm.complete(request) => Ok(reply),
+            () = deadline => Err(BoundPassed),
+        };
 
         let sessions = sink.snapshot();
         self.keep_trace(
@@ -260,7 +317,7 @@ impl CliPieceAgent {
             ),
             other => {
                 let stop = match other {
-                    Err(_) => AgentStop::Failed(format!(
+                    Err(BoundPassed) => AgentStop::Failed(format!(
                         "the call passed its wall-clock bound of {} seconds and was stopped",
                         bound.as_secs()
                     )),
