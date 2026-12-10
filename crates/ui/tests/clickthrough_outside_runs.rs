@@ -112,7 +112,7 @@ fn the_projects_home_lists_a_run_outside_every_project_and_deletes_its_session_f
     // The row, under its heading on the Projects home, with both actions.
     stack.wait_text(
         ".outside-runs .outside-runs-title",
-        "Command line runs outside every project",
+        "Runs outside every project",
     );
     let line = stack.text(".outside-run-line");
     assert!(

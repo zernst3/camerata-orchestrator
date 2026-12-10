@@ -71,6 +71,8 @@ mod list_reread_tests;
 #[cfg(test)]
 mod outside_runs_tests;
 #[cfg(test)]
+mod outside_runs_unplaced_tests;
+#[cfg(test)]
 mod outside_runs_unreadable_tests;
 #[cfg(test)]
 mod read_tests;

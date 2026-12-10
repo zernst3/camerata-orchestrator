@@ -7430,7 +7430,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
-| `camerata run outside [--json]` | List the saved command line runs that sit outside every project (#906): no project records or lists them and none was imported. Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
+| `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
@@ -9576,10 +9576,15 @@ sessions listed but no file removed "The N Claude Code sessions listed for run X
 on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). The runs no
 project lists are listed by `client_source::outside_runs` (#906): `list_outside_runs` walks the
 `runs/` folder of every state folder deletion searches (`StorageRoots::state_dirs`, the folder in
-use first, so each row is one `delete_run_sessions` finds) and keeps a run started on the command
-line (origin `Cli` or `Repeatability`) that records no project, that no project lists
-(`routes::run_belongs_to_project` false for every project, the inspections list's own test) and
-that `InspectionStore::find_run` does not find. A run whose `run.json` is there and cannot be read
+use first, so each row is one `delete_run_sessions` finds) and keeps a run that records no project,
+that no project lists (`routes::run_belongs_to_project` false for every project, the inspections
+list's own test) and that `InspectionStore::find_run` does not find: a command line run (origin
+`Cli` or `Repeatability`), or (#997 item 2, the product owner's ruling) an app run (`Cockpit`) saved
+before runs recorded their project that no single project can place, because its repositories now
+belong to more than one project or to none that holds them all. An app run carries the note
+`UNPLACED_NOTE` ("No single project holds this run's repositories.") and `can_import` false: Delete
+source only, placing it is #1014 (`client_source/outside_runs_unplaced_tests.rs`). The list's
+heading is "Runs outside every project" (`camerata_ui_core::outside_runs::HEADING`). A run whose `run.json` is there and cannot be read
 (damaged, or another layout version) but that keeps a session list is listed as well (#997 item 1,
 `outside_runs::unreadable_run`): no project can place it (`runs_of_project` and `runs_covering`
 skip a record they cannot read), so this list is the one place its sessions are found. Its row is

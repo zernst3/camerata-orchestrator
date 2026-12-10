@@ -1,4 +1,4 @@
-//! The Projects home's list of command line runs outside every project (#906), on the real
+//! The Projects home's list of runs outside every project (#906, #997), on the real
 //! components: rendered from the server's rows, and clicked the way a person does against a mock
 //! server (wiremock) that stands in for the app's server.
 
@@ -101,10 +101,7 @@ async fn mock_list(server: &MockServer, rows: Vec<serde_json::Value>, times: Opt
 #[test]
 fn a_run_outside_every_project_is_listed_with_its_sessions_and_both_actions() {
     let html = render(vec![row(LISTED, true, true)]);
-    assert!(
-        html.contains("Command line runs outside every project"),
-        "{html}"
-    );
+    assert!(html.contains(">Runs outside every project<"), "{html}");
     assert!(
         html.contains(
             "2026-12-01T10:00:00Z on acme/widget: complete. Claude Code subscription, command line."

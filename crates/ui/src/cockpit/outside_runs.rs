@@ -1,4 +1,4 @@
-//! The Projects home's list of saved command line runs that sit outside every project (#906).
+//! The Projects home's list of saved runs that sit outside every project (#906, #997).
 //!
 //! A run of `camerata inspect` over folders no project holds, or a pass of `camerata
 //! repeatability`, has no row under any project, so its Claude Code session files (their prompts

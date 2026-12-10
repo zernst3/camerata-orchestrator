@@ -1,4 +1,4 @@
-//! The saved command line runs that sit outside every project (#906).
+//! The saved runs that sit outside every project (#906, #997).
 //!
 //! A run of `camerata inspect` over folders no app project holds, or a pass of `camerata
 //! repeatability`, is saved like any run but no project lists it: the inspections list shows a
@@ -12,9 +12,12 @@
 //! ([`import_outside_run`], the command line's [`crate::run_import::import_cli_run`]).
 //!
 //! A run is listed when all of these hold:
-//! - it was started on the command line (`camerata inspect` or `camerata repeatability`);
 //! - it records no project (a run that does belongs to that project);
-//! - no project lists it (the same test the inspections list applies);
+//! - no project lists it (the same test the inspections list applies): a command line run
+//!   (`camerata inspect` or `camerata repeatability`) over repositories no project holds in full,
+//!   or an app run saved before runs recorded their project that no single project can place
+//!   (#997 item 2: its repositories belong to more than one project, or to none), which carries the
+//!   note [`UNPLACED_NOTE`] and offers Delete source only (placing it is #1014);
 //! - it was never imported (an imported run's sessions are reached through its project).
 //!
 //! A saved run whose `run.json` is there and cannot be read but that keeps a session list (#997)
@@ -201,16 +204,27 @@ fn session_files_of(present: Option<&BTreeSet<String>>, run_dir: &Path) -> Sessi
 /// The note on a run whose `run.json` cannot be read (#997).
 pub const RECORD_UNREADABLE_NOTE: &str = "The run record could not be read.";
 
-/// Whether `record` is a command line run that no project owns or lists.
+/// The note on an app run no single project can place (#997 item 2).
+pub const UNPLACED_NOTE: &str = "No single project holds this run's repositories.";
+
+/// Whether `record` is a run that no project owns or lists: a command line run, or an app run
+/// saved before runs recorded their project that no single project can place (#997 item 2: its
+/// repositories now belong to more than one project, or to none that holds them all). An app run
+/// that records its project is that project's, even when the project is gone.
 fn is_outside(sets: &[crate::routes::ProjectRepoSet], record: &RunRecord) -> bool {
-    matches!(record.origin, RunOrigin::Cli | RunOrigin::Repeatability)
-        && record.project_id.is_none()
+    record.project_id.is_none()
         && !sets
             .iter()
             .any(|set| crate::routes::run_belongs_to_project(sets, &set.id, record))
 }
 
-/// Every saved command line run outside every project, newest first. Runs that cannot be read
+/// The note on a row of `record`, when there is more to say than its line: an app run no single
+/// project can place.
+fn note_of(record: &RunRecord) -> Option<String> {
+    (record.origin == RunOrigin::Cockpit).then(|| UNPLACED_NOTE.to_string())
+}
+
+/// Every saved run outside every project, newest first. Runs that cannot be read
 /// (another layout version) are left out, as the inspections list leaves them out. Blocking.
 pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
     let sets = crate::routes::project_repo_sets(state);
@@ -254,7 +268,7 @@ pub fn list_outside_runs(state: &AppState) -> Vec<OutsideRun> {
                 backend_label: backend_label(&record.models.backend),
                 origin: Some(record.origin),
                 status: Some(status),
-                note: None,
+                note: note_of(&record),
                 session_files_line: session_files.line(),
                 can_delete_source: !live && session_files != SessionFiles::None,
                 can_import: !live && record.origin == RunOrigin::Cli,
@@ -308,7 +322,7 @@ fn unreadable_run(
 /// The list as the command line prints it: one block per run, then the two commands.
 pub fn render_text(runs: &[OutsideRun]) -> String {
     if runs.is_empty() {
-        return "No saved command line run sits outside every project.\n".to_string();
+        return "No saved run sits outside every project.\n".to_string();
     }
     let mut out = String::new();
     for run in runs {
@@ -424,7 +438,7 @@ pub fn imported_in_app_message(done: &Imported) -> String {
 
 // ── The routes ───────────────────────────────────────────────────────────────────────────────
 
-/// `GET /api/inspections/outside`: every saved command line run outside every project.
+/// `GET /api/inspections/outside`: every saved run outside every project.
 pub(crate) async fn list_route(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> axum::Json<serde_json::Value> {

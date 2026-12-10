@@ -664,9 +664,10 @@ enum RunAction {
         #[arg(long, value_name = "ID")]
         run: String,
     },
-    /// List the saved command line runs that sit outside every project (#906): runs of
-    /// `camerata inspect` over folders no app project holds and passes of `camerata
-    /// repeatability`, none of them imported. Each line gives the run's id, when it started, its
+    /// List the saved runs that sit outside every project (#906, #997): runs of `camerata
+    /// inspect` over folders no app project holds, passes of `camerata repeatability`, app runs
+    /// saved before runs recorded their project that no single project holds, and runs whose
+    /// record cannot be read but that keep a session list, none of them imported. Each line gives the run's id, when it started, its
     /// repositories, its backend and whether its Claude Code session files remain on this
     /// machine; below the list, the commands that remove a run's sessions (`camerata run
     /// delete-source`) and import it (`camerata run import`). Reads only; changes nothing. The
