@@ -10,6 +10,12 @@
 # not build this target; the comparison's unit tests in tests/visual_compare.rs do run there).
 # On a failure the actual and diff PNGs are written under target/visual-diff/. After a reviewed
 # change, re-approve with scripts/visual-approve.sh.
+#
+# Each worker drives one headless Chrome over the DevTools protocol and photographs a page only once
+# it is ready (loaded, fonts loaded, the viewport at the size asked for, a frame drawn with the
+# layout still); a failure names the state, the step and Chrome's own words (#608).
+# CAMERATA_VISUAL_CPU_SLOWDOWN=<N> runs every page N times slower than the machine can, to show
+# the capture holds on a loaded machine (try 20); the pixels must not change.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
