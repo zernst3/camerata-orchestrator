@@ -172,8 +172,8 @@ impl SessionSink {
                 // lines never interleave, and never while a deletion re-reads and removes the list.
                 let _held = ListLock::for_writer(path).map_err(|e| {
                     SessionListError(format!(
-                        "the list of Claude Code sessions for this run could not be locked at {} \
-                         ({e})",
+                        "the list of Claude Code sessions for this run could not be written to \
+                         {} (its lock could not be taken: {e})",
                         path.display()
                     ))
                 })?;

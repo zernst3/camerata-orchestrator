@@ -8983,7 +8983,7 @@ new list holding only its own id (the removed ids never come back). A remover th
 removes the lock file too, while it holds it, so nothing of the list is left; a taker that waited on
 that file then finds its path gone or holding a new file (compared by device and inode) and takes
 the lock again, so it cannot hold a lock nobody else sees. A lock that cannot be taken refuses the
-write ("could not be locked", no call is made) or keeps the list (the item reads failed). Tests force
+write ("could not be written ... (its lock could not be taken: ...)", no call is made) or keeps the list (the item reads failed). Tests force
 each interleaving through `session_sink::list_hooks` (compiled only under `test`/`test-support`; the
 points are `Waiting`, `Appending` and `Removing`, keyed by list path) and assert what the other party
 was doing, with no sleep: `llm/src/session_sink/list_lock/tests.rs`,
