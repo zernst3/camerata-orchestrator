@@ -323,8 +323,11 @@ fn the_triage_log_is_refused_when_it_holds_a_found_value() {
     let (report, decisions) = report_with_a_quoted_phrase(&phrase);
     let sealed = report.seal();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &decisions);
-    let err = crate::xlsx_export::triage_log::operator_csv(&reviewed, None, &HashMap::new())
-        .expect_err("the triage log holds the phrase");
+    // Never `expect_err`: on a pass it would print the log, and the log holds the phrase.
+    let Err(err) = crate::xlsx_export::triage_log::operator_csv(&reviewed, None, &HashMap::new())
+    else {
+        panic!("the triage log was written with the phrase in it");
+    };
     let refusal = err
         .downcast_ref::<KeyValueRefusal>()
         .expect("refused by the sweep");
@@ -380,7 +383,13 @@ async fn the_deep_report_is_refused_when_it_holds_a_found_value() {
     assert_eq!(resp.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     let bytes = resp.into_body().collect().await.expect("body").to_bytes();
     let body = String::from_utf8(bytes.to_vec()).unwrap();
-    assert!(body.contains("\"gate\":\"key_values\""), "{body}");
-    assert!(body.contains("wallet private key"), "{body}");
+    assert!(
+        body.contains("\"gate\":\"key_values\""),
+        "the refusal does not name the key value gate"
+    );
+    assert!(
+        body.contains("wallet private key"),
+        "the refusal does not name the kind of key"
+    );
     assert!(!body.contains(a) && !body.contains(b));
 }
