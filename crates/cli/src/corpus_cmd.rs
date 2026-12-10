@@ -3,7 +3,10 @@
 //! Design: `docs/design/2026-10-20_corpus-staleness-check.md`. Two actions:
 //!
 //! - `corpus check` runs the staleness nag: which domains are overdue for a sweep, and which
-//!   have never been confirmed at all. Non-fatal, read-only.
+//!   have never been confirmed at all. Non-fatal, read-only. Under it, the framework due soon
+//!   report (#921): every `[[frameworks]]` mapping and `FRAMEWORKS.toml` entry past its window or
+//!   due for reconfirmation within the warning lead, so a person confirms it again before the
+//!   stale mapping gate fails the build.
 //! - `corpus confirm <domain> <date>` advances ONE domain's watermark after a human has
 //!   reviewed that domain's sweep. This is the ONLY thing that advances a watermark; running a
 //!   sweep never does. It writes `crates/rules/CORPUS_FRESHNESS.toml`; the operator commits it.
@@ -15,13 +18,16 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use camerata_rules::{
-    confirm_domain, corpus_freshness_path, corpus_lock_path, corpus_path, format_staleness_nag,
-    load_corpus, load_corpus_lenient, CorpusFreshness, CorpusLock, DEFAULT_CORPUS_PATH,
+    confirm_domain, corpus_freshness_path, corpus_lock_path, corpus_path, format_framework_due,
+    format_staleness_nag, framework_due_report, frameworks_registry_path, load_corpus,
+    load_corpus_lenient, CorpusFreshness, CorpusLock, FrameworkDueReport, FrameworkRegistry,
+    RuleSet, DEFAULT_CORPUS_PATH,
 };
 use chrono::Datelike;
 
-/// The distinct top-level domains the live corpus contains, sorted.
-async fn corpus_domains() -> Vec<String> {
+/// The live corpus (loaded leniently) and how many of its files failed to load (each named in a
+/// warning on stderr).
+async fn load_live_corpus() -> (RuleSet, usize) {
     let (corpus, errors) = load_corpus_lenient(&corpus_path()).await;
     if !errors.is_empty() {
         eprintln!(
@@ -29,7 +35,12 @@ async fn corpus_domains() -> Vec<String> {
             errors.len()
         );
     }
-    corpus.top_level_domains()
+    (corpus, errors.len())
+}
+
+/// The distinct top-level domains the live corpus contains, sorted.
+async fn corpus_domains() -> Vec<String> {
+    load_live_corpus().await.0.top_level_domains()
 }
 
 /// What `corpus check` prints for `freshness` (`None` when the watermark file is absent) as of
@@ -54,10 +65,33 @@ fn render_corpus_check(
     }
 }
 
+/// The framework section of `corpus check` (#921): the due soon report's groups, then either
+/// one line saying nothing is due or, when `unloaded_files` rule files did not load, one line
+/// saying the report is incomplete. It never says nothing is due about a corpus it could not
+/// read in full. Pure, so the output is tested without a clock or a filesystem.
+fn render_framework_due(report: &FrameworkDueReport, unloaded_files: usize) -> String {
+    let mut parts: Vec<String> = format_framework_due(report).into_iter().collect();
+    if unloaded_files > 0 {
+        parts.push(format!(
+            "Framework report incomplete: {unloaded_files} rule file(s) did not load, so their \
+             framework mappings are not in it."
+        ));
+    } else if report.is_empty() {
+        parts.push(format!(
+            "Framework mappings and registry: nothing due for reconfirmation within {} days.",
+            report.lead_days
+        ));
+    }
+    parts.join("\n")
+}
+
 /// `corpus check`: print the staleness nag (overdue, due soon, never confirmed), or a clean-bill
-/// line. Read-only and never blocks anything.
+/// line, then the framework due soon report. Read-only and never blocks anything; it exits with
+/// an error only when the framework registry or the watermark file cannot be read, after
+/// printing what it could.
 pub async fn run_corpus_check() -> Result<()> {
-    let domains = corpus_domains().await;
+    let (corpus, unloaded_files) = load_live_corpus().await;
+    let domains = corpus.top_level_domains();
 
     let freshness =
         CorpusFreshness::load(&corpus_freshness_path()).context("parsing CORPUS_FRESHNESS.toml")?;
@@ -72,14 +106,24 @@ pub async fn run_corpus_check() -> Result<()> {
     }
 
     let today = chrono::Utc::now().date_naive();
+    let today = (today.year() as i64, today.month(), today.day());
     println!(
         "{}",
-        render_corpus_check(
-            freshness.as_ref(),
-            (today.year() as i64, today.month(), today.day()),
-            &domains
-        )
+        render_corpus_check(freshness.as_ref(), today, &domains)
     );
+
+    // With no watermark file the windows are the defaults (90 days, a 14 day lead), the same
+    // ones the file's own defaults give.
+    let windows = match freshness {
+        Some(f) => f,
+        None => CorpusFreshness::parse("").context("the default freshness windows")?,
+    };
+    let registry = FrameworkRegistry::load(&frameworks_registry_path()).with_context(|| {
+        "the framework due soon report did not run: the framework registry did not load"
+    })?;
+    let report = framework_due_report(&corpus, &registry, &windows, today);
+    println!();
+    println!("{}", render_framework_due(&report, unloaded_files));
     Ok(())
 }
 
@@ -281,6 +325,61 @@ mod tests {
         let f = freshness("[confirmed]\ngo = \"2026-03-30\"\n");
         let out = render_corpus_check(Some(&f), (2026, 4, 1), &names(&["go"]));
         assert!(out.starts_with("Corpus is fresh"), "{out}");
+    }
+
+    // ── corpus check: the framework due soon report (#921) ─────────────────
+
+    fn empty_report(lead_days: u64) -> FrameworkDueReport {
+        FrameworkDueReport {
+            overdue: Vec::new(),
+            due_soon: Vec::new(),
+            not_aged: Vec::new(),
+            lead_days,
+        }
+    }
+
+    #[test]
+    fn framework_section_says_in_one_line_when_nothing_is_due() {
+        let out = render_framework_due(&empty_report(14), 0);
+        assert_eq!(
+            out,
+            "Framework mappings and registry: nothing due for reconfirmation within 14 days."
+        );
+    }
+
+    #[test]
+    fn framework_section_never_says_nothing_is_due_when_rule_files_did_not_load() {
+        let out = render_framework_due(&empty_report(14), 2);
+        assert!(!out.contains("nothing due"), "{out}");
+        assert!(out.contains("incomplete"), "{out}");
+        assert!(out.contains("2 rule file(s) did not load"), "{out}");
+    }
+
+    #[test]
+    fn framework_section_lists_a_registry_entry_80_days_old_as_due_in_10_days() {
+        // The issue's smoke test, on a fake clock: an entry confirmed 80 days before today on the
+        // default 90 day window.
+        let registry = FrameworkRegistry::parse(
+            "[frameworks.acme-fw]\nname = \"Acme\"\nedition = \"1\"\nhosts = [\"acme.example\"]\n\
+             forms = [\"A{n}\"]\nconfirmed = \"2026-09-21\"\n",
+        )
+        .expect("fixture registry");
+        let report = framework_due_report(
+            &RuleSet::default(),
+            &registry,
+            &freshness(""),
+            (2026, 12, 10),
+        );
+        let out = render_framework_due(&report, 0);
+        assert!(out.contains("DUE SOON"), "{out}");
+        assert!(
+            out.contains(
+                "FRAMEWORKS.toml [frameworks.acme-fw]: confirmed 2026-09-21 (80 days ago, window \
+                 90). Due in 10 days; it is past its window on 2026-12-21."
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("nothing due"), "{out}");
     }
 
     #[test]

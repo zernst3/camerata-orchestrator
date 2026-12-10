@@ -3274,6 +3274,25 @@ Why only the first half is monthly: most rules do not change in a quarter, so a 
 the whole corpus would spend tokens to confirm nothing moved. The mechanical check catches the common
 case (a vendor page moved or changed) for free.
 
+**Framework mappings: confirm them before the build fails.** A rule's framework mapping (an EU AI Act
+article, an OWASP entry) carries the day a person last checked it against the publisher's page. Once
+that day is older than its window (90 days unless the domain sets another), every branch's build fails
+until someone checks it again. `camerata corpus check` lists what is about to do that, under the domain
+groups:
+
+```
+FRAMEWORK MAPPINGS AND REGISTRY:
+DUE SOON (confirm again before the window passes):
+  FRAMEWORKS.toml [frameworks.eu-ai-act]: confirmed 2026-09-21 (80 days ago, window 90). Due in 10 days; it is past its window on 2026-12-21.
+```
+
+Each line names the mapping (rule id, position, reference and framework) or the registry entry, its
+`confirmed` date and the day it passes its window; for a mapping, that is the day the build starts to
+fail. Items within 14 days are listed, and any already past their window are listed as OVERDUE. To clear
+one, open the publisher's page, check the reference and title still match, then set `confirmed` to
+today in the rule's `[[frameworks]]` block or in `crates/rules/FRAMEWORKS.toml` and commit. When
+nothing is due the command prints one line saying so.
+
 ---
 
 ## 10. Single-rule editing (project and repo scope)
