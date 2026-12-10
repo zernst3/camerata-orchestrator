@@ -103,7 +103,6 @@ pub async fn check_saved_inspection(
     scope: &ScanScope,
     at: String,
 ) -> Result<KeyValueRecord, BackfillRefusal> {
-    let _ = at;
     if sources.is_empty() {
         return Err(BackfillRefusal::whole(
             "the inspection saved no repository to read",
@@ -133,7 +132,13 @@ pub async fn check_saved_inspection(
     match run.into_record() {
         KeyValueRecord::Recorded { set, .. } => Ok(KeyValueRecord::Recorded {
             set,
-            backfill: None,
+            backfill: Some(KeyValueBackfill {
+                at,
+                commits: checked
+                    .into_iter()
+                    .map(|(repo, _, sha)| BackfillCommit { repo, sha })
+                    .collect(),
+            }),
         }),
         KeyValueRecord::Unreadable { reason } => Err(BackfillRefusal::whole(format!(
             "the record could not be made ({reason})"

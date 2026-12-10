@@ -503,3 +503,45 @@ async fn one_bad_repository_of_two_writes_nothing_for_either() {
         "a record was saved to the file"
     );
 }
+
+// ── Item 4: the record says it came from the check, and when, so an audit tells it from a run ──
+
+#[tokio::test]
+async fn the_record_says_it_came_from_the_check_and_when() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(41)));
+    let before = chrono::Utc::now() - chrono::Duration::seconds(1);
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    let after = chrono::Utc::now() + chrono::Duration::seconds(1);
+    for record in [saved.record(), saved.record_on_disk()] {
+        let KeyValueRecord::Recorded { backfill, .. } = record else {
+            panic!("not recorded: {}", state_of(&record))
+        };
+        let backfill = backfill.expect("the record does not say it came from the check");
+        let at = chrono::DateTime::parse_from_rfc3339(&backfill.at).expect("an RFC3339 time");
+        assert!(
+            at >= before && at <= after,
+            "the time is not when the check ran: {}",
+            backfill.at
+        );
+        assert_eq!(
+            backfill.commits,
+            vec![super::BackfillCommit {
+                repo: REPO.to_string(),
+                sha: saved.sha.clone(),
+            }],
+            "the record does not name the commit it read"
+        );
+    }
+    // A run's own record says nothing of the kind, and saves exactly as before #1005.
+    let mut run = crate::key_values::RunKeyValues::start();
+    run.record_files(
+        REPO,
+        &[("a.ts".to_string(), "export const a = 1;\n".to_string())],
+    );
+    let json = serde_json::to_value(run.into_record()).expect("json");
+    assert!(
+        json.get("backfill").is_none(),
+        "a run's record names a backfill: {json}"
+    );
+}
