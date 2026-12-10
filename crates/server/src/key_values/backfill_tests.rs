@@ -662,3 +662,109 @@ async fn a_refusal_for_a_value_that_would_ship_offers_no_check() {
         "the check cannot help a file that holds a found value"
     );
 }
+
+// ── Item 5: a found value is never printed or logged ─────────────────────────────────────────
+
+/// A log writer the test reads back.
+#[derive(Clone, Default)]
+struct LogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("log").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+    type Writer = LogBuffer;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Every form of the made-up values a check of `saved` could leak: the key with and without its
+/// prefix, its halves, and the phrase.
+fn forms(key: &str, phrase: &str) -> Vec<String> {
+    let bare = key.trim_start_matches("0x").to_string();
+    let (a, b) = bare.split_at(32);
+    vec![
+        bare.clone(),
+        a.to_string(),
+        b.to_string(),
+        phrase.to_string(),
+    ]
+}
+
+fn assert_holds_none(what: &str, text: &str, forms: &[String]) {
+    for (i, form) in forms.iter().enumerate() {
+        // Never print `text`: it is what may hold the value.
+        assert!(
+            !text.contains(form.as_str()),
+            "{what} holds found value form {i}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn no_found_value_is_printed_or_logged_by_the_check_or_its_refusals() {
+    let key = wallet_hex_key(61);
+    let phrase = recovery_phrase(12, 61);
+    let forms = forms(&key, &phrase);
+    let mut files = files_with_a_key(&key);
+    files.push((
+        "config/wallet.yaml",
+        format!("wallet:\n  mnemonic: {phrase}\n"),
+    ));
+    let saved = Saved::new(&files);
+    saved.save_inspection(vec![a_row_quoting(&phrase)]);
+
+    let log = LogBuffer::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+
+    // The export's refusal before the check, the check, and the sweep's refusal after it.
+    let (_, before) = saved.triage_log().await;
+    let (status, checked) = saved.check().await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, after) = saved.triage_log().await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // A refused check: the checkout moved on.
+    write(&saved.checkout, "src/later.ts", "export const later = 1;\n");
+    git(&saved.checkout, &["add", "-A"]);
+    git(&saved.checkout, &["commit", "-q", "-m", "Later work"]);
+    let (status, refused) = saved.check().await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    assert_holds_none("the export's refusal before the check", &before, &forms);
+    assert_holds_none("the check's answer", &checked, &forms);
+    assert_holds_none("the sweep's refusal after the check", &after, &forms);
+    assert_holds_none("the refused check's answer", &refused, &forms);
+    let logged = String::from_utf8_lossy(&log.0.lock().expect("log")).into_owned();
+    assert!(
+        logged.contains("key-value check"),
+        "the check logged nothing, so the log proves nothing"
+    );
+    assert_holds_none("the log", &logged, &forms);
+    let record = saved.record();
+    assert_holds_none("the record's debug form", &format!("{record:?}"), &forms);
+    let file = std::fs::read_to_string(
+        saved
+            .state
+            .inspections
+            .file_for(&saved.project_id)
+            .expect("a file store"),
+    )
+    .expect("the saved file");
+    // The fixture's own row quotes the phrase in the saved report (as a model row would before
+    // the export sweep refuses it); the key is only in the client's file, so the file must not
+    // hold it: the record the check saved beside the report holds digests only.
+    assert_holds_none("the saved inspection file", &file, &forms[..3]);
+}
