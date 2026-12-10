@@ -3224,13 +3224,30 @@ pub fn prune_runs_in_with(
         }
         // The run's Claude Code sessions go first (#889): its folder holds the only list of
         // their ids, so a run whose sessions cannot all be removed stays, ids and all.
-        if crate::client_source::run_sessions::remove_listed_sessions(claude_dir, &dir).is_err() {
+        let Ok((_, ids)) =
+            crate::client_source::run_sessions::remove_listed_session_ids(claude_dir, &dir)
+        else {
             continue;
-        }
-        // The record goes next, under the lock: from then on the folder is no run anything can
-        // open or list, even if the rest of it cannot be deleted.
-        if std::fs::remove_file(dir.join("run.json")).is_ok() {
-            let _ = std::fs::remove_dir_all(&dir);
+        };
+        // The record goes next, under the lock (and the list's lock, #940, so no session listed
+        // since is lost with the folder): from then on the folder is no run anything can open or
+        // list, even if the rest of it cannot be deleted.
+        let removed = crate::client_source::purge::remove_after_sessions_with(
+            claude_dir,
+            &dir,
+            &ids,
+            None,
+            |dir| match std::fs::remove_file(dir.join("run.json")) {
+                Ok(()) => {
+                    let _ = std::fs::remove_dir_all(dir);
+                    crate::client_source::PurgeOutcome::Removed
+                }
+                Err(e) => crate::client_source::PurgeOutcome::Failed {
+                    error: e.to_string(),
+                },
+            },
+        );
+        if removed.is_clear() {
             deleted.push(run.run_id.clone());
         }
         drop(lock);

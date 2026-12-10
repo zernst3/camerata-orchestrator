@@ -20,6 +20,9 @@
 //!
 //! The deletion half lives in the server (`client_source`), which reads the recorded ids back
 //! from the inspection entry and from these lists ([`read_session_list`]).
+//!
+//! Every write to a list and every deletion of it takes the list's lock ([`ListLock`], #940), so a
+//! deletion's re-read and its removal are never split by a write.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -30,6 +33,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
+mod list_lock;
+pub use list_lock::{hooks as list_hooks, list_lock_path, ListLock, ListPoint, ListRole};
 
 /// One Claude Code session Camerata created through a CLI-backend model call.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -162,11 +168,15 @@ impl SessionSink {
             None => {}
             Some(Journal::Refused(why)) => return Err(SessionListError(why.clone())),
             Some(Journal::File(path)) => {
-                // One writer at a time, so two lines never interleave.
-                let _held = self
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // The list's lock (#940): one writer at a time, in this process or another, so two
+                // lines never interleave, and never while a deletion re-reads and removes the list.
+                let _held = ListLock::for_writer(path).map_err(|e| {
+                    SessionListError(format!(
+                        "the list of Claude Code sessions for this run could not be locked at {} \
+                         ({e})",
+                        path.display()
+                    ))
+                })?;
                 append_synced(path, &session).map_err(|e| {
                     SessionListError(format!(
                         "the list of Claude Code sessions for this run could not be written to \
@@ -203,6 +213,7 @@ fn append_synced(path: &Path, session: &ModelSession) -> std::io::Result<()> {
         .create(true)
         .append(true)
         .open(path)?;
+    list_lock::hooks::fire(path, ListPoint::Appending);
     file.write_all(line.as_bytes())?;
     file.flush()?;
     file.sync_all()?;
