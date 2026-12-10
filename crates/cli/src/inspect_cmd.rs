@@ -1752,7 +1752,10 @@ async fn run_inspect_pipeline_as(
     // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes `onboard_audit` runs ──
     // A tool that could not be provisioned mid-run stops the run (#587, the run-integrity rule
     // of #582): no report is written, and the stop is never a coverage note.
-    camerata_server::merge_scan_preview(
+    // Each deterministic stage below is boxed, as in the app's scan job (#738): awaited by value,
+    // a stage's state would sit in this function's future and in every poll frame that holds it,
+    // and the two paths would spend their stack differently (`stage_boxing_parity` pins it).
+    Box::pin(camerata_server::merge_scan_preview(
         &mut report,
         &sources,
         &preview_rules,
@@ -1761,7 +1764,7 @@ async fn run_inspect_pipeline_as(
         args.client_tooling(),
         &controls.scope,
         tools,
-    )
+    ))
     .await
     .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
     // Pass-1 W1 seal fix: one ledger stage entry for this loop's net additions — mirrors
@@ -1770,18 +1773,24 @@ async fn run_inspect_pipeline_as(
     // Runtime and framework end of life and known runtime vulnerabilities, before the dependency
     // pass so that the KEV / EPSS enrichment below covers these rows too.
     let runtime_rows_in = report.findings.len();
-    camerata_server::runtime_audit::run_runtime_audit(&mut report, &sources, &controls.scope).await;
+    Box::pin(camerata_server::runtime_audit::run_runtime_audit(
+        &mut report,
+        &sources,
+        &controls.scope,
+    ))
+    .await;
     let dep_audit_rows_in = report.findings.len();
     let mut osv_runs: Vec<camerata_server::vuln_intel::OsvRun> = Vec::new();
     for (spec, dir) in camerata_server::dep_audit::sources_to_audit(&mut report, &sources) {
-        let (dep_findings, dep_note, dep_files) = camerata_server::dep_audit::run_dep_audit_listed(
-            spec,
-            dir,
-            &controls.scope.for_repo(spec),
-            tools,
-        )
-        .await
-        .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
+        let (dep_findings, dep_note, dep_files) =
+            Box::pin(camerata_server::dep_audit::run_dep_audit_listed(
+                spec,
+                dir,
+                &controls.scope.for_repo(spec),
+                tools,
+            ))
+            .await
+            .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
         osv_runs.push(camerata_server::vuln_intel::OsvRun::from_note(
             spec,
             dep_note.as_ref(),
@@ -1797,11 +1806,11 @@ async fn run_inspect_pipeline_as(
     // KEV / EPSS enrichment and the "vulnerability data as of" stamp: the SAME single
     // implementation `onboard_audit` calls, once per run over the rows the loop above added.
     // ORDER: before `apply_scan_severity_bounds` below, never after (see `vuln_intel::apply`).
-    camerata_server::vuln_intel::enrich_dependency_findings(
+    Box::pin(camerata_server::vuln_intel::enrich_dependency_findings(
         &mut report,
         runtime_rows_in,
         &osv_runs,
-    )
+    ))
     .await;
     camerata_server::scan_ledger::record_addition_stage(
         &mut report.ledger,

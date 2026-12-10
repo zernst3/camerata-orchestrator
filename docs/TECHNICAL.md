@@ -3094,6 +3094,39 @@ picks it up automatically (it runs the repo's lint/test), layer 4 runs the same 
 PR (catching non-Camerata changes too). See
 `docs/decisions/2026-06-22_ci_wiring_both_layers_and_layer2_bootstrap_bypass.md`.
 
+### Stack budget of the two scan paths (#738)
+
+The command line (`camerata inspect`, `run_inspect_pipeline_as`) and the app's scan job
+(`start_audit_job`) run the same stages as one chain of futures, and the parsers that read client
+files run synchronously inside it: `syn` reads every Rust file in the AI audit
+(`camerata_checks::arch_checker::ledger_detector_rule_ids_for_repo`), on whatever stack is polling
+the chain. A stack overflow aborts the process. The app job runs on a tokio runtime worker, whose
+stack is 2 MiB; the command line runs on its main thread (8 MiB), and its tests pin it to 2 MiB.
+
+In a debug build a future held by value inside another keeps a slot the size of the inner future
+in the poll frame of every future around it, so the stages are boxed from the inside out
+(`Box::pin`), the same way on both paths:
+
+- **The job body.** The app's job body is held by the panic guard
+  (`run_job_body_with_panic_guard`), the carried agent override and the stage efforts. Before it
+  was boxed their poll frames took about 1.2 MB of the worker before the first stage ran, the whole
+  job needed about 1.8 MB, and a Rust file nested 24 braces deep (the nesting guard lets `syn` read
+  64; `syn` costs about 22 KB of stack per level in a debug build) overflowed the worker. The
+  command line read the same file 48 deep. Boxed, the job fits a 1 MiB worker and reads the file
+  64 deep on a 2 MiB one.
+- **The deterministic stages.** `merge_scan_preview`, `run_runtime_audit`, the dependency audit
+  (`run_dep_audit_listed` on the command line, `run_dep_audit_bounded` in the app) and
+  `enrich_dependency_findings` are awaited through `Box::pin` on both paths, so neither path's
+  pipeline future carries a stage's state by value. `crates/server/tests/stage_boxing_parity.rs`
+  holds every call site of the four to it.
+
+Two 2 MiB tests pin the stack, both on the same deep file
+(`camerata_server::test_support::deep_nesting`, 32 levels of braces): the command line's
+`saved_report::the_reload_and_render_fit_the_default_thread_stack` (a run, the reload of its
+saved report and the export rendered from it, on a 2 MiB thread) and the app's
+`app_job_stack_tests::an_app_inspection_of_a_deeply_nested_file_fits_a_runtime_workers_two_mib_stack`
+(a whole app inspection on a runtime whose workers have 2 MiB). Neither raises a stack size.
+
 ---
 
 ## 6a. Finding kinds, the report seal, and the client deliverable
