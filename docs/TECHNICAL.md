@@ -11679,6 +11679,22 @@ together with its tests (`--all-targets`, `--tests`, `--benches`). Since `anthro
 (`crates/llm/tests/model_input_guard.rs`) counts both as send markers: a new file that calls them
 must be a listed send site.
 
+**OpenRouter and OpenAI on the same dead address (#914).** Every OpenRouter URL (the chat call of
+the completer and of the agent loop, the registry's model list, provider catalog and per-model
+endpoints) is built by `api_base::openrouter_url`, production `https://openrouter.ai`, and an
+OpenAI URL by `api_base::openai_url`, production `https://api.openai.com` (no production code
+calls OpenAI today; a call added later builds its URL there). Under a `DeadApiGuard`, or in a test
+build started offline, both point at the same local listener as the Anthropic URLs, under the
+provider's own prefix (`/openrouter`, `/openai`), so a test that saves a made-up OpenRouter key
+fails at once instead of trying the real host. The listener names the provider in its 403 and in
+its record (`Anthropic API POST /v1/messages`, `OpenRouter API GET /api/v1/models`), and
+`assert_no_model_calls` fails on any of them made after the stack opened, as it does for the
+Anthropic calls. `api_base_tests.rs` holds the guard to it: no production source under
+`crates/*/src` but `api_base.rs` names `https://api.anthropic.com`, `https://openrouter.ai/api` or
+`https://api.openai.com`, since a call site that wrote the host itself would go past the dead
+address. `openrouter_url(`, `OPENROUTER_API_BASE`, `openai_url(` and `OPENAI_API_BASE` are send
+markers in the model input guard, as the Anthropic builder is.
+
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
 

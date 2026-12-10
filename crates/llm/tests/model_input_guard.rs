@@ -38,6 +38,11 @@ const SEND_MARKERS: &[&str] = &[
     // The one builder of Anthropic URLs and its base (#887): a caller names no host literal.
     "anthropic_url(",
     "ANTHROPIC_API_BASE",
+    // The same builders for OpenRouter and OpenAI (#914).
+    "openrouter_url(",
+    "OPENROUTER_API_BASE",
+    "openai_url(",
+    "OPENAI_API_BASE",
 ];
 
 /// Whether `code` (a file's source without its comment lines) holds a send marker, and which.
@@ -198,8 +203,9 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "crates/llm/src/api_base.rs",
-        "builds the Anthropic URLs from the production host, and in test builds runs the test \
-         rig's local listener that refuses every request (#887); it sends nothing itself",
+        "builds the Anthropic, OpenRouter and OpenAI URLs from the production hosts, and in test \
+         builds runs the test rig's local listener that refuses every request (#887, #914); it \
+         sends nothing itself",
         &["reqwest::", ".post(", "Command::new", ".output(", "x-api-key"],
     ),
     (
@@ -619,6 +625,10 @@ fn a_new_send_through_the_anthropic_url_builder_is_caught() {
         "fn url(kind: &str) -> String { camerata_server::api_base::anthropic_url(&format!(\"/v1/{kind}\")) }",
         "fn url() -> String { format!(\"{}/v1/complete\", camerata_llm::api_base::ANTHROPIC_API_BASE) }",
         "use camerata_llm::api_base::ANTHROPIC_API_BASE as HOST;\nfn url() -> String { format!(\"{HOST}/v1/complete\") }",
+        "async fn go(c: &Client) { c.get(openrouter_url(\"/api/v1/credits\")).send().await; }",
+        "fn url() -> String { format!(\"{}/api/v1/credits\", camerata_llm::api_base::OPENROUTER_API_BASE) }",
+        "async fn go(c: &Client) { c.get(camerata_llm::api_base::openai_url(\"/v1/models\")).send().await; }",
+        "use camerata_llm::api_base::OPENAI_API_BASE as HOST;\nfn url() -> String { format!(\"{HOST}/v1/models\") }",
     ] {
         let mut files = workspace_sources();
         files.push((
