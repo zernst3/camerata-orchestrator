@@ -314,18 +314,18 @@ pub(super) fn problems(
         // The recount has already refused a package it cannot read.
         return out;
     };
-    let is_open = |r: &&Value| {
+    let is_to_do = |r: &&Value| {
         crate::xlsx_export::ALL_PROBLEMS_SHEET_KINDS.contains(&text(r, "kind").as_str())
             && !matches!(
                 text(r, "disposition_kind").as_str(),
                 "Ignored" | "BaselineAccepted" | "WaivedInline"
             )
     };
-    let open_rows: Vec<&Value> = live.iter().filter(is_open).collect();
-    let open_deps: Vec<&Value> = deps.iter().filter(|d| !is_suppressed_row(d)).collect();
-    let to_do: BTreeSet<String> = open_rows
+    let to_do_rows: Vec<&Value> = live.iter().filter(is_to_do).collect();
+    let to_do_deps: Vec<&Value> = deps.iter().filter(|d| !is_suppressed_row(d)).collect();
+    let to_do: BTreeSet<String> = to_do_rows
         .iter()
-        .chain(open_deps.iter())
+        .chain(to_do_deps.iter())
         .map(|r| text(r, "fix_id"))
         .filter(|id| !id.is_empty())
         .collect();
@@ -419,7 +419,7 @@ pub(super) fn problems(
     // 5. A Task is as severe as its worst Fix. The rank of a Fix is the gate's own reading of its
     // rows still to change (0 critical to 3 low); a Task's is the worst among its Fixes.
     let mut rank_of_fix: BTreeMap<String, usize> = BTreeMap::new();
-    for r in open_rows.iter().chain(open_deps.iter()) {
+    for r in to_do_rows.iter().chain(to_do_deps.iter()) {
         let rank = SEVERITIES
             .iter()
             .position(|s| *s == text(r, "severity").to_ascii_lowercase())
@@ -487,13 +487,13 @@ pub(super) fn problems(
     }
 
     // 4. A Task is what its kind says, from the rows.
-    let dependency_fixes: BTreeMap<String, String> = open_deps
+    let dependency_fixes: BTreeMap<String, String> = to_do_deps
         .iter()
         .map(|d| (text(d, "fix_id"), text(d, "repo")))
         .filter(|(id, _)| !id.is_empty())
         .collect();
     let mut rows_of_fix: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
-    for r in &open_rows {
+    for r in &to_do_rows {
         rows_of_fix.entry(text(r, "fix_id")).or_default().push(r);
     }
     let mut dependency_task_of_repo: BTreeMap<String, String> = BTreeMap::new();

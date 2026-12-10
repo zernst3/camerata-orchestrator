@@ -592,7 +592,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Scan coverage section.** Below the violations table, a separate **"Scan coverage"** section
    lists tools that didn't run (missing binary, unrouted rule, etc.) as informational notes. These
    are **not violations**; they tell the operator where coverage has a gap, so the operator knows what the scan did
-   and didn't check.
+   and didn't check. Each note names the repo it is about between the tool and the message (for
+   example `osv-scanner  acme/api  dependency audit (osv-scanner) did not run ...`), so a scan of
+   several repos says which one a note means. A note about the whole scan names no repo.
 
    **Excluded by agreement patterns and the pre-start notice.** A project's Excluded by agreement
    list names files a run never reads and never bills; each one is listed under Coverage as
@@ -972,11 +974,33 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    taken from the working tree. It is kept for the session, and a file the code viewer has already
    opened supplies it without asking again.
 
+   **The group header.** The Queue is grouped by rule, then by file. Each rule's group header is
+   one line, left to right: the collapse chevron and the group checkbox, the **rule id** (a button:
+   it opens the Rule Hub, everything the inspection knows about that rule), the deviation sentence
+   (for example "2 of 47 sites deviate from ...", cut with an ellipsis when the window is narrow;
+   hover for the full sentence), the row count ("12 rows"), then on the right, for a deviation
+   rule only, **Review stacked**, **Confirm all 12** and **False positive all 12** (the same
+   decisions as the toolbar's, on every row of the rule in this table; false positive asks for
+   its reason first), and, for a rule with more than one adopted alternative, **Option: \<name\>**
+   (see "Rule alternatives" below). When a column filter hides some of a rule's rows, the count reads "2 of 3 rows shown" while **Confirm all 3** still acts on all three (a filter never narrows a rule-level decision). Nothing wraps to a second line: when the window is narrow the
+   sentence is cut first and the buttons never hide. A defect rule has no rule-level decision (each
+   defect is its own accusation), so its header carries the rule id, the count and the Option
+   button when it has one. A file's header carries its path and count. In the By file cut the rule
+   is the inner group, so its header has no rule-level decision buttons (a rule header there is
+   one file's share of the rule); use the By rule or Curated cut to decide a whole rule at once.
+
+   **Keyboard: reaching a header.** Tab from a row never enters a header (Shift+Tab walks back
+   through every later header's controls, which is long when there are many rules). So with the
+   table's grid focused (not a text field), press **G** to move the focus to the first control of
+   the header of the rule the cursor is in (its rule id button), then Tab through that header's
+   buttons. **Esc** from any control in a header puts the cursor on the first row under that
+   header and gives the keyboard back to the grid. Opening the Option popover moves the focus into it; Esc, from the popover or from the Option button, closes it and returns to the Option button, and a second Esc leaves the header.
+
    **Stacked group view ("same fix, many places").** When one rule has many findings and the
    question is the same for all of them (is this convention real, is this pattern a bug), read them
    together instead of one at a time. Press **B** while the detail pane has focus on a finding of a
-   deviation or defect group, or click **Stack** in the pane or click **Review all N stacked** in
-   the rule-level bar above the table. An overlay lists every row of that rule in the table
+   deviation or defect group, or click **Stack** in the pane or click **Review stacked** on
+   the rule's group header in the Queue. An overlay lists every row of that rule in the table
    the operator is in, as cards. Each card shows `path:line`, a dot in the severity colour, the finding's
    line with three lines of code either side (the finding's line highlighted), the row's status, and
    a checkbox. Undecided cards start checked; a card that is already decided shows its status and
@@ -996,15 +1020,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    | `F` `I` | False positive, ignore: ONE reason prompt for all the checked cards (Enter commits, Esc cancels, a blank reason is refused and the prompt stays open) |
    | `Enter` | Open the focused card in the code viewer; `Esc` there comes back to the stack on the same card |
    | `>` `<` | Next or previous page (see below) |
-   | `Esc` | Close the stack and go back to where it was opened from (the detail pane, or the bar's button), with the Queue's cursor on the card the operator was on |
+   | `Esc` | Close the stack and go back to where it was opened from (the detail pane, or the header's button), with the Queue's cursor on the card the operator was on |
 
    The buttons above the cards do the same as `C`, `T`, `I` and `F`. A decision acts on exactly
    the cards that are checked, and the Undo that appears at the bottom (five seconds, the same one
    the pane uses) names the count, for example `Confirmed 29 findings.`; one click puts all of them
    back, also in the Queue's table. The same Undo now follows every way of deciding a finding in the Queue:
-   the rule-level bar's **Confirm all N**, all the toolbar buttons (**Confirm**, **Save as tech
+   the **Confirm all N** on a rule's group header, all the toolbar buttons (**Confirm**, **Save as tech
    debt**, the **Move to ...** buttons and their reason prompts), as well as the pane's keys. A
-   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group bars and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a critical or unsure finding, or one a rule raises to critical at export), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one), and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded, or hold no rule. **Move to Ignored** in the Tech debt
+   blank reason is refused in the same words everywhere. A group action in the Queue (the toolbar buttons, the group headers and the stacked view, a group of one included) leaves every finding the release gate says needs a decision of its own (a critical or unsure finding, or one a rule raises to critical at export), and the rows it leaves stay in the table and are not counted as reviewed. It reads the release gate first, and it decides nothing, saying why, in three cases: "The release gate has not been read, so this group decision cannot tell which findings need a decision of their own..." (the export panel has not loaded or its read failed), "Each of these findings needs a decision of its own..." (every finding in the group needs one), and the rules message ("The rules this inspection ran with could not be read..." with the reason, which for an inspection saved before rule snapshots names `camerata run snapshot-rules`, and "Nothing was recorded"). The pane's keys on the focused finding are not group actions and decide as asked. A group decision on the Tree lane is refused with the same message (HTTP 503, nothing recorded) when the rules the inspection ran with are not kept, do not read back as the rules the run recorded, or hold no rule. **Move to Ignored** in the Tech debt
    table now asks for the reason Ignored requires. The cards the operator decided update in place and the stack stays open,
    so the operator can leave a few unchecked, confirm the rest and then deal with the exceptions one by
    one. A card the operator left unchecked stays Unresolved. If nothing is checked, a decision key says so
@@ -1168,29 +1192,36 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    everywhere). This is why a no-default rule no longer blocks the operator in step 3: the audit picks one for
    the operator.
 
-   A **"Rule alternatives" panel** renders directly above the violations table, listing every
-   multi-option rule the audit evaluated, including rules with zero violations (so the operator can still
-   review and override them). Each row shows the rule id, its title, its finding count, and
-   **"Evaluated against: \<option\>"** with a badge: **AI recommended**, **Your choice** (the operator has already
-   overrode it), **Override, pending rescan** (staged but not yet rescanned) or **Accepted** (the
-   selection is saved to the ruleset).
+   The rule alternatives live in two places over one source, so they cannot disagree. On the
+   **Queue**, the group header of a multi-option rule carries an **Option: \<name\>** button (with
+   "(AI recommended)" when the model's pick is the one in force). It opens a small popover with the
+   rule's control line, **Evaluated against: \<option\>**, a badge, **Why?** and **Change**. Esc or a
+   click outside closes it. The **Rule options (n)** button beside the Queue's other view buttons
+   (Unresolved, Confirmed and the rest) switches the same table to one row per multi-option rule
+   the inspection evaluated, including rules with zero violations (so the operator can still
+   review and override them): the rule, what it is evaluated against, an **Evidence** column (the file:line the model's pick was
+   grounded in, when it gave one), the badge, its violations, **Why?** and **Change**. The badge is **AI recommended**, **Your choice** (the operator has already
+   overrode it), **Override, pending re-run** (staged but not yet re-run) or **Accepted** (the
+   selection is saved to the ruleset). Clicking any Unresolved, Confirmed or other triage button
+   switches back to the findings.
 
    - **Why?** opens a modal with the model's reasoning for that recommendation (grounded in what it
      saw in the code). If the model returned an option id that wasn't real for that rule, the modal
      says so and names the fallback option shown instead, rather than hiding the problem.
    - **Change** is a dropdown of that rule's alternatives. Picking a different option does **not**
-     rescan immediately: it **stages** an override (the row's badge switches to "Override, pending
-     rescan"). Stage as many rules as the operator likes; they accumulate.
-   - Once at least one override is staged, a sticky **"Rescan N overridden rule(s)"** bar appears.
-     Pressing it fires **one** batched rescan covering exactly those rules, forced to the operator's chosen
-     options (the same model, ledger and loading animation as the main audit, just scoped to the
-     rules the operator changed). The violations table and the panel update in place with the new findings and
-     badges once it completes.
-   - **Accept alternatives** persists the current selection for every rule in the panel (the AI's
-     recommendation where the operator never overrode it, the operator's choice where the operator did) into the project's
-     `chosen_option`, the same field step 3's alternative picker writes to. It's disabled while an
-     override is staged but not yet rescanned, so the operator cannot accept a selection whose findings haven't
-     caught up with it yet.
+     re-run immediately: it **stages** an override (the badge switches to "Override, pending
+     re-run"). Stage as many rules as the operator likes, from the popover or the view; they accumulate.
+   - Once at least one override is staged, a sticky **"Re-run inspection for N changed rule(s)"** bar
+     appears above the table, in both views. Pressing it fires **one** batched re-run covering
+     exactly those rules, forced to the operator's chosen options (the same model, ledger and
+     loading animation as the main audit, just scoped to the rules the operator changed). The
+     Queue and the Rule options view update in place with the new findings and badges once it
+     completes.
+   - **Accept alternatives** (in the Rule options view) persists the current selection for every
+     rule in the view (the AI's recommendation where the operator never overrode it, the operator's
+     choice where the operator did) into the project's `chosen_option`, the same field step 3's
+     alternative picker writes to. It's disabled while an override is staged but not yet re-run, so
+     the operator cannot accept a selection whose findings haven't caught up with it yet.
 
 5. **Add rules to repo(s)**: writes the governance files onto a `camerata/onboard-governance` branch
    in each repo's **local clone AND pushes that branch to origin; no pull request is opened.** Each
@@ -1299,6 +1330,10 @@ Alt or Cmd held.
 **The progress strip.** Under the tabs one line says where the review stands, for example
 `Undecided 1,204 of 30,112 · Confirmed 27,900 · Ignored 600 · FP 310 · Tech debt 98 · Held 3`.
 `FP` is false positive. `Merged N` appears once a row is merged.
+After the counts the strip states the work in Tasks, as the client package does, for example
+`2 Tasks to do: 1 critical and 1 high, covering 3 Fixes`. A Task is one thing a developer needs to
+do; it covers one or more Fixes and counts once, at its highest severity. The line is left out when
+no Task is to do.
 `Held N` is shown in red when any row is held from export.
 
 ### The Tree lane
@@ -1545,8 +1580,9 @@ aid for the operator and nothing else: it never hides, drops, merges or lowers a
 a severity, a kind, an escalation or a count, never holds an export; a client package carries
 none of it. The reasons, in the screen's words (hover the chip or read the detail): **Group reviewer
 doubts it**; **Calibration unsure**; **Test code only** (a secret committed in a test is never
-flagged for this); **Convention rule at medium or higher** (a style rule, not a security rule, rated
-it medium or higher); **Evidence not found**; **Severity from the rule minimum**; **Model only**
+flagged for this); **Convention rule at medium or higher** (the model judged that the row departs
+from a convention the codebase follows, and rated it medium or higher; a row from a deterministic
+check is never flagged for this, even where it counts toward the departures); **Evidence not found**; **Severity from the rule minimum**; **Model only**
 (only the model reported it, no deterministic check found the same place and its confidence is low);
 **Finder unsure** (the agent finder marked it unsure; the model's own sentence follows). Some reasons
 add the row's own sentence after the standard one. A flagged row stays a problem until the operator
@@ -2705,7 +2741,8 @@ bottom:
 
 A **▶ Begin investigation** button (with a model select) starts the investigation run from Intake.
 The model defaults to the project's strongest tier. Clicking it transitions the UoW to
-**Investigating** and starts a single gated investigation agent.
+**Investigating** and starts a single gated investigation agent. On a client engagement it refuses
+and the stage stays at Intake (see "Runs a client engagement does not start yet" below).
 
 Without `CAMERATA_LIVE_BUILD=1` the run completes with a placeholder note; with it set and `claude`
 connected, a real gated investigation agent runs.
@@ -2831,7 +2868,8 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
     gated agent that edits the worktree to address the feedback. Same gate as the dev run; the
     agent cannot commit or push itself. Camerata commits the fix locally and pushes it under the
     same rule as the dev run: on your own project with a GitHub token it pushes so the PR re-runs
-    its checks, and on a client engagement it never pushes on its own.
+    its checks. On a client engagement it does not start at all (see "Runs a client engagement
+    does not start yet" below).
   - **Comment**: posts a comment on the PR/issue from the console.
 
   On a client engagement **Push & open PR** refuses when clicked and sends nothing (see "Delivery
@@ -2853,7 +2891,9 @@ the operator explicitly stopped it. Both are terminal; only Failed carries a dia
   Camerata agent (gated tools only, no `git`, can't spawn sub-agents); it never commits or pushes
   itself. It's **fail-closed**: with live build off, conflicts abort the merge with an honest "needs the
   AI resolver" message (a clean merge still succeeds); and any path left conflicted aborts the whole
-  merge (`git merge --abort`), so a model claiming success without resolving is caught.
+  merge (`git merge --abort`), so a model claiming success without resolving is caught. On a client
+  engagement it does not start, not even for a clean merge (see "Runs a client engagement does not
+  start yet" below).
 - **Pull latest work item**: re-pull just this one item from the tracker (a full refresh, no cache).
 - **Sign off this run**: review the run's diff + gate results (rules in force, deny/allow tallies,
   total bounces) and **✓ Sign off this run**; provenance is written back. Sign-off also triggers
@@ -2873,6 +2913,37 @@ and as `camerata gate-probe` on the CLI.
 > **Note on enforcement transparency:** today the gate blocks and bounces the agent without a
 > human-visible audit log of each denial. A visible enforcement record (showing which rule fired, on
 > which file, during which run) is planned but not yet built.
+
+---
+
+## Runs a client engagement does not start yet
+
+Three runs in Governed Development always use the Claude Code subscription (the `claude` command
+line) and Camerata's general rule set, whatever the project's **Backend** and rule selection say.
+A client engagement runs only on the Anthropic API, so until the governed path for these runs is
+built, **a client engagement runs only the development run** (**Begin Development**). These refuse:
+
+- **Begin investigation** and **Re-run investigation**, and the resume of an investigation after
+  you answer its clarifying question;
+- **Update branch (AI-assisted)**, even for a clean merge that would need no model;
+- **Resolve with agent (gated)** in the pull request panel.
+
+**What you see.** The buttons stay visible and enabled, so each one explains itself. Click one and
+a notice appears directly under it, for example: "Not run. On a client engagement, the
+investigation waits for the governed path, which is not built yet: until it is, client engagements
+run only the development run. No model was called and nothing was written. To go on, use the
+development run, or turn off Client engagement in this project's Settings if this is your own
+development." No run starts, the unit's stage does not move and nothing is merged, committed or
+pushed. A resumed investigation that is refused ends as failed with the same sentence on its trail.
+
+**It is decided by the project and the repositories.** The run refuses when the active project is
+a client engagement, when the unit was made in a client engagement (even if another project is
+active now), when the unit's repositories or any repository the active project lists are also
+listed by a client engagement, when there is no active project and when the project list cannot be
+read. A unit made in a project that has since been deleted refuses too, as does a unit repository
+that is not written as `owner/repo`.
+
+**Your own projects** (Client engagement turned off) work as before.
 
 ---
 
@@ -3274,6 +3345,25 @@ Why only the first half is monthly: most rules do not change in a quarter, so a 
 the whole corpus would spend tokens to confirm nothing moved. The mechanical check catches the common
 case (a vendor page moved or changed) for free.
 
+**Framework mappings: confirm them before the build fails.** A rule's framework mapping (an EU AI Act
+article, an OWASP entry) carries the day a person last checked it against the publisher's page. Once
+that day is older than its window (90 days unless the domain sets another), every branch's build fails
+until someone checks it again. `camerata corpus check` lists what is about to do that, under the domain
+groups:
+
+```
+FRAMEWORK MAPPINGS AND REGISTRY:
+DUE SOON (confirm again before the window passes):
+  FRAMEWORKS.toml [frameworks.eu-ai-act]: confirmed 2026-09-21 (80 days ago, window 90). Due in 10 days; it is past its window on 2026-12-21.
+```
+
+Each line names the mapping (rule id, position, reference and framework) or the registry entry, its
+`confirmed` date and the day it passes its window; for a mapping, that is the day the build starts to
+fail. Items within 14 days are listed, and any already past their window are listed as OVERDUE. To clear
+one, open the publisher's page, check the reference and title still match, then set `confirmed` to
+today in the rule's `[[frameworks]]` block or in `crates/rules/FRAMEWORKS.toml` and commit. When
+nothing is due the command prints one line saying so.
+
 ---
 
 ## 10. Single-rule editing (project and repo scope)
@@ -3644,9 +3734,10 @@ advisory's own fix in the app and its What to do cell on the Dependencies sheet 
 advisory's lowest fixed version. The fix, its worked example and the PDF use the same wording but
 name every package the parent brings in, each with the highest of its lowest fixed versions: two
 advisories of qs fixed in 6.0.4 and 6.2.0 have rows that name 6.0.4 and 6.2.0, and a fix that names
-qs 6.2.0. A package no direct dependency reaches gets an override fix (unless a workspace folder
-pattern could not be read, when the fix says to upgrade the package and makes no claim about who
-brings it in), and an advisory with no fixed version yet gets its own fix. Direct and transitive
+qs 6.2.0. A package no direct dependency reaches gets an override fix, for example "Add an
+override for orphan to >= 1.1.0.", and each of its advisories says the same in the app and on the
+Dependencies sheet (unless a workspace folder pattern could not be read, when the fix says to
+upgrade the package and makes no claim about who brings it in), and an advisory with no fixed version yet gets its own fix. Direct and transitive
 status is read from `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3,
 workspace members included) and classic
 `yarn.lock` (with the workspace members the root `package.json` lists as folders or `folder/*`),
@@ -3663,6 +3754,12 @@ repo, the report, the workbook and `json/inspection.json` say so for that repo b
 "Dependency audit (osv-scanner) did not run on acme/api", in a one-repo package too. An inspection
 saved before notes carried their repo says "this repo" when it has one repo, and "one of the repos in
 this inspection" when it has several, because it cannot say which.
+
+The other dependency audit notes name their repo too when the package has more than one repo: the
+note about manifests with no lockfile, the note about dependency files osv-scanner could not read and
+the note about files that could not be copied into the private copy each start with the repo, for
+example "In acme/api: Dependency manifests not audited (no lockfile): web/package.json". A one-repo
+package keeps the words without the repo, since there is only one repo the note can mean.
 
 **Development-only advisories are lowered one level.** An advisory in a package that only builds,
 tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
@@ -5195,13 +5292,14 @@ above. A control not listed has its own heading in the section named for its scr
 | Scan screen | "This inspection was interrupted" | 3c, 11a |
 | Scan screen | Deterministic scan progress, Scan coverage | 3 |
 | Scan screen | "AI review did not run", "AI review failed", "Scan failed" | 22 |
-| Scan screen | Rule alternatives panel: **Why?**, **Change**, **Rescan N overridden rule(s)**, **Accept alternatives** | 3 |
+| Scan screen | **Rule options (n)** view and the **Option** popover: **Why?**, **Change**, **Re-run inspection for N changed rule(s)**, **Accept alternatives** | 3 |
 | Scan screen | Kind tabs: Queue, Conventions, No convention, Not assessed, Patterns across services | 3, 3a |
 | Scan screen | Conventions panel: **Open**, **Adopt** or **Skip**, **Write N into <repo>...** dialog | 3, 20 |
 | Scan screen | **Review** button | 3a |
 | Queue (Flat view) | Five triage tables, **Order** select, **Default order** | 3 |
 | Queue (Flat view) | Toolbar: **Confirm**, **Ignore with reason**, **Save as tech debt**, **Mark false positive**, **Move to ...**, **Export CSV**, **Commands** | 3 |
-| Queue (Flat view) | Rule-level bar: **Review all N stacked**, **Confirm all N**, **False positive all N** | 3 |
+| Queue (Flat view) | Rule group header: rule id (Rule Hub), sentence, row count, **Review stacked**, **Confirm all N**, **False positive all N**, **Option** | 3 |
+| Queue (Flat view) | Keyboard: **G** to the rule's group header, **Esc** back to the group's first row | 3 |
 | Queue (Flat view) | Progress strip, **Pause** or **Resume**, **Review time**, **Save stats JSON** | 3 |
 | Queue (Flat view) | Detail pane: **Code**, **Stack**, **Full detail**, rule id (Rule Hub) | 3 |
 | Queue (Flat view) | **Process ignored + tech-debt buckets** | 3 |

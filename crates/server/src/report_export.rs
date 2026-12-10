@@ -1721,19 +1721,15 @@ pub fn build_report_json_with_counts(
     // toward "held for review" or the total silently undercounts every needs-review row above
     // medium severity.
     // The row tallies of the legacy summary fields (`curated_total`, `held_for_review`, `do_now`,
-    // `do_next`, `plan`, `accepted`, `open`): ROWS of every kind, kept for machine readers for one
-    // release. No client sentence prints them; every sentence reads the counts object.
+    // `do_next`, `plan`, `accepted`): ROWS of every kind, kept for machine readers for one
+    // release. No client sentence prints them; every sentence reads the counts object. The legacy
+    // `open` tally had no reader at all and is gone (#850).
     let held_for_review_total = matrix.informational.len() + matrix.held.len();
     let curated_total = code_findings.len() - held_for_review_total;
     let do_now = matrix.do_now.len();
     let do_next = matrix.do_next.len();
     let plan = matrix.plan.len();
     let accepted = matrix.accepted.len();
-    let open = code_findings
-        .iter()
-        .filter(|(_, d, _, _)| matches!(d, Disposition::Unresolved | Disposition::Confirmed))
-        .count()
-        - held_for_review_total;
     // Calibration-review fix: rank by (severity desc, precondition_count asc, confidence) —
     // an unconditional critical must always outrank a critical whose own justification
     // records an exploit precondition (see `FindingRefJson::precondition_count`'s doc
@@ -1960,7 +1956,6 @@ pub fn build_report_json_with_counts(
         do_next,
         plan,
         accepted,
-        open,
         failed_passes: failed_pass_notes.clone(),
         failed_passes_more_line: failed_passes_more_line.clone(),
     };

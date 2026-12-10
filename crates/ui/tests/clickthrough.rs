@@ -26,6 +26,10 @@ mod held_tree;
 #[path = "clickthrough/client_delivery.rs"]
 mod client_delivery;
 
+/// #913: PR-resolve, update-branch and investigation runs refuse on a client engagement.
+#[path = "clickthrough/client_run_hold.rs"]
+mod client_run_hold;
+
 /// The whole-app server: the router in this process, with the recorded judgments in scope.
 #[path = "clickthrough/app_server.rs"]
 mod app_server;
@@ -51,9 +55,20 @@ mod limits_settings;
 
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
+/// #800: the Queue's group headers, the Rule options view and the G / Esc keys.
+#[path = "clickthrough/queue_headers.rs"]
+mod queue_headers;
 /// #787: the agent finder's Rule index row in Inspection settings.
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;
+
+// #703: the review strip's headline counts Tasks.
+#[path = "clickthrough/task_headline.rs"]
+mod task_headline;
+
+/// #894: the scan results panel names the repository on each coverage note.
+#[path = "clickthrough/coverage_note_repos.rs"]
+mod coverage_note_repos;
 
 use support::{Seed, Stack};
 

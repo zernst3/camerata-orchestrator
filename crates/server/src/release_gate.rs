@@ -44,6 +44,7 @@ mod consistency;
 mod counts_check;
 pub mod engine_check;
 pub mod evidence;
+mod grid_places;
 pub mod held;
 pub mod holds;
 pub mod junk;
@@ -1101,6 +1102,9 @@ mod unsynced_tests;
 #[cfg(test)]
 mod pdf_route_tests;
 
+#[cfg(test)]
+mod own_grouping_tests;
+
 /// A clean report, for other modules' tests.
 #[cfg(test)]
 pub(crate) fn test_scan_report() -> crate::onboard::ScanReport {
@@ -1205,6 +1209,10 @@ mod operator_path_tests;
 // A dependency audit that did not run names its repository in every client file (#591).
 #[cfg(test)]
 mod dep_note_repo_tests;
+
+// The other osv-scanner notes name their repository in a package of several (#893).
+#[cfg(test)]
+mod other_osv_note_repo_tests;
 
 #[cfg(test)]
 mod published_example_tests;

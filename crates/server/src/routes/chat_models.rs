@@ -582,35 +582,6 @@ pub(crate) fn client_lock_refusal_for_scan(
         .or_else(|| crate::client_lock::rule_index_refusal(project.client_engagement, controls))
 }
 
-/// The client-engagement lock for a run that has only the `claude -p` CLI driver (the
-/// investigation, branch update and PR feedback runs): such a run always uses the Claude Code
-/// subscription, whatever the project's backend, so the ACTIVE project being a client engagement
-/// refuses it, and so does having no active project (no setup says it is not client work, so it
-/// is a client engagement with no opt-in, like a scan). `run` names the run in the message.
-/// `None` when it may start.
-pub(crate) fn cli_only_run_client_lock_refusal(state: &AppState, run: &str) -> Option<String> {
-    let Some(project) = state.projects.active() else {
-        return Some(format!(
-            "There is no active project, and {run} without one is treated as a client engagement. \
-             It runs only on the Claude Code subscription (the `cli` backend), which client work \
-             refuses. Nothing was run. Create or select a project first (in its Settings, turn \
-             off Client engagement if this is your own development)."
-        ));
-    };
-    crate::client_lock::refusal(
-        project.client_engagement,
-        crate::project::ProjectBackend::Cli,
-        &[],
-    )
-    .map(|_| {
-        format!(
-            "This is a client engagement, and {run} runs only on the Claude Code subscription \
-             (the `cli` backend), which client work refuses. Nothing was run. Turn off Client \
-             engagement in this project's Settings if this is your own development."
-        )
-    })
-}
-
 /// The report a scan refused by the client-engagement lock returns: nothing ran, under the same
 /// "Scan blocked" state the UI renders for the compliance gate.
 pub(crate) fn client_lock_blocked_report(

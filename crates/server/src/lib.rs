@@ -49,6 +49,7 @@ pub mod clarify_resume;
 pub mod client_delivery;
 pub mod client_lock;
 pub mod client_provenance;
+pub mod client_run_hold;
 pub mod client_source;
 pub mod client_text;
 pub mod connections;
@@ -3460,7 +3461,11 @@ pub(crate) async fn start_audit_job(
         // held (the run store, which holds the run's lock): its end is held until then.
         jobs.hold_end(&jid);
         let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
-        run_job_body_with_panic_guard(&jobs, &jid, async move {
+        // Boxed (#738): the panic guard, the agent override and the stage efforts each hold the
+        // body by value, and in a debug build every one of their poll frames keeps a slot the
+        // size of the whole body. Unboxed, those frames took over half of a 2 MiB worker's stack
+        // before the first stage ran.
+        let body = Box::pin(async move {
             // Held to the end of the body (normal end, cancel, panic): closes any row left running.
             let _sweep = sweep;
             if sources.is_empty() {
@@ -4122,11 +4127,11 @@ pub(crate) async fn start_audit_job(
                 // rows only after enrichment, so the live view never shows an unlabelled row. The
                 // wait is bounded: both feeds share `vuln_intel::ENRICHMENT_BUDGET` (45 s), after
                 // which a feed counts as failed (cache, or not checked) and the rows are released.
-                crate::vuln_intel::enrich_dependency_findings(
+                Box::pin(crate::vuln_intel::enrich_dependency_findings(
                     &mut report,
                     runtime_rows_in,
                     &osv_runs,
-                )
+                ))
                 .await;
                 if report.findings.len() > runtime_rows_in {
                     body_jobs.add_findings(&body_jid, report.findings[runtime_rows_in..].to_vec());
@@ -4173,50 +4178,56 @@ pub(crate) async fn start_audit_job(
                     run_control.clone(),
                     Box::pin(crate::checkpoint::with_run_checkpoints(
                         run_store.as_ref().map(|s| s.checkpoint_dir()),
-                        crate::prompt_frame::with_seed(token_seed, Box::pin(async {
-                            // Rule fit (#616), before the group reviewer so a fitted finding is
-                            // read with its library rule's group. A failed judge call is a failed
-                            // part, and an id left not judged holds the run.
-                            Box::pin(crate::rule_fit::judge::fit_invented_rules_in_scan(
-                                &mut report,
-                                model_seam,
-                                &review_controls,
-                                corpus.as_ref(),
-                                &selected,
-                                llm_backend == crate::llm::Backend::Cli,
-                                mode == crate::ai_audit::ScanMode::Batch,
-                                Some((&body_jobs, &body_jid)),
-                                Some((&transcripts, SCAN_AUDIT_KEY)),
-                            ))
-                            .await;
-                            // An app run's hold names the resume, not the command line's recheck
-                            // (#712).
-                            crate::rule_fit::mark_app_run(&mut report);
-                            Box::pin(crate::ai_audit::group_review::review_scan_report(
-                                &mut report,
-                                model_seam,
-                                &review_controls,
-                                &rules,
-                                llm_backend == crate::llm::Backend::Cli,
-                                mode == crate::ai_audit::ScanMode::Batch,
-                                Some((&body_jobs, &body_jid)),
-                                Some((&transcripts, SCAN_AUDIT_KEY)),
-                                corpus.as_ref(),
-                            ))
-                            .await;
-                            // The possible-duplicate check reads the Fix ids the group reviewer
-                            // just made; a failure of it is a note, never a failed part.
-                            Box::pin(crate::possible_duplicate::check::check_possible_duplicates(
-                                &mut report,
-                                model_seam,
-                                &review_controls,
-                                llm_backend == crate::llm::Backend::Cli,
-                                mode == crate::ai_audit::ScanMode::Batch,
-                                Some((&body_jobs, &body_jid)),
-                                Some((&transcripts, SCAN_AUDIT_KEY)),
-                            ))
-                            .await;
-                        })),
+                        crate::prompt_frame::with_seed(
+                            token_seed,
+                            Box::pin(async {
+                                // Rule fit (#616), before the group reviewer so a fitted
+                                // finding is read with its library rule's group. A failed judge
+                                // call is a failed part, and an id left not judged holds the run.
+                                Box::pin(crate::rule_fit::judge::fit_invented_rules_in_scan(
+                                    &mut report,
+                                    model_seam,
+                                    &review_controls,
+                                    corpus.as_ref(),
+                                    &selected,
+                                    llm_backend == crate::llm::Backend::Cli,
+                                    mode == crate::ai_audit::ScanMode::Batch,
+                                    Some((&body_jobs, &body_jid)),
+                                    Some((&transcripts, SCAN_AUDIT_KEY)),
+                                ))
+                                .await;
+                                // An app run's hold names the resume, not the command line's
+                                // recheck (#712).
+                                crate::rule_fit::mark_app_run(&mut report);
+                                Box::pin(crate::ai_audit::group_review::review_scan_report(
+                                    &mut report,
+                                    model_seam,
+                                    &review_controls,
+                                    &rules,
+                                    llm_backend == crate::llm::Backend::Cli,
+                                    mode == crate::ai_audit::ScanMode::Batch,
+                                    Some((&body_jobs, &body_jid)),
+                                    Some((&transcripts, SCAN_AUDIT_KEY)),
+                                    corpus.as_ref(),
+                                ))
+                                .await;
+                                // The possible-duplicate check reads the Fix ids the group
+                                // reviewer just made; a failure of it is a note, never a failed
+                                // part.
+                                Box::pin(
+                                    crate::possible_duplicate::check::check_possible_duplicates(
+                                        &mut report,
+                                        model_seam,
+                                        &review_controls,
+                                        llm_backend == crate::llm::Backend::Cli,
+                                        mode == crate::ai_audit::ScanMode::Batch,
+                                        Some((&body_jobs, &body_jid)),
+                                        Some((&transcripts, SCAN_AUDIT_KEY)),
+                                    ),
+                                )
+                                .await;
+                            }),
+                        ),
                     )),
                 )
                 .await;
@@ -4341,8 +4352,8 @@ pub(crate) async fn start_audit_job(
             }
 
             body_jobs.finish(&body_jid, report);
-        })
-        .await;
+        });
+        run_job_body_with_panic_guard(&jobs, &jid, body).await;
         jobs.release_end(&jid);
     };
     tokio::spawn(crate::ai_audit::with_run_stage_efforts(
@@ -6174,6 +6185,9 @@ mod cockpit_stop_resume_tests;
 
 #[cfg(test)]
 mod app_preflight_plan_tests;
+
+#[cfg(test)]
+mod app_job_stack_tests;
 
 #[cfg(test)]
 mod greenfield_lock_tests;
