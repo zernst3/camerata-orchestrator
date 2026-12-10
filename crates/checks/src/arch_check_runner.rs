@@ -804,6 +804,31 @@ mod tests {
         assert!(files.is_empty(), "{files:?}");
     }
 
+    /// A path the walk already collected is not read or added a second time.
+    #[test]
+    fn a_named_file_the_walk_already_holds_is_not_added_twice() {
+        let dir = tmpdir();
+        fs::write(dir.path().join("package.json"), "on disk").unwrap();
+        struct Again;
+        impl ArchChecker for Again {
+            fn rule_ids(&self) -> &'static [&'static str] {
+                &["X-1"]
+            }
+            fn interest_globs(&self) -> &'static [&'static str] {
+                &[]
+            }
+            fn check(&self, _: &RepoView<'_>) -> Vec<ArchViolation> {
+                Vec::new()
+            }
+            fn extra_interest_paths(&self, _: &[(String, String)]) -> Vec<String> {
+                vec!["package.json".to_string()]
+            }
+        }
+        let mut files = vec![("package.json".to_string(), "walked".to_string())];
+        add_named_files(dir.path(), &[&Again], &mut files);
+        assert_eq!(files, [("package.json".to_string(), "walked".to_string())]);
+    }
+
     /// Every folder on the way to a named file is checked, not only the last component: a
     /// symlinked folder, pointing outside the worktree or inside it, is never read through.
     #[cfg(unix)]

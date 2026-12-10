@@ -443,3 +443,9 @@ The 2026-12-10 rerun (#839, #945) found the eight above still surviving, as one 
 - `start < last` becoming `<=` in `arguments`. The extra pass reads the empty range at the closing
   parenthesis (after a trailing comma, or for `()`), which is neither an object literal nor an
   identifier, so no options object is added.
+
+PR 950 round 1 (2026-12-10) added `bound_name` (cast options bindings) and `reached_without_links`
+(no link on the way to a named file). A scoped run on those two and `add_named_files` in
+`crates/checks/src/arch_check_runner.rs` made 18 mutants: 17 caught, 1 missed. The miss
+(`||` becoming `&&` before the already-collected test in `add_named_files`) is killed by
+`a_named_file_the_walk_already_holds_is_not_added_twice`, checked by hand with the mutant applied.
