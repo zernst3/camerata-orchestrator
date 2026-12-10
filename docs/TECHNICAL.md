@@ -11609,6 +11609,20 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     limit pauses the first attempt, a credit error stops the second), so the app run itself has
     no such check.
 
+    **Where the full size runs.** The command line's full size rehearsal runs in CI, on its own
+    runner from the test archive (the `rehearsal` job, "Full size rehearsal", which `govern`
+    requires), and in the local gate's `full-size-rehearsal` step. It once passed on macOS and
+    failed on a Linux runner (#631): the resume under the spend limit was not stopped. The cause
+    was the machine, not the platform. Its previews then ran the `ruff` and `eslint` found on the
+    machine's `PATH`. The Mac had both, so their thousands of lint findings priced the group
+    review far above the limit and the resume paused before it; the runner had neither, so the
+    group review was priced from the finder's rows alone and the resume finished under the limit.
+    Since #587 the previews run only Camerata's own provisioned tools (in the rehearsal, the rig's
+    fixture tools; `scan_tools::provisioned_tools_tests` pins that no tool resolves from `PATH`),
+    and since #719 the limit is set from the rig's own deterministic figures, so every machine
+    gets the same figures and the resume pauses before the group review on Linux as on macOS. The
+    app's full size rehearsal stays in the local gate step only.
+
     **Parity.** The app rehearsal first runs the command line rehearsal at the same size, then
     compares the two client packages entry by entry: JSON field by field, the workbook's inner
     sheets as text and README.txt line by line. Only the fields in the test's `NORMALIZED` list
