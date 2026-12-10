@@ -51,7 +51,7 @@ const DIFF_ARGS: &[&str] = &[
 /// What git writes when it gave up looking for renames.
 const RENAMES_SKIPPED: &str = "rename detection was skipped";
 
-fn with_rename_limit(n: u64) -> Limits {
+pub(super) fn with_rename_limit(n: u64) -> Limits {
     let mut saved = SavedLimits::default();
     saved
         .run
@@ -95,7 +95,7 @@ async fn reference_git_diff(
 }
 
 /// The map the removed shell-out made for `from` and `to`.
-async fn reference_map(
+pub(super) async fn reference_map(
     dir: &Path,
     from: &str,
     to: &str,
@@ -114,7 +114,7 @@ async fn reference_map(
 }
 
 /// Map `from` to `to` both ways at `limits` and require the same answer. Returns it.
-async fn same_both_ways(
+pub(super) async fn same_both_ways(
     dir: &Path,
     from: &str,
     to: &str,
@@ -282,30 +282,30 @@ fn bytes(lines: &[String], eol: &str, no_final: bool) -> Vec<u8> {
     text.into_bytes()
 }
 
-fn write(dir: &Path, rel: &str, content: &[u8]) {
+pub(super) fn write(dir: &Path, rel: &str, content: &[u8]) {
     let path = dir.join(rel);
     std::fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
     std::fs::write(path, content).expect("write");
 }
 
 #[cfg(unix)]
-fn make_executable(dir: &Path, rel: &str) {
+pub(super) fn make_executable(dir: &Path, rel: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(dir.join(rel), std::fs::Permissions::from_mode(0o755)).expect("chmod");
 }
 
 #[cfg(not(unix))]
-fn make_executable(_dir: &Path, _rel: &str) {}
+pub(super) fn make_executable(_dir: &Path, _rel: &str) {}
 
 /// Commit the working tree (every file, removals included) and return the commit id.
-fn commit_all(dir: &Path, message: &str) -> String {
+pub(super) fn commit_all(dir: &Path, message: &str) -> String {
     git(dir, None, &["add", "-A"]);
     git(dir, None, &["commit", "-q", "--allow-empty", "-m", message]);
     git(dir, None, &["rev-parse", "HEAD"])
 }
 
 /// A random repository of two commits for `seed`. Returns the two commit ids, oldest first.
-fn random_repository(dir: &Path, seed: u64) -> (String, String) {
+pub(super) fn random_repository(dir: &Path, seed: u64) -> (String, String) {
     let mut rng = Rng(seed);
     std::fs::create_dir_all(dir).expect("a folder");
     git(dir, None, &["init", "-q", "-b", "main"]);

@@ -145,10 +145,11 @@ fn compare(
     {
         return Err(DiffMapError::RenamesSkipped { limit });
     }
+    let textconv = TextconvDrivers::of(&cache);
     let mut builder = Builder::default();
     for change in &changes {
         stopped(stop)?;
-        add_change(&repo, &mut cache, &mut builder, change)?;
+        add_change(&repo, &mut cache, &textconv, &mut builder, change)?;
     }
     Ok(builder.finish())
 }
@@ -170,6 +171,7 @@ fn no_submodule(mode: EntryMode, location: &BStr) -> Result<(), DiffMapError> {
 fn add_change(
     repo: &gix::Repository,
     cache: &mut gix::diff::blob::Platform,
+    textconv: &TextconvDrivers,
     builder: &mut Builder,
     change: &Change,
 ) -> Result<(), DiffMapError> {
@@ -219,6 +221,7 @@ fn add_change(
             let lines = lines_between(
                 repo,
                 cache,
+                textconv,
                 (*previous_id, *previous_entry_mode, location.as_ref()),
                 (*id, *entry_mode, location.as_ref()),
             )?;
@@ -252,10 +255,50 @@ fn add_change(
             let lines = lines_between(
                 repo,
                 cache,
+                textconv,
                 (*source_id, *source_entry_mode, source_location.as_ref()),
                 (*id, *entry_mode, location.as_ref()),
             )?;
             builder.add(Some(source_location), Some(location), lines)
+        }
+    }
+}
+
+/// git's "binary" for a file whose diff driver has a text conversion (PR 952 round 1).
+///
+/// gitoxide expects such a file to be converted to text, so it skips the NUL check and turns the
+/// driver's `binary = true` off. No conversion runs here (the blobs are read as stored), and the
+/// removed shell-out ran `git diff --no-textconv`, where the file is binary when its driver says
+/// so or, when the driver says nothing, when its first 8,000 bytes hold a NUL. This puts git's
+/// rule back for those files; every other file keeps gitoxide's answer, which is git's.
+struct TextconvDrivers {
+    /// By driver index: `None` for a driver without a text conversion, else its `binary` setting.
+    binary: Vec<Option<Option<bool>>>,
+}
+
+impl TextconvDrivers {
+    /// git's own limit for the NUL check (`buffer_is_binary`).
+    const FIRST_BYTES: usize = 8_000;
+
+    fn of(cache: &gix::diff::blob::Platform) -> Self {
+        Self {
+            binary: cache
+                .filter
+                .drivers()
+                .iter()
+                .map(|d| d.binary_to_text_command.as_ref().map(|_| d.is_binary))
+                .collect(),
+        }
+    }
+
+    /// Whether git calls a side binary that gitoxide read as text. `driver` is the side's driver
+    /// index, `content` its bytes as stored.
+    fn is_binary(&self, driver: Option<usize>, content: &[u8]) -> bool {
+        match driver.and_then(|i| self.binary.get(i).copied().flatten()) {
+            // No text conversion: gitoxide's answer (text) is git's.
+            None => false,
+            Some(Some(binary)) => binary,
+            Some(None) => content[..content.len().min(Self::FIRST_BYTES)].contains(&0),
         }
     }
 }
@@ -266,6 +309,7 @@ fn add_change(
 fn lines_between(
     repo: &gix::Repository,
     cache: &mut gix::diff::blob::Platform,
+    textconv: &TextconvDrivers,
     old: (gix::ObjectId, EntryMode, &BStr),
     new: (gix::ObjectId, EntryMode, &BStr),
 ) -> Result<Lines, DiffMapError> {
@@ -304,10 +348,15 @@ fn lines_between(
         | Operation::ExternalCommand {
             change: TextChange::Modification(pair),
             ..
-        } => Ok(Lines::Hunks(hunks(
-            pair.before().as_slice(),
-            pair.after().as_slice(),
-        ))),
+        } => {
+            let (before, after) = (pair.before().as_slice(), pair.after().as_slice());
+            if textconv.is_binary(prepared.old.driver_index, before)
+                || textconv.is_binary(prepared.new.driver_index, after)
+            {
+                return Ok(Lines::BinaryChanged);
+            }
+            Ok(Lines::Hunks(hunks(before, after)))
+        }
         Operation::SourceOrDestinationIsBinary => Ok(Lines::BinaryChanged),
         other => Err(failed(format!(
             "the content of {} could not be compared ({other:?})",

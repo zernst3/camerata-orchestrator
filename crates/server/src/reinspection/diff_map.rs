@@ -481,3 +481,7 @@ mod repo_tests;
 #[cfg(test)]
 #[path = "diff_map_parity_tests.rs"]
 mod parity_tests;
+
+#[cfg(test)]
+#[path = "diff_map_settings_tests.rs"]
+mod settings_tests;

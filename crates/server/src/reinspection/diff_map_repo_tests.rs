@@ -171,9 +171,15 @@ async fn a_submodule_that_changed_is_refused() {
     let readme: Entry<'_> = ("README.md", EntryKind::Blob, b"acme\n");
     for (name, before, after) in [
         (
-            "moved",
+            "pointed at another commit",
             vec![readme, ("vendor/lib", EntryKind::Commit, SUB_A)],
             vec![readme, ("vendor/lib", EntryKind::Commit, SUB_B)],
+        ),
+        (
+            // Found as a rename (the same pointer at a new path): the rename's own refusal.
+            "moved to another path",
+            vec![readme, ("vendor/lib", EntryKind::Commit, SUB_A)],
+            vec![readme, ("vendor/acme-lib", EntryKind::Commit, SUB_A)],
         ),
         (
             "added",
