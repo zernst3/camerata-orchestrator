@@ -109,18 +109,26 @@ pub async fn check_saved_inspection(
             "the inspection saved no repository to read",
         ));
     }
+    // Every repository is the code the inspection read, or nothing is read at all.
+    let mut checked: Vec<(String, PathBuf, String)> = Vec::new();
+    for source in &sources {
+        let (dir, sha) = verify(source).await?;
+        checked.push((source.saved.repo.trim().to_string(), dir, sha));
+    }
     let mut run = RunKeyValues::start();
     // The two byte budgets of the run's secret search, spent across repositories in order.
     let mut used = (0u64, 0u64);
-    for source in &sources {
-        let repo = source.saved.repo.trim();
-        let Some(dir) = source.dir.clone() else {
+    for (repo, dir, sha) in &checked {
+        read_repo(&mut run, repo, dir.clone(), scope, &mut used).await?;
+        // A checkout that moved while it was read: what was read may be neither commit.
+        let (now, _) = crate::onboard::capture_audited_ref(repo, dir).await;
+        if now.sha.as_deref() != Some(sha.as_str()) || now.dirty {
             return Err(BackfillRefusal::of(
                 repo,
-                "no folder for it is set on this machine",
+                "its checkout changed while the check read it; try again once it is back at the \
+                 commit the inspection read",
             ));
-        };
-        read_repo(&mut run, repo, dir, scope, &mut used).await?;
+        }
     }
     match run.into_record() {
         KeyValueRecord::Recorded { set, .. } => Ok(KeyValueRecord::Recorded {
@@ -136,6 +144,76 @@ pub async fn check_saved_inspection(
             state_name(&other)
         ))),
     }
+}
+
+/// The commit a repository's folder must be at: the one the inspection saved, read with no
+/// uncommitted change then or now. Returns the folder and that commit.
+async fn verify(source: &BackfillSource) -> Result<(PathBuf, String), BackfillRefusal> {
+    let repo = source.saved.repo.trim();
+    let Some(saved_sha) = source.saved.sha.clone() else {
+        return Err(BackfillRefusal::of(
+            repo,
+            "the inspection saved no commit for it, so the check cannot tell it would read the \
+             same code",
+        ));
+    };
+    if source.saved.dirty {
+        return Err(BackfillRefusal::of(
+            repo,
+            "the inspection read it with uncommitted changes, so the code it read cannot be read \
+             again",
+        ));
+    }
+    let Some(dir) = source.dir.clone() else {
+        return Err(BackfillRefusal::of(
+            repo,
+            "no folder for it is set on this machine, so it is not on this machine to read",
+        ));
+    };
+    if !dir.is_dir() {
+        return Err(BackfillRefusal::of(
+            repo,
+            format!(
+                "its folder {} is not on this machine (moved, or its source was deleted)",
+                dir.display()
+            ),
+        ));
+    }
+    let (now, problems) = crate::onboard::capture_audited_ref(repo, &dir).await;
+    let Some(now_sha) = now.sha else {
+        let why = if problems.is_empty() {
+            "its folder is not a git repository with a commit".to_string()
+        } else {
+            problems.join(" ")
+        };
+        return Err(BackfillRefusal::of(
+            repo,
+            format!("its commit cannot be read ({})", why.trim_end_matches('.')),
+        ));
+    };
+    if now_sha != saved_sha {
+        return Err(BackfillRefusal::of(
+            repo,
+            format!(
+                "it is now at commit {} and the inspection read {}; check out {} and try again",
+                short(&now_sha),
+                short(&saved_sha),
+                short(&saved_sha)
+            ),
+        ));
+    }
+    if now.dirty {
+        return Err(BackfillRefusal::of(
+            repo,
+            "it has uncommitted changes now; commit them or set them aside and try again",
+        ));
+    }
+    Ok((dir, saved_sha))
+}
+
+/// A commit as people read it: its first 7 characters.
+fn short(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
 }
 
 /// The record's state by name, never its contents.

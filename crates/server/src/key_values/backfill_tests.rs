@@ -361,3 +361,145 @@ async fn the_check_builds_no_model_client_and_makes_no_model_call() {
     assert_eq!(usage.calls, 0, "a model was called");
     assert_eq!(usage.input_tokens, 0, "tokens were spent");
 }
+
+// ── Item 2: fail closed. A repository that is not the code the inspection read refuses the whole
+// check, naming the repository and the problem; nothing is written; the export stays refused. ──
+
+/// The check refused: 422, the repository and `problem` named, nothing written, and the export
+/// still refused.
+async fn assert_refused_and_nothing_written(saved: &Saved, problem: &str) {
+    let (status, body) = saved.check().await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the check answered: {body}"
+    );
+    let answer: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(
+        answer["repo"], REPO,
+        "the refusal does not name the repository"
+    );
+    let message = answer["message"].as_str().expect("a message");
+    assert!(
+        message.contains(REPO),
+        "the sentence does not name the repository: {message}"
+    );
+    assert!(
+        message.contains(problem),
+        "the sentence does not say `{problem}`: {message}"
+    );
+    assert_eq!(
+        state_of(&saved.record()),
+        "saved before recording",
+        "a record was written"
+    );
+    assert_eq!(
+        state_of(&saved.record_on_disk()),
+        "saved before recording",
+        "a record was saved to the file"
+    );
+    let (status, _) = saved.triage_log().await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the export passed"
+    );
+}
+
+#[tokio::test]
+async fn a_repository_at_another_commit_refuses_and_writes_nothing() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(31)));
+    // The client's code moved on after the inspection.
+    write(&saved.checkout, "src/later.ts", "export const later = 1;\n");
+    git(&saved.checkout, &["add", "-A"]);
+    git(&saved.checkout, &["commit", "-q", "-m", "Later work"]);
+    assert_refused_and_nothing_written(&saved, "is now at commit").await;
+}
+
+#[tokio::test]
+async fn a_repository_with_uncommitted_changes_refuses_and_writes_nothing() {
+    let key = wallet_hex_key(32);
+    let saved = Saved::new(&files_with_a_key(&key));
+    // The key is taken out of the file but not committed: reading the folder would miss it.
+    write(
+        &saved.checkout,
+        "src/payout/signer.ts",
+        "export const signer = null;\n",
+    );
+    assert_refused_and_nothing_written(&saved, "uncommitted changes").await;
+}
+
+#[tokio::test]
+async fn a_missing_repository_folder_refuses_and_writes_nothing() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(33)));
+    std::fs::remove_dir_all(&saved.checkout).expect("removed");
+    assert_refused_and_nothing_written(&saved, "is not on this machine").await;
+}
+
+#[tokio::test]
+async fn an_unreadable_repository_refuses_and_writes_nothing() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(34)));
+    // The folder is there but its git data cannot be read.
+    std::fs::write(saved.checkout.join(".git").join("HEAD"), "not a ref\n").expect("write");
+    assert_refused_and_nothing_written(&saved, "cannot be read").await;
+}
+
+#[tokio::test]
+async fn an_inspection_that_saved_no_commit_refuses_and_writes_nothing() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(35)));
+    // An inspection of a folder with no commit stamp: what it read cannot be told apart.
+    let mut report = saved
+        .state
+        .get_last_scan(&saved.project_id)
+        .expect("report");
+    report.provenance.audited_refs[0].sha = None;
+    saved
+        .state
+        .inspections
+        .update_latest_report(&saved.project_id, report)
+        .expect("saved");
+    assert_refused_and_nothing_written(&saved, "saved no commit").await;
+}
+
+/// All repositories' records or none: the second repository refuses, and the first one's values,
+/// already read, are not written.
+#[tokio::test]
+async fn one_bad_repository_of_two_writes_nothing_for_either() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(36)));
+    let other = "acme/chain-ledger";
+    let mut report = saved
+        .state
+        .get_last_scan(&saved.project_id)
+        .expect("report");
+    report.provenance.audited_refs.push(AuditedRef {
+        repo: other.to_string(),
+        sha: Some(saved.sha.clone()),
+        ..Default::default()
+    });
+    saved
+        .state
+        .inspections
+        .update_latest_report(&saved.project_id, report)
+        .expect("saved");
+    // `other` resolves to no folder on this machine.
+    let (status, body) = saved.check().await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the check answered: {body}"
+    );
+    assert!(
+        body.contains(other),
+        "the refusal does not name {other}: {body}"
+    );
+    assert_eq!(
+        state_of(&saved.record()),
+        "saved before recording",
+        "a record was written"
+    );
+    assert_eq!(
+        state_of(&saved.record_on_disk()),
+        "saved before recording",
+        "a record was saved to the file"
+    );
+}
