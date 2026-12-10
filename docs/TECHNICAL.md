@@ -5712,7 +5712,31 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   Both app engine paths (`onboard_audit_in_run` and `start_audit_job`) end with one function,
   `ScanReport::settle_for_the_app` (the tool causes, the dependency scopes and upgrade groups,
   then the restate), so the two cannot drift; a test reads `lib.rs` for exactly two calls and no
-  step of it called on its own. A resume builds its report afresh from the run's stored replies,
+  step of it called on its own.
+  **Why a pass did not run (#999).** The preview pass's reconciliation saves, on each tool rule's
+  ledger row it marks not run, the pass and the engine's own reason
+  (`RuleLedgerEntry::pass_not_run`, a `scan_ledger::PassNotRun` of `pass` and `why`, set by
+  `ScanLedger::note_pass_not_run`). `why` is `camerata_api_types::not_checked::PassNotRunWhy`, a
+  closed list chosen by the engine, never the note's words (they can carry a path or a value, and
+  the text reaches the client package): `turned_off_by_setting` (the note is a client tooling skip,
+  `scan_tools::is_client_tooling_skip`), `tool_failed` (the note says the tool was started and
+  failed), `tool_could_not_run` (any other note: not available for this machine, given no rule
+  it could run, stopped by the repository), `not_started` (no note and the tool was never invoked)
+  and `inspection_stopped` (a provisioning stop or an outage ended the attempt first). With no
+  finding left the row then reads "Not reviewed: <pass> did not run because <reason>."
+  (`not_reviewed_row_for_final_rows_because`, `PassNotRunWhy::phrase`: "a setting turned it
+  off", "its tool failed", "its tool could not run on this repository", "its tool was not started
+  for this repository", "the inspection stopped before it ran"), read back by
+  `pass_of_not_reviewed_row` only for one of those phrases. A merged row names a reason only when
+  every repository it joins saved the same one (`scan_ledger::shared_why`). The field is additive
+  (`serde(default)`, left out of the JSON when absent): a ledger saved before #999 loads and its
+  row keeps "Not reviewed: <pass> did not run.". The mirror case: a rule with no finding at the
+  preview pass keeps its "<pass> did not run: <reason>" row, and when a finding is later filed
+  under it (a rule fit row) the restate moves the row and its disclosure to the #911 text, adding
+  the disclosure line for a tool that failed (which had only its failed part). Held by
+  `tests/pass_not_run_reason.rs` (every reason on the Not checked list, the PDF, `rules_not_run`
+  and the workbook with no tool words, an older ledger, the mirror case at the seal and in the
+  report the app saves). A resume builds its report afresh from the run's stored replies,
   so no saved disclosure is carried into a run that writes it again; were one carried with an
   earlier count, the restate makes it the same as the new line, and it drops the copy so the
   banner and the PDF list it once. The stderr stop line (`inspect_cmd::outage_stop_line`)

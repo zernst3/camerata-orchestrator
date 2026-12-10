@@ -130,6 +130,14 @@ pub(super) fn build_standard() -> DecisionTable {
     );
     t.insert("ledger.rules[].repos_not_run[]", Node::Leaf(Repo));
     t.leaves(
+        "ledger.rules[].pass_not_run",
+        &[
+            // (open) The pass as the client reads it, an engine phrase.
+            ("pass", Text),
+            ("why", Enum(e::PASS_NOT_RUN_WHY)),
+        ],
+    );
+    t.leaves(
         "ledger.rules[].scope_coverage",
         &[
             ("checked", Number),

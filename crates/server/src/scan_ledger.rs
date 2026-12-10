@@ -218,6 +218,44 @@ pub struct RuleLedgerEntry {
     /// look at, not that it found nothing ([`Self::cell_state`]).
     #[serde(default)]
     pub repo_level: bool,
+    /// #999: the pass of an external tool rule that did not run, and why, as the engine decided it
+    /// ([`PassNotRun`]). The Not reviewed text of a rule with no finding left names the reason
+    /// ("Not reviewed: <pass> did not run because <reason>."), and a rule with no finding at the
+    /// preview pass that later gets one (a rule fit row) moves to the #911 text through it. Set
+    /// via [`ScanLedger::note_pass_not_run`]. Additive: absent on a ledger saved before #999, which
+    /// still loads and reads "did not run." as before; left out of the JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_not_run: Option<PassNotRun>,
+}
+
+/// The pass of a rule that did not run and the engine's own reason (#999). Never the tool's own
+/// words: they can carry a path or a value, and the reason reaches the client package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassNotRun {
+    /// The pass as the client reads it ("commodity taint pass").
+    pub pass: String,
+    /// Why it did not run.
+    pub why: camerata_api_types::not_checked::PassNotRunWhy,
+}
+
+/// The reason the entries naming `pass` share (#999), or `None` when one has none or two differ:
+/// a row that joins several repositories names a reason only when it is true of all of them.
+fn shared_why(
+    entries: &[&RuleLedgerEntry],
+    pass: &str,
+) -> Option<camerata_api_types::not_checked::PassNotRunWhy> {
+    use camerata_api_types::not_checked as nc;
+    let mut whys = entries
+        .iter()
+        .filter(|e| {
+            e.skip_reason
+                .as_deref()
+                .and_then(nc::pass_of_not_reviewed_row)
+                == Some(pass)
+        })
+        .map(|e| e.pass_not_run.as_ref().map(|p| p.why));
+    let first = whys.next()??;
+    whys.all(|w| w == Some(first)).then_some(first)
 }
 
 /// The files a scoped rule was checked against, over every repo of the scan.
@@ -2705,6 +2743,7 @@ impl ScanLedger {
                 not_run_reason: None,
                 scope_coverage: None,
                 repo_level: false,
+                pass_not_run: None,
             });
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
@@ -2871,6 +2910,7 @@ impl ScanLedger {
                     not_run_reason: None,
                     scope_coverage: None,
                     repo_level: false,
+                    pass_not_run: None,
                 },
             );
         }
@@ -2954,16 +2994,37 @@ impl ScanLedger {
         self.invalidate_merged();
         self.final_findings_under_rule.clear();
         for (key, entry) in &mut self.rules {
-            let Some(pass) = entry
+            let written = entry
                 .skip_reason
                 .as_deref()
                 .and_then(nc::pass_of_not_reviewed_row)
-                .map(str::to_string)
-            else {
-                continue;
+                .map(str::to_string);
+            let findings = match (&written, &entry.pass_not_run) {
+                (Some(_), _) => findings_under(&entry.rule_id, &entry.repo),
+                // #999, the mirror case: a rule that did not run with no finding at the preview
+                // pass keeps its not run reason until a finding is filed under it (a rule fit
+                // row), then reads the #911 text as a rule with findings at the preview pass does.
+                (None, Some(_)) if !entry.ran => {
+                    let findings = findings_under(&entry.rule_id, &entry.repo);
+                    if findings == 0 {
+                        continue;
+                    }
+                    findings
+                }
+                _ => continue,
             };
-            let findings = findings_under(&entry.rule_id, &entry.repo);
-            entry.skip_reason = Some(nc::not_reviewed_row_for_final_rows(&pass, findings));
+            let why = entry.pass_not_run.as_ref().map(|p| p.why);
+            let pass = match written {
+                Some(pass) => pass,
+                None => entry
+                    .pass_not_run
+                    .as_ref()
+                    .map(|p| p.pass.clone())
+                    .unwrap_or_default(),
+            };
+            entry.skip_reason = Some(nc::not_reviewed_row_for_final_rows_because(
+                &pass, findings, why,
+            ));
             self.final_findings_under_rule.insert(key.clone(), findings);
         }
         self.final_findings_under_rule.len()
@@ -3092,10 +3153,35 @@ impl ScanLedger {
                 not_run_reason: None,
                 scope_coverage: None,
                 repo_level: false,
+                pass_not_run: None,
             },
         );
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
+    }
+
+    /// Save the pass of a rule that did not run on `repo` and why (#999, [`PassNotRun`]). Called
+    /// by the preview pass's reconciliation after it corrects the row; a rule with no row for the
+    /// repo is left alone.
+    pub(crate) fn note_pass_not_run(&mut self, repo: &str, rule_id: &str, not_run: PassNotRun) {
+        if let Some(entry) = self.rules.get_mut(&(rule_id.to_string(), repo.to_string())) {
+            entry.pass_not_run = Some(not_run);
+            self.invalidate_merged();
+        }
+    }
+
+    /// The saved pass and reason (#999) of `rule_id` on `repo`, or of the rule on any repo when
+    /// `repo` names no single entry (a disclosure that names several repos).
+    pub(crate) fn pass_not_run(&self, rule_id: &str, repo: &str) -> Option<&PassNotRun> {
+        self.rules
+            .get(&(rule_id.to_string(), repo.to_string()))
+            .and_then(|e| e.pass_not_run.as_ref())
+            .or_else(|| {
+                self.rules
+                    .values()
+                    .filter(|e| e.rule_id == rule_id)
+                    .find_map(|e| e.pass_not_run.as_ref())
+            })
     }
 
     /// The rule as one entry merged over its repos (see [`Self::rules_merged`]), or `None` when
@@ -3600,9 +3686,10 @@ fn merged_findings_from_other_checks(
             .as_deref()
             .and_then(nc::pass_of_not_reviewed_row)
     })?;
-    Some(nc::not_reviewed_row_for_final_rows(
+    Some(nc::not_reviewed_row_for_final_rows_because(
         pass,
         other_check_findings(&not_reviewed, pass, final_counts),
+        shared_why(&not_reviewed, pass),
     ))
 }
 
@@ -3653,9 +3740,10 @@ fn gap_reason(
     Some(match nc::pass_of_not_reviewed_row(reason) {
         Some(pass) => {
             let gaps: Vec<&RuleLedgerEntry> = gaps.iter().map(|e| **e).collect();
-            nc::not_reviewed_row_for_final_rows(
+            nc::not_reviewed_row_for_final_rows_because(
                 pass,
                 other_check_findings(&gaps, pass, final_counts),
+                shared_why(&gaps, pass),
             )
         }
         None => reason.to_string(),
@@ -3796,6 +3884,7 @@ fn merge_rule_entries(
         scope_coverage,
         // A merged entry is read by rule id, never for a cell.
         repo_level: entries.iter().all(|e| e.repo_level),
+        pass_not_run: entries.iter().find_map(|e| e.pass_not_run.clone()),
     }
 }
 

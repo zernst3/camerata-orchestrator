@@ -2433,6 +2433,11 @@ mod tests {
         // The PDF's section titles and the phrases it prints, every one built here.
         strings.extend(PDF_SECTIONS.iter().map(ToString::to_string));
         let words = crate::report_export::PdfWordsJson::new();
+        strings.extend(
+            camerata_api_types::not_checked::PassNotRunWhy::ALL
+                .iter()
+                .map(|w| w.phrase().to_string()),
+        );
         strings.extend([
             words.details_intro.clone(),
             words.skipped_files_more.clone(),

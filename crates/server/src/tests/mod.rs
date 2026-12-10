@@ -32,6 +32,7 @@ mod other_check_row_text;
 mod other_check_row_text_final;
 mod other_check_row_text_repos;
 mod outage_tool_rows;
+mod pass_not_run_reason;
 mod provisioning_stop_tool_rows;
 mod rule_snapshot_export;
 mod runs_feedback;
