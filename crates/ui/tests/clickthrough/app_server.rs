@@ -144,9 +144,101 @@ impl Refusals {
 /// The hosts a model call goes to, as a proxied connection names them.
 const MODEL_HOSTS: [&str; 3] = ["api.anthropic.com", "openrouter.ai", "api.openai.com"];
 
+/// The scheduler entry's host for the click-throughs (#794): a temporary home folder, a made-up
+/// `camerata` program and a recording stand-in for launchd, so a test that clicks Install or
+/// Remove never reaches the real LaunchAgents folder or launchd.
+#[derive(Clone)]
+pub struct SchedulerRig {
+    inner: Arc<RigInner>,
+}
+
+struct RigInner {
+    dir: tempfile::TempDir,
+    calls: Mutex<Vec<String>>,
+    loaded: Mutex<bool>,
+    fail_bootstrap: Mutex<Option<String>>,
+}
+
+impl SchedulerRig {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("the scheduler rig's folder");
+        std::fs::create_dir_all(dir.path().join("home")).expect("the made-up home folder");
+        std::fs::write(dir.path().join("camerata"), "made-up program").expect("the program");
+        Self {
+            inner: Arc::new(RigInner {
+                dir,
+                calls: Mutex::new(Vec::new()),
+                loaded: Mutex::new(false),
+                fail_bootstrap: Mutex::new(None),
+            }),
+        }
+    }
+
+    fn host(&self) -> camerata_server::scheduler_entry::SchedulerHost {
+        use camerata_server::scheduler_entry::{HostParts, SchedulerHost};
+        SchedulerHost::with_parts(HostParts {
+            mac: true,
+            home: Some(self.inner.dir.path().join("home")),
+            program: Some(self.inner.dir.path().join("camerata")),
+            launchd: Arc::new(self.clone()),
+            probe: Arc::new(self.clone()),
+        })
+    }
+
+    /// Where the entry file lands in the made-up home folder.
+    pub fn entry_path(&self) -> std::path::PathBuf {
+        self.inner
+            .dir
+            .path()
+            .join("home/Library/LaunchAgents/com.cantusworks.camerata.scheduler.plist")
+    }
+
+    /// Every launchd call so far, oldest first.
+    pub fn calls(&self) -> Vec<String> {
+        lock(&self.inner.calls).clone()
+    }
+
+    /// The next registration is refused with `why`.
+    pub fn fail_next_bootstrap(&self, why: &str) {
+        *lock(&self.inner.fail_bootstrap) = Some(why.to_string());
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl camerata_server::scheduler_entry::Launchd for SchedulerRig {
+    fn is_loaded(&self, label: &str) -> Result<bool, String> {
+        lock(&self.inner.calls).push(format!("is_loaded {label}"));
+        Ok(*lock(&self.inner.loaded))
+    }
+    fn bootstrap(&self, plist: &Path) -> Result<(), String> {
+        lock(&self.inner.calls).push(format!("bootstrap {}", plist.display()));
+        if let Some(why) = lock(&self.inner.fail_bootstrap).take() {
+            return Err(why);
+        }
+        *lock(&self.inner.loaded) = true;
+        Ok(())
+    }
+    fn bootout(&self, label: &str) -> Result<(), String> {
+        lock(&self.inner.calls).push(format!("bootout {label}"));
+        *lock(&self.inner.loaded) = false;
+        Ok(())
+    }
+}
+
+impl camerata_server::scheduler_entry::RunDueProbe for SchedulerRig {
+    fn runs_due(&self, _program: &Path) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// The router on a free port of 127.0.0.1, on its own runtime, until dropped.
 pub struct AppServer {
     pub port: u16,
+    /// The scheduler entry's host (#794): what the server wrote and asked launchd.
+    pub scheduler: SchedulerRig,
     /// What the finder's scripted wire saw (its turns, the problems it wrote).
     pub finder: Arc<Shared>,
     /// The fake batch API the other passes went through (its accepted items).
@@ -226,8 +318,10 @@ impl AppServer {
         // The scan tools are the rehearsal's fakes, served from memory: the deterministic checks
         // run offline and report a fixed, seeded rate of findings.
         let tools = FakeTools::with_ruff_findings(TOOL_FINDING_EVERY, TOOL_FINDING_SEED);
-        let state =
-            AppState::from_data_dir(&data_dir.join("camerata")).with_tool_env(tools.env.clone());
+        let scheduler = SchedulerRig::new();
+        let state = AppState::from_data_dir(&data_dir.join("camerata"))
+            .with_tool_env(tools.env.clone())
+            .with_scheduler_host(scheduler.host());
         // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
         // own (#889), beside the state folder the run lives in. No other lane sets it, so their
         // server keeps no storage roots, as before.
@@ -264,6 +358,7 @@ impl AppServer {
         }
         Self {
             port,
+            scheduler,
             finder,
             batches,
             refused_at_start,

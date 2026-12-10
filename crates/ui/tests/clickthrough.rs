@@ -54,6 +54,9 @@ mod not_read_groups;
 /// #787: the agent finder's Rule index row in Inspection settings.
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;
+/// #794: the Scheduler entry row of Schedule health: install, show and remove on the owner's clicks.
+#[path = "clickthrough/scheduler_entry.rs"]
+mod scheduler_entry;
 
 use support::{Seed, Stack};
 

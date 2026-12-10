@@ -32,6 +32,7 @@ assistant that describes a feature that doesn't exist undercuts the whole point.
 | 3b | The finder: agent or engine, and how to run Opus 5.5 as finder and group reviewer |
 | 3c | Running a scan: estimate, spend limit, live cost, approve and continue, run to completion |
 | 3d | Review a command line inspection in the app (`camerata run import`) |
+| 3e | Schedule health: install, show and remove the scheduler entry |
 | 4 to 5a | The Rules view, repo paths, deleting a client's source |
 | 6 to 6b | Governed development, L3 code review, Design Canvas |
 | 7 to 10 | The rules that govern it, the assistant, updates, single-rule editing |
@@ -2289,6 +2290,61 @@ If the inspection was already exported from the app, it stays exactly as you rel
 rechecked report comes in as a new inspection beside it, in the same project, under the same checks.
 Your decisions carry over to it by site, so only its new rows need a decision, and the held count
 counts only those. Its package is made through the release gate, like any other.
+
+---
+
+## 3e. Schedule health: the scheduler entry
+
+Scheduled inspections run on your own Mac. So that they also run while Camerata is closed, one
+small launchd entry checks every 60 minutes, and once at login, whether a scheduled inspection is
+due. Installing it changes your Mac, so Camerata never installs it on its own and the command line
+never installs it: you install it with a click, you see exactly what is installed, and you can
+remove it.
+
+Open **Inspection** and click **Schedule health** beside the **Guided inspection** switch. The view
+opens under the heading; click the button again to hide it. Its **Scheduler entry** row shows one
+of these:
+
+| Status | What the row says | Buttons |
+|---|---|---|
+| Warning | Not installed. Scheduled inspections run only while Camerata is open. | **Install scheduler entry** |
+| Pass | Installed. Checks every 60 minutes and at login. | **Show entry**, **Remove** |
+| Blocked | The entry points at a Camerata program that is no longer there. | **Show entry**, **Reinstall**, **Remove** |
+| Blocked | The entry differs from what Camerata installs. | **Show entry**, **Reinstall**, **Remove** |
+| Not available | Scheduling when the app is closed is available on the Mac only. | none |
+
+The entry is one per Mac, not one per project, so every project shows the same row.
+
+**Install.** **Install scheduler entry** (or **Reinstall**) only opens a dialog; nothing is written
+yet. The dialog shows the file's full path under `~/Library/LaunchAgents`, its label
+(`com.cantusworks.camerata.scheduler`), its complete text in a read-only box with **Copy**, what it
+runs (`camerata schedule run-due`, every 60 minutes while you are logged in, once at login and once
+right after you click **Install**, as you and not as an administrator), and the log file its output
+goes to (`~/Library/Logs/Camerata/schedule-run-due.log`). It holds no key, no client data and no
+environment value; models and rules come from the project settings each time it runs. Click
+**Install** to write the file, register it with launchd and read it back; the row then reads
+Installed. **Cancel** writes nothing.
+
+If writing or registering fails, the dialog stays open with "Not installed: " and the system's
+reason, and nothing is left half done: the file is removed again. Until the scheduled run command
+(`camerata schedule run-due`) is part of your Camerata, **Install** is refused with that reason, so
+the row never says Installed for an entry that would run nothing.
+
+**Show entry** opens the same dialog read-only, with the file exactly as it is on disk, and
+**Copy**.
+
+**Remove** first asks "Remove the scheduler entry? Scheduled inspections then run only while
+Camerata is open." **Remove** in the question unregisters the entry and deletes its file; **Cancel**
+changes nothing. If launchd refuses, the question stays open with "Not removed: " and the reason,
+and the file is kept. Removing the entry never changes a schedule; the log file stays for you to
+read.
+
+**Out of date.** When the entry runs a Camerata program that is no longer there (the app moved or
+was deleted), or its text is not what this Camerata installs, the row is Blocked. **Show entry**
+shows what is on disk; **Reinstall** opens the install dialog with the current text.
+
+The other Schedule health checks (the API key, read access, the spend limit, last checked and next
+due) come with the schedule health story.
 
 ---
 
@@ -4972,6 +5028,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Move a project to another machine | **Export** on its card, **Import project (JSON)...** on the other (§1). |
 | Start over on a repo | **Reset onboarding** on the project card; it asks **Confirm reset** (§3). |
 | Run a first guided inspection | The **Guided inspection** switch on the Inspection tab, or Help > **Start walkthrough** (§2a). |
+| Run scheduled inspections with the app closed (Mac) | Inspection > **Schedule health** > **Install scheduler entry** (§3e). |
 | Onboard a repo | Inspection > browse to the folder > pick rules > audit (§3). |
 | Choose the agent finder | Review > Settings > **Finder** (§3b). |
 | Run Opus 5.5 as finder and group reviewer | §3b, "How to run a project with Opus 5.5". |
@@ -5169,6 +5226,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Settings (project) | **Soft context**: product brief, operating principles, work hierarchy, project memory | 17 |
 | Inspection | Brownfield or Greenfield, folder picker, repo chips, **Scan repos** | 3 |
 | Inspection | **Guided inspection** switch | 2a |
+| Inspection | **Schedule health**: Scheduler entry row, **Install scheduler entry**, **Show entry**, **Reinstall**, **Remove** | 3e |
 | Inspection | Per-repo rule table, repo select, "Needs option" filter | 3 |
 | Inspection | **Audit code against selected rules** | 3, 3c |
 | Scan screen | **Client name** | 3c, 11a |
