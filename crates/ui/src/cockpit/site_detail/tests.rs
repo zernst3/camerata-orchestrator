@@ -710,7 +710,7 @@ fn the_pane_waits_for_a_field_letter_and_says_which_ones() {
 }
 
 #[test]
-fn the_undo_bar_and_the_notice_are_drawn_above_the_fields() {
+fn the_undo_bar_is_drawn_above_the_fields_and_the_notice_under_the_decision_buttons() {
     let panel = DetailPanel {
         mode: DetailMode::Viewing,
         undo: Some(DetailBanner {
@@ -733,6 +733,14 @@ fn the_undo_bar_and_the_notice_are_drawn_above_the_fields() {
     let headline = html.find("site-detail-edit").unwrap();
     assert!(bar < head, "the bar is first in the pane, above the head");
     assert!(bar < headline, "the bar sits above the first field");
+    // The notice arrives after a round trip: under the decision buttons, it moves none of them
+    // (#799).
+    let notice = html.find("site-detail-notice").unwrap();
+    let buttons = html.find("site-detail-actions").unwrap();
+    assert!(
+        notice > buttons,
+        "the notice sits under the decision buttons"
+    );
 }
 
 /// #779: the undo window closing must not move the pane under the pointer. The bar sits above the

@@ -213,11 +213,7 @@ pub(crate) fn QueueScreen(
     }));
     let empty = view.as_ref().is_some_and(|v| v.escalated.is_empty());
     rsx! {
-        if let Some(banner) = undo {
-            div { class: "tree-undo-dock",
-                super::tree::TreeUndoBar { banner, on_undo }
-            }
-        }
+        super::tree::UndoDock { undo, on_undo }
         div { class: "review-queue-lane",
             div { class: "review-queue-left",
                 if let Some(text) = toast {

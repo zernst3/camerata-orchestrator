@@ -247,13 +247,10 @@ pub(crate) fn TreeScreen(
     rsx! {
         // Above both columns and stuck to the top: the right column drops under the table in a
         // narrow window, and the five seconds of an undo are not worth spending on a scroll.
-        if let Some(banner) = undo {
-            div { class: "tree-undo-dock",
-                TreeUndoBar { banner, on_undo }
+        UndoDock { undo, on_undo,
+            if let Some(offer) = kept_offer {
+                KeptOfferBar { offer, on_apply: on_apply_kept, on_dismiss: on_dismiss_kept }
             }
-        }
-        if let Some(offer) = kept_offer {
-            KeptOfferBar { offer, on_apply: on_apply_kept, on_dismiss: on_dismiss_kept }
         }
         div { class: "{narrow_class}",
             div { class: "tree-left",
@@ -974,6 +971,32 @@ pub(crate) fn kept_own_sentence(count: usize) -> String {
     }
 }
 
+/// The dock above both columns of a lane: the undo bar and, beside it, the offer a group
+/// decision leaves (`children`). Its row is always there, one bar high (#799): with no bar it
+/// holds an invisible one of the same size, and the offer sits beside the bar, not under it, so
+/// neither arriving after a round trip nor leaving moves the columns under the pointer.
+#[component]
+pub(super) fn UndoDock(
+    undo: Option<UndoBanner>,
+    on_undo: Callback<()>,
+    children: Element,
+) -> Element {
+    rsx! {
+        div { class: "tree-undo-dock",
+            if let Some(banner) = undo {
+                TreeUndoBar { banner, on_undo }
+            } else {
+                div { class: "pane-undo pane-kept", aria_hidden: "true",
+                    span { class: "pane-undo-msg", "data-label": "Undo" }
+                    button { class: "btn-edit-sm pane-undo-btn", tabindex: "-1", "data-label": "Undo" }
+                    span { class: "pane-undo-left", "data-label": "5s" }
+                }
+            }
+            {children}
+        }
+    }
+}
+
 /// The bar that says rows kept their own decision and offers the explicit action.
 #[component]
 fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callback<()>) -> Element {
@@ -981,7 +1004,7 @@ fn KeptOfferBar(offer: KeptOffer, on_apply: Callback<String>, on_dismiss: Callba
     let id = offer.decision_id.clone();
     rsx! {
         div { class: "pane-undo tree-kept-offer", role: "status",
-            span { class: "pane-undo-msg", "{sentence} The group decision did not change them." }
+            span { class: "pane-undo-msg", title: "{sentence} The group decision did not change them.", "{sentence} The group decision did not change them." }
             button {
                 class: "btn-edit-sm",
                 id: "{OFFER_APPLY_KEPT_ID}",
@@ -1238,7 +1261,7 @@ pub(super) fn TreeUndoBar(banner: UndoBanner, on_undo: Callback<()>) -> Element 
         div { class: if live { "pane-undo" } else { "pane-undo spent" },
             // Only the words are announced; the countdown beside them is not, or a screen reader
             // would read the bar again every second.
-            span { class: "pane-undo-msg", role: "status",
+            span { class: "pane-undo-msg", role: "status", title: "{banner.message}",
                 "{banner.message}"
                 if !live && !banner.undone {
                     span { class: "visually-hidden", "Undo no longer available" }

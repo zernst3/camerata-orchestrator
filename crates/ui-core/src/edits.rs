@@ -16,6 +16,7 @@
 //! - [`bridge`]: a site as the old [`FindingView`](crate::triage::FindingView), so the code
 //!   viewer and the stacked view (built for the flat Queue) open on a site of the tree.
 
+pub mod anchor;
 pub mod bridge;
 pub mod replaces;
 

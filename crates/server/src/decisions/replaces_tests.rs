@@ -107,11 +107,11 @@ async fn moved_after_a_decision(
         app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             &old_key,
             DecisionState::FalsePositive,
             EARLIER_REASON,
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -165,11 +165,11 @@ async fn a_decision_on_a_moved_row_records_what_it_replaces_even_when_the_reques
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             &new_key,
             DecisionState::Confirmed,
             "",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -226,10 +226,12 @@ async fn a_request_that_names_another_stale_decision_is_refused_and_nothing_is_w
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(NewDecisionReq {
-            replaces: Some("d-999999".to_string()),
-            ..site_req(&new_key, DecisionState::Confirmed, "")
-        }))),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(
+            NewDecisionReq {
+                replaces: Some("d-999999".to_string()),
+                ..site_req(&new_key, DecisionState::Confirmed, "")
+            },
+        )))),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -245,10 +247,12 @@ async fn a_request_that_names_the_stale_decision_it_saw_is_recorded_with_it() {
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(NewDecisionReq {
-            replaces: Some(earlier_id.clone()),
-            ..site_req(&new_key, DecisionState::TechDebtLater, "")
-        }))),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(
+            NewDecisionReq {
+                replaces: Some(earlier_id.clone()),
+                ..site_req(&new_key, DecisionState::TechDebtLater, "")
+            },
+        )))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -266,11 +270,11 @@ async fn a_group_decision_links_each_row_it_writes_over_a_stale_decision() {
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &node,
             DecisionState::Confirmed,
             "both reach the secret store",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");

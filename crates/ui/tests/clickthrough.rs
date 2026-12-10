@@ -55,6 +55,11 @@ mod not_read_groups;
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;
 
+/// #798 and #799: a fresh decision names the stale one it replaces; nothing that arrives or
+/// leaves after a round trip moves a control under the pointer.
+#[path = "clickthrough/anchor.rs"]
+mod anchor;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

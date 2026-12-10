@@ -48,6 +48,9 @@ fn node_of(sites: &[(String, SiteRow)], key: &str) -> Option<String> {
         .map(|(n, _)| n.clone())
 }
 
+/// One decision on several rows: the rows as `(node, key)`, the state and the reason.
+pub(crate) type RowsDecision = (Vec<(String, String)>, TriageState, String);
+
 /// Register the viewer's and the stack's links for the lane and give back the two doors.
 ///
 /// - `sites`: every site loaded (the viewer's gutter and its next and previous file, the
@@ -66,7 +69,7 @@ pub(crate) fn use_code_bridge(
     audited_shas: ReadSignal<BTreeMap<String, String>>,
     project_id: String,
     decide: Callback<(String, String, TriageState, String)>,
-    decide_rows: Callback<(Vec<(String, String)>, TriageState, String)>,
+    decide_rows: Callback<RowsDecision>,
     focus_site: Callback<(String, String)>,
     region_id: &'static str,
 ) -> CodeBridge {

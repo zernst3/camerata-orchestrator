@@ -21,6 +21,7 @@ use camerata_api_types::decisions::Decision;
 use camerata_api_types::edits::{Edit, EditField, FindingAdded};
 use camerata_api_types::review::PossibleFalsePositive;
 use camerata_api_types::review_view::SiteRow;
+use camerata_ui_core::edits::anchor::PaneMemory;
 use camerata_ui_core::edits::{
     ack_detail, ack_line, ack_state, added_message, added_outcome, chord_hint, chord_letter,
     commit, control_for, decision_line, duplicate_entries, edit_tip, field_label, field_state,
@@ -201,6 +202,10 @@ pub(crate) fn SiteDetailView(
     .map(|f| field_state(&row, f, &ctx))
     .collect();
     let has_form = |f: EditField| editing(f);
+    // The lines that left since the pane opened on this site keep their room until it moves on
+    // (#799): a reload after the reviewer's own write never moves a control under the pointer.
+    let memory = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(PaneMemory::default())));
+    let gone = memory.borrow_mut().observe(&row, &ctx);
     // A row the engine threw out is in no package. The server takes only two decisions on it, so
     // the pane offers only those two and none it would refuse.
     let thrown_out = is_thrown_out(&row);
@@ -209,24 +214,34 @@ pub(crate) fn SiteDetailView(
             // First in the pane, above even the head: the head's chips change with an edit or a
             // decision (a "stale" or "edited" chip comes or goes, and the head can wrap onto
             // another line), and anything below it moves with them. The bar is the one thing a
-            // second click of a double click must still find in the same place.
-            if let Some(banner) = panel.undo.clone() {
-                div {
-                    class: if banner.seconds_left.is_some() { "pane-undo site-detail-undo" } else { "pane-undo site-detail-undo spent" },
-                    // Only the words are announced; the countdown beside them is not.
-                    span { class: "pane-undo-msg", role: "status",
-                        "{banner.message}"
-                        if banner.seconds_left.is_none() && !banner.undone {
-                            span { class: "visually-hidden", "Undo no longer available" }
+            // second click of a double click must still find in the same place. Its slot is
+            // always there (#799): with no bar it holds an invisible one of the same size, so
+            // the bar's arrival after a round trip moves nothing under the pointer either.
+            div { class: "site-detail-undo-slot",
+                if let Some(banner) = panel.undo.clone() {
+                    div {
+                        class: if banner.seconds_left.is_some() { "pane-undo site-detail-undo" } else { "pane-undo site-detail-undo spent" },
+                        // Only the words are announced; the countdown beside them is not.
+                        span { class: "pane-undo-msg", role: "status", title: "{banner.message}",
+                            "{banner.message}"
+                            if banner.seconds_left.is_none() && !banner.undone {
+                                span { class: "visually-hidden", "Undo no longer available" }
+                            }
                         }
+                        button {
+                            class: "btn-edit-sm pane-undo-btn",
+                            disabled: banner.seconds_left.is_none(),
+                            onclick: move |_| on_event.call(DetailEvent::Undo),
+                            "{banner.button}"
+                        }
+                        span { class: "pane-undo-left", aria_hidden: "true", "{banner.seconds_left.unwrap_or(0)}s" }
                     }
-                    button {
-                        class: "btn-edit-sm pane-undo-btn",
-                        disabled: banner.seconds_left.is_none(),
-                        onclick: move |_| on_event.call(DetailEvent::Undo),
-                        "{banner.button}"
+                } else {
+                    div { class: "pane-undo pane-kept", aria_hidden: "true",
+                        span { class: "pane-undo-msg", "data-label": "Undo" }
+                        button { class: "btn-edit-sm pane-undo-btn", tabindex: "-1", "data-label": "Undo" }
+                        span { class: "pane-undo-left", "data-label": "5s" }
                     }
-                    span { class: "pane-undo-left", aria_hidden: "true", "{banner.seconds_left.unwrap_or(0)}s" }
                 }
             }
             div { class: "site-detail-head",
@@ -234,6 +249,9 @@ pub(crate) fn SiteDetailView(
                 span { class: "{kind_class}", title: "{kind_tip}", "{kind_label}" }
                 for chip in chips {
                     span { key: "{chip.class}-{chip.label}", class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
+                }
+                for chip in gone.chips.clone() {
+                    span { key: "gone-{chip.class}-{chip.label}", class: "mark-kept pane-kept", aria_hidden: "true", "data-label": "{chip.label}" }
                 }
                 span { class: "pane-pos", "{position}" }
                 span { class: "site-detail-doors",
@@ -261,6 +279,8 @@ pub(crate) fn SiteDetailView(
             }
             if let Some(held) = held {
                 p { class: "site-detail-held", role: "alert", "{held}" }
+            } else if let Some(was) = gone.held.clone() {
+                p { class: "site-detail-held-kept pane-kept", aria_hidden: "true", "data-label": "{was}" }
             }
             if let Some(reason) = row.thrown_out_reason.clone() {
                 p { class: "site-detail-line site-detail-thrown",
@@ -268,41 +288,34 @@ pub(crate) fn SiteDetailView(
                     span { class: "site-detail-value", "{reason}" }
                 }
             }
-            if let Some(notice) = panel.notice.clone() {
-                p {
-                    class: if notice.warn { "site-detail-notice warn" } else { "site-detail-notice" },
-                    role: if notice.warn { "alert" } else { "status" },
-                    "{notice.text}"
-                }
-            }
 
-            FieldRow { state: headline, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Headline), state: headline, editable: !thrown_out, on_event }
             if has_form(EditField::Headline) {
                 EditFormFor { field: EditField::Headline, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: severity, note: sev_note, bounds: sev_bounds, badge: Some(row.severity.clone()), editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Severity), state: severity, note: sev_note, bounds: sev_bounds, badge: Some(row.severity.clone()), editable: !thrown_out, on_event }
             if has_form(EditField::Severity) {
                 EditFormFor { field: EditField::Severity, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: detail, multiline: true, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Detail), state: detail, multiline: true, editable: !thrown_out, on_event }
             if has_form(EditField::Detail) {
                 EditFormFor { field: EditField::Detail, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: fix, multiline: true, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Fix), state: fix, multiline: true, editable: !thrown_out, on_event }
             if has_form(EditField::Fix) {
                 EditFormFor { field: EditField::Fix, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: fix_type, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::FixType), state: fix_type, editable: !thrown_out, on_event }
             if has_form(EditField::FixType) {
                 EditFormFor { field: EditField::FixType, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: business, multiline: true, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Business), state: business, multiline: true, editable: !thrown_out, on_event }
             if has_form(EditField::Business) {
                 EditFormFor { field: EditField::Business, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
             div { class: "site-detail-meta",
                 for state in meta {
-                    FieldRow { key: "{state.label}", state, compact: true, editable: !thrown_out, on_event }
+                    FieldRow { key: "{state.label}", kept: gone.stale_edit(state.field), state, compact: true, editable: !thrown_out, on_event }
                 }
             }
             for field in [EditField::RuleId, EditField::Kind, EditField::Category] {
@@ -430,21 +443,35 @@ pub(crate) fn SiteDetailView(
 
             p { class: "site-detail-line site-detail-decision",
                 span { class: "site-detail-label", "Decision" }
-                span {
-                    class: match line.tone {
-                        LineTone::Decided => "dec-decided",
-                        LineTone::Unresolved => "dec-unresolved",
-                        LineTone::Warning => "dec-stale",
-                    },
-                    "{line.text}"
-                }
-                if line.inherited { span { class: "dec-inherited", "inherited from its group" } }
-                for action in line.actions.clone() {
-                    button {
-                        key: "{action.label()}",
-                        class: "btn-edit-sm site-detail-line-action",
-                        onclick: move |_| on_event.call(DetailEvent::StaleDecision(action)),
-                        "{action.label()}"
+                // The words now and, in the same cell, the room of the stale decision's words and
+                // buttons once they left (#799): the line never gets shorter under the pointer.
+                span { class: "site-detail-decision-cell",
+                    span { class: "site-detail-decision-now",
+                        span {
+                            class: match line.tone {
+                                LineTone::Decided => "dec-decided",
+                                LineTone::Unresolved => "dec-unresolved",
+                                LineTone::Warning => "dec-stale",
+                            },
+                            "{line.text}"
+                        }
+                        if line.inherited { span { class: "dec-inherited", "inherited from its group" } }
+                        for action in line.actions.clone() {
+                            button {
+                                key: "{action.label()}",
+                                class: "btn-edit-sm site-detail-line-action",
+                                onclick: move |_| on_event.call(DetailEvent::StaleDecision(action)),
+                                "{action.label()}"
+                            }
+                        }
+                    }
+                    if let Some(was) = gone.stale_decision.clone() {
+                        span { class: "site-detail-decision-now pane-kept", aria_hidden: "true",
+                            span { class: "dec-stale", "data-label": "{was}" }
+                            for action in [LineAction::Reapply, LineAction::Discard] {
+                                button { key: "{action.label()}", class: "btn-edit-sm", tabindex: "-1", "data-label": "{action.label()}" }
+                            }
+                        }
                     }
                 }
             }
@@ -540,8 +567,16 @@ pub(crate) fn SiteDetailView(
                     }
                 }
             }
-            // Under the buttons, so its arrival after a decision moves nothing a pointer is on
-            // (#799): what this decision replaced (#798), the earlier reason in full.
+            // Under the buttons, so their arrival after a round trip moves nothing a pointer is
+            // on (#799): what just happened or what is wrong, and what this decision replaced
+            // (#798), the earlier reason in full.
+            if let Some(notice) = panel.notice.clone() {
+                p {
+                    class: if notice.warn { "site-detail-notice warn" } else { "site-detail-notice" },
+                    role: if notice.warn { "alert" } else { "status" },
+                    "{notice.text}"
+                }
+            }
             if let Some(text) = replaces {
                 p { class: "site-detail-line site-detail-replaces", "{text}" }
             }
@@ -650,6 +685,10 @@ fn FieldRow(
     /// The edit button is drawn. A row the engine threw out cannot be edited.
     #[props(default = true)]
     editable: bool,
+    /// The words of this field's stale edit line once it left on a reload: its room is kept,
+    /// invisible, until the pane moves to another site (#799).
+    #[props(default)]
+    kept: Option<String>,
     on_event: Callback<DetailEvent>,
 ) -> Element {
     let field = state.field;
@@ -710,6 +749,13 @@ fn FieldRow(
                         },
                         "{action.label()}"
                     }
+                }
+            }
+        } else if let Some(was) = kept {
+            div { class: "site-detail-stale-kept pane-kept", aria_hidden: "true",
+                span { class: "site-detail-stale-text", "data-label": "{was}" }
+                for action in [LineAction::Reapply, LineAction::Discard] {
+                    button { key: "{action.label()}", class: "btn-edit-sm", tabindex: "-1", "data-label": "{action.label()}" }
                 }
             }
         }
@@ -1834,3 +1880,6 @@ pub(crate) mod code_bridge;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod anchor_tests;

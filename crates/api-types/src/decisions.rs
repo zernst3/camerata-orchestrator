@@ -409,7 +409,9 @@ pub struct MigrateDraftReq {
 #[serde(untagged)]
 pub enum PostDecisionsReq {
     Migrate(MigrateDraftReq),
-    Decide(NewDecisionReq),
+    /// Boxed: a decision request is many times the size of a migration, and the enum is only
+    /// ever one request's body (serde reads and writes the box as the value inside it).
+    Decide(Box<NewDecisionReq>),
 }
 
 /// The reply to one new decision.
@@ -627,13 +629,13 @@ mod tests {
             "reason": "same cause"
         });
         let parsed: PostDecisionsReq = serde_json::from_value(req).unwrap();
-        assert!(matches!(
-            parsed,
-            PostDecisionsReq::Decide(NewDecisionReq {
-                state: DecisionState::MergedInto(ref t),
-                ..
-            }) if t == "k2"
-        ));
+        let PostDecisionsReq::Decide(decide) = parsed else {
+            panic!("a site decision is read as a decision");
+        };
+        assert!(
+            matches!(&decide.state, DecisionState::MergedInto(t) if t == "k2"),
+            "{decide:?}"
+        );
 
         let migrate = serde_json::json!({
             "migrated_from_draft": true,

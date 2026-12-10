@@ -657,11 +657,11 @@ async fn the_route_always_excludes_held_rows_even_when_the_caller_forgot_them() 
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &node,
             DecisionState::Confirmed,
             "reviewed the group",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -952,11 +952,11 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             &a,
             DecisionState::Ignored,
             "dead code",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -970,11 +970,11 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &node,
             DecisionState::Confirmed,
             "the pattern is real",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1017,11 +1017,11 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &node,
             DecisionState::Confirmed,
             "",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -1032,11 +1032,11 @@ async fn the_routes_real_json_deserialises_into_the_api_types_the_ui_uses() {
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             "rule:no-such-node",
             DecisionState::Confirmed,
             "r",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -1057,11 +1057,11 @@ async fn a_decision_needs_an_inspection_to_be_made_against() {
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             "k",
             DecisionState::Confirmed,
             "",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
@@ -1095,11 +1095,11 @@ async fn the_standings_route_shows_a_moved_site_stale_against_the_run_it_was_dec
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             &old_key,
             DecisionState::Ignored,
             "behind the gateway",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -1344,7 +1344,7 @@ mod bridge {
                         app,
                         "POST",
                         &uri,
-                        Some(to_json(&PostDecisionsReq::Decide(*request))),
+                        Some(to_json(&PostDecisionsReq::Decide(request))),
                     )
                     .await;
                     if status != StatusCode::OK {
@@ -1492,11 +1492,11 @@ mod bridge {
             &app,
             "POST",
             &format!("/api/projects/{pid}/decisions"),
-            Some(to_json(&PostDecisionsReq::Decide(node_req(
+            Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
                 &node,
                 DecisionState::Confirmed,
                 "group reviewed",
-            )))),
+            ))))),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
@@ -1567,7 +1567,7 @@ async fn a_change_made_on_run_a_and_flushed_after_run_b_carries_run_a_and_shows_
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(req))),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(req)))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1596,7 +1596,7 @@ async fn a_change_made_on_run_a_and_flushed_after_run_b_carries_run_a_and_shows_
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(plain))),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(plain)))),
     )
     .await;
     let done: DecisionRecorded = serde_json::from_value(body).unwrap();
@@ -1716,11 +1716,11 @@ async fn a_decision_for_a_discarded_rows_key_is_stored_and_read_back() {
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             &discarded.site_key,
             DecisionState::Confirmed,
             "",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -1730,11 +1730,11 @@ async fn a_decision_for_a_discarded_rows_key_is_stored_and_read_back() {
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             &discarded.site_key,
             DecisionState::FalsePositive,
             "rightly thrown out",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1773,11 +1773,11 @@ async fn a_node_decision_over_a_group_with_a_junk_row_leaves_that_row_unresolved
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &node,
             DecisionState::Confirmed,
             "reviewed the group",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1842,11 +1842,11 @@ async fn a_corrupt_decision_file_answers_503_keeps_the_file_and_is_never_replace
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             "k2",
             DecisionState::Confirmed,
             "",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
@@ -1954,11 +1954,11 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &place,
             DecisionState::Confirmed,
             "",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -1969,7 +1969,7 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(req))),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(req)))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -2011,7 +2011,7 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(merge))),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(merge)))),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -2154,11 +2154,11 @@ async fn ruling_out_a_flagged_row_without_a_reason_is_refused_and_with_one_is_ke
             &app,
             "POST",
             &uri,
-            Some(to_json(&PostDecisionsReq::Decide(site_req(
+            Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
                 &flagged,
                 DecisionState::FalsePositive,
                 blank,
-            )))),
+            ))))),
         )
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -2171,11 +2171,11 @@ async fn ruling_out_a_flagged_row_without_a_reason_is_refused_and_with_one_is_ke
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             &plain,
             DecisionState::FalsePositive,
             "",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -2184,11 +2184,11 @@ async fn ruling_out_a_flagged_row_without_a_reason_is_refused_and_with_one_is_ke
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(site_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
             &flagged,
             DecisionState::FalsePositive,
             "it is a fixture",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -2213,11 +2213,11 @@ async fn ruling_out_a_batch_that_holds_a_flagged_row_without_a_reason_is_refused
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &node,
             DecisionState::FalsePositive,
             "  ",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -2228,11 +2228,11 @@ async fn ruling_out_a_batch_that_holds_a_flagged_row_without_a_reason_is_refused
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &node,
             DecisionState::FalsePositive,
             "all fixtures",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -2472,11 +2472,11 @@ async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_rep
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &former,
             DecisionState::Confirmed,
             "all repos at once",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -2488,11 +2488,11 @@ async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_rep
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &tree.fixes[0].node_id(),
             DecisionState::Confirmed,
             "this repo",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
