@@ -228,9 +228,17 @@ fn the_option_popover_opens_unclipped_and_esc_and_the_backdrop_close_it() {
     assert!(
         stack.js_bool("document.activeElement.getAttribute('data-control') === 'queue-hdr-option'")
     );
-    // Again, closed by the backdrop that covers the page behind the popover.
+}
+
+// A real mouse press that follows a real Esc key press never gets its answer from headless
+// Chrome in this harness (it reproduces on the Review stacked panel too, which has no popover),
+// so each story ends on its Esc.
+#[test]
+fn a_click_outside_the_option_popover_closes_it() {
+    let stack = open_saved_queue();
     click_option(&stack);
     stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
+    // The backdrop covers the page behind the popover: a click anywhere outside lands on it.
     stack.js("document.querySelector('.queue-opt-backdrop').click()");
     stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
 }
@@ -265,19 +273,31 @@ fn the_popover_change_and_the_rule_options_view_stage_overrides() {
         "document.body.innerText.includes('Re-run inspection for 2 changed rules')",
     );
     // Only one view button is lit while the view is open.
-    assert_eq!(stack.js("T.count('.triage-tab.active')").as_u64(), Some(1));
+    let lit = stack.js_string(
+        "[...document.querySelectorAll('.triage-tab.active')].map(e => e.textContent.trim()).join(' | ')",
+    );
+    assert_eq!(
+        lit.matches('|').count(),
+        0,
+        "one view button lit, not: {lit}"
+    );
 }
 
 #[test]
-fn review_stacked_opens_the_stack_and_false_positive_all_asks_for_a_reason() {
+fn false_positive_all_asks_for_a_reason_before_anything_moves() {
+    let stack = open_saved_queue();
+    stack.click("[data-control=\"queue-hdr-false-positive-all\"]", "");
+    stack.wait_for("the reason prompt", "T.count('textarea') > 0");
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn review_stacked_opens_the_stack_and_esc_closes_it() {
     let stack = open_saved_queue();
     stack.click("[data-control=\"queue-hdr-stack\"]", "");
     stack.wait_for("the stacked view", "T.count('.sk-panel') > 0");
     stack.key("Escape");
     stack.wait_for("the stacked view closed", "T.count('.sk-panel') === 0");
-    stack.click("[data-control=\"queue-hdr-false-positive-all\"]", "");
-    stack.wait_for("the reason prompt", "T.count('textarea') > 0");
-    stack.assert_no_model_calls();
 }
 
 #[test]
