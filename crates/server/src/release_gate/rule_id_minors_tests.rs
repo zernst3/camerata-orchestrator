@@ -57,8 +57,8 @@ fn rows_at<'a>(grid: &'a [Vec<String>], line: &str) -> Vec<&'a Vec<String>> {
 
 // ── Item: an id with no decision at all ───────────────────────────────────────────────────
 
-/// #742: an id with no decision at all (an inspection stored in the app before rule fit, or a
-/// run with no rule library) is not judged, and holds the run like an id recorded not judged.
+/// #742: an id with no decision at all (an inspection stored in the app before rule fit or a run
+/// with no rule library) is not judged, and holds the run like an id recorded not judged.
 #[test]
 fn an_id_with_no_decision_at_all_holds_the_run() {
     let mut report = scan_report();

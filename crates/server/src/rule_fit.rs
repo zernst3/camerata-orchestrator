@@ -49,11 +49,11 @@
 //!
 //! While any finder-named id of a report is not judged, the run is incomplete (PO ruling on
 //! #695): [`not_judged_ids`] feeds [`crate::onboard::ScanReport::incomplete_reasons`], so the
-//! run's status, the report and every export say so, a client export is refused, and the reason
+//! run's status, the report and every export say so and a client export is refused. The reason
 //! names the way on ([`hold_reason`]: a recheck with `--judge-rule-fits`). It makes no difference
 //! why the id was not judged: a failed call, a recheck without the flag, a rerun with no stored
 //! reply, a run saved before rule fit existed ([`mark_undecided`] records those when the run is
-//! imported), an inspection stored in the app before rule fit, or a run with no rule library to
+//! imported), an inspection stored in the app before rule fit or a run with no rule library to
 //! compare with (#742: an id with no decision at all is not judged). An id that survives only as
 //! a place merged into another row is an id of the run too ([`invented_ids`]). A failed call is
 //! also a failed part of its own ([`judge::FAILED_PASS_NAME`]), so the failure report carries its

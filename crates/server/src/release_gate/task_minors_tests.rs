@@ -77,7 +77,7 @@ fn lead_problems(problems: &[super::report::Problem]) -> Vec<String> {
 
 /// #742 item 2: the lead lines of a ticket of several Fixes are the gate's to check, not only a
 /// unit test's. The honest package passes; a ticket that drops the lead line of the Fix that
-/// waits, names the wrong Fix in it, or gives the ready Fix one of its own is refused.
+/// waits, names the wrong Fix in it or gives the ready Fix one of its own is refused.
 #[test]
 fn the_gate_checks_the_lead_lines_of_a_ticket_of_several_fixes() {
     let (entries, report) =
