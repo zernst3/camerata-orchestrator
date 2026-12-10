@@ -4556,6 +4556,31 @@ carried their repository keeps "this repo" in a one-repo package; in a package
 of several it reads "did not run on one of the repos in this inspection", never
 a guessed repository. Pinned by `release_gate/dep_note_repo_tests.rs`.
 
+The other `osv-scanner` notes name their repository the same way in a package of
+several repositories (#893). A run that did happen can leave three notes that do
+not say which repository they mean: "Dependency manifests not audited (no
+lockfile): ..." (`dep_audit::MANIFESTS_UNAUDITED`), "Dependency files not read:
+..." (`dep_audit::UNREAD_FILES`) and "N file(s) could not be copied into the
+private copy of the repository ..." (`scan_mirror::NOT_COPIED_PHRASE`), alone or
+joined into one note. `client_note_text` puts "In acme/api: " before a note that
+opens with one of them when the inspection has more than one repository, once,
+at the start of the note. A one-repo package keeps today's words (the note can
+only mean that repository). A note stored without its repository reads "In one
+of the repos in this inspection: " among several. The notes that already name
+their repository ("found no lockfiles in", "timed out after N s for" and the
+#591 "did not run on") get no second name. Pinned by
+`release_gate/other_osv_note_repo_tests.rs`.
+
+The operator's scan results panel (`ScanResults`, "Scan coverage") names the
+repository on each note too (#894): `CoverageNoteView` carries the note's `repo`
+from the wire, and each row shows it between the tool and the message
+(`.scan-coverage-note-repo`), on a one-repo scan as well. A note about the whole
+scan, or one stored before notes carried their repository, names none: the
+panel never guesses. Pinned by `cockpit/scan/coverage_note_repo_tests.rs` (the
+real `ScanResults` over the server's own `CoverageNote` values) and the
+click-through `clickthrough/coverage_note_repos.rs` (a saved two-repo scan
+opened from the Projects home).
+
 #### Related standards: what a keyword-matched citation claims
 
 The AI tier invents its own rule id for each finding, so no corpus rule carries

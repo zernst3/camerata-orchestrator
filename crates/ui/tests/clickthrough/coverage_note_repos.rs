@@ -1,7 +1,8 @@
 //! #894: the scan results panel names the repository on each coverage note. The seed is the base
 //! project with a saved inspection draft whose scan covered two repositories and left a note on
-//! each, saved through the server's own draft route; opening the project brings the scan back
-//! and the panel shows each note with its repository.
+//! each, saved through the server's own draft route. Opening the project asks whether to continue
+//! the saved inspection; "Continue where you left off" brings the scan back and the panel shows
+//! each note with its repository.
 
 use serde_json::json;
 
@@ -59,7 +60,16 @@ fn save_two_repo_scan(project: &SeededProject) {
 #[test]
 fn the_scan_results_panel_names_the_repo_on_each_coverage_note() {
     let stack = Stack::open_app(Seed::WithTwoRepoScanNotes);
-    stack.open_project("Acme Portal", &INSPECTION);
+
+    // Opening the project finds the saved inspection and asks; continuing brings the scan back.
+    let before = stack.mark();
+    stack.click_in(".pg-card", "Acme Portal", "[data-test='open-project']");
+    stack.click(
+        "[data-test='continue-onboarding']",
+        "Continue where you left off",
+    );
+    stack.wait_for_screen(&INSPECTION);
+    stack.settle(before, INSPECTION.boot_reads);
 
     // The saved scan comes back and its coverage panel lists the three notes.
     stack.wait_text(".scan-coverage-notes-title", "Scan coverage");

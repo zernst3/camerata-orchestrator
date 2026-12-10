@@ -592,7 +592,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Scan coverage section.** Below the violations table, a separate **"Scan coverage"** section
    lists tools that didn't run (missing binary, unrouted rule, etc.) as informational notes. These
    are **not violations**; they tell the operator where coverage has a gap, so the operator knows what the scan did
-   and didn't check.
+   and didn't check. Each note names the repo it is about between the tool and the message (for
+   example `osv-scanner  acme/api  dependency audit (osv-scanner) did not run ...`), so a scan of
+   several repos says which one a note means. A note about the whole scan names no repo.
 
    **Excluded by agreement patterns and the pre-start notice.** A project's Excluded by agreement
    list names files a run never reads and never bills; each one is listed under Coverage as
@@ -3663,6 +3665,12 @@ repo, the report, the workbook and `json/inspection.json` say so for that repo b
 "Dependency audit (osv-scanner) did not run on acme/api", in a one-repo package too. An inspection
 saved before notes carried their repo says "this repo" when it has one repo, and "one of the repos in
 this inspection" when it has several, because it cannot say which.
+
+The other dependency audit notes name their repo too when the package has more than one repo: the
+note about manifests with no lockfile, the note about dependency files osv-scanner could not read and
+the note about files that could not be copied into the private copy each start with the repo, for
+example "In acme/api: Dependency manifests not audited (no lockfile): web/package.json". A one-repo
+package keeps the words without the repo, since there is only one repo the note can mean.
 
 **Development-only advisories are lowered one level.** An advisory in a package that only builds,
 tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
