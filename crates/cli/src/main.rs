@@ -543,19 +543,6 @@ enum Command {
         action: CorpusAction,
     },
 
-    /// Repo health (#834): each project's repos as the app resolves them, from the app's store.
-    /// A repo that does not resolve needs attention; a saved local folder inside its repository,
-    /// not its root, names the root and the fix (the app's Resolve…). Changes nothing; exits 1
-    /// when a repo needs attention or the project is unknown.
-    RepoHealth {
-        /// Only this project (its id). Default: every project in the app.
-        #[arg(long, value_name = "PROJECT-ID")]
-        project: Option<String>,
-        /// Print the rows as JSON instead of text.
-        #[arg(long)]
-        json: bool,
-    },
-
     /// Scheduled inspections (epic #271). Operator only: nothing here goes into a client file.
     /// See `camerata::schedule_cmd`'s module doc comment.
     Schedule {
@@ -1220,26 +1207,6 @@ async fn main() -> anyhow::Result<()> {
             }
         },
         Command::Schedule { action } => run_schedule(action).await,
-        Command::RepoHealth { project, json } => {
-            use camerata::repo_health_cmd as health;
-            match health::report_here(project.as_deref()).await {
-                Ok(report) => {
-                    if json {
-                        println!("{}", serde_json::to_string_pretty(&report)?);
-                    } else {
-                        print!("{}", health::render(&report));
-                    }
-                    if health::any_needs_attention(&report) {
-                        std::process::exit(1);
-                    }
-                    Ok(())
-                }
-                Err(why) => {
-                    eprintln!("camerata repo-health: {why}");
-                    std::process::exit(1);
-                }
-            }
-        }
     }
 }
 

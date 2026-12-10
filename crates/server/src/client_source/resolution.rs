@@ -57,39 +57,6 @@ pub async fn resolve_all(state: &AppState, project: &Project) -> Vec<RepoResolut
     out
 }
 
-/// One project's repos as repo health resolves them (#834, `camerata repo-health`).
-#[derive(Serialize)]
-pub struct ProjectHealth {
-    pub id: String,
-    pub name: String,
-    pub repos: Vec<RepoResolution>,
-}
-
-/// The repo health of `project` (every project when `None`), resolved as the repo health panel
-/// and the readiness gate resolve it ([`resolve_all`]). `Err` names an unknown project.
-pub async fn health_report(
-    state: &AppState,
-    project: Option<&str>,
-) -> Result<Vec<ProjectHealth>, String> {
-    let projects = match project {
-        Some(id) => vec![state
-            .projects
-            .get(id)
-            .ok_or_else(|| format!("there is no project {id} in the app."))?],
-        None => state.projects.list(),
-    };
-    let mut out = Vec::with_capacity(projects.len());
-    for p in projects {
-        let repos = resolve_all(state, &p).await;
-        out.push(ProjectHealth {
-            id: p.id,
-            name: p.name,
-            repos,
-        });
-    }
-    Ok(out)
-}
-
 /// What the readiness gate sees for one resolution.
 pub fn link_of(resolution: &RepoResolution) -> RepoLink {
     if resolution.resolved {
