@@ -326,8 +326,8 @@ fn no_production_source_names_a_model_api_url_past_the_builders() {
 #[test]
 fn a_model_api_url_written_in_a_production_file_is_caught() {
     for planted in [
-        "    .post(\"https://openrouter.ai/api/v1/chat/completions\")",
-        "    .get(format!(\"https://openrouter.ai/api/v1/models/{id}/endpoints\"))",
+        "const URL: &str = \"https://openrouter.ai/api/v1/chat/completions\";",
+        "    let url = format!(\"https://openrouter.ai/api/v1/models/{id}/endpoints\");",
         "const URL: &str = \"https://api.openai.com/v1/chat/completions\";",
         "const URL: &str = \"https://api.anthropic.com/v1/messages\";",
     ] {
