@@ -46,12 +46,16 @@ pub const COVERED_LANGUAGES: &str = "Rust, TypeScript, JavaScript and Python";
 
 /// What the search follows and what it does not, as every ticked note ends. The search drops
 /// any import it cannot resolve to one file, so a file can import a changed file and still not
-/// be found; the note says so instead of claiming no such file exists. Following workspace
-/// crate names and monorepo package names is #1003.
+/// be found; the note says so instead of claiming no such file exists. Workspace crate names,
+/// workspace package names and `extends` are #1003.
 pub const NOT_FOLLOWED: &str = "The search follows imports inside one crate or package: Rust \
      crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and \
-     tsconfig.json aliases; Python imports that exactly one file matches. An import through \
-     another crate's or package's name is not followed.";
+     tsconfig.json aliases, extends included; Python imports that exactly one file matches. It \
+     follows an import through another crate's or package's name when the name leads to one \
+     file the inspection reads: a Rust crate that the importing crate's Cargo.toml lists with a \
+     path, or an npm, pnpm or yarn workspace package. An import through a name that leads \
+     outside the repository, to a built file or to more than one file is not followed, and \
+     neither is a Python import more than one file could match.";
 
 /// One file that did not change and imports a changed file directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +102,7 @@ pub fn direct_importers(current: &[(String, String)], changed: &HashSet<String>)
 
     let mut graph = resolver::build_import_graph(&files);
     graph.extend(resolver::module_name_edges(&files));
+    graph.extend(resolver::workspace_name_edges(&files));
     let mut found: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for edge in &graph {
         if changed.contains(&edge.to_file)
@@ -223,3 +228,7 @@ pub(crate) fn lines(n: usize) -> String {
 #[cfg(test)]
 #[path = "importers_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "importers_workspace_tests.rs"]
+mod workspace_tests;

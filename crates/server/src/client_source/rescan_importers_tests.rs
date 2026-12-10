@@ -219,11 +219,14 @@ async fn ticked_the_rescan_also_reads_the_importer_and_says_so() {
     assert!(
         notes.contains(
             &"acme/app: also read 1 file that imports a changed file (6 lines), because Also \
-              read files that import a changed file was ticked. The search follows imports \
-              inside one crate or package: Rust crate::, self:: and super:: paths; TypeScript \
-              and JavaScript relative paths and tsconfig.json aliases; Python imports that \
-              exactly one file matches. An import through another crate's or package's name is \
-              not followed."
+              read files that import a changed file was ticked. The search follows imports inside one crate or package: Rust crate::, self:: and \
+              super:: paths; TypeScript and JavaScript relative paths and tsconfig.json aliases, \
+              extends included; Python imports that exactly one file matches. It follows an import \
+              through another crate's or package's name when the name leads to one file the \
+              inspection reads: a Rust crate that the importing crate's Cargo.toml lists with a \
+              path, or an npm, pnpm or yarn workspace package. An import through a name that leads \
+              outside the repository, to a built file or to more than one file is not followed, and \
+              neither is a Python import more than one file could match."
                 .to_string()
         ),
         "{notes:?}"

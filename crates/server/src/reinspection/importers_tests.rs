@@ -335,16 +335,22 @@ fn the_note_names_what_was_also_read_or_that_the_search_found_nothing_more() {
 }
 
 /// The words every ticked note ends with: what the search does not follow.
-const NOT_FOLLOWED_SENTENCE: &str = "The search follows imports inside one crate or package: \
-     Rust crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and \
-     tsconfig.json aliases; Python imports that exactly one file matches. An import through \
-     another crate's or package's name is not followed.";
+const NOT_FOLLOWED_SENTENCE: &str =
+    "The search follows imports inside one crate or package: Rust crate::, self:: and \
+     super:: paths; TypeScript and JavaScript relative paths and tsconfig.json aliases, \
+     extends included; Python imports that exactly one file matches. It follows an import \
+     through another crate's or package's name when the name leads to one file the \
+     inspection reads: a Rust crate that the importing crate's Cargo.toml lists with a \
+     path, or an npm, pnpm or yarn workspace package. An import through a name that leads \
+     outside the repository, to a built file or to more than one file is not followed, and \
+     neither is a Python import more than one file could match.";
 
 #[test]
-fn rust_an_import_through_a_workspace_crate_name_is_not_followed_and_the_note_says_so() {
-    // A Cargo workspace: crate b uses crate a by its package name. The search does not map a
-    // package name to its crate (#1003), so it finds no importer, and the note must say so
-    // rather than claim that no file imports the changed one.
+fn rust_a_crate_name_the_importing_crate_does_not_declare_is_not_followed_and_the_note_says_so() {
+    // A Cargo workspace: crate b uses crate a by its package name but does not list it in its
+    // Cargo.toml, so the name is not one b can use for a (#1003: a registry crate of that name,
+    // or a build error). The search finds no importer, and the note must say what it does not
+    // follow rather than claim that no file imports the changed one.
     let current = [
         (
             "Cargo.toml",
@@ -367,7 +373,10 @@ fn rust_an_import_through_a_workspace_crate_name_is_not_followed_and_the_note_sa
         "the zero case says what the search found: {note}"
     );
     assert!(
-        note.contains("An import through another crate's or package's name is not followed."),
+        note.contains(
+            "An import through a name that leads outside the repository, to a built file or to \
+             more than one file is not followed"
+        ),
         "the note states the gap: {note}"
     );
 }

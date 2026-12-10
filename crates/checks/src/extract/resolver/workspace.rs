@@ -1,0 +1,79 @@
+//! The edges an import makes through a NAME the repository itself defines (#1003): a Rust crate
+//! of the repository named in `use other_crate::…`, an npm, pnpm or yarn workspace package named
+//! in `import … from '@acme/money'`, and a `tsconfig.json` `paths` alias the importer's config
+//! inherits through `extends`.
+//!
+//! Like [`super::module_name_edges`], these edges are read by the re-inspection's importer
+//! search only. [`super::build_import_graph`] is left as it is, so the checkers built on it see
+//! no new edge.
+//!
+//! The resolver's one policy holds here too: an edge is added only when the name resolves to
+//! exactly one file of the repository. A crate or package outside the repository, a manifest the
+//! inspection does not read, an entry that is a built file, a name two packages claim and an
+//! entry two files could be all add nothing.
+
+use std::collections::HashSet;
+
+use super::cargo_crates::Crates;
+use super::npm_packages::Workspaces;
+use super::ts_extends::ExtendedTsConfigs;
+use super::{resolve_ecma, ResolvedImport, TsConfigs};
+use crate::extract::{self, SourceLang};
+
+/// Every edge an import makes through a crate name, a workspace package name or an alias
+/// inherited through `extends`, as [`super::module_name_edges`] does for an imported module
+/// name. An ECMA specifier the graph already resolves (a relative path, the nearest
+/// `tsconfig.json`'s own alias) is the graph's edge and is not resolved again, so a nearer alias
+/// always wins over a package of the same name, as TypeScript resolves it. Python adds nothing.
+pub fn workspace_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
+    let path_set: HashSet<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    let crates = Crates::load(files, &path_set);
+    let workspaces = Workspaces::load(files);
+    let tsconfigs = TsConfigs::load(files);
+    let extended = ExtendedTsConfigs::new(files);
+    let mut out = Vec::new();
+    for (path, content) in files {
+        let Some(lang) = extract::lang_for_path(path) else {
+            continue;
+        };
+        let mut push = |to_file: String, imp: &extract::Import| {
+            if to_file != *path {
+                out.push(ResolvedImport {
+                    from_file: path.clone(),
+                    to_file,
+                    specifier: imp.specifier.clone(),
+                    kind: imp.kind,
+                    line: imp.line,
+                });
+            }
+        };
+        match lang {
+            SourceLang::Rust => {
+                let Some(names) = crates.names_for(path, &path_set) else {
+                    continue;
+                };
+                for imp in extract::imports(lang, content) {
+                    for to_file in names.resolve(&imp) {
+                        push(to_file, &imp);
+                    }
+                }
+            }
+            SourceLang::TypeScript | SourceLang::Tsx | SourceLang::JavaScript => {
+                for imp in extract::imports(lang, content) {
+                    let spec = imp.specifier.as_str();
+                    if resolve_ecma(path, spec, &path_set, &tsconfigs).is_some() {
+                        continue;
+                    }
+                    let to_file = extended
+                        .resolve(path, spec, &tsconfigs, &path_set)
+                        .or_else(|| workspaces.resolve(path, spec, &path_set));
+                    if let Some(to_file) = to_file {
+                        push(to_file, &imp);
+                    }
+                }
+            }
+            SourceLang::Python => {}
+        }
+    }
+    out
+}

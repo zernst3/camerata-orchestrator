@@ -295,9 +295,11 @@ pub const READ_IMPORTERS_HELP: &str = "Off by default: a re-inspection reads the
      changed and only those. Ticked, it also reads each file that did not change and imports a \
      changed file directly. The search follows Rust, TypeScript, JavaScript and Python imports \
      inside one crate or package: Rust crate::, self:: and super:: paths; relative paths and \
-     tsconfig.json aliases; Python imports that exactly one file matches. An import through \
-     another crate's or package's name is not followed. The Importer files limit in Settings, \
-     This project, Limits bounds how many.";
+     tsconfig.json aliases, extends included; Python imports that exactly one file matches. It \
+     also follows an import through a Rust workspace crate's name or an npm, pnpm or yarn \
+     workspace package's name to one file of the repository. An import through a name that \
+     leads outside the repository, to a built file or to more than one file is not followed. \
+     The Importer files limit in Settings, This project, Limits bounds how many.";
 
 /// The line a ticked rescan adds (#791): `3 files that import a changed file (120 lines)`.
 pub fn importer_line(files: u64, lines: u64) -> String {
@@ -635,12 +637,20 @@ mod tests {
         // #791 round 1: the search drops an import it cannot resolve, so the help must not read
         // as "every import in these languages".
         assert!(
-            READ_IMPORTERS_HELP
-                .contains("An import through another crate's or package's name is not followed."),
+            READ_IMPORTERS_HELP.contains(
+                "It also follows an import through a Rust workspace crate's name or an npm, pnpm \
+                 or yarn workspace package's name to one file of the repository. An import \
+                 through a name that leads outside the repository, to a built file or to more \
+                 than one file is not followed."
+            ),
             "{READ_IMPORTERS_HELP}"
         );
         assert!(
             READ_IMPORTERS_HELP.contains("imports inside one crate or package"),
+            "{READ_IMPORTERS_HELP}"
+        );
+        assert!(
+            READ_IMPORTERS_HELP.contains("tsconfig.json aliases, extends included"),
             "{READ_IMPORTERS_HELP}"
         );
     }
