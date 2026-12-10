@@ -113,6 +113,8 @@ fn compare(
             "the repository's diff settings could not be read ({e})"
         ))
     })?;
+    // As `--no-ext-diff`: a driver's `command` never takes the pair from the internal line diff.
+    cache.options.skip_internal_diff_if_external_is_configured = false;
     let rewrites = gix::diff::Rewrites {
         copies: None,
         percentage: Some(0.5),
@@ -341,11 +343,9 @@ fn lines_between(
         .map_err(|e| unreadable(new.2, &e))?;
     let prepared = cache.prepare_diff().map_err(|e| unreadable(new.2, &e))?;
     match prepared.operation {
+        // Always the internal line diff (the cache is set above not to hand a pair to a driver's
+        // `command`); its algorithm is not read, as `hunks` is git's default.
         Operation::InternalDiff {
-            change: TextChange::Modification(pair),
-            ..
-        }
-        | Operation::ExternalCommand {
             change: TextChange::Modification(pair),
             ..
         } => {
