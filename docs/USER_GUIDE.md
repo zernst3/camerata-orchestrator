@@ -1489,8 +1489,8 @@ moves the columns.
 **A fresh decision on a row with a stale decision.** A row whose code moved shows its earlier
 decision as stale. Pressing a decision on it (Confirmed, Ignored, Tech debt, False positive or a
 merge) records the new decision and names the stale one it replaces: the bar says "1 row confirmed.
-It replaces the earlier False positive of 11-05.", the stale chip goes, and the Decision part of the
-detail then reads "Replaces the earlier Confirmed of 11-05: <reason>." with the earlier reason in
+It replaces the earlier False positive of 11-05.", the stale chip goes and the Decision part of the
+detail then reads "Replaces the earlier False positive of 11-05: <reason>." with the earlier reason in
 full. The earlier decision and its reason stay in the record's history; nothing is retired without
 being shown. A decision on several rows at once (**Confirm all**, **False positive all** and the
 other group decisions, or the checked cards of the stacked view) does the same for each row, and

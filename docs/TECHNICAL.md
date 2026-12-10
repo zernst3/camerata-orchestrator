@@ -6828,7 +6828,7 @@ the reviewer's own write, each of which could turn a quick second press into ano
   shares a grid cell with the decision's new words, so the line keeps the taller of the two.
 
 `.pane-kept` is `visibility: hidden; pointer-events: none`. Not covered: a field value whose
-height changes with the edit it shows, a chip or line that arrives with new words, and a decision
+height changes with the edit it shows, a chip or line that arrives with new words and a decision
 text that grows longer than the stale words it replaced.
 
 Tests: `crates/ui-core/src/edits/anchor.rs` (what `PaneMemory` keeps), the real components in
@@ -6863,7 +6863,7 @@ on a row with a stale decision waiting:
   `crates/server/src/review_view/rows.rs`).
 - The app's words come from `crates/ui-core/src/edits/replaces.rs`: the bar of a site decision
   ("1 row confirmed. It replaces the earlier False positive of 11-05."), a group's
-  ("12 rows confirmed. 3 of them replace an earlier decision."), and the detail's line under the
+  ("12 rows confirmed. 3 of them replace an earlier decision.") and the detail's line under the
   decision buttons ("Replaces the earlier Confirmed of 11-05: <reason>." or "no reason given.").
   The stacked view's checked cards are posted one by one (`post_rulings` in `site_detail.rs`,
   through the bridge's `decide_rows`) and say the count once at the end.
