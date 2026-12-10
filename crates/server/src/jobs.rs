@@ -36,7 +36,15 @@ pub struct JobMeta {
     /// [`JobStore::set_preview_corpus`]) so the live preview can apply the same severity
     /// bounds the final report will. Released when the job ends.
     pub preview_corpus: Option<Arc<RuleSet>>,
+    /// While set, the job's body is still running: [`JobStore::finish`] and [`JobStore::fail`]
+    /// keep the end in `held_end` instead of applying it (#942, see [`JobStore::hold_end`]).
+    end_held: bool,
+    /// The end the body asked for while `end_held` was set, applied by
+    /// [`JobStore::release_end`].
+    held_end: Option<end_hold::HeldEnd>,
 }
+
+mod end_hold;
 
 /// The lifecycle status of one deterministic scan tool, mirroring how the AI passes stream
 /// `running` → `done` into the transcript. Stable wire strings so the UI can style each state.
@@ -246,6 +254,8 @@ impl JobStore {
             tracker: LivenessTracker::new(),
             cancel_requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             preview_corpus: None,
+            end_held: false,
+            held_end: None,
         };
         if let Ok(mut m) = self.job_meta.lock() {
             m.insert(id.clone(), meta);
@@ -609,6 +619,12 @@ impl JobStore {
     /// No-op if the job was already `cancelled`: cancellation is terminal, so a late completion
     /// from a worker that hadn't yet observed the cancel flag must not resurrect it to `done`.
     pub fn finish(&self, id: &str, report: ScanReport) {
+        let Some(end_hold::HeldEnd::Finish(report)) =
+            self.keep_if_held(id, end_hold::HeldEnd::Finish(Box::new(report)))
+        else {
+            return;
+        };
+        let report = *report;
         let now_ms = now_epoch_ms();
         self.with(id, |j| {
             if j.status == "cancelled" {
@@ -623,6 +639,7 @@ impl JobStore {
             j.completed_at_ms = Some(now_ms);
         });
         self.release_preview_corpus(id);
+        self.ended(id);
     }
 
     /// Fail the job with a reason.
@@ -630,14 +647,20 @@ impl JobStore {
     /// No-op if the job was already `cancelled` (see [`Self::finish`]): a cancelled job stays
     /// cancelled even if the worker later reports an error on its way out.
     pub fn fail(&self, id: &str, message: impl Into<String>) {
+        let Some(end_hold::HeldEnd::Fail(message)) =
+            self.keep_if_held(id, end_hold::HeldEnd::Fail(message.into()))
+        else {
+            return;
+        };
         self.with(id, |j| {
             if j.status == "cancelled" {
                 return;
             }
             j.status = "failed".to_string();
-            j.message = Some(message.into());
+            j.message = Some(message);
         });
         self.release_preview_corpus(id);
+        self.ended(id);
     }
 
     /// Fail the job because its start was refused on a rule library that did not load in full
