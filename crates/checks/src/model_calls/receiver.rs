@@ -62,6 +62,13 @@ pub(crate) struct MethodCall {
     pub(crate) operation: Fact<Operation>,
 }
 
+/// Whether every object the receiver may hold is an unlisted class of a listed SDK. When none
+/// of their rows has the method, the receiver tells nothing and the call is left to the shape
+/// rule, as it was before those classes were stored (round 1 review of PR 961).
+pub(crate) fn only_unlisted(held: &[Held]) -> bool {
+    !held.is_empty() && held.iter().all(|h| matches!(h, Held::Unlisted(_)))
+}
+
 /// The call of the method `path` on a receiver that may hold any of `held` at the call: several
 /// when the code stores different clients in one variable with the same scope (`if a: client =
 /// OpenAI() else: client = Anthropic()`).

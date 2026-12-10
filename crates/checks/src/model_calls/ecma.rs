@@ -312,7 +312,8 @@ impl<'s, 't> File<'s, 't> {
     /// What a `new` expression of an imported class makes: a listed client; an unlisted class
     /// of a module a table row lists, or of a listed vendor's npm scope (`@anthropic-ai/`), which
     /// is read against its vendor's rows so the next cloud client an SDK adds is not dropped
-    /// (#872); or a class that is not an SDK's. `None` for a class the file defines itself.
+    /// (#872); or a class that is not an SDK's. `None` for a class the file defines itself and
+    /// for a listed constructor.
     fn held_of(&self, construction: Node<'_>) -> Option<Held> {
         if let Some((sdk, client)) = self.client_of(construction) {
             return Some(Held::Client(ClientBinding {
@@ -327,6 +328,11 @@ impl<'s, 't> File<'s, 't> {
         let callee = construction.child_by_field_name("constructor")?;
         let (base, segments) = chain(callee, self.source);
         let (module, path) = self.qualify(&base, &segments)?;
+        // A listed constructor (`new ChatOpenAI(...)`) is a call site itself, not a client: the
+        // variable is not stored, as in Python, and stays open to the shape rule.
+        if find_shape(&module, &path, |sdk| sdk.constructors).is_some() {
+            return None;
+        }
         // The module object itself (`new genai()` on a `require`) is no class at all.
         if path.is_empty() || !from_listed_sdk(&module) {
             return Some(Held::Other);
@@ -377,8 +383,11 @@ impl<'s, 't> File<'s, 't> {
             Base::Name(name) => Some(name.clone()),
             Base::This => Some("this".to_string()),
             Base::Inline(inline) => {
-                let held = self.held_of(*inline)?;
-                return self.client_method(node, &[held], &segments.join("."));
+                let held = [self.held_of(*inline)?];
+                return match self.client_method(node, &held, &segments.join(".")) {
+                    None if receiver::only_unlisted(&held) => self.by_shape(node, &segments),
+                    found => found,
+                };
             }
         };
         let receiver_key = receiver_key?;
@@ -389,10 +398,15 @@ impl<'s, 't> File<'s, 't> {
                 key.push_str(segment);
             }
             let bindings = self.clients.get(&key, node.start_byte());
-            if !bindings.is_empty() {
-                // Clients of SDKs, or constructions of something else: either way the receiver
-                // is known, and only the table decides.
-                return self.client_method(node, &bindings, &segments[split..].join("."));
+            if bindings.is_empty() {
+                continue;
+            }
+            // Clients of SDKs, or constructions of something else: either way the receiver is
+            // known, and only the table decides. Unlisted classes alone whose rows lack the
+            // method say nothing: the call stays open to the shape rule, as before #872.
+            let found = self.client_method(node, &bindings, &segments[split..].join("."));
+            if found.is_some() || !receiver::only_unlisted(&bindings) {
+                return found;
             }
         }
         if let Base::Name(name) = &base {

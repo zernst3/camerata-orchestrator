@@ -474,9 +474,25 @@ fn dict_value<'t>(dict: Node<'t>, key: &str, source: &str) -> DictEntry<'t> {
         {
             DictEntry::Replaced
         }
+        // A computed key with no pair of `key` before it is no later key: the key is missing,
+        // as it was before #872.
+        Some((at, DictEntry::ComputedKey)) if !names_key_before(&members[..at], key, source) => {
+            DictEntry::Missing
+        }
         Some((_, entry)) => entry,
         None => DictEntry::Missing,
     }
+}
+
+/// Whether a pair in `members` has the plain string key `key`.
+fn names_key_before(members: &[Node<'_>], key: &str, source: &str) -> bool {
+    members.iter().any(|pair| {
+        pair.kind() == "pair"
+            && pair
+                .child_by_field_name("key")
+                .and_then(|k| plain_string(k, source))
+                .is_some_and(|k| k == key)
+    })
 }
 
 /// A class attribute written once: in the class body at any depth (an `if` or `try` block in it

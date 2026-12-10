@@ -200,6 +200,15 @@ pub(crate) fn computed_key() -> ModelId {
     )
 }
 
+/// An options object names no model key but has a member whose key the code computes, which
+/// may be the model key: the model id is not shown at the call, as with a spread.
+pub(crate) fn computed_key_may_be_model() -> ModelId {
+    not_determined(
+        "the object names no model key, and a key in it is one the code computes when it runs, \
+         which can be the model key, so the model id is not determined",
+    )
+}
+
 pub(crate) fn request_built_elsewhere() -> ModelId {
     not_determined(
         "the request is built outside this call, so the model id it carries is not determined",

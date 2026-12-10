@@ -193,6 +193,98 @@ fn four_twin_computed_and_other_keys_before_the_model_key_do_not_replace_it() {
     assert_eq!(site.model.value(), Some("acme-a"));
 }
 
+// ── Round 1 review of PR 961 ────────────────────────────────────────────────────────────────
+
+/// The client-elsewhere reason of a call the shape rule recognized.
+const SHAPE_RULE: &str = "recognized by its shape";
+
+/// An unlisted class whose vendor rows lack the method is no reason to drop the call: it stays
+/// open to the shape rule, as it was before #872, stored or inline.
+#[test]
+fn review_javascript_an_unlisted_class_without_the_method_falls_to_the_shape_rule() {
+    let found = sites(&[("src/a.ts", fixture!("unlisted_no_method.ts"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-chat-1", "acme-chat-2"] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "openai");
+        assert!(provider_reason(site).contains(SHAPE_RULE), "{site:#?}");
+    }
+}
+
+#[test]
+fn review_python_an_unlisted_class_without_the_method_falls_to_the_shape_rule() {
+    let found = sites(&[("app/a.py", fixture!("unlisted_no_method.py"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for model in ["acme-chat-1", "acme-chat-2"] {
+        let site = with_model(&found, model);
+        assert_eq!(site.library, "openai");
+        assert!(provider_reason(site).contains(SHAPE_RULE), "{site:#?}");
+    }
+}
+
+/// A listed constructor (`new ChatOpenAI(...)`) is its own call site, not an unlisted class: a
+/// call on the variable it is stored in stays open to the shape rule and never says the table
+/// does not list the class.
+#[test]
+fn review_a_listed_constructor_is_never_read_as_an_unlisted_class() {
+    let found = sites(&[("src/a.ts", fixture!("listed_constructor_receiver.ts"))]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(with_model(&found, "acme-a").library, "@langchain/openai");
+    let call = with_model(&found, "acme-b");
+    assert!(provider_reason(call).contains(SHAPE_RULE), "{call:#?}");
+    for site in &found {
+        let reason = site.provider.reason().map(|r| r.as_str()).unwrap_or("");
+        assert!(!reason.contains("does not list"), "{site:#?}");
+    }
+}
+
+/// A computed key before the second model key (`modelName`) does not hide it.
+#[test]
+fn review_a_computed_key_before_the_second_model_key_keeps_its_value() {
+    let site = one("src/a.ts", fixture!("computed_key_before_second_key.ts"));
+    assert_eq!(site.model, literal("acme-a"));
+}
+
+/// A computed key with no model key is like a spread: it does not make a like-named method on
+/// a receiver the file does not construct a model call.
+#[test]
+fn review_twin_a_computed_key_with_no_model_key_gives_no_shape_entry() {
+    none("src/a.ts", fixture!("computed_key_no_model_twin.ts"));
+}
+
+/// On a listed client, a computed key with no model key before it is not called a later key.
+#[test]
+fn review_a_computed_key_with_no_model_key_on_a_listed_client_is_not_a_later_key() {
+    let site = one("src/a.ts", fixture!("computed_key_no_model_listed.ts"));
+    let reason = model_reason(&site);
+    assert!(reason.contains("computes"), "{reason}");
+    assert!(!reason.contains("later"), "{reason}");
+}
+
+/// A constant object or dict with a computed key and no named model key: no later key either.
+#[test]
+fn review_a_constant_with_only_a_computed_key_is_not_a_later_key() {
+    for (path, source) in [
+        ("src/a.ts", fixture!("computed_key_no_named_constant.ts")),
+        ("app/a.py", fixture!("computed_key_no_named_constant.py")),
+    ] {
+        let site = one(path, source);
+        let reason = model_reason(&site);
+        assert!(!reason.contains("later"), "{path}: {reason}");
+    }
+}
+
+/// The fix keeps item 4: a computed key after the model key still gives an entry on a receiver
+/// the file does not construct, with the model not determined.
+#[test]
+fn review_a_computed_key_after_the_model_key_still_gives_an_entry() {
+    let site = one(
+        "src/a.ts",
+        fixture!("computed_key_after_model_unknown_receiver.ts"),
+    );
+    assert!(model_reason(&site).contains("later"), "{site:#?}");
+}
+
 // ── Pins for branches no test reached ───────────────────────────────────────────────────────
 
 /// `function_declares`, parameter arm: an assignment to a parameter stays in its function, so

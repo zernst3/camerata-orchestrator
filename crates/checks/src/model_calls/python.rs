@@ -274,8 +274,11 @@ impl<'s, 't> File<'s, 't> {
                 if inline.kind() != "call" {
                     return None;
                 }
-                let held = self.held_of(*inline)?;
-                return self.client_method(call, &[held], &segments.join("."));
+                let held = [self.held_of(*inline)?];
+                return match self.client_method(call, &held, &segments.join(".")) {
+                    None if receiver::only_unlisted(&held) => self.by_shape(call, &segments),
+                    found => found,
+                };
             }
         };
         for split in (0..=segments.len()).rev() {
@@ -285,8 +288,14 @@ impl<'s, 't> File<'s, 't> {
                 key.push_str(segment);
             }
             let bindings = self.clients.get(&key, call.start_byte());
-            if !bindings.is_empty() {
-                return self.client_method(call, &bindings, &segments[split..].join("."));
+            if bindings.is_empty() {
+                continue;
+            }
+            // Unlisted classes alone whose rows lack the method say nothing: the call stays open
+            // to the shape rule, as before #872.
+            let found = self.client_method(call, &bindings, &segments[split..].join("."));
+            if found.is_some() || !receiver::only_unlisted(&bindings) {
+                return found;
             }
         }
         if self.imports.get(&receiver).is_some_and(is_sdk_path) {
