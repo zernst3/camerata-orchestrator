@@ -566,6 +566,9 @@ fn also_rules_of(
         .chain(row.also_locations.iter().map(|l| l.rule_id.as_str()))
         .chain(row.also_match_ids.iter().map(String::as_str))
     {
+        // A made-up id that was fitted is its library rule's here, as its own rows are (#742):
+        // never a rule of the Fix of its own beside the rule it counts under.
+        let id = row.counted_id_of(id);
         if !id.is_empty() && id != row.rule_id && id != row.counted_rule_id() && !ids.contains(&id)
         {
             ids.push(id);
@@ -1117,6 +1120,13 @@ fn decision_of(rules: &[FixRule], decidable: bool) -> String {
     text
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread folded the Fixes ([`fix_facts`]), for the tests that pin how
+    /// often a surface folds them.
+    pub(crate) static FIX_FOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The Fixes of `reviewed` with something to fix, folded from the report's rule groups (see
 /// `review_tree::merge_fixes`); optionally keeping the Fixes with nothing left to fix (every place
 /// ignored as accepted risk), which the PDF's patterns keep: an accepted risk is still a pattern the
@@ -1128,6 +1138,8 @@ pub(crate) fn fix_facts(
     corpus: Option<&camerata_rules::RuleSet>,
     include_closed: bool,
 ) -> Vec<FixFacts> {
+    #[cfg(test)]
+    FIX_FOLDS.with(|n| n.set(n.get() + 1));
     let report = reviewed.report();
     let fixes = crate::review_tree::FixIndex::new(report.tree.as_ref(), &report.findings);
     let multi_repo = report.repos.len() > 1;

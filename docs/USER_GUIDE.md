@@ -3940,8 +3940,9 @@ the library, but only on a **genuine fit**: the finding is what that rule descri
 - **A fit.** The findings under that name move under the library rule and group with its Fixes. The
   workbook and the tickets name and count them under that rule too: the Rule and Rules columns show
   the library rule, a Fix lists it once and "N of M rules" counts it once. Each finding keeps its own
-  name (shown as detail in its Rule ids cell, "filed by the finder as" that name), wording and
-  decisions; the reason for the fit is recorded on it.
+  name (shown as detail in its Rule ids cell, "filed by the finder as" that name, also on All source
+  rows and Ruled out), wording and decisions; the reason for the fit is recorded on it. It sits in
+  the library rule's area and cites the rule's standard, unless a reviewer changed its area.
 - **No fit.** The findings stay exactly as found. Camerata never merges two made-up names because
   they look alike and never sweeps them into a catch-all group.
 - **Rule candidates.** Every name with no fit is a rule candidate: a possible new rule for the
@@ -3969,7 +3970,10 @@ the model it asks on, and every later recheck uses it.
 In a new inspection both steps run on their own, before the group reviewer. If a judge call fails or
 its answer cannot be read, those names are marked **not judged**: nothing is guessed and the findings
 stay as found. A name not judged holds the run, however it came about (a failed call, a recheck
-without the flag, a run saved before rule fit existed): the run is incomplete, its status and the
+without the flag, a run saved before rule fit existed, an inspection stored in the app before rule
+fit, a run with no rule library): a name with no decision at all counts as not judged. A name that
+is left only as a place merged into another finding is compared too, and once it fits, that place
+counts under the library rule. When the name holds the run, the run is incomplete, its status and the
 report say "N problem name(s) the finder made up were not compared with the rule library" and name
 the way on, an internal export is marked incomplete, and a client export is refused. A failed
 call is also a failed part, so the failure report names it ("rule fit"). The way on depends on where

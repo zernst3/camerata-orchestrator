@@ -8097,7 +8097,7 @@ A Fix lists places in one repo. `review_tree::merge_fixes` merges rule groups as
 
 The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.by_severity` is the Fixes on the Fix plan (`fixes.to_do`) by the severity the plan prints for each, so the headline total, the Start here `Fixes` row and the Fix plan rows are one number (an identity: `by_severity` adds up to `to_do`). A package upgrade that covers 2,500 advisories is one critical Fix.
 
-**One severity rule.** `subgroups::fix_severity_rank` is the one function: the worst severity of the places still to fix (a problem row not accepted, an advisory not suppressed), or, when none is, the worst of every place the Fix holds. `fold_fix` reads the Fix plan, the tickets and the PDF lines through it, and `counting_view` takes the headline's severities from the same facts, so a Fix with a waived critical advisory beside an open high one is High everywhere. The release gate restates the rule in `counts_check.rs` from `fix_id`, `severity`, `disposition_kind` and the advisory `status` in `all-findings.json` and `dependencies.json`; it does not call the function.
+**One severity rule.** `subgroups::fix_severity_rank` is the one function: the worst severity of the places still to fix (a problem row not accepted, an advisory not suppressed), or, when none is, the worst of every place the Fix holds. `fold_fix` reads the Fix plan, the tickets and the PDF lines through it, and `counting_view` takes the headline's severities from the same facts, so a Fix with a waived critical advisory beside an open high one is High everywhere. `counting_view` folds the Fixes once (#742): the Fixes to do, Fixes by severity and the Tasks all read `subgroups::plan_facts`, the list the Fix plan and the tickets print, and the Fixes with nothing left to do are counted without a fold, as the gate counts them (the review tree's Fixes with a problem row or an advisory and none still to change). A test counts the folds. The release gate restates the rule in `counts_check.rs` from `fix_id`, `severity`, `disposition_kind` and the advisory `status` in `all-findings.json` and `dependencies.json`; it does not call the function.
 
 **The Fixes that are not counted.** The plan lists every Fix with a place still to change, a Fix that waits for a decision included (`sheets::row_is_to_do` no longer leaves it out): it is marked Needs a decision in the Fix order column, has its ticket, and the headline counts it at its severity, so a held high or medium Fix with no published standard is never left out of the cover (the gate forces a decision only for critical, unsure, junk, unverified-evidence and restored rows). A Fix whose problems are all accepted (a reviewer's acceptance, a baseline record, a waiver, or an advisory the baseline carries) has nothing left to do and is not a plan row. `fixes.accepted` counts those, and they are stated apart: the narrative says `Not counted above: 1 Fix whose problems are all accepted as risk or covered by a waiver or a baseline record.` (or `No Fix is left to do: ...` when no Fix is to do), Start here has a `Fixes with nothing left to do` row with the same words, and the strip adds `1 Fix with nothing left to do`. An information-only Fix is a plan row (Fix order: Information only, now in the glossary and in docs/CLIENT_PACKAGE.md), so it is counted; a Fix that waits for a decision is a plan row that says Needs a decision in the Fix order column, and its ticket opens with `Needs a decision before work starts: <why it is waiting>`. The gate recounts all of it. A row in no Fix (a report with no review tree) is in no Fix count, as it is on no plan row. The problems still count places: `open_beside_ruled_out` places are problems with no row and no Fix, so the problem total and the Fix counts can differ.
 
@@ -8144,8 +8144,22 @@ rules"), the PDF's rule list of an escalated place, the rules with problems figu
 from `json/all-findings.json`). The made-up id shows only as detail in the row's Rule ids cell
 ("<library id> (filed by the finder as <made-up id>)"). The row's own `rule_id` is **never changed**, so its site
 key and every decision recorded on it are as they were, and the made-up id stays on the row as the
-audit trail. Row-level text is unchanged too: the row still reads as a model finding,
-with no citation borrowed from the library rule. The run's rule snapshot and rule digest (section 14)
+audit trail. Row-level text is unchanged too: the row still reads as a model finding. Its citation
+is the library rule's (#742): `citation_for_finding` resolves `grouping_rule_id`, so the uncited hold
+(`is_uncited_ai_finding`) reads the rule the row counts under, and only when that rule has no source
+does the class of the row's own words stand in. Its area is the library rule's too (#742, the
+default named on the PR pending the PO's answer): `category_for_finding` reads the domain of
+`grouping_rule_id`, unless a reviewer edited the row's category, so the row, its Fix and its Task sit
+in the rule's area and the PDF scorecard counts the rule in one area row. A made-up id that survives
+only as a place merged into another row (`also_locations`, `flagged_by`, `also_matches`) is an id of
+the run (`rule_fit::invented_ids`, its places as the judge's samples): it is decided like any other,
+and once fitted it counts under the library rule wherever the merged place is read (the export row's
+`absorbed_fits` from `rule_fit::absorbed_fits`: a Fix's rules, the Rule ids cell, All source rows,
+the scorecard and what's healthy), so a Fix never lists the made-up name beside the rule. The All
+source rows and Ruled out sheets name a fitted row by the library rule, with the made-up id as detail
+in the Rule ids cell. A library rule with a finding is also counted as found in the rule's own area of
+the scorecard, so a row whose category a reviewer edited (shown in the edited area) never leaves the
+rule clean in its own area; such a rule is counted as checked in both area rows. The run's rule snapshot and rule digest (section 14)
 are not touched. A row fitted after it was placed (every fit is: the stage runs on the finished rows)
 leaves the model-named node (`rule:ai/...`) it was placed under and is placed in the library rule's
 residual rule group (`build_tree`, `moved_by_fit`); a place the group reviewer or a reviewer gave it
@@ -8228,7 +8242,7 @@ a bad list is not a fit, and that `null` is always safe.
   cost checkpoint, an outage or a cancel, leaves its ids **not judged**: they stay as found and are
   listed as rule candidates marked not judged.
 * **A not judged id holds the run** (PO ruling 1 on #695). While any finder-named id of the report
-  is recorded not judged (`rule_fit::not_judged_ids`), `ScanReport::incomplete_reasons` carries one
+  is not judged (`rule_fit::not_judged_ids`: recorded not judged, or with no decision at all, #742), `ScanReport::incomplete_reasons` carries one
   hold (`rule_fit::hold_reason_for`): "N problem name(s) the finder made up were not compared with
   the rule library, so the findings under them may belong to a library rule; " and then the remedy
   of the kind of run (#712). A run started from the command line gets "run `camerata inspect
@@ -8243,8 +8257,14 @@ a bad list is not a fit, and that `null` is always safe.
   status and its record name it, an internal export is marked incomplete with it, and a client
   export and the release gate refuse it. The hold reaches an internal package's cover, so it is worded without the operator's
   rule fit terms. Why the id was not judged makes no difference: a failed call, a recheck without
-  the flag, a rerun with no stored reply, or a run saved before rule fit existed (`camerata run
-  import` records such ids not judged as the run comes in, `rule_fit::mark_undecided`).
+  the flag, a rerun with no stored reply, a run saved before rule fit existed (`camerata run
+  import` records such ids not judged as the run comes in, `rule_fit::mark_undecided`), an
+  inspection stored in the app before rule fit, a run with no rule library (nothing is decided
+  without one; a recheck with a rule library decides them) or a made-up id left only as a merged
+  place. An id is judged only when a decision says so. One exception keeps the hold clearable: a row
+  a reviewer restored from the thrown-out rows (`ENGINE_RESTORED_CAPTURE`) is never seen by rule fit
+  or a recheck (both read the stored run's kept rows), so an id with no decision on such a row alone
+  does not hold the run; the row is held until a reviewer decides it, and stays under its own name.
 * **A failed call is also a failed part**: one `rule fit` entry on the report's failed parts
   (`judge::FAILED_PASS_NAME`), with the failure's class and attempts, so the failure report names it.
   A recheck with `--judge-rule-fits` redoes exactly that part: it asks about the ids left not judged
@@ -8286,12 +8306,17 @@ library rule, who decided and why. It is in two places, both the operator's:
 * `camerata run rule-candidates --run <RUN>` (`--json` for the same file's shape), which reads the
   run's saved report and changes nothing.
 
-It is **never** in a client package or an internal one: no exporter reads the block or the reason
-capture (the fit itself shows only as the library rule the row counts under, above), and `release_gate/rule_fit_tests.rs` plants a fit, a no fit and a not judged id and checks
+It is **never** in a client package or an internal one: no exporter reads the reasons, the status
+words or the reason capture. The exporters read only the fits (`rule_fit::fits_of`: which library
+rule a made-up id counts under, #742), and a fit shows only as the library rule the row or merged
+place counts under, above. `release_gate/rule_fit_tests.rs` plants a fit, a no fit and a not judged id and checks
 every surface of a released package (the PDF's data, every workbook part and cell, every JSON and
 CSV member, the member names) for the file name, the words "rule candidate", the status words and
 the recorded reasons. The same test file checks that the counts check (section 6o) balances on that
-package.
+package. `release_gate/rule_id_minors_tests.rs` (#742) pins an id with no decision, a made-up id left
+only as a merged place, All source rows and Ruled out, the area of a fitted place, a reviewer-edited
+category and the citation of a fitted row; `release_gate/task_minors_tests.rs` pins the one fold of
+the counts and the gate's check of ticket lead lines.
 
 **Operator commands for a saved run:**
 
@@ -8347,7 +8372,7 @@ The list is a fixed table because a stored row does not say whether the tool off
 
 The detail stays whole in the workbook: the **Tasks** sheet has one row for each Task with its Fix list and a link to its first Fix, the **Fix plan** has a Task column and a Task id for each Fix, All problems lists every problem under its Fix, and Dependencies lists every advisory. `json/inspection.json` carries a `tasks` list (`id`, `title`, `kind`, `fix_ids`, `severity`, `places`, `repos`, and `rule_id` or `tool` where the rule has one). The `kind` is `dependency_upgrades`, `same_rule`, `tool_fixable_lint` or `one_fix`.
 
-**The gate.** `release_gate/counts_check.rs` recounts `counts.tasks` from the `tasks` list, with each Task's severity taken from the gate's own tally of its Fixes' rows and never from the list. `release_gate/tasks_check.rs` then holds the surfaces to one another without calling `tasks_of`: the tickets are the `tasks` list, every Fix to do is on exactly one ticket and no ticket names a Fix with nothing left to do, the Tasks sheet has the tickets' rows, each Fix plan row names the ticket that lists it, each Task is as severe as its worst Fix on the Tasks sheet, in the ticket's Priority and on its PDF line, each Task is what its kind says (a Task of dependency upgrades holds every upgrade Fix of one repository and nothing else, a Task of one rule holds several Fixes that each have a row of that rule, where a row fitted to a library rule has that rule (`fitted_rule_id`, section 6p) and not the id the finder made up, a Task of tool-fixable lint holds only rows one tool found in one repository, a Task of one Fix has that Fix's id) and the PDF's Tasks section lists the critical and high Tasks (the cap cuts by severity first, and the gate checks `more_line` and the "other" in the roll-up's sentence) and counts every medium and low one. A workbook whose Tasks sheet has no Severity column is refused, never passed. Every surface draws its Tasks from `subgroups::plan_facts` (the counts and the PDF no longer read the list that keeps accepted Fixes, whose main rule can differ).
+**The gate.** `release_gate/counts_check.rs` recounts `counts.tasks` from the `tasks` list, with each Task's severity taken from the gate's own tally of its Fixes' rows and never from the list. `release_gate/tasks_check.rs` then holds the surfaces to one another without calling `tasks_of`: the tickets are the `tasks` list, every Fix to do is on exactly one ticket and no ticket names a Fix with nothing left to do, the Tasks sheet has the tickets' rows, each Fix plan row names the ticket that lists it, each Task is as severe as its worst Fix on the Tasks sheet, in the ticket's Priority and on its PDF line, each Task is what its kind says (a Task of dependency upgrades holds every upgrade Fix of one repository and nothing else, a Task of one rule holds several Fixes that each have a row of that rule, where a row fitted to a library rule has that rule (`fitted_rule_id`, section 6p) and not the id the finder made up, a Task of tool-fixable lint holds only rows one tool found in one repository, a Task of one Fix has that Fix's id) and the PDF's Tasks section lists the critical and high Tasks (the cap cuts by severity first, and the gate checks `more_line` and the "other" in the roll-up's sentence) and counts every medium and low one. It also checks the lead lines of every ticket (#742): a ticket opens with one `Needs a decision before work starts: ` line (`vocabulary::NEEDS_A_DECISION_LEAD`) for each of its Fixes that waits for a decision, by the gate's own reading of the Fix's places (`expected_fix_ranks`, rank 3), and with none for a Fix that does not; on a ticket of several Fixes each such line names its Fix by id, once, and a lead line below the top is refused. A workbook whose Tasks sheet has no Severity column is refused, never passed. Every surface draws its Tasks from `subgroups::plan_facts` (the counts and the PDF no longer read the list that keeps accepted Fixes, whose main rule can differ).
 
 **Schema versions.** The manifest states `inspection/1.1` for `json/inspection.json` (the `tasks` list and `counts.tasks` were added) and `tickets/2.0` for `csv/tickets.csv` (one row for each Task, and Task id and Fix ids where it had Fix id). `manifest_file_facts` in `lib.rs` holds them. Every other file stays at 1.0.
 

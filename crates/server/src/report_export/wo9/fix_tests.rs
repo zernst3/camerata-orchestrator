@@ -62,6 +62,8 @@ fn secret_report() -> SealedReport {
         r.review.escalation_state = EscalationState::Escalated;
     }
     report.findings = rows;
+    // A finished run's rule fit stage leaves a decision for every made-up id (#742).
+    crate::rule_fit::judge_every_id_no_fit(&mut report);
     report.seal()
 }
 

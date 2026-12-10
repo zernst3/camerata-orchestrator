@@ -47,14 +47,17 @@
 //!
 //! # A not judged id holds the run
 //!
-//! While any finder-named id of a report is recorded not judged, the run is incomplete (PO
-//! ruling on #695): [`not_judged_ids`] feeds [`crate::onboard::ScanReport::incomplete_reasons`],
-//! so the run's status, the report and every export say so, a client export is refused, and the
-//! reason names the way on ([`hold_reason`]: a recheck with `--judge-rule-fits`). It makes no
-//! difference why the id was not judged: a failed call, a recheck without the flag, a rerun with
-//! no stored reply, or a run saved before rule fit existed ([`mark_undecided`] records those
-//! when the run is imported). A failed call is also a failed part of its own
-//! ([`judge::FAILED_PASS_NAME`]), so the failure report carries its attempts.
+//! While any finder-named id of a report is not judged, the run is incomplete (PO ruling on
+//! #695): [`not_judged_ids`] feeds [`crate::onboard::ScanReport::incomplete_reasons`], so the
+//! run's status, the report and every export say so, a client export is refused, and the reason
+//! names the way on ([`hold_reason`]: a recheck with `--judge-rule-fits`). It makes no difference
+//! why the id was not judged: a failed call, a recheck without the flag, a rerun with no stored
+//! reply, a run saved before rule fit existed ([`mark_undecided`] records those when the run is
+//! imported), an inspection stored in the app before rule fit, or a run with no rule library to
+//! compare with (#742: an id with no decision at all is not judged). An id that survives only as
+//! a place merged into another row is an id of the run too ([`invented_ids`]). A failed call is
+//! also a failed part of its own ([`judge::FAILED_PASS_NAME`]), so the failure report carries its
+//! attempts.
 
 pub mod judge;
 
@@ -329,7 +332,8 @@ fn stack_domains(corpus: &RuleSet) -> BTreeSet<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InventedId {
     pub id: String,
-    /// How many rows carry it.
+    /// How many rows carry it; for an id that survives only as places absorbed into other rows
+    /// (#742), how many such places.
     pub rows: usize,
     /// The repositories of its rows, sorted.
     pub repos: Vec<String>,
@@ -344,13 +348,54 @@ pub struct InventedId {
 /// How many rows of an id the judge is shown.
 pub const SAMPLE_ROWS: usize = 3;
 
-/// Every invented id of `findings`, sorted by id.
+/// The invented ids a row carries for places merged into it: absorbed sites, collapsed sources
+/// and demoted matches, each once, never the row's own id.
+fn absorbed_invented_ids(f: &Finding) -> BTreeSet<&str> {
+    f.also_locations
+        .iter()
+        .map(|l| l.rule_id.as_str())
+        .chain(f.flagged_by.iter().map(|b| b.rule_id.as_str()))
+        .chain(f.also_matches.iter().map(String::as_str))
+        .filter(|id| *id != f.rule_id && is_invented_id(id))
+        .collect()
+}
+
+/// Every invented id of `findings`, sorted by id: the ids of the rows, and the ids that survive
+/// only as places merged into another row (#742), so rule fit decides every made-up name a
+/// package could show. An id with rows of its own is described by those rows alone.
 pub fn invented_ids(findings: &[Finding]) -> Vec<InventedId> {
     let mut by_id: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
     for f in findings.iter().filter(|f| is_invented_id(&f.rule_id)) {
         by_id.entry(f.rule_id.as_str()).or_default().push(f);
     }
-    by_id
+    let mut absorbed_only: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+    for f in findings {
+        for id in absorbed_invented_ids(f) {
+            if !by_id.contains_key(id) {
+                absorbed_only.entry(id).or_default().push(f);
+            }
+        }
+    }
+    let absorbed = absorbed_only.into_iter().map(|(id, carriers)| {
+        let places = absorbed_places(id, &carriers);
+        let categories: BTreeSet<String> = crate::ai_audit::categorize_rule_id(id)
+            .into_iter()
+            .collect();
+        InventedId {
+            id: id.to_string(),
+            rows: places.len(),
+            repos: places
+                .iter()
+                .map(|p| p.0.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            categories,
+            left_rules: BTreeSet::new(),
+            samples: places.into_iter().take(SAMPLE_ROWS).collect(),
+        }
+    });
+    let mut out: Vec<InventedId> = by_id
         .into_iter()
         .map(|(id, mut rows)| {
             rows.sort_by(|a, b| (&a.repo, &a.path, a.line).cmp(&(&b.repo, &b.path, b.line)));
@@ -397,6 +442,52 @@ pub fn invented_ids(findings: &[Finding]) -> Vec<InventedId> {
                     .collect(),
             }
         })
+        .collect();
+    out.extend(absorbed);
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+/// The places merged into `carriers` under `id`, as the judge is shown a row: `(repo, path,
+/// headline, detail)`, in (repo, path, line) order. An absorbed site gives its own place, headline
+/// and code; a collapsed source or a demoted match is at its carrier's place, described by it.
+fn absorbed_places(id: &str, carriers: &[&Finding]) -> Vec<(String, String, String, String)> {
+    let mut places: Vec<(String, String, usize, String, String)> = Vec::new();
+    for f in carriers {
+        let headline = crate::ai_audit::finding_headline(f);
+        for l in f.also_locations.iter().filter(|l| l.rule_id == id) {
+            let repo = if l.repo.is_empty() { &f.repo } else { &l.repo };
+            let own = if l.headline.is_empty() {
+                headline.clone()
+            } else {
+                l.headline.clone()
+            };
+            places.push((repo.clone(), l.path.clone(), l.line, own, l.snippet.clone()));
+        }
+        for b in f.flagged_by.iter().filter(|b| b.rule_id == id) {
+            places.push((
+                f.repo.clone(),
+                b.path.clone(),
+                b.line,
+                headline.clone(),
+                f.detail.clone(),
+            ));
+        }
+        if f.also_matches.iter().any(|m| m == id) {
+            places.push((
+                f.repo.clone(),
+                f.path.clone(),
+                f.line,
+                headline.clone(),
+                f.detail.clone(),
+            ));
+        }
+    }
+    places.sort_by(|a, b| (&a.0, &a.1, a.2).cmp(&(&b.0, &b.1, b.2)));
+    places.dedup_by(|a, b| (&a.0, &a.1, a.2) == (&b.0, &b.1, b.2));
+    places
+        .into_iter()
+        .map(|(repo, path, _, headline, detail)| (repo, path, headline, detail))
         .collect()
 }
 
@@ -720,24 +811,66 @@ pub(crate) fn finish(report: &mut crate::onboard::ScanReport, block: RuleFitBloc
     }
 }
 
-/// The finder-named ids of `report` that are recorded not judged, sorted: the ids whose rows are
-/// still in the report and whose decision on the ledger is not a fit or a no fit.
+/// The finder-named ids of `report` that are not judged, sorted: the ids still in the report
+/// (as rows, or as places merged into another row) whose decision on the ledger is not a fit or
+/// a no fit, and the ids with no decision at all (#742: an inspection stored before rule fit
+/// existed, a run with no rule library, an id rule fit never saw). Fails closed: an id is judged
+/// only when a decision says so.
+///
+/// One exception, so the hold always has a way on: a row a reviewer restored from the thrown-out
+/// rows ([`crate::engine_discard::ENGINE_RESTORED_CAPTURE`]) is not one rule fit or a recheck can
+/// see (both read the kept rows of the stored run), so an id with no decision on such a row alone
+/// does not hold the run. That row is already held until a reviewer decides it.
 pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
     let block = report.ledger.rule_fit();
-    if block.decisions.iter().all(RuleFitDecision::is_settled) {
-        return Vec::new();
-    }
-    let present: BTreeSet<&str> = report
-        .findings
+    let settled: BTreeMap<&str, bool> = block
+        .decisions
         .iter()
+        .map(|d| (d.invented_id.as_str(), d.is_settled()))
+        .collect();
+    let seen = present_invented_ids(report.findings.iter().filter(|f| {
+        !f.captures
+            .contains_key(crate::engine_discard::ENGINE_RESTORED_CAPTURE)
+    }));
+    present_invented_ids(report.findings.iter())
+        .into_iter()
+        .filter(|id| match settled.get(id) {
+            Some(settled) => !settled,
+            None => seen.contains(id),
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Every invented id of `findings`, as rows or as places merged into another row, sorted.
+fn present_invented_ids<'a>(
+    findings: impl Iterator<Item = &'a Finding> + Clone,
+) -> BTreeSet<&'a str> {
+    findings
+        .clone()
         .filter(|f| is_invented_id(&f.rule_id))
         .map(|f| f.rule_id.as_str())
-        .collect();
+        .chain(findings.flat_map(absorbed_invented_ids))
+        .collect()
+}
+
+/// The library rule each invented id of `block` was fitted to, by id: the fits alone.
+pub fn fits_of(block: &RuleFitBlock) -> BTreeMap<&str, &str> {
     block
         .decisions
         .iter()
-        .filter(|d| !d.is_settled() && present.contains(d.invented_id.as_str()))
-        .map(|d| d.invented_id.clone())
+        .filter(|d| d.outcome == FitOutcome::Fit && !d.rule_id.is_empty())
+        .map(|d| (d.invented_id.as_str(), d.rule_id.as_str()))
+        .collect()
+}
+
+/// The fits (from [`fits_of`]) of the invented ids merged into `f` other than its own (#742): a
+/// place absorbed under a made-up name counts under the library rule that name was fitted to,
+/// as the made-up name's own rows do. Empty for most rows.
+pub fn absorbed_fits(f: &Finding, fits: &BTreeMap<&str, &str>) -> BTreeMap<String, String> {
+    absorbed_invented_ids(f)
+        .into_iter()
+        .filter_map(|id| fits.get(id).map(|lib| (id.to_string(), (*lib).to_string())))
         .collect()
 }
 
@@ -799,11 +932,9 @@ pub fn mark_app_run(report: &mut crate::onboard::ScanReport) {
 pub fn mark_undecided(report: &mut crate::onboard::ScanReport, why: &str) -> usize {
     let mut block = report.ledger.rule_fit().clone();
     let mut marked = 0;
-    let ids: BTreeSet<String> = report
-        .findings
-        .iter()
-        .filter(|f| is_invented_id(&f.rule_id))
-        .map(|f| f.rule_id.clone())
+    let ids: BTreeSet<String> = present_invented_ids(report.findings.iter())
+        .into_iter()
+        .map(str::to_string)
         .collect();
     for id in ids {
         if block.of(&id).is_none() {
@@ -815,6 +946,28 @@ pub fn mark_undecided(report: &mut crate::onboard::ScanReport, why: &str) -> usi
         report.ledger.record_rule_fit(block);
     }
     marked
+}
+
+/// Record a no fit for every finder-named id of `report` that has no settled decision, as a
+/// complete rule fit stage that found no library rule for them would (tests only: a fixture that
+/// stands for a finished run).
+#[cfg(test)]
+pub(crate) fn judge_every_id_no_fit(report: &mut crate::onboard::ScanReport) {
+    let mut block = report.ledger.rule_fit().clone();
+    for id in present_invented_ids(report.findings.iter()) {
+        if !block.of(id).is_some_and(RuleFitDecision::is_settled) {
+            block.set(RuleFitDecision {
+                invented_id: id.to_string(),
+                outcome: FitOutcome::NoFit,
+                rule_id: String::new(),
+                reason: "no listed rule fits (test fixture)".to_string(),
+                by: FitBy::Engine,
+                model: String::new(),
+                effort: String::new(),
+            });
+        }
+    }
+    report.ledger.record_rule_fit(block);
 }
 
 /// How many judge calls `ids` invented ids take: one for every [`judge::IDS_PER_CALL`].
