@@ -85,7 +85,7 @@ fn place_of(id: &str, variant: Variant) -> (String, usize) {
     let run = fixture_json("run.json");
     let mut sites: Vec<Value> = run["sites"].as_array().unwrap().clone();
     sites.extend(run["thrown_out"].as_array().unwrap().iter().cloned());
-    if variant == Variant::Moved {
+    if matches!(variant, Variant::Moved | Variant::MovedClean) {
         let moved = fixture_json("moved.json");
         sites.extend(moved["new_sites"].as_array().unwrap().iter().cloned());
     }
@@ -94,7 +94,7 @@ fn place_of(id: &str, variant: Variant) -> (String, usize) {
         .find(|s| s["id"] == id)
         .unwrap_or_else(|| panic!("no fixture site {id}"));
     let mut line = site["line"].as_u64().unwrap() as usize;
-    if variant == Variant::Moved {
+    if matches!(variant, Variant::Moved | Variant::MovedClean) {
         let moved = fixture_json("moved.json");
         if let Some(m) = moved["moves"]
             .as_array()
@@ -121,6 +121,7 @@ fn expected_held(variant: Variant) -> Vec<Held> {
     let key = match variant {
         Variant::Base => "base",
         Variant::Moved => "moved",
+        Variant::MovedClean => "moved_clean",
         Variant::Clean | Variant::Pack => "clean",
     };
     let rows: Vec<Held> = overlays["expected_held"][key]
@@ -345,6 +346,31 @@ async fn seed_clean_variant_releases_every_held_row() {
     assert_eq!(shell.budget.escalated, 4);
     assert_eq!(report["applied_edit_ids"].as_array().unwrap().len(), 3);
     assert_eq!(report["merges"].as_array().unwrap().len(), 2);
+}
+
+/// #790: the clean project, then the rerun after the code moved. The earlier inspection's release
+/// gate refuses nothing, so its page shows the Export button; the latest holds what the fixture
+/// says.
+#[tokio::test]
+async fn seed_moved_clean_variant_leaves_nothing_held_on_the_earlier_inspection() {
+    let (_dir, seeded) = seed(Variant::MovedClean).await;
+    assert_eq!(
+        seeded.run_ids.len(),
+        2,
+        "two inspections, like the moved variant"
+    );
+    let (state, app) = reopen(&seeded);
+    let entries = state.inspections().list(&seeded.project_id);
+    assert_eq!(entries.len(), 2);
+    let earlier = &entries[0].id;
+    let gate: ExportGateView = get(
+        &app,
+        &seeded,
+        "the earlier inspection's gate",
+        &format!("review/export-gate?inspection={earlier}"),
+    )
+    .await;
+    assert!(view_rows(&gate).is_empty(), "{gate:?}");
 }
 
 /// A real stage 2 records the escalation block in the scan ledger; the export prints it in its

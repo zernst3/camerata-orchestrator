@@ -1602,7 +1602,7 @@ async fn fetch_deep_report_returns_markdown_on_2xx() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let md = super::fetch_deep_report("proj-1").await;
+    let md = super::fetch_deep_report("proj-1", None).await;
 
     let md = md.expect("markdown returned on success");
     assert!(md.contains("# Deep Report"), "markdown body returned: {md}");
@@ -1622,7 +1622,7 @@ async fn fetch_deep_report_none_on_error_status() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let md = super::fetch_deep_report("proj-1").await;
+    let md = super::fetch_deep_report("proj-1", None).await;
 
     assert!(
         md.is_none(),

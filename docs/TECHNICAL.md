@@ -6816,8 +6816,8 @@ list of routes, and what each does with an earlier inspection, is one table:
   does nothing else.
 * **Reads of an earlier inspection** (`Access::Read`): the review shell, tree, sites, queue, Engine
   Check lane, export gate, settings, the escalation budget preview, decisions, standards, edits, the
-  reviewed report, the finding chat context, the audit report and the triage log CSV all read the
-  earlier inspection's own report and run id. The shell carries `read_only: true`
+  reviewed report, the finding chat context, the rewrite advisory and the triage log CSV all read
+  the earlier inspection's own report and run id. The shell carries `read_only: true`
   (`ReviewShellView::read_only`, `crates/api-types/src/review_view.rs`), which the UI words as the
   banner. Decisions, standards and edits are project wide and carried by site key, so an earlier
   inspection shows the ones in force now, matched against its own places. Reading an earlier
@@ -6830,6 +6830,14 @@ list of routes, and what each does with an earlier inspection, is one table:
   writes anything.
 * **The deep report** (`Access::LatestOnly`): only the latest inspection's deep report is kept, so an
   earlier one answers 409 `not_kept`.
+* **The audit report** (`Access::ClientReport`, `POST audit-report`): a client-facing PDF of an
+  earlier inspection would carry today's decisions, not what was delivered then, so it answers 409
+  `{"ok":false,"code":"not_rebuilt","message":"A client report is built from the latest inspection
+  only: this earlier inspection's report would carry today's decisions, not what was delivered
+  then."}` (`NOT_REBUILT`) until #416 records what was compared and delivered.
+* **Another project's inspection.** An id is looked up in the asking project's own list
+  (`InspectionStore::get`), never across projects: project A given project B's id answers
+  `no_such_inspection`, on every route.
 
 Every inspection that is not the latest is read only, whether or not a later one was compared with
 it. A decision is recorded against the latest inspection's run id and carried by site key, so a
@@ -6844,15 +6852,27 @@ and remounts its body when it changes; the read only banner's **Open latest** se
 latest. The liveview mount takes `?inspection=<id>` on its page and hands it to the live connection
 (`crates/ui/src/liveview.rs`, `ws_path`).
 
+The export panel under the lanes (`AuditReportExportPanel`, `crates/ui/src/cockpit/scan/exports.rs`)
+is a sibling of the shell, so it reads `OpenInspection` itself (`opened_inspection`): its export
+gate (`ExportGateHost { inspection }`, which builds `ReviewApi::http_for` when no screen shares a
+`ReviewApi`), the product export, the triage log and the deep report requests all carry the id. The
+liveview mount keys the panel by the opened inspection, so **Open latest** draws it afresh on the
+latest. On the desktop app no `OpenInspection` is provided and the panel acts on the latest as before.
+
 Tests: `crates/server/src/served_inspection/route_tests.rs` has one HTTP test per listed route
 (unknown id refused with nothing changed, earlier read served or write refused with nothing changed,
 the latest id served as none). `route_list_tests.rs` scans the server's route literals: a review,
-decision, standard, edit, finding, merge, report, export, triage, escalation or sample route that is
-neither in `INSPECTION_ROUTES` nor explained in `NOT_AN_INSPECTION` fails the build, so a new route
-cannot read the latest without taking an id. UI: `crates/ui/src/cockpit/review_shell/read_only_tests.rs`
-(the real shell host against a mock server) and the click-through
+decision, standard, edit, finding, merge, report, export, triage, escalation, sample or advisory
+route that is neither in `INSPECTION_ROUTES` nor explained in `NOT_AN_INSPECTION` fails the build, so
+a new route cannot read the latest without taking an id.
+`a_project_cannot_read_or_write_another_projects_inspection_by_its_id` calls every listed route of
+one project with another project's ids. UI: `crates/ui/src/cockpit/review_shell/read_only_tests.rs`
+(the real shell host against a mock server), `crates/ui/src/cockpit/scan/export_panel_inspection_tests.rs`
+(the real export panel with an earlier inspection opened) and the click-through
 `an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest`
-(`crates/ui/tests/clickthrough/earlier_inspection.rs`).
+(`crates/ui/tests/clickthrough/earlier_inspection.rs`), on the `moved-clean` seed: the clean project,
+then the rerun after the code moved, so the earlier inspection holds nothing and its page shows
+**Export product**, which the test presses and the server refuses.
 
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
@@ -7028,7 +7048,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
-| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|pack] [--force]` | Write a demo review project into a data directory through the server's own stores. `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
+| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|moved-clean\|pack] [--force]` | Write a demo review project into a data directory through the server's own stores. `moved-clean` is the `clean` project, then the `moved` rerun: the earlier inspection holds nothing (#790). `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
 | `camerata schedule set <PROJECT> --day D --time HH:MM [--run monthly]` | Set one project's inspection schedule (#491, section 6v): monthly on a day from 1 to 28 at a local time. Refused with one sentence on stderr and nothing written for an unknown project id (the known ids are named), a time that is not HH:MM, no released inspection, a release run kind (until #498), a day outside 1 to 28, an unset scheduled inspection spend limit (there is no limit flag) or a failing key check. Setting a paused schedule again keeps it paused. Prints "Saved." and the summary line. No model, no network. | 0 saved, 1 refused |
 | `camerata schedule show <PROJECT>` | Print the schedule's summary line (the Schedule panel's: "Monthly on day 3 at 09:00. Next: 2027-01-03 09:00.", or "Paused. ..." in place of the next due time, or "No schedule. ...") and the spend limit line. A schedule file that cannot be read prints the unreadable sentence and counts as no schedule. Changes nothing. | 0 |
 | `camerata schedule pause <PROJECT>` / `resume <PROJECT>` | Pause needs no check. Resume runs the same key check as a save and prints "Resumed." and the summary. Both refuse for no schedule or an unreadable file. | 0 done, 1 refused |

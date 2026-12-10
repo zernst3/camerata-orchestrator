@@ -1,5 +1,6 @@
-//! #790: an inspection opened by its id. The `moved` seed holds two inspections of the project:
-//! the first run and the rerun with the moved lines (the latest). The review lanes are opened on
+//! #790: an inspection opened by its id. The `moved-clean` seed holds two inspections of the
+//! project: the first run, every held row released, and the rerun with the moved lines (the
+//! latest). The review lanes are opened on
 //! the first one, the way #419's **Open** opens it: the screen says it is read only, a decision is
 //! refused by the server and nothing is written, and **Open latest** shows the latest.
 
@@ -9,6 +10,10 @@ use super::support::{self, Seed, Stack};
 use super::{open_subgroup, place_of, Model};
 
 const READ_ONLY: &str = "This is an earlier inspection. It is read only.";
+
+/// The clean project, then the rerun after the code moved: the earlier inspection holds nothing,
+/// so its page shows the Export button (`camerata seed-review --variant moved-clean`).
+const MOVED_CLEAN: Seed = Seed::variant("moved-clean");
 
 /// The id of the seeded project's first (earlier) inspection, from the store's own file.
 fn earlier_inspection(stack: &Stack) -> String {
@@ -31,7 +36,7 @@ fn earlier_inspection(stack: &Stack) -> String {
 #[test]
 fn an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest() {
     let model = Model::load();
-    let stack = Stack::open(Seed::Moved);
+    let stack = Stack::open(MOVED_CLEAN);
     let earlier = earlier_inspection(&stack);
     let latest = support::get_json(&format!("{}/review", stack.api))["run_id"]
         .as_str()
@@ -44,6 +49,46 @@ fn an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest() {
     stack.load_page_with(&format!("inspection={earlier}"));
     stack.wait_text(".review-read-only-msg", READ_ONLY);
     stack.wait_text(".review-read-only button", "Open latest");
+
+    // The export panel under the lanes exports the inspection on screen, the earlier one, so the
+    // server refuses it as read only: the refusal is on screen and no package is recorded on any
+    // inspection (round 1 ruling, must-fix 1). First on the page, so no other toast is up.
+    let inspections_before = stack.store("inspections");
+    let mark = stack.mark();
+    stack.click(
+        ".audit-export-panel [data-control=export-package]",
+        "Export product",
+    );
+    stack.wait_for(
+        "the export's refusal on screen",
+        &format!(
+            "T.all('.toast-msg').some((e) => e.textContent.includes({}))",
+            support::js_str(READ_ONLY)
+        ),
+    );
+    let exports: Vec<String> = stack
+        .requests_since(mark)
+        .into_iter()
+        .filter(|r| r.path().ends_with("/product-export"))
+        .map(|r| r.target)
+        .collect();
+    assert_eq!(exports.len(), 1, "one export: {exports:?}");
+    assert!(
+        exports[0].ends_with(&format!("inspection={earlier}")),
+        "the export named the inspection on screen: {exports:?}"
+    );
+    assert!(
+        !stack.page_text().contains("Product export saved."),
+        "a package was saved"
+    );
+    assert_eq!(
+        stack.store("inspections"),
+        inspections_before,
+        "the export recorded a package"
+    );
+    // Close the toast, so the decision's refusal below is read on its own.
+    stack.click(".toast-close", "");
+    stack.wait_for("the toast closed", "T.count('.toast-msg') === 0");
 
     // A decision on one of its rows is refused, and the screen says why.
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";

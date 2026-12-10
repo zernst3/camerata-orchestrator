@@ -322,7 +322,15 @@ fn LiveviewApp(project_id: String, inspection: Option<String>) -> Element {
                     "The flat view is the Queue of the desktop app. This build serves the review lanes only."
                 }
             }
-            AuditReportExportPanel { project_id: project_id.clone(), dispositions }
+            // The export panel acts on the inspection the lanes show (#790): drawn afresh when
+            // **Open latest** changes it, so its gate and its export never hold the other one's.
+            for shown in std::iter::once(opened.read().clone()) {
+                AuditReportExportPanel {
+                    key: "{shown.as_deref().unwrap_or(\"latest\")}",
+                    project_id: project_id.clone(),
+                    dispositions,
+                }
+            }
         }
         StackRoot {}
         PaletteRoot {}
