@@ -683,7 +683,14 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   hold a letter the fold read, so a name wholly in Japanese is copied and `t口ken.sh` is not.
   `placeholder_variants` (an added mark or a separator): the rules read the name again with every
   placeholder removed, read as `.` and read as `-` (`se\u{0483}crets.yml`, `\u{A4F8}env`,
-  `prod\u{2219}secret.exs`). `names::words` splits on every ASCII character that is not a letter
+  `prod\u{2219}secret.exs`). **camelCase (#1004).** `split_camel` puts a `-` at every camelCase
+  word boundary before the fold (a lower-case letter or digit before an upper-case one, or the
+  last capital of an acronym before a lower-case word; characters that show nothing are skipped
+  when the neighbours are read), and `folded_readings` gives the rules both the name as it is and
+  the split name: a name is left out when either reading meets a rule, and for a folder the
+  stronger rule wins. So `prodSecrets.js`, `AWSSecrets.js` and `privateKey.txt` stay out like
+  `prod-secrets.js` and `private-key.txt`, `SecretsManager.ts` and `TokenService.ts` are copied,
+  and `.NetRc` stays out by its unsplit reading. `names::words` splits on every ASCII character that is not a letter
   or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
   `orig`, `tmp`, `swp`) and words of digits at the end. On the folded name: `EnvFile` is `.env`
   followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:

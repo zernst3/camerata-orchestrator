@@ -91,6 +91,41 @@ pub(super) fn fold(name: &str) -> String {
     out
 }
 
+/// `name` with a `-` put in at every camelCase word boundary, before any folding, or `None` when
+/// it has none (#1004): `prodSecrets` gives `prod-Secrets`, `privateKey` gives `private-Key`
+/// and an acronym before a word is split before the word's first letter (`AWSSecrets` gives
+/// `AWS-Secrets`). A boundary is a lower-case letter or a digit followed by an upper-case
+/// letter, or an upper-case letter followed by one that starts a lower-case word. Characters
+/// that show nothing are skipped when the neighbours are read, so a zero-width space cannot hide
+/// a boundary. The rules read both the name and this split name, because a split can also break
+/// up a name the rules know in any case (`.NetRc`).
+pub(super) fn split_camel(name: &str) -> Option<String> {
+    let chars: Vec<char> = name.chars().collect();
+    // The index of the next character that shows something, after `i`.
+    let next_shown = |i: usize| (i + 1..chars.len()).find(|j| !shows_nothing(chars[*j]));
+    let mut out = String::with_capacity(name.len() + 4);
+    let mut split = false;
+    let mut prev: Option<char> = None;
+    for (i, &c) in chars.iter().enumerate() {
+        if shows_nothing(c) {
+            out.push(c);
+            continue;
+        }
+        if c.is_uppercase() {
+            let after_lower = prev.is_some_and(|p| p.is_lowercase() || p.is_numeric());
+            let acronym_end = prev.is_some_and(char::is_uppercase)
+                && next_shown(i).is_some_and(|j| chars[j].is_lowercase());
+            if after_lower || acronym_end {
+                out.push('-');
+                split = true;
+            }
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    split.then_some(out)
+}
+
 /// Whether `folded` (from [`fold`]) has a letter the fold could not read in a place where it
 /// could complete a watched word. A window of the name's length matches a word when each
 /// character is the word's letter or a placeholder; a window that holds a placeholder for a

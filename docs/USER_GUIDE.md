@@ -242,6 +242,9 @@ The other forms a secret takes stay out as well:
   `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`, `sandbox`), stays out
   as unsure. A name that starts with the word, holds it in the middle or has a `test`, `spec` or
   `service` word is copied (`secret-store.ts`, `test_secret_rotation.py`, `test_credentials.py`).
+  A change of letter case inside a name separates words too, so `prodSecrets.js`, `AWSSecrets.js`
+  and `privateKey.txt` stay out like `prod-secrets.js` and `private-key.txt`, and `SecretsManager.ts`
+  is copied. A route folder named `[secret]` (Next.js or SvelteKit) is a secret folder.
 - **Look-alike letters.** Names are read in lower case with look-alike letters read as the
   letters they imitate (a Cyrillic `е`, a Greek `ο`, fullwidth, mathematical and accented letters)
   and invisible characters dropped, so `sеcrets.yml` with a Cyrillic `е` stays out like

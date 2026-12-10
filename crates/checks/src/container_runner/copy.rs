@@ -31,7 +31,8 @@
 //! key names with any suffix after a separator (`.env-production`, `id_rsa.bak`), any name
 //! spelled with look-alike letters (read as the letters they imitate, see `copy_names.rs`) or
 //! holding a character the rules cannot read where it could hide one of these names, and any
-//! file with a second name (a hard link). The rule
+//! file with a second name (a hard link). A name is read both as it is and split at its camelCase
+//! word boundaries (`prodSecrets.js` as `prod-secrets.js`; #1004). The rule
 //! leaves out what it does not know: a name with one of those words and an extension nobody
 //! listed is out, and the run record shows it. A job can opt any file it names back in ([`CopyOptions::opt_in`]), for a fixture that
 //! really needs it; the record lists every opt-in. Every file left out is named, with the rule that
@@ -145,6 +146,13 @@ pub enum ExclusionRule {
 }
 
 impl ExclusionRule {
+    /// Whether this is a folder rule that leaves out only the files below it with no source code
+    /// extension ([`ExclusionRule::FileInSecretNamedFolder`]), so a folder about secrets keeps
+    /// its code.
+    pub fn is_weak_folder_rule(self) -> bool {
+        matches!(self, ExclusionRule::FileInSecretNamedFolder)
+    }
+
     /// The rule as the run record names it.
     pub fn describe(self) -> &'static str {
         match self {
@@ -496,16 +504,39 @@ fn unsure_key_or_token_name(base: &str) -> bool {
 /// keeps its code. A folder name with a character the rules cannot read that could hide one of
 /// these names is [`ExclusionRule::UnsureLookAlike`], which leaves out every file below.
 pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
-    let folded = names::fold(name);
-    if let Some(rule) = folder_rule_for_folded(&folded) {
-        return Some(rule);
+    let readings = folded_readings(name);
+    // The stronger rule wins when the readings differ: `prodSecrets` holds "secret" as it is,
+    // but split it ends in the word and is a secret folder.
+    let rules: Vec<ExclusionRule> = readings
+        .iter()
+        .filter_map(|r| folder_rule_for_folded(r))
+        .collect();
+    if let Some(rule) = rules
+        .iter()
+        .find(|rule| !rule.is_weak_folder_rule())
+        .or(rules.first())
+    {
+        return Some(*rule);
     }
-    let hidden = names::has_placeholder(&folded)
-        && (names::could_hide_watched_word(&folded)
-            || names::placeholder_variants(&folded)
-                .iter()
-                .any(|variant| folder_rule_for_folded(variant).is_some()));
+    let hidden = readings.iter().any(|folded| {
+        names::has_placeholder(folded)
+            && (names::could_hide_watched_word(folded)
+                || names::placeholder_variants(folded)
+                    .iter()
+                    .any(|variant| folder_rule_for_folded(variant).is_some()))
+    });
     hidden.then_some(ExclusionRule::UnsureLookAlike)
+}
+
+/// The folded readings of `name` the rules check: the name itself and, when it has camelCase
+/// word boundaries, the name split at them (`prodSecrets.js` reads `prod-secrets.js`; #1004).
+/// A name is left out when either reading meets a rule.
+fn folded_readings(name: &str) -> Vec<String> {
+    let mut readings = vec![names::fold(name)];
+    if let Some(split) = names::split_camel(name) {
+        readings.push(names::fold(&split));
+    }
+    readings
 }
 
 /// [`folder_rule`] on a name already folded, without the look-alike check.
@@ -534,7 +565,7 @@ fn folder_rule_for_folded(folded: &str) -> Option<ExclusionRule> {
 /// except under [`ExclusionRule::FileInSecretNamedFolder`], which leaves out only an entry with
 /// no source code extension.
 fn folder_rule_leaves_out(rule: ExclusionRule, name: Option<&str>) -> bool {
-    rule != ExclusionRule::FileInSecretNamedFolder || !name.is_some_and(has_source_extension)
+    !rule.is_weak_folder_rule() || !name.is_some_and(has_source_extension)
 }
 
 /// Whether the file named `name` has one of [`SOURCE_EXTENSIONS`], read on the folded name.
@@ -562,18 +593,21 @@ fn is_name_with_suffix(base: &str, prefix: &str) -> bool {
 /// wider list for model prompts (`is_secret_file` in `crates/server/src/grounding.rs`), where a
 /// source file does not need to build. A job's opt-in is applied by the copy, not here.
 pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
-    let base = names::fold(name);
-    if let Some(rule) = rule_for_folded(&base) {
+    // The name as it is, then split at its camelCase word boundaries (#1004).
+    let readings = folded_readings(name);
+    if let Some(rule) = readings.iter().find_map(|r| rule_for_folded(r)) {
         return Some(rule);
     }
     // A character the fold cannot read fails closed when it may be a swapped letter of a watched
     // word, an inserted mark, or a separator: the rules read the name again with it removed and
     // with it read as `.` and as `-` (#935; EM ruling round 1 on PR 949).
-    let hidden = names::has_placeholder(&base)
-        && (names::could_hide_watched_word(&base)
-            || names::placeholder_variants(&base)
-                .iter()
-                .any(|variant| rule_for_folded(variant).is_some()));
+    let hidden = readings.iter().any(|base| {
+        names::has_placeholder(base)
+            && (names::could_hide_watched_word(base)
+                || names::placeholder_variants(base)
+                    .iter()
+                    .any(|variant| rule_for_folded(variant).is_some()))
+    });
     hidden.then_some(ExclusionRule::UnsureLookAlike)
 }
 
@@ -688,7 +722,7 @@ fn copy_dir(
             // one. A folder name that is not valid text cannot be checked, so its files stay out
             // (#935, fail closed).
             let rule = match folder {
-                Some(outer) if outer != ExclusionRule::FileInSecretNamedFolder => Some(outer),
+                Some(outer) if !outer.is_weak_folder_rule() => Some(outer),
                 _ => match name {
                     Some(name) => folder_rule(name),
                     None => Some(ExclusionRule::FolderNameNotText),
@@ -837,3 +871,7 @@ mod form_tests;
 #[cfg(test)]
 #[path = "copy_bypass_tests.rs"]
 mod bypass_tests;
+
+#[cfg(test)]
+#[path = "copy_followup_tests.rs"]
+mod followup_tests;
