@@ -2876,6 +2876,67 @@ and as `camerata gate-probe` on the CLI.
 
 ---
 
+## Fixing a client's code
+
+**Not in the app yet.** The Fix tier is being built (epic #247). This section is the flow it is
+built to, step by step: the same steps, in the same order, that the Fix tier click-through walks
+(`crates/ui/tests/clickthrough/fix_tier/flow.rs`, #789). Today the inspection results show the
+**Remediation work** panel where the **Fix engagement** panel will be, and the click-through stops
+at step 1. Each step below names the story that builds it.
+
+**Before you start.** A client project whose inspection is sealed: every row the release gate held
+is decided, so the reviewed report is frozen. A GitHub token in Credentials and a container tool
+(see "Container tool (for a client's tests)") for the client's tests.
+
+1. **Start** (#396). Open the inspection results. The **Fix engagement** panel shows one button,
+   **Start Fix engagement**. Click it: the app switches to the **Console** tab on its
+   **Readiness** view.
+2. **Get ready** (#397, #398, #671, #673). Readiness lists one row per check. "Engagement budget:
+   not set" has **Set budget**: it opens Settings at Limits, Run limits, with the engagement budget
+   row focused; type an amount, click **Save limits** and go back to **Console**. "Client tests:
+   off" has **Turn on**; the container row then reads "Container tool: found". Each repository has
+   a row "Test baseline: not run" with **Run baseline**; after a while it reads, for example, "Test
+   baseline: 142 passed, 2 failed (2 already failing)". Three rows read "Needed before delivery"
+   (delivery mode, base branch, access); they can wait. The strip reads "Ready to run fixes".
+3. **Confirm scope** (#399, #672, #668). Click **Fixes**: every Fix of the client's package is a
+   row, in the package's order, with Scope "Included (proposed)". Tell the coordinator in the chat
+   what the client wants ("The client wants everything except Fix 7"), or attach the client's
+   spreadsheet with **Attach file**. The Owner queue shows "Confirm scope: 1 change proposed".
+   Click **Confirm scope**, read the proposals and click **Confirm**. The excluded Fix greys out
+   under "Not requested"; the rest are grouped into Families, each with its branch, the files it may
+   write and "Why joined" when it holds more than one Fix.
+4. **Run** (#401, #667). Type "Start the fixes" in the chat, or click **Run** on a Family row.
+   Builder and Reviewer rows appear under **Agents**; Family rows move through Building, Testing
+   and Reviewing. Nothing is pushed.
+5. **Answer what comes up** (#403, #405). The Owner queue count rises. A finding that needs a
+   decision reads "Decide before it can be fixed" with **Fix it**, **Accepted by the client** and
+   **Ruled out**. A builder that changed an existing test reads "A test was changed. Review it."
+   with **View change**, **Allow this test change** and **Send back**. Each answer takes the row
+   out of the queue.
+6. **Evidence** (#405, #406). A Family holding a critical or high finding is re-checked as soon as
+   its review passes. **Re-check now (n)** in the Fixes toolbar re-checks the rest in one batch.
+   Each Fix row shows its Tests (against the baseline) and its Re-check (per finding).
+7. **Approve** (#407). Click a Family in "Awaiting approval": the detail pane shows the brief,
+   **Open diff** and the evidence per Fix and per finding. Click **Approve**. If something is
+   missing, Approve says what; **Approve without verification** needs a ticked acknowledgement and
+   records the Fix as not verified. The app can be closed here: on the next start the engagement,
+   its Families, evidence and approvals are all back.
+8. **Set up delivery** (#408, #409). In Readiness, click **Choose** on the three delivery rows:
+   mode "A pull request per Family", the base branch and access "Fork under your account". Or skip
+   this: the first **Deliver** opens the same dialog.
+9. **Deliver** (#409, #410, #669, #670). Click **Deliver approved (n)**. The preview lists each
+   approved Family: repository, branch, commit, its Fixes and why they are joined, merge order, the
+   pair check "Merges cleanly in either order" and **Preview text**. Two Families whose real changes
+   overlap are joined ("Joined with F-4") or one is held back, so merging either pull request first
+   leaves the other clean. Click **Deliver n**: each Family row shows its pull request link.
+10. **Record the client's merge** (#411). Later, click **Refresh pull requests**. Merged Families
+    read "Merged"; one closed without merging goes to the Owner queue.
+11. **Export and close** (#413, #414). Click **Export fix record** in the engagement strip: a
+    workbook is saved, one row per finding. Click **Close engagement**: the dialog lists anything
+    still in flight, or asks "Close this Fix engagement? The record is frozen." Click **Close**: the
+    banner reads "Closed on <date>." with **Reopen**, and Run, Approve, Deliver and Re-check are
+    refused with "This engagement is closed."
+
 ## Delivery to a client's repository
 
 Nothing reaches a client's repository without your explicit approval, and the approval step is not
