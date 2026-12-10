@@ -1101,6 +1101,9 @@ mod unsynced_tests;
 #[cfg(test)]
 mod pdf_route_tests;
 
+#[cfg(test)]
+mod own_grouping_tests;
+
 /// A clean report, for other modules' tests.
 #[cfg(test)]
 pub(crate) fn test_scan_report() -> crate::onboard::ScanReport {
