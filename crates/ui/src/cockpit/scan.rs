@@ -257,3 +257,7 @@ mod draft_load_tests;
 /// of a temp repo.
 #[cfg(test)]
 mod ai_app_stack_tests;
+
+/// The scan results panel names the repository on each coverage note (#894).
+#[cfg(test)]
+mod coverage_note_repo_tests;

@@ -66,6 +66,10 @@ mod rule_index;
 #[path = "clickthrough/task_headline.rs"]
 mod task_headline;
 
+/// #894: the scan results panel names the repository on each coverage note.
+#[path = "clickthrough/coverage_note_repos.rs"]
+mod coverage_note_repos;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;
