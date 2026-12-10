@@ -777,6 +777,7 @@ dependencies = [
  "camerata-rules",
  "camerata-secrets",
  "camerata-server",
+ "camerata-sighup-probe",
  "camerata-source-check",
  "camerata-test-env",
  "camerata-ui-core",
@@ -1225,6 +1226,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "zip",
+]
+
+[[package]]
+name = "camerata-sighup-probe"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "proc-macro2",
+ "toml",
 ]
 
 [[package]]

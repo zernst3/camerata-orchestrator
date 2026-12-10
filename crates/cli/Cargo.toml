@@ -27,6 +27,9 @@ camerata-intake = { path = "../intake" }
 camerata-gateway = { path = "../gateway" }
 camerata-agent = { path = "../agent" }
 camerata-checks = { path = "../checks" }
+# The stop listener (#851, PR 918 round 3): reads whether SIGHUP was ignored at start (nohup) with
+# one read-only sigaction call, the workspace's one unsafe exception, kept in its own crate.
+camerata-sighup-probe = { path = "../sighup-probe" }
 camerata-rules = { path = "../rules" }
 camerata-source-check = { path = "../source-check" }
 camerata-fleet = { path = "../fleet" }
@@ -59,8 +62,9 @@ dotenvy = "0.15"
 clap = { version = "4", features = ["derive"] }
 
 # The stop listener (#851): on the first SIGHUP, point each standard stream that was a terminal
-# at /dev/null through rustix's safe dup2 calls (the workspace forbids unsafe code). 1.1.6: the
-# first release past RUSTSEC-2026-0486 (rustix was already in the tree at 1.1.4).
+# at /dev/null through rustix's safe dup2 calls (the workspace forbids unsafe code outside
+# crates/sighup-probe). 1.1.6: the first release past RUSTSEC-2026-0486 (rustix was already in
+# the tree at 1.1.4).
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", features = ["stdio"] }
 
