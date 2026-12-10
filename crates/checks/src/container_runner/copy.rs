@@ -403,6 +403,43 @@ struct Counts {
 /// ([`ExclusionRule::FileInKeysFolder`]: `keys/`, `api-keys/`; #1004). `tokens` is not one.
 pub const KEY_FOLDER_WORDS: &[&str] = &["key", "keys", "apikey", "apikeys"];
 
+/// The file names of package manifests and workspace files (#1004): when the weaker folder rule
+/// leaves one out, the build likely breaks, and the run says so and names the opt-in
+/// ([`super::record::ContainerRunRecord::manifest_break_note`]). Read without letter case.
+pub const PACKAGE_MANIFESTS: &[&str] = &[
+    "cargo.toml",
+    "package.json",
+    "pnpm-workspace.yaml",
+    "go.mod",
+    "go.work",
+    "pyproject.toml",
+    "setup.cfg",
+    "requirements.txt",
+    "pipfile",
+    "gemfile",
+    "pom.xml",
+    "build.gradle",
+    "settings.gradle",
+    "composer.json",
+    "pubspec.yaml",
+    "deno.json",
+    "build.sbt",
+];
+
+/// The extensions of package manifests named for their project (`acme.csproj`, `acme.gemspec`).
+pub const PACKAGE_MANIFEST_EXTENSIONS: &[&str] =
+    &["csproj", "fsproj", "vbproj", "gemspec", "cabal"];
+
+/// Whether the file at `path` (from the worktree root, `/` between parts) is a package manifest
+/// ([`PACKAGE_MANIFESTS`], [`PACKAGE_MANIFEST_EXTENSIONS`]).
+pub fn is_package_manifest(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    PACKAGE_MANIFESTS.contains(&name.as_str())
+        || name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| PACKAGE_MANIFEST_EXTENSIONS.contains(&ext))
+}
+
 /// The source code extensions: a file with "secret" in its name and one of these is copied (a
 /// secret manager module, a test of secret rotation). Any other extension, none at all included,
 /// leaves the file out. A file the list does not know is out and named in the run record, which

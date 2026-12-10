@@ -273,7 +273,13 @@ A job can opt a named left-out file back
 in, for a private registry or a test fixture that really needs it (a file below a secret folder is
 named by its path, or by its bare name at any depth). The run record names every file
 left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
-and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A
+and the container command with the engine version it reported; when a step fails the agent is told which files were left out. If
+a package manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml` and the like) was left
+out because its folder's name holds "secret", "credential" or "key", the copy still leaves it out,
+but when a step then fails the run says plainly that the step likely broke because of it, names
+every file that folder rule left out and says to add their paths to the job's opt-in files
+(`opt_in_files`) and run again; the run record keeps that message and, on the rerun, lists every
+file let back in. A
 client test that needs a `.env.test` file must create it itself. Before anything is copied, the
 container command must answer with a container engine's version: a command that only exits
 cleanly (`true`, `echo`) is refused with "not a container engine".

@@ -750,7 +750,20 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   worktree root, or a bare name matched at any depth); `CopyOptions::opt_in` carries it to the
   copy. Every file left out is named with the rule that matched (`WorktreeCopy::left_out`, sorted
   by path), every file opted in is listed the same way (`WorktreeCopy::opted_in`) and every entry
-  that opted nothing in (a typo, a wrong folder) is named (`WorktreeCopy::opt_in_unmatched`). Grounding keeps its own, wider list out of prompts
+  that opted nothing in (a typo, a wrong folder) is named (`WorktreeCopy::opt_in_unmatched`). **A
+  manifest the weaker folder rule left out (#1004).** The product owner's ruling keeps failing
+  closed and makes the break easy to fix: when a phase fails and a file left out by a weaker
+  folder rule (`ExclusionRule::is_weak_folder_rule`: `FileInSecretNamedFolder`,
+  `FileInKeysFolder`) is a package manifest (`copy::is_package_manifest`: `PACKAGE_MANIFESTS`,
+  such as `Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`, or an extension of
+  `PACKAGE_MANIFEST_EXTENSIONS`, such as `.csproj`), `ContainerRunRecord::manifest_break_note`
+  says "The <phase> likely broke because the container's copy left out a package manifest: ...",
+  names every file that folder rule left out (not held to the 20 shown left-out lines) and names
+  the opt-in (`opt_in_files`, "and run again"). `check()` pushes it through the redaction
+  checkpoint into the diagnostics last (so the diagnostics cap keeps it), logs it as a warning
+  and keeps it in `ContainerRunRecord::manifest_break_note`; on the rerun `opted_in` lists every
+  file let back in. Lockfiles are not on the list, and a manifest below a strong `SecretFolder`
+  (`crates/secrets/Cargo.toml`) gets no note. Grounding keeps its own, wider list out of prompts
   (`grounding.rs`). Links are copied as links and never followed, so a link to a file outside the
   worktree copies nothing of it. The copy carries a marker file (`.camerata-copy-check`).
 - **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>

@@ -431,3 +431,65 @@ fn the_rules_added_for_1004_have_plain_descriptions() {
         assert!(!text.contains(['\u{2014}', '\u{2013}']), "{rule:?}");
     }
 }
+
+// ---- Item 6: a package manifest the weaker folder rule leaves out is named with the opt-in ----
+
+#[test]
+fn package_manifests_are_known_by_name_and_extension() {
+    for path in [
+        "crates/secret-store/Cargo.toml",
+        "packages/credentials-provider/package.json",
+        "keys/go.mod",
+        "Gemfile",
+        "src/Acme.Secrets.csproj",
+    ] {
+        assert!(is_package_manifest(path), "{path}");
+    }
+    for path in [
+        "crates/secret-store/config.toml",
+        "package.json5",
+        "go.mod.bak",
+    ] {
+        assert!(!is_package_manifest(path), "{path}");
+    }
+}
+
+#[test]
+fn every_manifest_the_weaker_folder_rules_leave_out_is_named_with_the_opt_in() {
+    use crate::container_runner::command::Phase;
+    use crate::container_runner::record::ContainerRunRecord;
+    let src = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        "packages/credentials-provider/package.json",
+        "{}",
+    );
+    write(
+        src.path(),
+        "packages/credentials-provider/index.ts",
+        "export {}",
+    );
+    write(src.path(), "keys/go.mod", "module acme/keys");
+    write(src.path(), "keys/main.go", "package keys");
+    write(src.path(), "secrets/package.json", "{}");
+    let copy = copy_worktree(src.path()).unwrap();
+    let record = ContainerRunRecord {
+        left_out: copy.left_out().to_vec(),
+        ..ContainerRunRecord::default()
+    };
+    let note = record
+        .manifest_break_note(Phase::Install)
+        .expect("two manifests were left out by the weaker folder rules");
+    assert!(
+        note.starts_with(
+            "The install likely broke because the container's copy left out package \
+             manifests: keys/go.mod, packages/credentials-provider/package.json."
+        ),
+        "{note}"
+    );
+    assert!(note.contains("opt_in_files"), "{note}");
+    // A file below a folder named for secrets is out by the strong rule, not the weaker one.
+    assert!(!note.contains("secrets/package.json"), "{note}");
+    assert!(!note.contains(['\u{2014}', '\u{2013}']), "{note}");
+    assert!(!note.contains(", or"), "no serial comma: {note}");
+}

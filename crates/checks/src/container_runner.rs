@@ -512,6 +512,17 @@ impl CheckRunner for ContainerCheckRunner {
                 let note = redact_for_model(&record.left_out_lines().join("\n")).into_owned();
                 outcome.push_diagnostics(&note);
             }
+            // A package manifest the weaker folder rule left out likely broke the phase: say so
+            // plainly and name the opt-in, last so the diagnostics cap keeps it (#1004).
+            let failed = Phase::ALL
+                .into_iter()
+                .find(|phase| outcome.violated.contains(&phase.rule()));
+            if let Some(note) = failed.and_then(|phase| record.manifest_break_note(phase)) {
+                let note = redact_for_model(&note).into_owned();
+                tracing::warn!("{note}");
+                outcome.push_diagnostics(&note);
+                record.manifest_break_note = Some(note);
+            }
         }
         // Deleted off the runtime threads, and a failure is logged and recorded, never silent:
         // the copy holds the client's code and what its install wrote.
