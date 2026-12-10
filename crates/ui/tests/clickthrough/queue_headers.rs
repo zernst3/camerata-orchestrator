@@ -234,7 +234,9 @@ fn the_header_buttons_the_option_popover_and_the_rule_options_view_work_in_the_b
     );
 
     // A click outside closes it too.
-    click_option(&stack);
+    stack.js(
+        "document.querySelector('[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]').click()",
+    );
     stack.wait_for("the popover", "T.count('.queue-opt-pop') > 0");
     // The backdrop covers the page behind the popover: a click anywhere outside lands on it.
     stack.js("document.querySelector('.queue-opt-backdrop').click()");
