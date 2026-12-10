@@ -1,0 +1,7 @@
+# #786: a Python file that defines a Celery task runs as a worker.
+id = "runtime-py-worker-celery"
+issue = 786
+file = "py-service/app/tasks.py"
+marker = "planted: runtime-py-worker-celery"
+expect = "entry"
+runtime = "worker"

@@ -12,7 +12,7 @@
 
 [rules]
 "AGENTIC-NO-TEST-TAMPER-1" = { version = 4, hash = "sha256:2343f09ade0f703e89b750a6f1f41fd3580887038a2fbc37a42dfcdfe351d0ee" }
-"AI-APP-NO-BROWSER-PROVIDER-CALLS-1" = { version = 6, hash = "sha256:56df72dbe06824c9e51dd988bc1b614d03753abdb7615dbf820e2c78c2929c2f" }
+"AI-APP-NO-BROWSER-PROVIDER-CALLS-1" = { version = 7, hash = "sha256:c6329c243f5062ad531a7224b78224c797509709edb240105463ae15802d234d" }
 "ARCH-API-DTOS-1" = { version = 4, hash = "sha256:7d85914bc72182fec3ec9a3060f9dab1a218d43873befa04f2296ae1d5054853" }
 "ARCH-API-VERSIONING-1" = { version = 4, hash = "sha256:0a1c417964d087a224f54960bb1206f36f1e2dc7da9e27e7377991e3d1f6a52d" }
 "ARCH-BOUNDARY-VALIDATION-1" = { version = 4, hash = "sha256:1fd02f6b54faac6b3c49bddfc9130d2a91dd33bfd033199a5c611cdd04df43bf" }
@@ -387,7 +387,7 @@
 "SEC-NO-COMMAND-INJECTION-1" = { version = 4, hash = "sha256:9bd94a27d3fa25a96987be065ba48bb1eb5abbe4293767b7ecd40ce778f35287" }
 "SEC-NO-DISABLED-TLS-1" = { version = 3, hash = "sha256:f495a4be6aadb795480010bc39eb426a4ab6f52301f8b4ef7e7d6639ddf3fa32" }
 "SEC-NO-END-OF-LIFE-RUNTIME-1" = { version = 3, hash = "sha256:5f8c93ea883e55afee8f436daa67f4f894e47717828b5fcdaf8dada1b31ac1b9" }
-"SEC-NO-HARDCODED-SECRETS-1" = { version = 4, hash = "sha256:c9865787c2979e21b50bb3a2a04c19a5f102f8c55820c3a823bd7b5286020232" }
+"SEC-NO-HARDCODED-SECRETS-1" = { version = 6, hash = "sha256:632a6b2be2b5abbae4cb9a1f9cbd75d320da1abb77a5d049600600e1e1f3d0ff" }
 "SEC-NO-KNOWN-VULNERABLE-RUNTIME-1" = { version = 4, hash = "sha256:493ea0f325069860041cb688ac3309c03c4625a768db6a84d78dc7d3b41a3e34" }
 "SEC-NO-OPEN-REDIRECT-1" = { version = 3, hash = "sha256:277f3999b2ed4dbd06ba1d39bd70c2c714c00dae14e4a05e775ad3beca7be2ea" }
 "SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1" = { version = 2, hash = "sha256:c7a590b655eb0d6a6a646fd7504038474b6df8a7ef5c67fc6babd2a7fa948789" }

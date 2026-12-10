@@ -22,7 +22,7 @@ use super::sanitize::{
 /// pins each list to its type.
 pub mod enums {
     pub const RUN_STATUS: &[&str] = &["running", "complete", "incomplete"];
-    pub const RUN_ORIGIN: &[&str] = &["cli", "cockpit"];
+    pub const RUN_ORIGIN: &[&str] = &["cli", "cockpit", "repeatability"];
     pub const PART_KIND: &[&str] = &[
         "tools",
         "scan",

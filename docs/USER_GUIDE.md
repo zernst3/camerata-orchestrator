@@ -201,7 +201,14 @@ convention stay out of the copy: `.env` files, keys and certificates, private SS
 `.git-credentials`, `.netrc`, `.pypirc`, the registry configs `.npmrc` and `.yarnrc.yml` (they
 often hold a registry token) and any file with "secret" or "credentials" in its name unless it
 has a source code extension (`config/secrets.yml`, `secrets.tfvars`, `credentials.json` and a
-bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). A job can opt a named left-out file back
+bare `secrets` stay out; `secrets_manager.rs` and `credentials.spec.ts` are copied). Shell and
+other script files are not source code for this rule, so `credentials.sh` and `secrets.sh` stay out
+(`deploy.sh` is copied). A name with a dotted `secret`, `secrets` or `credentials` part stays out
+whatever its extension (`prod.secret.exs`, `config.secrets.js`, `aws.credentials.js`). A name the
+rule cannot tell from code stays out too, and the run record says the rule was unsure, so you can
+opt it in if it is code: a dotted part that only holds one of the words (`prod.secret_key.exs`),
+or a name whose first part is exactly one of the words, followed by a part that does not mark code
+in a role (`secrets.prod.js`; `secrets.service.ts`, `secrets.spec.ts` and `secrets.d.ts` are copied). A job can opt a named left-out file back
 in, for a private registry or a test fixture that really needs it. The run record names every file
 left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
 and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A
@@ -254,7 +261,10 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 - **Remove from list** (asks **Confirm remove**): takes the project off the list. It does not delete the
   project's data on this machine.
 - **Delete project and all its data** (in the card's **Danger zone**): removes the project and every
-  copy of its data Camerata holds for it, findings included, and cannot be undone. The dialog first
+  copy of its data Camerata holds for it, findings included, and cannot be undone. On the Claude Code
+  subscription that includes the session files of the project's development console steps and its
+  chat, which Camerata lists before each call is made (a step whose list cannot be written is not
+  sent). The dialog first
   shows what it will remove and what it keeps, and the button stays off until the operator types the
   project name. To remove only the code and keep the findings, use **Delete source code from this
   machine** instead (§5a).
@@ -677,7 +687,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      match ("this client inspection did not start: ruff 0.17.5 could not be provisioned: ... Nothing was
      sent to a model."). Fix the network and start again.
    - **During a run:** if a tool has to be installed again mid-run (the folder was deleted) and that
-     fails, the inspection stops. It is never reported as a coverage note.
+     fails, the inspection stops. It is never reported as a coverage note. When the app still shows
+     what the stopped run found, every rule of a tool that did not run reads as not run, never as
+     checked and clean.
    - **A damaged install is installed again, never run.** Each install records the SHA-256 of the files
      it runs, and a tool is used only while they still match. A changed or damaged file means the tool
      is downloaded and checked again (offline, it is a refusal). A download or archive that is cut short
@@ -2481,7 +2493,9 @@ When it finishes the operator gets the **deletion record**: what was removed, fr
 inspected commit. Use **Copy record** or **Save record as .txt** to hand it to the client. The same
 record is under **View deletion record** on the card afterwards.
 
-**A saved run that belongs to no project.** A run made from the command line that nobody imported keeps its own list of Claude Code sessions. A project's **Delete source** takes the saved runs that covered its checkout (a command line run included) with their sessions, and **Delete project and all its data** does the same: its confirmation first says "This also removes N command line runs of the same checkout" and names them. No delete of a project touches a run that covered none of its checkouts. Under a project that holds every repository the run inspected, the Inspection screen lists the run under **Saved runs with Claude Code session files** with **Delete source**: press it, read what will be removed (the session files that hold the code the run sent to the model; its findings and reports stay), press **Delete source code**, and the line under the run says "The Claude Code session files of run X were removed from this machine. Its findings, reports and any checkout stay." A run with no session file reads "Run X had no Claude Code session files on this machine. Nothing was removed." A run that covers a folder in no project has no row in the app: delete it on the command line with `camerata run delete-source --run <run id>` (a list of such runs in the app is follow-up #906). A run imported into a project has no button: delete it through that project. Running Camerata on the Claude Code subscription with no place to keep the list (for example the state folder cannot be written, or `camerata repeatability`) is refused before anything is sent to the model (a saved run per pass for `camerata repeatability` is follow-up #907).
+**A saved run that belongs to no project.** A run made from the command line that nobody imported keeps its own list of Claude Code sessions. A project's **Delete source** takes the saved runs that covered its checkout (a command line run included) with their sessions, and **Delete project and all its data** does the same: its confirmation first says "This also removes N command line runs of the same checkout" and names them. No delete of a project touches a run that covered none of its checkouts. Under a project that holds every repository the run inspected, the Inspection screen lists the run under **Saved runs with Claude Code session files** with **Delete source**: press it, read what will be removed (the session files that hold the code the run sent to the model; its findings and reports stay), press **Delete source code**, and the line under the run says "The Claude Code session files of run X were removed from this machine. Its findings, reports and any checkout stay." A run with no session file reads "Run X had no Claude Code session files on this machine. Nothing was removed." A run that covers a folder in no project has no row in the app: delete it on the command line with `camerata run delete-source --run <run id>` (a list of such runs in the app is follow-up #906). A run imported into a project has no button: delete it through that project. Running Camerata on the Claude Code subscription with no place to keep the list (for example the state folder cannot be written) is refused before anything is sent to the model.
+
+**`camerata repeatability` on the Claude Code subscription.** Each of its two passes is a saved run of its own, so its Claude Code sessions are on that run's list like any run's. The report names each run ("saved as run <run id>") and ends with the line "Each run's Claude Code sessions hold the repository's source. Remove them with `camerata run delete-source --run <id>` for each saved run above." Run that command once per run; a project's **Delete source** also removes them when the project holds the repository. These runs have no report and are never resumed: `camerata inspect --resume latest` passes over them and the app lists them under no project. If the state folder cannot hold the two runs, the command is refused before anything is sent to the model and says to make the state folder writable. On the API backend no session file exists, so nothing is saved.
 
 If the operator linked the repo to a folder themselves (Repo health, "choose the folder"), Delete works on
 that folder. It can aim at any clone, anywhere on disk, whose `origin` is the project's repo: that
@@ -2491,8 +2505,9 @@ another clone is refused ("delete that clone instead").
 
 What is kept, on purpose: the findings with the lines of code they quote, because they are the
 deliverable. The record says so. It also says what it cannot cover: Claude Code session files
-from inspections that ran before Camerata recorded session ids, sessions of the chat assistant and
-of governed development that read the repo's code, files left under an old path if the operator moved the
+from inspections that ran before Camerata recorded session ids, sessions of governed development
+and of the chat assistant on the projects home that read the repo's code (a project's chat and its
+development console steps are recorded and removed with the project's data), files left under an old path if the operator moved the
 checkout, and other projects' scan caches for the same repo (only when they exist). Clear those by
 hand if the client requires it (Claude Code keeps sessions under `~/.claude/projects`).
 
@@ -3611,7 +3626,7 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Rules checked** | Every rule that ran and what it found, clean rules included. |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
-| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. |
+| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. |
 | **All source rows** | The raw record, where a problem can be listed more than once. |
 | **Reviewer decisions** | Every decision a reviewer recorded. |
 | **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. |
@@ -4559,7 +4574,8 @@ and **Review table**. One panel shows at a time; the selected button has the acc
 N" and one sentence of help. A zero or anything that is not a whole number shows "Type a whole
 number above 0." under the row and **Save limits** stays off until it is fixed; a number past the
 limit's bounds shows "Type a whole number from 1 to N." The two budgets may be left blank, which
-means no budget.
+means no budget. The scheduled inspection spend limit may be left blank too, which means not set:
+no schedule is saved and no scheduled inspection runs until it is.
 
 | Limit | Default | What it bounds |
 |---|---|---|
@@ -4576,13 +4592,15 @@ means no budget.
 | Escalation steps | 2 | How many times work may move to a stronger model before it comes to you. |
 | Engagement budget | not set | The most the whole engagement may spend on model calls. |
 | Per-unit budget | not set | The most one development run may spend on model calls, in whole US dollars. A client engagement needs it set. It is the same setting as the development run spend limit. |
+| Scheduled inspection spend limit | not set | The most one scheduled inspection may spend on model calls, in whole US dollars. It has no default on purpose: `camerata schedule set` refuses until it is set, and so will a scheduled run. |
 | Container timeout | 120 minutes | The longest a cloud container may run one piece of work. |
 | Work in progress | 5 | The most pieces of work started and not yet finished at once. |
 | Usage line | 90 percent | The share of the week's usage after which no new piece starts. |
 | Rename limit | 1000 files | The most removed and added files git pairs up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. |
 
 Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
-Camerata starts today. The others are saved now and say "Takes effect when #N lands." under the
+Camerata starts today. The scheduled inspection spend limit is read when a schedule is saved
+(`camerata schedule set`). The others are saved now and say "Takes effect when #N lands." under the
 row: the console story that uses each one reads it when it lands.
 
 **Save limits** saves the whole set and shows "Limits saved. They apply from the next run start." A

@@ -459,7 +459,9 @@ fn execute_read(inv: &ToolInvocation, jail: &ReadJail) -> Result<String, String>
     };
     let resolved = jail.resolve(raw_path)?;
     Ok(match std::fs::read_to_string(&resolved) {
-        Ok(content) => truncate_output(content, MAX_READ_OUTPUT_BYTES),
+        // Redact the whole file BEFORE the byte budget cuts it: a cut through a pretty-printed
+        // keypair leaves numbers no redactor can recognise as one (#856 story 3).
+        Ok(content) => truncate_output(redacted_whole(content), MAX_READ_OUTPUT_BYTES),
         Err(e) => format!("ERROR reading `{raw_path}`: {e}"),
     })
 }
@@ -614,10 +616,24 @@ fn grep_dir(dir: &Path, re: &regex::Regex, out: &mut Vec<String>, depth: usize) 
     }
 }
 
+/// `content` as a model may see it, redacted as a WHOLE file while the model input switch is on
+/// (the same switch as the wire). A key known only by its context (a 64-hex wallet key whose
+/// wallet word is on the line above, a keypair printed one number per line) is recognisable only
+/// in the whole file, so each read tool redacts before it cuts a line or a budget out of it (#856
+/// story 3, review round 2). The `\n` count is kept, so line numbers hold.
+fn redacted_whole(content: String) -> String {
+    match camerata_llm::model_input::redact_for_model(&content) {
+        std::borrow::Cow::Borrowed(_) => content,
+        std::borrow::Cow::Owned(redacted) => redacted,
+    }
+}
+
 /// Collect the `file:line:text` entries of one file's matching lines, capped as the directory
-/// walk is.
+/// walk is. The lines are matched and shown from the file redacted as a whole
+/// ([`redacted_whole`]): a hit never carries a key and a pattern cannot probe one.
 fn grep_file(path: &Path, re: &regex::Regex, out: &mut Vec<String>) {
     if let Ok(text) = std::fs::read_to_string(path) {
+        let text = redacted_whole(text);
         for (lineno, line) in text.lines().enumerate() {
             if re.is_match(line) {
                 out.push(format!("{}:{}:{}", path.display(), lineno + 1, line));
