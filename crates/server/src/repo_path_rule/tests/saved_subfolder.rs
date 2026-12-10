@@ -235,3 +235,66 @@ async fn resolving_to_the_root_asks_first_when_another_project_has_the_repositor
     .await;
     assert_eq!(health_row(&health)["resolved"], true, "{health}");
 }
+
+/// A folder inside a different repository (`other/thing`, with a `docs` folder) saved as the
+/// known repository's local folder. Returns the subfolder.
+fn saved_subfolder_of_another_repository(fx: &Fixture) -> PathBuf {
+    let other = fx.root.path().join("other-thing");
+    repo_at(&other, "https://github.com/other/thing.git");
+    std::fs::create_dir_all(other.join("docs")).unwrap();
+    let sub = std::fs::canonicalize(&other).unwrap().join("docs");
+    fx.state
+        .settings
+        .set_repo_path("acme/widgets", Some(sub.to_string_lossy().into_owned()));
+    sub
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_saved_folder_inside_a_different_repository_is_named_as_a_different_repo() {
+    let fx = known_repository();
+    let sub = saved_subfolder_of_another_repository(&fx);
+
+    let body = get(
+        &fx.state,
+        &format!("/api/projects/{}/repo-health", fx.project),
+    )
+    .await;
+    let row = health_row(&body);
+    assert_eq!(row["resolved"], false, "{row}");
+    assert_eq!(row["path"], sub.to_string_lossy().as_ref(), "{row}");
+    assert_eq!(
+        row["reason"], "that folder is a different repo (origin: other/thing)",
+        "another repository's root is never offered as this one's: {row}"
+    );
+    assert_eq!(row["code"], Value::Null, "{row}");
+    assert_eq!(row["root"], Value::Null, "{row}");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_inspection_of_a_folder_inside_a_different_repository_names_the_other_repo() {
+    let fx = known_repository();
+    let sub = saved_subfolder_of_another_repository(&fx);
+    fx.state.projects.set_active(&fx.project);
+
+    let (_, body) = post(
+        &fx.state,
+        "/api/onboard/scan",
+        json!({ "repos": ["acme/widgets"] }),
+    )
+    .await;
+    assert_eq!(body["blocked"], true, "the scan must not run: {body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(&format!(
+            "{}: that folder is a different repo (origin: other/thing)",
+            sub.display()
+        )),
+        "the refusal names the other repository: {message}"
+    );
+    assert!(
+        !message.contains("Resolve it to"),
+        "another repository's root is never offered as the fix: {message}"
+    );
+}
