@@ -55,6 +55,10 @@ mod not_read_groups;
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;
 
+/// #894: the scan results panel names the repository on each coverage note.
+#[path = "clickthrough/coverage_note_repos.rs"]
+mod coverage_note_repos;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;
