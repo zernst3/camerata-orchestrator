@@ -3983,7 +3983,16 @@ not judged, and only those. The recheck below refuses an inspection run from the
 inspection run from the command line, run the recheck below with `--judge-rule-fits`: it asks about
 the names left not judged, and only those. `camerata run import`
 of a run saved before rule fit existed records its names not judged, so the app reads the inspection
-as held until such a recheck.
+as held until such a recheck. An inspection stored before rule fit existed does not say where it ran,
+so its reason names both ways, each for its kind of inspection.
+
+Three cases never hold the run for a name with no decision. A library rule whose id starts with
+`AI-` (such as `AI-APP-NO-BROWSER-PROVIDER-CALLS-1`) is a rule of the library, not a made-up name,
+so an inspection with no AI review is never held for it. An inspection stopped before rule fit (by
+the spend limit, an outage or a repository it could not inspect) is already held by what stopped
+it; the resume compares the names when it finishes, so no recheck is named for it. A finding you
+added, or a rule id you edited, with a name of your own is shown under that name and does not hold
+the run: a recheck reads the stored run and would never see it.
 
 On a saved run, use the recheck:
 

@@ -1275,12 +1275,28 @@ impl ScanReport {
     /// under it may belong to a library rule, and nothing ships to a client until a recheck has
     /// had them judged ([`crate::rule_fit::hold_reason_for`] names the way: the app's resume for an
     /// app run, the command line's recheck otherwise).
+    ///
+    /// An id with no decision at all is counted only when nothing else holds the run (#742 round
+    /// 1): a run stopped before rule fit (spend limit, outage, a repository not inspected) is
+    /// already held, and its resume runs rule fit before this hold could be the last reason, so a
+    /// recheck is never named as the way on for it. An id recorded not judged is always counted.
     pub fn incomplete_reasons(&self) -> Vec<String> {
+        use crate::rule_fit::HoldWay;
         let mut out = self.incomplete_reasons_besides_rule_fit();
-        out.extend(crate::rule_fit::hold_reason_for(
-            crate::rule_fit::not_judged_ids(self).len(),
-            self.ledger.rule_fit().app_run,
-        ));
+        let block = self.ledger.rule_fit();
+        let held_already = !out.is_empty();
+        let ids: Vec<String> = crate::rule_fit::not_judged_ids(self)
+            .into_iter()
+            .filter(|id| block.of(id).is_some() || !held_already)
+            .collect();
+        let way = if block.app_run {
+            HoldWay::App
+        } else if ids.iter().all(|id| block.of(id).is_none()) {
+            HoldWay::Either
+        } else {
+            HoldWay::CommandLine
+        };
+        out.extend(crate::rule_fit::hold_reason_by(ids.len(), way));
         out
     }
 

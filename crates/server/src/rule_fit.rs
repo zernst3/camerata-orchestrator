@@ -104,14 +104,25 @@ const STOP_WORDS: &[&str] = &[
     "AT", "FROM", "THAT", "THIS", "IT", "ITS", "AS", "AI",
 ];
 
-/// Whether `rule_id` is a name a model made up.
+/// Library rules whose ids start with `AI-` (#742 round 1). They are rules of the library, raised
+/// by a checker, never names a model made up: a run that never asks the judge (no AI review, or
+/// one the compliance gate blocks) must not be held for them, and the judge must never refile
+/// their rows. Each is the checker's own constant; `no_rule_of_the_shipped_library_reads_as_made_up`
+/// fails on the next library rule with an `AI-` id that is not listed here.
+const LIBRARY_AI_IDS: &[&str] =
+    &[camerata_checks::ai_app::patterns::browser_provider::RULE_BROWSER_PROVIDER_CALLS];
+
+/// Whether `rule_id` is a name a model made up: an `AI-` id that is neither the engine's own nor a
+/// rule of the library.
 pub fn is_invented_id(rule_id: &str) -> bool {
-    rule_id.starts_with("AI-") && !ENGINE_MADE_IDS.contains(&rule_id)
+    rule_id.starts_with("AI-")
+        && !ENGINE_MADE_IDS.contains(&rule_id)
+        && !LIBRARY_AI_IDS.contains(&rule_id)
 }
 
 /// The library rule this row's invented id fits, when a fit is recorded on it.
 pub fn fitted_rule(f: &Finding) -> Option<&str> {
-    if !f.rule_id.starts_with("AI-") {
+    if !is_invented_id(&f.rule_id) {
         return None;
     }
     f.captures
@@ -200,7 +211,7 @@ pub struct RuleFitBlock {
 impl RuleFitBlock {
     /// Whether there is nothing to store (so a ledger with none serializes as it always did).
     pub fn is_empty(&self) -> bool {
-        self.decisions.is_empty() && self.calls == 0 && self.model.is_empty()
+        self.decisions.is_empty() && self.calls == 0 && self.model.is_empty() && !self.app_run
     }
 
     /// The decision for `invented_id`.
@@ -817,10 +828,12 @@ pub(crate) fn finish(report: &mut crate::onboard::ScanReport, block: RuleFitBloc
 /// existed, a run with no rule library, an id rule fit never saw). Fails closed: an id is judged
 /// only when a decision says so.
 ///
-/// One exception, so the hold always has a way on: a row a reviewer restored from the thrown-out
-/// rows ([`crate::engine_discard::ENGINE_RESTORED_CAPTURE`]) is not one rule fit or a recheck can
-/// see (both read the kept rows of the stored run), so an id with no decision on such a row alone
-/// does not hold the run. That row is already held until a reviewer decides it.
+/// One exception, so the hold always has a way on: rule fit and a recheck read the kept rows of
+/// the stored run, so an id with no decision that only the reviewer's overlay brought in does not
+/// hold the run, as no recheck could clear it. Those are a row a reviewer restored from the
+/// thrown-out rows ([`crate::engine_discard::ENGINE_RESTORED_CAPTURE`], already held until a
+/// reviewer decides it), a finding the reviewer added and a row whose rule id the reviewer edited
+/// (#742 round 1). The id stays as the reviewer wrote it.
 pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
     let block = report.ledger.rule_fit();
     let settled: BTreeMap<&str, bool> = block
@@ -828,10 +841,12 @@ pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
         .iter()
         .map(|d| (d.invented_id.as_str(), d.is_settled()))
         .collect();
-    let seen = present_invented_ids(report.findings.iter().filter(|f| {
-        !f.captures
-            .contains_key(crate::engine_discard::ENGINE_RESTORED_CAPTURE)
-    }));
+    let seen = present_invented_ids(
+        report
+            .findings
+            .iter()
+            .filter(|f| !brought_in_by_the_reviewer(f)),
+    );
     present_invented_ids(report.findings.iter())
         .into_iter()
         .filter(|id| match settled.get(id) {
@@ -840,6 +855,19 @@ pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
         })
         .map(str::to_string)
         .collect()
+}
+
+/// Whether `f` is a row only the reviewer's overlay brought in or renamed: restored from the
+/// thrown-out rows, added by the reviewer, or given its rule id by the reviewer's edit. Rule fit
+/// and a recheck never see such a row's id.
+fn brought_in_by_the_reviewer(f: &Finding) -> bool {
+    use crate::report_export::overlay::{
+        reviewer_edited_field, PROVENANCE_CAPTURE, REVIEWER_PROVENANCE,
+    };
+    f.captures
+        .contains_key(crate::engine_discard::ENGINE_RESTORED_CAPTURE)
+        || f.captures.get(PROVENANCE_CAPTURE).map(String::as_str) == Some(REVIEWER_PROVENANCE)
+        || reviewer_edited_field(f, camerata_api_types::edits::EditField::RuleId)
 }
 
 /// Every invented id of `findings`, as rows or as places merged into another row, sorted.
@@ -885,27 +913,54 @@ pub fn hold_reason(ids: usize) -> Option<String> {
     hold_reason_for(ids, false)
 }
 
+/// Which kind of run a hold names the way on for (#712, #742 round 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldWay {
+    /// The app ran it: its resume ("Run what remains").
+    App,
+    /// The command line ran it: `camerata inspect --recheck-saved`, which refuses an app run.
+    CommandLine,
+    /// Nothing on the run says who ran it (a run stored before rule fit existed): both ways,
+    /// each for its kind of run, so an app run is never sent only to a recheck that refuses it.
+    Either,
+}
+
 /// Why a run with `ids` finder-named ids not judged is not complete, naming the way on that fits
 /// the kind of run (#712): a run started from the command line is rechecked with
 /// `camerata inspect --recheck-saved`, which refuses an app run, so an app run is resumed from the
 /// app, where "Run what remains" shows the estimate before anything runs. `None` when every id
 /// has a decision.
 pub fn hold_reason_for(ids: usize, app_run: bool) -> Option<String> {
+    hold_reason_by(
+        ids,
+        if app_run {
+            HoldWay::App
+        } else {
+            HoldWay::CommandLine
+        },
+    )
+}
+
+/// [`hold_reason_for`], naming the way on of `way`.
+pub fn hold_reason_by(ids: usize, way: HoldWay) -> Option<String> {
     (ids > 0).then(|| {
         let (s, was, them) = if ids == 1 {
             ("", "was", "it")
         } else {
             ("s", "were", "them")
         };
-        let way = if app_run {
-            format!(
-                "resume this inspection from the app (Run what remains), which asks the judge \
-                 again for {them} and shows its estimate before it runs"
-            )
-        } else {
-            format!(
-                "run `camerata inspect --recheck-saved <RUN> --judge-rule-fits` to compare {them}"
-            )
+        let app = format!(
+            "resume this inspection from the app (Run what remains), which asks the judge \
+             again for {them} and shows its estimate before it runs"
+        );
+        let command_line = "run `camerata inspect --recheck-saved <RUN> --judge-rule-fits`";
+        let way = match way {
+            HoldWay::App => app,
+            HoldWay::CommandLine => format!("{command_line} to compare {them}"),
+            HoldWay::Either => format!(
+                "for an inspection the app ran, {app}; for one the command line ran, \
+                 {command_line}"
+            ),
         };
         format!(
             "{ids} problem name{s} the finder made up {was} {HOLD_REASON_WORDS}, so the findings \
@@ -915,10 +970,11 @@ pub fn hold_reason_for(ids: usize, app_run: bool) -> Option<String> {
 }
 
 /// Mark the report's rule fit block as the app's, so its hold names the resume (#712). Called by
-/// the app's scan job and resume after the judge has run; a block with nothing recorded stays
-/// empty.
+/// the app's scan job and resume after the rule fit stage, also when the stage refused or found
+/// nothing to judge (#742 round 1): an id with no decision must name the app's way on too. The
+/// mark alone keeps the block on the saved ledger ([`RuleFitBlock::is_empty`] counts it).
 pub fn mark_app_run(report: &mut crate::onboard::ScanReport) {
-    if report.ledger.rule_fit().is_empty() {
+    if report.ledger.rule_fit().app_run {
         return;
     }
     let mut block = report.ledger.rule_fit().clone();

@@ -8261,10 +8261,32 @@ a bad list is not a fit, and that `null` is always safe.
   import` records such ids not judged as the run comes in, `rule_fit::mark_undecided`), an
   inspection stored in the app before rule fit, a run with no rule library (nothing is decided
   without one; a recheck with a rule library decides them) or a made-up id left only as a merged
-  place. An id is judged only when a decision says so. One exception keeps the hold clearable: a row
-  a reviewer restored from the thrown-out rows (`ENGINE_RESTORED_CAPTURE`) is never seen by rule fit
-  or a recheck (both read the stored run's kept rows), so an id with no decision on such a row alone
-  does not hold the run; the row is held until a reviewer decides it, and stays under its own name.
+  place. An id is judged only when a decision says so. One exception keeps the hold clearable: rule
+  fit and a recheck read the stored run's kept rows, so an id with no decision that only the
+  reviewer's overlay brought in does not hold the run (`rule_fit::brought_in_by_the_reviewer`): a
+  row a reviewer restored from the thrown-out rows (`ENGINE_RESTORED_CAPTURE`, held until a reviewer
+  decides it), a finding the reviewer added (`provenance` = `reviewer`) and a row whose rule id the
+  reviewer edited (#742 round 1). Each stays under the name the reviewer gave it. The add and edit
+  forms still take any rule id; refusing a new `AI-` id there was the other choice, left out so a
+  reviewer can name a problem the library has no rule for.
+* **A library rule is never a made-up name** (#742 round 1). `rule_fit::is_invented_id` is an `AI-`
+  id that is neither the engine's own (`ENGINE_MADE_IDS`) nor a library rule's (`LIBRARY_AI_IDS`,
+  the checker's own constant: today `AI-APP-NO-BROWSER-PROVIDER-CALLS-1` of the `ai-app` browser
+  provider checker). So a deterministic-only run or one the compliance gate keeps from the AI
+  review, where rule fit never runs, is not held for the library rule's rows, and the judge never
+  refiles them (`fitted_rule` reads the same test, so a stored fit on such a row is ignored).
+  `rule_id_round1_tests::no_rule_of_the_shipped_library_reads_as_made_up` loads the shipped library
+  and fails on the next library rule with an `AI-` id that is not listed.
+* **An id with no decision while the run is already held** (#742 round 1). A run stopped before
+  rule fit (spend limit, outage, a repository not inspected: the stage refuses and records nothing)
+  is held by what stopped it, and its resume (the app's "Run what remains" or `camerata inspect
+  --resume`) runs rule fit before this hold could be the last reason. So `incomplete_reasons`
+  counts an id with no decision only when nothing else holds the run, and never names a recheck as
+  the way on for such a run. An id recorded not judged is always counted. `mark_app_run` now marks
+  the block also when the stage recorded nothing, and `RuleFitBlock::is_empty` counts the mark so it
+  is saved. A run with no decision and no mark of who ran it (stored before rule fit existed) names
+  both ways, each for its kind of run (`rule_fit::HoldWay::Either`), so an app run is never sent
+  only to a recheck that refuses it.
 * **A failed call is also a failed part**: one `rule fit` entry on the report's failed parts
   (`judge::FAILED_PASS_NAME`), with the failure's class and attempts, so the failure report names it.
   A recheck with `--judge-rule-fits` redoes exactly that part: it asks about the ids left not judged
@@ -8316,7 +8338,8 @@ the recorded reasons. The same test file checks that the counts check (section 6
 package. `release_gate/rule_id_minors_tests.rs` (#742) pins an id with no decision, a made-up id left
 only as a merged place, All source rows and Ruled out, the area of a fitted place, a reviewer-edited
 category and the citation of a fitted row; `release_gate/task_minors_tests.rs` pins the one fold of
-the counts and the gate's check of ticket lead lines.
+the counts and the gate's check of ticket lead lines; `release_gate/rule_id_round1_tests.rs` pins the
+library's own `AI-` id, the way on an app run's hold names and the reviewer's own `AI-` ids.
 
 **Operator commands for a saved run:**
 
