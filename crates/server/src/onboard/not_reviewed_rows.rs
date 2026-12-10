@@ -49,7 +49,7 @@ impl ScanReport {
                 })
                 .count()
         };
-        let mut restated = self.ledger.restate_not_reviewed_rows(&findings_under);
+        let mut restated = self.ledger.restate_not_reviewed_rows(findings_under);
         for disclosure in self.failed_passes.iter_mut().filter(|f| f.scope_note) {
             let Some((rule_id, text)) = disclosure.reason.split_once(": ") else {
                 continue;
