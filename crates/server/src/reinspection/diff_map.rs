@@ -3,32 +3,26 @@
 //! A problem's line number shifts whenever code is added above it, and its file can be renamed or
 //! removed. To say "this is the same problem" or "this place was fixed" across two commits
 //! (#428, #429), the engine first has to know where the original place went. [`DiffMap`] answers
-//! that from four texts git prints for the pair of commits:
+//! that from the comparison of the two commits.
 //!
-//! - `git diff -M --unified=0 <from> <to>`: each changed file's runs of changed lines (hunks),
-//!   with renames paired;
-//! - `git diff --name-status -z -M <from> <to>`: every path the diff touches, NUL-separated so no
-//!   name is quoted. It is read by [`parse_name_status_z`], the delta rescan's reader, and must
-//!   name exactly the paths the first text names: a diff cut short between two files would
-//!   otherwise look like a smaller change;
-//! - `git diff --raw -z -M --no-abbrev <from> <to>`: each file's old and new blob ids. A block
-//!   must show changed lines exactly when its content changed, so a diff cut inside a file's
-//!   header (which can leave a block that reads as a pure rename or a mode change only) is caught,
-//!   binary files included;
-//! - `git diff --numstat -z -M <from> <to>`: how many lines each file gained and lost. The hunks
-//!   of each file must add up to them, so a diff cut between two hunks of the last file is caught.
+//! The one function that reads the repository is [`diff_map_between`] (`repo.rs`). It compares
+//! the commits in process through gitoxide (#896): no system git is started. Each changed file
+//! goes through one builder, with renames paired and its runs of changed lines (hunks) in the
+//! numbering `git diff --unified=0` prints. Every question asked of the map is pure. A case the
+//! map does not handle (a copy, the same path twice, a submodule that changed) is an error, never
+//! an empty map: an empty map says nothing changed, and a re-inspection built on it would report
+//! every problem as still open at its old place.
 //!
-//! [`DiffMap::from_git_text`] and every question asked of the map are pure. The one function that
-//! runs git is [`diff_map_between`]. Text that is malformed or cut short, or that names a case the
-//! map does not handle (a copy, the same path twice) is an error, never an empty map: an empty map
-//! says nothing changed, and a re-inspection built on it would report every problem as still
-//! open at its old place.
+//! Before #896 the map was made from four texts the system git printed. Their reader
+//! (`DiffMap::from_git_text`, in `text.rs` with `parse.rs`, `numstat.rs` and `raw.rs`) is now
+//! compiled for tests only: it is the reference the parity tests hold the gitoxide map to, and
+//! the tests of the map's questions on literal diff text build their maps with it.
 //!
 //! Paths are read the way the rest of the engine reads them: a name that is not UTF-8 is decoded
-//! lossily (as `parse_name_status_z` and the inspection's file list do), so a finding's path finds
-//! its entry. Two different names in the diff that decode to the same text are an error. A name
-//! the diff does not list cannot be checked that way: if it decodes like a listed one, it is read
-//! as that one, as the inspection's own file list already does.
+//! lossily (as the inspection's file list does), so a finding's path finds its entry. Two
+//! different names in the diff that decode to the same text are an error. A name the diff does not
+//! list cannot be checked that way: if it decodes like a listed one, it is read as that one, as the
+//! inspection's own file list already does.
 //!
 //! Every question takes a path written from the top of the repository, as git and the
 //! inspection's file list write it. A path the diff does not name is an unchanged file only when it
@@ -48,17 +42,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::limits::{LimitKey, SETTINGS_PLACE};
 
-use crate::client_source::rescan::parse_name_status_z;
-
-mod git;
+#[cfg(test)]
 mod numstat;
+#[cfg(test)]
 mod parse;
+#[cfg(test)]
 mod raw;
+mod repo;
+#[cfg(test)]
+mod text;
 
-pub use git::diff_map_between;
-
-use numstat::Counts;
-use parse::{Body, FileDiff};
+pub use repo::diff_map_between;
+#[cfg(test)]
+use text::GitTexts;
 
 /// A run of changed lines, in the numbering of `git diff --unified=0` hunk headers: `old_len`
 /// lines from `old_start` were replaced by `new_len` lines from `new_start`. A side with no lines
@@ -106,20 +102,27 @@ pub enum PathFate {
 /// Why a diff could not be turned into a map. Each reads as a plain sentence.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DiffMapError {
+    /// Malformed git diff text (the text reader, tests only since #896).
     #[error("The diff text is malformed at line {line}: {why}.")]
     Malformed { line: usize, why: String },
+    /// A malformed git name list, blob list or line counts (the text reader, tests only).
     #[error("The changed-file list is malformed: {why}.")]
     NameList { why: String },
+    /// git texts that disagree with each other (the text reader, tests only).
     #[error("The diff and the changed-file list disagree: {why}.")]
     Disagrees { why: String },
+    /// A case the map does not handle: a copy, the same path twice, two names that read the same,
+    /// a submodule that changed, hunks out of order.
     #[error("The diff cannot be mapped: {why}.")]
     Unsupported { why: String },
     #[error("{given:?} is not a full commit sha, so the commits were not compared.")]
     NotACommit { given: String },
+    /// The repository could not be read or compared (no repository, a missing commit or file
+    /// content), through gitoxide.
     #[error("git could not compare the two commits: {why}.")]
     Git { why: String },
-    /// git gave up looking for renamed files: more were removed and added than the Rename limit
-    /// setting allows. A moved file would read as removed and every problem in it as fixed.
+    /// The search for renamed files was skipped: more were removed and added than the Rename
+    /// limit setting allows. A moved file would read as removed and every problem in it as fixed.
     #[error("{}", renames_skipped(*.limit))]
     RenamesSkipped { limit: u64 },
 }
@@ -197,194 +200,83 @@ fn text(path: &[u8]) -> String {
     String::from_utf8_lossy(path).into_owned()
 }
 
-impl DiffMap {
-    /// Build the map from the four texts git prints for the same two commits. All four empty is
-    /// "nothing changed".
-    pub fn from_git_text(texts: &GitTexts<'_>) -> Result<Self, DiffMapError> {
-        let GitTexts {
-            patch,
-            name_status,
-            numstat,
-            raw,
-        } = *texts;
-        let files = parse::parse_patch(patch)?;
-        let counted = numstat::parse_numstat_z(numstat)?;
-        let expected = raw::expected_blocks(raw)?;
-        if !name_status.is_empty() && !name_status.ends_with(b"\0") {
-            return Err(DiffMapError::NameList {
-                why: "it ends in the middle of a name".into(),
-            });
+/// Builds the map one file change at a time, from either reader. It refuses what the map does not
+/// handle: the same old path twice, two files ending at one path, two different names that read
+/// the same once decoded and runs of changed lines out of order or that disagree about where the
+/// lines moved.
+#[derive(Debug, Default)]
+struct Builder {
+    map: DiffMap,
+    /// Every path of the later commit a change ends at.
+    new_paths: BTreeSet<String>,
+    /// Each name as text, and the bytes it came from: two names that read the same are refused.
+    raw_of: BTreeMap<String, Vec<u8>>,
+}
+
+impl Builder {
+    /// A name as text, read lossily as the rest of the engine reads paths.
+    fn name(&mut self, raw: &[u8]) -> Result<String, DiffMapError> {
+        let name = text(raw);
+        match self.raw_of.get(&name) {
+            Some(seen) if seen.as_slice() != raw => Err(DiffMapError::Unsupported {
+                why: format!("two different file names both read as {name}"),
+            }),
+            Some(_) => Ok(name),
+            None => {
+                self.raw_of.insert(name.clone(), raw.to_vec());
+                Ok(name)
+            }
         }
-        let listed = parse_name_status_z(name_status);
-        let mut map = DiffMap::default();
-        let mut new_paths = BTreeSet::new();
-        let mut named = std::collections::HashSet::new();
-        // Each name as text, and the bytes it came from: two names that read the same are refused.
-        let mut raw_of: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let mut as_text = |raw: &[u8]| -> Result<String, DiffMapError> {
-            let name = text(raw);
-            match raw_of.get(&name) {
-                Some(seen) if seen.as_slice() != raw => Err(DiffMapError::Unsupported {
-                    why: format!("two different file names both read as {name}"),
-                }),
-                Some(_) => Ok(name),
-                None => {
-                    raw_of.insert(name.clone(), raw.to_vec());
-                    Ok(name)
-                }
-            }
-        };
-        // What the hunks add up to for each path, keyed as the line counts are, and whether every
-        // block of that path had no body at all.
-        let mut summed: BTreeMap<String, Counts> = BTreeMap::new();
-        let mut bodiless: BTreeMap<String, bool> = BTreeMap::new();
-        // Each block, by its old and new path, and whether it shows changes.
-        let mut blocks: BTreeMap<(Option<String>, Option<String>), bool> = BTreeMap::new();
-        for FileDiff {
-            old_path,
-            new_path,
-            body,
-        } in files
-        {
-            let hunks = match &body {
-                Body::Text(hunks) => {
-                    check_hunks(hunks, old_path.as_deref().or(new_path.as_deref()))?;
-                    Some(hunks)
-                }
-                Body::Binary => None,
-            };
-            let has_body = hunks.is_none_or(|h| !h.is_empty());
-            let old_text = old_path.as_deref().map(&mut as_text).transpose()?;
-            let new_text = new_path.as_deref().map(&mut as_text).transpose()?;
-            blocks.insert((old_text, new_text), has_body);
-            let key = as_text(
-                new_path
-                    .as_deref()
-                    .or(old_path.as_deref())
-                    .unwrap_or_default(),
-            )?;
-            *bodiless.entry(key.clone()).or_insert(true) &= !has_body;
-            let counts = match hunks {
-                Some(h) => Counts::Lines {
-                    added: h.iter().map(|h| h.new_len).sum(),
-                    removed: h.iter().map(|h| h.old_len).sum(),
-                },
-                None => Counts::Binary,
-            };
-            let merged = match summed.get(&key) {
-                Some(before) => counts.plus(*before),
-                None => counts,
-            };
-            summed.insert(key, merged);
-            if let Some(new) = &new_path {
-                let new = as_text(new)?;
-                named.insert(new.clone());
-                if !new_paths.insert(new.clone()) {
-                    return Err(DiffMapError::Unsupported {
-                        why: format!("two files of the diff end at {new}"),
-                    });
-                }
-            }
-            let Some(old) = old_path else {
-                map.added.insert(as_text(&new_path.unwrap_or_default())?);
-                continue;
-            };
-            let old = as_text(&old)?;
-            named.insert(old.clone());
-            let entry = match new_path {
-                None => OldEntry::Removed,
-                Some(new) => OldEntry::Kept {
-                    new_path: as_text(&new)?,
-                    lines: match hunks {
-                        Some(h) => Lines::Hunks(h.clone()),
-                        None => Lines::BinaryChanged,
-                    },
-                },
-            };
-            if map.old.insert(old.clone(), entry).is_some() {
+    }
+
+    /// One file: added (no old path), removed (no new path) or kept at the same or a new path with
+    /// `lines` (ignored for an added or removed file).
+    fn add(
+        &mut self,
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
+        lines: Lines,
+    ) -> Result<(), DiffMapError> {
+        if let Some(new) = new {
+            let new = self.name(new)?;
+            if !self.new_paths.insert(new.clone()) {
                 return Err(DiffMapError::Unsupported {
-                    why: format!("the diff names {old} twice"),
+                    why: format!("two files of the diff end at {new}"),
                 });
             }
         }
-        if named != listed {
-            let mut missing: Vec<&String> = listed.symmetric_difference(&named).collect();
-            missing.sort();
-            let shown: Vec<&str> = missing.iter().take(5).map(|s| s.as_str()).collect();
-            return Err(DiffMapError::Disagrees {
-                why: format!(
-                    "{} path(s) are named by only one of them, among them {}",
-                    missing.len(),
-                    shown.join(", ")
-                ),
-            });
-        }
-        // Every block the blob list calls for is there, shows changes exactly when the content
-        // changed, and nothing else is there.
-        for want in expected {
-            let name = want
-                .new_path
-                .clone()
-                .or_else(|| want.old_path.clone())
-                .unwrap_or_default();
-            match blocks.remove(&(want.old_path, want.new_path)) {
-                None => {
-                    return Err(DiffMapError::Disagrees {
-                        why: format!("the diff has no block for {name}, so it was cut short"),
-                    })
-                }
-                Some(shown) if shown != want.changed => {
-                    return Err(DiffMapError::Disagrees {
-                        why: if want.changed {
-                            format!(
-                                "the content of {name} changed but the diff shows no change, so \
-                                 it was cut short"
-                            )
-                        } else {
-                            format!(
-                                "the diff shows changes in {name}, whose content did not change"
-                            )
-                        },
-                    })
-                }
-                Some(_) => {}
-            }
-        }
-        if let Some((old, new)) = blocks.into_keys().next() {
-            return Err(DiffMapError::Disagrees {
-                why: format!(
-                    "the diff has a block for {} that the blob list does not name",
-                    new.or(old).unwrap_or_default()
-                ),
-            });
-        }
-        // A binary file whose content did not change (moved, or its mode changed) has no body and
-        // is counted `-`; the blob list has already vouched that nothing in it changed.
-        let agrees = |k: &String| {
-            summed.get(k) == counted.get(k)
-                || (bodiless.get(k) == Some(&true) && counted.get(k) == Some(&Counts::Binary))
+        let Some(old_raw) = old else {
+            let added = self.name(new.unwrap_or_default())?;
+            self.map.added.insert(added);
+            return Ok(());
         };
-        if !summed.keys().chain(counted.keys()).all(agrees) {
-            let differ: Vec<&str> = summed
-                .keys()
-                .chain(counted.keys())
-                .filter(|k| !agrees(k))
-                .map(String::as_str)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .take(5)
-                .collect();
-            return Err(DiffMapError::Disagrees {
-                why: format!(
-                    "the changed lines of {} do not add up to git's line counts, so the diff \
-                     was cut short or changed",
-                    differ.join(", ")
-                ),
+        let old = self.name(old_raw)?;
+        let entry = match new {
+            None => OldEntry::Removed,
+            Some(new) => {
+                if let Lines::Hunks(hunks) = &lines {
+                    check_hunks(hunks, Some(old_raw))?;
+                }
+                OldEntry::Kept {
+                    new_path: self.name(new)?,
+                    lines,
+                }
+            }
+        };
+        if self.map.old.insert(old.clone(), entry).is_some() {
+            return Err(DiffMapError::Unsupported {
+                why: format!("the diff names {old} twice"),
             });
         }
-        Ok(map)
+        Ok(())
     }
 
+    fn finish(self) -> DiffMap {
+        self.map
+    }
+}
+
+impl DiffMap {
     /// Where the file at `old_path` in the earlier commit is in the later one.
     pub fn path_fate(&self, old_path: &str) -> Result<PathFate, LineError> {
         Ok(match self.old.get(old_path) {
@@ -562,19 +454,6 @@ fn check_hunks(hunks: &[Hunk], path: Option<&[u8]>) -> Result<(), DiffMapError> 
     Ok(())
 }
 
-/// The four texts git prints for one pair of commits, all with renames found (`-M`).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct GitTexts<'a> {
-    /// `git diff --unified=0`.
-    pub patch: &'a [u8],
-    /// `git diff --name-status -z`.
-    pub name_status: &'a [u8],
-    /// `git diff --numstat -z`.
-    pub numstat: &'a [u8],
-    /// `git diff --raw -z --no-abbrev`.
-    pub raw: &'a [u8],
-}
-
 #[cfg(test)]
 #[path = "diff_map_tests.rs"]
 mod tests;
@@ -594,3 +473,11 @@ mod property_tests;
 #[cfg(test)]
 #[path = "diff_map_git_tests.rs"]
 mod git_tests;
+
+#[cfg(test)]
+#[path = "diff_map_repo_tests.rs"]
+mod repo_tests;
+
+#[cfg(test)]
+#[path = "diff_map_parity_tests.rs"]
+mod parity_tests;

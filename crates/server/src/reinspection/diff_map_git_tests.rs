@@ -84,21 +84,15 @@ fn git_installed() -> bool {
         .is_ok()
 }
 
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn the_real_git_diff_maps_every_kind_of_change() {
-    if !git_installed() {
-        eprintln!(
-            "SKIPPED the_real_git_diff_maps_every_kind_of_change: it needs a system git, and \
-             none is installed"
-        );
-        return;
-    }
-    let (_home, _guards) = crate::test_git::isolated_git_config();
-    let tmp = tempfile::TempDir::new().expect("a folder");
-    let dir = tmp.path().join("acme-app");
-    std::fs::create_dir_all(&dir).expect("a folder");
-    git(&dir, &["init", "-q"]);
+/// Two commits in a new repository at `dir` with every kind of change the map reads: inserted,
+/// replaced and deleted lines, a rename with edits, a removed file, a mode-only change, a binary
+/// change, a binary file moved and one made executable, a type change, an empty file added, CRLF
+/// content and odd names (spaces, quotes, non-ASCII). The repository's own settings are then set
+/// to change how git prints a diff. Returns the two commit ids, oldest first. Needs the
+/// isolated git configuration ([`crate::test_git::isolated_git_config`]).
+pub(super) fn every_kind_of_change(dir: &Path) -> (String, String) {
+    std::fs::create_dir_all(dir).expect("a folder");
+    git(dir, &["init", "-q"]);
 
     write(&dir, "src/acme.rs", numbered("acme", 1..=60).as_bytes());
     write(
@@ -163,6 +157,23 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
     ] {
         git(&dir, &["config", key, value]);
     }
+    (from, to)
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_real_git_diff_maps_every_kind_of_change() {
+    if !git_installed() {
+        eprintln!(
+            "SKIPPED the_real_git_diff_maps_every_kind_of_change: it needs a system git, and \
+             none is installed"
+        );
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().expect("a folder");
+    let dir = tmp.path().join("acme-app");
+    let (from, to) = every_kind_of_change(&dir);
 
     let m = diff_map_between(&dir, &from, &to, &defaults())
         .await
