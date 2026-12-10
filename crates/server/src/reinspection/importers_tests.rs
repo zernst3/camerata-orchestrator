@@ -297,28 +297,78 @@ fn the_limit_counts_every_repository_and_refuses_past_it() {
 }
 
 #[test]
-fn the_note_names_what_was_also_read_or_that_nothing_more_was() {
+fn the_note_names_what_was_also_read_or_that_the_search_found_nothing_more() {
     assert_eq!(
         repo_note("acme/app", &search_of(3, 40)),
-        "acme/app: also read 3 files that import a changed file (120 lines), because Also read \
-         files that import a changed file was ticked."
+        format!(
+            "acme/app: also read 3 files that import a changed file (120 lines), because Also \
+             read files that import a changed file was ticked. {NOT_FOLLOWED_SENTENCE}"
+        )
     );
     assert_eq!(
         repo_note("acme/app", &search_of(1, 1)),
-        "acme/app: also read 1 file that imports a changed file (1 line), because Also read \
-         files that import a changed file was ticked."
+        format!(
+            "acme/app: also read 1 file that imports a changed file (1 line), because Also read \
+             files that import a changed file was ticked. {NOT_FOLLOWED_SENTENCE}"
+        )
     );
+    // The search can miss an importer (see NOT_FOLLOWED_SENTENCE), so the zero case says what
+    // the search found, never that no such file exists.
     assert_eq!(
         repo_note("acme/app", &ImporterSearch::default()),
-        "acme/app: no file that did not change imports a changed file, so nothing more was read."
+        format!(
+            "acme/app: the search found no file that did not change and imports a changed file, \
+             so nothing more was read. {NOT_FOLLOWED_SENTENCE}"
+        )
     );
     let mut uncovered = search_of(2, 5);
     uncovered.uncovered_changed = 4;
     assert_eq!(
         repo_note("acme/app", &uncovered),
-        "acme/app: also read 2 files that import a changed file (10 lines), because Also read \
-         files that import a changed file was ticked. The importers of 4 changed files were not \
-         looked for: the search follows Rust, TypeScript, JavaScript and Python imports only."
+        format!(
+            "acme/app: also read 2 files that import a changed file (10 lines), because Also \
+             read files that import a changed file was ticked. The importers of 4 changed files \
+             were not looked for: the search reads imports in Rust, TypeScript, JavaScript and \
+             Python files only. {NOT_FOLLOWED_SENTENCE}"
+        )
+    );
+}
+
+/// The words every ticked note ends with: what the search does not follow.
+const NOT_FOLLOWED_SENTENCE: &str = "The search follows imports inside one crate or package: \
+     Rust crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and \
+     tsconfig.json aliases; Python imports that exactly one file matches. An import through \
+     another crate's or package's name is not followed.";
+
+#[test]
+fn rust_an_import_through_a_workspace_crate_name_is_not_followed_and_the_note_says_so() {
+    // A Cargo workspace: crate b uses crate a by its package name. The search does not map a
+    // package name to its crate (#1003), so it finds no importer, and the note must say so
+    // rather than claim that no file imports the changed one.
+    let current = [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/a\", \"crates/b\"]\n",
+        ),
+        ("crates/a/Cargo.toml", "[package]\nname = \"a\"\n"),
+        ("crates/a/src/lib.rs", "pub mod money;\n"),
+        ("crates/a/src/money.rs", "pub fn total() -> u32 { 0 }\n"),
+        ("crates/b/Cargo.toml", "[package]\nname = \"b\"\n"),
+        (
+            "crates/b/src/cart.rs",
+            "use a::money::total;\npub fn cart() -> u32 { total() }\n",
+        ),
+    ];
+    let search = direct_importers(&repo(&current), &changed(&["crates/a/src/money.rs"]));
+    assert!(search.importers.is_empty(), "{:?}", search.importers);
+    let note = repo_note("acme/app", &search);
+    assert!(
+        note.starts_with("acme/app: the search found no file"),
+        "the zero case says what the search found: {note}"
+    );
+    assert!(
+        note.contains("An import through another crate's or package's name is not followed."),
+        "the note states the gap: {note}"
     );
 }
 

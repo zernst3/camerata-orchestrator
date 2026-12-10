@@ -44,6 +44,15 @@ pub const SETTING_LABEL: &str = "Also read files that import a changed file";
 /// The languages whose imports the search follows, as a sentence names them.
 pub const COVERED_LANGUAGES: &str = "Rust, TypeScript, JavaScript and Python";
 
+/// What the search follows and what it does not, as every ticked note ends. The search drops
+/// any import it cannot resolve to one file, so a file can import a changed file and still not
+/// be found; the note says so instead of claiming no such file exists. Following workspace
+/// crate names and monorepo package names is #1003.
+pub const NOT_FOLLOWED: &str = "The search follows imports inside one crate or package: Rust \
+     crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and \
+     tsconfig.json aliases; Python imports that exactly one file matches. An import through \
+     another crate's or package's name is not followed.";
+
 /// One file that did not change and imports a changed file directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Importer {
@@ -144,13 +153,15 @@ pub fn within_limit(found: &BTreeMap<String, ImporterSearch>, limit: u64) -> Res
     ))
 }
 
-/// The note one repository's search adds to the re-inspection: what was also read (or that
-/// nothing more was) and, when it applies, how many changed files had no importer search.
+/// The note one repository's search adds to the re-inspection: what was also read (or that the
+/// search found nothing more), how many changed files had no importer search when it applies,
+/// and what the search does not follow ([`NOT_FOLLOWED`]).
 pub fn repo_note(repo: &str, search: &ImporterSearch) -> String {
     let n = search.importers.len();
     let mut note = if n == 0 {
         format!(
-            "{repo}: no file that did not change imports a changed file, so nothing more was read."
+            "{repo}: the search found no file that did not change and imports a changed file, so \
+             nothing more was read."
         )
     } else {
         let (that, verb) = if n == 1 {
@@ -166,11 +177,13 @@ pub fn repo_note(repo: &str, search: &ImporterSearch) -> String {
     };
     if search.uncovered_changed > 0 {
         note.push_str(&format!(
-            " The importers of {} were not looked for: the search follows {COVERED_LANGUAGES} \
-             imports only.",
+            " The importers of {} were not looked for: the search reads imports in \
+             {COVERED_LANGUAGES} files only.",
             changed_files(search.uncovered_changed)
         ));
     }
+    note.push(' ');
+    note.push_str(NOT_FOLLOWED);
     note
 }
 

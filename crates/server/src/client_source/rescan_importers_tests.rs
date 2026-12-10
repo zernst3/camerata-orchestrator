@@ -219,7 +219,11 @@ async fn ticked_the_rescan_also_reads_the_importer_and_says_so() {
     assert!(
         notes.contains(
             &"acme/app: also read 1 file that imports a changed file (6 lines), because Also \
-              read files that import a changed file was ticked."
+              read files that import a changed file was ticked. The search follows imports \
+              inside one crate or package: Rust crate::, self:: and super:: paths; TypeScript \
+              and JavaScript relative paths and tsconfig.json aliases; Python imports that \
+              exactly one file matches. An import through another crate's or package's name is \
+              not followed."
                 .to_string()
         ),
         "{notes:?}"

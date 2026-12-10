@@ -2468,9 +2468,14 @@ machine**. Findings, the review screen and every export stay; only the code goes
   keeps the findings for everything else. **Full re-inspection** runs the whole scan again.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
-  It follows Rust, TypeScript, JavaScript and Python imports. The started rescan's header adds
-  "plus 3 files that import a changed file (120 lines)", the report's message names them per
-  repository, and the PDF cover says how many of the files re-audited were read for that reason.
+  The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
+  package: Rust `crate::`, `self::` and `super::` paths; TypeScript and JavaScript relative paths
+  and `tsconfig.json` aliases; Python imports that exactly one file matches. An import through
+  another crate's or package's name (a Cargo workspace crate, a monorepo package) is not
+  followed yet (#1003), so a file can import a changed file and still not be read; the report
+  says so. The started rescan's header adds "plus 3 files that import a changed file (120
+  lines)", the report's message says how many were read per repository and how many lines they
+  hold, and the PDF cover says how many of the files re-audited were read for that reason.
   Past the **Importer files** limit (Settings, This project, Limits) the rescan does not start and
   says so. A unit's own **Rescan changes for** a repository (the Fix verification) never offers
   the box.

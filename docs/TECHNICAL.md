@@ -9737,7 +9737,10 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases;
   named, default, namespace, side-effect and type-only imports, re-exports, `import()` and
   `require()`), Python (relative imports and dotted absolute imports that exactly one file
-  matches). An external package or an ambiguous specifier adds nothing. A changed file in another
+  matches). An external package or an ambiguous specifier adds nothing. Not followed, so the
+  search can miss a real importer: an import through another crate's or package's name (a Cargo
+  workspace crate's `[package] name`, a monorepo package name; #1003), a Rust 2018 unprefixed
+  in-scope path, a `tsconfig.json` `extends` and a Python module more than one file could be. A changed file in another
   language that `onboard::propose::lang_for_ext` knows (Go, Java and the rest) is counted as
   `uncovered_changed` and the note says its importers were not looked for.
 - **Read set.** Ticked, each repository whose changes could be listed reads `changed ∪
@@ -9756,8 +9759,15 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   reason: "imports a changed file", imports }] }` (`null` unticked). Each repository adds a note to
   the run, which becomes the report's message: "acme/app: also read 3 files that import a changed
   file (120 lines), because Also read files that import a changed file was ticked." or "acme/app:
-  no file that did not change imports a changed file, so nothing more was read.", plus the
-  uncovered sentence when it applies. The job's `DeltaRetest` carries the count, and before the run
+  the search found no file that did not change and imports a changed file, so nothing more was
+  read.", plus the uncovered sentence when it applies, and every ticked note ends with
+  `importers::NOT_FOLLOWED`: "The search follows imports inside one crate or package: Rust
+  crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and tsconfig.json
+  aliases; Python imports that exactly one file matches. An import through another crate's or
+  package's name is not followed." The zero case says what the search found, never that no such
+  file exists, because the search drops what it cannot resolve. The note gives a count and a line
+  total per repository, not paths: the per-file list with its reason is in the response only, and
+  the Pre-flight's "Show files" list is #421's. The job's `DeltaRetest` carries the count, and before the run
   is saved the ledger records it on the incremental record (`ScanLedger::note_importers_read`,
   `IncrementalCarry::importers_read`), so the cover sentence of the PDF and the JSON export reads
   "12 files re-audited this run. 3 files of them did not change and were read because they import
