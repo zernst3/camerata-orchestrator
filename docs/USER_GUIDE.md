@@ -405,9 +405,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    repository's local folder. Such a folder needs attention: opening the project pauses it, and the
    **Link this project's repo** dialog says "The saved folder /work/acme-widgets/src/api is inside the
    repository at /work/acme-widgets, not its root. Select existing clone... and pick
-   /work/acme-widgets." Under **Rules**, the repo health panel shows the same line with **Resolve…**
-   in place of **Select existing clone...**. Picking the root follows the rules above, so it asks
-   first when another project has the repository. Until it is resolved an inspection of that
+   /work/acme-widgets." A paused project shows no tab until it is linked, so click **Link repo**,
+   then **Select existing clone...** and pick the root. Wherever the repo health panel is shown it
+   draws the same line, with **Resolve…** in place of **Select existing clone...**. Picking the root
+   follows the rules above, so it asks first when another project has the repository, and the
+   project is no longer paused once it is saved. Until it is resolved an inspection of that
    repository is refused with a sentence that names the root; with **allow partial** the report
    lists the repository as not inspected, for the same reason. On the command line,
    `camerata repo-health` shows the same check for every project in the app (or one, with

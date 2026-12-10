@@ -5,10 +5,12 @@
 //! `docs/notes` inside the seed's clone, as such a build left it (the app's routes refuse to save
 //! one now). Then:
 //!
-//! - opening the project pauses it, and the readiness modal names the saved folder and the root;
-//! - Rules, repo health shows the repo as needing attention, naming the root;
-//! - **Resolve…** to the root asks first, naming the other project that has `acme/portal`, and
-//!   **Change for all** saves the root: every repo path resolves again.
+//! - opening the project pauses it, and the **Link this project's repo** dialog names the saved
+//!   folder and the root (a paused project shows no tab's view, so this dialog is where it is
+//!   fixed; the repo health panel's own **Resolve…** is covered by its real-component test);
+//! - **Select existing clone…** with the root asks first, naming the other project that has
+//!   `acme/portal`, and **Change for all** saves the root: the project is no longer paused and
+//!   Rules, repo health shows every repo path resolving.
 
 use std::path::{Path, PathBuf};
 
@@ -60,7 +62,7 @@ fn health_row(stack: &Stack) -> Value {
 }
 
 #[test]
-fn a_saved_subfolder_needs_attention_and_resolve_to_the_root_asks_first() {
+fn a_saved_subfolder_pauses_the_project_naming_the_root_and_linking_the_root_asks_first() {
     let stack = Stack::open_app_with(Seed::Base, save_subfolder);
     let root: PathBuf = std::fs::canonicalize(&stack.clone).expect("the seeded clone is on disk");
     let sub = Path::new(
@@ -80,11 +82,6 @@ fn a_saved_subfolder_needs_attention_and_resolve_to_the_root_asks_first() {
         root.display()
     );
     stack.wait_text(".readiness-modal .readiness-repo-not-root", &line);
-    stack.click(".readiness-modal button", "Dismiss (stay paused)");
-    stack.wait_for(
-        "the modal to close",
-        "document.querySelector('.readiness-modal') === null",
-    );
 
     // Another project has acme/portal, so changing its folder asks first. Making a project opens
     // it on the server; the page is still on Acme Portal, so open Acme Portal there again.
@@ -99,16 +96,11 @@ fn a_saved_subfolder_needs_attention_and_resolve_to_the_root_asks_first() {
     );
     assert_eq!(status, 200, "Acme Portal is made the open project: {body}");
 
-    // Rules, repo health: the repo needs attention, the root is named.
-    stack.open_screen(&RULES);
-    stack.wait_text(".repo-health-warn-h", "1 repo path(s) need resolving");
-    stack.wait_text(".repo-health-not-root", &line);
-
-    // Resolve… to the root asks first; Change for all saves it.
+    // Select existing clone… with the root asks first; Change for all saves it.
     stack.script_platform(&json!({ "folders": [root] }));
-    stack.click(".repo-health-row button", "Resolve\u{2026}");
+    stack.click(".readiness-modal button", "Select existing clone\u{2026}");
     stack.wait_text(
-        ".repo-path-notice",
+        ".readiness-modal .repo-path-notice",
         &format!("This changes the local folder of acme/portal for: {OTHER_PROJECT}."),
     );
     assert_eq!(
@@ -116,7 +108,17 @@ fn a_saved_subfolder_needs_attention_and_resolve_to_the_root_asks_first() {
         Some(sub.to_string_lossy().as_ref()),
         "nothing is saved before the confirm"
     );
-    stack.click(".repo-path-notice button", "Change for all");
+    stack.click(
+        ".readiness-modal .repo-path-notice button",
+        "Change for all",
+    );
+    stack.wait_for(
+        "the modal to close",
+        "document.querySelector('.readiness-modal') === null",
+    );
+
+    // The project is no longer paused: Rules, repo health shows every repo path resolving.
+    stack.open_screen(&RULES);
     stack.wait_text(".repo-health-ok", "All 1 repo path(s) resolve");
     let row = health_row(&stack);
     assert_eq!(row["resolved"], true, "{row}");
