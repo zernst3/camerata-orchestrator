@@ -7869,7 +7869,17 @@ on purpose, because a check that calls the code it checks proves nothing.
   every Fix), `merge_places_where` (the stored places and the export's carriers: the groups of two
   or more rows, in key order), `PlaceMergeBlock::of` (the places out of the ledger block) and the
   "three things" box (the class of each place of the matrix) all go through it. The gate's recount
-  (`release_gate/counts_check.rs`) keys and tallies the package's JSON rows itself.
+  (`release_gate/counts_check.rs`) keys and tallies the package's JSON rows itself. So does the
+  gate's check of the severity by effort matrix (#850, `release_gate/grid_places.rs`, run from
+  `consistency::pdf_count_reconciliation_problems`): it groups `json/all-findings.json` with the
+  gate's own key (`counts_check::place_key_of`) and class (`counts_check::place_rank`), never with
+  the producer's `report_export::problem_places`, because a gate that borrows the producer's
+  grouping agrees with a grid built from a grouping bug. At each severity the grid must hold
+  exactly the gate's places for action, each once, not only the right number of them: a grid that
+  files a held row under the wrong place keeps every count and is still refused.
+  `release_gate/own_grouping_tests.rs` plants that grouping difference and scans the gate's
+  production sources for a call to any producer grouping (`problem_places`, `places_of`,
+  `group_by_place`, `class_of_place`, `class_of_fix`).
 - **The class.** `FixClass` is the one class of a place and of a Fix: `Order(First | Next | Later)`,
   `NeedsDecision`, `InformationOnly`, `AcceptedRisk`. A place takes it from its rows by the fail
   closed precedence of `class_of_place` (a held row first, then the earliest order, then
@@ -7885,7 +7895,13 @@ on purpose, because a check that calls the code it checks proves nothing.
   (`xlsx_export/sheets.rs::row_is_to_do`, which the Fix facts also read); to do decides what the Fix
   plan, the tickets and the Fix counts list. The places of a Fix that are still to do are its
   `to_do` sites and `to_do_places` (the PDF data's `to_do_places`). The Fix plan's decision word
-  Open (a rule with a place nobody has decided) is a client word and is unchanged.
+  Open (a rule with a place nobody has decided) is a client word and is unchanged. The gate's own
+  copies use the same word (#850): the worst severity still to do of a Fix is `held.to_do` in
+  `counts_check.rs`, and the rows and advisories still to do are `is_to_do`, `to_do_rows` and
+  `to_do_deps` in `tasks_check.rs`. The executive summary's legacy row tally `open` (rows with no
+  ruling or a Confirmed one, less the held rows) had no reader (no client sentence, no template
+  line, no machine file) and is removed from the PDF data; `json/all-findings.json`'s summary had
+  already dropped it.
 - **Drift.** `report_export/count_surfaces_drift_tests.rs` exports the sample inspection, the
   full-size rehearsal's saved report and the two model stages saved runs, takes every number, every
   text holding a digit and every Fix order or class word from the PDF data, `json/inspection.json`
