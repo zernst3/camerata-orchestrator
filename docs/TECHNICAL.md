@@ -9761,7 +9761,7 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   is saved the ledger records it on the incremental record (`ScanLedger::note_importers_read`,
   `IncrementalCarry::importers_read`), so the cover sentence of the PDF and the JSON export reads
   "12 files re-audited this run. 3 files of them did not change and were read because they import
-  a changed file. 340 files not re-audited; ..." Unticked, every one of these is as before. The
+  a changed file. ..." Unticked, every one of these is as before. The
   app's started-rescan header adds ", plus N files that import a changed file (L lines)"
   (`camerata_ui_core::source::delta_header_with_importers`).
 - **Not built here.** The re-inspection Pre-flight's "What will be read" line and its estimate
