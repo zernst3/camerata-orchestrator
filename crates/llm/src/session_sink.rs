@@ -35,7 +35,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 mod list_lock;
-pub use list_lock::{hooks as list_hooks, list_lock_path, ListLock, ListPoint, ListRole};
+pub use list_lock::{
+    calls_lock_path, hooks as list_hooks, list_lock_path, CallInFlight, DeleteLocks, ListLock,
+    ListPoint, ListRole,
+};
 
 /// One Claude Code session Camerata created through a CLI-backend model call.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -183,7 +186,11 @@ impl SessionSink {
     /// line is written, flushed and synced to the disk, and only then does this return `Ok`, so
     /// a crash after the call is made cannot lose the id. An `Err` means the call must not be
     /// made. Without a list on disk this is [`Self::record`].
-    pub fn try_record(&self, session: ModelSession) -> Result<(), SessionListError> {
+    ///
+    /// The returned [`CallInFlight`] marks the call running on its list (#1000): hold it until the
+    /// call's process is gone, so a deletion of the list waits for the session file it writes.
+    pub fn try_record(&self, session: ModelSession) -> Result<CallInFlight, SessionListError> {
+        let mut in_flight = CallInFlight::none();
         match &self.journal {
             None => {}
             Some(Journal::Refused(why)) => return Err(SessionListError(why.clone())),
@@ -198,12 +205,28 @@ impl SessionSink {
                 } else {
                     ListLock::for_writer_in_existing_folder(path)
                 };
-                let _held = held.map_err(|e| {
+                let held = held.map_err(|e| {
                     SessionListError(format!(
                         "the list of Claude Code sessions for this run could not be written to \
                          {} (its lock could not be taken: {e})",
                         path.display()
                     ))
+                })?;
+                // In flight before the id is listed (#1000): a call refused here leaves no id on
+                // the list, and a deletion that waits for the calls waits for this one.
+                let call = held.start_call().map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::WouldBlock {
+                        SessionListError(format!(
+                            "the list of Claude Code sessions at {} is being deleted right now",
+                            path.display()
+                        ))
+                    } else {
+                        SessionListError(format!(
+                            "the list of Claude Code sessions for this run could not be written \
+                             to {} (its calls could not be marked: {e})",
+                            path.display()
+                        ))
+                    }
                 })?;
                 append_synced(path, &session, *create_folder).map_err(|e| {
                     SessionListError(format!(
@@ -212,10 +235,11 @@ impl SessionSink {
                         path.display()
                     ))
                 })?;
+                in_flight = call;
             }
         }
         self.record(session);
-        Ok(())
+        Ok(in_flight)
     }
 
     /// Every session recorded so far, oldest first. The sink keeps its contents.

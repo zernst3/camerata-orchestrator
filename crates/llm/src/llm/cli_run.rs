@@ -943,32 +943,40 @@ impl Llm {
         // times out or is killed has still written (part of) a session file, and "delete the
         // client's source" must be able to find it. Every attempt is its own session.
         let session_id = new_session_id();
+        // The call stays in flight on its list until the end of this attempt, when its process
+        // has exited or been killed (#1000): a delete of the list waits for it, so the session
+        // file the process writes is never left behind a removed list. Declared before the child
+        // so it is dropped after it.
+        let mut _in_flight = None;
         if let Some(sink) = &self.sessions {
             let cwd = spawn_dir(req);
             // On the run's list on disk before the call is made (#889): when it cannot be
             // written the call does not go, because a session file nobody can find would
             // outlive "Delete source".
-            if let Err(why) = sink.try_record(ModelSession {
+            match sink.try_record(ModelSession {
                 session_id: session_id.clone(),
                 cwd: cwd.to_string_lossy().into_owned(),
                 created_at: now_rfc3339(),
             }) {
-                let message = format!(
-                    "This call was not made: {why}. Nothing was sent to the model. Make the \
+                Ok(call) => _in_flight = Some(call),
+                Err(why) => {
+                    let message = format!(
+                        "This call was not made: {why}. Nothing was sent to the model. Make the \
                      state folder writable and run it again."
-                );
-                let err = cli_failure(
-                    model,
-                    crate::failure::FailureClass::Io,
-                    false,
-                    message,
-                    None,
-                    "",
-                );
-                let record = crate::failure::call_failure_of(&err)
-                    .and_then(|f| f.attempts.first().cloned())
-                    .unwrap_or_default();
-                return Step::Stop { record, last: err };
+                    );
+                    let err = cli_failure(
+                        model,
+                        crate::failure::FailureClass::Io,
+                        false,
+                        message,
+                        None,
+                        "",
+                    );
+                    let record = crate::failure::call_failure_of(&err)
+                        .and_then(|f| f.attempts.first().cloned())
+                        .unwrap_or_default();
+                    return Step::Stop { record, last: err };
+                }
             }
         }
         // Held to the end of this attempt (success, error, timeout, kill): the system prompt's

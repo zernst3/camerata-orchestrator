@@ -49,6 +49,8 @@ pub mod status;
 pub mod storage;
 
 #[cfg(test)]
+mod calls_in_flight_tests;
+#[cfg(test)]
 mod current_folder_tests;
 #[cfg(test)]
 mod delete_tests;

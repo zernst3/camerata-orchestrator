@@ -95,6 +95,7 @@ impl WriteUnderWay {
             std::thread::spawn(move || {
                 SessionSink::journaled(list)
                     .try_record(session(id))
+                    .map(drop)
                     .map_err(|e| e.to_string())
             })
         };
@@ -146,7 +147,10 @@ impl WriteDuringRemoval {
                     let said = said.clone();
                     let sink = sink.clone();
                     *writer.lock().unwrap() = Some(std::thread::spawn(move || {
-                        let out = sink.try_record(session(id)).map_err(|e| e.to_string());
+                        let out = sink
+                            .try_record(session(id))
+                            .map(drop)
+                            .map_err(|e| e.to_string());
                         let _ = said.send("done");
                         out
                     }));

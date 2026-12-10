@@ -935,3 +935,44 @@ cat > /dev/null
     assert!(format!("{err:#}").contains("there is no place for the list"));
     assert!(!fake.dir.join("ran.txt").exists());
 }
+
+/// #1000: a model call stays in flight on its list until its `claude` process is gone, so a
+/// delete of the list (which waits for the calls in flight) never removes the list while the
+/// process can still write its session file. The stand-in marks that it ran; the call's end is
+/// observed through the list's hook, and by then the stand-in must have run.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_call_stays_in_flight_on_its_list_until_its_process_is_gone() {
+    let fake = FakeClaude::new(
+        "in-flight",
+        r#"#!/bin/sh
+cat > /dev/null
+touch "$(dirname "$0")/ran.txt"
+printf '%s\n' '{"type":"result","is_error":false,"result":"OK","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
+"#,
+    );
+    let _env = fake_cli_env(&fake.dir, 5);
+    let list = fake.dir.join("list.jsonl");
+    let ran = fake.dir.join("ran.txt");
+    let seen_at_end: std::sync::Arc<std::sync::Mutex<Vec<bool>>> = Default::default();
+    let _hook = {
+        let seen_at_end = seen_at_end.clone();
+        let ran = ran.clone();
+        crate::session_sink::list_hooks::set(&list, move |point| {
+            if point == crate::session_sink::ListPoint::CallEnded {
+                seen_at_end.lock().unwrap().push(ran.exists());
+            }
+        })
+    };
+    let llm = cli_llm().with_session_sink(SessionSink::journaled(&list));
+
+    llm.complete(LlmRequest::new("a prompt").with_model("claude-sonnet-5-5"))
+        .await
+        .expect("fake claude answers");
+
+    assert_eq!(
+        *seen_at_end.lock().unwrap(),
+        [true],
+        "the one call ended on its list only after its process had run"
+    );
+}
