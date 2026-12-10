@@ -40,6 +40,14 @@ fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
     }
 }
 
+/// `finding` as the AI pass proposes it (an AI-tier row, which the triage log counts).
+fn proposed(finding: Finding) -> Finding {
+    Finding {
+        confidence: Some("high".to_string()),
+        ..finding
+    }
+}
+
 /// `s` percent-encoded for a path segment or a query value (a site key holds NUL bytes).
 pub(super) fn enc(s: &str) -> String {
     s.bytes()
@@ -64,8 +72,9 @@ pub(super) fn inspection(pid: &str, finding: Finding, started: &str) -> Inspecti
     InspectionEntry::from_report(pid, report, InspectionKind::Full)
 }
 
-/// A project with an earlier inspection (one SEC-1 row) and the latest (one SEC-2 row), a site
-/// decision and an edit on the latest row, made the way the review screen makes them.
+/// A project with an earlier inspection (one SQL concatenation row) and the latest (one command
+/// injection row), a site decision and an edit on the latest row, made the way the review screen
+/// makes them.
 pub(super) struct Fixture {
     pub state: AppState,
     pub app: axum::Router,
@@ -84,21 +93,44 @@ impl Fixture {
             .create("Acme", vec![REPO.to_string()])
             .unwrap()
             .id;
+        // Both inspections kept the rules they ran with, as a real run does, so their exports
+        // are not refused for want of them (#560).
+        let (digest, bytes) = crate::run_store::rule_snapshot::encode(
+            crate::export_rules::test_support::bundled_rules(),
+        );
+        state
+            .inspections
+            .keep_rule_snapshot(&digest, &bytes)
+            .unwrap();
+        let kept = |mut entry: InspectionEntry| {
+            entry.rule_digest = Some(digest.clone());
+            entry
+        };
         let earlier = state
             .inspections
-            .append(inspection(
+            .append(kept(inspection(
                 &pid,
-                row("SEC-1", "src/a.rs", 10, "let a = secret_a();"),
+                proposed(row(
+                    "SEC-NO-RAW-SQL-CONCAT-1",
+                    "src/a.rs",
+                    10,
+                    "let a = secret_a();",
+                )),
                 "2026-11-01T10:00:00Z",
-            ))
+            )))
             .unwrap();
         let latest = state
             .inspections
-            .append(inspection(
+            .append(kept(inspection(
                 &pid,
-                row("SEC-2", "src/b.rs", 20, "let b = secret_b();"),
+                proposed(row(
+                    "SEC-NO-COMMAND-INJECTION-1",
+                    "src/b.rs",
+                    20,
+                    "let b = secret_b();",
+                )),
                 "2026-11-08T10:00:00Z",
-            ))
+            )))
             .unwrap();
         let app = router(state.clone());
         let mut fx = Self {
@@ -116,7 +148,7 @@ impl Fixture {
                 &format!("/api/projects/{}/decisions", fx.pid),
                 Some(json!({
                     "scope": "site", "key": fx.latest_key(), "state": "ignored",
-                    "reason": "accepted for now", "decided_by": "zach"
+                    "reason": "accepted for now", "decided_by": "reviewer"
                 })),
             )
             .await;
@@ -128,7 +160,7 @@ impl Fixture {
                 &format!("/api/projects/{}/edits", fx.pid),
                 Some(json!({
                     "key": fx.latest_key(), "field": "headline", "new": "A clearer headline",
-                    "reason": "plainer words", "by": "zach"
+                    "reason": "plainer words", "by": "reviewer"
                 })),
             )
             .await;
@@ -214,7 +246,9 @@ impl Fixture {
             .replace(":edit_id", &self.edit_id)
             .replace(":ruling_id", "std-none");
         let mut query: Vec<String> = match route.path {
-            "/api/projects/:id/review/sites" => vec!["node=rule%3ASEC-1".to_string()],
+            "/api/projects/:id/review/sites" => {
+                vec!["node=rule%3ASEC-NO-RAW-SQL-CONCAT-1".to_string()]
+            }
             "/api/projects/:id/chat/finding" => vec![format!("key={}", enc(&self.earlier_key()))],
             _ => Vec::new(),
         };
@@ -244,7 +278,7 @@ impl Fixture {
                 right: true,
                 wrong: None,
                 correction: None,
-                by: "zach".to_string(),
+                by: "reviewer".to_string(),
             }),
             "/api/projects/:id/escalation-budget/preview"
             | "/api/projects/:id/escalation-budget" => {
@@ -258,7 +292,7 @@ impl Fixture {
                 key,
                 state: DecisionState::Confirmed,
                 reason: String::new(),
-                decided_by: "zach".to_string(),
+                decided_by: "reviewer".to_string(),
                 needed_me: None,
                 sample_verdict: None,
                 except: Vec::new(),
@@ -277,7 +311,7 @@ impl Fixture {
             }),
             "/api/projects/:id/standards" => json!(PostStandardReq {
                 repo: REPO.to_string(),
-                rule_id: "SEC-2".to_string(),
+                rule_id: "SEC-NO-COMMAND-INJECTION-1".to_string(),
                 choice: StandardChoice::LeaveToClient,
                 reason: "the client decides".to_string(),
             }),
@@ -287,14 +321,14 @@ impl Fixture {
                 field: EditField::Severity,
                 new: "low".to_string(),
                 reason: "only reachable in tests".to_string(),
-                by: "zach".to_string(),
+                by: "reviewer".to_string(),
                 run_id: String::new(),
             }),
             "/api/projects/:id/edits/split" => json!(SplitReq {
                 keys: vec![key],
                 subgroup: "Reads".to_string(),
                 reason: "a different cause".to_string(),
-                by: "zach".to_string(),
+                by: "reviewer".to_string(),
             }),
             "/api/projects/:id/edits/:edit_id/reapply" => json!(ReapplyReq::default()),
             "/api/projects/:id/edits/:edit_id/discard" => json!(DiscardReq::default()),
@@ -302,7 +336,7 @@ impl Fixture {
                 repo: REPO.to_string(),
                 path: "src/b.rs".to_string(),
                 line: 21,
-                rule_id: "SEC-2".to_string(),
+                rule_id: "SEC-NO-COMMAND-INJECTION-1".to_string(),
                 severity: "high".to_string(),
                 snippet: "let c = secret_c();".to_string(),
                 headline: "Another secret read".to_string(),
@@ -311,13 +345,13 @@ impl Fixture {
                 kind: Some(camerata_api_types::audit::FindingKind::Defect),
                 category: None,
                 reason: "seen in review".to_string(),
-                by: "zach".to_string(),
+                by: "reviewer".to_string(),
             }),
             "/api/projects/:id/merge" => json!(MergeReq {
                 key,
                 target: self.earlier_key(),
                 reason: "the same problem".to_string(),
-                by: "zach".to_string(),
+                by: "reviewer".to_string(),
             }),
             "/api/projects/:id/audit-report" | "/api/projects/:id/product-export" => json!({}),
             other => panic!("no body written for {} {other}", route.method),
@@ -375,10 +409,9 @@ fn served_the_earlier(path: &str, fx: &Fixture, status: StatusCode, body: &Value
             assert_eq!(status, StatusCode::OK, "{body}");
         }
         "/api/projects/:id/triage-log.csv" => {
-            if status == StatusCode::OK {
-                assert!(text.contains("SEC-1"), "{text}");
-                assert!(!text.contains("SEC-2"), "{text}");
-            }
+            assert_eq!(status, StatusCode::OK, "{text}");
+            assert!(text.contains("SEC-NO-RAW-SQL-CONCAT-1"), "{text}");
+            assert!(!text.contains("SEC-NO-COMMAND-INJECTION-1"), "{text}");
         }
         _ => {}
     }
@@ -605,7 +638,12 @@ async fn reading_an_earlier_inspections_engine_check_lane_records_no_draw() {
         .create("Acme", vec![REPO.to_string()])
         .unwrap()
         .id;
-    let mut flagged = row("SEC-1", "tests/a.rs", 10, "let a = secret_a();");
+    let mut flagged = row(
+        "SEC-NO-RAW-SQL-CONCAT-1",
+        "tests/a.rs",
+        10,
+        "let a = secret_a();",
+    );
     flagged.in_test = true;
     let earlier = state
         .inspections
@@ -641,7 +679,7 @@ async fn reading_an_earlier_inspections_engine_check_lane_records_no_draw() {
             &format!("/api/projects/{pid}/decisions"),
             Some(json!({
                 "scope": "site", "key": key, "state": "false_positive",
-                "reason": "test code only", "decided_by": "zach"
+                "reason": "test code only", "decided_by": "reviewer"
             })),
         )
         .await;
