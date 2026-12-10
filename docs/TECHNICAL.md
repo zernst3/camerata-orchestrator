@@ -9039,8 +9039,10 @@ git steps go through `GitRemotes`, which tests point at local bare repositories.
 the platform data directory for the state folder (`camerata/` is appended to both); `AppState::from_data_dir` is the restart seam.
 
 **Reading code for a finding** (`read.rs`, `onboard/finding_context.rs`): from the inspected commit
-through git objects (`git cat-file blob <sha>:<path>`, size-capped and redacted), never the working
-tree, so a finding shows the code the inspection saw. Statuses added to the contract:
+through git objects, read in process by gitoxide (`read_git_blob_at`, #733: the commit's tree walked
+one stored name at a time, a regular file only, the size taken from the object header before the
+blob is read, then redacted), never the working tree, so a finding shows the code the inspection
+saw. Statuses added to the contract:
 `source_deleted` (with the date) and `commit_unavailable` (the one labelled working-tree fallback).
 Responses are `Cache-Control: no-store`.
 
@@ -9062,12 +9064,22 @@ blocking pool under timeouts; if the block and highlight stage is slow the lines
 (`skipped`, no `block`). Read-only; `no-store`.
 
 **Symbol references for the code viewer** (`GET /api/onboard/symbol-refs?repo&symbol[&sha][&project]`,
-`onboard/symbol_refs.rs`): one read-only `git grep -z -n -w -I -F --no-color --no-recurse-submodules
--e <symbol> <sha> --` in the repo dir (no shell; the symbol follows `-e`, so a leading `-` is a
-pattern character, and `-F` makes a `.` a dot). It goes through the same `source_for_read` as
-source-file (exact `owner/name` a project owns, 40-hex sha, a deleted source answers
-`source_deleted` before any process is started) and the same status words and source labels. It
-runs through the one shared `workspace::git_command` builder (below) and the read gate. The
+`onboard/symbol_refs.rs`): one read-only search with the rules of `git grep -z -n -w -I -F
+--no-color --no-recurse-submodules -e <symbol> <sha> --` in the repo dir, made in process through
+gitoxide (`onboard/symbol_search.rs`, #734; no process, no shell). It produces git grep's own output
+bytes, so the parser and every limit below are those of the command it replaced. Kept from git
+grep: at a commit every regular file of the tree, in the working tree every regular file of the
+index read from disk (assume-unchanged from the index, skip-worktree not searched, a file gone or
+no longer regular skipped); links, submodules and untracked files never count; no fallback to a
+plain folder; from a folder inside the repository only that folder, paths relative to it; path
+order. Binary (`-I`): the `diff` attribute first (`diff` text, `-diff` or `binary` binary, a driver
+name per `diff.<name>.binary`), else a NUL in the first 8000 bytes. Whole word (`-w -F`): lines
+split at LF; an occurrence counts when the bytes either side are not ASCII letters, digits or `_`;
+after a failed one the search resumes past the next non-word byte, as git's loop does (a `.` is a
+dot and a leading `-` a character). It goes through the same `source_for_read` as source-file
+(exact `owner/name` a project owns, 40-hex sha, a deleted source answers `source_deleted` before
+any search is started) and the same status words and source labels. It takes a read gate slot
+(below) that moves into the walk and is released when the walk ends. The
 symbol rule (`camerata_api_types::symbol::is_valid_symbol`, shared with the UI) is 1 to 128 bytes of
 letters, digits and `_ $ - . :` with at least one letter, digit or `_`; anything else is a 400
 `invalid_symbol` before anything is read. Response: `{status, source?, commit?, head_differs?,
@@ -9075,9 +9087,10 @@ reason?, symbol, hits: [{path, line, text}], more}`. `ok` is a search at the ins
 (`source: "git"`) or, when the inspection recorded no commit, of the working tree
 (`source: "working_tree"`); `commit_unavailable` (object missing) means the working tree WAS
 searched in its place and says so; `source_deleted`; `file_missing` (no project owns the repo or
-no folder); `unavailable` (`FindingContextOutcome::SearchFailed`: git would not start, not a
-repository, an error exit; or `Busy`: no read slot freed in 3 s; no `source`, `hits: []`);
-`too_large` (`SearchTooSlow`: over 15 s; no `source`, `hits: []`). The UI treats `unavailable`
+no folder); `unavailable` (`FindingContextOutcome::SearchFailed`: not a repository, an index or
+object that could not be read; or `Busy`: no read slot freed in 3 s; no `source`, `hits: []`);
+`too_large` (`SearchTooSlow`: over 15 s, the walk stopped at its next file; no `source`,
+`hits: []`). The UI treats `unavailable`
 and `too_large` as a failure heading ("Could not search for ..."), never as an empty list. Noise
 paths (`is_noise_path` with the operator's `CAMERATA_SCAN_EXCLUDE_DIRS`, as the scan applies
 them: vendored, build and generated directories, lockfiles, minified bundles) are dropped, every
@@ -9085,9 +9098,9 @@ hit line is redacted (`redact_block`, then cut at 240 characters; a line that is
 behind list decoration, is shown as `[redacted]` because the per-line redactor cannot see the
 `-----BEGIN` line above it: `camerata_secrets::is_key_body_line`, built on the block detector's own
 body-line shape), and at most 200 hits are returned with `more: true` when there were others. The
-output is read up to 8 MB (`SearchLimits::max_output`) and the process is killed beyond that; only
+output is produced up to 8 MB (`SearchLimits::max_output`) and the search stops beyond that; only
 whole records before the last line feed are parsed, so a half line is never redacted and shown.
-`-c grep.column=false --no-column` keep an operator's `grep.column` from breaking the `-z` parse.
+No `grep.*` setting of the operator's is read, so none can change the hits.
 The endpoint is an existence oracle (`path:line` even for a `[redacted]` hit); that is accepted for
 a search surface. Read-only; `no-store`.
 
@@ -9143,8 +9156,9 @@ the slots taken in all and the commit checks, so the tests assert a 200-tuple, 4
 at most `READ_CONCURRENCY` slots, takes exactly 40 and checks the commit once.
 
 **Starting git for code reads** (`workspace::git_command`, `GitEnv`, `GitReadGate`): the one
-builder for every `git` this crate starts (`workspace::git`, `read_git_blob_at`, `ls-tree`, the symbol
-search). It removes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+builder for every `git` this crate starts (`workspace::git` and the shell-outs listed under "Other
+shell-outs" in section 8; the code view at a commit and the symbol search start none since #733 and
+#734). It removes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
 `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_NAMESPACE` and `GIT_CEILING_DIRECTORIES`
 from the environment and sets `GIT_OPTIONAL_LOCKS=0`; reads of client code (`GitEnv::Isolated`)
 also remove every `GIT_CONFIG*`, while network steps (`GitEnv::Network`) keep the indexed
@@ -9154,7 +9168,8 @@ the process (every git any parallel test starts inherits the process environment
 an unrelated test fail with "missing config key GIT_CONFIG_KEY_0"): `workspace::test_seams`
 (`#[cfg(test)]`, thread-local) puts `url.<local>.insteadOf` on the network commands built by that
 test's own thread, so the race cannot exist.
-`GIT_READS` bounds object reads and symbol searches to 4 at once with a 3 second wait for a slot,
+`GIT_READS` bounds object reads and symbol searches (gitoxide reads of client code) to 4 at once
+with a 3 second wait for a slot,
 then the shared `Busy` outcome (`unavailable`). It is a process-wide static rather than a field
 of `AppState` so `read_git_blob_at`, which has no state, shares it. `tests/git_env_isolation.rs`
 sets `GIT_DIR` and `GIT_CONFIG_*` in a process of its own and checks the builder ignores them.
@@ -9912,6 +9927,9 @@ processes whose current folder has been removed.
 | The history count of a secret's file (what `git rev-list --all --count -- <path>` gave) | `onboard.rs` `commits_touching_paths` | one walk per repository for every secret path, from `HEAD` and every ref, with git's default history simplification: a commit counts when the path differs from each parent; a merge that keeps one parent's version follows only that parent. Each commit is read once, with a 64 MiB object cache. A commit the repository lists as shallow is a root, as for git, and the finding then says the history it counted is partial (a shallow copy) |
 | The tracked file list (what `git ls-files -z` gave), for the reader's union of committed files a `.gitignore` hides | `onboard/files.rs` `git_tracked_files` | the index (`index_or_empty`), narrowed to the folder asked for when it is inside the repository; an entry in conflict is named once |
 | The dependency files osv-scanner and the code tools are given (what `git ls-files -z` gave in `scan_mirror.rs`) | `scan_mirror.rs` `dependency_files` | the same index read, so a committed lockfile under `vendor/` is given and an untracked or ignored one is not |
+| The code view of a finding at the inspected commit (what `git ls-tree -z <sha> -- <path>` and `git cat-file blob <sha>:<path>` gave) | `onboard/finding_context.rs` `read_git_blob_at` | `find_commit`, then the tree walked one stored name at a time (a name git's command line would read as a pathspec, such as `:colon.rs`, is that file: the earlier `ls-tree` missed it), a regular file only (mode 100644 or 100755), the size from `find_header` before `find_blob`. An object that cannot be read is "file not found", never an empty file |
+| The references to a symbol beside a finding (what `git grep -z -n -w -I -F --no-recurse-submodules` gave) | `onboard/symbol_search.rs` `grep_output` | the commit's tree (`traverse().breadthfirst`, sorted to git's path order) or the index read from the working tree; the `diff` attribute from `attributes_only`; git grep's binary rule and whole-word loop in process; git grep's output bytes, so the parser, caps and redaction are unchanged |
+| The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether it has changes). It changes exactly when the git output digest did. A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
 | The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full |
 
 HTTPS goes through gitoxide's reqwest transport: reqwest 0.13 (the major gitoxide pins, beside
@@ -9970,7 +9988,9 @@ start is tested.
 
 **Tests with an empty PATH.** `janitor_no_git_tests.rs`, `remote_no_git_tests.rs`,
 `refetch_no_git_tests.rs` (the whole re-fetch for both targets and the deletion guard staying
-refused), `onboard/git_reads_tests.rs` (the inspection's reads) and `git_requirement.rs` each
+refused), `onboard/git_reads_tests.rs` (the inspection's reads), `onboard/commit_blob_tests.rs`
+(the code view at a commit), `onboard/symbol_search_tests.rs` (the symbol references),
+`run_store/tree_state_tests.rs` (a run saved and resumed) and `git_requirement.rs` each
 re-run their key test in a child process whose `PATH` is empty and require that the child cannot
 start `git`. The remote tests serve a gitoxide-made repository over
 git's smart HTTP protocol (version 1) from a small server inside the test on 127.0.0.1, with a
@@ -10018,13 +10038,46 @@ worktree check, with nothing removed (tested). `reinspection/diff_map/git.rs`
 and without git it refuses in a plain sentence rather than return an empty map. Moving it to
 gitoxide (#896) blocks #428, the first run that would call it (PO ruling).
 
-Three readers of an inspected repository still use the system git and degrade without it (#587
-follow-ups #733, #734 and #735): the finding code view at the inspected commit (`onboard/finding_context.rs`, `git
-ls-tree` and `git cat-file`: the view falls back to the stored snippet with its reason), the
-symbol references beside a finding (`onboard/symbol_refs.rs`, `git grep`: not available) and the
-resume's tree check (`run_store::tree_state`, `git rev-parse`, `git status` and `git diff`: the
-tree reads as no commit and not clean, so a resumed run is refused rather than run on a tree it
-cannot vouch for). None of them changes a finding or a report.
+The last three readers of an inspected repository that used the system git (#587 follow-ups
+#733, #734 and #735) read through gitoxide now (the table above): the finding code view at the
+inspected commit, the symbol references beside a finding and the resume's tree check. A static
+test (`symbol_refs::tests::git_is_started_in_one_place_for_every_code_read`) holds that none of
+`onboard/symbol_refs.rs`, `onboard/symbol_search.rs`, `onboard/finding_context.rs`,
+`run_store.rs` and `run_store/tree_state.rs` starts git, directly or through
+`workspace::git_command`. When gitoxide cannot read, each refuses: the code view says the file
+was not found and falls back to the stored snippet with its reason, the references answer
+`unavailable` (never an empty list) and the tree check refuses the resume, naming the
+repository and why it could not be read.
+
+**The resume's tree digest is versioned** (#735). A saved run stores a digest of each repo's tree
+at its start and end. Runs saved before #735 hold a SHA-256 of git's own output bytes (bare hex,
+version 1); the gitoxide reader writes `tree-v2:<hex>`. `tree_state::compare` reads either: a
+version 2 digest is compared as is; the version 1 digest of an empty status and an empty diff (a
+clean tree, or a folder git could not read) matches a tree that is clean now (or still in no
+repository); any other version 1 digest is refused ("had uncommitted changes when run ... was
+made, and an earlier version of Camerata recorded them in a form this version cannot compare;
+start a new run"), because git's diff bytes cannot be rebuilt without git. So a run saved on a
+clean tree resumes across the upgrade, and one saved with changes is run again instead.
+`run_store/tree_state_tests.rs` holds the reader to git: over sixteen tree states made in one
+repository (an edit, a second edit, the edit put back, untracked files, an ignored file and
+folder, a staged file, an edit staged, another version staged with the working file kept, a mode
+change, a deletion, a staged deletion with the file left untracked) two states share a version 2
+digest exactly when they share the git digest, and the clean flag and changed paths agree. It
+also tests the reading of version 1 digests and resumes a run in a child with an empty `PATH`.
+
+**Agreement tests for the code view and the symbol search.** `onboard/commit_blob_tests.rs`
+compares the code view at a commit with git's full listing of the commit (`ls-tree -r
+--full-tree`, no path argument, then `cat-file blob` of the listed object): a regular file, an
+executable, links to a file and to a folder, a submodule, a folder, files at and over the cap, an
+empty file, odd names (spaces, `:colon.rs`, `:(top)odd.rs`, a leading dash, `*`, non-ASCII, a
+colon in a folder name) and paths that name nothing (`src/`, `./src/lib.rs`, `src//lib.rs`, a path
+through a link or into a submodule). A commit not in the clone is compared too. `onboard/symbol_search_tests.rs`
+compares the hits with `git grep`'s at a commit and in the working tree for six symbols on a
+fixture with a real submodule holding the symbol (never counted), a binary file, files the
+`diff` attribute marks binary or text, a NUL past the first 8000 bytes, a link, an executable, a
+line ending in `\r`, a last line with no line feed, an edited, a deleted and an untracked file,
+paths with spaces and colons and whole-word edge cases. It also searches from a folder inside the
+repository. Both re-run with an empty `PATH`, and both check no git process is started.
 
 ---
 
