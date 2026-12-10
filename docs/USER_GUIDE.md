@@ -426,7 +426,16 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    count. Test files and fixtures count like any other file.
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
-   inspected, billed or counted. What Coverage says about them is unchanged.
+   inspected, billed or counted. A `go.mod` is also read for the Go frameworks it names (below).
+   What Coverage says about them is unchanged.
+
+   **Go and Spring from their manifests.** A `go.mod` shows **Go modules** in the detected stack
+   list, with the Go frameworks it requires (Gin, Echo, Chi, Fiber, Gorilla Mux, GORM and the
+   rest), and a `pom.xml` naming Spring (a `spring-boot-starter`, for example) shows **Spring**. A
+   `pom.xml` is read like any other file. A `go.mod` is read for the stack only: it is not
+   inspected, billed or counted, and Coverage lists it as "this file type is not inspected yet;
+   only its declared runtime and package versions are checked", never as a file type not
+   recognized.
 
    **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
    client library shows **Blockchain client** in the detected stack list with the library, for
@@ -634,11 +643,15 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    are checked", never plainly not read. The report's method text says the same in one sentence. `camerata count
    --json` also carries `unclassified_types`, for the operator only: files of types nothing reads or lists. Smart
    contract code (`.sol`, `.vy`, `.move` and `.cairo`) is not read, billed or searched for secrets and is listed as
-   "Smart contract code (outside this inspection)": checking contracts is not part of this inspection. Every other
-   file of a type nothing reads or lists (an image, a `.zzz` file) is listed too, never dropped: as "File type not
-   recognized (.zzz, 2 files)" under Not read in Coverage, and in `camerata count` and the start warning. In the
-   desktop's pre-start check both groups are rows that expand to their file paths when you click them; they are
-   information only and Start stays on. Coverage says what each class of file gets. A file that declares itself generated in a header is
+   "Smart contract code (outside this inspection)": checking contracts is not part of this inspection. Images,
+   fonts, audio and video, archives, office documents and compiled binaries (a `.png`, a `.woff2`, a `.zip`, a
+   `.pdf`, a `.dll`) are not code: they are not read, billed or searched for secrets and are listed under their own
+   group, one line per type with its count, "Images, fonts and other binary files (not code) (.png, 2 files)".
+   Every other file of a type nothing reads or lists (a `.zzz` file) is listed too, never dropped: as "File type not
+   recognized (.zzz, 2 files)" under Not read in Coverage, and in `camerata count` and the start warning. An `.svg`
+   is text that can carry script, so it stays under File type not recognized. In the desktop's pre-start check each
+   group is a row (one per type for binary files and types not recognized) that expands to its file paths when you
+   click it; the rows are information only and Start stays on. The workbook lists every path. Coverage says what each class of file gets. A file that declares itself generated in a header is
    "generated: searched for secrets and by the linters, not billed" (the linters run over the folder
    as they do over any file); a generated file the secret checks could not open is "generated: not
    billed, not searched for secrets, run through the linters". Build output, vendored code and
