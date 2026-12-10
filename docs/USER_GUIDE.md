@@ -5060,8 +5060,11 @@ one that is not a whole number, refuses the whole import with the field, the val
 for example "The Agents at once in this import is 40, which is outside 1 to 32. Nothing was
 imported. Fix the value in the file and import again." Nothing is created or overwritten, and the
 value is never clamped. A file that names a limit this version of Camerata does not know is
-refused the same way. The effort settings do not travel: a project an import creates starts with
-them at their defaults, and an overwrite keeps its own.
+refused the same way. The effort settings do not travel: an export does not write them, and an
+older export that still carries them imports normally with them ignored. A project an import
+creates starts with them at their defaults, and an overwrite keeps its own. When the file carried
+effort settings the toast after the import says so in one line: "Effort settings were not brought
+in: this machine's effort settings apply."
 
 The toast after an import that creates a project lists the limits it brought in, each with its
 value, for example "Imported. Limits brought in: Agents at once 2 runs, Loop guard 4 passes.

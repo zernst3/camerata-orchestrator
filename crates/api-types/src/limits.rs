@@ -84,7 +84,9 @@ pub fn takes_effect_line(story: &str) -> String {
 }
 
 mod travel;
-pub use travel::{check_import, BroughtIn, CheckedImport, ImportedLimits, Travel};
+pub use travel::{
+    check_import, BroughtIn, CheckedImport, ImportedLimits, Travel, EFFORT_NOT_IMPORTED,
+};
 
 // ── Run limits ────────────────────────────────────────────────────────────────────────────────
 
