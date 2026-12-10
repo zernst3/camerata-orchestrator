@@ -31,7 +31,14 @@
 //! with the layout unchanged), never on a fixed sleep; a failure names the state, the step that
 //! failed and Chrome's own words; and a state that fails is tried once more on a fresh Chrome, as
 //! a failed launch was before. `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>` slows every page N times
-//! (Chrome's CPU throttling) to show the capture holds on a loaded machine.
+//! (Chrome's CPU throttling) to show the capture holds on a loaded machine. A page is photographed
+//! only once the tab shows it, so the gate can never photograph `about:blank`.
+//!
+//! A worker's Chrome stays up across screenshots, and Chrome does not exit when its DevTools
+//! client goes away, so each is watched as the click-through's are (#775,
+//! `common/watchdog.rs`): killed on drop, and by a watchdog shell in its own process group (with
+//! every process started with its profile folder) once the test process is gone, however it was
+//! stopped. No screenshot Chrome outlives a stopped run.
 //!
 //! # Parallel launches
 //!

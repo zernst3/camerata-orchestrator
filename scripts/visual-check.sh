@@ -15,7 +15,9 @@
 # it is ready (loaded, fonts loaded, the viewport at the size asked for, a frame drawn with the
 # layout still); a failure names the state, the step and Chrome's own words (#608).
 # CAMERATA_VISUAL_CPU_SLOWDOWN=<N> runs every page N times slower than the machine can, to show
-# the capture holds on a loaded machine (try 20); the pixels must not change.
+# the capture holds on a loaded machine (try 20); the pixels must not change. A watchdog kills each
+# worker's Chrome once the test process is gone, so stopping this script (Ctrl-C, kill) leaves no
+# Chrome running (#775).
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"

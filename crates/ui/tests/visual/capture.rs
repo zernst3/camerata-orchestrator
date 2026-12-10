@@ -26,6 +26,13 @@ use std::time::{Duration, Instant};
 use headless_chrome::protocol::cdp::{Browser as BrowserDomain, Emulation, Page, Target};
 use headless_chrome::{Browser, Tab};
 
+#[path = "../common/watchdog.rs"]
+mod watchdog;
+use watchdog::{watchdog, Killed};
+
+/// The watchdog shell's name in a process listing.
+const WATCHDOG: &str = "visual-capture-watchdog";
+
 /// How long one wait in the page for it to be ready may run before the test asks again (a
 /// DevTools call that runs longer than the client allows is cut off).
 const READY_STEP: Duration = Duration::from_secs(2);
@@ -33,16 +40,21 @@ const READY_STEP: Duration = Duration::from_secs(2);
 /// Ready to photograph: everything below holds. It returns JSON text: `{"ready": true}`, or
 /// `{"ready": false, "why": "..."}` naming the first that does not. It waits at most
 /// `READY_STEP`; the caller asks again until the page is ready or its time runs out.
+///  - the tab shows the page asked for (a `file:` address ending in its file name `name`), so the
+///    gate can never photograph `about:blank` or another page;
 ///  - the page has loaded (`document.readyState` is `complete`);
 ///  - every font the page uses has loaded (`document.fonts.ready`);
 ///  - the viewport is the size asked for (the resize has been laid out);
 ///  - two animation frames have run with the layout unchanged between them: the second runs
 ///    after the first has been drawn, so a frame of the page at this size exists, and no layout
 ///    was pending.
-const READY_JS: &str = r#"(async (w, h, step) => {
+const READY_JS: &str = r#"(async (w, h, step, name) => {
   const late = new Promise((done) => setTimeout(() => done('late'), step));
   const frame = () => new Promise((done) => requestAnimationFrame(() => done('frame')));
   const say = (why) => JSON.stringify({ ready: false, why });
+  if (location.protocol !== 'file:' || !decodeURIComponent(location.pathname).endsWith('/' + name)) {
+    return say('the tab shows ' + location.href + ', not ' + name);
+  }
   if (document.readyState !== 'complete') {
     const loaded = new Promise((done) => addEventListener('load', () => done('loaded'), { once: true }));
     if (await Promise.race([loaded, late]) === 'late') return say('the page has not finished loading');
@@ -75,7 +87,9 @@ pub fn cpu_slowdown_from_env() -> Option<f64> {
     (rate >= 2.0).then_some(rate)
 }
 
-/// One headless Chrome, up for as many screenshots as its worker takes. Killed on drop.
+/// One headless Chrome, up for as many screenshots as its worker takes. Killed on drop, and by its
+/// watchdog if the test process is killed before the drop can run: Chrome does not exit when its
+/// DevTools client goes away, so without one a stopped run would leave it up for good (#775).
 pub struct Chrome {
     browser: Browser,
     child: Child,
@@ -85,6 +99,9 @@ pub struct Chrome {
     slowdown: Option<f64>,
     /// How long one step (the launch, a page's load and readiness, the capture) may take.
     patience: Duration,
+    /// Kills Chrome and every process started with its profile folder once this test process is
+    /// gone. Dropped last, after Chrome itself.
+    _watch: Killed,
 }
 
 impl Chrome {
@@ -99,6 +116,9 @@ impl Chrome {
         patience: Duration,
     ) -> Result<Self, String> {
         let _ = std::fs::remove_dir_all(profile);
+        // The watchdog is up before Chrome is: if this process dies between the two, the profile
+        // folder still names every Chrome process to kill.
+        let early_watch = watchdog(WATCHDOG, &[], profile);
         let err =
             File::create(log).map_err(|e| format!("could not write {}: {e}", log.display()))?;
         // not a Camerata binary: Chrome.
@@ -122,7 +142,9 @@ impl Chrome {
             .stderr(err)
             .spawn()
             .map_err(|e| format!("Chrome did not start: {e}"))?;
-        // Killed on every early return from here on.
+        let watch = watchdog(WATCHDOG, &[child.id()], profile);
+        drop(early_watch);
+        // Killed on every early return from here on (before the watchdog, which drops after it).
         let mut guard = ChildGuard(Some(child));
         let url = wait_for_devtools(log, patience, guard.0.as_mut())?;
         let browser = Browser::connect_with_timeout(url, patience * 4)
@@ -134,6 +156,7 @@ impl Chrome {
             log: log.to_path_buf(),
             slowdown,
             patience,
+            _watch: watch,
         })
     }
 
@@ -188,7 +211,7 @@ impl Chrome {
             height: Some(height),
         })
         .map_err(|e| self.said("sizing the window", &e.to_string()))?;
-        self.wait_until_ready(tab, width, height)?;
+        self.wait_until_ready(tab, page, width, height)?;
         tab.capture_screenshot(
             Page::CaptureScreenshotFormatOption::Png,
             None,
@@ -204,10 +227,25 @@ impl Chrome {
         .map_err(|e| self.said("taking the screenshot", &e.to_string()))
     }
 
-    /// Ask the page whether it is ready ([`READY_JS`]) until it is, for at most the patience.
-    fn wait_until_ready(&self, tab: &Arc<Tab>, width: u32, height: u32) -> Result<(), String> {
+    /// Ask the tab whether it shows `page`, ready ([`READY_JS`]), until it does, for at most the
+    /// patience.
+    fn wait_until_ready(
+        &self,
+        tab: &Arc<Tab>,
+        page: &Path,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
         let start = Instant::now();
-        let call = format!("{READY_JS}({width}, {height}, {})", READY_STEP.as_millis());
+        let name = page
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let call = format!(
+            "{READY_JS}({width}, {height}, {}, {})",
+            READY_STEP.as_millis(),
+            serde_json::Value::String(name)
+        );
         loop {
             let answer = tab
                 .evaluate(&call, true)
@@ -238,6 +276,7 @@ impl Chrome {
     }
 }
 
+/// Chrome is killed here; the watchdog, a field, is dropped after this runs.
 impl Drop for Chrome {
     fn drop(&mut self) {
         let _ = self.child.kill();

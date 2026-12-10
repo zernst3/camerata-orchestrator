@@ -21,7 +21,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -33,6 +33,9 @@ use serde_json::{json, Value};
 
 use crate::app_server::AppServer;
 
+#[path = "../common/watchdog.rs"]
+mod watchdog;
+use watchdog::{watchdog, Killed};
 #[path = "press.rs"]
 mod press;
 use press::{Unpressed, PRESS_JS};
@@ -578,43 +581,6 @@ pub(crate) fn serial() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-struct Killed(Child);
-
-impl Drop for Killed {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-/// A shell that outlives this process only to kill what it started (#775): it waits while this
-/// process is alive, then kills `pids` and every process started with `profile` (Chrome's helpers
-/// carry its profile folder on their command line). It runs in its own process group, so a Ctrl-C
-/// or a test runner's kill of this process's group does not take it down first. In the normal case
-/// the stack's drop stops every process itself and then kills this shell, which has done nothing.
-fn watchdog(pids: &[u32], profile: &Path) -> Killed {
-    use std::os::unix::process::CommandExt;
-    let pids: Vec<String> = pids.iter().map(u32::to_string).collect();
-    let script = format!(
-        "while kill -0 {parent} 2>/dev/null; do sleep 1; done; kill -9 {pids} 2>/dev/null; \
-         pkill -9 -f -- \"$1\"",
-        parent = std::process::id(),
-        pids = pids.join(" ")
-    );
-    let child = Command::new("/bin/sh")
-        .arg("-c")
-        .arg(script)
-        .arg("click-through-watchdog")
-        .arg(profile)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .expect("the watchdog starts");
-    Killed(child)
-}
-
 /// A fresh seeded server, the liveview build in front of it and a Chrome tab on the page.
 pub struct Stack {
     /// The seeded data folder (kept until the stack drops).
@@ -884,10 +850,10 @@ impl Stack {
         if let Server::Process(child) = &server_guard {
             pids.push(child.0.id());
         }
-        let early_watch = watchdog(&pids, &profile);
+        let early_watch = watchdog("click-through-watchdog", &pids, &profile);
         let browser = Browser::new(options).expect("Chrome starts");
         pids.extend(browser.get_process_id());
-        let watch = watchdog(&pids, &profile);
+        let watch = watchdog("click-through-watchdog", &pids, &profile);
         drop(early_watch);
         let tab = browser.new_tab().expect("a tab");
         tab.set_default_timeout(PATIENCE);

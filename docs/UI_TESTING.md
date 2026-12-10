@@ -299,7 +299,9 @@ mount, and its route is the real nav tab once the cockpit has it (#765).
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
 its own process group kills them if the test process itself is killed before its drop can run (a
-stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its test (#775).
+stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its test (#775). The visual
+gate's screenshot Chromes (`scripts/visual-check.sh`, one per worker for its whole share) are watched
+by the same watchdog (`crates/ui/tests/common/watchdog.rs`).
 
 ---
 
