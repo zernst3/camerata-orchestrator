@@ -124,6 +124,33 @@ fn refuse_text_names_the_file_and_line_and_never_the_value() {
     assert!(old.to_string().contains("did not record the key values"));
 }
 
+/// PO ruling on PR 969: the refusal names the free way out, the key-value check of the saved
+/// inspection with no model call, and never sends the operator to a paid rerun.
+#[test]
+fn a_refusal_names_the_free_key_value_check_and_never_a_rerun() {
+    for record in [
+        KeyValueRecord::SavedBeforeRecording,
+        KeyValueRecord::Unreadable {
+            reason: "the saved record does not load".to_string(),
+        },
+    ] {
+        let why = record.for_export().unwrap_err();
+        assert!(why.contains("key-value check"), "{why}");
+        assert!(why.contains("no model call"), "{why}");
+        assert!(why.contains("costs nothing"), "{why}");
+        let lower = why.to_lowercase();
+        for rerun in [
+            "inspection again",
+            "run it again",
+            "rerun",
+            "re-run",
+            "resume",
+        ] {
+            assert!(!lower.contains(rerun), "`{rerun}` in: {why}");
+        }
+    }
+}
+
 #[test]
 fn a_part_under_another_key_or_a_failed_part_makes_the_record_unreadable() {
     let mut run = RunKeyValues::start();

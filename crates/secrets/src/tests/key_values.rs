@@ -216,6 +216,32 @@ fn a_recovery_phrase_is_found_with_any_separator() {
             .join(" "),
         "a zero-width character inside every word",
     );
+    // Filler words that are themselves on the BIP-39 list ("word", "first", "then", "seed") sit
+    // between the phrase's words.
+    found(
+        &set,
+        &words
+            .iter()
+            .enumerate()
+            .map(|(i, w)| format!("word {}: {w}", i + 1))
+            .collect::<Vec<_>>()
+            .join(", "),
+        "word N: before every word",
+    );
+    found(
+        &set,
+        &format!("first {}", words.join(", then ")),
+        "first/then between the words",
+    );
+    found(
+        &set,
+        &format!(
+            "seed: {}\nseed: {}",
+            words[..6].join(" "),
+            words[6..].join(" ")
+        ),
+        "a list word prefix on each wrapped line",
+    );
     found(
         &set,
         &words

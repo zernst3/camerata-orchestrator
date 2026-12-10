@@ -19,6 +19,13 @@
 use camerata_secrets::{KeyValueHit, KeyValueSet};
 use serde::{Deserialize, Deserializer, Serialize};
 
+/// The way out every fail closed refusal names (PO ruling on PR 969): the key-value check of the
+/// saved inspection, which reads its code again with no model call (#1005). Never a rerun, which
+/// costs model money. One sentence, so #1005 swaps in its button's wording here when it lands.
+pub const KEY_VALUE_CHECK_WAY_OUT: &str = "It needs the key-value check first: a check of the \
+     saved inspection that reads its code again with no model call and costs nothing. That check \
+     is coming in an update of Camerata; until then no export of this inspection is written.";
+
 /// What a run knows about the key values its secret search found.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -49,15 +56,14 @@ impl KeyValueRecord {
             KeyValueRecord::NotSearched => Ok(None),
             KeyValueRecord::Recorded { set } if set.is_empty() => Ok(None),
             KeyValueRecord::Recorded { set } => Ok(Some(set)),
-            KeyValueRecord::SavedBeforeRecording => Err(
+            KeyValueRecord::SavedBeforeRecording => Err(format!(
                 "This inspection was saved by a build that did not record the key values its \
-                 secret search found, so no export of it can be checked for them. Run the \
-                 inspection again, or resume it, to export it."
-                    .to_string(),
-            ),
+                 secret search found, so no export of it can be checked for them yet. \
+                 {KEY_VALUE_CHECK_WAY_OUT}"
+            )),
             KeyValueRecord::Unreadable { reason } => Err(format!(
                 "The key values recorded with this inspection cannot be read ({reason}), so no \
-                 export of it can be checked for them. Run the inspection again to export it."
+                 export of it can be checked for them yet. {KEY_VALUE_CHECK_WAY_OUT}"
             )),
         }
     }

@@ -420,15 +420,51 @@ impl KeyValueSet {
         if forms.contains(&ValueForm::Words) {
             let (words, lines): (Vec<String>, Vec<usize>) =
                 list_words(&visible).into_iter().unzip();
-            for (start, piece) in words.windows(WORD_WINDOW).enumerate() {
-                let digest = self.digest(&key, ValueForm::Words, piece.join(" ").as_bytes());
-                hit(digest, ValueForm::Words, lines[start]);
+            for (start, &line) in lines.iter().enumerate() {
+                for window in word_windows(&words, start) {
+                    let digest = self.digest(&key, ValueForm::Words, window.join(" ").as_bytes());
+                    hit(digest, ValueForm::Words, line);
+                }
             }
         }
         hits.sort();
         hits.dedup_by(|a, b| a.line == b.line && a.origin == b.origin);
         hits
     }
+}
+
+/// The [`WORD_WINDOW`]-word windows `find_in` tests from `start` in the list words of a text
+/// (recording keeps only the plain run). Many everyday words are on the BIP-39 list (`word`,
+/// `seed`, `first`, `then`, `key`), so a filler that is itself a list word can sit between the
+/// words of a phrase. Besides the plain run of 8, two more shapes:
+/// - 8 of the next 9 words with one inner word left out (one stray word inside the window: a
+///   `seed:` prefix on a wrapped line, a `then`); leaving out the first or last word would repeat
+///   a plain window;
+/// - every other word over 15 (a label word before every phrase word: `word 1: ...`,
+///   `first ..., then ...`).
+///
+/// About 9 keyed digests per list word, and only when the set holds a phrase window. A window is
+/// still 8 words of the phrase in order, so 7 phrase words and a stray never make one.
+fn word_windows(words: &[String], start: usize) -> Vec<Vec<&str>> {
+    let mut out = Vec::new();
+    let take = |range: &mut dyn Iterator<Item = usize>| -> Vec<&str> {
+        range.map(|i| words[i].as_str()).collect()
+    };
+    if start + WORD_WINDOW <= words.len() {
+        out.push(take(&mut (start..start + WORD_WINDOW)));
+    }
+    if start + WORD_WINDOW < words.len() {
+        for skip in 1..WORD_WINDOW {
+            out.push(take(
+                &mut (start..=start + WORD_WINDOW).filter(|&i| i != start + skip),
+            ));
+        }
+    }
+    let span = 2 * (WORD_WINDOW - 1);
+    if start + span < words.len() {
+        out.push(take(&mut (start..=start + span).step_by(2)));
+    }
+    out
 }
 
 /// The hex digits of a recorded value, lower case, with a leading `0x` and anything that is not

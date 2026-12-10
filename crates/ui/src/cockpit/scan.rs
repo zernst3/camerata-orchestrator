@@ -172,6 +172,8 @@ mod pane_render_tests;
 #[cfg(test)]
 mod convention_click_tests;
 #[cfg(test)]
+mod deep_report_refusal_tests;
+#[cfg(test)]
 mod delivery_triage_click_tests;
 #[cfg(test)]
 mod repo_picker_tests;
