@@ -402,7 +402,8 @@ constructor or fetch cut off before its closing parenthesis and a binding passed
 argument. `code.rs` adds exact tests for `enclosing_paren`, `identifiers_in`, `initializer_of`,
 `statement_end` and `unquote`, which the checker tests had only reached through `contains`.
 
-Four survivors are equivalent and are ledgered here:
+Four survivors of the first run were ledgered as equivalent; three remain (the first below is
+killed since round 2):
 
 - `worth_reading` returning `true`. It is a speed filter only: a file without the switch's name
   and without a provider host cannot hold either case, so reading every file gave the same

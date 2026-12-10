@@ -1,0 +1,146 @@
+//! Where a call's request goes (#839): only the top-level `url` and `baseURL` keys of a call's
+//! options object are its destination. A key of the same name nested in the request body, a
+//! header or a helper call's argument is data the request carries. Made-up repos only
+//! (`acme-*`); every key is a fake.
+
+use super::*;
+use crate::arch_checker::ViolationGrade;
+
+fn one(path: &str, content: &str) -> Vec<ArchViolation> {
+    let files = vec![(path.to_string(), content.to_string())];
+    BrowserProviderChecker.check(&RepoView {
+        spec: "acme/acme-chat",
+        files: &files,
+    })
+}
+
+const PATH: &str = "web/src/components/ChatPanel.tsx";
+
+/// The issue's own example: the browser calls the app's own route, and the provider URL rides
+/// in the body under the key `url`.
+#[test]
+fn a_url_key_nested_in_the_body_is_not_the_destination() {
+    let src = "\"use client\";\n\
+export const ask = (Authorization: string) =>\n\
+  fetch(\"/api/proxy\", { headers: { Authorization }, body: JSON.stringify({ url: \"https://api.openai.com/v1/chat\" }) });\n";
+    let v = one(PATH, src);
+    assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn a_nested_url_or_base_url_key_in_an_axios_config_is_not_the_destination() {
+    for config in [
+        "{ url: \"/api/chat\", data: { url: \"https://api.openai.com/v1/chat\" }, headers: { Authorization: k } }",
+        "{ url: \"/api/chat\", data: { upstream: { baseURL: \"https://api.groq.com/openai/v1\" } }, headers: { Authorization: k } }",
+        "{ baseURL: \"/api\", params: [{ \"url\": \"https://api.mistral.ai/v1\" }], headers: { Authorization: k } }",
+    ] {
+        let inline = format!("\"use client\";\nexport const ask = () => axios({config});\n");
+        let v = one(PATH, &inline);
+        assert!(v.is_empty(), "inline {config}: {v:?}");
+        let bound =
+            format!("\"use client\";\nconst request = {config};\nexport const ask = () => axios(request);\n");
+        let v = one(PATH, &bound);
+        assert!(v.is_empty(), "bound {config}: {v:?}");
+    }
+}
+
+/// A binding named inside the body is the body's data, never the call's options, even when
+/// its own top-level key is `url`.
+#[test]
+fn a_bound_payload_with_a_url_key_sent_as_the_body_is_not_the_destination() {
+    let src = "\"use client\";\n\
+const payload = { url: \"https://api.openai.com/v1/chat/completions\" };\n\
+export const ask = (k: string) =>\n\
+  fetch(\"/api/proxy\", { method: \"POST\", headers: { Authorization: k }, body: JSON.stringify(payload) });\n";
+    let v = one(PATH, src);
+    assert!(v.is_empty(), "{v:?}");
+}
+
+/// The twin: the same keys at the top level of the options object, inline, bound or spread
+/// into it, are where the request goes.
+#[test]
+fn a_top_level_url_or_base_url_key_is_still_the_destination() {
+    let cases = [
+        // Inline options, the key on a later line than the call.
+        (
+            "export const ask = () => axios({\n  url: \"https://api.openai.com/v1/chat/completions\",\n  headers: { Authorization: k },\n});\n",
+            3,
+        ),
+        // Options passed by name.
+        (
+            "const request = { baseURL: \"https://api.groq.com/openai/v1\", headers: { Authorization: k } };\nexport const ask = () => axios(request);\n",
+            2,
+        ),
+        // The second argument of an axios method.
+        (
+            "export const ask = () => axios.post(\"/v1/chat\", body, { baseURL: \"https://api.mistral.ai\", headers: { Authorization: k } });\n",
+            2,
+        ),
+        // A quoted key.
+        (
+            "export const ask = () => axios({ \"url\": \"https://api.openai.com/v1/responses\", headers: { Authorization: k } });\n",
+            2,
+        ),
+        // A typed options object.
+        (
+            "export const ask = () => axios({ url: \"https://api.openai.com/v1/responses\", headers: { Authorization: k } } as AxiosRequestConfig);\n",
+            2,
+        ),
+        // Defaults spread into the options object.
+        (
+            "const acmeDefaults = { baseURL: \"https://api.groq.com/openai/v1\" };\nexport const api = axios.create({ ...acmeDefaults, headers: { Authorization: k } });\n",
+            2,
+        ),
+        // The value bound one step away.
+        (
+            "const ACME_BASE = \"https://api.groq.com/openai/v1\";\nexport const api = axios.create({ baseURL: ACME_BASE, headers: { Authorization: k } });\n",
+            2,
+        ),
+    ];
+    for (body, line) in cases {
+        let src = format!("\"use client\";\n{body}");
+        let v = one(PATH, &src);
+        assert_eq!(v.len(), 1, "{body}: {v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::Defect, "{body}");
+        assert_eq!(v[0].line, line, "{body}");
+    }
+}
+
+/// A spread names defaults one step away and no further: a spread inside the defaults is not
+/// followed, and a spread nested in the body is the body's data.
+#[test]
+fn a_spread_nested_in_the_body_is_not_the_destination() {
+    let src = "\"use client\";\n\
+const upstream = { url: \"https://api.openai.com/v1/chat/completions\" };\n\
+export const ask = () => axios({ url: \"/api/chat\", data: { ...upstream }, headers: { Authorization: k } });\n";
+    let v = one(PATH, src);
+    assert!(v.is_empty(), "{v:?}");
+}
+
+#[test]
+fn the_top_level_options_objects_of_a_call_are_its_object_arguments_and_bindings() {
+    let src = "const opts = { headers };\n\
+const other = 1;\n\
+fetch(u, { a: 1 }, opts, other, f({ b: 2 }));\n";
+    let view = CodeView::new("a.ts", src).expect("readable");
+    let args = call_arguments(&view);
+    assert_eq!(args.len(), 1);
+    let got: Vec<&str> = options_objects(&view, args[0].clone())
+        .into_iter()
+        .map(|r| &src[r])
+        .collect();
+    assert_eq!(got, ["{ a: 1 }", "{ headers }"]);
+}
+
+#[test]
+fn a_key_is_top_level_only_directly_inside_its_object() {
+    let src = "x({ url: 1, b: { url: 2 }, c: [url], d: g(url), \"url\": 3 });\n";
+    let view = CodeView::new("a.ts", src).expect("readable");
+    let open = src.find('{').expect("object");
+    let close = src.rfind('}').expect("object");
+    let got: Vec<&str> = top_level_values(&view, open..close + 1, &["url"])
+        .into_iter()
+        .map(|r| src[r].trim())
+        .collect();
+    assert_eq!(got, ["1", "3"]);
+}
