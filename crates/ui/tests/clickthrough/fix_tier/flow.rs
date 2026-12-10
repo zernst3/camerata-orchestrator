@@ -17,15 +17,29 @@
 //!
 //! A step that cannot be clicked through today is a gap, and the walk stops there with a
 //! sentence naming the step, what was missing and the issue that builds it. It never skips a
-//! step. Two kinds of gap:
+//! step. Three kinds of gap:
 //!
 //! - **The app's**: a control or a text of the flow is not on the screen ([`Walk::gate`]). Each
 //!   [`Step`] names the stories that build it.
-//! - **The harness's**: a double the step needs is not in the harness yet ([`require`]).
+//! - **The harness's doubles**: a double the step needs is not in the harness yet ([`require`]).
 //!   [`HARNESS`] says which are; each one's issue flips its flag when it lands.
+//! - **A check no flag can pass**: the restart ([`restart_app`], #974), the either-order merge of
+//!   what the app pushed ([`pushed_pull_requests_merge_either_order`], #971) and the Fix package
+//!   the inspection becomes ([`the_fix_package_is_the_samples`], #399). Each is a function that
+//!   stops the walk until its issue writes its body, so no step is ever a comment.
 //!
-//! On the base this was written on, nothing of the Fix tier's screens had landed, so the walk
-//! stops at step 1.
+//! Controls are found by the flow's own labels, matched exactly ([`Walk::click`]): **Confirm**
+//! never presses **Confirm scope**. A label may carry a count in brackets (**Owner queue (2)**).
+//! A row's state is checked in the row that names its Family ([`Walk::gate_row`]).
+//!
+//! # A ratchet, never a red gate
+//!
+//! The walk is `#[should_panic]` on the step it stops at today, so the Mac gate's click-through
+//! step stays green while the Fix tier lands. It fails when it stops earlier (a regression, or a
+//! broken seed: the panic differs) and when it gets further (no panic, or another step's). Each
+//! Fix story that makes a step clickable moves the expected step forward in the same change; the
+//! last one removes the attribute. On the base this was written on, nothing of the Fix tier's
+//! screens had landed, so the walk stops at step 1.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -132,31 +146,137 @@ struct Harness {
     container_double: bool,
     /// #973: the builder and reviewer runs of a Family answered by the stub script.
     scripted_fix_runs: bool,
-    /// #971: the code host double (fork, push, pull requests and their state).
+    /// #971: the code host double (fork, push, pull requests and their state), for steps 8 to
+    /// 10. The either-order merge at step 9 is [`pushed_pull_requests_merge_either_order`].
     code_host_double: bool,
-    /// #974: stop and start the app and its server on the same data folder.
-    restart: bool,
 }
 
 const HARNESS: Harness = Harness {
     container_double: false,
     scripted_fix_runs: false,
     code_host_double: false,
-    restart: false,
 };
 
 /// Stop the walk at `step` unless the harness has the double it needs.
 fn require(step: Step, has: bool, issue: &str, what: &str) {
     if !has {
-        panic!(
-            "The Fix tier walk stopped at step {} ({}): the click-through harness has no {what} \
-             yet ({issue}). The walk never skips a step.",
-            step.n, step.name
-        );
+        missing(step, issue, what);
     }
 }
 
+/// Stop the walk at `step`: the harness has no `what` yet, and `issue` builds it.
+fn missing(step: Step, issue: &str, what: &str) {
+    panic!(
+        "The Fix tier walk stopped at step {} ({}): the click-through harness has no {what} yet \
+         ({issue}). The walk never skips a step.",
+        step.n, step.name
+    );
+}
+
+// ── The checks no flag can pass ──────────────────────────────────────────────────────────
+
+/// Step 7a: stop the app and its server and start them again on the same data folder, then
+/// reopen the shop's project. #974 writes this body; until then the walk stops here.
+fn restart_app(_stack: &Stack) {
+    missing(RESTART, "#974", "restart of the whole app");
+}
+
+/// Step 9: in the code host double's repositories, merge the pull requests the app pushed in
+/// each order and check the other still merges cleanly (the joined pair above all). #971 writes
+/// this body; until then the walk stops here. The script's own branches are checked by
+/// `every_delivered_pull_request_merges_cleanly_whichever_is_merged_first`, not what the app
+/// pushed.
+fn pushed_pull_requests_merge_either_order(_stack: &Stack, _script: &Script) {
+    missing(
+        DELIVER,
+        "#971",
+        "merge of the pushed pull requests in either order",
+    );
+}
+
+/// Step 3: the Fix package the app shows is the sample's, Fix 1 to Fix 7 in its order. How a
+/// sealed inspection's findings become the client's Fix package is not decided yet (#399 says
+/// the package to units mapping needs a decision before build), and the seed's inspection, with
+/// no model, finds only Fix 1's planted problem ([`shop_planted::Fix::found_by`]). #399 writes
+/// this body, and the seed if the package needs one; until then the walk stops here.
+fn the_fix_package_is_the_samples(_stack: &Stack, _shop_id: &str) {
+    panic!(
+        "The Fix tier walk stopped at step {} ({}): how a sealed inspection's findings become the \
+         client's Fix package is not decided yet (#399), so the walk cannot know the app's package \
+         is the sample's {} Fixes. The walk never skips a step.",
+        SCOPE.n,
+        SCOPE.name,
+        shop_planted::PACKAGE.len()
+    );
+}
+
 // ── The walk's own moves ──────────────────────────────────────────────────────────────────
+
+/// The walk's page helpers, installed with every expression it runs (a page load drops them).
+///
+/// - `labelled(sel, label)`: the first `sel` whose text is exactly `label`, or `label` and a count
+///   in brackets, with runs of white space read as one space;
+/// - `inRow(row, label)`: that control inside the first table row whose text holds `row`;
+/// - `rowShows(row, text)`: a table row holds both texts;
+/// - `target(find)`: tag what `find` returns with `data-walk-target` and keep the tag on it while
+///   the app re-draws (it can re-draw the control between the tag and the press);
+/// - `untarget()`: drop the tag.
+const WALK_JS: &str = r#"(window.FT = window.FT || {
+  norm: (e) => (e.textContent || '').replace(/\s+/g, ' ').trim(),
+  isLabelled: (e, label) => {
+    const t = window.FT.norm(e);
+    return t === label ||
+      (t.startsWith(label + ' (') && /^\(\d+\)$/.test(t.slice(label.length + 1)));
+  },
+  labelled: (sel, label) =>
+    T.all(sel).find((e) => window.FT.isLabelled(e, label)) || null,
+  inRow: (row, label) => {
+    for (const r of T.all('tr')) {
+      if (!(r.textContent || '').includes(row)) continue;
+      const b = [...r.querySelectorAll('button')].find((e) => window.FT.isLabelled(e, label));
+      if (b) return b;
+    }
+    return null;
+  },
+  rowShows: (row, text) => T.all('tr').some((r) =>
+    (r.textContent || '').includes(row) && (r.textContent || '').includes(text)),
+  target: (find) => {
+    const FT = window.FT;
+    if (FT.obs) FT.obs.disconnect();
+    const tag = () => {
+      const now = find();
+      document.querySelectorAll('[data-walk-target]').forEach((e) => {
+        if (e !== now) e.removeAttribute('data-walk-target');
+      });
+      if (now && !now.hasAttribute('data-walk-target')) now.setAttribute('data-walk-target', '');
+    };
+    tag();
+    FT.obs = new MutationObserver(tag);
+    FT.obs.observe(document.body, { subtree: true, childList: true, characterData: true });
+    return !!find();
+  },
+  untarget: () => {
+    const FT = window.FT;
+    if (FT.obs) { FT.obs.disconnect(); FT.obs = null; }
+    document.querySelectorAll('[data-walk-target]').forEach((e) => e.removeAttribute('data-walk-target'));
+    return true;
+  },
+}, true)"#;
+
+/// `expr` with the walk's helpers installed first.
+fn with_helpers(expr: &str) -> String {
+    format!("{WALK_JS} && ({expr})")
+}
+
+/// The control labelled `label` among `selector`, as a JS expression.
+fn labelled(selector: &str, label: &str) -> String {
+    format!("FT.labelled({}, {})", js_str(selector), js_str(label))
+}
+
+/// The button labelled `label` in the first row holding `row` that has one, as a JS expression.
+fn in_row(row: &str, label: &str) -> String {
+    format!("FT.inRow({}, {})", js_str(row), js_str(label))
+}
 
 struct Walk<'a> {
     stack: &'a Stack,
@@ -168,14 +288,46 @@ impl Walk<'_> {
     /// that build it.
     fn gate(&self, step: Step, selector: &str, text: &str) {
         let expr = format!("T.has({}, {})", js_str(selector), js_str(text));
+        self.gate_on(
+            step,
+            &expr,
+            &format!("{text:?} is not on the screen ({selector})"),
+        );
+    }
+
+    /// Wait for a `selector` labelled exactly `label` (see [`WALK_JS`]); else stop as [`Self::gate`].
+    fn gate_exact(&self, step: Step, selector: &str, label: &str) {
+        let expr = format!("!!{}", labelled(selector, label));
+        self.gate_on(
+            step,
+            &expr,
+            &format!("{label:?} is not on the screen ({selector})"),
+        );
+    }
+
+    /// Wait for a table row holding both `row` (a Family's id, a repository) and `text` (its
+    /// state); else stop as [`Self::gate`]. Two texts in two rows are not a row's state.
+    fn gate_row(&self, step: Step, row: &str, text: &str) {
+        self.gate(step, "tr", row);
+        let expr = format!("FT.rowShows({}, {})", js_str(row), js_str(text));
+        self.gate_on(
+            step,
+            &expr,
+            &format!("the row {row:?} does not show {text:?}"),
+        );
+    }
+
+    /// Wait for `expr`; if it never holds, stop the walk at `step` saying `missing`.
+    fn gate_on(&self, step: Step, expr: &str, missing: &str) {
+        let expr = with_helpers(expr);
         let start = Instant::now();
         while !self.stack.js_bool(&expr) {
             if start.elapsed() > STEP_PATIENCE {
                 let page = self.stack.page_text();
                 panic!(
-                    "The Fix tier walk stopped at step {} ({}): {text:?} is not on the screen \
-                     ({selector}). That step is not clickable yet: it is built by {}. The walk \
-                     never skips a step.\nThe page said:\n{}",
+                    "The Fix tier walk stopped at step {} ({}): {missing}. That step is not \
+                     clickable yet: it is built by {}. The walk never skips a step.\nThe page \
+                     said:\n{}",
                     step.n,
                     step.name,
                     step.built_by,
@@ -186,52 +338,62 @@ impl Walk<'_> {
         }
     }
 
-    /// Click the first `selector` whose text holds `text`, once the flow's gate shows it.
-    fn click(&self, step: Step, selector: &str, text: &str) {
-        self.gate(step, selector, text);
-        self.stack.click(selector, text);
+    /// Click the `selector` labelled exactly `label`, once the flow's gate shows it. For a
+    /// control that opens a view or a dialog and writes nothing.
+    fn click(&self, step: Step, selector: &str, label: &str) {
+        self.gate_exact(step, selector, label);
+        self.press_target(&labelled(selector, label));
     }
 
-    /// Click a control the flow says writes to the server, and return what the click sent: every
-    /// request that is not a read, as `METHOD path`. A click that sends nothing stops the walk.
-    fn press(&self, step: Step, selector: &str, text: &str) -> Vec<String> {
-        self.gate(step, selector, text);
-        let mark = self.stack.mark();
-        self.stack.click(selector, text);
-        self.sent_since(step, mark, &format!("{text:?}"))
-    }
-
-    /// [`Self::press`] on the first button inside the first table row whose text holds `row`,
-    /// once that row shows `button` (the flow puts the action it names first in the row).
-    fn press_in_row(&self, step: Step, row: &str, button: &str) -> Vec<String> {
+    /// Click the table row holding `row` (a Family's id): it opens that Family.
+    fn click_row(&self, step: Step, row: &str) {
         self.gate(step, "tr", row);
-        let both = format!(
-            "T.all('tr').some(r => r.textContent.includes({}) && \
-             [...r.querySelectorAll('button')].some(b => b.textContent.includes({})))",
-            js_str(row),
-            js_str(button)
-        );
-        let start = Instant::now();
-        while !self.stack.js_bool(&both) {
-            assert!(
-                start.elapsed() < STEP_PATIENCE,
-                "The Fix tier walk stopped at step {} ({}): the row {row:?} has no {button:?} \
-                 button. That step is not clickable yet: it is built by {}. The walk never skips \
-                 a step.\nThe page said:\n{}",
-                step.n,
-                step.name,
-                step.built_by,
-                self.stack
-                    .page_text()
-                    .chars()
-                    .take(2500)
-                    .collect::<String>()
-            );
-            std::thread::sleep(Duration::from_millis(40));
-        }
+        self.stack.click("tr", row);
+    }
+
+    /// Click the button labelled exactly `button` in the row holding `row`. For a control that
+    /// opens a dialog and writes nothing (**Choose**).
+    fn click_in_row(&self, step: Step, row: &str, button: &str) {
+        self.gate_in_row(step, row, button);
+        self.press_target(&in_row(row, button));
+    }
+
+    /// Click the control labelled exactly `label` that the flow says writes to the server, and
+    /// return what the click sent: every request that is not a read, as `METHOD path`. A click
+    /// that sends nothing stops the walk.
+    fn press(&self, step: Step, selector: &str, label: &str) -> Vec<String> {
+        self.gate_exact(step, selector, label);
         let mark = self.stack.mark();
-        self.stack.click_in("tr", row, "button");
+        self.press_target(&labelled(selector, label));
+        self.sent_since(step, mark, &format!("{label:?}"))
+    }
+
+    /// [`Self::press`] on the button labelled exactly `button` in the row holding `row`.
+    fn press_in_row(&self, step: Step, row: &str, button: &str) -> Vec<String> {
+        self.gate_in_row(step, row, button);
+        let mark = self.stack.mark();
+        self.press_target(&in_row(row, button));
         self.sent_since(step, mark, &format!("{button:?} on the row {row:?}"))
+    }
+
+    /// Wait for a row holding `row` with a button labelled exactly `button`.
+    fn gate_in_row(&self, step: Step, row: &str, button: &str) {
+        self.gate(step, "tr", row);
+        let expr = format!("!!{}", in_row(row, button));
+        self.gate_on(
+            step,
+            &expr,
+            &format!("the row {row:?} has no {button:?} button"),
+        );
+    }
+
+    /// A real click on what the JS expression `find` returns, through the harness's own click
+    /// (which retries a node the app re-drew): the walk tags the element and keeps the tag on it.
+    fn press_target(&self, find: &str) {
+        self.stack
+            .js(&with_helpers(&format!("FT.target(() => {find})")));
+        self.stack.click("[data-walk-target]", "");
+        self.stack.js(&with_helpers("FT.untarget()"));
     }
 
     /// The writes the app sent since `mark`, waiting for the first. None stops the walk.
@@ -262,37 +424,18 @@ impl Walk<'_> {
 
 // ── The walk ─────────────────────────────────────────────────────────────────────────────
 
+/// The step the walk stops at today, as its panic reads. A Fix story that makes this step
+/// clickable moves it to the next step's sentence in the same change; the story that makes the
+/// last step clickable removes the `should_panic`.
 #[test]
+#[should_panic(
+    expected = "The Fix tier walk stopped at step 1 (Start): \"Fix engagement\" is not on the screen"
+)]
 fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement() {
     let script = Script::shop_planted();
     let stack = Stack::open_app(Seed::ShopPlanted);
     let walk = Walk { stack: &stack };
-
-    // The starting point: the shop's project, a client engagement with two repositories and one
-    // sealed inspection, opened on its Inspection tab, where the results are.
-    stack.wait_text(".pg-card-name", PROJECT);
-    let shop = shop_project(&stack.server);
-    assert_eq!(shop["client_engagement"], true, "{shop}");
-    assert_eq!(shop["repos"], json!(REPOSITORIES), "{shop}");
-    let shop_id = shop["id"].as_str().expect("an id").to_string();
-    // The project has the results the seed saved, so the app asks to continue them.
-    let before = stack.mark();
-    stack.click_in(".pg-card", PROJECT, "[data-test='open-project']");
-    stack.click(
-        "[data-test='continue-onboarding']",
-        "Continue where you left off",
-    );
-    stack.wait_for_screen(&LANDING);
-    stack.settle(before, LANDING.boot_reads);
-    let findings = sealed_findings(&stack, &shop_id);
-    assert!(
-        !findings.is_empty(),
-        "the sealed inspection of the planted sample found nothing"
-    );
-
-    // The results of the sealed inspection are on the screen: their export panel shows. This
-    // is today's app, so a wait that runs out here is a broken starting point, not a gap.
-    stack.wait_text(".export-heading .section-label", "Export product");
+    let (shop_id, findings) = open_the_sealed_results(&stack);
 
     // ── 1. Start ──
     // Where the Remediation work panel was, the Fix engagement panel shows one button.
@@ -338,6 +481,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
 
     // ── 3. Confirm scope ──
     walk.click(SCOPE, "button", "Fixes");
+    the_fix_package_is_the_samples(&stack, &shop_id);
     for fix in shop_planted::PACKAGE {
         walk.gate(SCOPE, "tr", fix.id);
     }
@@ -386,7 +530,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
     walk.click(ANSWER, "button", "View change");
     walk.gate(ANSWER, "body", "tests/test_auth.py");
     walk.press(ANSWER, "button", "Allow this test change");
-    walk.gate(ANSWER, "button", "Owner queue (0)");
+    walk.gate_exact(ANSWER, "button", "Owner queue (0)");
 
     // ── 6. Evidence ──
     walk.click(EVIDENCE, "button", "Fixes");
@@ -404,17 +548,16 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
 
     // ── 7. Approve ──
     for delivery in &script.deliveries {
-        walk.gate(APPROVE, "tr", "Awaiting approval");
-        walk.click(APPROVE, "tr", &delivery.id);
-        walk.gate(APPROVE, "button", "Open diff");
+        walk.gate_row(APPROVE, &delivery.id, "Awaiting approval");
+        walk.click_row(APPROVE, &delivery.id);
+        walk.gate_exact(APPROVE, "button", "Open diff");
         let sent = walk.press(APPROVE, "button", "Approve");
         assert_eq!(sent.len(), 1, "one approval for {}: {sent:?}", delivery.id);
     }
     let approved = server_state(&stack, &shop_id);
 
     // ── A restart in the middle brings everything back ──
-    require(RESTART, HARNESS.restart, "#974", "restart of the whole app");
-    // #974 restarts the app and its server on the same data folder here.
+    restart_app(&stack);
     walk.gate(RESTART, ".cockpit-nav-tab", "Console");
     assert_eq!(
         server_state(&stack, &shop_id),
@@ -439,10 +582,11 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
         ("Base branch", "main"),
         ("Access", "Fork under your account"),
     ] {
-        walk.press_in_row(DELIVERY_SETUP, row, "Choose");
+        // Choose opens the row's dialog; Save writes the choice.
+        walk.click_in_row(DELIVERY_SETUP, row, "Choose");
         walk.click(DELIVERY_SETUP, "label", choice);
         walk.press(DELIVERY_SETUP, "button", "Save");
-        walk.gate(DELIVERY_SETUP, "tr", choice);
+        walk.gate_row(DELIVERY_SETUP, row, choice);
     }
 
     // ── 9. Deliver ──
@@ -474,8 +618,8 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
     for delivery in &script.deliveries {
         walk.gate(DELIVER, "a", &delivery.url);
     }
-    // Merging either delivered pull request first leaves the other clean: checked on what was
-    // pushed, in the code host double's repositories (#971).
+    // Merging either delivered pull request first leaves the other clean.
+    pushed_pull_requests_merge_either_order(&stack, &script);
 
     // ── 10. Record the client's merge ──
     let sent = walk.press(REFRESH, "button", "Refresh pull requests");
@@ -485,8 +629,7 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
             PullRequestEnd::Merged => "Merged",
             PullRequestEnd::ClosedWithoutMerging => "Closed without merging",
         };
-        walk.gate(REFRESH, "tr", &delivery.id);
-        walk.gate(REFRESH, "tr", reads);
+        walk.gate_row(REFRESH, &delivery.id, reads);
     }
     walk.click(REFRESH, "button", "Owner queue");
     walk.gate(REFRESH, "tr", "Pull request closed without merging");
@@ -522,6 +665,45 @@ fn the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
     stack.assert_no_model_calls();
 }
 
+/// The starting point: the shop's project, a client engagement with two repositories and one
+/// sealed inspection, opened on its Inspection tab, where the results are. The shop's id and the
+/// inspection's findings. This is today's app, so a wait that runs out here is a broken starting
+/// point, not a gap.
+fn open_the_sealed_results(stack: &Stack) -> (String, Vec<Finding>) {
+    stack.wait_text(".pg-card-name", PROJECT);
+    let shop = shop_project(&stack.server);
+    assert_eq!(shop["client_engagement"], true, "{shop}");
+    assert_eq!(shop["repos"], json!(REPOSITORIES), "{shop}");
+    let shop_id = shop["id"].as_str().expect("an id").to_string();
+    // The project has the results the seed saved, so the app asks to continue them.
+    let before = stack.mark();
+    stack.click_in(".pg-card", PROJECT, "[data-test='open-project']");
+    stack.click(
+        "[data-test='continue-onboarding']",
+        "Continue where you left off",
+    );
+    stack.wait_for_screen(&LANDING);
+    stack.settle(before, LANDING.boot_reads);
+    let findings = sealed_findings(stack, &shop_id);
+    // The seed checked each planted problem the deterministic checks find is in the report;
+    // the results the app opened on hold them too.
+    for fix in shop_planted::PACKAGE {
+        if fix.found_by.is_some() {
+            assert!(
+                findings
+                    .iter()
+                    .any(|f| f.repo == fix.repository
+                        && fix.finding_files.contains(&f.path.as_str())),
+                "the open results hold no finding for {}'s planted problem: {findings:?}",
+                fix.id
+            );
+        }
+    }
+    // The results of the sealed inspection are on the screen: their export panel shows.
+    stack.wait_text(".export-heading .section-label", "Export product");
+    (shop_id, findings)
+}
+
 // ── It fails closed ──
 
 #[test]
@@ -543,6 +725,83 @@ fn a_double_the_harness_does_not_have_stops_the_walk_naming_its_issue() {
     // A double the harness has lets the walk on.
     require(DELIVER, true, "#971", "code host double");
     require(DELIVER, false, "#971", "code host double");
+}
+
+#[test]
+#[should_panic(
+    expected = "The Fix tier walk stopped at step 7a (Restart after Approve): the click-through \
+                harness has no restart of the whole app yet (#974). The walk never skips a step."
+)]
+fn the_restart_stops_the_walk_until_its_issue_writes_it() {
+    let stack = Stack::open_app(Seed::Base);
+    restart_app(&stack);
+}
+
+#[test]
+#[should_panic(
+    expected = "The Fix tier walk stopped at step 9 (Deliver): the click-through harness has no \
+                merge of the pushed pull requests in either order yet (#971). The walk never skips \
+                a step."
+)]
+fn the_either_order_merge_stops_the_walk_until_its_issue_writes_it() {
+    let stack = Stack::open_app(Seed::Base);
+    pushed_pull_requests_merge_either_order(&stack, &Script::shop_planted());
+}
+
+#[test]
+#[should_panic(
+    expected = "The Fix tier walk stopped at step 3 (Confirm scope): how a sealed inspection's \
+                findings become the client's Fix package is not decided yet (#399)"
+)]
+fn the_fix_package_stops_the_walk_until_its_issue_decides_it() {
+    let stack = Stack::open_app(Seed::Base);
+    the_fix_package_is_the_samples(&stack, "no project");
+}
+
+/// The walk presses the control named exactly, never a longer one holding its name. Today's
+/// results screen has such a pair: the severity filter **2 high** comes before the label
+/// **high**, so a match on "holds the text" takes the filter.
+#[test]
+fn the_walk_presses_the_control_named_exactly_never_a_longer_one_holding_its_name() {
+    let stack = Stack::open_app(Seed::ShopPlanted);
+    open_the_sealed_results(&stack);
+    let walk = Walk { stack: &stack };
+    let first_holding = stack.js_string("T.find('label', 'high').textContent.trim()");
+    assert_eq!(
+        first_holding, "2 high",
+        "the pair this test needs is still on the screen"
+    );
+    walk.gate_exact(START, "label", "high");
+    let tagged = |find: &str| {
+        let text = stack.js_string(&with_helpers(&format!(
+            "FT.target(() => {find}) && \
+             document.querySelector('[data-walk-target]').textContent.trim()"
+        )));
+        stack.js(&with_helpers("FT.untarget()"));
+        text
+    };
+    assert_eq!(tagged(&labelled("label", "high")), "high");
+    // A count in brackets may follow a label; any other text may not.
+    for (text, label, is) in [
+        ("Owner queue (2)", "Owner queue", true),
+        ("  Owner\n queue  ", "Owner queue", true),
+        ("Confirm scope", "Confirm", false),
+        ("Close engagement", "Close", false),
+        ("Approve without verification", "Approve", false),
+        ("Owner queue (2) more", "Owner queue", false),
+        ("Run (a)", "Run", false),
+    ] {
+        let expr = format!(
+            "FT.isLabelled({{ textContent: {} }}, {})",
+            js_str(text),
+            js_str(label)
+        );
+        assert_eq!(
+            stack.js_bool(&with_helpers(&expr)),
+            is,
+            "{text:?} is labelled {label:?}"
+        );
+    }
 }
 
 // ── What the server holds ────────────────────────────────────────────────────────────────

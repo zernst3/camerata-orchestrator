@@ -11652,7 +11652,9 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   onboarding draft. Its stub script builder plans the Families with the real planner (#668) and
   says what the stubbed model and code host answer; its unit tests run in CI
   (`crates/ui/tests/fix_tier_script.rs`), with real git for the merge checks. A step that is not
-  built yet fails the walk with a sentence naming the step and its issue; it never skips. A watchdog
+  built yet stops the walk with a sentence naming the step and its issue; it never skips. The walk
+  is a ratchet: `#[should_panic]` on the step it stops at today, moved forward by each Fix story
+  that makes a step clickable, so the Mac gate stays green. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 **The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,

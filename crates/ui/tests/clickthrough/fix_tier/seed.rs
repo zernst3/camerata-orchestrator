@@ -9,14 +9,17 @@
 //!   git clone under the test's data folder holding the sample's files at one commit with a fixed
 //!   made-up identity and date, so two seeds give the same commits;
 //! - one inspection of both, run through the server's own start route with the deterministic
-//!   checks only (no model can be asked), finished and sealed: each row the release gate holds
-//!   for a decision is confirmed as real and to be fixed now, so the gate holds nothing;
+//!   checks only (no model can be asked), finished and sealed: it finds each planted problem
+//!   those checks can find ([`shop_planted::Fix::found_by`]), the release gate holds the
+//!   planted critical one and each row the gate holds is confirmed as real and to be fixed now,
+//!   so the gate then holds nothing;
 //! - those results saved as the project's onboarding draft, so its Inspection tab opens on them
 //!   as it does after an inspection the app ran.
 //!
-//! The seed fails closed: an inspection that does not finish, or a release gate that holds a
-//! row, fails the setup with what the server said, so the walk never starts from a starting
-//! point it did not have.
+//! The seed fails closed: an inspection that does not finish, a planted problem it does not
+//! find, a release gate that does not hold the planted critical problem or one that still holds
+//! a row after the decisions, fails the setup with what the server said, so the walk never
+//! starts from a starting point it did not have.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -184,11 +187,42 @@ fn inspect(server: &str, id: &str) {
         );
         std::thread::sleep(Duration::from_millis(100));
     };
-    // The reviewer's work: each row the release gate holds for a decision (the planted critical
-    // problem is one) is confirmed as real, to be fixed now, as a reviewer does in the review
+    // Each planted problem the deterministic checks can find is found, in its Fix's repository
+    // and file, by its rule: the starting point the walk's package rests on.
+    let findings = report["findings"].as_array().cloned().unwrap_or_default();
+    for fix in shop_planted::PACKAGE {
+        let Some(rule) = fix.found_by else { continue };
+        let found = findings.iter().any(|f| {
+            f["repo"] == fix.repository
+                && f["rule_id"] == rule
+                && fix.finding_files.iter().any(|path| f["path"] == *path)
+        });
+        assert!(
+            found,
+            "the sealed inspection did not find {}'s planted problem ({}): {}",
+            fix.id,
+            fix.finding_files.join(", "),
+            json!(findings)
+        );
+    }
+    // The reviewer's work: the release gate holds the planted critical problem for a decision.
+    // Each held row is confirmed as real, to be fixed now, as a reviewer does in the review
     // lanes. Then the gate must hold nothing.
     let gate_of = || get_json(&format!("{server}/api/projects/{id}/review/export-gate"));
-    for held in gate_of()["held"].as_array().cloned().unwrap_or_default() {
+    let held = gate_of()["held"].as_array().cloned().unwrap_or_default();
+    for fix in shop_planted::PACKAGE {
+        if fix.found_by.is_some() && fix.severity == shop_planted::Severity::Critical {
+            assert!(
+                held.iter()
+                    .any(|row| fix.finding_files.iter().any(|p| row["path"] == *p)),
+                "the release gate does not hold {}'s planted critical problem ({}): {}",
+                fix.id,
+                fix.finding_files.join(", "),
+                json!(held)
+            );
+        }
+    }
+    for held in held {
         let key = held["key"]
             .as_str()
             .unwrap_or_else(|| panic!("a held row with no key: {held}"));

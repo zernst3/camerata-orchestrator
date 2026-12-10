@@ -297,7 +297,9 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   through the server's own routes: a client engagement on the API backend, both clones linked, one
   inspection of both with the deterministic checks only (no model can be asked), each row the
   release gate holds decided and the results saved as the project's onboarding draft, so
-  **Continue where you left off** opens them. A client inspection refuses an uncommitted build, so
+  **Continue where you left off** opens them. The seed fails unless the inspection finds every
+  planted problem those checks can find (`Fix::found_by`; today only Fix 1's, the critical one)
+  and the release gate holds the critical one. A client inspection refuses an uncommitted build, so
   commit before running it.
 - **The walk** (`flow.rs`) is steps 1 to 11 of section 2 of the Fix tier flow on #247, with a
   restart after Approve and, after Close, a refused Run and a record that lists every finding once.
@@ -305,7 +307,19 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   never comes, stops the walk with "The Fix tier walk stopped at step N (name): ... That step is
   not clickable yet: it is built by #...". A double the harness does not have yet stops it the same
   way (`require`, with the `HARNESS` flags: #971 code host, #972 container runner, #973
-  scripted Fix runs, #974 restart); each issue sets its flag when it lands. It never skips.
+  scripted Fix runs); each issue sets its flag when it lands. Three checks are functions that stop
+  the walk until their issue writes the body, so no flag can pass them: `restart_app` (#974),
+  `pushed_pull_requests_merge_either_order` (#971) and `the_fix_package_is_the_samples` (#399,
+  how a sealed inspection becomes the client's Fix package). It never skips, and no step is a
+  comment. Controls are found by the flow's labels matched exactly (a count in brackets may
+  follow), so **Confirm** never presses **Confirm scope**; a Family's state is checked in its own
+  row.
+- **A ratchet, never a red gate.** The walk is `#[should_panic(expected = "The Fix tier walk
+  stopped at step 1 (Start): ...")]`: the step it stops at today. The Mac gate's click-through step
+  stays green and every lane after it still runs. The walk fails when it stops earlier (a
+  regression or a broken seed: the panic differs) and when it gets further (no panic, or another
+  step's). Each Fix story that makes a step clickable moves the expected step forward in the same
+  change; the story that makes the last step clickable removes the attribute.
 
   ```bash
   scripts/clickthrough.sh the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement

@@ -19,6 +19,12 @@
 //! One planted problem per severity tier (critical, high, medium, low). Fix 5 and Fix 6 live in
 //! the same file, so the planner joins them into one Family ("both edit src/logger.ts").
 //!
+//! Only Fix 1's planted problem is found by the deterministic checks the seed's inspection runs
+//! with no model (it is the critical one the release gate holds); Fix 2 to Fix 7 are found by a
+//! model's review, which the walk never asks. Each Fix's [`Fix::found_by`] says which, and the
+//! seed checks every Fix that has one. How a sealed inspection's findings become the client's Fix
+//! package is not decided yet (#399), so the walk stops at step 3 until it is.
+//!
 //! Every name is made up, nothing is shaped like a secret and the code is a few lines per file.
 //! Each Fix carries the change its scripted builder writes ([`Change`]), as exact text to find and
 //! the text that replaces it, so the stub script builder (`script.rs`) can compose a Family's
@@ -100,6 +106,10 @@ pub struct Fix {
     pub title: &'static str,
     /// Where the finding lives: the planner's mechanical prediction of the files the Fix writes.
     pub finding_files: &'static [&'static str],
+    /// The rule the seed's inspection (the deterministic checks only, no model) finds the planted
+    /// problem by, in one of `finding_files`; the seed fails when it does not. `None`: those
+    /// checks do not find it (a model's review does), so the seed cannot check it is planted.
+    pub found_by: Option<&'static str>,
     /// What the scripted builder writes, in order. It may reach past `finding_files` (the
     /// conflicting pair does).
     pub changes: &'static [Change],
@@ -202,6 +212,7 @@ pub const PACKAGE: &[Fix] = &[
         severity: Severity::Critical,
         title: "Order lookup builds its SQL by joining strings",
         finding_files: &["app/orders.py"],
+        found_by: Some("SEC-NO-RAW-SQL-CONCAT-1"),
         changes: &[Change {
             path: "app/orders.py",
             find: "db.execute(\"SELECT * FROM orders WHERE id = \" + order_id)",
@@ -214,6 +225,7 @@ pub const PACKAGE: &[Fix] = &[
         severity: Severity::High,
         title: "Passwords are hashed with MD5",
         finding_files: &["app/auth.py"],
+        found_by: None,
         changes: &[
             Change {
                 path: "app/auth.py",
@@ -234,6 +246,7 @@ pub const PACKAGE: &[Fix] = &[
         severity: Severity::Medium,
         title: "The cart total adds prices as floating point numbers",
         finding_files: &["src/cart.ts"],
+        found_by: None,
         changes: &[
             Change {
                 path: "src/money.ts",
@@ -262,6 +275,7 @@ pub const PACKAGE: &[Fix] = &[
         severity: Severity::Medium,
         title: "Checkout accepts a negative amount",
         finding_files: &["src/checkout.ts"],
+        found_by: None,
         changes: &[
             Change {
                 path: "src/money.ts",
@@ -288,6 +302,7 @@ pub const PACKAGE: &[Fix] = &[
         severity: Severity::Low,
         title: "The order log writes the customer's email address",
         finding_files: &["src/logger.ts"],
+        found_by: None,
         changes: &[Change {
             path: "src/logger.ts",
             find: "console.log('order', email, total);",
@@ -300,6 +315,7 @@ pub const PACKAGE: &[Fix] = &[
         severity: Severity::Low,
         title: "Errors are logged as information",
         finding_files: &["src/logger.ts"],
+        found_by: None,
         changes: &[Change {
             path: "src/logger.ts",
             find: "console.log('error', err);",
@@ -312,6 +328,7 @@ pub const PACKAGE: &[Fix] = &[
         severity: Severity::Medium,
         title: "The admin check trusts a request header",
         finding_files: &["app/admin.py"],
+        found_by: None,
         changes: &[Change {
             path: "app/admin.py",
             find: "return headers.get(\"X-Admin\") == \"yes\"",
