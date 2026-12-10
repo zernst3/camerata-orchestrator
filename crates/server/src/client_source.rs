@@ -74,6 +74,8 @@ mod refetch_tests;
 #[cfg(test)]
 mod rescan_diff_tests;
 #[cfg(test)]
+mod rescan_importers_tests;
+#[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]
 mod resurrection_tests;

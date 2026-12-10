@@ -119,6 +119,9 @@ The checks that run on the operator's machine read the code as it is, because th
 Redaction can be turned off only with an environment variable (`CAMERATA_FEATURE_MODEL_PROMPT_REDACTION=false`), never by a file in the client's repository, and turning it off prints a warning. The code itself is still sent: redaction removes credential values, not the rest of the source. A secret in a shape that is not on the list is not redacted.
 <!-- crates/server/src/feature_flags.rs: model_prompt_redaction_enabled reads the environment only; redaction_disabled_warning -->
 
+**Rescan changes sends the changed files, and their importers only when asked (#791).** A delta rescan sends the model the files that changed since the inspection. When **Also read files that import a changed file** is ticked, it also sends each file that did not change but imports a changed file directly, up to the Importer files limit. These are files of the same repository that the first inspection already sent; the same redaction applies to them. The report says how many were sent for that reason. A Fix verification never sends them.
+<!-- crates/server/src/client_source/rescan.rs: rescan_changes_with, importers::widened; crates/server/src/reinspection/importers.rs -->
+
 ## Client code is not executed
 
 An inspection reads the client's code as data. Steps that would run it are skipped in a client engagement unless the operator opts in (`--run-client-tooling`, or **Run client tooling** in the project's Settings). Today that is the `cargo clippy` preview, which compiles a Rust repository and so would run its build scripts and procedural macros. When it is skipped the report says so, and the ledger records whether client tooling was allowed.

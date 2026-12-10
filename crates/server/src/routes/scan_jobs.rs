@@ -2111,6 +2111,9 @@ pub(crate) struct DeltaRetest {
     pub base_inspection_id: String,
     pub from_sha: String,
     pub to_sha: String,
+    /// #791: files that did not change and were read because they import a changed file (0 when
+    /// **Also read files that import a changed file** was not ticked). Stated on the cover.
+    pub importers_read: usize,
 }
 
 #[cfg(test)]
