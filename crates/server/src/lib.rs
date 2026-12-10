@@ -4352,16 +4352,6 @@ pub(crate) async fn start_audit_job(
                 (None, _) => scan_state.set_recent_scan(report.clone()),
             }
 
-            // Let the run go before the job reads done: the cockpit offers Run what remains the
-            // moment it does, and a resume refuses a run whose folder is still held ("being
-            // worked on right now"). The run's control holds the folder too, and the cancel
-            // watch holds the control until the runtime drops its aborted task.
-            let run_dir = run_store.as_ref().map(|s| s.dir().to_path_buf());
-            drop(_cancel_watch);
-            drop(run_seam);
-            drop(run_control);
-            drop(run_store);
-            crate::jobs::wait_for_run_let_go(run_dir.as_deref()).await;
             body_jobs.finish(&body_jid, report);
         })
         .await;

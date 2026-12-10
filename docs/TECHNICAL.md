@@ -1301,14 +1301,6 @@ holds the run's meter and, while the call runs, reads the stream records the cal
 (`system`, a rate limit status) do not. A call still waiting on the provider does not count
 either, so a hung or silent call still reads as a stall.
 
-An inspection job reads `done` only once its run has let go of the run's folder: the job body
-drops its handles on the run (the run store, the model seam, the run's control and the cancel
-watch, which holds the control until the runtime drops its aborted task) and waits for the folder's
-lock to be free (`jobs::wait_for_run_let_go`, bounded at 10 s) before `JobStore::finish`. Before,
-the job could read done while the lock was still held, and a resume started at once (Run what
-remains) was refused as "being worked on right now". The job's failure paths still end the job
-before the run lets go.
-
 ### Stall policy: alert vs. cancel
 
 `StallPolicy` (defined in `crates/server/src/`) is keyed off `RunKind`:

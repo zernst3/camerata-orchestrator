@@ -190,25 +190,6 @@ pub fn progress_tool_key(repo: &str, tool: &str, multi_repo: bool) -> String {
     }
 }
 
-/// How long a job that has ended waits for its run to let go of the run's folder before it reads
-/// done all the same ([`wait_for_run_let_go`]).
-const RUN_LET_GO_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Wait until the run whose folder is `run_dir` has let go of it, so a resume started the moment
-/// the job reads done is not refused as "being worked on right now". The last handles of a run
-/// can live on for a moment after its job's body ends (a task the runtime has yet to drop holds
-/// one). Bounded: a folder still held after [`RUN_LET_GO_WAIT`] is a run something else is
-/// working on, and the job ends anyway; a resume then says so, truly. Nothing without a folder.
-pub async fn wait_for_run_let_go(run_dir: Option<&std::path::Path>) {
-    let Some(dir) = run_dir else { return };
-    let started = std::time::Instant::now();
-    while crate::run_store::liveness_of(dir) == crate::run_store::Liveness::Live
-        && started.elapsed() < RUN_LET_GO_WAIT
-    {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-}
-
 impl JobStore {
     #[must_use]
     pub fn new() -> Self {

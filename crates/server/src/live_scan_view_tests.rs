@@ -208,8 +208,8 @@ fn the_usage_meter_and_the_scans_own_spend_show_the_same_figure() {
 
 /// The job reads done only once its run has let go of the run's folder: the cockpit offers Run
 /// what remains the moment the job ends, and a resume refuses a run whose folder is still held
-/// ("being worked on right now"). Before the fix the job read done while the run's last handles
-/// still held the folder, for a moment that a loaded machine stretches (CI on #932).
+/// ("being worked on right now"). The job's end is held until the run's lock is free (#942, the
+/// end hold in `jobs/end_hold.rs`); this reads the lock with a tight poll the moment the job ends.
 #[test]
 #[serial_test::serial(process_env)]
 fn the_job_reads_done_only_once_its_run_has_let_go_of_the_folder() {
