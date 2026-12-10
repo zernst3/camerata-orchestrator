@@ -794,12 +794,14 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    with a submodule is always rescanned in full: its own settings can hide a change inside the
    submodule.
 
-   Other parts of the app still use the git on this computer when it is there: the connected
-   repository's branches, commits and pushes, deleting a repository's source from disk, the code
-   view of a finding at the inspected commit, the references to a symbol beside a finding and the
-   check that a resumed command-line run is on the same tree. Without git, deleting a source is
-   refused and nothing is removed, the code view shows the stored snippet, the references are not
-   shown and a run cannot be resumed (run it again instead).
+   The code view of a finding at the inspected commit, the references to a symbol beside a
+   finding and the check that a resumed run is on the same tree need no git either. A run saved
+   by an earlier version of Camerata on a clean tree still resumes; one saved while the tree had
+   uncommitted changes is refused with a message saying so (start it again instead).
+
+   Other parts of the app still use the git on this computer when it is there: deleting a
+   repository's source from disk and the connected repository's branches, commits and pushes.
+   Without git, deleting a source is refused and nothing is removed.
 
    Pick the **model** and the **scan mode** (the select's exact options are in §3c; Camerata
    auto-selects a recommended one by the codebase's size):

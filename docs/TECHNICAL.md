@@ -7015,7 +7015,7 @@ What a run reads is what it bills, from one list. A project's Excluded by agreem
 
 The four have no twin (`twins::classify` returns `None` for `SecretShape::is_key_material` before any other check): no placeholder or template form (`example` and `sample` are BIP-39 words) and no published example, so a well-known development key or phrase (a local chain's default accounts and mnemonic) is reported and redacted like any other key outside test scope (product ruling: anyone can sign with one). `key_material::redacted_form` keeps no character of the value (no tail), keeps a multi-line value's newline count and uses no credential word (`key`, `secret`, `token`, `pass`, `auth`) and no wallet word, so the form re-matches nothing and the export release gate does not stop on the text after it. `audit::audit_content_with` sets the row's `secret-kind` capture to the shape's display name (`wallet private key`, `wallet recovery phrase`, `Solana keypair`, `encrypted wallet keystore`) and appends `Kind found: ...` to the row's detail (`key_material_kinds`), and the rule's `finding_detail` opens with "This value is <a:secret-kind>." (the rule text of the current rule version). Every row's snippet, of any floor rule, is cut from the file redacted as a whole (`redact_visible_for_client` once per file, on the first row), because a key whose wallet word is on the line above is not recognisable in its own line. On a line longer than the snippet, `redact::snippet_around_masked` centres the window on the first character where the masked line differs from the raw one (where the first masked form starts), since an already masked value cannot be found again; the text shown comes only from the masked line. The gateway arm denies an agent write carrying any of the four, as it does every `SEC-NO-HARDCODED-SECRETS-1` shape, outside test scope and, as for every credential rule, in test scope too (`TestScopePolicy::Downgrade` denies at the gate). Its refusal (`key_material_refusal`) names the kind and the way on, never the value: "This value is a wallet private key. It was found as 0x… (64 hex chars, private signing material). Read it from the environment or a secret store at run time." then, outside a test file, "Or keep it in test scope, where a test builds a made-up value at run time; a literal is refused in a test file too.", and in a test file "A literal is refused in a test file too: a test keeps key material in test scope by building a made-up value at run time." The chat scrubber maps them to `SecretKind::HardcodedCredential`.
 
-Code cut from a client file never carries a key known only by its context (review round 2). Every path that cuts redacts the whole file first and then cuts: the audit snippet of every floor row; the agent driver's `Read` (before the 64 KiB budget cuts it) and `Grep` (lines are matched and shown from the redacted file, so a pattern cannot probe a key and line numbers hold), both with the model input switch; the finding-context viewer's enclosing block; the clone advisory's first line of a site; the grounding digest's manifests and docs (before the length cap); the evidence check, which also compares a window cut from the file redacted whole, so a snippet masked that way is not marked unverified; the agent finder's place and census snippets and the snippet of a lead nothing settled (`model_files_for_display` redacts the model-side set whole when the operator switched model redaction off; `joints::unresolved_findings` applies it itself, so every caller is covered). A row the model writes (a quoted snippet, `detail`, `fix_specific`, a recommendation's `evidence`) goes through `redact_string`, which also masks as a fragment (`redact_fragment_for_client`) when the run may have had a model read raw code, the only case in which a model can have quoted a key; with model redaction on for the whole run nothing changes. That is a property of the run, not of the sealing process: `RunRecord::raw_model_input` is set to `Some(true)` on any start, resume or recheck with the switch off and is never cleared (a refused attempt that puts `run.json` back as found carries the mark over; an import reads the mark and makes the importing process mask, and changes no record) (`Some(false)` is a run every process of which had it on; no record, a run saved before the field, counts as marked), and `onboard::redact::note_run_model_redaction` makes the process mask from then on, because stage checkpoints keep raw model replies and replay them on resume. The same masking covers the calibration reason, the fix text (assigned and authored fallback) and the regenerated detail and fix direction. With it, a row may lose an unnamed 64-hex digest or any row's run of twelve or more BIP-39 words (the fragment phrase rule, `fragment_phrase_runs`, which masks the run wherever it sits, as `... (N-word recovery phrase)`), and the evidence check may mark such a row unverified; all fail safe. A recommendation's evidence is redacted before the 200 character cap that makes its snippet. Known limits (#924): a partial Solana keypair array, and a phrase with anything other than whitespace between two words (a comma, a word array, a prefix on each wrapped line), are not recognised in a fragment, which is also what the whole-file search itself finds. The calibration window and the fix stage's context window already read `files_for_model`, which is redacted whole. Where the whole file is not at hand, text is redacted as a fragment (`camerata_secrets::redact_fragment` and `redact_fragment_for_client`): every 64-hex run whose own nearest name does not say it is public and that could be a key at all is masked, with no wallet word needed. That covers a symbol search hit (one `git grep` line), a clone disagreement token (masked before it is cut to 40 characters), the token the clone judge reads and the L3 reviewer's diff. A fragment mask can hide a digest too: a reader loses a hash, never gains a key.
+Code cut from a client file never carries a key known only by its context (review round 2). Every path that cuts redacts the whole file first and then cuts: the audit snippet of every floor row; the agent driver's `Read` (before the 64 KiB budget cuts it) and `Grep` (lines are matched and shown from the redacted file, so a pattern cannot probe a key and line numbers hold), both with the model input switch; the finding-context viewer's enclosing block; the clone advisory's first line of a site; the grounding digest's manifests and docs (before the length cap); the evidence check, which also compares a window cut from the file redacted whole, so a snippet masked that way is not marked unverified; the agent finder's place and census snippets and the snippet of a lead nothing settled (`model_files_for_display` redacts the model-side set whole when the operator switched model redaction off; `joints::unresolved_findings` applies it itself, so every caller is covered). A row the model writes (a quoted snippet, `detail`, `fix_specific`, a recommendation's `evidence`) goes through `redact_string`, which also masks as a fragment (`redact_fragment_for_client`) when the run may have had a model read raw code, the only case in which a model can have quoted a key; with model redaction on for the whole run nothing changes. That is a property of the run, not of the sealing process: `RunRecord::raw_model_input` is set to `Some(true)` on any start, resume or recheck with the switch off and is never cleared (a refused attempt that puts `run.json` back as found carries the mark over; an import reads the mark and makes the importing process mask, and changes no record) (`Some(false)` is a run every process of which had it on; no record, a run saved before the field, counts as marked), and `onboard::redact::note_run_model_redaction` makes the process mask from then on, because stage checkpoints keep raw model replies and replay them on resume. The same masking covers the calibration reason, the fix text (assigned and authored fallback) and the regenerated detail and fix direction. With it, a row may lose an unnamed 64-hex digest or any row's run of twelve or more BIP-39 words (the fragment phrase rule, `fragment_phrase_runs`, which masks the run wherever it sits, as `... (N-word recovery phrase)`), and the evidence check may mark such a row unverified; all fail safe. A recommendation's evidence is redacted before the 200 character cap that makes its snippet. Known limits (#924): a partial Solana keypair array, and a phrase with anything other than whitespace between two words (a comma, a word array, a prefix on each wrapped line), are not recognised in a fragment, which is also what the whole-file search itself finds. The calibration window and the fix stage's context window already read `files_for_model`, which is redacted whole. Where the whole file is not at hand, text is redacted as a fragment (`camerata_secrets::redact_fragment` and `redact_fragment_for_client`): every 64-hex run whose own nearest name does not say it is public and that could be a key at all is masked, with no wallet word needed. That covers a symbol search hit (one line the in-process search found), a clone disagreement token (masked before it is cut to 40 characters), the token the clone judge reads and the L3 reviewer's diff. A fragment mask can hide a digest too: a reader loses a hash, never gains a key.
 
 Measured on 2026-12-08 over an installed `ethers` 6.17.0, `viem` 2.58.10, `@noble/curves` 2.5.0 and `@solana/web3.js` 3.2.1 tree with its own dependencies (a node_modules of 19,880 source and doc files): 312 key material hits with the round 1 code, 108 with the round 2 code (the round 3 name rule, which hides a signer word beside a domain word no longer, can only add hits; the rerun on an installed tree is scheduled before the smoke test week) (47 hex keys and 61 phrases; no keypair, no keystore). Every remaining hit is an example key or phrase the libraries write into their own README, doc comments or tests (`const privateKey = '...'` examples, a BLS `G1 keys` example, `Mnemonic.toSeed('...')` examples, test vectors in `ox/tempo/*.test.ts`), which the rule reports as it reports any key a repository holds. The curve constants (`BigInt('0x...')` and `n: '0x...'`), the word list digests, an API key default and the far-away wallet words of a minified line that the round 1 code reported are gone. One `const priv = '...'` x25519 example inside a source map was reported before only because a wallet word sat far back on the same minified line; it is not reported now (no wallet word within 160 bytes).
 
@@ -9209,8 +9209,10 @@ git steps go through `GitRemotes`, which tests point at local bare repositories.
 the platform data directory for the state folder (`camerata/` is appended to both); `AppState::from_data_dir` is the restart seam.
 
 **Reading code for a finding** (`read.rs`, `onboard/finding_context.rs`): from the inspected commit
-through git objects (`git cat-file blob <sha>:<path>`, size-capped and redacted), never the working
-tree, so a finding shows the code the inspection saw. Statuses added to the contract:
+through git objects, read in process by gitoxide (`read_git_blob_at`, #733: the commit's tree walked
+one stored name at a time, a regular file only, the size taken from the object header before the
+blob is read, then redacted), never the working tree, so a finding shows the code the inspection
+saw. Statuses added to the contract:
 `source_deleted` (with the date) and `commit_unavailable` (the one labelled working-tree fallback).
 Responses are `Cache-Control: no-store`.
 
@@ -9232,12 +9234,24 @@ blocking pool under timeouts; if the block and highlight stage is slow the lines
 (`skipped`, no `block`). Read-only; `no-store`.
 
 **Symbol references for the code viewer** (`GET /api/onboard/symbol-refs?repo&symbol[&sha][&project]`,
-`onboard/symbol_refs.rs`): one read-only `git grep -z -n -w -I -F --no-color --no-recurse-submodules
--e <symbol> <sha> --` in the repo dir (no shell; the symbol follows `-e`, so a leading `-` is a
-pattern character, and `-F` makes a `.` a dot). It goes through the same `source_for_read` as
-source-file (exact `owner/name` a project owns, 40-hex sha, a deleted source answers
-`source_deleted` before any process is started) and the same status words and source labels. It
-runs through the one shared `workspace::git_command` builder (below) and the read gate. The
+`onboard/symbol_refs.rs`): one read-only search with the rules of `git grep -z -n -w -I -F
+--no-color --no-recurse-submodules -e <symbol> <sha> --` in the repo dir, made in process through
+gitoxide (`onboard/symbol_search.rs`, #734; no process, no shell). It produces git grep's own output
+bytes, so the parser and every limit below are those of the command it replaced. Kept from git
+grep: at a commit every regular file of the tree, in the working tree every regular file of the
+index read from disk (assume-unchanged from the index, skip-worktree not searched, a file gone or
+no longer regular skipped); links, submodules and untracked files never count; no fallback to a
+plain folder; from a folder inside the repository only that folder, paths relative to it; path
+order. Binary (`-I`): the `diff` attribute first (`diff` text, `-diff` or `binary` binary, a driver
+name per `diff.<name>.binary`), else a NUL in the first 8000 bytes; a file the attribute marks
+binary is never read, and a working file is probed (its first 8000 bytes) before it is read whole.
+Whole word (`-w -F`): lines
+split at LF; an occurrence counts when the bytes either side are not ASCII letters, digits or `_`;
+after a failed one the search resumes past the next non-word byte, as git's loop does (a `.` is a
+dot and a leading `-` a character). It goes through the same `source_for_read` as source-file
+(exact `owner/name` a project owns, 40-hex sha, a deleted source answers `source_deleted` before
+any search is started) and the same status words and source labels. It takes a read gate slot
+(below) that moves into the walk and is released when the walk ends. The
 symbol rule (`camerata_api_types::symbol::is_valid_symbol`, shared with the UI) is 1 to 128 bytes of
 letters, digits and `_ $ - . :` with at least one letter, digit or `_`; anything else is a 400
 `invalid_symbol` before anything is read. Response: `{status, source?, commit?, head_differs?,
@@ -9245,9 +9259,10 @@ reason?, symbol, hits: [{path, line, text}], more}`. `ok` is a search at the ins
 (`source: "git"`) or, when the inspection recorded no commit, of the working tree
 (`source: "working_tree"`); `commit_unavailable` (object missing) means the working tree WAS
 searched in its place and says so; `source_deleted`; `file_missing` (no project owns the repo or
-no folder); `unavailable` (`FindingContextOutcome::SearchFailed`: git would not start, not a
-repository, an error exit; or `Busy`: no read slot freed in 3 s; no `source`, `hits: []`);
-`too_large` (`SearchTooSlow`: over 15 s; no `source`, `hits: []`). The UI treats `unavailable`
+no folder); `unavailable` (`FindingContextOutcome::SearchFailed`: not a repository, an index or
+object that could not be read; or `Busy`: no read slot freed in 3 s; no `source`, `hits: []`);
+`too_large` (`SearchTooSlow`: over 15 s, the walk stopped at its next file; no `source`,
+`hits: []`). The UI treats `unavailable`
 and `too_large` as a failure heading ("Could not search for ..."), never as an empty list. Noise
 paths (`is_noise_path` with the operator's `CAMERATA_SCAN_EXCLUDE_DIRS`, as the scan applies
 them: vendored, build and generated directories, lockfiles, minified bundles) are dropped, every
@@ -9255,9 +9270,9 @@ hit line is redacted (`redact_block`, then cut at 240 characters; a line that is
 behind list decoration, is shown as `[redacted]` because the per-line redactor cannot see the
 `-----BEGIN` line above it: `camerata_secrets::is_key_body_line`, built on the block detector's own
 body-line shape), and at most 200 hits are returned with `more: true` when there were others. The
-output is read up to 8 MB (`SearchLimits::max_output`) and the process is killed beyond that; only
+output is produced up to 8 MB (`SearchLimits::max_output`) and the search stops beyond that; only
 whole records before the last line feed are parsed, so a half line is never redacted and shown.
-`-c grep.column=false --no-column` keep an operator's `grep.column` from breaking the `-z` parse.
+No `grep.*` setting of the operator's is read, so none can change the hits.
 The endpoint is an existence oracle (`path:line` even for a `[redacted]` hit); that is accepted for
 a search surface. Read-only; `no-store`.
 
@@ -9313,8 +9328,9 @@ the slots taken in all and the commit checks, so the tests assert a 200-tuple, 4
 at most `READ_CONCURRENCY` slots, takes exactly 40 and checks the commit once.
 
 **Starting git for code reads** (`workspace::git_command`, `GitEnv`, `GitReadGate`): the one
-builder for every `git` this crate starts (`workspace::git`, `read_git_blob_at`, `ls-tree`, the symbol
-search). It removes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+builder for every `git` this crate starts (`workspace::git` and the shell-outs listed under "Other
+shell-outs" in section 8; the code view at a commit and the symbol search start none since #733 and
+#734). It removes `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
 `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_NAMESPACE` and `GIT_CEILING_DIRECTORIES`
 from the environment and sets `GIT_OPTIONAL_LOCKS=0`; reads of client code (`GitEnv::Isolated`)
 also remove every `GIT_CONFIG*`, while network steps (`GitEnv::Network`) keep the indexed
@@ -9324,7 +9340,8 @@ the process (every git any parallel test starts inherits the process environment
 an unrelated test fail with "missing config key GIT_CONFIG_KEY_0"): `workspace::test_seams`
 (`#[cfg(test)]`, thread-local) puts `url.<local>.insteadOf` on the network commands built by that
 test's own thread, so the race cannot exist.
-`GIT_READS` bounds object reads and symbol searches to 4 at once with a 3 second wait for a slot,
+`GIT_READS` bounds object reads and symbol searches (gitoxide reads of client code) to 4 at once
+with a 3 second wait for a slot,
 then the shared `Busy` outcome (`unavailable`). It is a process-wide static rather than a field
 of `AppState` so `read_git_blob_at`, which has no state, shares it. `tests/git_env_isolation.rs`
 sets `GIT_DIR` and `GIT_CONFIG_*` in a process of its own and checks the builder ignores them.
@@ -10081,6 +10098,9 @@ processes whose current folder has been removed.
 | The history count of a secret's file (what `git rev-list --all --count -- <path>` gave) | `onboard.rs` `commits_touching_paths` | one walk per repository for every secret path, from `HEAD` and every ref, with git's default history simplification: a commit counts when the path differs from each parent; a merge that keeps one parent's version follows only that parent. Each commit is read once, with a 64 MiB object cache. A commit the repository lists as shallow is a root, as for git, and the finding then says the history it counted is partial (a shallow copy) |
 | The tracked file list (what `git ls-files -z` gave), for the reader's union of committed files a `.gitignore` hides | `onboard/files.rs` `git_tracked_files` | the index (`index_or_empty`), narrowed to the folder asked for when it is inside the repository; an entry in conflict is named once |
 | The dependency files osv-scanner and the code tools are given (what `git ls-files -z` gave in `scan_mirror.rs`) | `scan_mirror.rs` `dependency_files` | the same index read, so a committed lockfile under `vendor/` is given and an untracked or ignored one is not |
+| The code view of a finding at the inspected commit (what `git ls-tree -z <sha> -- <path>` and `git cat-file blob <sha>:<path>` gave) | `onboard/finding_context.rs` `read_git_blob_at` | `find_commit`, then the tree walked one stored name at a time (a name git's command line would read as a pathspec, such as `:colon.rs`, is that file: the earlier `ls-tree` missed it), a regular file only (mode 100644 or 100755), the size from `find_header` before `find_blob`. An object that cannot be read is "file not found", never an empty file |
+| The references to a symbol beside a finding (what `git grep -z -n -w -I -F --no-recurse-submodules` gave) | `onboard/symbol_search.rs` `grep_output` | the commit's tree (`traverse().breadthfirst`, sorted to git's path order) or the index read from the working tree; the `diff` attribute from `attributes_only`; git grep's binary rule and whole-word loop in process; git grep's output bytes, so the parser, caps and redaction are unchanged |
+| The resume's tree check (what `git rev-parse HEAD`, `git status --porcelain -z --untracked-files=all` and `git diff HEAD` gave) | `run_store/tree_state.rs` `tree_state` | `head_id` and `status(...).into_iter` with every untracked file and no rename pairing; a versioned digest (`tree-v2:`): per path its two status codes and the working tree's version (kind, executable bit under `core.fileMode`, a hash of the bytes or link target, a submodule's checked-out commit and whether a tracked file in it changed, git diff's `-dirty`; an untracked file inside a submodule changes its status code only). It changes exactly when the git output digest did. A digest saved before (bare hex) is recognised: the one of a clean tree is re-read as clean, any other is refused in plain words (git's bytes cannot be rebuilt). A repository that is there but cannot be read is refused, never compared |
 | The delta rescan's changed files (what `git diff --name-status -z -M <inspected> HEAD` and `git status --porcelain -z --untracked-files=all` gave) | `client_source/rescan.rs` `changed_paths` | `diff_tree_to_tree` between the two commits' trees and `status` with every untracked file. Renames are not paired: a rename is its deletion and its addition, the same two paths `-M` names. A submodule that changed between the commits, any submodule in the index and an untracked folder or nested repository are refused: each is one folder path to git, while the reader reads every file under it, so a list naming the folder would count those files as unchanged. Any submodule in the index is refused, not only a changed one, because a status follows the repository's own settings (`ignore = dirty`, `untracked` or `all` in `.gitmodules`, `diff.ignoreSubmodules`) and reads a nested submodule with its own, so it can hide an edit inside one. A repository with a submodule is therefore always rescanned in full |
 
 HTTPS goes through gitoxide's reqwest transport: reqwest 0.13 (the major gitoxide pins, beside
@@ -10139,7 +10159,9 @@ start is tested.
 
 **Tests with an empty PATH.** `janitor_no_git_tests.rs`, `remote_no_git_tests.rs`,
 `refetch_no_git_tests.rs` (the whole re-fetch for both targets and the deletion guard staying
-refused), `onboard/git_reads_tests.rs` (the inspection's reads) and `git_requirement.rs` each
+refused), `onboard/git_reads_tests.rs` (the inspection's reads), `onboard/commit_blob_tests.rs`
+(the code view at a commit), `onboard/symbol_search_tests.rs` (the symbol references),
+`run_store/tree_state_tests.rs` (a run saved and resumed) and `git_requirement.rs` each
 re-run their key test in a child process whose `PATH` is empty and require that the child cannot
 start `git`. The remote tests serve a gitoxide-made repository over
 git's smart HTTP protocol (version 1) from a small server inside the test on 127.0.0.1, with a
@@ -10187,13 +10209,50 @@ worktree check, with nothing removed (tested). `reinspection/diff_map/git.rs`
 and without git it refuses in a plain sentence rather than return an empty map. Moving it to
 gitoxide (#896) blocks #428, the first run that would call it (PO ruling).
 
-Three readers of an inspected repository still use the system git and degrade without it (#587
-follow-ups #733, #734 and #735): the finding code view at the inspected commit (`onboard/finding_context.rs`, `git
-ls-tree` and `git cat-file`: the view falls back to the stored snippet with its reason), the
-symbol references beside a finding (`onboard/symbol_refs.rs`, `git grep`: not available) and the
-resume's tree check (`run_store::tree_state`, `git rev-parse`, `git status` and `git diff`: the
-tree reads as no commit and not clean, so a resumed run is refused rather than run on a tree it
-cannot vouch for). None of them changes a finding or a report.
+The last three readers of an inspected repository that used the system git (#587 follow-ups
+#733, #734 and #735) read through gitoxide now (the table above): the finding code view at the
+inspected commit, the symbol references beside a finding and the resume's tree check. A static
+test (`symbol_refs::tests::git_is_started_in_one_place_for_every_code_read`) holds that none of
+`onboard/symbol_refs.rs`, `onboard/symbol_search.rs`, `onboard/finding_context.rs`,
+`run_store.rs` and `run_store/tree_state.rs` starts git, directly or through
+`workspace::git_command`. When gitoxide cannot read, each refuses: the code view says the file
+was not found and falls back to the stored snippet with its reason, the references answer
+`unavailable` (never an empty list) and the tree check refuses the resume, naming the
+repository and why it could not be read.
+
+**The resume's tree digest is versioned** (#735). A saved run stores a digest of each repo's tree
+at its start and end. Runs saved before #735 hold a SHA-256 of git's own output bytes (bare hex,
+version 1); the gitoxide reader writes `tree-v2:<hex>`. `tree_state::compare` reads either: a
+version 2 digest is compared as is; the version 1 digest of an empty status and an empty diff (a
+clean tree, or a folder git could not read) matches a tree that is clean now (or still in no
+repository); any other version 1 digest is refused ("had uncommitted changes when run ... was
+made, and an earlier version of Camerata recorded them in a form this version cannot compare;
+start a new run"), because git's diff bytes cannot be rebuilt without git. So a run saved on a
+clean tree resumes across the upgrade, and one saved with changes is run again instead.
+`run_store/tree_state_tests.rs` holds the reader to git: over twenty-two tree states made in one
+repository with a submodule (an edit, a second edit, the edit put back, untracked files, an
+ignored file and folder, a staged file, an edit staged, another version staged with the working
+file kept, a mode change, a deletion, a staged deletion with the file left untracked, the
+submodule moved to another commit, that move staged, an untracked file inside the submodule, an
+edit inside it, both taken back, a file replaced by a link) two states share a version 2 digest
+exactly when they share the git digest, and the clean flag and changed paths agree. It also tests
+the reading of version 1 digests, refuses a repository that cannot be read (a garbage index, a
+`.git` file naming a gitdir that does not exist: before #735 the first resumed and the second was
+refused as "at commit (none)") and resumes a run in a child with an empty `PATH`.
+
+**Agreement tests for the code view and the symbol search.** `onboard/commit_blob_tests.rs`
+compares the code view at a commit with git's full listing of the commit (`ls-tree -r
+--full-tree`, no path argument, then `cat-file blob` of the listed object): a regular file, an
+executable, links to a file and to a folder, a submodule, a folder, files at and over the cap, an
+empty file, odd names (spaces, `:colon.rs`, `:(top)odd.rs`, a leading dash, `*`, non-ASCII, a
+colon in a folder name) and paths that name nothing (`src/`, `./src/lib.rs`, `src//lib.rs`, a path
+through a link or into a submodule). A commit not in the clone is compared too. `onboard/symbol_search_tests.rs`
+compares the hits with `git grep`'s at a commit and in the working tree for six symbols on a
+fixture with a real submodule holding the symbol (never counted), a binary file, files the
+`diff` attribute marks binary or text, a NUL past the first 8000 bytes, a link, an executable, a
+line ending in `\r`, a last line with no line feed, an edited, a deleted and an untracked file,
+paths with spaces and colons and whole-word edge cases. It also searches from a folder inside the
+repository. Both re-run with an empty `PATH`, and both check no git process is started.
 
 ---
 

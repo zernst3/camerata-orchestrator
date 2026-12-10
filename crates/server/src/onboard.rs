@@ -37,6 +37,7 @@ pub mod selection;
 pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
+mod symbol_search;
 
 #[cfg(test)]
 mod git_reads_tests;
