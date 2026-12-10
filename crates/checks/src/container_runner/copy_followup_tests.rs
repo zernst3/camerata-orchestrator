@@ -212,3 +212,70 @@ fn a_qualified_key_name_is_named_in_the_run_record_with_a_true_reason() {
     let describe = ExclusionRule::QualifiedKeyOrTokenName.describe();
     assert!(describe.contains("a kind of key or token"), "{describe}");
 }
+
+// ---- Item 3: unreadable characters in mixed roles fail closed ----
+
+#[test]
+fn two_unreadable_characters_in_different_roles_leave_the_name_out() {
+    assert_rule(
+        &[
+            // `∙` (U+2219) for a separator and a combining Cyrillic titlo (U+0483) inserted.
+            "prod\u{2219}se\u{0483}crets.exs",
+            // Cherokee `Ꮪ` (U+13DA) for `S` and the titlo inserted.
+            "\u{13DA}e\u{0483}crets.yml",
+            // A separator look-alike and a swapped letter in `token`.
+            "prod\u{2219}t\u{13A4}ken.js",
+            // A separator look-alike before `.env`'s swapped letter.
+            "app\u{2219}\u{13AC}nv.txt",
+        ],
+        ExclusionRule::UnsureLookAlike,
+    );
+}
+
+#[test]
+fn a_folder_with_unreadable_characters_in_different_roles_is_left_out() {
+    assert_eq!(
+        folder_rule("\u{13DA}e\u{0483}crets"),
+        Some(ExclusionRule::UnsureLookAlike)
+    );
+    assert_eq!(
+        folder_rule("k8s\u{2219}se\u{0483}crets"),
+        Some(ExclusionRule::UnsureLookAlike)
+    );
+    let src = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        "\u{13DA}e\u{0483}crets/prod.yml",
+        "key: made-up",
+    );
+    let copy = copy_worktree(src.path()).unwrap();
+    assert_eq!(
+        left_out(&copy),
+        vec![(
+            "\u{13DA}e\u{0483}crets/prod.yml".to_string(),
+            ExclusionRule::UnsureLookAlike
+        )]
+    );
+}
+
+#[test]
+fn a_name_with_more_unreadable_runs_than_the_rules_read_fails_closed() {
+    // Seven separate unreadable characters cannot all be read every way, so the name is out.
+    // `z`, `q` and `j` are in no watched word, so no single reading meets a rule.
+    let seven = "z\u{13A0}q\u{13A0}j\u{13A0}z\u{13A0}q\u{13A0}j\u{13A0}z\u{13A0}.md";
+    assert_eq!(exclusion_rule(seven), Some(ExclusionRule::UnsureLookAlike));
+    // Six are read every way, and this one meets no rule in any reading.
+    let six = "z\u{13A0}q\u{13A0}j\u{13A0}z\u{13A0}q\u{13A0}j\u{13A0}.md";
+    assert_eq!(exclusion_rule(six), None);
+}
+
+#[test]
+fn names_in_other_scripts_with_unreadable_characters_are_still_copied() {
+    assert_copied(&[
+        "\u{30C9}\u{30AD}\u{30E5}\u{30E1}\u{30F3}\u{30C8}.md",
+        "\u{8BF4}\u{660E}-\u{6587}\u{6863}.md",
+        "\u{0440}\u{0435}\u{0430}\u{0434}\u{043C}\u{0435}.md",
+        "caf\u{00E9}.rs",
+        "notes\u{2219}draft.md",
+    ]);
+}

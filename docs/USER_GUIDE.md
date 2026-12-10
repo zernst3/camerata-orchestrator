@@ -255,7 +255,10 @@ The other forms a secret takes stay out as well:
   `secrets.yml`. A character the rules cannot read leaves the file out as unsure when it could
   hide a name the rules leave out: as a swapped letter of a watched word (`secret`, `credential`,
   `key`, `token`, `env`, `ssh`, `gnupg`, `aws` and the key file names), as an added mark or as a
-  separator (read removed, as a dot and as a hyphen). A name written in Chinese, Japanese,
+  separator (read removed, as a dot and as a hyphen). When a name has more than one such
+  character, each is read in each role on its own, so a separator look-alike and an added mark in
+  the same name (`prod∙se҃crets.exs`) still leave it out, and a name with more than six separate
+  runs of such characters is left out as unsure because it cannot be read every way. A name written in Chinese, Japanese,
   Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
   rule.
 - **Hard links.** A file with more than one name stays out, because its other name may be a

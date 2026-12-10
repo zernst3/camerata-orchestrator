@@ -8,9 +8,10 @@
 //!
 //! A letter the fold does not know cannot be read. It is kept as a placeholder, and the copy
 //! fails closed on it in two ways: [`could_hide_watched_word`] asks whether it could stand for a
-//! letter of a watched word (a swapped letter), and [`placeholder_variants`] gives the name with
-//! every placeholder removed (an inserted mark) and read as `.` or `-` (a separator), which the
-//! rules then read again (EM ruling round 1 on PR 949). A letter of a script with no Latin look-alikes (Chinese,
+//! letter of a watched word (a swapped letter), and [`mixed_readings`] gives the name with each
+//! run of placeholders kept, removed (an inserted mark) or read as `.` or `-` (a separator), each
+//! run in a role of its own, which the rules then read again (EM ruling round 1 on PR 949;
+//! #1004). A name with more runs than it reads every way fails closed. A letter of a script with no Latin look-alikes (Chinese,
 //! Japanese, Korean, Arabic, Hebrew, the Indic scripts, Thai) only counts beside a letter the
 //! rules can read (`t口ken`), so a name written wholly in one of those scripts is copied.
 
@@ -195,11 +196,57 @@ pub(super) fn has_placeholder(folded: &str) -> bool {
     folded.contains([UNREAD, OTHER_SCRIPT])
 }
 
-/// The folded name with every placeholder removed, read as `.` and read as `-`, for a character
-/// the fold could not read that was inserted (a mark) or stands for a separator.
-pub(super) fn placeholder_variants(folded: &str) -> [String; 3] {
-    let with = |to: &str| folded.replace([UNREAD, OTHER_SCRIPT], to);
-    [with(""), with("."), with("-")]
+/// The most runs of placeholders [`mixed_readings`] reads every way (4 to the power of this many
+/// readings, 4,096). A name with more fails closed.
+pub(super) const MAX_PLACEHOLDER_RUNS: usize = 6;
+
+/// Every reading of the folded name in which each run of placeholders (characters the fold could
+/// not read, side by side) plays one role of its own: kept (a swapped letter, for
+/// [`could_hide_watched_word`]), removed (an inserted mark), read as `.` or read as `-` (a
+/// separator). Two unreadable characters in different roles (`prod\u{2219}se\u{0483}crets.exs`, a
+/// separator and a mark) are read together this way (#1004). `None` when the name has more than
+/// [`MAX_PLACEHOLDER_RUNS`] runs: it cannot be read every way, so the caller fails closed.
+pub(super) fn mixed_readings(folded: &str) -> Option<Vec<String>> {
+    // The name as text between runs: `texts[0] run texts[1] run ... texts[n]`.
+    let mut texts: Vec<String> = vec![String::new()];
+    let mut runs: Vec<String> = Vec::new();
+    let mut in_run = false;
+    for c in folded.chars() {
+        let placeholder = c == UNREAD || c == OTHER_SCRIPT;
+        if placeholder && !in_run {
+            runs.push(String::new());
+        } else if !placeholder && in_run {
+            texts.push(String::new());
+        }
+        in_run = placeholder;
+        match (placeholder, runs.last_mut(), texts.last_mut()) {
+            (true, Some(run), _) => run.push(c),
+            (false, _, Some(text)) => text.push(c),
+            _ => {}
+        }
+    }
+    if in_run {
+        texts.push(String::new());
+    }
+    if runs.len() > MAX_PLACEHOLDER_RUNS {
+        return None;
+    }
+    let mut readings = Vec::with_capacity(4usize.pow(runs.len() as u32));
+    for mut choice in 0..4usize.pow(runs.len() as u32) {
+        let mut reading = texts[0].clone();
+        for (run, text) in runs.iter().zip(&texts[1..]) {
+            match choice % 4 {
+                0 => reading.push_str(run),
+                1 => {}
+                2 => reading.push('.'),
+                _ => reading.push('-'),
+            }
+            choice /= 4;
+            reading.push_str(text);
+        }
+        readings.push(reading);
+    }
+    Some(readings)
 }
 
 /// Characters that show nothing in a file name: zero-width spaces and joiners, direction marks,

@@ -681,9 +681,14 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `ssh`, `id_`, `pem`, `p12`, `pfx`, `netrc`, `pypirc`, `npmrc`, `yarnrc`, `gnupg`, `aws`) with
   each placeholder standing for any letter; a window with an `OTHER_SCRIPT` placeholder must also
   hold a letter the fold read, so a name wholly in Japanese is copied and `t口ken.sh` is not.
-  `placeholder_variants` (an added mark or a separator): the rules read the name again with every
-  placeholder removed, read as `.` and read as `-` (`se\u{0483}crets.yml`, `\u{A4F8}env`,
-  `prod\u{2219}secret.exs`). **camelCase (#1004).** `split_camel` puts a `-` at every camelCase
+  `mixed_readings` (an added mark or a separator, `hides_a_rule`): the rules read the name again
+  with each run of placeholders (placeholders side by side) in a role of its own, kept, removed,
+  read as `.` or read as `-`, every combination of roles across the runs, and a reading with a
+  kept run also goes through `could_hide_watched_word` (`se\u{0483}crets.yml`, `\u{A4F8}env`,
+  `prod\u{2219}secret.exs`, and since #1004 two characters in different roles:
+  `prod\u{2219}se\u{0483}crets.exs`, a separator and a mark). Up to `MAX_PLACEHOLDER_RUNS` (6)
+  runs are read every way (4,096 readings); a name with more runs cannot be read every way and
+  fails closed as `UnsureLookAlike`. **camelCase (#1004).** `split_camel` puts a `-` at every camelCase
   word boundary before the fold (a lower-case letter or digit before an upper-case one, or the
   last capital of an acronym before a lower-case word; characters that show nothing are skipped
   when the neighbours are read), and `folded_readings` gives the rules both the name as it is and

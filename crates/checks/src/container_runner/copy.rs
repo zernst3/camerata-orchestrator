@@ -555,13 +555,9 @@ pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
     {
         return Some(*rule);
     }
-    let hidden = readings.iter().any(|folded| {
-        names::has_placeholder(folded)
-            && (names::could_hide_watched_word(folded)
-                || names::placeholder_variants(folded)
-                    .iter()
-                    .any(|variant| folder_rule_for_folded(variant).is_some()))
-    });
+    let hidden = readings
+        .iter()
+        .any(|folded| hides_a_rule(folded, |r| folder_rule_for_folded(r).is_some()));
     hidden.then_some(ExclusionRule::UnsureLookAlike)
 }
 
@@ -636,16 +632,29 @@ pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
         return Some(rule);
     }
     // A character the fold cannot read fails closed when it may be a swapped letter of a watched
-    // word, an inserted mark, or a separator: the rules read the name again with it removed and
-    // with it read as `.` and as `-` (#935; EM ruling round 1 on PR 949).
-    let hidden = readings.iter().any(|base| {
-        names::has_placeholder(base)
-            && (names::could_hide_watched_word(base)
-                || names::placeholder_variants(base)
-                    .iter()
-                    .any(|variant| rule_for_folded(variant).is_some()))
-    });
+    // word, an inserted mark, or a separator: the rules read the name again with each run of such
+    // characters in each of those roles, the runs mixed (#935; EM ruling round 1 on PR 949;
+    // #1004).
+    let hidden = readings
+        .iter()
+        .any(|base| hides_a_rule(base, |r| rule_for_folded(r).is_some()));
     hidden.then_some(ExclusionRule::UnsureLookAlike)
+}
+
+/// Whether the folded name has a character the fold could not read that may hide a name the
+/// rules leave out: in some reading of [`names::mixed_readings`] (each run of such characters
+/// kept, removed, or read as `.` or `-`) the rules meet it (`meets_rule`) or a kept run could
+/// complete a watched word. A name with more runs than are read every way fails closed (#1004).
+fn hides_a_rule(folded: &str, meets_rule: impl Fn(&str) -> bool) -> bool {
+    if !names::has_placeholder(folded) {
+        return false;
+    }
+    match names::mixed_readings(folded) {
+        None => true,
+        Some(readings) => readings
+            .iter()
+            .any(|r| meets_rule(r) || names::could_hide_watched_word(r)),
+    }
 }
 
 /// [`exclusion_rule`] on a name already folded, without the look-alike check.
