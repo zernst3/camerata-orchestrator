@@ -11926,16 +11926,22 @@ is still held and then releases it; letting go never removes the file. An empty 
 holds reads as nothing working on the run, and a file with content that nobody holds is a holder
 that died (stale, taken over as before). Removing the file in either order would let a second taker lock a new file at
 the same path while the first still held the old one. The file goes only with the deletes of a
-whole run, and every one of them is made under the run's lock with `run.json` removed first, so
-nothing can open the run between the decision and the delete: the cleanup, and a project delete or
+whole run, and every one of them is made under the run's lock with `run.json` taken away first
+(removed by the cleanup, renamed by a project delete or a checkout purge), so nothing can open the
+run between the decision and the delete: the cleanup, and a project delete or
 a checkout purge (#815). A project delete ("Delete project and all its data") and a checkout purge
 ("Delete source", and its retry) take the lock of every run folder they cover
 (`run_store::lock_for_delete`, held in `purge::HeldRuns`) after the plan and before anything is
 removed. A run a live process holds refuses the whole delete (409 `scan_in_progress`, the message
 names each live run and its process) and nothing is removed; a run turning live after the plan's
 look at its lock is caught by the lock itself, not by that look. The locks are held while the rest
-of the delete runs, and each run folder is removed under its own: `run.json`, then the folder,
-then the lock is let go (a resume in the meantime is refused as busy). A folder whose lock cannot
+of the delete runs, and each run folder is removed under its own: `run.json` renamed to
+`run.json.deleting` (`run_store::DELETING_RECORD_FILE`), then the folder, then the lock is let go
+(a resume in the meantime is refused as busy). Nothing opens, lists or resumes a run by the marked
+record; only the two delete planners (`runs_of_project`, `runs_covering`) fall back to it when
+`run.json` is absent, so a folder whose removal stopped part way is still attributed to its project
+or checkout, and the next delete lists it, locks it and removes the rest instead of reporting the
+project removed with the folder still on disk. A folder whose lock cannot
 be taken for another reason (permissions) is kept and its item reads failed; a run folder is never
 removed without its lock. The cleanup rules a run
 out on the listed record without its lock and locks only a run the listing allows, deciding again on

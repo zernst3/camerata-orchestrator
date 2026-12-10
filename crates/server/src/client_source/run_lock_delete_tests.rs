@@ -5,7 +5,7 @@
 //! between the check and the delete lost its folder while it held the run's lock (the checkout
 //! purge did not even check). Now every run folder a delete covers is locked first, a live run
 //! refuses the whole delete with the run named and nothing removed, and each folder is removed
-//! under its lock, `run.json` first, the lock let go only once the folder is gone.
+//! under its lock, `run.json` marked first, the lock let go only once the folder is gone.
 //!
 //! Every race here is put at an exact point (a lock held before the delete, or taken by a hook
 //! between the plan and the delete): no test sleeps or races a thread.
@@ -17,7 +17,7 @@ use std::rc::Rc;
 use super::delete::{delete_source, DeleteOutcome};
 use super::delete_project::{delete_all, DeleteAllRequest, AFTER_PLAN};
 use super::delete_project_tests::put_run;
-use super::purge::{remove_saved_run, HeldRuns};
+use super::purge::{remove_saved_run, HeldRuns, FAIL_FOLDER_REMOVAL};
 use super::records::PurgeOutcome;
 use super::session_list_round2_tests::{delete_request, list_sessions, session_file, S1};
 use super::status::{source_status, RepoSourceStatus};
@@ -305,4 +305,91 @@ async fn a_run_folder_whose_lock_is_not_held_is_never_removed() {
     };
     assert!(error.contains("lock could not be taken"), "{error}");
     assert!(not_a_folder.is_file(), "it stays");
+}
+
+/// Make the removal of the run folder at `run_dir` fail once, after its record step.
+fn fail_folder_removal_once(run_dir: &Path) {
+    FAIL_FOLDER_REMOVAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(run_dir.to_path_buf());
+}
+
+#[tokio::test]
+async fn a_project_delete_retried_after_a_run_folder_was_half_removed_removes_the_rest() {
+    let fx = fixture();
+    let run_dir = folder_of(&put_run(&fx, RUN, Some(&fx.project_id)));
+    fail_folder_removal_once(&run_dir);
+
+    let first = delete_all(&fx.state, &fx.project_id, &delete_all_request())
+        .await
+        .unwrap_or_else(|r| panic!("the first delete ran: {r:?}"));
+    assert!(first.partial, "{:?}", first.record.items);
+    let run_path = run_dir.to_string_lossy().into_owned();
+    assert!(
+        first
+            .record
+            .items
+            .iter()
+            .any(|i| i.path == run_path && matches!(i.outcome, PurgeOutcome::Failed { .. })),
+        "the run folder reads failed: {:?}",
+        first.record.items
+    );
+    assert!(
+        run_dir.exists(),
+        "the half-removed run folder is still there"
+    );
+    assert!(
+        fx.state.projects.get(&fx.project_id).is_some(),
+        "the project is kept for the retry"
+    );
+
+    // Delete again: the half-removed folder is listed, locked and removed, and only then is the
+    // project reported removed.
+    let second = delete_all(&fx.state, &fx.project_id, &delete_all_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+    assert!(
+        !run_dir.exists(),
+        "the retry reported the project removed ({}) while the run folder is still on disk, \
+         named in no record: {:?}",
+        if second.partial {
+            "partial"
+        } else {
+            "complete"
+        },
+        second.record.items
+    );
+    assert!(!second.partial, "{:?}", second.record.items);
+    assert!(
+        second.record.items.iter().any(|i| i.path == run_path),
+        "the retry's record names the run folder: {:?}",
+        second.record.items
+    );
+}
+
+#[tokio::test]
+async fn a_checkout_purge_retried_after_a_run_folder_was_half_removed_removes_the_rest() {
+    let fx = fixture();
+    let run_dir = folder_of(&put_run(&fx, RUN, None));
+    fail_folder_removal_once(&run_dir);
+
+    let first = delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the first delete ran: {r:?}"));
+    assert!(matches!(first, DeleteOutcome::Done { partial: true, .. }));
+    assert!(
+        run_dir.exists(),
+        "the half-removed run folder is still there"
+    );
+
+    // A second full delete (the standing record's retry) removes the rest.
+    let second = delete_source(&fx.state, &fx.project_id, REPO, &delete_request())
+        .await
+        .unwrap_or_else(|r| panic!("the retry ran: {r:?}"));
+    assert!(matches!(second, DeleteOutcome::Done { partial: false, .. }));
+    assert!(
+        !run_dir.exists(),
+        "the retry removed the rest of the run folder"
+    );
 }

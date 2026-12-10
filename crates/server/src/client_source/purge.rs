@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use super::guard::GuardedTarget;
 use super::records::{DeletionRecord, PurgeOutcome, PurgedItem, PurgedKind};
 use super::storage::ensure_not_real_location_in_test;
-use crate::run_store::{lock_for_delete, DeleteLock, RunLock, RunStoreError};
+use crate::run_store::{lock_for_delete, DeleteLock, RunLock, RunStoreError, DELETING_RECORD_FILE};
 use crate::scan_cache::state_dir::{project_files_covering, repo_state_files_in};
 use crate::scan_mirror::{mirror_runs_of, owner_is_alive, MIRRORS_DIR};
 use crate::workspace;
@@ -796,7 +796,7 @@ pub(super) fn live_runs_refusal(of: &str, live: &[String]) -> super::Refusal {
 }
 
 /// Remove the saved run folder at `path` under the lock `held` holds for it (#815), once every
-/// session it names is clear ([`list_still_needed`]): `run.json` first and then the folder. The
+/// session it names is clear ([`list_still_needed`]): `run.json` marked first and then the folder. The
 /// lock is let go only after. A folder whose lock is not held is kept.
 pub(super) async fn remove_saved_run(
     held: &mut HeldRuns,
@@ -822,18 +822,51 @@ pub(super) async fn remove_saved_run(
     outcome
 }
 
-/// Remove a run folder the way the cleanup does: `run.json` first, so from then on nothing can
-/// open or list the run even if the rest cannot be removed, then the folder with `lock.json`. A
-/// link is removed as a link: what it points to is not followed.
+/// Remove a run folder: `run.json` is first renamed to [`DELETING_RECORD_FILE`], so from then on
+/// nothing can open or list the run even if the rest cannot be removed, while the next delete
+/// still finds the folder by its marked record and removes the rest; then the folder with
+/// `lock.json`. A link is removed as a link: what it points to is not followed.
 fn remove_run_folder(path: &Path) -> PurgeOutcome {
     let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     if !is_link {
-        let record = remove_path(&path.join("run.json"));
-        if matches!(record, PurgeOutcome::Failed { .. }) {
-            return record;
+        let record = path.join("run.json");
+        // Already marked by an earlier delete, or never written: nothing to rename.
+        if std::fs::symlink_metadata(&record).is_ok() {
+            if let Err(e) = std::fs::rename(&record, path.join(DELETING_RECORD_FILE)) {
+                return PurgeOutcome::Failed {
+                    error: format!("{}: {e}", record.display()),
+                };
+            }
         }
     }
+    if folder_removal_fails(path) {
+        return PurgeOutcome::Failed {
+            error: format!("{}: the folder could not be removed", path.display()),
+        };
+    }
     remove_path(path)
+}
+
+/// Run folders whose removal a test makes fail once, after the record step: a folder that cannot
+/// be removed part way, for every user, root included.
+#[cfg(test)]
+pub(super) static FAIL_FOLDER_REMOVAL: std::sync::Mutex<Vec<PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Whether a test made the removal of the folder at `path` fail (once). Outside tests, never.
+fn folder_removal_fails(path: &Path) -> bool {
+    #[cfg(test)]
+    {
+        let mut fail = FAIL_FOLDER_REMOVAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(at) = fail.iter().position(|p| p == path) {
+            fail.remove(at);
+            return true;
+        }
+    }
+    let _ = path;
+    false
 }
 
 fn file_step(kind: PurgedKind, path: PathBuf, root: &Path) -> PurgeStep {
