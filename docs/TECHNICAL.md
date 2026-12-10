@@ -10403,7 +10403,7 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     `[target.…]` forms), not from the workspace `members` list: `members` says which crates exist
     but not which ones the importing crate depends on, and a member that shares a registry crate's
     name would otherwise be guessed. A dependency is a crate of the repository when its `path`
-    (or, with `workspace = true`, the `path` in the nearest `[workspace.dependencies]`) leads to a
+    (or, with `workspace = true`, the `path` in the nearest workspace's `[workspace.dependencies]`) leads to a
     `Cargo.toml` with a `[package]` the inspection reads. Its name in code is its `[lib] name`
     (default: the package name with `-` written `_`), or the dependency's key when `package`
     renames it (a `package` that is not the target's name is not followed). A registry or git

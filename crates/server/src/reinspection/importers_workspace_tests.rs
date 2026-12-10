@@ -464,6 +464,28 @@ fn typescript_an_alias_inherited_through_extends_is_followed() {
 }
 
 #[test]
+fn typescript_an_extends_chain_with_a_config_the_search_cannot_read_resolves_nothing() {
+    // The registry config comes after the base and could replace its paths: the alias is not
+    // guessed from the part of the chain that was read.
+    let current = [
+        (
+            "tsconfig.base.json",
+            r#"{"compilerOptions": {"baseUrl": ".", "paths": {"@money/*": ["packages/money/src/*"]}}}"#,
+        ),
+        (
+            "packages/web/tsconfig.json",
+            r#"{"extends": ["../../tsconfig.base.json", "@acme-registry/tsconfig/base.json"]}"#,
+        ),
+        ("packages/money/src/rates.ts", "export const rate = 1;\n"),
+        (
+            "packages/web/src/cart.ts",
+            "import { rate } from '@money/rates';\n",
+        ),
+    ];
+    assert!(found(&current, &["packages/money/src/rates.ts"]).is_empty());
+}
+
+#[test]
 fn typescript_a_nearer_alias_wins_over_a_workspace_package_of_the_same_name() {
     let current = [
         NPM_ROOT,
