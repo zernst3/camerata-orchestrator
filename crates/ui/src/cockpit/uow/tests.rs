@@ -12,4 +12,5 @@ mod delivery_comment_click_tests;
 mod issue_group_label_tests;
 mod render_tests;
 mod run_branch_tests;
+mod run_hold_click_tests;
 mod stage_mapping_tests;
