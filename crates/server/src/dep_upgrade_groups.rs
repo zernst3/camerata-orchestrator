@@ -18,7 +18,8 @@
 //!   version of the transitive package (#643, [`parent_upgrade`]). The row's own Fix says the
 //!   same, so no surface tells the client to install the transitive package itself;
 //! * **override**: transitive and no direct dependency reaches it in the lockfile's tree. The
-//!   action is an override or resolution entry, stated as such;
+//!   action is an override or resolution entry, stated as such by the Fix and by each of its rows
+//!   (#828, [`override_upgrade`]);
 //! * **package**: the lockfile's tree could not be read (a format this stage does not parse, or
 //!   no folder for the repo). The rows group by package, and the Fix says "Upgrade the package".
 //!
@@ -43,9 +44,23 @@ use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::Finding;
 use crate::review_tree::TextSource;
 
+mod override_upgrade;
 mod parent_upgrade;
+pub(crate) use override_upgrade::{fix_text as override_fix, OverrideUpgrade};
 pub use parent_upgrade::PARENT_VERSION_CAPTURE;
 pub(crate) use parent_upgrade::{fix_text as parent_upgrade_fix, ParentUpgrade};
+
+/// The action one dependency row states when it is not the plain package upgrade the dependency
+/// check wrote: the parent upgrade of a package that comes in through a parent (#643), or the
+/// override of a package no direct dependency reaches (#828). Each from the one producer its Fix
+/// text reads, so the row and its Fix say the same thing. `None` for a direct upgrade, a package
+/// whose tree was not read and an advisory with no fixed version.
+pub(crate) fn row_action_text(f: &Finding) -> Option<String> {
+    if let Some(up) = ParentUpgrade::of(f) {
+        return parent_upgrade_fix(&[&up]);
+    }
+    OverrideUpgrade::of(f).and_then(|o| override_fix(&[&o]))
+}
 
 /// The row capture that stores the upgrade action read from the lockfile's tree.
 pub const UPGRADE_CAPTURE: &str = "dep_upgrade";
@@ -750,11 +765,10 @@ fn regroup(
                 parent_upgrade::encode_versions(versions),
             );
         }
-        // A via row's own Fix names the parent upgrade (#643). The dependency check wrote
-        // "Upgrade <package>" before the tree was read, which the client cannot act on.
-        if let Some(text) =
-            ParentUpgrade::of(&findings[row.idx]).and_then(|up| parent_upgrade_fix(&[&up]))
-        {
+        // A via row's own Fix names the parent upgrade (#643), and an override row's names the
+        // override (#828). The dependency check wrote "Upgrade <package>" before the tree was
+        // read, which the client cannot act on in either case.
+        if let Some(text) = row_action_text(&findings[row.idx]) {
             if findings[row.idx].fix_specific.as_deref() != Some(text.as_str()) {
                 findings[row.idx].fix_specific = Some(text);
             }
@@ -817,13 +831,11 @@ fn group_text(
             }
         }
         Action::Override(p) => {
+            // The one producer of the override sentence, so the Fix and each of its rows say the
+            // same thing (#828).
             let v = highest(p);
-            let label = format!("Add an override for {p} to >= {v}");
-            let cause = format!(
-                "{p} is brought in by other packages and no direct dependency of the project \
-                 reaches it in the lockfile, so the way to fix it is an override or resolution \
-                 entry that pins {p} to {v} or later."
-            );
+            let label = override_upgrade::label(p, &v);
+            let cause = override_upgrade::cause(p, &v);
             (label.clone(), cause, format!("{label}."))
         }
         Action::NoFix(p) => {

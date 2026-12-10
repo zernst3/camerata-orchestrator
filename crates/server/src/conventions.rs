@@ -496,7 +496,8 @@ pub fn set_aside_rows(c: &RuleConvention, rows: &[Finding], discarded: &[Finding
     out
 }
 
-fn is_engine_departure(f: &Finding) -> bool {
+/// Whether `f` is one of the convention engine's own departure rows.
+pub(crate) fn is_engine_departure(f: &Finding) -> bool {
     f.captures.contains_key(CONVENTION_PLACE_CAPTURE)
 }
 
