@@ -59,7 +59,7 @@ pub(super) struct Saved {
 
 impl Saved {
     pub(super) fn new(files: &[(&str, String)]) -> Self {
-        Self::with_state(files, |dir| AppState::from_data_dir(dir))
+        Self::with_state(files, AppState::from_data_dir)
     }
 
     pub(super) fn with_state(
