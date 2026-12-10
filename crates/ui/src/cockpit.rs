@@ -69,6 +69,7 @@ pub mod rules;
 mod saved_inspections;
 pub mod scan;
 pub(crate) mod scan_exclusions;
+pub(crate) mod schedule;
 pub(crate) mod site_detail;
 mod stack;
 pub mod table;

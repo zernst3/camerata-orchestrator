@@ -181,10 +181,15 @@ pub(in crate::cockpit) async fn scaffold_greenfield_api(
         .ok()
 }
 
+/// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
+const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
+
 #[component]
 pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut path = use_signal(|| OnboardPath::Brownfield);
+    // The Schedule health view (#505, #794): shown under the heading while its button is on.
+    let mut show_schedule_health = use_signal(|| false);
     let mut repo = use_signal(String::new);
     // The scan result lives in app-scope context so it survives leaving + returning to this
     // view (a running audit job keeps going server-side; the scan shouldn't vanish).
@@ -381,6 +386,18 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 p { class: "onboard-sub", "Choose rules, inspect, then review and export." }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
+                button {
+                    class: if show_schedule_health() { "limits-view-btn selected" } else { "limits-view-btn" },
+                    "data-control": MARK_SCHEDULE_HEALTH,
+                    onclick: move |_| show_schedule_health.toggle(),
+                    "Schedule health"
+                }
+            }
+
+            // The Schedule health view: the scheduler entry, one per Mac, so every project shows
+            // the same row.
+            if show_schedule_health() {
+                super::super::schedule::ScheduleHealthView {}
             }
 
             // The Inspection settings: the finder, every model, where it runs and the client name,

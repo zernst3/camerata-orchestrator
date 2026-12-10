@@ -22,6 +22,8 @@
 
 use std::path::{Path, PathBuf};
 
+use camerata_llm::session_sink::{list_hooks, ListLock, ListPoint};
+
 use super::guard::GuardedTarget;
 use super::records::{DeletionRecord, PurgeOutcome, PurgedItem, PurgedKind};
 use super::storage::ensure_not_real_location_in_test;
@@ -667,6 +669,63 @@ pub(super) fn list_still_needed(
     sessions_still_named(claude_dir, ids, unreadable)
 }
 
+/// Remove the saved run folder or session list at `path` unless it must stay ([`list_still_needed`]),
+/// all under the list's lock (#940). Every writer of the list takes the same lock, so no write
+/// lands between the re-read and the removal: a write that was under way when the deletion reached
+/// this step finishes first and the re-read sees its id (the list is kept, the item reads failed),
+/// and a write that starts while the deletion holds the lock waits and then starts a new list. The
+/// lock file goes with the list. A list whose lock cannot be taken is kept. Blocking.
+pub(super) fn remove_after_sessions(
+    claude_dir: Option<&Path>,
+    path: &Path,
+    ids: &[String],
+    unreadable: Option<&str>,
+) -> PurgeOutcome {
+    remove_after_sessions_with(claude_dir, path, ids, unreadable, remove_path)
+}
+
+/// [`remove_after_sessions`] with the removal itself given: the saved-run cleanup removes a run's
+/// record before its folder.
+pub(crate) fn remove_after_sessions_with(
+    claude_dir: Option<&Path>,
+    path: &Path,
+    ids: &[String],
+    unreadable: Option<&str>,
+    remove: impl FnOnce(&Path) -> PurgeOutcome,
+) -> PurgeOutcome {
+    let list = if path.is_dir() {
+        crate::session_lists::run_list_path(path)
+    } else {
+        path.to_path_buf()
+    };
+    let held = match ListLock::for_delete(&list) {
+        Ok(held) => held,
+        Err(e) => {
+            return PurgeOutcome::Failed {
+                error: format!(
+                    "{}: the lock of its session list could not be taken ({e}), so it is kept; \
+                     delete again to retry",
+                    path.display()
+                ),
+            }
+        }
+    };
+    if let Some(why) = list_still_needed(claude_dir, path, ids, unreadable) {
+        return PurgeOutcome::Failed {
+            error: format!("{}: {why}", path.display()),
+        };
+    }
+    list_hooks::fire(&list, ListPoint::Removing);
+    let outcome = remove(path);
+    if outcome.is_clear() {
+        if let Some(held) = &held {
+            // Nothing of the list is left; a writer waiting on the lock file takes a new one.
+            let _ = held.remove_file();
+        }
+    }
+    outcome
+}
+
 /// The step that removes `path` (a saved run folder or a session list) once the sessions it names
 /// are clear, in place of a plain [`file_step`].
 pub(super) fn guarded_file_step(
@@ -854,12 +913,7 @@ pub async fn execute(state: &AppState, target: &GuardedTarget, plan: PurgePlan) 
             } => {
                 let claude = state.storage_roots.claude_projects_dir.clone();
                 run_blocking(move || {
-                    match list_still_needed(claude.as_deref(), &path, &ids, unreadable.as_deref()) {
-                        Some(why) => PurgeOutcome::Failed {
-                            error: format!("{}: {why}", path.display()),
-                        },
-                        None => remove_path(&path),
-                    }
+                    remove_after_sessions(claude.as_deref(), &path, &ids, unreadable.as_deref())
                 })
                 .await
             }

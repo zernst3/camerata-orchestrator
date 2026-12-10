@@ -161,6 +161,7 @@ pub mod scan_routing;
 pub mod scan_tools;
 pub mod schedule_facts;
 pub mod schedule_history;
+pub mod scheduler_entry;
 pub mod schedules;
 pub mod scope_registration;
 pub mod seed;
@@ -333,6 +334,10 @@ pub struct AppState {
     /// state built by `new()` can touch nothing outside a checkout; only `from_env()` installs
     /// the real ones. See [`crate::client_source::storage`].
     storage_roots: Arc<crate::client_source::storage::StorageRoots>,
+    /// Where and how the scheduler entry (#794) is installed. A state built by `new()` has the
+    /// host that installs nothing and answers as off the Mac; only `from_env()` installs the real
+    /// one, so no test can reach the owner's LaunchAgents folder or launchd.
+    scheduler: Arc<crate::scheduler_entry::SchedulerHost>,
     /// Where the scan tools are provisioned and downloaded from (#587). `None` is the product's
     /// ([`crate::pinned_tools::ToolEnv::product`]); a test installs fake tools with
     /// [`AppState::with_tool_env`].
@@ -459,6 +464,7 @@ impl AppState {
             source_ops: crate::client_source::ops::SourceOps::new(),
             git_remotes: crate::client_source::remote::GitRemotes::default(),
             storage_roots: Arc::new(crate::client_source::storage::StorageRoots::default()),
+            scheduler: Arc::new(crate::scheduler_entry::SchedulerHost::none()),
             tool_env: None,
             last_scan: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             recent_scan: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -1328,6 +1334,19 @@ impl AppState {
         self
     }
 
+    /// Replace the scheduler entry's host (#794): a temporary home folder and a recording launchd
+    /// in tests. Production installs the real one in [`AppState::from_env`] and never calls this.
+    #[must_use]
+    pub fn with_scheduler_host(mut self, host: crate::scheduler_entry::SchedulerHost) -> Self {
+        self.scheduler = Arc::new(host);
+        self
+    }
+
+    /// The scheduler entry's host (#794).
+    pub(crate) fn scheduler_host(&self) -> Arc<crate::scheduler_entry::SchedulerHost> {
+        self.scheduler.clone()
+    }
+
     /// Replace where the scan tools are provisioned and downloaded from. The test seam that
     /// serves fake tools from memory; production never calls this.
     #[must_use]
@@ -1581,6 +1600,9 @@ impl AppState {
         // deletion removes copies of client code from exactly these.
         state.storage_roots =
             Arc::new(crate::client_source::storage::StorageRoots::from_environment());
+        // The ONE place the real scheduler entry host is installed (#794): the owner's home
+        // folder, the `camerata` program beside this server and `launchctl` on the Mac.
+        state.scheduler = Arc::new(crate::scheduler_entry::SchedulerHost::production());
         // (The production credential store, the OS keychain, was installed at the top of this
         // function so the provider could be chosen from the GitHub token saved in the app.)
         // NOTE: the Anthropic API key is deliberately NOT copied into process env here (or
@@ -1705,6 +1727,20 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/projects/:id/scan-exclusions/remove",
             post(remove_scan_exclusion_handler),
+        )
+        // The scheduler entry (#794): one per Mac, installed and removed only on the owner's
+        // click in the Schedule health view.
+        .route(
+            camerata_api_types::scheduler_entry::ROUTE,
+            get(crate::scheduler_entry::routes::get_entry),
+        )
+        .route(
+            camerata_api_types::scheduler_entry::INSTALL_ROUTE,
+            post(crate::scheduler_entry::routes::install_entry),
+        )
+        .route(
+            camerata_api_types::scheduler_entry::REMOVE_ROUTE,
+            post(crate::scheduler_entry::routes::remove_entry),
         )
         // Every limit the console uses (#673): read and saved per project.
         .route(
@@ -3644,7 +3680,9 @@ pub(crate) async fn start_audit_job(
             // producer the command line uses (#635), before the run is saved. A plan that cannot be
             // built stops the start, so the run never goes without the spend checkpoints the
             // command line's has. A resume starts from the checkpoint its earlier attempt left
-            // (`arm_checkpoint` below), as on the command line. No model call, no plan.
+            // (`arm_checkpoint` below), as on the command line. No model call, no plan. The same
+            // pre-flight gives the estimate the new run saves, as the command line's does (#852).
+            let mut preflight_estimate_usd = None;
             if resume_run.is_none()
                 && run_ai_review
                 && !matches!(
@@ -3652,15 +3690,29 @@ pub(crate) async fn start_audit_job(
                     crate::llm::BackendResolution::Blocked { .. }
                 )
             {
-                match Box::pin(crate::preflight::new_run_checkpoint_plan(
+                let calls = crate::preflight::NewRunCalls {
+                    backend: engagement_project
+                        .as_ref()
+                        .map(|p| p.backend)
+                        .unwrap_or_default(),
+                    batch: mode == crate::ai_audit::ScanMode::Batch,
+                    model: model.as_deref(),
+                    calibration_model: calibration_model.as_deref(),
+                    incremental: prior.is_some(),
+                };
+                match Box::pin(crate::preflight::new_run_preflight(
                     &run_controls,
                     &sources,
                     &selected,
                     corpus.as_ref(),
+                    &calls,
                 ))
                 .await
                 {
-                    Ok(plan) => run_controls.checkpoint.plan = plan,
+                    Ok(pf) => {
+                        run_controls.checkpoint.plan = pf.plan;
+                        preflight_estimate_usd = pf.estimate_usd;
+                    }
                     Err(why) => {
                         body_jobs.fail(&body_jid, why);
                         return;
@@ -3806,7 +3858,7 @@ pub(crate) async fn start_audit_job(
                     models: models_record,
                     ai_scan_key,
                     args: request_json,
-                    estimate_usd: None,
+                    estimate_usd: preflight_estimate_usd,
                     include_alternatives: corpus.is_some(),
                     origin: rs::RunOrigin::Cockpit,
                     restarted_from: restarted_from.clone(),
@@ -6192,6 +6244,9 @@ mod app_preflight_plan_tests;
 
 #[cfg(test)]
 mod app_job_stack_tests;
+
+#[cfg(test)]
+mod restart_spend_tests;
 
 #[cfg(test)]
 mod greenfield_lock_tests;

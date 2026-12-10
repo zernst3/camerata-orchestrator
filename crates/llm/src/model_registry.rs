@@ -1004,7 +1004,7 @@ impl ModelRegistry {
 async fn fetch_openrouter_models(api_key: &str) -> anyhow::Result<Vec<RegistryEntry>> {
     let client = bounded_client();
     let resp = client
-        .get("https://openrouter.ai/api/v1/models")
+        .get(crate::api_base::openrouter_url("/api/v1/models"))
         .header("Authorization", format!("Bearer {api_key}"))
         .header("HTTP-Referer", "https://camerata.ai")
         .header("X-Title", "Camerata")
@@ -1380,7 +1380,9 @@ async fn fetch_provider_policies(
 ) -> anyhow::Result<HashMap<String, ProviderPolicyRecord>> {
     let client = bounded_client();
     let mut req = client
-        .get("https://openrouter.ai/api/frontend/v1/all-providers")
+        .get(crate::api_base::openrouter_url(
+            "/api/frontend/v1/all-providers",
+        ))
         .header("HTTP-Referer", "https://camerata.ai")
         .header("X-Title", "Camerata");
     if let Some(key) = api_key {
@@ -1420,9 +1422,9 @@ async fn fetch_model_endpoints(
 ) -> anyhow::Result<Vec<OpenRouterEndpointRaw>> {
     let client = bounded_client();
     let mut req = client
-        .get(format!(
-            "https://openrouter.ai/api/v1/models/{model_id}/endpoints"
-        ))
+        .get(crate::api_base::openrouter_url(&format!(
+            "/api/v1/models/{model_id}/endpoints"
+        )))
         .header("HTTP-Referer", "https://camerata.ai")
         .header("X-Title", "Camerata");
     if let Some(key) = api_key {

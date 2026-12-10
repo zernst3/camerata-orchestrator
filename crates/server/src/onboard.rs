@@ -37,6 +37,7 @@ pub mod selection;
 pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
+mod symbol_search;
 
 #[cfg(test)]
 mod git_reads_tests;
@@ -4069,6 +4070,9 @@ pub async fn audit_repos_with_llm_controlled(
                             fix_model.as_deref(),
                             Some(&meter),
                             corpus,
+                            // The project's chosen options: a merged rule's remediation in the
+                            // fix prompt is the one the export shows for it (#595).
+                            Some(chosen_options),
                             // A batch run sends the fix rounds as batches too (chosen per
                             // round); a real-time run stays real time.
                             crate::ai_audit::stage_batch::StageRoute {

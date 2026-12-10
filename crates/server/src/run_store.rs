@@ -76,10 +76,13 @@ pub mod inspection_date;
 pub mod journal;
 pub mod recheck;
 mod resume_cost;
+mod resume_latest;
 pub mod rule_snapshot;
 pub mod store_only;
+mod tree_state;
 
 pub use inspection_date::stamp_inspection_date;
+pub use resume_latest::resolve_run_to_resume;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -1255,66 +1258,7 @@ impl std::error::Error for RunStoreError {}
 
 // ── The repo state ───────────────────────────────────────────────────────────────────────────
 
-/// The state of a repo's working tree that decides whether stored replies still apply.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeState {
-    pub commit: Option<String>,
-    pub clean: bool,
-    /// A digest of the status and the diff against HEAD.
-    pub digest: String,
-    /// The paths git reports as changed or new, in path order. Named in the refusal of a resume,
-    /// an operator-only message; never stored, never put in a package.
-    pub changed: Vec<String>,
-}
-
-/// Read the commit and the tree state of `dir` with git. A folder that is not a git checkout has
-/// no commit and a digest of nothing, so it can never be resumed against a different tree.
-pub fn tree_state(dir: &Path) -> TreeState {
-    use sha2::{Digest, Sha256};
-    let git = |args: &[&str]| -> Option<Vec<u8>> {
-        let out = std::process::Command::new("git")
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .ok()?;
-        out.status.success().then_some(out.stdout)
-    };
-    let commit = git(&["rev-parse", "HEAD"])
-        .map(|b| String::from_utf8_lossy(&b).trim().to_string())
-        .filter(|c| !c.is_empty());
-    let status = git(&["status", "--porcelain", "-z", "--untracked-files=all"]);
-    let diff = git(&["diff", "HEAD", "--no-ext-diff"]);
-    let clean = status.as_ref().is_some_and(Vec::is_empty);
-    let changed = status.as_deref().map(changed_paths).unwrap_or_default();
-    let mut hasher = Sha256::new();
-    hasher.update(status.unwrap_or_default());
-    hasher.update([0u8]);
-    hasher.update(diff.unwrap_or_default());
-    TreeState {
-        commit,
-        clean,
-        digest: hex(&hasher.finalize()),
-        changed,
-    }
-}
-
-/// The paths in the output of `git status --porcelain -z`, in path order. A rename or copy entry
-/// is followed by its old path, which is not a changed file of its own.
-fn changed_paths(status: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(status);
-    let mut tokens = text.split('\0').filter(|t| !t.is_empty());
-    let mut paths = Vec::new();
-    while let Some(entry) = tokens.next() {
-        let Some(path) = entry.get(3..) else { continue };
-        paths.push(path.to_string());
-        if matches!(entry.as_bytes().first(), Some(b'R' | b'C')) {
-            tokens.next();
-        }
-    }
-    paths.sort();
-    paths.dedup();
-    paths
-}
+pub use tree_state::{tree_state, TreeState};
 
 /// At most [`CHANGED_PATHS_NAMED`] of `paths`, then how many more.
 fn named_changes(paths: &[String]) -> String {
@@ -2596,7 +2540,9 @@ pub fn record_release_from_app(run_id: &str) -> Result<(), RunStoreError> {
 
 /// Resolve `run` (an id, or `latest`) to a run id. `latest` is the newest run that is not
 /// complete and was started from `origin` (the place asking can resume only its own); with
-/// `project_key` it is the newest of that project.
+/// `project_key` it is the newest of that project. A held run counts (a recheck finishes it); a
+/// resume or a rerun resolves with [`resolve_run_to_resume`], which passes over the runs it
+/// would refuse (#622).
 pub fn resolve_run(
     run: &str,
     project_key: Option<&str>,
@@ -2761,6 +2707,14 @@ pub fn check_repo_trees(
                 saved.name, record.run_id
             ));
         };
+        if let Some(why) = &now.unread {
+            return refuse(format!(
+                "repository {} could not be read to check that it is as run {} left it ({why}); \
+                 nothing is resumed on a tree that was not read. Make the repository readable, \
+                 or start a new run",
+                saved.name, record.run_id
+            ));
+        }
         if now.commit != saved.commit {
             return refuse(format!(
                 "repository {} is at commit {} now; run {} was made at commit {}. Check out \
@@ -2771,20 +2725,32 @@ pub fn check_repo_trees(
                 saved.commit.as_deref().map_or("(none)".to_string(), short),
             ));
         }
-        let unchanged = now.digest == saved.tree_at_start
-            || saved.tree_at_end.as_deref() == Some(now.digest.as_str());
-        if !unchanged {
-            let which = if now.changed.is_empty() {
-                String::new()
-            } else {
-                format!(" (changed paths now: {})", named_changes(&now.changed))
-            };
+        // Either recorded tree may be of either digest version (see `tree_state`).
+        let compared: Vec<tree_state::Compared> = std::iter::once(saved.tree_at_start.as_str())
+            .chain(saved.tree_at_end.as_deref())
+            .map(|digest| tree_state::compare(digest, now))
+            .collect();
+        if compared.contains(&tree_state::Compared::Same) {
+            continue;
+        }
+        if compared.contains(&tree_state::Compared::EarlierFormWithChanges) {
             return refuse(format!(
-                "repository {} has changes that were not there when run {} was made (an edited \
-                 or new file){which}; put the tree back as it was, or start a new run",
+                "repository {} had uncommitted changes when run {} was made, and an earlier \
+                 version of Camerata recorded them in a form this version cannot compare with \
+                 the tree now; start a new run",
                 saved.name, record.run_id
             ));
         }
+        let which = if now.changed.is_empty() {
+            String::new()
+        } else {
+            format!(" (changed paths now: {})", named_changes(&now.changed))
+        };
+        return refuse(format!(
+            "repository {} has changes that were not there when run {} was made (an edited or \
+             new file){which}; put the tree back as it was, or start a new run",
+            saved.name, record.run_id
+        ));
     }
     Ok(())
 }
@@ -3224,13 +3190,30 @@ pub fn prune_runs_in_with(
         }
         // The run's Claude Code sessions go first (#889): its folder holds the only list of
         // their ids, so a run whose sessions cannot all be removed stays, ids and all.
-        if crate::client_source::run_sessions::remove_listed_sessions(claude_dir, &dir).is_err() {
+        let Ok((_, ids)) =
+            crate::client_source::run_sessions::remove_listed_session_ids(claude_dir, &dir)
+        else {
             continue;
-        }
-        // The record goes next, under the lock: from then on the folder is no run anything can
-        // open or list, even if the rest of it cannot be deleted.
-        if std::fs::remove_file(dir.join("run.json")).is_ok() {
-            let _ = std::fs::remove_dir_all(&dir);
+        };
+        // The record goes next, under the lock (and the list's lock, #940, so no session listed
+        // since is lost with the folder): from then on the folder is no run anything can open or
+        // list, even if the rest of it cannot be deleted.
+        let removed = crate::client_source::purge::remove_after_sessions_with(
+            claude_dir,
+            &dir,
+            &ids,
+            None,
+            |dir| match std::fs::remove_file(dir.join("run.json")) {
+                Ok(()) => {
+                    let _ = std::fs::remove_dir_all(dir);
+                    crate::client_source::PurgeOutcome::Removed
+                }
+                Err(e) => crate::client_source::PurgeOutcome::Failed {
+                    error: e.to_string(),
+                },
+            },
+        );
+        if removed.is_clear() {
             deleted.push(run.run_id.clone());
         }
         drop(lock);
@@ -3240,3 +3223,6 @@ pub fn prune_runs_in_with(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "run_store/tree_state_tests.rs"]
+mod tree_state_tests;
