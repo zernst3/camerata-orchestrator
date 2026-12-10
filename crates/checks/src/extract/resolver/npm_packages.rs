@@ -42,6 +42,11 @@ pub(super) struct Workspaces {
 }
 
 impl Workspaces {
+    /// Whether the repository has no workspace.
+    pub(super) fn is_empty(&self) -> bool {
+        self.workspaces.is_empty()
+    }
+
     pub(super) fn load(files: &[(String, String)]) -> Self {
         let manifests: BTreeMap<&str, Value> = files
             .iter()

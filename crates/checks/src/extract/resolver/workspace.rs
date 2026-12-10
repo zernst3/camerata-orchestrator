@@ -31,6 +31,11 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
     let workspaces = Workspaces::load(files);
     let tsconfigs = TsConfigs::load(files);
     let extended = ExtendedTsConfigs::new(files);
+    // Each file is parsed again here, so a language with nothing to resolve through is skipped:
+    // no crate, or no workspace and no `extends`.
+    let any_extends = tsconfigs.entries.iter().any(|(_, c)| c.extends.is_some());
+    let follow_rust = !crates.is_empty();
+    let follow_ecma = !workspaces.is_empty() || any_extends;
     let mut out = Vec::new();
     for (path, content) in files {
         let Some(lang) = extract::lang_for_path(path) else {
@@ -48,7 +53,7 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
             }
         };
         match lang {
-            SourceLang::Rust => {
+            SourceLang::Rust if follow_rust => {
                 let Some(names) = crates.names_for(path, &path_set) else {
                     continue;
                 };
@@ -58,7 +63,7 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
                     }
                 }
             }
-            SourceLang::TypeScript | SourceLang::Tsx | SourceLang::JavaScript => {
+            SourceLang::TypeScript | SourceLang::Tsx | SourceLang::JavaScript if follow_ecma => {
                 for imp in extract::imports(lang, content) {
                     let spec = imp.specifier.as_str();
                     if resolve_ecma(path, spec, &path_set, &tsconfigs).is_some() {
@@ -72,7 +77,7 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
                     }
                 }
             }
-            SourceLang::Python => {}
+            _ => {}
         }
     }
     out

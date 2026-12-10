@@ -5,12 +5,12 @@
 //! so the names are read from there, not from the workspace `members` list: `members` says
 //! which crates exist but not which of them the importing crate depends on, and a member that
 //! shares a registry crate's name would otherwise be guessed. A dependency is a crate of the
-//! repository when it has a `path` (or `workspace = true` and a `path` in the workspace root's
-//! `[workspace.dependencies]`) that leads to a `Cargo.toml` the inspection reads. Its name in
-//! code is its `[lib] name` (by default the package name with `-` written `_`), or the
-//! dependency's key when the dependency renames it with `package`. A registry or git dependency
-//! is a name too: it resolves to nothing, and it hides any crate of the repository of the same
-//! name. A file of a crate's tests, benches, examples or binaries also names its own library.
+//! repository when it has a `path` (or `workspace = true` and a `path` in the nearest workspace's
+//! `[workspace.dependencies]`) that leads to a `Cargo.toml` the inspection reads. Its name in code
+//! is its `[lib] name` (by default the package name with `-` written `_`), or the dependency's key
+//! when the dependency renames it with `package`. A registry or git dependency is a name too: it
+//! resolves to nothing, and it hides any crate of the repository of the same name. A file of a
+//! crate's tests, benches, examples or binaries also names its own library.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -58,6 +58,11 @@ pub(super) struct CrateNames<'c> {
 }
 
 impl Crates {
+    /// Whether the repository has no crate the inspection reads.
+    pub(super) fn is_empty(&self) -> bool {
+        self.crates.is_empty()
+    }
+
     pub(super) fn load(files: &[(String, String)], path_set: &HashSet<&str>) -> Self {
         let manifests: BTreeMap<String, Value> = files
             .iter()
@@ -291,12 +296,14 @@ fn dependency(
     } else {
         (dir, spec)
     };
+    // A registry or git dependency has no `path`: it is outside the repo.
     let Some(path) = spec.get("path").and_then(Value::as_str) else {
-        return (local, None); // a registry or git dependency: outside the repository
+        return (local, None);
     };
     let target_dir = normalize_join(base, path);
+    // A path whose Cargo.toml is not read is not followed.
     let Some(target) = crates.iter().position(|c| c.dir == target_dir) else {
-        return (local, None); // its Cargo.toml is not read
+        return (local, None);
     };
     match spec.get("package").and_then(Value::as_str) {
         Some(package) if package == crates[target].package => (local, Some(target)),
