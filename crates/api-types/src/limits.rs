@@ -412,13 +412,15 @@ impl LimitKey {
             ),
             // git's own default for `git diff` is 1000. The bound is the cap older git applied
             // to the setting; past it the search for renames grows with the square of the files.
+            // #1013: the end-of-Fix check (#394) is the first run that will call the diff map;
+            // #428 and #429 closed as not planned.
             LimitKey::RenameLimit => spec(
                 "Rename limit",
                 RENAME_LIMIT_HELP,
                 "files",
                 Some(1_000),
                 32_767,
-                ReadBy::NotYet("#428"),
+                ReadBy::NotYet("#394"),
             ),
             // #791: a widely used module can have hundreds of direct importers; 50 keeps one
             // ticked re-inspection to a bounded read the operator can see in the estimate. The

@@ -1567,9 +1567,10 @@ is dropped from the save. A known level a tier does not offer is refused by the 
 Limits not read by any code yet (saved and shown with "Takes effect when #N lands." under the row,
 so their stories read them): compiling agents (#664), review rounds (#659), messages per agent and
 open questions (#666), CLI daily tokens (#663), escalation steps (#661), engagement budget (#659),
-container timeout (#658), work in progress and usage line (#664). The rename limit waits on #428:
-the re-inspection diff map's comparison takes it from `Limits::rename_limit`, and no run calls
-that yet. Automatic effort and the effort per model tier are read by the coordinator (#661). Context
+container timeout (#658), work in progress and usage line (#664). The rename limit waits on #394,
+the end-of-Fix check (#428 and #429, which were to call it first, closed as not planned): the
+re-inspection diff map's comparison takes it from `Limits::rename_limit`, and no run calls that
+yet. Automatic effort and the effort per model tier are read by the coordinator (#661). Context
 per role is #710 and the review table is #711.
 
 ### Cancellation
@@ -10247,8 +10248,10 @@ visibility step).
 
 The delta rescan above needs only which files changed. Re-inspection (epic #264) needs more: a
 problem's line moves when code is added above it, and its file can be renamed or removed, so
-before #428 can say "the same problem" or #429 "this place did not change", the engine maps the
-inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs` does that.
+before a re-inspection can say "the same problem" or "this place did not change", the engine maps
+the inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs` does that.
+The first run that will call it is #394, the end-of-Fix check; #428 and #429, which were to call
+it first, closed as not planned (#1013).
 
 - **Input.** `diff_map_between(dir, from, to, limits)` (`diff_map/repo.rs`, #896) compares the
   two commits in process through gitoxide, as the delta rescan's `changed_paths` does: no system
@@ -10313,9 +10316,10 @@ inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs
   file reads as deleted at its old place (`Deleted`, with no new lines or unrelated ones in its
   place) and as added lines at its new place. A file renamed with more than half of it rewritten
   is below git's 50% similarity, so it reads as removed and a new file added. "Deleted" and
-  "removed" therefore do not mean "gone": #428 matches moved code by its content and must not
-  report those problems as fixed. Both are pinned by tests: the moved blocks in
-  `diff_map_path_tests.rs` and the rewritten rename in `diff_map_git_tests.rs`.
+  "removed" therefore do not mean "gone": a caller must not report those problems as fixed
+  (matching moved code by its content was #428's, closed as not planned). Both are pinned by
+  tests: the moved blocks in `diff_map_path_tests.rs` and the rewritten rename in
+  `diff_map_git_tests.rs`.
 - **The text reader, kept for tests.** Before #896 the map was made from four texts git printed
   (the patch with `--unified=0`, `--name-status -z`, `--raw -z --no-abbrev` and `--numstat -z`, all
   with `-M`), cross-checked so a text cut short could never read as a smaller change.
@@ -10331,7 +10335,7 @@ inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs
   then refuses (`DiffMapError::RenamesSkipped`) with a sentence that names the setting and its
   value and says to compare closer commits (or raise the setting). It never falls back to
   "removed". The repository's own `diff.renames` and `diff.renameLimit` play no part. No run calls
-  it yet; #428 and #429 will, and the setting says "Takes effect when #428 lands." until then.
+  it yet; #394 will, and the setting says "Takes effect when #394 lands." until then (#1013).
   How long a comparison may take at a high Rename limit (the search grows with the square of the
   files, up to 32,767 squared) is not bounded here, and the setting's help says a high value can
   take long. The rename search itself cannot be stopped midway: a dropped future stops the
@@ -10754,7 +10758,8 @@ stashes, unpushed commits and linked worktrees (`dirty_file_count`, `stash_count
 status card shows a re-fetched clone as clean (it is) and deleting a source is refused at the
 worktree check, with nothing removed (tested). The re-inspection's line map
 (`reinspection/diff_map/repo.rs`, `diff_map_between`) no longer runs git: #896 moved it to
-gitoxide before #428 first calls it (PO ruling), tested with an empty `PATH`.
+gitoxide before any run first calls it (PO ruling; #394 will be the first), tested with an empty
+`PATH`.
 
 The last three readers of an inspected repository that used the system git (#587 follow-ups
 #733, #734 and #735) read through gitoxide now (the table above): the finding code view at the
