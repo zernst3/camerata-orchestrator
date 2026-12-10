@@ -26,6 +26,7 @@ const WORDS: &[&str] = &[
     "triage",
     "escalation",
     "sample",
+    "advisory",
 ];
 
 /// Every `.rs` file under `dir` that is not a test file.
@@ -138,6 +139,7 @@ fn a_new_route_of_review_work_is_caught() {
     // The scan's own filter, on paths a later story might add.
     assert!(is_review_work("/api/projects/:id/review/new-lane"));
     assert!(is_review_work("/api/projects/:id/summary-export"));
+    assert!(is_review_work("/api/projects/:id/rewrite-advisory"));
     assert!(is_review_work(
         "/api/projects/:id/decisions/:decision_id/undo"
     ));

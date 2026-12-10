@@ -137,6 +137,9 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
     route("POST", "/api/projects/:id/merge", Access::Write),
     route("GET", "/api/projects/:id/reviewed-report", Access::Read),
     route("GET", "/api/projects/:id/chat/finding", Access::Read),
+    // The operator's rewrite advisory, computed from one inspection's report
+    // (`routes/rewrite_advisory_route.rs`).
+    route("GET", "/api/projects/:id/rewrite-advisory", Access::Read),
     // The exports (`lib.rs`).
     route("POST", "/api/projects/:id/audit-report", Access::Read),
     // Records the released package on the inspection it came from: a write.

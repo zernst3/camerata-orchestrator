@@ -408,6 +408,13 @@ fn served_the_earlier(path: &str, fx: &Fixture, status: StatusCode, body: &Value
         "/api/projects/:id/chat/finding" => {
             assert_eq!(status, StatusCode::OK, "{body}");
         }
+        "/api/projects/:id/rewrite-advisory" => {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(
+                body["rewrite_advisory"]["finished_at"], "2026-11-01T10:00:00Z",
+                "the advisory of the earlier inspection: {body}"
+            );
+        }
         "/api/projects/:id/triage-log.csv" => {
             assert_eq!(status, StatusCode::OK, "{text}");
             assert!(text.contains("SEC-NO-RAW-SQL-CONCAT-1"), "{text}");
@@ -535,6 +542,7 @@ per_route! {
     merge: "POST" "/api/projects/:id/merge";
     reviewed_report: "GET" "/api/projects/:id/reviewed-report";
     chat_finding: "GET" "/api/projects/:id/chat/finding";
+    rewrite_advisory: "GET" "/api/projects/:id/rewrite-advisory";
     audit_report: "POST" "/api/projects/:id/audit-report";
     product_export: "POST" "/api/projects/:id/product-export";
     triage_log: "GET" "/api/projects/:id/triage-log.csv";
