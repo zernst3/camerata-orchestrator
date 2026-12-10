@@ -4744,6 +4744,20 @@ their repository ("found no lockfiles in", "timed out after N s for" and the
 #591 "did not run on") get no second name. Pinned by
 `release_gate/other_osv_note_repo_tests.rs`.
 
+The code tools' private-copy note (`scan_mirror::MIRROR_NOTE_TOOL`, the files
+that could not be copied into the private copy semgrep, eslint, ruff and clippy
+run on) names its repository the same way in a package of several repositories
+(#992). `report_export::tool_coverage_disclosures` takes the package's
+repository count; with more than one, `marking::private_copy_lines` writes one
+line per repository, in the order the notes first name it, each starting with
+"In acme/api: " (`dep_audit::in_repo`, the prefix the osv-scanner notes use),
+with that repository's notes deduplicated after it. Notes of different
+repositories are never merged, even with the same words. A note stored without
+its repository reads "In one of the repos in this inspection: ". A one-repo
+package keeps today's words (`every_note_text`). The lines reach the PDF's
+"Not run this inspection" list and the workbook. Pinned by
+`release_gate/private_copy_note_repo_tests.rs`.
+
 The operator's scan results panel (`ScanResults`, "Scan coverage") names the
 repository on each note too (#894): `CoverageNoteView` carries the note's `repo`
 from the wire, and each row shows it between the tool and the message

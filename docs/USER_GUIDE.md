@@ -4076,6 +4076,12 @@ the note about files that could not be copied into the private copy each start w
 example "In acme/api: Dependency manifests not audited (no lockfile): web/package.json". A one-repo
 package keeps the words without the repo, since there is only one repo the note can mean.
 
+The note about files that could not be copied into the private copy the code tools run on works the
+same way: in a package of several repos each repo gets its own note starting with the repo, for
+example "In acme/api: 1 file(s) could not be copied into the private copy of the repository the
+tools run on, so those tools did not check them: src/shared.js.", even when two repos skipped the
+same file. A one-repo package keeps the words without the repo.
+
 **Development-only advisories are lowered one level.** An advisory in a package that only builds,
 tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
 inspection records each dependency's scope (production, development or unknown) and lowers a
