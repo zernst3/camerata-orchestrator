@@ -1,0 +1,84 @@
+//! A Rust file nested deep enough to find out whether a scan path leaves room on its stack for
+//! the parsers that read client files (#738).
+//!
+//! `camerata_checks::extract::nesting` lets `syn` read a Rust file nested up to
+//! [`camerata_checks::extract::nesting::MAX_RUST_NESTING`] brackets deep, a limit measured on a
+//! fresh 2 MiB thread. A scan path does not parse on a fresh thread: `syn` runs inside the AI
+//! audit, under every poll frame of the path that is polling it, and in a debug build each level
+//! of braces costs `syn` about 22 KB. A path whose frames take a large share of the stack overflows
+//! on a file far under the limit, and an overflow aborts the process.
+//!
+//! Both 2 MiB stack tests (the command line's and the app job's) scan this same file, so the two
+//! paths are held to the same input.
+
+use std::path::Path;
+
+/// How deep [`deep_rust_source`] nests its braces: half the nesting guard's limit. Before the app
+/// job's body was boxed the app path overflowed a 2 MiB worker at 24 levels, while the command
+/// line read 48.
+pub const STACK_TEST_BRACE_DEPTH: usize = 32;
+
+/// Where [`add_deep_rust_file`] puts the file, relative to the repository.
+pub const DEEP_RUST_FILE: &str = "src/main.rs";
+
+/// `fn main` with [`STACK_TEST_BRACE_DEPTH`] levels of braces, its own body included, one brace
+/// per line. `main` is never dead code, so the file adds no finding of its own.
+pub fn deep_rust_source() -> String {
+    let mut text = String::from("fn main() {\n");
+    for level in 1..STACK_TEST_BRACE_DEPTH {
+        text.push_str(&"    ".repeat(level));
+        text.push_str("{\n");
+    }
+    text.push_str(&"    ".repeat(STACK_TEST_BRACE_DEPTH));
+    text.push_str("let _ = 1;\n");
+    for level in (0..STACK_TEST_BRACE_DEPTH).rev() {
+        text.push_str(&"    ".repeat(level));
+        text.push_str("}\n");
+    }
+    text
+}
+
+/// Write [`deep_rust_source`] to [`DEEP_RUST_FILE`] in the git repository at `repo` and commit it,
+/// so the scan sees it as part of the checkout.
+pub fn add_deep_rust_file(repo: &Path) {
+    let path = repo.join(DEEP_RUST_FILE);
+    std::fs::create_dir_all(path.parent().expect("the file has a folder"))
+        .expect("the file's folder can be made");
+    std::fs::write(&path, deep_rust_source()).expect("the deep file can be written");
+    for args in [
+        &["add", DEEP_RUST_FILE][..],
+        &["commit", "-q", "-m", "a deeply nested file"][..],
+    ] {
+        let out = std::process::Command::new("git")
+            .current_dir(repo)
+            .args(args)
+            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The file is as deep as it says, and within what the nesting guard lets `syn` read, so the
+    /// scan does parse it.
+    #[test]
+    fn the_deep_file_is_as_deep_as_it_says_and_the_guard_lets_it_through() {
+        use camerata_checks::extract::{nesting, SourceLang};
+        let text = deep_rust_source();
+        assert_eq!(
+            nesting::max_bracket_depth(SourceLang::Rust, &text),
+            STACK_TEST_BRACE_DEPTH
+        );
+        assert!(nesting::parseable(SourceLang::Rust, &text));
+        assert!(STACK_TEST_BRACE_DEPTH <= nesting::MAX_RUST_NESTING / 2);
+    }
+}
