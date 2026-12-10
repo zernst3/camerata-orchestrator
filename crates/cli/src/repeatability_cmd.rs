@@ -23,7 +23,16 @@
 //! The pipeline glue is the same as `camerata inspect`'s Phases 1 to 3 (stack detection, the
 //! curated rule selection, the corpus, `audit_repos`), then the corpus severity bounds, so the
 //! severities compared are the ones a report would show. The preview-tool, dependency and export
-//! phases are deterministic and are not run. Nothing is written to disk.
+//! phases are deterministic and are not run. No report, manifest or cached answer is written.
+//!
+//! On the Claude Code backend each pass is a saved run of its own (#907, see [`pass_run`]): every
+//! `claude -p` call persists its prompt, client source included, in a session file, and the pass's
+//! run folder holds the list of those sessions, written before each call is made. Both runs are
+//! made before the first pass, so a state folder that cannot hold them refuses the command before
+//! any model call. `camerata run delete-source --run <id>` removes a pass's sessions like any
+//! run's. On the API backend nothing is saved: no session file exists to list.
+
+pub mod pass_run;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -100,6 +109,9 @@ pub struct Seams<'a> {
 #[derive(Debug, Clone, Serialize)]
 pub struct RunSummary {
     pub run: usize,
+    /// The saved run that holds this pass's list of Claude Code sessions (#907): its id for
+    /// `camerata run delete-source --run`. `None` on the API backend, which creates no session.
+    pub run_id: Option<String>,
     pub findings: usize,
     /// Actual spend, when the run reported one.
     pub cost_usd: Option<f64>,
@@ -167,6 +179,9 @@ impl RepeatabilityOutcome {
                 r.run, r.findings
             )
             .ok();
+            if let Some(id) = &r.run_id {
+                writeln!(out, "    saved as run {id}").ok();
+            }
             for note in &r.notes {
                 writeln!(out, "    {note}").ok();
             }
@@ -205,6 +220,14 @@ impl RepeatabilityOutcome {
         );
         render_unmatched(&mut out, "Only in run 1", &d.only_in_first);
         render_unmatched(&mut out, "Only in run 2", &d.only_in_second);
+        if self.runs.iter().any(|r| r.run_id.is_some()) {
+            writeln!(
+                out,
+                "\nEach run's Claude Code sessions hold the repository's source. Remove them \
+                 with `camerata run delete-source --run <id>` for each saved run above."
+            )
+            .ok();
+        }
         out
     }
 }
@@ -303,6 +326,14 @@ pub async fn run_repeatability_with(
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
 ) -> Result<RepeatabilityOutcome, String> {
+    // The repository folder as an absolute path, as a new `inspect` run saves it (#592): each pass
+    // run records it, and the project's "Delete source" and "Delete project" find a run by the
+    // folder it covers, so a folder typed relative (`--repo .`) would leave the pass's Claude Code
+    // session files behind (#907).
+    let args = RepeatabilityArgs {
+        repo: crate::inspect_cmd::repo_folders::joined_to_current_folder(&args.repo),
+        ..args
+    };
     // Intel Macs are not supported (the owner's ruling on #587): one plain line, before anything
     // else, so before the estimate and any model call.
     if let Some(line) = camerata_server::pinned_tools::platform::run_machine_refusal(seams.tools) {
@@ -478,24 +509,39 @@ pub async fn run_repeatability_with(
     ) {
         return Err(why);
     }
-    // These runs are saved nowhere, so there is no list to keep the Claude Code sessions of a real
-    // cli run in (#889): refuse before any call rather than leave session files nobody can find.
-    if let Some(why) = camerata_server::session_lists::refusal_without_run_folder(
-        matches!(backend_resolution, BackendResolution::Cli),
-        seams.llm.is_some(),
-        false,
-        "use the API backend (this command saves no run)",
-    ) {
-        return Err(why);
-    }
+    // On the Claude Code backend each pass keeps the list of its sessions in a saved run of its
+    // own (#907). Both are made before any call: a state folder that cannot hold them refuses the
+    // command (fail closed, #889). A scripted model launches nothing, so it needs no list.
+    let launches_claude =
+        matches!(backend_resolution, BackendResolution::Cli) && seams.llm.is_none();
+    let pass_runs = if launches_claude {
+        let made = pass_run::create_pass_runs(
+            &pass_run::PassRunInputs {
+                repo: &args.repo,
+                sources: &sources,
+                selected: &selected,
+                model,
+                calibration_model,
+                controls: &controls,
+                corpus: corpus.as_ref(),
+                estimate_usd: pf.estimate_usd,
+                client_engagement: args.client_engagement,
+            },
+            2,
+        );
+        made?
+    } else {
+        Vec::new()
+    };
 
     // ── Two runs, nothing carried between them ───────────────────────────────────────────
     let mut summaries = Vec::new();
     let mut finding_sets = Vec::new();
     for run in 1..=2 {
         (seams.on_run_start)(run);
-        let (mut report, _manifest) = match seams.llm {
-            Some(llm) => {
+        let pass_store = pass_runs.get(run - 1);
+        let (mut report, _manifest) = match (seams.llm, pass_store) {
+            (Some(llm), _) => {
                 camerata_server::onboard::audit_repos_with_llm_controlled(
                     llm,
                     &sources,
@@ -519,7 +565,43 @@ pub async fn run_repeatability_with(
                 )
                 .await
             }
-            None => {
+            // The Claude Code backend: each session goes on the pass's own list before its call
+            // is made. The pass journals no reply: its run is there for the list alone.
+            (None, Some(store)) => {
+                let sessions = camerata_server::session_lists::sink_for_run(Some(store.as_ref()));
+                let llm = camerata_server::onboard::build_llm(
+                    creds,
+                    camerata_server::llm::Backend::Cli,
+                    Some(Arc::new(camerata_server::usage_ledger::UsageLedger::new())),
+                )
+                .with_session_sink(sessions.clone());
+                let (mut report, manifest) =
+                    camerata_server::onboard::audit_repos_with_llm_controlled(
+                        &llm,
+                        &sources,
+                        &selected,
+                        Vec::new(),
+                        model,
+                        calibration_model,
+                        ScanMode::Parallel,
+                        false,
+                        None,
+                        None,
+                        None, // incremental_prior: never a previous run's answers
+                        false,
+                        true,
+                        true,
+                        true,
+                        backend_resolution.clone(),
+                        corpus.as_ref(),
+                        &HashMap::new(),
+                        controls.clone(),
+                    )
+                    .await;
+                report.provenance.model_sessions = sessions.snapshot();
+                (report, manifest)
+            }
+            (None, None) => {
                 camerata_server::onboard::audit_repos_controlled(
                     creds,
                     &sources,
@@ -566,8 +648,12 @@ pub async fn run_repeatability_with(
                 .failed_passes
                 .iter()
                 .all(|p| FINDING_NEUTRAL_PASSES.contains(&p.pass.as_str()));
+        if let Some(store) = pass_store {
+            pass_run::finish_pass_run(store, complete, &notes);
+        }
         summaries.push(RunSummary {
             run,
+            run_id: pass_store.map(|s| s.run_id()),
             findings: report.findings.len(),
             cost_usd: report.actual_usage.as_ref().map(|u| u.cost_usd),
             complete,

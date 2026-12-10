@@ -4248,7 +4248,49 @@ call, with a line for the two runs together. The command then refuses without
 an explicit `--max-cost-usd`. The limit covers both runs and each run gets
 half, so the first cannot starve the second. When one run's estimate is above
 its half it refuses too, naming the limit that would be enough: a run the limit
-stops part way turns coverage into apparent drift. Nothing is written to disk.
+stops part way turns coverage into apparent drift. No report, manifest or
+cached answer is written.
+
+**A saved run per pass on the Claude Code backend (#907).** Every `claude -p`
+call persists its prompt, client source included, in a session file, and
+"Delete source" removes only the sessions a list names (see "The session list
+on disk" below). So on the `cli` backend each pass is a saved run of its own
+(`repeatability_cmd::pass_run`). `run_repeatability_with` first makes `--repo`
+absolute with `repo_folders::joined_to_current_folder`, as a new `inspect` run
+does (#592): the pass runs record that folder, and `runs_covering` and
+`runs_of_project` find a run by the folder it covers, so a folder typed
+relative (`--repo .`) would leave the passes' sessions behind. `create_pass_runs` makes both runs with
+`RunStore::create` before the first pass, with the origin
+`RunOrigin::Repeatability` and the project key `repeatability-<repo key>` (so
+the passes never take a slot of the repo's saved inspections in
+`prune_runs`). Each pass builds its `Llm` with `session_lists::sink_for_run`
+of its own run, so each session goes on that run's `model-sessions.jsonl`
+before its call is made. The pass journals no model reply (every answer cache
+stays bypassed); at its end `finish_pass_run` marks the run incomplete with
+the reason `PASS_RUN_REASON` (no report by design), then each failed pass as
+the report lists it, and only a pass that completed marks its parts done. When
+a run folder cannot be written the command is refused before any model call
+with `session_lists::refusal_without_run_folder` and the fix "make the state
+folder writable, then start again"; any other refusal from `RunStore::create`
+(a test clock that cannot be read, rules that do not match the build) is given
+as the store said it (`pass_run::creation_refusal`). A pass run made before the
+one that failed is finished with `NOT_STARTED_REASON`. `RunSummary.run_id` names each pass's run (text:
+"saved as run <id>", then one line on `camerata run delete-source --run
+<id>`). On the API backend and with a scripted test model nothing is saved:
+no session file exists. A `Repeatability` run is no inspection:
+`resolve_run` (so `inspect --resume latest`, the rerun and the recheck) never
+takes it, `routes::run_belongs_to_project` lists it under no project,
+`list_runs` gives it the note `REPEATABILITY_PASS_NOTE` and
+`camerata diagnose bundle --run latest` passes over it (by id it is bundled
+with no default ledger: the one in the repo's folder is the last inspection's).
+The diagnostic bundle keeps the origin value (`decisions::enums::RUN_ORIGIN`).
+An explicit pass id given to `inspect --resume`, `--rerun-deterministic` or
+`--recheck-saved` is refused because its saved arguments are not `inspect`'s. Its sessions are
+removed like any run's: `camerata run delete-source --run <id>`, or a
+project's "Delete source", whose `runs_of_project` and `runs_covering` go by
+the checkouts a run covers, whatever its origin. A build from before this
+origin cannot read such a run's record, so it neither lists the run nor removes its sessions:
+delete them with this build or later.
 
 **Output and exit code.** Text by default, `--format json` for the same data
 as JSON (`RepeatabilityOutcome`). A run is incomplete when the AI review
@@ -4261,7 +4303,11 @@ refusal.
 
 `crates/cli/tests/repeatability_e2e.rs` drives the whole command with a fake
 completer whose answers drift between runs; it is never run against a live
-model in CI.
+model in CI. `crates/cli/tests/repeatability_sessions_e2e.rs` runs the real
+binary on the `cli` backend with a stand-in `claude` on `PATH` that writes
+session files the way Claude Code does: each pass's run lists exactly its own
+sessions, and `camerata run delete-source` removes one pass's and then the
+other's. `run_store/tests/repeatability_origin.rs` covers the origin.
 
 **Trying it on the sample-report repo.** To see the command work end to end,
 point `--repo` at a local checkout of the small repo the sample report was
@@ -5187,7 +5233,17 @@ are listed as "not provisioned". `camerata inspect --plan-only` and the pre-flig
 `== TOOLS ==` with each component's state (`tool_set_report`, which reads the disk only). The run
 provisions it before its first model call (`provision_tool_set`); a client run that needs a
 component with no build for this machine, or any run whose download or checksum fails, is refused
-before any model call. A provisioning failure mid-run stops the run (#582). The report export
+before any model call. A provisioning failure mid-run stops the run (#582). The preview pass
+reconciles the external-tool rows before it returns that stop (`merge_scan_preview`, #910): the
+synchronous app route returns the stopped run's report to the screen, so every rule of a tool
+that never ran (on the repo it stopped on, on a repo it never reached or for the whole project)
+reads "did not run", never the CI-tier loop's "ran, 0 findings" placeholder. A tool on the repo
+the stop happened on counts as not run whatever it started, since none of its results were merged.
+The reason names the stop (`PreviewStopped`, passed to the reconcile): on the repo it stopped on,
+every repo after it and the whole project a row reads "<pass> did not run: the inspection stopped:
+<tool> could not be provisioned while inspecting <repo>: <why>", which the integrity gate reads as
+a tool that did not run. A repo that finished before the stop keeps its own reason
+(`tests/provisioning_stop_tool_rows.rs`). The report export
 provisions Typst on first use as well (`pinned_tools::typst_for_report`), and the dev loop's
 Python check runs the pinned ruff through the provider the server's router registers
 (`register_ruff_for_layer2_checks`).
@@ -5407,7 +5463,22 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   runs any tool, so without it the saved report, the integrity gate and the internal export of
   the stopped attempt said a tool ran that never started. Each row now reads "did not run" with
   its reason, disclosed once however often the stopped pass is reached
-  (`tests/outage_tool_rows.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
+  (`tests/outage_tool_rows.rs`).
+  A rule whose tool did not run but which holds findings under its id from another check (#911)
+  keeps those findings and is listed as not run with one text, from
+  `camerata_api_types::not_checked::not_reviewed_with_findings_from_other_checks`: "Not
+  reviewed: <pass> did not run. The finding under this rule came from another check, so there
+  may be more." (the plural for several findings). It is the ledger row's reason (the workbook's
+  Not checked sheet) and the rule's disclosure (the app's Incomplete banner and the PDF's "Not run
+  this inspection" list, which prints it as "<Pass> for <repo>, <rule>: <text>"). The workbook
+  and `rules_not_run` hold one row per rule: when the rule ran on no repository, that row is
+  written again by the same builder with the findings of every not reviewed repository added up
+  (`scan_ledger::merged_findings_from_other_checks`), so it never misses the text or gives one
+  repository's count; when the tool ran on some repositories, the row names each one it did not
+  run for with that repository's own text (`tests/other_check_row_text_repos.rs`). The
+  integrity gate reads it as a tool that did not run (`SkipClass::ToolFailed`); the row's cell
+  state drops the leading "Not reviewed: ", which the cell label adds back once
+  (`tests/other_check_row_text.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
   and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
   (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
   billing refusal.
@@ -6924,7 +6995,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 
 | Command | What it does | Exit codes |
 |---|---|---|
-| `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). Writes nothing. Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
+| `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
@@ -8328,7 +8399,7 @@ Functions with no name. Express-style files register many anonymous handlers sid
 
 What still changes an id on purpose: reordering two calls in one function swaps their ids. A new call above an existing one in the same function shifts the existing one's ordinal. Changing a handler's route or method gives its calls new ids, like a rename. Any change to the inputs bumps `IDENTITY_VERSION`, which every map records, so a later delta compares ids only between maps of the same version (`AiInventory::ids_comparable_with`). `the_identity_rule_is_pinned` holds the rule to a value computed outside Rust.
 
-**Versions.** Every map records `schema_version` (its JSON shape) and `identity_version` (the id rule). Adding a fact with a default needs no bump; renaming or removing a field, changing a field's type, adding a field with no default or adding an enum value bumps `SCHEMA_VERSION`. Reading a map (`AiInventory::from_json`, or any serde reader, through `#[serde(try_from)]`) refuses one written with a newer schema or identity version than the build knows, and one holding a "pending" id (an entry the build never assigned). An older map loads. Both versions are still 1: the shape and the id rule settled before anything read a map.
+**Versions.** Every map records `schema_version` (its JSON shape) and `identity_version` (the id rule). Adding a fact with a default needs no bump; renaming or removing a field, changing a field's type, adding a field with no default or adding an enum value bumps `SCHEMA_VERSION`. Reading a map (`AiInventory::from_json`, or any serde reader, through `#[serde(try_from)]`) refuses one written with a newer schema or identity version than the build knows, and one holding a "pending" id (an entry the build never assigned). An older map loads. The identity version is still 1. The schema version is 2 since #786 added `worker` to `Runtime` (6z1); nothing stored a version 1 map before that, since the map is not wired into the scan yet.
 
 **Determinism.** `AiInventory::build` sorts entries by file, then line, then column (then by content, for two entries at one position), assigns the ordinals and ids and then sorts and de-duplicates every list inside each entry. Building the same input twice, or in any order, gives byte-identical JSON (`to_json`).
 
@@ -8401,7 +8472,7 @@ The owner is asked to confirm this order on the pull request.
 
 ## 6u. Model call sites and model ids (#458)
 
-**What it is.** The deterministic extractor that answers "which models does this product call" from the code alone: every call to a model SDK in JavaScript, TypeScript and Python, with its library, provider, operation and model id. It builds the call sites of the AI surface map (6r) and leaves every other section "not extracted" for the stories that fill it. It lives in `crates/checks/src/model_calls/`, a module of its own so the `ai_app/` folder that other AI stories edit stays untouched. `model_call_inventory(repo, domain)` is the entry point, and with `AiAppDomain`, `ModelCallInventory`, `UnreadFile` and `MAX_MODEL_ID_CHARS` the whole public surface; the SDK table is crate-private. `ModelCallExtractor` implements the registry's `AiExtractor` and is crate-private (no registry-shaped API ships before the wire-up), and the wire-up must not use it yet: `Found` has no channel for unread files, so a file too deeply nested to read would disappear with no trace. Until `Found` carries unread files (#725), the wire-up (#835) goes through `model_call_inventory`. Not wired into the inspection yet.
+**What it is.** The deterministic extractor that answers "which models does this product call" from the code alone: every call to a model SDK in JavaScript, TypeScript and Python, with its library, provider, operation and model id. It builds the call sites of the AI surface map (6r); the call context extractor (#786, 6z1) then fills each call's runtime, and every other section stays "not extracted" for the stories that fill it. It lives in `crates/checks/src/model_calls/`, a module of its own so the `ai_app/` folder that other AI stories edit stays untouched. `model_call_inventory(repo, domain)` is the entry point, and with `AiAppDomain`, `ModelCallInventory`, `UnreadFile` and `MAX_MODEL_ID_CHARS` the whole public surface; the SDK table is crate-private. `ModelCallExtractor` implements the registry's `AiExtractor` and is crate-private (no registry-shaped API ships before the wire-up), and the wire-up must not use it yet: `Found` has no channel for unread files, so a file too deeply nested to read would disappear with no trace. Until `Found` carries unread files (#725), the wire-up (#835) goes through `model_call_inventory`. Not wired into the inspection yet.
 
 **The gate and absence.** It runs only when the `ai-app` domain is armed: the caller passes `AiAppDomain::Armed` or `NotArmed`, the decision stack detection made (#370), rather than the extractor deciding again. Not armed returns `None`: a repository with no AI library has no inventory, not an empty section. Armed with no call site gives an empty map.
 
@@ -8627,15 +8698,31 @@ A pending slot is a month whose slot time is at or before `now`, after `counting
 
 **What it is.** The `ai-app` rules the code settles on its own, today, without the AI surface map: a named switch in an SDK's options, a call shape, a keyword argument. They live in `crates/checks/src/ai_app/patterns/`, beside the map, and each is an ordinary `ArchChecker`. `patterns::checkers()` lists them, one line per rule, and `all_checkers()` takes that list whole, so a new pattern rule (#372, #373, #379, #383 next) adds its file and one line there and never edits `arch_checker.rs`. Like every checker, a pattern checker's findings count only where the repo selected its rule, and `ai-app` rules are listed for every repo and recommended where stack detection found an AI library (#370).
 
-**The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. A file the highlighter cannot read within its limits (time, line length and nesting depth) gives no view. `patterns::runtime` decides where a JavaScript or TypeScript file runs and answers with the map's own `Fact<Runtime>`: the `"use client"` and `"use server"` directives first; then server paths (Supabase and Netlify function folders are edge functions; `pages/api/`, `app/api/`, `route.*` under `app/`, any `server/` folder, a top-level `api/` folder and `*.server.*` files are server code); then browser paths (`pages/` outside `pages/api/`, and `src/components/` in a repo with no app router; in a repo with an app router, any `app/**/page.*` or `app/**/layout.*`, a `src/components/` file without `"use client"` is a server component unless a client component imports it, so its path decides nothing there); then imports, followed until nothing changes: a file left open that is imported only by browser files is browser code, and one imported only by server code is server code (imports from test files do not count). Anything else is not determined, with the reason. App router detection is repo-wide today: in a monorepo, one package's app router makes a sibling package's `src/components/` not determined (the safe direction, a `NotAssessed` row instead of a finding); scoping it per package is on #786. The call-site extractor (#458) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
+**The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. A file the highlighter cannot read within its limits (time, line length and nesting depth) gives no view. `patterns::runtime` decides where a file runs and answers with the map's own `Fact<Runtime>` (the decision, per package, is in 6z1). The call context extractor (#786) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
 
 **`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` option, so a provider URL in the body of a call to the app's own endpoint is not a host. An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, OWASP LLM02:2025 and LLM10:2025, CWE-522) were confirmed against their published pages on 2026-12-06.
 
 **The Gemini case (#810).** The Gemini JavaScript SDKs (`@google/genai` and the archived `@google/generative-ai`) run in a browser with no opt-in switch, so case (1) never fires for them and case (2) sees only plain HTTP calls. A third case, `browser_provider/gemini.rs`, reads the client itself: `new GoogleGenAI(..)` with an `apiKey` option (bare, quoted or shorthand, in the call or a same-file binding it names, one step) and `new GoogleGenerativeAI(..)` with any first argument but an empty string are a key. The class is found three ways: by its name; by a local name a named import or a destructuring `require` or `import()` gives it (`{ GoogleGenAI as Gemini }`, `{ GoogleGenAI: Gemini }`); or through a namespace, default or whole-module binding of either package (`new genai.GoogleGenAI(..)`). The `.then` callback of an `import()` binds the same way, by its namespace parameter or a destructured one. In a file that names a Gemini package, `new x.GoogleGenAI(..)` through a receiver bound to no import may be a Gemini namespace the file does not show, so it is read as options not shown (a receiver bound to another package's import is decidable and silent). It takes exactly the rule's runtime decisions: a Defect at the constructor's first line in browser code (pointing to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1` when the key reads a public-prefixed variable, as the switch's finding does), nothing in server code or inside a `pages/` server data function and one `NotAssessed` row with the reason where the runtime is not determined. A client with no key is not reported anywhere: an empty call or options the file shows without an `apiKey` (a client pointed at the app's own proxy) hold no key, and in a browser the SDK has no server environment to read one from (`@google/genai` reads `GEMINI_API_KEY` and `GOOGLE_API_KEY` in Node.js only). A same-file options binding settles a client as keyless only when it is declared once and never written or shadowed (a property or index assigned later, `Object.assign`, a reassignment, a parameter of the same name); every other use of the name must be the only argument of a `new` call, or the options are not shown. Only inline literals count as shown: every `httpOptions` and `headers` value must be an object literal written at the call or in the options binding, with no spread, so a bound name there (even a chain of bound keyless literals), a spread, a call, a member, a parameter or an import makes the options not shown. A `GoogleGenAI` client whose options the file does not show (a parameter, a spread, a computed key, an `x-goog-api-key` header, a call or an import) is `NotAssessed` in browser code, never silent. The sample app's rule cases marked `not determined` now hold the rule to a `NotAssessed` row at the line (`planted_tests`), and a Defect anywhere but a planted finding still fails. Sources (the `@google/genai` README, the archived SDK's `src/gen-ai.ts` and `package.json`) were confirmed against their published pages on 2026-12-07.
 
-**On the map later.** The map slot `ai_app/checks/browser_provider.rs` (#371 in `CHECK_SLOTS`) stays empty: the map has no call sites until #458, and its `runtime` fact has no extractor yet, so a check over the map would report nothing today. When the wire-up story feeds the map, the browser rule can move onto it with the same runtime decision; until then the pattern checker answers the rule.
+**On the map later.** The map slot `ai_app/checks/browser_provider.rs` (#371 in `CHECK_SLOTS`) stays empty: the map is not wired into the scan yet (#835), so a check over the map would report nothing today. The map's call sites (#458) and their `runtime` (#786) are filled. When the wire-up story feeds the map, the browser rule can move onto it with the same runtime decision; until then the pattern checker answers the rule.
 
 **Planted cases.** The sample app's `web/` folder is a made-up Next.js client: a client component with the switch (`ChatBox.tsx`), the switch with a `NEXT_PUBLIC_` key (`DemoChat.tsx`, one finding that points to the other rule), a client fetch to a model host with an `x-api-key` header (`QuickAsk.tsx`) and the twins: the switch only in a comment and a string, the same constructor in an app router route handler and in a `pages/api` route, a model host fetch with no auth header and a client call to the app's own `/api/chat`. `patterns/planted_tests.rs` runs every pattern checker over the sample app and holds each rule case in the key to it. It fails when a pattern rule has no planted finding or no twin and on any finding the key does not plant.
+
+## 6z1. Call context: the runtime fact (#786, part 1)
+
+**What it is.** The AI map's facts about where a call runs, what reaches it and its limits, set deterministically from the code or set not determined with a plain reason. Part 1 fills the runtime; the entrypoints (with their caller check) and the limits (output cap, timeout, step limit) are the next parts of #786 and stay "not extracted" until then. The extractor is `crates/checks/src/ai_app/extractors/call_context.rs`, registered in its own slot (issue 786, after `call_sites`). `model_calls::model_call_inventory` runs it on the map it builds, so the wire-up (#835) gets the runtime with the call sites.
+
+**The values.** `Runtime` is `browser`, `server`, `edge function` or `worker`. `worker` is new in #786 (schema version 2): a background job off the request path (a BullMQ worker, a Celery task, a Dramatiq actor). `Runtime::is_server_side` is true for all but `browser`, and the browser rule (#371) treats a worker as server code.
+
+**JavaScript and TypeScript, in order** (`patterns/runtime.rs`). (1) The `"use client"` and `"use server"` directives. (2) A queue worker: `new Worker(...)` (or `new Worker<T>(...)`) as code in a file that imports `bullmq`; a web worker or a Node worker thread is not a queue worker (`runtime/worker.rs`). (3) Server paths: Supabase and Netlify function folders are edge functions; `pages/api/`, `app/api/`, `route.*` under `app/`, any `server/` folder, a top-level `api/` folder and `*.server.*` files are server code. (4) Browser paths: `pages/` outside `pages/api/`; `src/components/` in a package with no app router that no app router package depends on; everything under the package's `src/` in a single-page app package that no app router package depends on. (5) Imports, followed until nothing changes: a file left open whose importers are all browser code is browser code; all one server-side runtime, that runtime (an edge function's helper is an edge function); server-side runtimes of more than one kind, server code; browser and server-side importers mixed, not determined with the reason "imported by both browser code and server code" (imports from test files do not count). (6) Anything else is not determined, with the reason. Importing a model SDK never makes a file browser code.
+
+**Per package** (`runtime/packages.rs`, #807's request on #786). A file belongs to the package of the nearest `package.json` above it, or to the repository root when there is none; a vendored or built `package.json` (`node_modules/` and the other skipped folders) never makes a package. App router presence (any `app/**/page.*` or `app/**/layout.*` JavaScript or TypeScript file) is decided per package, so in a monorepo a Next.js package's app router no longer makes a sibling Vite package's `src/components/` not determined. In a package with an app router, a `src/components/` file without `"use client"` is not determined with a reason that names the app router. Each package's `name` is read too: a package that an app router package lists in any dependency list (a workspace component package such as `packages/ui`) is read the same way, with a reason that says an app router package depends on it, because the app router may render its components as server components (round 2 of PR 908). A package is a **single-page app** when the code shows three things: `vite` or `react-scripts` in `dependencies` or `devDependencies` (a tool only in `peerDependencies` or `optionalDependencies` is a plugin or a library), the tool's HTML entry (`<root>/index.html` for Vite, `<root>/public/index.html` for Create React App) and none of the server frameworks in `SERVER_FRAMEWORKS` in any dependency list. Without the entry (Vite's library mode, a Node package that uses Vite only for its tests) `src/` is not browser code by that rule. The list: Next.js, Nuxt, Astro, SvelteKit, Remix (`@remix-run/express` included), React Router's framework mode (`@react-router/express` included), SolidStart, TanStack Start, Qwik City, Vike, Waku, Nitro, Vinxi, h3, Express, Fastify, Koa, Hono (`@hono/vite-dev-server` included), NestJS, hapi, Electron, Wrangler and `@cloudflare/vite-plugin`, `vite-plugin-node`, `@vercel/node`, `firebase-functions`, Analog and `@angular/ssr`. A `package.json` that cannot be read is not a single-page app. The rule is the input from PR 807 on #458, narrowed by the EM ruling on PR 908. An HTML entry the scan does not hand to the checker reads as missing, which leaves `src/` not determined (the safe direction).
+
+**Python.** A Python file is server code, a worker when it defines a Celery task (`@shared_task`, or `@<app>.task` in a file that imports `celery`, `from .celery import app` included) or a Dramatiq actor (`@dramatiq.actor`, or `@actor` in a file that imports `dramatiq`). It is not determined when it imports Pyodide, PyScript, Brython's `browser` module or the browser's `js` module (as a top-level module: `app.browser` is not one), and when the highlighter cannot read it within its limits (the worker signal is then unknown). All signals are read from code tokens, so a comment or a string that names Celery is never one.
+
+**Planted cases.** Twelve key files with `issue = 786` in the sample app (and `vite-app/index.html`, the Vite entry that makes `vite-app/` a single-page app), each with the runtime it expects (`runtime = "..."`) or the words its not determined reason must hold (`reason = "..."`): the monorepo pair (`next-site/` with an app router and its undetermined component, `vite-app/` whose `src/components/` and `src/lib/` calls are browser code), `vite-ssr/` (Vite with Express, not a single-page app), a `pages/api` route, a shared helper imported only by an API route (server, the negative twin for "a server-only client library in a shared file is not browser code"), a helper imported from both sides, a Supabase function through a Deno `npm:` import, a BullMQ worker with its worker thread twin, a Celery task and a plain Python file. `extractors/call_context/tests.rs` builds the map through `model_call_inventory` and holds each case to its key.
+
+**Known limits.** A file's runtime is the runtime of every call in it: a Celery tasks module that also holds a helper the web app calls reads as a worker for both. Python scripts and management commands read as server code. Cloudflare Workers and other edge platforms beyond Supabase and Netlify are not recognized by path (left so by the EM ruling on PR 908). The Gemini case of the browser rule (#810) treats a worker as server code too. The browser rule (#371) reads the same decision, so its findings in a monorepo's sibling packages and in single-page apps (Defects where they were `NotAssessed`) change with this part.
 
 ## 7. Persistence
 
@@ -8836,7 +8923,10 @@ in-memory copies (transcripts, finished jobs). Both scan entry points (`start_au
 `onboard_audit`) take the run's `SessionSink` snapshot again after stage 2, just before the run and
 the inspection are saved, so the sessions of the rule fit judge, the group reviewer and the
 possible-duplicate check are recorded too (#831; `client_source/stage2_sessions_tests.rs` drives
-both paths over a stand-in `claude` that writes session files, then deletes).
+both paths over a stand-in `claude` that writes session files, then deletes). `camerata inspect`
+does the same after its stage 2 block (#890), so its saved `report.json` names stage 2's
+sessions (`cli/tests/inspect_session_list_e2e.rs`,
+`a_finished_command_line_run_records_its_stage_two_sessions_on_the_report`).
 
 **The session list on disk (#889).** A saved inspection holds a run's session ids only when the run
 finishes, so every Claude Code spawn is also recorded on a list on disk BEFORE the call is made
@@ -8852,12 +8942,18 @@ opened by the app's scan job, the resume, `camerata inspect` and the recheck's l
 (`inspect_cmd/recheck.rs::LazyLlm`, through `sink_for_run_dir`), so a resume appends to the same
 file and keeps the earlier attempt's ids. A call with no run folder (the synchronous audit route,
 an alternatives rescan) uses `<state folder>/model-sessions/<project id>.jsonl` (`sink_for_loose`);
-with no project it gets `SessionSink::refusing`. Fail closed: when the list cannot be written,
+with no project it gets `SessionSink::refusing`. `AppState::llm_for_project(Some(project))` on the
+`Cli` backend attaches the same project list (#902), so every development console step built
+through it (`step_llm`, `step_llm_port`, `chat_llm_for(Some(_))`: decomposition, clarification,
+story and design authoring, the L3 and integration advisories, the project chat) lists its session
+before the spawn and is refused when the list cannot be written. `llm_for_project(None)` (the chat
+on the projects home, no project data) keeps no list; the governed-dev agent drivers do not build
+through it and stay in the record's untracked residual (`client_source/dev_console_sessions_tests.rs`). Fail closed: when the list cannot be written,
 `try_record` returns an error and `cli_attempt` stops before the spawn with "This call was not
 made: ... Nothing was sent to the model."; a run with no run folder is refused up front by
 `session_lists::refusal_without_run_folder` (the scan job, `camerata inspect` for an internal run
-whose folder cannot be made, and `camerata repeatability`, whose `audit_repos_controlled` call
-keeps an in-memory sink because it saves no run).
+whose folder cannot be made, and `camerata repeatability` when a pass's run folder cannot be made;
+#907 gave each repeatability pass on the Claude Code backend a saved run and its list).
 
 Order of removal. The purge (`purge::plan`) and the project delete (`delete_project::build`) plan the
 session-file steps FIRST, from the inspections' ids and the lists of the project's own runs
@@ -8877,7 +8973,21 @@ no worktree, checkout, cache, mirror or old copy is planned. The retry does not 
 record: `delete::carry_forward` folds its items into the standing record
 (`SourceRecordStore::replace_deletion` keeps the id and `seq`), keeps the checkout line and every
 other item with its outcome, replaces only the items it finished, and records for each
-(`DeletionRecord::retried`) how the first attempt ended; `later_attempts` holds the retry's date and
+(`DeletionRecord::retried`) how the first attempt ended. A retried session file matches a standing
+item by its exact path only; only a pattern item (`<claude dir>/*/<id>.jsonl`, no file of the id
+left) settles every uncleared item of its id. A file at a path the record never listed is kept as an
+item of its own (#923), so its failure cannot be folded onto another file of the same id and then
+overwritten by that file's removal. A standing file whose id the retry walked but whose path it did
+not find settles as `AlreadyAbsent` only when `symlink_metadata` says nothing is at the path
+(`gone_from_disk`), and a pattern item settles a standing file only on the same proof: the walk
+never follows a link and finds nothing in a folder it cannot read. Before an `AfterSessions` step
+removes a run folder or list, `purge::list_still_needed` reads the list again: a list that now names
+an id the plan did not read (the project chat or a development console step listed a session after
+the plan) or that can no longer be read is kept and the item reads failed, so deleting again finds
+the id (both deletes; `client_source/list_reread_tests.rs`). Two writers on one list in one process
+are not yet locked against each other (#940). `purge::find_session_paths` walks the Claude Code project folders in name
+order, so a record lists them the same way on every attempt
+(`client_source/session_id_fallback_tests.rs`); `later_attempts` holds the retry's date and
 `render_text` shows both attempts and the date of each. `RepoSourceStatus::Deleted.sessions_left` (the same test, `left_session_items`)
 drives the card's "Finish deleting" (`source_ui::FinishDeleting`); `delete_all` always re-plans, and its
 preview carries `extra_run_sentences` (the command line runs of the same checkouts it removes too). The saved-run cleanup
@@ -8892,7 +9002,8 @@ were removed from this machine. Its findings, reports and any checkout stay.", w
 listed "Run X had no Claude Code session files on this machine. Nothing was removed.", and with
 sessions listed but no file removed "The N Claude Code sessions listed for run X had no files left
 on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). The app list of runs outside
-projects is follow-up #906 and a saved run per `camerata repeatability` pass is #907.
+projects is follow-up #906. Each `camerata repeatability` pass on the Claude Code backend is such a
+run (#907, origin `Repeatability`).
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
 merges the run's list into the report's `provenance.model_sessions`

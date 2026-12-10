@@ -395,7 +395,9 @@ enum Command {
     /// Measure run-to-run drift: run the full AI pass twice over `--repo` with every answer
     /// cache bypassed and print the difference (counts by tier, rule and severity, plus the
     /// findings one run reported and the other did not, matched by fingerprint). Prints the
-    /// pre-flight estimate first and refuses without `--max-cost-usd`. Writes nothing. Exit 0
+    /// pre-flight estimate first and refuses without `--max-cost-usd`. Writes no report. On the
+    /// `cli` backend each run is saved to keep the list of its Claude Code sessions, which
+    /// `camerata run delete-source --run <id>` removes. Exit 0
     /// when both runs completed, 4 when either was incomplete. See
     /// `camerata::repeatability_cmd`'s module doc comment.
     Repeatability {

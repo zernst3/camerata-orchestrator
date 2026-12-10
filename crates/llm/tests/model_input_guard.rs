@@ -320,6 +320,18 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/ai_app/extractors/call_context/tests.rs",
+        "the call context extractor's tests (#786): client-source fixtures that call model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/runtime/tests.rs",
+        "the runtime decision's tests (#786): client-source fixtures that import model SDKs, \
+         read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/ai_app/patterns/browser_provider/gemini.rs",
         "the browser rule's Gemini case (#810): names the Gemini SDK packages and client classes \
          as data, to find them in client source; the checks crate has no HTTP dependency",
