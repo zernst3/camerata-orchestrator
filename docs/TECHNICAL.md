@@ -8979,7 +8979,17 @@ without the run's lock) and the saved-run cleanup (`run_store::prune_runs_in_wit
 delete never interleave: a write under way when the delete reaches the list finishes first and the
 re-read sees its id (the list stays, the item reads failed, deleting again removes the late session's
 file and then the list), and a write that starts while the delete holds the list waits, then starts a
-new list holding only its own id (the removed ids never come back). A remover that removed the list
+new list holding only its own id (the removed ids never come back). A run's list never creates its folder (#940 round 1):
+`session_lists::sink_for_run_dir` (and so `sink_for_run`) builds
+`SessionSink::journaled_in_existing_folder`, whose writer takes `ListLock::for_writer_in_existing_folder`
+and appends with no `create_dir_all`. Once a delete has removed `runs/<id>/` (the project delete or the
+saved-run cleanup; a run's own "Delete source" removes only the list and keeps the folder), a write to that run's list fails at the
+lock file's open and the call is refused ("could not be written ... (its lock could not be taken:
+...)"): a recreated folder would hold only a list and no `run.json`, so `list_runs_in`,
+`runs_covering`, `runs_of_project` and "Finish deleting" would never read the id. The project's own
+list under `model-sessions/` keeps `SessionSink::journaled`, which creates its folder
+(`list_lock_race_tests.rs`: `a_write_to_a_removed_runs_list_is_refused_and_never_brings_the_folder_back`,
+`writers_to_a_runs_list_during_and_after_the_project_delete_are_refused`). A remover that removed the list
 removes the lock file too, while it holds it, so nothing of the list is left; a taker that waited on
 that file then finds its path gone or holding a new file (compared by device and inode) and takes
 the lock again, so it cannot hold a lock nobody else sees. A lock that cannot be taken refuses the

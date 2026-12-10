@@ -31,7 +31,7 @@ use super::delete_project::{delete_all, DeleteAllRequest};
 use super::delete_project_tests::put_run;
 use super::records::{DeletionRecord, PurgedKind};
 use super::run_sessions::delete_run_sessions;
-use super::session_list_round2_tests::{delete_request, list_sessions, session_file, S1, S2};
+use super::session_list_round2_tests::{delete_request, list_sessions, session_file, S1, S2, S3};
 use super::test_support::{fixture, Fx};
 
 fn session(id: &str) -> ModelSession {
@@ -127,6 +127,12 @@ struct WriteDuringRemoval {
 
 impl WriteDuringRemoval {
     fn arm(list: &Path, id: &'static str) -> Self {
+        Self::arm_with(list, SessionSink::journaled(list), id)
+    }
+
+    /// [`Self::arm`] with the writer's own sink (a run's list is written through
+    /// `sink_for_run_dir`, which never creates the run's folder).
+    fn arm_with(list: &Path, sink: SessionSink, id: &'static str) -> Self {
         let seen = Arc::new(Mutex::new(None));
         let writer = Arc::new(Mutex::new(None));
         let (said, heard) = mpsc::channel::<&'static str>();
@@ -135,15 +141,12 @@ impl WriteDuringRemoval {
         let hook = {
             let seen = seen.clone();
             let writer = writer.clone();
-            let list = list.to_path_buf();
-            list_hooks::set(&list.clone(), move |point| match point {
+            list_hooks::set(list, move |point| match point {
                 ListPoint::Removing if !started.swap(true, Ordering::SeqCst) => {
                     let said = said.clone();
-                    let list = list.clone();
+                    let sink = sink.clone();
                     *writer.lock().unwrap() = Some(std::thread::spawn(move || {
-                        let out = SessionSink::journaled(list)
-                            .try_record(session(id))
-                            .map_err(|e| e.to_string());
+                        let out = sink.try_record(session(id)).map_err(|e| e.to_string());
                         let _ = said.send("done");
                         out
                     }));
@@ -384,5 +387,70 @@ async fn a_list_whose_lock_cannot_be_taken_is_kept_and_reads_failed() {
         matches!(&item.outcome, super::PurgeOutcome::Failed { error }
             if error.contains("the lock of its session list could not be taken")),
         "{item:?}"
+    );
+}
+
+/// #940 round 1: a run's list never creates its folder. Once a delete has removed the run, a write
+/// through the run's sink is refused (no call is made) and the folder stays gone: a recreated
+/// folder would hold only a list, no `run.json`, so no delete, cleanup or "Finish deleting" would
+/// ever read the id while its session file held the client's prompt.
+#[test]
+fn a_write_to_a_removed_runs_list_is_refused_and_never_brings_the_folder_back() {
+    let fx = fixture();
+    let run = put_run(&fx, "run-mmmmmmmmmmmm", None);
+    let run_dir = list_sessions(&run, &[S1]);
+    std::fs::remove_dir_all(&run_dir).unwrap();
+
+    let err = crate::session_lists::sink_for_run_dir(&run_dir)
+        .try_record(session(S2))
+        .expect_err("the run is gone: the write is refused");
+
+    assert!(
+        err.0.contains("could not be written") && err.0.contains("its lock could not be taken"),
+        "{err}"
+    );
+    assert!(!run_dir.exists(), "the run's folder is not brought back");
+}
+
+/// #940 round 1: "Delete project and all its data" removes a saved run of the project while a
+/// recheck of that run writes to its list (it holds no run lock). The writer that arrived while the
+/// delete held the list waits, then is refused; one that arrives after the delete is refused too.
+/// Neither brings `runs/<id>/` back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writers_to_a_runs_list_during_and_after_the_project_delete_are_refused() {
+    let fx = fixture();
+    let run = put_run(&fx, "run-nnnnnnnnnnnn", None);
+    let planned = session_file(&fx, "planned", S1);
+    let run_dir = list_sessions(&run, &[S1]);
+    let list = crate::session_lists::run_list_path(&run_dir);
+
+    let write =
+        WriteDuringRemoval::arm_with(&list, crate::session_lists::sink_for_run_dir(&run_dir), S2);
+    let out = delete_all(
+        &fx.state,
+        &fx.project_id,
+        &DeleteAllRequest {
+            confirm: "Acme".to_string(),
+        },
+    )
+    .await
+    .unwrap_or_else(|r| panic!("the project delete ran: {r:?}"));
+    let (seen, during) = write.finish();
+    let after = crate::session_lists::sink_for_run_dir(&run_dir).try_record(session(S3));
+
+    assert!(!out.partial, "{:?}", out.record.items);
+    assert!(!planned.exists());
+    assert_eq!(seen, Some("waiting"), "the writer waited for the delete");
+    assert!(
+        during.is_err(),
+        "the writer that waited is refused: {during:?}"
+    );
+    assert!(
+        after.is_err(),
+        "a writer after the delete is refused: {after:?}"
+    );
+    assert!(
+        !run_dir.exists(),
+        "the run's folder is not brought back holding a list no delete reads"
     );
 }

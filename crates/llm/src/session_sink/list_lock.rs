@@ -68,6 +68,14 @@ impl ListLock {
         take(list, ListRole::Writer)
     }
 
+    /// Take the lock of the list at `list` for a write, in a folder that must already exist: a
+    /// run's list, whose folder only the run creates (#940 round 1). When the folder is gone (a
+    /// delete removed the run, before or while this taker waited), opening the lock file fails and
+    /// the write is refused; the folder is never brought back holding a list no delete would read.
+    pub fn for_writer_in_existing_folder(list: &Path) -> std::io::Result<Self> {
+        take(list, ListRole::Writer)
+    }
+
     /// Take the lock of the list at `list` for a deletion. `None` when the list's folder does not
     /// exist: there is no list to remove and nothing is created. Waits while a writer holds it.
     pub fn for_delete(list: &Path) -> std::io::Result<Option<Self>> {
