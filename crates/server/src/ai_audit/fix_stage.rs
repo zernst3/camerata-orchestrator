@@ -114,6 +114,9 @@ Rules, every fix:
   address what's actually still missing or broken, not redo what's already there.
 - NEVER repeat a credential value in a fix, not even partly. Name the variable and the line
   ("move the key on line 3 of `.env` into your secrets manager"), not the key itself.
+- When a finding's block says it also covers rows of other rules ("Also covers rule ... at
+  ..."), the one fix you write for it must address each of those rows too, at its own place,
+  not only the finding's own rule.
 - If you cannot write a grounded, non-contradictory fix for a finding from the evidence given,
   omit it from your response entirely rather than guessing.
 
@@ -170,10 +173,78 @@ pub(super) fn fix_evidence_blob(f: &Finding, files: &[(String, String)]) -> Stri
         .map(|(_, v)| v.clone())
         .collect::<Vec<_>>()
         .join(" ");
+    let merged = merged_rule_evidence(f, files);
     format!(
-        "{} {} {} {} {}",
+        "{} {} {} {} {}{merged}",
         f.path, f.snippet, f.detail, captures, context
     )
+}
+
+/// The rows of ANOTHER rule the collapse folded into `f` (#595), in `flagged_by` order, once each
+/// by rule and place. A source of the row's own rule is not another rule to cover, and an external
+/// tool's row is covered by the rule it enforces, which is the row's own (as the export's merged
+/// rule text reads them, `report_export::merged_rule_fix_parts`).
+pub(super) fn merged_rule_sources(f: &Finding) -> Vec<&crate::review_tree::FlaggedBy> {
+    let mut out: Vec<&crate::review_tree::FlaggedBy> = Vec::new();
+    for b in &f.flagged_by {
+        if b.tool.is_some() || b.rule_id.eq_ignore_ascii_case(&f.rule_id) {
+            continue;
+        }
+        let seen = out.iter().any(|o| {
+            o.rule_id.eq_ignore_ascii_case(&b.rule_id) && o.path == b.path && o.line == b.line
+        });
+        if !seen {
+            out.push(b);
+        }
+    }
+    out
+}
+
+/// The rule ids of [`merged_rule_sources`], once each, in order.
+pub(super) fn merged_rule_ids(f: &Finding) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for b in merged_rule_sources(f) {
+        if !out.iter().any(|r| r.eq_ignore_ascii_case(&b.rule_id)) {
+            out.push(b.rule_id.clone());
+        }
+    }
+    out
+}
+
+/// The evidence lines of the rows of another rule folded into `f`, as the prompt prints them
+/// inside the finding's frame: "Also covers rule R at path:line", and the code around that line
+/// when the finding's own context window (or an earlier merged row's) does not already show it.
+/// Shared by [`build_fix_specific_block`] and [`fix_evidence_blob`], so a name the model reads
+/// there is a name the grounding check finds.
+pub(super) fn merged_rule_evidence(f: &Finding, files: &[(String, String)]) -> String {
+    const RADIUS: usize = 8;
+    let mut shown: Vec<(&str, usize)> = Vec::new();
+    if f.line != 0 {
+        shown.push((f.path.as_str(), f.line));
+    }
+    let mut out = String::new();
+    for b in merged_rule_sources(f) {
+        out.push_str(&format!(
+            "Also covers rule {} at {}:{}\n",
+            b.rule_id, b.path, b.line
+        ));
+        let covered = b.line == 0
+            || shown
+                .iter()
+                .any(|(path, line)| *path == b.path && line.abs_diff(b.line) <= RADIUS);
+        if covered {
+            continue;
+        }
+        let context = fix_context_window(files, &b.path, b.line, RADIUS);
+        if !context.is_empty() {
+            out.push_str(&format!(
+                "Surrounding code at {}:{}:\n{context}",
+                b.path, b.line
+            ));
+            shown.push((b.path.as_str(), b.line));
+        }
+    }
+    out
 }
 
 /// The most names a finding's `Names you may use:` line lists.
@@ -302,6 +373,8 @@ pub(super) fn build_fix_specific_block(
         if !context.is_empty() {
             evidence.push_str(&format!("Surrounding code:\n{context}"));
         }
+        // #595: the rows of other rules the collapse folded into this one, with their own code.
+        evidence.push_str(&merged_rule_evidence(f, files));
         // The names the grounding check will find, printed so the model is told what is checked.
         let names =
             fix_names_available(&camerata_secrets::redact_str(&fix_evidence_blob(f, files)));
@@ -331,6 +404,32 @@ pub(super) fn build_fix_specific_block(
                     "This rule's generic remediation (inspiration only — your fix must be \
                      SPECIFIC to this finding, not a restatement of this): {rem}\n"
                 ));
+            }
+        }
+        // #595: the fix covers every rule of the finding, not only the survivor's.
+        let merged = merged_rule_ids(f);
+        if !merged.is_empty() {
+            let rules = match merged.as_slice() {
+                [one] => format!("rule {one}"),
+                [rest @ .., last] => format!("rules {} and {last}", rest.join(", ")),
+                [] => String::new(),
+            };
+            out.push_str(&format!(
+                "This finding also covers the rows of {rules} listed in its evidence. Your fix \
+                 must address each of them too.\n"
+            ));
+            for rule_id in &merged {
+                let rem = corpus
+                    .and_then(|c| c.get_by_id(rule_id))
+                    .and_then(|rule| rule.resolved_option(None))
+                    .and_then(|opt| opt.remediation.as_deref())
+                    .filter(|s| !s.trim().is_empty());
+                if let Some(rem) = rem {
+                    out.push_str(&format!(
+                        "Rule {rule_id}'s generic remediation (inspiration only, for its rows in \
+                         this finding): {rem}\n"
+                    ));
+                }
             }
         }
         if let Some(reason) = feedback.get(&i) {
@@ -2092,3 +2191,7 @@ pub async fn generate_fix_specifics_in(
 #[cfg(test)]
 #[path = "fix_stage_miss_tests.rs"]
 mod miss_tests;
+
+#[cfg(test)]
+#[path = "fix_stage_merged_tests.rs"]
+mod merged_tests;
