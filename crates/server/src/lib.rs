@@ -162,6 +162,7 @@ pub mod scheduler_entry;
 pub mod schedules;
 pub mod scope_registration;
 pub mod seed;
+pub mod served_inspection;
 pub mod session_lists;
 pub mod severity_bounds;
 pub mod stage_models;
@@ -4514,7 +4515,11 @@ const DEEP_REPORT_ADVISORY: &str =
 /// This endpoint reads the last deep report from the job store (the most recent
 /// async audit job that ran with `deep=true`). When no deep report is available
 /// yet, returns a 404 JSON error.
-async fn export_deep_report(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+async fn export_deep_report(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<crate::served_inspection::InspectionQuery>,
+) -> Response {
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
 
@@ -4525,6 +4530,13 @@ async fn export_deep_report(State(state): State<AppState>, Path(id): Path<String
             Json(serde_json::json!({ "ok": false, "message": "no such project" })),
         )
             .into_response();
+    }
+    // The deep report is the project's newest deep audit, kept for the latest inspection only
+    // (#790): an earlier inspection has none to show, and an unknown id is refused.
+    match crate::served_inspection::served(&state, &id, q.id()) {
+        Err(r) => return r,
+        Ok(Some(shown)) if shown.earlier => return crate::served_inspection::not_kept(),
+        Ok(_) => {}
     }
 
     // ROUTES-5: find THIS project's most recent completed deep report (filtered by
@@ -4571,7 +4583,11 @@ async fn export_deep_report(State(state): State<AppState>, Path(id): Path<String
 /// proposed, what review kept, held or set aside and threw out, and why. The first line marks it
 /// internal. It is written outside the client package and is not gated, because no client reads
 /// it; the client package never carries it. 404 when the project or its scan results are missing.
-async fn export_triage_log(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+async fn export_triage_log(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<crate::served_inspection::InspectionQuery>,
+) -> Response {
     use axum::http::{header, StatusCode};
     use axum::response::IntoResponse;
 
@@ -4590,7 +4606,11 @@ async fn export_triage_log(State(state): State<AppState>, Path(id): Path<String>
     if state.edits.is_corrupt(&id) {
         return crate::edits::routes::corrupt_response();
     }
-    let Some(report) = state.get_last_scan(&id) else {
+    let (report, earlier_id) = match exported_scan(&state, &id, q.id()) {
+        Ok(found) => found,
+        Err(r) => return r,
+    };
+    let Some(report) = report else {
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({
@@ -4608,7 +4628,13 @@ async fn export_triage_log(State(state): State<AppState>, Path(id): Path<String>
         Ok(rules) => rules,
         Err(refusal) => return crate::export_rules::refusal_response(&refusal),
     };
-    let reviewed = reviewed_for_export(&state, &id, &report, &std::collections::HashMap::new());
+    let reviewed = reviewed_for_export_of(
+        &state,
+        &id,
+        &report,
+        &std::collections::HashMap::new(),
+        earlier_id.as_deref(),
+    );
     let csv = match xlsx_export::triage_log::operator_csv(
         &reviewed,
         Some(&rules),
@@ -4750,6 +4776,7 @@ struct AuditReportReq {
 async fn export_audit_report(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<crate::served_inspection::InspectionQuery>,
     Json(mut req): Json<AuditReportReq>,
 ) -> Response {
     use axum::http::{header, StatusCode};
@@ -4772,7 +4799,16 @@ async fn export_audit_report(
         return crate::edits::routes::corrupt_response();
     }
 
-    let Some(report) = state.get_last_scan(&id) else {
+    // The latest inspection only (#790): an id the project does not have is refused, and so is
+    // an earlier inspection, whose client report would carry today's decisions rather than what
+    // was delivered then (round 1 ruling; what was delivered is recorded from #416).
+    match crate::served_inspection::served(&state, &id, q.id()) {
+        Err(refused) => return refused,
+        Ok(Some(shown)) if shown.earlier => return crate::served_inspection::not_rebuilt(),
+        Ok(_) => {}
+    }
+    let report = state.get_last_scan(&id);
+    let Some(report) = report else {
         return (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({
@@ -4967,6 +5003,33 @@ fn reviewed_for_export(
     sealed: &crate::onboard::SealedReport,
     request_dispositions: &std::collections::HashMap<String, crate::report_export::DispositionWire>,
 ) -> crate::report_export::ReviewedReport {
+    reviewed_for_export_of(state, project_id, sealed, request_dispositions, None)
+}
+
+/// The scan an export reads (#790): with no id, or the latest's own, the last scan exactly as
+/// before (`None` when there is none); with an earlier inspection's id, that inspection's report
+/// and its id. An unknown id is refused.
+#[allow(clippy::result_large_err)]
+fn exported_scan(
+    state: &AppState,
+    project_id: &str,
+    inspection: Option<&str>,
+) -> Result<(Option<crate::onboard::ScanReport>, Option<String>), Response> {
+    match crate::served_inspection::served(state, project_id, inspection)? {
+        Some(shown) if shown.earlier => Ok((Some(shown.entry.report), Some(shown.entry.id))),
+        _ => Ok((state.get_last_scan(project_id), None)),
+    }
+}
+
+/// [`reviewed_for_export`] of the inspection `run_id` (an earlier one, #790); `None` is the
+/// latest. The Engine Check's verdicts and the standards rulings are that inspection's own.
+fn reviewed_for_export_of(
+    state: &AppState,
+    project_id: &str,
+    sealed: &crate::onboard::SealedReport,
+    request_dispositions: &std::collections::HashMap<String, crate::report_export::DispositionWire>,
+    run_id: Option<&str>,
+) -> crate::report_export::ReviewedReport {
     let effective = crate::decisions::effective_dispositions(
         &state.decisions,
         project_id,
@@ -4975,11 +5038,14 @@ fn reviewed_for_export(
     effective.log_disagreements(project_id);
     // The Engine Check's verdicts of the run being exported (the latest inspection's): a No
     // nobody corrected is refused by the release gate, and an unreadable file is too.
-    let run_id = state
-        .inspections
-        .latest(project_id)
-        .map(|e| e.id)
-        .unwrap_or_default();
+    let run_id = match run_id {
+        Some(run_id) => run_id.to_string(),
+        None => state
+            .inspections
+            .latest(project_id)
+            .map(|e| e.id)
+            .unwrap_or_default(),
+    };
     // The escalation line the project's settings give now, the one the review screens show.
     // The rules the inspection ran with: the line reads an uncited AI finding or a missing fix
     // as a hold only against them, as the report's held bucket does.
@@ -5102,6 +5168,7 @@ fn shared_owner_slug(repos: &[String]) -> Option<String> {
 async fn export_product(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<crate::served_inspection::InspectionQuery>,
     Json(mut req): Json<AuditReportReq>,
 ) -> Response {
     use axum::http::{header, StatusCode};
@@ -5114,6 +5181,11 @@ async fn export_product(
         )
             .into_response();
     };
+    // The package is recorded on the inspection it came from: a write, so an earlier inspection
+    // is refused as read only (#790), and an unknown id with its one sentence.
+    if let Err(r) = crate::served_inspection::writable(&state, &id, q.id()) {
+        return r;
+    }
 
     // A damaged decision or edit file means the reviewer's work is unknown: nothing is exported
     // from guesses.

@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -23,6 +23,7 @@ use super::{
     MigrateDraftReq, MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp,
     Scope, MIGRATED_BY,
 };
+use crate::served_inspection::{served, writable, InspectionQuery};
 use crate::AppState;
 
 fn now() -> String {
@@ -90,6 +91,7 @@ fn no_inspection() -> Response {
 pub(crate) async fn get_decisions(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
@@ -97,11 +99,16 @@ pub(crate) async fn get_decisions(
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
+    // What the decisions say about the sites of the inspection served (the latest without an id).
+    let shown = match served(&state, &id, q.id()) {
+        Ok(shown) => shown.map(|s| s.entry),
+        Err(r) => return r,
+    };
     let decisions = state.decisions.list(&id);
-    let standings = match state.inspections.latest(&id) {
-        Some(latest) => match latest.report.tree.as_ref() {
+    let standings = match shown {
+        Some(shown) => match shown.report.tree.as_ref() {
             Some(tree) => {
-                let links = moved_links(&state, &id, &latest);
+                let links = moved_links(&state, &id, &shown);
                 apply_to(tree, &state.decisions.active(&id), &links).sites
             }
             None => Vec::new(),
@@ -121,7 +128,8 @@ pub(crate) async fn get_decisions(
     .into_response()
 }
 
-/// The moved sites between each earlier run a live decision was made on and the latest run.
+/// The moved sites between each other run a live decision was made on and the run `latest` (the
+/// inspection served: the latest one unless an earlier one was asked for).
 fn moved_links(
     state: &AppState,
     project_id: &str,
@@ -160,10 +168,14 @@ fn moved_links(
 pub(crate) async fn post_decisions(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<PostDecisionsReq>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -579,10 +591,14 @@ fn blank_draft_dispositions(state: &AppState, project_id: &str) {
 pub(crate) async fn revoke_decision(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     body: axum::body::Bytes,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -622,10 +638,14 @@ pub(crate) struct ApplyKeptReq {
 pub(crate) async fn apply_to_kept(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     body: Option<Json<ApplyKeptReq>>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -726,10 +746,14 @@ pub(crate) async fn apply_to_kept(
 pub(crate) async fn set_needed_me(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<camerata_api_types::decisions::NeededMeReq>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -750,11 +774,15 @@ pub(crate) async fn set_needed_me(
 pub(crate) async fn post_standard(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<camerata_api_types::decisions::PostStandardReq>,
 ) -> Response {
     use camerata_api_types::decisions::StandardChoice;
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -815,6 +843,7 @@ pub(crate) async fn post_standard(
 pub(crate) async fn get_standards(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
@@ -822,12 +851,14 @@ pub(crate) async fn get_standards(
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
-    let Some(latest) = state.inspections.latest(&id) else {
-        return no_inspection();
+    let shown = match served(&state, &id, q.id()) {
+        Ok(Some(shown)) => shown.entry,
+        Ok(None) => return no_inspection(),
+        Err(r) => return r,
     };
     Json(crate::conventions::rulings_for_run(
         &state.decisions.standards(&id),
-        &latest.id,
+        &shown.id,
     ))
     .into_response()
 }
@@ -836,9 +867,13 @@ pub(crate) async fn get_standards(
 pub(crate) async fn revoke_standard(
     State(state): State<AppState>,
     Path((id, ruling_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();

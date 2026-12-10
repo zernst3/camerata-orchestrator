@@ -1889,6 +1889,7 @@ fn assemble(
                 })
                 .collect()
         },
+        read_only: false,
     };
     let settings = settings_for(p, &budget);
     ReviewDataSet {

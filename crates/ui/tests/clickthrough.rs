@@ -57,6 +57,9 @@ mod saved_subfolder;
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
+#[path = "clickthrough/earlier_inspection.rs"]
+mod earlier_inspection;
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #800: the Queue's group headers, the Rule options view and the G / Esc keys.

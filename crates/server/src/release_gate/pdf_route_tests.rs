@@ -346,6 +346,7 @@ async fn pdf_route(
     crate::export_audit_report(
         axum::extract::State(state),
         axum::extract::Path(id.to_string()),
+        axum::extract::Query(Default::default()),
         req,
     )
     .await
@@ -359,6 +360,7 @@ async fn package_route(
     crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(id.to_string()),
+        axum::extract::Query(Default::default()),
         req,
     )
     .await
@@ -824,9 +826,12 @@ async fn the_deep_report_says_it_is_operator_only_on_its_first_line_and_in_its_f
     let job = state.jobs.create("audit", Some(project.id.clone()));
     state.jobs.finish(&job, report);
 
-    let resp =
-        crate::export_deep_report(axum::extract::State(state), axum::extract::Path(project.id))
-            .await;
+    let resp = crate::export_deep_report(
+        axum::extract::State(state),
+        axum::extract::Path(project.id),
+        axum::extract::Query(Default::default()),
+    )
+    .await;
     assert_eq!(resp.status(), axum::http::StatusCode::OK);
     let disposition = resp
         .headers()
@@ -881,6 +886,7 @@ async fn the_triage_log_route_says_it_is_internal_on_its_first_line_and_in_its_f
     let none = crate::export_triage_log(
         axum::extract::State(state.clone()),
         axum::extract::Path(project.id.clone()),
+        axum::extract::Query(Default::default()),
     )
     .await;
     assert_eq!(
@@ -894,9 +900,12 @@ async fn the_triage_log_route_says_it_is_internal_on_its_first_line_and_in_its_f
         crate::onboard::ScanReport::gated(&["acme/portal".to_string()]),
     );
     crate::export_rules::test_support::attach_bundled_rules(&state, &project.id);
-    let resp =
-        crate::export_triage_log(axum::extract::State(state), axum::extract::Path(project.id))
-            .await;
+    let resp = crate::export_triage_log(
+        axum::extract::State(state),
+        axum::extract::Path(project.id),
+        axum::extract::Query(Default::default()),
+    )
+    .await;
     assert_eq!(resp.status(), axum::http::StatusCode::OK);
     let disposition = resp
         .headers()

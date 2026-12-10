@@ -1397,6 +1397,22 @@ fails a banner shows the reason and a **Retry** button. An inspection the group 
 (an old one) shows a muted banner: "This inspection was not reviewed by the group reviewer. The tree
 shows the groups the engine made, with no summaries or stage 2 columns."
 
+**An earlier inspection is read only.** When a project has several inspections, the review screen
+can show any of them, not only the latest. An earlier one opens with a banner: "This is an earlier
+inspection. It is read only." and an **Open latest** button. It shows that inspection's own places,
+with the decisions and edits in force now. Nothing on it can be changed: a decision, an edit, an
+Engine Check verdict, a settings change or a product export is refused with the same sentence, and
+nothing is recorded. The export panel under the lanes acts on the inspection on screen, never on
+the latest: its export gate is the earlier inspection's, **Export product** is refused with the
+read only sentence and no package is recorded, and **Download triage log** saves the earlier
+inspection's own log. Its audit report (the PDF on its own) is refused: "A client report is built
+from the latest inspection only: this earlier inspection's report would carry today's decisions,
+not what was delivered then." Its deep report cannot be shown either, because only the latest
+inspection's deep report is kept. The rewrite advisory, too, is the earlier inspection's own.
+**Open latest** shows the latest inspection, where review and export go on as usual. An inspection
+id the project does not hold is refused with "This project has no inspection <id>." and nothing
+else happens, and one project never reaches another project's inspection by its id.
+
 **The two reviewers.** Stage 1 is the per-place review (the calibration model): for each place it
 says whether the problem is real (`yes`, `no` or `unclear`), the severity, the effort and a one-line
 reason. Stage 2 is the group reviewer: it reads each rule's problems together and writes the summary,

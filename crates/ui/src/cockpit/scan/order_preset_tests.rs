@@ -480,7 +480,7 @@ async fn the_product_export_request_carries_no_review_log() {
         prepared_by: "Me".to_string(),
         ..Default::default()
     };
-    export_product_zip("p1", &dispositions, &options)
+    export_product_zip("p1", None, &dispositions, &options)
         .await
         .expect("the export answers");
     let requests = server.received_requests().await.expect("recorded");
