@@ -1284,6 +1284,16 @@ fails a banner shows the reason and a **Retry** button. An inspection the group 
 (an old one) shows a muted banner: "This inspection was not reviewed by the group reviewer. The tree
 shows the groups the engine made, with no summaries or stage 2 columns."
 
+**An earlier inspection is read only.** When a project has several inspections, the review screen
+can show any of them, not only the latest. An earlier one opens with a banner: "This is an earlier
+inspection. It is read only." and an **Open latest** button. It shows that inspection's own places,
+with the decisions and edits in force now. Nothing on it can be changed: a decision, an edit, an
+Engine Check verdict, a settings change or a product export is refused with the same sentence, and
+nothing is recorded. **Open latest** shows the latest inspection, where review goes on as usual. The
+earlier inspection's audit report and triage log can still be downloaded; its deep report cannot,
+because only the latest inspection's deep report is kept. An inspection id the project does not hold
+is refused with "This project has no inspection <id>." and nothing else happens.
+
 **The two reviewers.** Stage 1 is the per-place review (the calibration model): for each place it
 says whether the problem is real (`yes`, `no` or `unclear`), the severity, the effort and a one-line
 reason. Stage 2 is the group reviewer: it reads each rule's problems together and writes the summary,

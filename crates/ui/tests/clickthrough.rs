@@ -49,6 +49,9 @@ mod subfolder_refuse;
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
+#[path = "clickthrough/earlier_inspection.rs"]
+mod earlier_inspection;
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #787: the agent finder's Rule index row in Inspection settings.

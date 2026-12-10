@@ -374,6 +374,16 @@ impl InspectionStore {
         self.lock().get(project_id).and_then(|l| l.last()).cloned()
     }
 
+    /// The entry of `project_id` with the id `entry_id`, whichever place it has in the list. How a
+    /// review, decision or export route serves an inspection by its id (#790). Clones only that
+    /// entry.
+    pub fn get(&self, project_id: &str, entry_id: &str) -> Option<InspectionEntry> {
+        self.lock()
+            .get(project_id)
+            .and_then(|l| l.iter().find(|e| e.id == entry_id))
+            .cloned()
+    }
+
     /// Whether any entry of `project_id` audited `repo` (case-insensitive). Answered under the
     /// lock without cloning any entry or report.
     pub fn any_audits(&self, project_id: &str, repo: &str) -> bool {

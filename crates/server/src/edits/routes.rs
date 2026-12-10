@@ -14,7 +14,7 @@
 //! Request and response types are in `camerata_api_types::edits`, shared with the UI. A damaged
 //! edit file or decision file answers 503 `store_corrupt` on every route and is never replaced.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -31,6 +31,7 @@ use crate::inspections::InspectionEntry;
 use crate::onboard::{Finding, SealedReport};
 use crate::report_export::overlay::current_value;
 use crate::report_export::{apply_overlay_with_standards, re_mark_line, ReviewedReport};
+use crate::served_inspection::{served, writable, InspectionQuery};
 use crate::AppState;
 
 fn now() -> String {
@@ -252,12 +253,21 @@ fn moved_key(state: &AppState, id: &str, latest: &InspectionEntry, edit: &Edit) 
 }
 
 /// `GET /api/projects/:id/edits`.
-pub(crate) async fn get_edits(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+pub(crate) async fn get_edits(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
+) -> Response {
     if let Err(r) = guard(&state, &id) {
         return r;
     }
     let edits = state.edits.list(&id);
-    let Some(latest) = state.inspections.latest(&id) else {
+    // Which edits are stale against the inspection served (the latest without an id).
+    let shown = match served(&state, &id, q.id()) {
+        Ok(shown) => shown,
+        Err(r) => return r,
+    };
+    let Some(shown) = shown else {
         return Json(EditsResp {
             edits,
             stale: Vec::new(),
@@ -265,12 +275,18 @@ pub(crate) async fn get_edits(State(state): State<AppState>, Path(id): Path<Stri
         })
         .into_response();
     };
-    let (_, reviewed) = review_of(&state, &id, &latest);
+    let latest_run_id = state
+        .inspections
+        .latest(&id)
+        .map(|e| e.id)
+        .unwrap_or_default();
+    let shown = shown.entry;
+    let (_, reviewed) = review_of(&state, &id, &shown);
     let stale = reviewed
         .stale_edits()
         .iter()
         .map(|s| StaleEditView {
-            current_key: moved_key(&state, &id, &latest, &s.edit),
+            current_key: moved_key(&state, &id, &shown, &s.edit),
             current_value: s.current_value.clone(),
             edit: s.edit.clone(),
         })
@@ -278,7 +294,7 @@ pub(crate) async fn get_edits(State(state): State<AppState>, Path(id): Path<Stri
     Json(EditsResp {
         edits,
         stale,
-        latest_run_id: latest.id,
+        latest_run_id,
     })
     .into_response()
 }
@@ -287,9 +303,13 @@ pub(crate) async fn get_edits(State(state): State<AppState>, Path(id): Path<Stri
 pub(crate) async fn post_edit(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<NewEditReq>,
 ) -> Response {
     if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
         return r;
     }
     let Some(latest) = state.inspections.latest(&id) else {
@@ -342,9 +362,13 @@ pub(crate) async fn post_edit(
 pub(crate) async fn post_split(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<SplitReq>,
 ) -> Response {
     if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
         return r;
     }
     let Some(latest) = state.inspections.latest(&id) else {
@@ -398,9 +422,13 @@ pub(crate) async fn post_split(
 pub(crate) async fn discard_edit(
     State(state): State<AppState>,
     Path((id, edit_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     body: axum::body::Bytes,
 ) -> Response {
     if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
         return r;
     }
     if !body.is_empty() {
@@ -418,9 +446,13 @@ pub(crate) async fn discard_edit(
 pub(crate) async fn reapply_edit(
     State(state): State<AppState>,
     Path((id, edit_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     body: axum::body::Bytes,
 ) -> Response {
     if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
         return r;
     }
     let req: ReapplyReq = if body.is_empty() {
@@ -533,9 +565,13 @@ pub(crate) async fn source_of(
 pub(crate) async fn post_added_finding(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<AddFindingReq>,
 ) -> Response {
     if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
         return r;
     }
     let Some(latest) = state.inspections.latest(&id) else {
@@ -571,9 +607,13 @@ pub(crate) async fn post_added_finding(
 pub(crate) async fn post_merge(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<MergeReq>,
 ) -> Response {
     if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
         return r;
     }
     let Some(latest) = state.inspections.latest(&id) else {
@@ -628,9 +668,13 @@ pub(crate) async fn post_merge(
 pub(crate) async fn client_ack(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<ClientAckReq>,
 ) -> Response {
     if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
         return r;
     }
     // After delivery only: until a package has been handed over there is nothing for a client to
@@ -701,16 +745,20 @@ pub struct ReviewedMerge {
 pub(crate) async fn get_reviewed_report(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if let Err(r) = guard(&state, &id) {
         return r;
     }
-    let Some(latest) = state.inspections.latest(&id) else {
-        return no_inspection();
+    // The inspection served: the latest without an id (#790).
+    let latest = match served(&state, &id, q.id()) {
+        Ok(Some(shown)) => shown.entry,
+        Ok(None) => return no_inspection(),
+        Err(r) => return r,
     };
     let (_, reviewed) = review_of(&state, &id, &latest);
     let report = reviewed.report();
-    let corpus = crate::routes::load_review_corpus(&state, &id).await;
+    let corpus = crate::routes::load_review_corpus(&state, &id, &latest);
     let held: Vec<String> = crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_ref())
         .awaiting_a_ruling
         .into_iter()

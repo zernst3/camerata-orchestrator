@@ -135,7 +135,14 @@ pub struct ReviewApi {
 impl ReviewApi {
     /// The real thing: one [`HttpReviewSource`] for both sides.
     pub fn http(base: &str, project_id: String) -> Self {
-        let http = Rc::new(HttpReviewSource::new(base, project_id));
+        Self::http_for(base, project_id, None)
+    }
+
+    /// The same, opened on the inspection `inspection` (#790); `None` is the latest. Every read
+    /// and every write carries the id, so the server serves that inspection and refuses a write
+    /// to an earlier one.
+    pub fn http_for(base: &str, project_id: String, inspection: Option<&str>) -> Self {
+        let http = Rc::new(HttpReviewSource::new(base, project_id).for_inspection(inspection));
         Self {
             reads: http.clone(),
             writes: http,
@@ -159,6 +166,8 @@ pub struct HttpReviewSource {
     project_id: String,
     /// The inspection the screens are about; blank means the latest.
     run_id: String,
+    /// The inspection opened by its id (#790); `None` is the latest.
+    inspection: Option<String>,
     client: reqwest::Client,
 }
 
@@ -170,8 +179,16 @@ impl HttpReviewSource {
             base: base.trim_end_matches('/').to_string(),
             project_id,
             run_id: String::new(),
+            inspection: None,
             client: reqwest::Client::new(),
         }
+    }
+
+    /// The same source opened on the inspection `inspection` (#790); `None` is the latest.
+    #[must_use]
+    pub fn for_inspection(mut self, inspection: Option<&str>) -> Self {
+        self.inspection = inspection.map(str::to_string);
+        self
     }
 
     /// The same source pinned to one inspection.
@@ -186,11 +203,20 @@ impl HttpReviewSource {
     }
 
     fn run_query(&self) -> Vec<(&'static str, String)> {
-        if self.run_id.is_empty() {
-            Vec::new()
-        } else {
-            vec![("run_id", self.run_id.clone())]
+        let mut query = self.inspection_query();
+        if !self.run_id.is_empty() {
+            query.push(("run_id", self.run_id.clone()));
         }
+        query
+    }
+
+    /// `inspection=<id>` when an earlier inspection is open, on every read and every write, so
+    /// the server serves that one and refuses a write to it (#790). Nothing for the latest.
+    fn inspection_query(&self) -> Vec<(&'static str, String)> {
+        self.inspection
+            .iter()
+            .map(|id| ("inspection", id.clone()))
+            .collect()
     }
 
     async fn get_json<T: DeserializeOwned>(
@@ -216,6 +242,7 @@ impl HttpReviewSource {
         let resp = self
             .client
             .post(self.url(path))
+            .query(&self.inspection_query())
             .json(body)
             .send()
             .await
@@ -392,7 +419,7 @@ impl ReviewSource for HttpReviewSource {
     }
 
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView> {
-        Box::pin(self.get_json("review/settings", Vec::new()))
+        Box::pin(self.get_json("review/settings", self.inspection_query()))
     }
 }
 

@@ -426,6 +426,8 @@ impl<'a> ReviewComposer<'a> {
             stale,
             group_reviewed: self.group_reviewed(),
             audited_shas: self.audited_shas(),
+            // The route marks an earlier inspection; the composer cannot tell (#790).
+            read_only: false,
         }
     }
 

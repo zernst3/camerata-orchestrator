@@ -11,7 +11,7 @@
 //! build (Escalations, Engine Check) show their tab and say so until they land; the Flat view is
 //! the existing Queue, handed in as `flat`.
 
-use camerata_api_types::review_view::ReviewShellView;
+use camerata_api_types::review_view::{ReviewShellView, EARLIER_INSPECTION_READ_ONLY};
 use camerata_ui_core::tree::shell::{
     fixes_text, held_text, is_empty_run, lane_for_key, lane_tabs, strip_text, Lane, NO_INSPECTION,
 };
@@ -32,6 +32,14 @@ use camerata_ui_core::review_settings::effect_sentence;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct NeedsDecisionRequest(pub Signal<bool>);
 
+/// The mark of the read-only banner's **Open latest** button (a value, so a click test finds it).
+pub(crate) const OPEN_LATEST: &str = "open-latest";
+
+/// The inspection the review screens show, opened by its id (#790): `None` is the latest. #419's
+/// **Open** sets it; **Open latest** clears it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct OpenInspection(pub Signal<Option<String>>);
+
 /// The lane signal, provided by the host so a lane can switch to another with `1` to `5`.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct LaneControl(pub Signal<Lane>);
@@ -51,6 +59,9 @@ pub(crate) fn ReviewShell(
     /// showing says it itself, so only a shell shown alone asks for it.
     #[props(default)]
     note_when_empty: bool,
+    /// **Open latest** on an earlier inspection's banner (#790).
+    #[props(default)]
+    on_open_latest: Callback<()>,
     children: Element,
 ) -> Element {
     rsx! {
@@ -72,6 +83,17 @@ pub(crate) fn ReviewShell(
                         }
                     },
                     ViewStatus::Ready(shell) => rsx! {
+                        if shell.read_only {
+                            div { class: "review-read-only", role: "status",
+                                span { class: "review-read-only-msg", "{EARLIER_INSPECTION_READ_ONLY}" }
+                                button {
+                                    class: "btn-edit-sm",
+                                    "data-control": OPEN_LATEST,
+                                    onclick: move |_| on_open_latest.call(()),
+                                    "Open latest"
+                                }
+                            }
+                        }
                         div {
                             class: "triage-switch",
                             role: "tablist",
@@ -124,15 +146,49 @@ pub(crate) fn ReviewShell(
     }
 }
 
-/// The shell with its I/O: it reads the shell once and again after every write, owns the lane,
-/// listens for `1` to `5`, and mounts the lane that is showing.
+/// The shell with its I/O, on the inspection [`OpenInspection`] names (the latest when there is
+/// none, or when the screen provides none). Opening another inspection mounts the shell afresh,
+/// with an api whose every read and write carries that inspection's id (#790).
 #[component]
 pub(crate) fn ReviewShellHost(
     project_id: String,
     /// The existing Queue, shown in the Flat view lane.
     children: Element,
 ) -> Element {
-    let api = use_context_provider(|| ReviewApi::http(&crate::bff_base(), project_id.clone()));
+    let own = use_signal(|| Option::<String>::None);
+    let opened = try_use_context::<OpenInspection>().map_or(own, |o| o.0);
+    let shown = opened.read().clone();
+    // One keyed child per inspection: a different id is a different shell, never a mix of two.
+    rsx! {
+        for inspection in std::iter::once(shown) {
+            ShellOnInspection {
+                key: "{inspection.as_deref().unwrap_or(\"latest\")}",
+                project_id: project_id.clone(),
+                inspection,
+                opened,
+                {children.clone()}
+            }
+        }
+    }
+}
+
+/// The shell on one inspection: it reads the shell once and again after every write, owns the
+/// lane, listens for `1` to `5`, and mounts the lane that is showing. An earlier inspection's
+/// shell says it is read only and offers **Open latest**, which clears `opened`.
+#[component]
+fn ShellOnInspection(
+    project_id: String,
+    inspection: Option<String>,
+    opened: Signal<Option<String>>,
+    children: Element,
+) -> Element {
+    let api = use_context_provider(|| {
+        ReviewApi::http_for(
+            &crate::bff_base(),
+            project_id.clone(),
+            inspection.as_deref(),
+        )
+    });
     use_context_provider(|| camerata_ui::review_io::ReviewProject(project_id.clone()));
     // One counter for everything that reads the shell: the results screen provides it so the
     // export panel's gate re-reads after a decision too; a shell mounted alone makes its own.
@@ -275,6 +331,10 @@ pub(crate) fn ReviewShellHost(
                     shell.set(ViewStatus::Loading);
                     refresh += 1;
                 },
+                on_open_latest: move |()| {
+                    let mut opened = opened;
+                    opened.set(None);
+                },
                 {lane_body(active, &children, audited_shas)}
             }
         }
@@ -347,6 +407,9 @@ fn SettingsLane() -> Element {
         }
     }
 }
+
+#[cfg(test)]
+mod read_only_tests;
 
 #[cfg(test)]
 mod tests {

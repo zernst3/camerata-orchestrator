@@ -6803,6 +6803,57 @@ with an explicit step, `Stack::close_undo_windows` (the clock jumps 10 s), and w
 change a click causes, never on time. A test that races a five second clock is a test that depends
 on the machine. The scan findings table's undo keeps its own clock.
 
+### Serving an inspection by its id, read only once compared (#790)
+
+Every review, decision and export route under `/api/projects/:id/` takes an optional query
+parameter `inspection` naming one of the project's inspections (`insp-<project>-<n>-<hex>`). Without
+it, or with the latest inspection's id, the route serves the latest inspection exactly as before. The
+list of routes, and what each does with an earlier inspection, is one table:
+`INSPECTION_ROUTES` in `crates/server/src/served_inspection.rs`.
+
+* **Unknown id.** A route given an id the project does not hold answers 404
+  `{"ok":false,"code":"no_such_inspection","message":"This project has no inspection <id>."}` and
+  does nothing else.
+* **Reads of an earlier inspection** (`Access::Read`): the review shell, tree, sites, queue, Engine
+  Check lane, export gate, settings, the escalation budget preview, decisions, standards, edits, the
+  reviewed report, the finding chat context, the audit report and the triage log CSV all read the
+  earlier inspection's own report and run id. The shell carries `read_only: true`
+  (`ReviewShellView::read_only`, `crates/api-types/src/review_view.rs`), which the UI words as the
+  banner. Decisions, standards and edits are project wide and carried by site key, so an earlier
+  inspection shows the ones in force now, matched against its own places. Reading an earlier
+  inspection's Engine Check lane records no second look draw: draws are recorded on the latest
+  inspection only.
+* **Writes to an earlier inspection** (`Access::Write`): every decision, standard, edit, added
+  finding, merge, Engine Check verdict, escalation budget, sample size and the product export answer
+  409 `{"ok":false,"code":"read_only","message":"This is an earlier inspection. It is read only."}`
+  (`EARLIER_INSPECTION_READ_ONLY`). The check runs before the handler reads its body and before it
+  writes anything.
+* **The deep report** (`Access::LatestOnly`): only the latest inspection's deep report is kept, so an
+  earlier one answers 409 `not_kept`.
+
+Every inspection that is not the latest is read only, whether or not a later one was compared with
+it. A decision is recorded against the latest inspection's run id and carried by site key, so a
+write against an earlier one would change the latest; refusing it is the closed default. The
+`run_id` screen check (`409 run_changed`) compares against the inspection the route serves, so a
+screen open on an earlier inspection is never told the run changed.
+
+The UI pins one inspection per review mount: `HttpReviewSource::for_inspection`
+(`crates/ui/src/review_io.rs`) sends `inspection` on every read and every write, and the latest sends
+none. `ReviewShellHost` (`crates/ui/src/cockpit/review_shell.rs`) reads the `OpenInspection` context
+and remounts its body when it changes; the read only banner's **Open latest** sets it back to the
+latest. The liveview mount takes `?inspection=<id>` on its page and hands it to the live connection
+(`crates/ui/src/liveview.rs`, `ws_path`).
+
+Tests: `crates/server/src/served_inspection/route_tests.rs` has one HTTP test per listed route
+(unknown id refused with nothing changed, earlier read served or write refused with nothing changed,
+the latest id served as none). `route_list_tests.rs` scans the server's route literals: a review,
+decision, standard, edit, finding, merge, report, export, triage, escalation or sample route that is
+neither in `INSPECTION_ROUTES` nor explained in `NOT_AN_INSPECTION` fails the build, so a new route
+cannot read the latest without taking an id. UI: `crates/ui/src/cockpit/review_shell/read_only_tests.rs`
+(the real shell host against a mock server) and the click-through
+`an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest`
+(`crates/ui/tests/clickthrough/earlier_inspection.rs`).
+
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
 > Added 2026-11-18. Source: `crates/cli/src/main.rs` (the clap definitions and their help text) and

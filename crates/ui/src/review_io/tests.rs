@@ -907,3 +907,63 @@ async fn the_recording_writes_log_a_verdict_and_a_needed_me_and_refuse_when_told
     assert_eq!(err.message, "The server said no.");
     assert_eq!(writes.log.borrow().len(), 2, "a refusal writes nothing");
 }
+
+// ── #790: an inspection opened by its id ─────────────────────────────────────────────────
+
+#[tokio::test]
+async fn an_opened_inspection_rides_on_every_read_and_every_write() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review/tree"))
+        .and(query_param("inspection", "insp-early"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(dataset_base().tree))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p1/decisions"))
+        .and(query_param("inspection", "insp-early"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(ReviewViewError {
+            ok: false,
+            code: "read_only".to_string(),
+            message: "This is an earlier inspection. It is read only.".to_string(),
+        }))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let src = http(&server).for_inspection(Some("insp-early"));
+    assert!(src.tree().await.is_ok());
+    let refused = src
+        .post_decision(NewDecisionReq {
+            scope: Scope::Site,
+            key: "k1".to_string(),
+            state: DecisionState::Confirmed,
+            reason: String::new(),
+            decided_by: String::new(),
+            needed_me: None,
+            sample_verdict: None,
+            except: Vec::new(),
+            run_id: String::new(),
+            decided_at: String::new(),
+            ruling_scope: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "This is an earlier inspection. It is read only."
+    );
+}
+
+#[tokio::test]
+async fn the_latest_sends_no_inspection_id() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review/tree"))
+        .and(wiremock::matchers::query_param_is_missing("inspection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(dataset_base().tree))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(http(&server).for_inspection(None).tree().await.is_ok());
+}

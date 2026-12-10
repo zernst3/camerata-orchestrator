@@ -56,6 +56,7 @@ async fn product_export_404s_when_project_does_not_exist() {
     let resp = export_product(
         axum::extract::State(state),
         axum::extract::Path("nope".to_string()),
+        axum::extract::Query(Default::default()),
         axum::Json(AuditReportReq {
             dispositions: std::collections::HashMap::new(),
             options: crate::report_export::ReportOptions::default(),
@@ -75,6 +76,7 @@ async fn product_export_404s_when_no_scan_available() {
     let resp = export_product(
         axum::extract::State(state),
         axum::extract::Path(project.id),
+        axum::extract::Query(Default::default()),
         axum::Json(AuditReportReq {
             dispositions: std::collections::HashMap::new(),
             options: crate::report_export::ReportOptions::default(),
@@ -122,6 +124,7 @@ async fn product_export_zip_contains_a_real_pdf_xlsx_and_readme() {
     let resp = export_product(
         axum::extract::State(state),
         axum::extract::Path(project.id.clone()),
+        axum::extract::Query(Default::default()),
         axum::Json(AuditReportReq {
             dispositions: std::collections::HashMap::new(),
             options: crate::report_export::ReportOptions::default(),
@@ -287,6 +290,7 @@ async fn product_export_is_refused_while_an_engine_check_no_is_uncorrected() {
         export_product(
             axum::extract::State(state),
             axum::extract::Path(id),
+            axum::extract::Query(Default::default()),
             axum::Json(AuditReportReq {
                 dispositions: std::collections::HashMap::new(),
                 options: crate::report_export::ReportOptions::default(),
@@ -676,6 +680,7 @@ async fn no_corpus_freshness_text_reaches_any_client_artifact() {
         let resp = export_product(
             axum::extract::State(state),
             axum::extract::Path(project.id.clone()),
+            axum::extract::Query(Default::default()),
             axum::Json(AuditReportReq {
                 dispositions: std::collections::HashMap::new(),
                 options: crate::report_export::ReportOptions::default(),
