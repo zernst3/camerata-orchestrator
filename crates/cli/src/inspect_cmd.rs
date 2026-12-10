@@ -1891,6 +1891,13 @@ async fn run_inspect_pipeline_as(
         )
         .await;
     }
+    // Every Claude Code session the run created, stage 2's included (#890): the snapshot after
+    // stage 1 misses the rule fit judge, the group reviewer and the duplicate check, whose prompts
+    // carry the client's paths, findings and code excerpts. Taken again after the last model call
+    // and before the report is sealed and saved, as the app's paths do (#831).
+    if seams.llm.is_none() {
+        report.provenance.model_sessions = sessions.snapshot();
+    }
     // The group reviewer and the duplicate check were the last model stages. A rerun that needed
     // a reply the run does not hold is refused here as a whole, naming every missing reply of
     // every model stage (the stages above ran on, answered by the store alone, so the list is

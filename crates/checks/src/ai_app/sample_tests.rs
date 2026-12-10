@@ -18,6 +18,13 @@ pub(crate) struct PlantedCase {
     /// A comment on the planted line, so the case survives edits that move lines.
     pub marker: String,
     pub expect: Expect,
+    /// For a runtime case (#786) that expects an entry: the runtime the map must show
+    /// (`browser`, `server`, `edge function` or `worker`).
+    #[serde(default)]
+    pub runtime: Option<String>,
+    /// For a case that expects "not determined": words the reason must contain.
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// What the inspection must produce for a planted case.

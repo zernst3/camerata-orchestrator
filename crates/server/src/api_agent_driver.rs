@@ -1347,6 +1347,8 @@ mod built_spy;
 #[cfg(test)]
 mod greenfield_controls_tests;
 #[cfg(test)]
+mod key_context_tests;
+#[cfg(test)]
 mod model_input_tests;
 #[cfg(test)]
 mod read_jail_tests;

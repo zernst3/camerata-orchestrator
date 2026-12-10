@@ -765,6 +765,7 @@ dependencies = [
  "axum 0.7.9",
  "camerata-agent",
  "camerata-api-types",
+ "camerata-app-core",
  "camerata-checks",
  "camerata-client",
  "camerata-core",
@@ -1155,6 +1156,7 @@ version = "0.0.0"
 dependencies = [
  "base64 0.22.1",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

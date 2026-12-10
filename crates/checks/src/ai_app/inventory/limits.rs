@@ -1,6 +1,6 @@
 //! The limits a call runs under: an output cap, a timeout and, for an agent run, a step limit.
-//! Read by the bounded-use check (#382). No extractor story owns these facts yet, so they stay
-//! not determined until one does.
+//! Read by the bounded-use check (#382). #786 fills them in a later part; until then they stay
+//! not extracted.
 
 use super::fact::Fact;
 use super::identity::LineRef;

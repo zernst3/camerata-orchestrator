@@ -321,14 +321,16 @@ async fn a_run_whose_scan_passes_failed_is_flagged_incomplete_and_exits_non_zero
     );
 }
 
-/// A real cli run (no scripted model) checks the local Claude Code's version before any model
-/// call, as `camerata inspect` does: a Claude Code that cannot be read refuses the run, and the
-/// refusal names the role the model plays.
-/// A real cli run saves no run, so its Claude Code sessions would have no list for "Delete
-/// source" to read (#889): it is refused before any model call, in plain words.
+/// A real cli run keeps a saved run per pass, whose folder holds the list of that pass's Claude
+/// Code sessions (#907). When the state folder cannot hold a run folder there is no list, so the
+/// command is refused before any model call, in plain words (fail closed, #889).
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn a_real_cli_run_is_refused_because_it_has_no_list_for_its_sessions() {
+async fn a_real_cli_run_whose_run_folder_cannot_be_made_is_refused_before_any_model_call() {
+    let blocked = tempfile::tempdir().unwrap();
+    let file = blocked.path().join("state-is-a-file");
+    std::fs::write(&file, "not a folder").unwrap();
+    let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", &file);
     let repo = tempfile::tempdir().unwrap();
     stage_fixture(repo.path());
     let result = run_repeatability_with(
@@ -356,15 +358,21 @@ async fn a_real_cli_run_is_refused_because_it_has_no_list_for_its_sessions() {
         },
     )
     .await;
-    let err = result.expect_err("a real cli run is refused");
+    let err = result.expect_err("a cli run with no run folder is refused");
     assert!(
         err.contains("cannot start on the Claude Code backend"),
         "{err}"
     );
     assert!(err.contains("Nothing was sent to the model"), "{err}");
-    assert!(err.contains("use the API backend"), "{err}");
+    assert!(
+        err.contains("make the state folder writable, then start again"),
+        "{err}"
+    );
 }
 
+/// A real cli run (no scripted model) checks the local Claude Code's version before any model
+/// call, as `camerata inspect` does: a Claude Code that cannot be read refuses the run, and the
+/// refusal names the role the model plays.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn a_real_cli_run_checks_the_claude_code_version_before_any_model_call() {

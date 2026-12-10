@@ -4,8 +4,9 @@
 //! It answers the first question of any AI due diligence, "which models does this product
 //! call", from the code alone. Deterministic: no model, no network, no clock. It builds the AI
 //! surface map's call sites ([`AiInventory`], #457) and fills, for each one, the library, the
-//! provider, the operation and the model id. Every other section stays "not extracted" for the
-//! stories that fill it (#459 to #461, #724).
+//! provider, the operation and the model id. Then the call context extractor (#786,
+//! [`crate::ai_app::extractors::call_context`]) fills each call's runtime. Every other section
+//! stays "not extracted" for the stories that fill it (#459 to #461, #724, the rest of #786).
 //!
 //! The registry-shaped `ModelCallExtractor` is not public API: the entry point is
 //! [`model_call_inventory`].
@@ -122,10 +123,11 @@ pub fn model_call_inventory(
     }
     let (call_sites, mut unread) = locate(repo);
     unread.sort();
-    let map = AiInventory::build(Found {
+    let mut map = AiInventory::build(Found {
         call_sites,
         vector_stores: Vec::new(),
     });
+    crate::ai_app::extractors::call_context::fill_context(repo, &mut map);
     Some(ModelCallInventory { map, unread })
 }
 

@@ -521,6 +521,12 @@ pub enum RunOrigin {
     Cli,
     /// The cockpit's scan job; resumed from the cockpit with "Run what remains".
     Cockpit,
+    /// One pass of `camerata repeatability` on the Claude Code backend (#907): a measurement with
+    /// no report, saved so its folder holds the list of the pass's Claude Code sessions. Nothing
+    /// resumes, reruns or rechecks it and no project lists it; `camerata run delete-source` and a
+    /// project's "Delete source" (which reaches every run covering its checkouts) remove its
+    /// sessions.
+    Repeatability,
 }
 
 impl RunOrigin {
@@ -529,6 +535,7 @@ impl RunOrigin {
         match self {
             Self::Cli => "command line",
             Self::Cockpit => "cockpit",
+            Self::Repeatability => "repeatability command",
         }
     }
 }
@@ -614,6 +621,15 @@ pub struct RunRecord {
     /// is read by this settled state instead (fail closed). Every finish clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reopened_from: Option<ReopenedFrom>,
+    /// Whether any stage of the run ran with model redaction off, so a model read raw code and
+    /// may have quoted a key in text it wrote. `Some(true)` is set on any start, resume or recheck
+    /// with the switch off and never cleared (a refused attempt that restores `run.json` carries it
+    /// over); an import reads it and marks the importing process, and changes no record; `Some(false)` is a run every process of
+    /// which had it on; `None` is a run saved before this was recorded, which is treated as
+    /// marked. While a process works on a run that is not `Some(false)`, model-written text is
+    /// masked at the seal ([`crate::onboard::redact::mask_model_written`], #856 story 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_model_input: Option<bool>,
     /// The seal ([`report_seal`]) of the report whose package was last released from this run,
     /// once a recheck of the complete run opened it or a recheck's export was written (#646).
     /// Unlike the status it outlives a recheck that ends held, so every later recheck still knows
@@ -1557,6 +1573,7 @@ impl RunStore {
             segments: vec![session.segment_now()],
             export_held: false,
             reopened_from: None,
+            raw_model_input: crate::onboard::redact::note_run_model_redaction(Some(false)),
         };
         let lock = RunLock::acquire(&dir)?;
         let store = Arc::new(Self {
@@ -1628,6 +1645,8 @@ impl RunStore {
         } else {
             None
         };
+        record.raw_model_input =
+            crate::onboard::redact::note_run_model_redaction(record.raw_model_input);
         record.attempt += 1;
         record.status = RunStatus::Running;
         record.incomplete_reasons.clear();
@@ -2220,6 +2239,23 @@ impl Drop for RunStore {
             .take();
         if let Some(mut bytes) = saved {
             // The notes kept on every way out go back with the record ([`Self::keep_note`]).
+            // So does the mark that a stage of this process ran with model redaction off: it is
+            // never cleared, so a refused attempt that set it leaves it set (#856 story 3).
+            let marked = self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .record
+                .raw_model_input
+                == Some(true);
+            if marked {
+                if let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    v["raw_model_input"] = serde_json::Value::Bool(true);
+                    if let Ok(with_mark) = serde_json::to_vec_pretty(&v) {
+                        bytes = with_mark;
+                    }
+                }
+            }
             let kept =
                 std::mem::take(&mut *self.kept_notes.lock().unwrap_or_else(|e| e.into_inner()));
             if !kept.is_empty() {
@@ -2340,7 +2376,7 @@ pub struct RunSummary {
     #[serde(default)]
     pub project_id: Option<String>,
     /// Why the cockpit may not list the run under a project, in plain words: set for a cockpit run
-    /// saved before runs recorded their project.
+    /// saved before runs recorded their project, and for a pass of `camerata repeatability`.
     #[serde(default)]
     pub note: Option<String>,
     pub project_key: String,
@@ -2349,6 +2385,11 @@ pub struct RunSummary {
     pub remaining: Vec<String>,
     pub incomplete_reasons: Vec<String>,
 }
+
+/// The note a pass of `camerata repeatability` carries in the listing (#907).
+pub const REPEATABILITY_PASS_NOTE: &str = "a pass of `camerata repeatability`: it has no \
+    report and is never resumed; `camerata run delete-source --run <id>` removes its Claude Code \
+    sessions";
 
 /// The note a cockpit run saved before runs recorded their project carries in the listing.
 pub const UNPLACED_COCKPIT_RUN_NOTE: &str =
@@ -2377,8 +2418,13 @@ pub fn list_runs_in(root: &Path) -> Vec<RunSummary> {
                 state,
                 origin: record.origin,
                 project_id: record.project_id.clone(),
-                note: (record.origin == RunOrigin::Cockpit && record.project_id.is_none())
-                    .then(|| UNPLACED_COCKPIT_RUN_NOTE.to_string()),
+                note: match record.origin {
+                    RunOrigin::Cockpit if record.project_id.is_none() => {
+                        Some(UNPLACED_COCKPIT_RUN_NOTE.to_string())
+                    }
+                    RunOrigin::Repeatability => Some(REPEATABILITY_PASS_NOTE.to_string()),
+                    _ => None,
+                },
                 project_key: record.project_key.clone(),
                 repos: record.repos.iter().map(|r| r.name.clone()).collect(),
                 attempt: record.attempt,
@@ -2563,9 +2609,11 @@ pub fn resolve_run(
     if run != "latest" {
         return Ok(run.to_string());
     }
+    // A repeatability pass has no work a resume could do (#907): it is no candidate anywhere.
     let unfinished: Vec<RunSummary> = list_runs()
         .into_iter()
         .filter(|r| r.state != RunState::Complete && project_key.is_none_or(|k| r.project_key == k))
+        .filter(|r| r.origin != RunOrigin::Repeatability)
         .collect();
     if let Some(found) = unfinished.iter().find(|r| r.origin == origin) {
         return Ok(found.run_id.clone());
@@ -2575,7 +2623,7 @@ pub fn resolve_run(
     } else {
         let elsewhere = match origin {
             RunOrigin::Cli => RunOrigin::Cockpit,
-            RunOrigin::Cockpit => RunOrigin::Cli,
+            RunOrigin::Cockpit | RunOrigin::Repeatability => RunOrigin::Cli,
         };
         format!(
             "there is no saved run started from the {} that still has work left to do; {} \

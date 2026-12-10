@@ -22,12 +22,12 @@ use super::records::PurgedKind;
 use super::run_sessions::delete_run_sessions;
 use super::test_support::{fixture, Fx, REPO};
 
-const S1: &str = "11111111-1111-4111-8111-111111111111";
-const S2: &str = "22222222-2222-4222-8222-222222222222";
-const S3: &str = "33333333-3333-4333-8333-333333333333";
+pub(super) const S1: &str = "11111111-1111-4111-8111-111111111111";
+pub(super) const S2: &str = "22222222-2222-4222-8222-222222222222";
+pub(super) const S3: &str = "33333333-3333-4333-8333-333333333333";
 
 /// A session file with `id` under the sandbox's Claude Code folder, in a folder named `folder`.
-fn session_file(fx: &Fx, folder: &str, id: &str) -> PathBuf {
+pub(super) fn session_file(fx: &Fx, folder: &str, id: &str) -> PathBuf {
     let dir = fx
         .roots()
         .claude_projects_dir
@@ -40,7 +40,7 @@ fn session_file(fx: &Fx, folder: &str, id: &str) -> PathBuf {
 }
 
 /// Put `ids` on the list inside `run_json`'s folder, as the CLI backend does before each call.
-fn list_sessions(run_json: &Path, ids: &[&str]) -> PathBuf {
+pub(super) fn list_sessions(run_json: &Path, ids: &[&str]) -> PathBuf {
     let run_dir = run_json.parent().unwrap().to_path_buf();
     let list = camerata_llm::session_sink::SESSION_LIST_FILE;
     let sink = SessionSink::journaled(run_dir.join(list));
@@ -56,9 +56,9 @@ fn list_sessions(run_json: &Path, ids: &[&str]) -> PathBuf {
 }
 
 /// Make `dir` unwritable so a file in it cannot be removed; the returned guard restores it.
-struct Locked(PathBuf);
+pub(super) struct Locked(PathBuf);
 impl Locked {
-    fn new(dir: &Path) -> Self {
+    pub(super) fn new(dir: &Path) -> Self {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
         Self(dir.to_path_buf())
     }
@@ -69,7 +69,7 @@ impl Drop for Locked {
     }
 }
 
-fn delete_request() -> DeleteRequest {
+pub(super) fn delete_request() -> DeleteRequest {
     DeleteRequest {
         confirm: REPO.to_string(),
         include_uncommitted: false,

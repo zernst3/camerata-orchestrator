@@ -1,0 +1,7 @@
+# #786: Python code with no worker signal runs on a server, never in a browser.
+id = "runtime-py-server"
+issue = 786
+file = "py-service/app/webhook.py"
+marker = "planted: runtime-py-server"
+expect = "entry"
+runtime = "server"

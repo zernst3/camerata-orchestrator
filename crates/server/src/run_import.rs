@@ -492,6 +492,9 @@ pub fn import_cli_run(
         return Err(ImportRefusal::RunBusy { run_id });
     }
     let record = read_record_at(request.run_dir)?;
+    // The run's model may have read raw code; the process masks model-written text from now on
+    // when it did, or when the run does not say (#856 story 3).
+    let _ = crate::onboard::redact::note_run_model_redaction(record.raw_model_input);
     let run_id = record.run_id.clone();
     let rule_digest = request
         .rules
