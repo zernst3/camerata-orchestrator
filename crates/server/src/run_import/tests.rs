@@ -11,6 +11,7 @@ use camerata_secrets::SecretShape;
 use super::*;
 use crate::onboard::{AuditedRef, CoverageNote, Finding, ScanReport};
 
+mod app_import;
 mod parity;
 mod raw_model_input;
 mod real_run;

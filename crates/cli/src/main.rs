@@ -663,6 +663,18 @@ enum RunAction {
         #[arg(long, value_name = "ID")]
         run: String,
     },
+    /// List the saved command line runs that sit outside every project (#906): runs of
+    /// `camerata inspect` over folders no app project holds and passes of `camerata
+    /// repeatability`, none of them imported. Each line gives the run's id, when it started, its
+    /// repositories, its backend and whether its Claude Code session files remain on this
+    /// machine; below the list, the commands that remove a run's sessions (`camerata run
+    /// delete-source`) and import it (`camerata run import`). Reads only; changes nothing. The
+    /// app lists the same runs on its Projects home.
+    Outside {
+        /// Print the list as JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print a saved run's rule candidates (#616): the findings the finder named itself that no
     /// library rule fits, each with its name, how many findings carry it, their repositories, one
     /// line from the findings and whether it was judged. Below them, the names that were fitted
@@ -874,6 +886,29 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        Command::Run {
+            action: Some(RunAction::Outside { json }),
+            ..
+        } => match camerata_server::client_source::outside_runs::list_outside_runs_here().await {
+            Ok(runs) => {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&runs).unwrap_or_default()
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        camerata_server::client_source::outside_runs::render_text(&runs)
+                    );
+                }
+                Ok(())
+            }
+            Err(refusal) => {
+                eprintln!("camerata run outside: {}", refusal.message);
+                std::process::exit(1);
+            }
+        },
         Command::Run {
             action: Some(RunAction::RuleCandidates { run, json }),
             ..
