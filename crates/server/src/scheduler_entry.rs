@@ -87,6 +87,13 @@ const TRANSLOCATED: &str = "Camerata is running from a temporary copy macOS made
      gone once the app quits; move Camerata to Applications and open it from there";
 /// The folder name macOS gives such a copy's path.
 const TRANSLOCATION_FOLDER: &str = "AppTranslocation";
+/// The program is on a mounted disk (a disk image opened from Downloads, or another disk): once
+/// it is ejected the entry points at nothing, and launchd may run it before the disk is mounted.
+const ON_MOUNTED_DISK: &str = "Camerata is running from a disk image or another disk under \
+     /Volumes, which is gone once it is ejected; move Camerata to Applications and open it from \
+     there";
+/// The folder macOS mounts every disk other than the startup disk under.
+const VOLUMES_FOLDER: &str = "Volumes";
 /// How often a Reinstall asks whether launchd has let the old job go, and how many times. A
 /// registration sent while launchd is still tearing the old job down fails with an input/output
 /// error.
@@ -273,17 +280,16 @@ impl SchedulerHost {
         }
         // `expected` built, so the program is known.
         let program = self.program.as_deref().ok_or_else(|| refuse(NO_PROGRAM))?;
+        // Where the program lives is judged before whether it is there: a disk that is mounted
+        // now is refused for the same reason as one that was ejected.
+        if let Some(why) = unsteady_place(program) {
+            return Err(refuse(why));
+        }
         if !program.is_file() {
             return Err(refuse(&format!(
                 "the Camerata program is not at {}",
                 program.display()
             )));
-        }
-        if program
-            .components()
-            .any(|c| c.as_os_str() == TRANSLOCATION_FOLDER)
-        {
-            return Err(refuse(TRANSLOCATED));
         }
         self.probe.runs_due(program).map_err(|why| refuse(&why))?;
         if self.launchd.is_loaded(LABEL).map_err(|why| refuse(&why))? {
@@ -411,6 +417,27 @@ impl SchedulerHost {
     }
 }
 
+/// Why `program` is somewhere an entry cannot keep pointing at, or `None` when it is not: a copy
+/// macOS made to run a quarantined app (a path through `AppTranslocation`), or a program on a
+/// mounted disk (`/Volumes/...`). Only the top folder `/Volumes` counts, in any letter case
+/// since the Mac's disk ignores it; `/System/Volumes/Data/Applications` is the startup disk's
+/// own Applications folder and is allowed.
+fn unsteady_place(program: &Path) -> Option<&'static str> {
+    if program
+        .components()
+        .any(|c| c.as_os_str() == TRANSLOCATION_FOLDER)
+    {
+        return Some(TRANSLOCATED);
+    }
+    let mut parts = program.components();
+    let on_volumes = matches!(parts.next(), Some(std::path::Component::RootDir))
+        && parts
+            .next()
+            .and_then(|c| c.as_os_str().to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case(VOLUMES_FOLDER));
+    on_volumes.then_some(ON_MOUNTED_DISK)
+}
+
 /// Writes `text` to a temporary file beside `path`, mode [`ENTRY_MODE`], syncs it and renames it
 /// over `path`, so launchd and the drift check never read half a file. The temporary file is
 /// removed on any failure.
@@ -441,3 +468,7 @@ mod tests;
 #[cfg(test)]
 #[path = "scheduler_entry_route_tests.rs"]
 mod route_tests;
+
+#[cfg(test)]
+#[path = "scheduler_entry_place_and_load_tests.rs"]
+mod place_and_load_tests;

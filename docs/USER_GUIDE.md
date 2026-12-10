@@ -2516,7 +2516,10 @@ would run nothing.
 
 If you opened Camerata straight from your Downloads folder or a disk image, macOS may run it from a
 temporary copy that is gone once the app quits. **Install** is then refused and asks you to move
-Camerata to Applications and open it from there.
+Camerata to Applications and open it from there. The same goes for a Camerata opened from a disk
+image or another disk under `/Volumes`: the entry would point at nothing once that disk is
+ejected, so **Install** says "Camerata is running from a disk image or another disk under /Volumes"
+and asks you to move it to Applications.
 
 **Reinstall** can take up to a minute if a scheduled inspection is running at that moment: the old
 entry is stopped first.

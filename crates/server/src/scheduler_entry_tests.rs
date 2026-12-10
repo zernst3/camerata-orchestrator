@@ -102,13 +102,13 @@ impl RunDueProbe for Probe {
     }
 }
 
-struct Rig {
+pub(super) struct Rig {
     _dir: tempfile::TempDir,
-    home: PathBuf,
-    program: PathBuf,
-    launchd: Arc<Recording>,
-    probe: Arc<Probe>,
-    host: SchedulerHost,
+    pub(super) home: PathBuf,
+    pub(super) program: PathBuf,
+    pub(super) launchd: Arc<Recording>,
+    pub(super) probe: Arc<Probe>,
+    pub(super) host: SchedulerHost,
 }
 
 fn rig_on(mac: bool) -> Rig {
@@ -138,20 +138,20 @@ fn rig_on(mac: bool) -> Rig {
     }
 }
 
-fn rig() -> Rig {
+pub(super) fn rig() -> Rig {
     rig_on(true)
 }
 
 impl Rig {
-    fn entry_path(&self) -> PathBuf {
+    pub(super) fn entry_path(&self) -> PathBuf {
         self.home
             .join("Library/LaunchAgents")
             .join(format!("{LABEL}.plist"))
     }
-    fn log_folder(&self) -> PathBuf {
+    pub(super) fn log_folder(&self) -> PathBuf {
         self.home.join("Library/Logs/Camerata")
     }
-    fn expected_text(&self) -> String {
+    pub(super) fn expected_text(&self) -> String {
         build_launchd_entry(&EntryInputs {
             program: &self.program,
             check_interval_minutes: 60,
@@ -161,11 +161,11 @@ impl Rig {
         .unwrap()
         .text
     }
-    fn on_disk(&self) -> Option<String> {
+    pub(super) fn on_disk(&self) -> Option<String> {
         std::fs::read_to_string(self.entry_path()).ok()
     }
     /// Every file and folder under the home folder, relative to it.
-    fn tree(&self) -> Vec<String> {
+    pub(super) fn tree(&self) -> Vec<String> {
         fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
             let Ok(read) = std::fs::read_dir(dir) else {
                 return;
@@ -422,7 +422,7 @@ fn a_file_that_cannot_be_written_is_not_installed_and_never_registered() {
 
 // ── Out of date and Reinstall ───────────────────────────────────────────────────────────────
 
-fn plant(r: &Rig, text: &str) {
+pub(super) fn plant(r: &Rig, text: &str) {
     std::fs::create_dir_all(r.entry_path().parent().unwrap()).unwrap();
     std::fs::write(r.entry_path(), text).unwrap();
 }
