@@ -223,7 +223,11 @@ The other forms a secret takes stay out as well:
   token (`.keys`, `.api-keys`), whatever the file is called. Below any other folder whose name
   holds "secret" or "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no
   source code extension stay out as unsure and source files are copied, so a folder about secrets
-  keeps its code. A folder whose name is not valid text cannot be checked, so its files stay out.
+  keeps its code. A plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the
+  same way: `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A
+  `tokens` folder is copied, because design tokens (`tokens/colors.json`) are a build input, but
+  a file in it whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder
+  whose name is not valid text cannot be checked, so its files stay out.
 - **Key or token names.** A file with `key`, `keys`, `token`, `tokens`, `apikey` or `apikeys` as a
   word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
   `service-account-key.json`). A source file with one of those words as a dotted part or beside an

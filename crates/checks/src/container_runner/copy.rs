@@ -152,14 +152,22 @@ pub enum ExclusionRule {
     /// `secret-store/`; EM ruling round 1 on PR 949). Source files there are copied, as for a
     /// file named with one of the words.
     FileInSecretNamedFolder,
+    /// A file with no source code extension inside a folder named for keys that is not a dot
+    /// folder (`keys/`, `api-keys/`, `signing_keys/`; the product owner's ruling on #1004). Source
+    /// files there are copied, as below [`ExclusionRule::FileInSecretNamedFolder`]. `tokens/` is
+    /// not such a folder: design token JSON is a build input.
+    FileInKeysFolder,
 }
 
 impl ExclusionRule {
     /// Whether this is a folder rule that leaves out only the files below it with no source code
-    /// extension ([`ExclusionRule::FileInSecretNamedFolder`]), so a folder about secrets keeps
-    /// its code.
+    /// extension ([`ExclusionRule::FileInSecretNamedFolder`], [`ExclusionRule::FileInKeysFolder`]),
+    /// so a folder about secrets or keys keeps its code.
     pub fn is_weak_folder_rule(self) -> bool {
-        matches!(self, ExclusionRule::FileInSecretNamedFolder)
+        matches!(
+            self,
+            ExclusionRule::FileInSecretNamedFolder | ExclusionRule::FileInKeysFolder
+        )
     }
 
     /// The rule as the run record names it.
@@ -222,6 +230,10 @@ impl ExclusionRule {
             ExclusionRule::FileInSecretNamedFolder => {
                 "a file with no source code extension inside a folder with \"secret\" or \
                  \"credential\" in its name (unsure, so left out to be safe; a job can opt it in)"
+            }
+            ExclusionRule::FileInKeysFolder => {
+                "a file with no source code extension inside a folder named for keys (unsure, \
+                 so left out to be safe; a job can opt it in)"
             }
             ExclusionRule::HardLink => {
                 "a file with more than one name (a hard link): its other name may be a secret \
@@ -387,6 +399,10 @@ struct Counts {
     matched: Vec<bool>,
 }
 
+/// The last word of a folder name that makes it a plain folder named for keys
+/// ([`ExclusionRule::FileInKeysFolder`]: `keys/`, `api-keys/`; #1004). `tokens` is not one.
+pub const KEY_FOLDER_WORDS: &[&str] = &["key", "keys", "apikey", "apikeys"];
+
 /// The source code extensions: a file with "secret" in its name and one of these is copied (a
 /// secret manager module, a test of secret rotation). Any other extension, none at all included,
 /// leaves the file out. A file the list does not know is out and named in the run record, which
@@ -540,7 +556,10 @@ fn is_joined_qualified_word(word: &str) -> bool {
 /// [`ExclusionRule::FileInSecretNamedFolder`] leaves out only the files with no source code
 /// extension: any other folder whose name holds "secret" or "credential" (`secrets.d/`,
 /// `secret_files/`, `secret-store/`; EM ruling round 1 on PR 949), so a folder about secrets
-/// keeps its code. A folder name with a character the rules cannot read that could hide one of
+/// keeps its code; and a plain folder whose last meaningful word is `key` or `keys`
+/// ([`KEY_FOLDER_WORDS`]: `keys/`, `api-keys/`) gives [`ExclusionRule::FileInKeysFolder`], the
+/// same weaker rule (the product owner's ruling on #1004; `tokens/` is copied). A folder name
+/// with a character the rules cannot read that could hide one of
 /// these names is [`ExclusionRule::UnsureLookAlike`], which leaves out every file below.
 pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
     let readings = folded_readings(name);
@@ -591,6 +610,9 @@ fn folder_rule_for_folded(folded: &str) -> Option<ExclusionRule> {
         Some(ExclusionRule::SecretFolder)
     } else if folded.contains("secret") || folded.contains("credential") {
         Some(ExclusionRule::FileInSecretNamedFolder)
+    } else if words.last().is_some_and(|w| KEY_FOLDER_WORDS.contains(w)) {
+        // A plain folder named for keys (the product owner's ruling on #1004).
+        Some(ExclusionRule::FileInKeysFolder)
     } else {
         None
     }

@@ -731,11 +731,16 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `secrets-prod`), and a dot folder with a key or token word (`.keys`, `.api-keys`) give
   `SecretFolder`; any other folder name holding `secret` or `credential` (`secrets.d`,
   `secret_files`, `secret-store`) gives `FileInSecretNamedFolder`, under which only an entry with
-  no source code extension is left out (`folder_rule_leaves_out`); a folder name that may hide one
+  no source code extension is left out (`folder_rule_leaves_out`); a plain folder (not a dot
+  folder) whose last meaningful word is in `KEY_FOLDER_WORDS` (`key`, `keys`, `apikey`,
+  `apikeys`: `keys`, `api-keys`, `signing_keys`) gives `FileInKeysFolder`, the same weaker rule
+  (`ExclusionRule::is_weak_folder_rule`; the product owner's ruling on #1004), so `keys/acme.json`
+  is out as unsure and `keys/mod.rs` is copied; `tokens` gives no folder rule (design token JSON
+  is a build input), and a file below it is still left out by its own name; a folder name that may hide one
   of these gives `UnsureLookAlike`. `copy_dir` carries the folder's rule down to every entry below
   it, links and nested folders included, and creates the folder in the copy only when an
-  opted-in file goes into it; a file's own rule comes first. Below a `FileInSecretNamedFolder`
-  folder an inner folder's own rule wins (`secret-store/.ssh/` is a `SecretFolder`); below any
+  opted-in file goes into it; a file's own rule comes first. Below a weaker-rule folder
+  (`FileInSecretNamedFolder`, `FileInKeysFolder`) an inner folder's own rule wins (`secret-store/.ssh/` is a `SecretFolder`); below any
   other folder rule the outer rule holds. A folder whose name is not valid text
   gives `FolderNameNotText`. A regular file no name rule leaves out but whose link count is above
   one is `HardLink` (`has_other_names`, `MetadataExt::nlink`): its other name may be a secret file

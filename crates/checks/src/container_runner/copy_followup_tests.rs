@@ -330,3 +330,104 @@ fn an_env_extension_file_is_left_out_of_a_real_copy() {
     );
     assert!(copy.path().join("src/env.ts").is_file());
 }
+
+// ---- Item 5: plain `keys/` folders pass down the weaker folder rule; `tokens/` is copied ----
+
+#[test]
+fn a_keys_folder_leaves_out_its_files_with_no_source_extension() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "keys/server.pem", "made-up");
+    write(src.path(), "keys/acme.json", "{\"key\": \"made-up\"}");
+    write(src.path(), "keys/mod.rs", "pub mod rotation;");
+    let copy = copy_worktree(src.path()).unwrap();
+    assert_eq!(
+        left_out(&copy),
+        vec![
+            (
+                "keys/acme.json".to_string(),
+                ExclusionRule::FileInKeysFolder
+            ),
+            (
+                "keys/server.pem".to_string(),
+                ExclusionRule::KeyOrCertificate
+            ),
+        ]
+    );
+    assert!(copy.path().join("keys/mod.rs").is_file());
+    assert_eq!(copy.files(), 1);
+    let describe = ExclusionRule::FileInKeysFolder.describe();
+    assert!(describe.contains("named for keys"), "{describe}");
+    assert!(describe.contains("no source code extension"), "{describe}");
+}
+
+#[test]
+fn folders_named_for_keys_get_the_weaker_rule_and_dot_folders_keep_the_strong_one() {
+    for name in [
+        "keys",
+        "key",
+        "Keys",
+        "api-keys",
+        "signing_keys",
+        "keys_backup",
+    ] {
+        assert_eq!(
+            folder_rule(name),
+            Some(ExclusionRule::FileInKeysFolder),
+            "{name}"
+        );
+    }
+    assert_eq!(folder_rule(".keys"), Some(ExclusionRule::SecretFolder));
+    for name in ["tokens", "design-tokens", "keyboard", "monkey", "keys-ui"] {
+        assert_eq!(folder_rule(name), None, "{name}");
+    }
+}
+
+#[test]
+fn a_secret_folder_inside_a_keys_folder_keeps_its_own_rule() {
+    let src = tempfile::tempdir().unwrap();
+    write(src.path(), "keys/secrets/rotate.rs", "fn main() {}");
+    let copy = copy_worktree(src.path()).unwrap();
+    assert_eq!(
+        left_out(&copy),
+        vec![(
+            "keys/secrets/rotate.rs".to_string(),
+            ExclusionRule::SecretFolder
+        )]
+    );
+}
+
+#[test]
+fn a_tokens_folder_is_copied_but_its_files_keep_their_own_rules() {
+    let src = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        "tokens/colors.json",
+        "{\"primary\": \"#123456\"}",
+    );
+    write(src.path(), "tokens/api_token.txt", "made-up");
+    write(src.path(), "tokens/prod.env", "ACME_API_KEY=made-up");
+    let copy = copy_worktree(src.path()).unwrap();
+    assert!(copy.path().join("tokens/colors.json").is_file());
+    assert_eq!(
+        left_out(&copy),
+        vec![
+            (
+                "tokens/api_token.txt".to_string(),
+                ExclusionRule::KeyOrTokenNamedFile
+            ),
+            ("tokens/prod.env".to_string(), ExclusionRule::EnvFile),
+        ]
+    );
+}
+
+#[test]
+fn the_rules_added_for_1004_have_plain_descriptions() {
+    for rule in [
+        ExclusionRule::QualifiedKeyOrTokenName,
+        ExclusionRule::FileInKeysFolder,
+    ] {
+        let text = rule.describe();
+        assert!(!text.is_empty(), "{rule:?}");
+        assert!(!text.contains(['\u{2014}', '\u{2013}']), "{rule:?}");
+    }
+}
