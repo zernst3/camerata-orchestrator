@@ -80,6 +80,8 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
     // `starting` guard on `UowStepRunControls`' "Begin investigation" (disables the button
     // + prevents a double-click firing a second overlapping run).
     let mut rerunning = use_signal(|| false);
+    // The notice under Re-run investigation when a client engagement refuses it (#913).
+    let mut rerun_notice = use_signal(|| Option::<String>::None);
 
     // Busy flag for "Approve decisions" — disables the button + prevents a double-click
     // firing a second overlapping transition request (mirrors `starting` / `rerunning`).
@@ -161,8 +163,10 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
             // stage advances past Intake, with no way to re-run."
             div { class: "uow-step-control uow-rerun-investigation",
                 div { class: "run-control-row",
+                    div { class: "delivery-control",
                     button {
                         class: "btn-run",
+                        "data-control": crate::run_hold_notice::CTRL_RERUN_INVESTIGATION,
                         disabled: rerunning(),
                         onclick: {
                             let sid = story_id.clone();
@@ -171,6 +175,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                     return;
                                 }
                                 rerunning.set(true);
+                                rerun_notice.set(None);
                                 let sid = sid.clone();
                                 let md = invest_model();
                                 let uow_refresh = uow_refresh;
@@ -194,6 +199,11 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                                 reason,
                                             );
                                         }
+                                        // #913: a client engagement refused it; the notice goes
+                                        // under the button.
+                                        crate::cockpit::BeginInvestigationOutcome::Refused(notice) => {
+                                            rerun_notice.set(Some(notice));
+                                        }
                                         crate::cockpit::BeginInvestigationOutcome::Failed => {
                                             crate::toast::push_toast(
                                                 toasts,
@@ -211,6 +221,10 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                         } else {
                             "\u{25b6} Re-run investigation"
                         }
+                    }
+                    if let Some(notice) = rerun_notice() {
+                        crate::run_hold_notice::RunHoldNotice { notice, control: crate::run_hold_notice::CTRL_RERUN_INVESTIGATION.to_string() }
+                    }
                     }
                     ModelSelect { models, selected: invest_model }
                 }

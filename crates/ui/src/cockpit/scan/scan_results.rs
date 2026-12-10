@@ -5,6 +5,16 @@ use crate::delivery_notice::Delivery;
 use camerata_api_types::cost_checkpoint::CostCheckpoint;
 
 /// The html id of the Review tab's button (an expression, so a test can find it by it).
+/// Whether the triage button for `st` is the lit one. The Rule options view is one more view of
+/// the same switch, so while it is open no triage view is lit.
+pub(in crate::cockpit) fn triage_tab_active(
+    current: TriageState,
+    st: TriageState,
+    rule_options_open: bool,
+) -> bool {
+    current == st && !rule_options_open
+}
+
 const REVIEW_OPEN_ID: &str = "review-open";
 
 /// Renders one brownfield scan's results: the audit summary, the findings table,
@@ -401,6 +411,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut finishing = use_signal(|| false);
     let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
     let mut triage_view = use_signal(|| TriageState::Unresolved);
+    // The Queue's Rule options view (#800): the same table, one row per multi-option rule.
+    let mut rule_options_open = use_signal(|| false);
     // How the Queue is cut (work order B.4). Saved in the draft beside `triage_view`, so a
     // reload comes back to the same cut. Lifted here so it outlives the table, which remounts
     // on a triage-view switch.
@@ -835,7 +847,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // multi-option AND the audit recorded a recommendation for it, which is the common case —
     // the hub must say nothing rather than render an empty line.
     //
-    // Built from exactly the three sources `RuleAlternativesPanel` joins, through the SAME
+    // Built from exactly the three sources the Rule options view joins, through the SAME
     // pure `alternative_controls_row`, so the hub and the panel cannot disagree about which
     // option a rule is evaluated against. `staged` is `None` here because the staged-override
     // map is the panel's own state: the hub reports what the scan did, and the panel is where
@@ -1267,6 +1279,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     for note in report.coverage_notes.iter() {
                         div { class: "scan-coverage-note",
                             span { class: "scan-coverage-note-tool", "{note.tool}" }
+                            // #894: the repository the note is about, so a scan of several says
+                            // which one.
+                            if let Some(repo) = note.named_repo() {
+                                span { class: "scan-coverage-note-repo", "{repo}" }
+                            }
                             span { class: "scan-coverage-note-msg", " — {note.message}" }
                         }
                     }
@@ -1937,46 +1954,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     && decision_availability()
                         != Some(camerata_ui_core::decisions::Availability::Unknown)
                 {
-                    // Single-select over the triage tables, each with a live count. The set
-                    // and its order come from `TriageState::all()` and the count from
-                    // `TriageCounts::of`, so a disposition can never exist without a tab or
-                    // sit behind a tab that shows a permanent zero.
-                    div { class: "triage-switch",
-                        for st in TriageState::all() {
-                            {
-                                let count = triage_counts.of(st);
-                                let active = triage_view() == st;
-                                rsx! {
-                                    button {
-                                        key: "{st.label()}",
-                                        class: if active { "triage-tab active" } else { "triage-tab" },
-                                        onclick: move |_| triage_view.set(st),
-                                        "{st.label()} "
-                                        span { class: "triage-tab-count", "{count}" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Several repos: how much is left to review in each, beside the total above.
-                    if repo_counts.len() > 1 {
-                        div { class: "triage-repo-counts",
-                            for (repo, counts) in repo_counts.iter() {
-                                span {
-                                    key: "{repo}",
-                                    class: "triage-repo-count",
-                                    "{repo_counts_line(repo, *counts)}"
-                                }
-                            }
-                        }
-                    }
-
-                    // Rule alternatives (audit-integrated alternative recommendation): reviews
-                    // every multi-option rule the audit evaluated, doubling as the informational
-                    // "group header" for the findings table right below it. Keyed on the audit's
-                    // own started_at stamp so a fresh audit run (a different rule selection) gets a
-                    // clean remount instead of reusing stale staged-override state.
+                    // The rule options (audit-integrated alternative recommendation): the one
+                    // source behind the Option popover on a rule's group header and the Rule
+                    // options view of this same table. Keyed on the audit's own started_at stamp
+                    // so a fresh audit run (a different rule selection) gets a clean remount
+                    // instead of reusing stale staged-override state.
                     {
                         let recommendations = audited
                             .as_ref()
@@ -1987,7 +1969,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             .map(|a| a.provenance.started_at.clone())
                             .unwrap_or_default();
                         rsx! {
-                            RuleAlternativesPanel {
+                            RuleOptionsHost {
                                 key: "{audit_stamp}",
                                 project_id: project_id.clone(),
                                 proposed_rules: report.proposed_rules.clone(),
@@ -1996,47 +1978,92 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 recommendations,
                                 audit,
                                 conventions: convention_records.clone(),
-                            }
-                        }
-                    }
+                                    // Single-select over the triage tables, each with a live count. The set
+                                    // and its order come from `TriageState::all()` and the count from
+                                    // `TriageCounts::of`, so a disposition can never exist without a tab or
+                                    // sit behind a tab that shows a permanent zero.
+                                    div { class: "triage-switch",
+                                        for st in TriageState::all() {
+                                            {
+                                                let count = triage_counts.of(st);
+                                                let active = triage_tab_active(triage_view(), st, rule_options_open());
+                                                rsx! {
+                                                    button {
+                                                        key: "{st.label()}",
+                                                        class: if active { "triage-tab active" } else { "triage-tab" },
+                                                        onclick: move |_| {
+                                                            rule_options_open.set(false);
+                                                            triage_view.set(st);
+                                                        },
+                                                        "{st.label()} "
+                                                        span { class: "triage-tab-count", "{count}" }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        RuleOptionsTab {
+                                            active: rule_options_open(),
+                                            on_click: Callback::new(move |()| rule_options_open.set(!rule_options_open())),
+                                        }
+                                    }
 
-                    // Wrapped so the key is the first node in its block (Dioxus requirement);
-                    // keying on the view remounts the table so its frozen rows reflect the switch.
-                    // Fed the QUEUE rows only: the informational kinds have their own panels.
-                    {
-                        let sha_choice = audited_shas(&report, audited.as_ref());
-                        rsx! {
-                            FindingsTable {
-                                key: "{triage_view().label()}",
-                                findings: queue_findings.clone(),
-                                repos: report.repos.clone(),
-                                descriptions: descriptions.clone(),
-                                triage_view: triage_view(),
-                                dispositions,
-                                order_preset,
-                                on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
-                                queue_rule_filter,
-                                audited_shas: sha_choice.shas.clone(),
-                                sha_conflicts: sha_choice.conflicts.clone(),
-                                audited_origins: audited_origins(&report, audited.as_ref()),
-                                project_id: project_id.clone(),
-                                counts: Some(triage_counts),
-                                review: Some(review.clone()),
-                                on_open_stats: {
-                                    let advisory_pid = project_id.clone();
-                                    Callback::new(move |()| {
-                                        stats_open.set(true);
-                                        advisory_panel.set(Some(
-                                            camerata_ui_core::rewrite_advisory::PanelState::Loading,
-                                        ));
-                                        let pid = advisory_pid.clone();
-                                        spawn(async move {
-                                            let state =
-                                                super::review::fetch_rewrite_advisory(&pid).await;
-                                            advisory_panel.set(Some(state));
-                                        });
-                                    })
-                                },
+                                    // Several repos: how much is left to review in each, beside the total above.
+                                    if repo_counts.len() > 1 {
+                                        div { class: "triage-repo-counts",
+                                            for (repo, counts) in repo_counts.iter() {
+                                                span {
+                                                    key: "{repo}",
+                                                    class: "triage-repo-count",
+                                                    "{repo_counts_line(repo, *counts)}"
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                if rule_options_open() {
+                                    RuleOptionsView {}
+                                } else {
+                                    // Wrapped so the key is the first node in its block (Dioxus requirement);
+                                    // keying on the view remounts the table so its frozen rows reflect the switch.
+                                    // Fed the QUEUE rows only: the informational kinds have their own panels.
+                                    {
+                                        let sha_choice = audited_shas(&report, audited.as_ref());
+                                        rsx! {
+                                            FindingsTable {
+                                                key: "{triage_view().label()}",
+                                                findings: queue_findings.clone(),
+                                                repos: report.repos.clone(),
+                                                descriptions: descriptions.clone(),
+                                                triage_view: triage_view(),
+                                                dispositions,
+                                                order_preset,
+                                                on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
+                                                queue_rule_filter,
+                                                audited_shas: sha_choice.shas.clone(),
+                                                sha_conflicts: sha_choice.conflicts.clone(),
+                                                audited_origins: audited_origins(&report, audited.as_ref()),
+                                                project_id: project_id.clone(),
+                                                counts: Some(triage_counts),
+                                                review: Some(review.clone()),
+                                                on_open_stats: {
+                                                    let advisory_pid = project_id.clone();
+                                                    Callback::new(move |()| {
+                                                        stats_open.set(true);
+                                                        advisory_panel.set(Some(
+                                                            camerata_ui_core::rewrite_advisory::PanelState::Loading,
+                                                        ));
+                                                        let pid = advisory_pid.clone();
+                                                        spawn(async move {
+                                                            let state =
+                                                                super::review::fetch_rewrite_advisory(&pid).await;
+                                                            advisory_panel.set(Some(state));
+                                                        });
+                                                    })
+                                                },
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

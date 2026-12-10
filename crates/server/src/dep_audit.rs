@@ -121,6 +121,10 @@ const DID_NOT_RUN_ON: &str = "dependency audit (osv-scanner) did not run on ";
 /// of several repositories: it cannot say which one, so it says it was one of them (#591).
 const ONE_OF_SEVERAL_REPOS: &str = "one of the repos in this inspection";
 
+/// What a note that does not name its repository is given before it in an inspection of several
+/// repositories (#893): "In acme/api: Dependency manifests not audited ...".
+const IN_REPO_PREFIX: &str = "In ";
+
 /// The start of every "did not run" note that carries a reason of the tool's or the system's.
 const DID_NOT_RUN_PREFIX: &str = "dependency audit (osv-scanner) did not run: ";
 
@@ -193,6 +197,12 @@ pub fn client_note_message(message: &str) -> String {
 /// acme/api: no network"). A one-repo package names its repository too, as the "found no
 /// lockfiles in" and "timed out after N s for" notes already do.
 ///
+/// The other notes osv-scanner leaves on a run that did happen do not say which repository they
+/// mean: the manifests with no lockfile, the files it could not read and the files not copied into
+/// the private copy ([`opens_without_its_repo`]). In an inspection of several repositories such a
+/// note starts with "In acme/api: ", once (#893). A one-repo inspection keeps their words: the
+/// note can only mean that repository.
+///
 /// A note stored before notes carried their repository (`repo` is `None`) keeps "this repo" when
 /// the inspection has one repository (`repo_count`), and says "one of the repos in this
 /// inspection" when it has several: it never names a repository it cannot know. Every other note
@@ -212,7 +222,29 @@ pub fn client_note_text(note: &CoverageNote, repo_count: usize) -> String {
         let reason = &message[at + DID_NOT_RUN_PREFIX.len()..];
         return format!("{}{DID_NOT_RUN_ON}{repo}: {reason}", &message[..at]);
     }
+    if repo_count > 1 && opens_without_its_repo(&message) {
+        return format!("{IN_REPO_PREFIX}{repo}: {}", message.trim_start());
+    }
     message
+}
+
+/// True when `message` opens with one of the osv-scanner notes that do not name their repository
+/// (#893): "Dependency manifests not audited ...", "Dependency files not read ..." or "N file(s)
+/// could not be copied into the private copy of the repository ...". Only the opening counts: a
+/// note that starts by naming its repository ("found no lockfiles in acme/api") and goes on to a
+/// not-copied sentence already says which repository it means.
+fn opens_without_its_repo(message: &str) -> bool {
+    let message = message.trim_start();
+    if message.starts_with(MANIFESTS_UNAUDITED) || message.starts_with(UNREAD_FILES) {
+        return true;
+    }
+    let digits = message
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(message.len());
+    digits > 0
+        && message[digits..]
+            .strip_prefix(" file(s) ")
+            .is_some_and(|rest| rest.starts_with(crate::scan_mirror::NOT_COPIED_PHRASE))
 }
 
 /// The `Finding::captures` key every dependency row carries: the advisory id (for example

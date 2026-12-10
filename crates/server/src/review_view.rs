@@ -408,11 +408,13 @@ impl<'a> ReviewComposer<'a> {
 
         let sample = self.sample();
         let second_look = self.second_look();
+        let headline = self.headline();
         ReviewShellView {
             run_id: self.inputs.run_id.to_string(),
             engine_version: self.inputs.engine_version.to_string(),
             counts,
-            fixes: self.fix_headline(),
+            fixes: headline.fixes,
+            tasks: headline.tasks,
             budget: self.budget,
             lanes: LaneCounts {
                 tree_undecided: counts.unresolved,
@@ -429,11 +431,11 @@ impl<'a> ReviewComposer<'a> {
         }
     }
 
-    /// The Fix counts of the report, as the client package states them (#626). Working them out
-    /// walks the whole report (a row partition and a Fix fold), so the answer is kept by what it
-    /// depends on and worked out again only when a decision, an edit, a new run or the corpus
-    /// changes it.
-    fn fix_headline(&self) -> camerata_api_types::review_view::FixHeadline {
+    /// The Task and Fix counts of the report, as the client package states them (#703, #626).
+    /// Working them out walks the whole report (a row partition, a Fix fold and the Task rules),
+    /// so the answer is kept by what it depends on and worked out again only when a decision, an
+    /// edit, a new run or the corpus changes it.
+    fn headline(&self) -> ShellHeadline {
         let key = fix_counts_key(
             self.inputs.reviewed,
             self.inputs.corpus,
@@ -444,15 +446,23 @@ impl<'a> ReviewComposer<'a> {
                 self.inputs.reviewed,
                 self.inputs.corpus,
                 &crate::report_export::ReportOptions::default(),
-            )
-            .fixes;
-            camerata_api_types::review_view::FixHeadline {
-                to_do: c.to_do,
-                critical: c.by_severity.critical,
-                high: c.by_severity.high,
-                medium: c.by_severity.medium,
-                low: c.by_severity.low,
-                accepted: c.accepted,
+            );
+            ShellHeadline {
+                fixes: camerata_api_types::review_view::FixHeadline {
+                    to_do: c.fixes.to_do,
+                    critical: c.fixes.by_severity.critical,
+                    high: c.fixes.by_severity.high,
+                    medium: c.fixes.by_severity.medium,
+                    low: c.fixes.by_severity.low,
+                    accepted: c.fixes.accepted,
+                },
+                tasks: camerata_api_types::review_view::TaskHeadline {
+                    total: c.tasks.total,
+                    critical: c.tasks.by_severity.critical,
+                    high: c.tasks.by_severity.high,
+                    medium: c.tasks.by_severity.medium,
+                    low: c.tasks.by_severity.low,
+                },
             }
         })
     }
@@ -549,11 +559,18 @@ impl<'a> ReviewComposer<'a> {
 /// How many reports' Fix counts a cache keeps at once (the newest stay).
 const FIX_COUNTS_CACHE_ENTRIES: usize = 8;
 
-/// The Fix counts of recent reports, each under the SHA-256 digest of what the counts depend on
-/// ([`fix_counts_key`]). A hit is an equal digest, so a stale answer needs a hash collision of a
-/// strong hash.
+/// The headline counts of one report: its Tasks, and the Fixes they cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShellHeadline {
+    pub(crate) fixes: camerata_api_types::review_view::FixHeadline,
+    pub(crate) tasks: camerata_api_types::review_view::TaskHeadline,
+}
+
+/// The Task and Fix counts of recent reports, each under the SHA-256 digest of what the counts
+/// depend on ([`fix_counts_key`]). A hit is an equal digest, so a stale answer needs a hash
+/// collision of a strong hash.
 pub(crate) struct FixCountsCache {
-    entries: std::sync::Mutex<Vec<([u8; 32], camerata_api_types::review_view::FixHeadline)>>,
+    entries: std::sync::Mutex<Vec<([u8; 32], ShellHeadline)>>,
     /// How many times the report was walked to work the counts out (a test reads hits and misses).
     walks: std::sync::atomic::AtomicUsize,
 }
@@ -568,11 +585,7 @@ impl FixCountsCache {
         }
     }
 
-    fn get_or_walk(
-        &self,
-        key: [u8; 32],
-        walk: impl FnOnce() -> camerata_api_types::review_view::FixHeadline,
-    ) -> camerata_api_types::review_view::FixHeadline {
+    fn get_or_walk(&self, key: [u8; 32], walk: impl FnOnce() -> ShellHeadline) -> ShellHeadline {
         let lock = || {
             self.entries
                 .lock()
@@ -599,8 +612,9 @@ impl FixCountsCache {
     }
 }
 
-/// What the Fix counts depend on, as a SHA-256 digest: the engine version, the run, the corpus,
-/// every row's identity, place, severity, status and hold, the tree's stored Fix membership, and
+/// What the Task and Fix counts depend on, as a SHA-256 digest: the engine version, the run, the
+/// corpus, every row's identity, place, severity, status, hold and the tool that found it (a Task
+/// of tool-fixable lint is drawn from it), the tree's stored Fix membership, and
 /// every decision's state. A decision, an edit, a restore, a regroup or a new run changes a row, a
 /// disposition or the Fixes, so it changes the key; nothing else reaches the counts. Each field is
 /// written with its length, so two different inputs cannot give the same bytes. It reads no client
@@ -636,6 +650,7 @@ fn fix_counts_key(
             &f.group_path.join("\u{1f}"),
             f.kind.as_ref().map_or("none", |k| k.tag()),
             &f.also_matches.join("\u{1f}"),
+            f.preview_tool.as_deref().unwrap_or(""),
         ] {
             put(part);
         }

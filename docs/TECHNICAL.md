@@ -1675,7 +1675,8 @@ hash without the `sha256:` prefix is a legacy baseline and is reported as `chang
 `camerata corpus confirm` after a reviewed sweep), `warn_after_days` (default 90) and
 `warn_lead_days` (default 14), each with per-domain overrides. `CorpusFreshness::report` yields
 three disjoint groups: OVERDUE (past the window), DUE SOON (inside the lead, with days remaining)
-and NEVER CONFIRMED. Surfaces, all non-fatal: `camerata corpus check` (the three groups), one
+and NEVER CONFIRMED. Surfaces, all non-fatal: `camerata corpus check` (the three groups, then
+the framework due soon report below), one
 `warn!` line at server startup, the `corpus_freshness` object in `/api/updates/check` (`null`
 when unknown), and a line in the cockpit's update banner (loud for overdue/due soon, a quiet
 count-only note for never-confirmed). It never blocks a scan or export, and a gate
@@ -1752,6 +1753,22 @@ not https on a publisher host, no title, relation outside the vocabulary, a bad 
 `confirmed`, a repeated reference) and `rules_with_stale_framework_refs` (`confirmed` older than
 the freshness window above for the rule's domain). Unlike the domain watermark, a stale mapping
 fails the build: a mapping is client-read evidence, so it must be confirmed again on schedule.
+
+That gate trips on a calendar day with no code change, on every open branch at once, so
+`camerata corpus check` prints a **due soon report** (#921) under the domain freshness groups.
+`framework_due_report` (`crates/rules/src/frameworks/due.rs`, pure, TODAY passed in) ages every
+mapping against its rule's domain window and lead and every registry entry's `confirmed` against
+the default `warn_after_days` and `warn_lead_days` (90 and 14): OVERDUE (past the window),
+DUE SOON (inside the lead, with days left) and NOT AGED (no usable date: a registry entry with no
+`confirmed`, or a date that is not real or is in the future). Each line names the item (a mapping
+as the gates do, a registry entry as `FRAMEWORKS.toml [frameworks.<id>]`), its `confirmed`
+date and the first day past the window, which for a mapping is the day the gate starts to fail
+(`confirmed` + window + 1). Nothing to list prints one line, `Framework mappings and registry:
+nothing due for reconfirmation within 14 days.`; a corpus file that did not load turns that line
+into an incomplete notice, and a registry that does not load makes the command exit with an
+error after the domain groups. The report reuses the gate's arithmetic (`age > window`), and
+`the_report_and_the_gate_agree_on_every_day` checks over 120 days that a mapping is OVERDUE
+exactly when the gate fails. The gate is unchanged; no gate reads a registry entry's age.
 `framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
 citation text in the PDF data, `json/inspection.json`, the workbook and the datasets against a
 snapshot taken before #479 and checks that an export with a mapping on every rule is byte
@@ -3076,6 +3093,39 @@ the wiring stories instruct wiring each check into the repo's **canonical check 
 picks it up automatically (it runs the repo's lint/test), layer 4 runs the same command on every
 PR (catching non-Camerata changes too). See
 `docs/decisions/2026-06-22_ci_wiring_both_layers_and_layer2_bootstrap_bypass.md`.
+
+### Stack budget of the two scan paths (#738)
+
+The command line (`camerata inspect`, `run_inspect_pipeline_as`) and the app's scan job
+(`start_audit_job`) run the same stages as one chain of futures, and the parsers that read client
+files run synchronously inside it: `syn` reads every Rust file in the AI audit
+(`camerata_checks::arch_checker::ledger_detector_rule_ids_for_repo`), on whatever stack is polling
+the chain. A stack overflow aborts the process. The app job runs on a tokio runtime worker, whose
+stack is 2 MiB; the command line runs on its main thread (8 MiB), and its tests pin it to 2 MiB.
+
+In a debug build a future held by value inside another keeps a slot the size of the inner future
+in the poll frame of every future around it, so the stages are boxed from the inside out
+(`Box::pin`), the same way on both paths:
+
+- **The job body.** The app's job body is held by the panic guard
+  (`run_job_body_with_panic_guard`), the carried agent override and the stage efforts. Before it
+  was boxed their poll frames took about 1.2 MB of the worker before the first stage ran, the whole
+  job needed about 1.8 MB, and a Rust file nested 24 braces deep (the nesting guard lets `syn` read
+  64; `syn` costs about 22 KB of stack per level in a debug build) overflowed the worker. The
+  command line read the same file 48 deep. Boxed, the job fits a 1 MiB worker and reads the file
+  64 deep on a 2 MiB one.
+- **The deterministic stages.** `merge_scan_preview`, `run_runtime_audit`, the dependency audit
+  (`run_dep_audit_listed` on the command line, `run_dep_audit_bounded` in the app) and
+  `enrich_dependency_findings` are awaited through `Box::pin` on both paths, so neither path's
+  pipeline future carries a stage's state by value. `crates/server/tests/stage_boxing_parity.rs`
+  holds every call site of the four to it.
+
+Two 2 MiB tests pin the stack, both on the same deep file
+(`camerata_server::test_support::deep_nesting`, 32 levels of braces): the command line's
+`saved_report::the_reload_and_render_fit_the_default_thread_stack` (a run, the reload of its
+saved report and the export rendered from it, on a 2 MiB thread) and the app's
+`app_job_stack_tests::an_app_inspection_of_a_deeply_nested_file_fits_a_runtime_workers_two_mib_stack`
+(a whole app inspection on a runtime whose workers have 2 MiB). Neither raises a stack size.
 
 ---
 
@@ -4556,6 +4606,31 @@ carried their repository keeps "this repo" in a one-repo package; in a package
 of several it reads "did not run on one of the repos in this inspection", never
 a guessed repository. Pinned by `release_gate/dep_note_repo_tests.rs`.
 
+The other `osv-scanner` notes name their repository the same way in a package of
+several repositories (#893). A run that did happen can leave three notes that do
+not say which repository they mean: "Dependency manifests not audited (no
+lockfile): ..." (`dep_audit::MANIFESTS_UNAUDITED`), "Dependency files not read:
+..." (`dep_audit::UNREAD_FILES`) and "N file(s) could not be copied into the
+private copy of the repository ..." (`scan_mirror::NOT_COPIED_PHRASE`), alone or
+joined into one note. `client_note_text` puts "In acme/api: " before a note that
+opens with one of them when the inspection has more than one repository, once,
+at the start of the note. A one-repo package keeps today's words (the note can
+only mean that repository). A note stored without its repository reads "In one
+of the repos in this inspection: " among several. The notes that already name
+their repository ("found no lockfiles in", "timed out after N s for" and the
+#591 "did not run on") get no second name. Pinned by
+`release_gate/other_osv_note_repo_tests.rs`.
+
+The operator's scan results panel (`ScanResults`, "Scan coverage") names the
+repository on each note too (#894): `CoverageNoteView` carries the note's `repo`
+from the wire, and each row shows it between the tool and the message
+(`.scan-coverage-note-repo`), on a one-repo scan as well. A note about the whole
+scan, or one stored before notes carried their repository, names none: the
+panel never guesses. Pinned by `cockpit/scan/coverage_note_repo_tests.rs` (the
+real `ScanResults` over the server's own `CoverageNote` values) and the
+click-through `clickthrough/coverage_note_repos.rs` (a saved two-repo scan
+opened from the Projects home).
+
 #### Related standards: what a keyword-matched citation claims
 
 The AI tier invents its own rule id for each finding, so no corpus rule carries
@@ -4938,7 +5013,12 @@ comparison logic is production code the export tests call. A refusal is a `GateF
 nothing. The PDF-only route checks `data.json` before Typst runs.
 
 `camerata release-gate <zip>` runs the same checks over a zip on disk (exit 0 clean, 3 blocked, 2
-could not run); build with `--features pdf-text` to check the PDF's rendered text too.
+could not run); build with `--features pdf-text` to check the PDF's rendered text too. The
+rendered-text check is proved end to end on a real compiled PDF in the normal test gate
+(`release_gate::evasion_tests::a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check`,
+#832): a synthetic key planted only in the report data is compiled into the PDF, read back out of
+its text and refused. It needs typst, which every CI test job installs, and fails naming typst
+where typst is missing (`camerata_test_env::require_typst`); it is never ignored or skipped.
 
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised
@@ -6204,6 +6284,10 @@ the operator turns it off, and every `camerata inspect` unless `--internal` is g
   work." The command line adds "Run it with `--backend api` and Anthropic models (`--model
   claude-...`), or pass `--internal` if this is your own development and not client work."
 * A scan with no active project is refused as a client engagement with no opt-in.
+* PR feedback resolution, the branch update and the investigation always run on the `claude`
+  command line with the corpus rule subset, so a client engagement refuses them until the governed
+  path lands (#913, #663, #662): a client engagement runs only the development run. See "Client
+  engagement run hold (#913)" in section 10.
 * A client's own tooling is separate: a step that executes the client's code (in an inspection, only the
   `cargo clippy` preview; the governed dev loop's layer 2 checks are the other such step in the code) runs on a client engagement only with the operator's opt-in
   (`client_tooling_opt_in` in the app, `--run-client-tooling` on the command line). The decision is
@@ -6543,7 +6627,7 @@ it has one.
 | `group_reviewer_doubt` ("Group reviewer doubts it") | the group reviewer marked the row an outlier for being a different object or a pattern that could be intentional, or disagreed downward (a lower severity, "not real" or "unclear" against stage 1's "yes") |
 | `calibration_doubt` ("Calibration unsure") | calibration left the row waiting for a reviewer (outside test scope) or its confidence is not high. An agent row has no calibration: for it the reason fires only when its own confidence is below high, and an agent row carries none, so in practice it does not fire (an unsure agent row gets `finder_unsure` instead). |
 | `test_code_only` ("Test code only") | the row is in test or fixture code and is not about a secret (a secret committed in a test is never flagged for this) |
-| `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | a style or convention rule, not a security rule, rated the row medium or higher |
+| `convention_rule_at_medium_or_higher` ("Convention rule at medium or higher") | the model judged the row a departure from a convention the codebase follows (its kind is `deviation`), and a rule that is not a security rule rated it medium or higher. A row a deterministic checker wrote never carries it, even where `conventions::tag` counts it as a departure and writes it as a `Deviation`; the convention engine's own departure rows (`convention-place` capture) do. A defect row of a rule that is not a security rule (money held in a float, a missing index) is an objective fault, not a convention, and a finder row the convention pass never tagged has no kind: neither fires (#184). |
 | `evidence_not_found` ("Evidence not found") | the quoted code was not found near the cited line |
 | `severity_from_rule_minimum` ("Severity from the rule minimum") | the shown severity comes only from the rule's minimum: a rule minimum raised it, stage 1 rated it lower and the group reviewer, when it rated it, rated it lower too. For an agent row: only a recorded raise (R-8) lifted it. Never when the reviewer set the severity. |
 | `model_only` ("Model only") | only the model reported the row, no deterministic row is at the same place and its confidence is not high. Never for an agent row. |
@@ -6982,7 +7066,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata schedule show <PROJECT>` | Print the schedule's summary line (the Schedule panel's: "Monthly on day 3 at 09:00. Next: 2027-01-03 09:00.", or "Paused. ..." in place of the next due time, or "No schedule. ...") and the spend limit line. A schedule file that cannot be read prints the unreadable sentence and counts as no schedule. Changes nothing. | 0 |
 | `camerata schedule pause <PROJECT>` / `resume <PROJECT>` | Pause needs no check. Resume runs the same key check as a save and prints "Resumed." and the summary. Both refuse for no schedule or an unreadable file. | 0 done, 1 refused |
 | `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A line cut off part way (wherever it sits) or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
-| `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark, the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | |
+| `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | `check`: 0 printed, 1 the watermark file or the framework registry could not be read |
 | `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
 | `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. | |
@@ -7056,11 +7140,22 @@ moved while `CAMERATA_STATE_DIR` is set. Source deletion searches the folder in 
 default folder and the staging folder (`StorageRoots::state_dirs`), and the old copies waiting for
 removal (`.state-removing-*`) in each.
 
-A test never resolves the real folders: a cargo test binary, or a binary started under nextest (it
-inherits `NEXTEST_RUN_ID`), gets `<temp>/camerata-test-state/camerata` whenever either default
-folder is outside the temp folder. Cargo sets `CARGO_TARGET_TMPDIR` only while it compiles an
-integration test, so under plain `cargo test` a spawned binary inherits no harness variable. There
-the guard is `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`: it checks each spawn of a
+A test never resolves the real folders. Whenever either default folder is outside the temp
+folder, a cargo test binary (the test's own process, or a copy of it the test re-runs) gets
+`<temp>/camerata-test-state/camerata`, and a Camerata binary a test started refuses (#632): it
+prints one line, `[camerata] Refused: a test started this Camerata binary without
+CAMERATA_STATE_DIR, ...`, naming both real folders. It exits with code 86
+(`state_dir::TEST_SPAWN_REFUSAL_EXIT`) before it reads, moves or writes anything there, so the test
+that started it fails instead of passing on a folder it did not choose. A binary counts as started
+by a test when it inherits nextest's `NEXTEST_RUN_ID` (or `CARGO_TARGET_TMPDIR` from a runner that
+passes it on) or carries `CAMERATA_TEST_SPAWN` (`state_dir::TEST_SPAWN_ENV`), which the shared
+spawn helper `camerata_test_env::offline_command` sets on every command it makes; the mark is what
+arms the guard under plain `cargo test`, which gives a spawned binary no harness variable.
+`crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs` plays both triggers on a made-up home
+(before #632 the helper's spawn moved that home's saved run) and the case done right. Cargo sets
+`CARGO_TARGET_TMPDIR` only while it compiles an integration test, so a binary spawned under plain
+`cargo test` with a bare `Command::new` has neither; for it, and as the first line for every
+spawn, the guard is the source scan in the same file: it checks each spawn of a
 built binary in a workspace test (`Command::new` of a built binary, the shared offline helper
 `camerata_test_env::offline_command` or `assert_cmd`'s `cargo_bin`) and requires
 `CAMERATA_STATE_DIR` on that same command. A spawn of another program carries the comment
@@ -7869,7 +7964,17 @@ on purpose, because a check that calls the code it checks proves nothing.
   every Fix), `merge_places_where` (the stored places and the export's carriers: the groups of two
   or more rows, in key order), `PlaceMergeBlock::of` (the places out of the ledger block) and the
   "three things" box (the class of each place of the matrix) all go through it. The gate's recount
-  (`release_gate/counts_check.rs`) keys and tallies the package's JSON rows itself.
+  (`release_gate/counts_check.rs`) keys and tallies the package's JSON rows itself. So does the
+  gate's check of the severity by effort matrix (#850, `release_gate/grid_places.rs`, run from
+  `consistency::pdf_count_reconciliation_problems`): it groups `json/all-findings.json` with the
+  gate's own key (`counts_check::place_key_of`) and class (`counts_check::place_rank`), never with
+  the producer's `report_export::problem_places`, because a gate that borrows the producer's
+  grouping agrees with a grid built from a grouping bug. At each severity the grid must hold
+  exactly the gate's places for action, each once, not only the right number of them: a grid that
+  files a held row under the wrong place keeps every count and is still refused.
+  `release_gate/own_grouping_tests.rs` plants that grouping difference and scans the gate's
+  production sources for a call to any producer grouping (`problem_places`, `places_of`,
+  `group_by_place`, `class_of_place`, `class_of_fix`).
 - **The class.** `FixClass` is the one class of a place and of a Fix: `Order(First | Next | Later)`,
   `NeedsDecision`, `InformationOnly`, `AcceptedRisk`. A place takes it from its rows by the fail
   closed precedence of `class_of_place` (a held row first, then the earliest order, then
@@ -7885,7 +7990,13 @@ on purpose, because a check that calls the code it checks proves nothing.
   (`xlsx_export/sheets.rs::row_is_to_do`, which the Fix facts also read); to do decides what the Fix
   plan, the tickets and the Fix counts list. The places of a Fix that are still to do are its
   `to_do` sites and `to_do_places` (the PDF data's `to_do_places`). The Fix plan's decision word
-  Open (a rule with a place nobody has decided) is a client word and is unchanged.
+  Open (a rule with a place nobody has decided) is a client word and is unchanged. The gate's own
+  copies use the same word (#850): the worst severity still to do of a Fix is `held.to_do` in
+  `counts_check.rs`, and the rows and advisories still to do are `is_to_do`, `to_do_rows` and
+  `to_do_deps` in `tasks_check.rs`. The executive summary's legacy row tally `open` (rows with no
+  ruling or a Confirmed one, less the held rows) had no reader (no client sentence, no template
+  line, no machine file) and is removed from the PDF data; `json/all-findings.json`'s summary had
+  already dropped it.
 - **Drift.** `report_export/count_surfaces_drift_tests.rs` exports the sample inspection, the
   full-size rehearsal's saved report and the two model stages saved runs, takes every number, every
   text holding a digit and every Fix order or class word from the PDF data, `json/inspection.json`
@@ -8030,7 +8141,7 @@ Each row gets an action, and one repo plus one action is one rule group and so o
 |---|---|---|
 | direct | the package is a direct dependency of the lockfile's project | "Upgrade P to >= the highest fixed version among its advisories" |
 | via | the package is transitive; the first direct dependency by name whose tree reaches it | "Upgrade D to pull in P V or later" (or "fixed dependencies" for several packages), stating that D at its lockfile version must be upgraded to a version that pulls in each transitive package's minimum fixed version |
-| override | transitive and no direct dependency reaches it | "Add an override for P to >= V" |
+| override | transitive and no direct dependency reaches it | "Add an override for P to >= V", on the Fix and on each of its rows (#828) |
 | package | the lockfile tree could not be read | "Upgrade P to >= V" |
 | no fix | the advisory has no fixed version | "No fixed version of P yet", one group for each package |
 
@@ -8043,7 +8154,9 @@ The registry is never asked, so a via Fix names no parent version to upgrade to 
 - the Dependencies sheet's What to do cell and `json/dependencies.json` `action` (empty only for a direct upgrade, which the sheet states from `fixed_version`);
 - the workbook Fix's `fix` and worked example, which the Fix plan and the PDF's data read.
 
-Direct, override, package and no fix rows keep their text. A blank `osv_fixed_version` is no fixed version, as the ownership split reads it. A reviewer's Fix edit changes the row's Fix only (the overlay sets `fix_specific`), as before: the Dependencies sheet, its dataset and the workbook Fix keep the generated sentence. A row an earlier build regrouped stores `via:D` and no parent version: the regroup reads the tree for it when the folder is there, and otherwise the sentence leaves out "from version C". Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
+**Override Fix text (#828).** An override row said "Upgrade P to >= V" while its Fix said "Add an override", which the client cannot do directly. `dep_upgrade_groups::override_upgrade` is the one producer of the override sentence (`label`, `cause` and `fix_text`: "Add an override for P to >= V."), from the stored action (`dep_upgrade` = `override:P`, which must name the row's own package) and `osv_fixed_version`. `dep_upgrade_groups::row_action_text` gives one row's action, the parent upgrade or the override, and every surface above reads it: the row's `fix_specific` (rewritten by the regroup), the Dependencies sheet's What to do cell and `json/dependencies.json` `action`, and the workbook Fix's `fix` and worked example (when every row of the Fix is an override row), which the PDF's data reads. A row names its own advisory's fixed version and the Fix the highest. A saved run states the same text with no folder.
+
+Direct, package and no fix rows keep their text. A blank `osv_fixed_version` is no fixed version, as the ownership split reads it. A reviewer's Fix edit changes the row's Fix only (the overlay sets `fix_specific`), as before: the Dependencies sheet, its dataset and the workbook Fix keep the generated sentence. A row an earlier build regrouped stores `via:D` and no parent version: the regroup reads the tree for it when the folder is there, and otherwise the sentence leaves out "from version C". Severity is the highest of its advisories (the Fix merge reads the rows). Every advisory row stays in its Fix; the ledger counts do not change.
 
 **Saved runs.** The package, version, fixed version and advisory are on every row, so the package and no fix classes and every highest fixed version regroup from stored rows alone. Direct or transitive status needs the lockfile tree, which a saved report does not hold. The stage reads it from the inspected folder (the recheck already requires the folders to match the run) and then stores the action on the row (`dep_upgrade` capture). A later regroup of a saved report needs no folder, and a fresh run and a regrouped run give the same groups. Tree formats read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3) and classic `yarn.lock`, each with the `package.json` beside it. Other lockfiles group by package.
 
@@ -8101,7 +8214,7 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 
 **The Fixes that are not counted.** The plan lists every Fix with a place still to change, a Fix that waits for a decision included (`sheets::row_is_to_do` no longer leaves it out): it is marked Needs a decision in the Fix order column, has its ticket, and the headline counts it at its severity, so a held high or medium Fix with no published standard is never left out of the cover (the gate forces a decision only for critical, unsure, junk, unverified-evidence and restored rows). A Fix whose problems are all accepted (a reviewer's acceptance, a baseline record, a waiver, or an advisory the baseline carries) has nothing left to do and is not a plan row. `fixes.accepted` counts those, and they are stated apart: the narrative says `Not counted above: 1 Fix whose problems are all accepted as risk or covered by a waiver or a baseline record.` (or `No Fix is left to do: ...` when no Fix is to do), Start here has a `Fixes with nothing left to do` row with the same words, and the strip adds `1 Fix with nothing left to do`. An information-only Fix is a plan row (Fix order: Information only, now in the glossary and in docs/CLIENT_PACKAGE.md), so it is counted; a Fix that waits for a decision is a plan row that says Needs a decision in the Fix order column, and its ticket opens with `Needs a decision before work starts: <why it is waiting>`. The gate recounts all of it. A row in no Fix (a report with no review tree) is in no Fix count, as it is on no plan row. The problems still count places: `open_beside_ruled_out` places are problems with no row and no Fix, so the problem total and the Fix counts can differ.
 
-**What prints it.** Since #690 the cover stats, the strip and the executive summary state Tasks by severity (section 6q), with the number of Fixes they cover. The Fixes by severity print on the `Fixes` row of Start here, under the Tasks row, and in the app: `ReviewShellView.fixes` (`FixHeadline`, from `report_counts(...).fixes`) is drawn in the review strip. The scan panel before a review has no Fixes yet and labels its numbers `findings`. The area scorecard (PDF and Start here) and the severity by effort matrix keep counting problems (places); their footnote and note say so.
+**What prints it.** Since #690 the cover stats, the strip and the executive summary state Tasks by severity (section 6q), with the number of Fixes they cover. The Fixes by severity print on the `Fixes` row of Start here, under the Tasks row. The app's review strip states the same top level as the package (#703): `ReviewShellView.tasks` (`TaskHeadline`, from `report_counts(...).tasks`) by severity, then the Fixes they cover from `ReviewShellView.fixes` (`FixHeadline`, from `report_counts(...).fixes`), as `2 Tasks to do: 1 critical and 1 high, covering 3 Fixes` (`camerata_ui_core::tree::shell::tasks_text`, in the `strip-tasks` span; nothing when no Task is to do). The server works both out in one walk and caches them under one key (`review_view::fix_counts_key`), which includes each row's `preview_tool` because a Task of tool-fixable lint is drawn from it. The scan panel before a review has no Fixes yet and labels its numbers `findings`. The area scorecard (PDF and Start here) and the severity by effort matrix keep counting problems (places); their footnote and note say so.
 
 **What a Fix covers.** `vocabulary::fix_covers` writes it from the same open set the Places cell counts: `One package upgrade, covers 2,500 advisories in 9 places` for a dependency Fix (suppressed advisories left out), `One change, covers 3 places` for any other. It is the Covers column of the Fix plan and the place text of a PDF Fix line; a ticket says `Covers: 3 places in one change.` Rows stay listed under their Fix on All problems and Dependencies, and the bookkeeping identities hold.
 
@@ -9264,11 +9377,10 @@ untrusted: soundness uses no unchecked addition (`usize::MAX` is tested).
 `crates/ui/src/cockpit/stack.rs`, split into `stack/cards.rs`, `view.rs` and `host.rs`).
 The door is `PaneCommand::OpenStack` (`B`, scoped exactly like
 `O`; the viewer's map maps it to nothing) plus a "Stack" button in the pane and a "Review all N
-stacked" button per group in `DeviationBulkBar`, both calling the Queue's one `open_stack`
-callback with the group's header line (`rule_group_label`, the value the table groups by), where
+stacked" button on each deviation group's header (`QueueRuleHeader`), both calling the Queue's one `open_stack`
+callback with the group's header line (`rule_group_label`, the deviation sentence the header shows), where
 `rows_of_group` selects the rows of that group among the table's rows in the current order preset
-(`is_stackable`: deviation or defect; a column filter does not narrow it, the same as the bulk
-bar). The rows are a SNAPSHOT taken at open, held by `StackState` with the page, the card cursor
+(`is_stackable`: deviation or defect; a column filter does not narrow it, the same as the header's bulk buttons). The rows are a SNAPSHOT taken at open, held by `StackState` with the page, the card cursor
 and the curator's explicit checkbox choices; a card's status and checked state are derived from the
 disposition map every render (`is_checked`: the explicit choice, else checked while undecided), so
 a decision made in the stack, in the viewer or by an undo needs nothing else kept in step. An
@@ -9302,7 +9414,7 @@ of the rows from the table and ONE undo entry for the whole set (`undo_restore` 
 re-inserted in ascending position order). `apply_rows` is the only write+remove+undo path in the
 Queue's decision doors: the pane's keys and buttons, the viewer, the stack, every toolbar button
 (`toolbar_decide`: Confirm, Save as tech debt and each "Move to ..."), the toolbar reason prompt
-(`commit_toolbar_reason`) and the rule-level bar's "Confirm all N" all call it, so every one
+(`commit_toolbar_reason`) and a rule group header's "Confirm all N" all call it, so every one
 gets the required-reason refusal (`reason_required_message`, which names the count), the
 five-second undo (`Confirmed 29 findings.`) and the table removal. `TriageModel::bulk_confirm` and
 `bulk_false_positive` were removed: they took a `DeviationGroup` (a defect group has no headline),
@@ -9414,7 +9526,7 @@ no disposition is written from memory. `C` and `T` open nothing and take no reas
 `begin_prompt` calls `shared_prefill(checked_rows, all_rows, dispositions, state)`, which is the
 common reason only when every checked card is offered the same one and empty otherwise, into the
 existing `QueueReasonPrompt` (no new prompt). `StackLink` gained `all_findings` for it. The toolbar's
-selection prompts (Ignore, False positive and "Move to Ignored") and the rule-level bar's "False
+selection prompts (Ignore, False positive and "Move to Ignored") and a rule group header's "False
 positive all N" call the same `shared_prefill`. An undo while the pane's prompt is open cancels it
 first (`cancel_pane_prompt`, shared with Esc), because the undo moves the cursor to the restored
 row and the prompt would otherwise write its reason there; the viewer host cancels its own prompt
@@ -9602,7 +9714,7 @@ fail).
 `group_columns` in `scan.rs`, `table::apply_grouping`). `OrderPreset` is `Curated` (default),
 `ByFile`, `ByRule` or `CriticalFirst`; `order_findings` / `order_rows` are the orders and
 `OrderPreset::grouping` is the grouping, which `group_columns` maps onto chorale columns (rule is
-always the hidden `RULE_GROUP_COLUMN`). Every order leads with enforcement status, then: curated
+always the `type` column, `RULE_COLUMN`, the rule id). Every order leads with enforcement status, then: curated
 and critical-first are `queue_sort_key` (critical-first is the curated key ungrouped, since that
 key is severity-led); by file is path, rule id, line; by rule is rule id, severity, path, line.
 chorale builds a group at its first row, so row order is group order. The preset is a
@@ -9612,7 +9724,7 @@ draft opaque). At mount the rows are built in the preset's order and `CamerataTa
 grouping (and `load_all`, so a flat list is one view the cursor can walk end to end). Changing the
 preset on a live table runs `recut_table`: `set_rows` with the same `RowId`s reordered (selection
 put back, since `set_rows` clears it), `clear_sort` (a column sort would hide the new order),
-`apply_grouping` (the sequence `CamerataTable` runs on mount: group, load all, collapse), then
+`apply_grouping` (the sequence `CamerataTable` runs on mount: group, load all when asked, collapse), then
 `reach_finding` on the cursor's key, which opens only the groups that hold it. The cursor holds a
 finding key and is resolved against the visible rows, so the pane's existing rule keeps it on the
 same finding. That key is `triage::focused_key(cursor, visible)`, the RESOLVED focus, used by
@@ -10700,6 +10812,61 @@ triage Ignore and Tech debt and the two comment controls show the notice sentenc
 (`delivery_notice::Delivery` tells a refusal from a failure so a refusal never reads as a missing
 token permission).
 
+### Client engagement run hold (#913)
+
+PR feedback resolution (`pr_resolve_run.rs`), the branch update (`update_branch_run.rs`) and the
+investigation (`investigation_run.rs`) always build their agent with the `claude` command line
+driver and `RoleRules::Corpus`, whatever the project's backend and rule selection. A client project
+stays API only (#663), so on a client engagement each refuses at start until #663 and #662 build
+the governed path; only the development run runs on a client engagement.
+
+The one decision is `RunEngagement::refuse(run)` in `crates/server/src/client_run_hold.rs`. A
+`RunEngagement` holds the project store, the run's project (captured when the run is asked for:
+an id, no active project or a store that could not be read), the unit's repository and, from
+`RunEngagement::for_unit` or `with_unit`, the project that made the unit (`UnitOfWork::project_id`)
+and every repository of its Intake scope. It fails closed: no active project, an unreadable store,
+an unknown project id and a client engagement refuse. A unit keeps the engagement of the project
+that made it: when that project is a client engagement the run refuses whichever project is
+active, and when it no longer exists the engagement is unknown and the run refuses. On an
+internal project the run refuses when the unit's repository, a repository of its Intake scope or
+any repository the project lists is listed by a client engagement or when
+`ProjectStore::repo_listing` cannot tell (a client engagement entry that does not parse, a
+poisoned lock). A unit or scope repository that is not a plain `owner/repo` after
+`client_delivery::normalize_repo` refuses. An unlisted repository on an
+internal project does not refuse: a run admits any repository, a delivery does not (#785).
+
+It is asked at every entry point, before any model call or git write:
+
+| Entry point | Where | Refusal |
+| --- | --- | --- |
+| `POST /api/uow/:story_id/begin-investigation` | `uow_begin_investigation`, before the Intake to Investigating transition | 409 |
+| `POST /api/uow/:story_id/rerun-investigation` | `uow_rerun_investigation`, before the live-mode check | 409 |
+| `POST /api/uow/:story_id/update-branch` | `uow_update_branch`, first | 409 |
+| `POST /api/uow/:story_id/pr/resolve` | `uow_pr_resolve`, before the PR lookup on the code host | 409 |
+| Any other caller of `spawn_investigation_agent_run` | after the run is created | the run fails with the notice |
+| `execute_pr_resolve_run`, `execute_update_branch_run`, `execute_investigation_run` | after the cancel check, before the live-mode check, the checkout, the merge and `run_engine::prepare` | the run fails with the notice |
+| `resume_investigation_after_clarification` (answering a clarification) | first, with the project read when the answer came in | the run fails with the notice |
+
+The routes ask `refuse_held_run` with the active project and the unit's repository (read with
+`UowStore::repo_for`, as the run itself reads it: a tracked story that is not stored yet,
+`OWNER/REPO#N`, names its repository in its key, and a refusal creates no unit). The run start
+and the resume after a clarification read it the same way. Each route hands its `RunEngagement` to the run,
+which asks again at its start, so turning Client engagement on between the request and the run
+still refuses. The refusal has the shape of #785's: `409` with `{ ok: false, refused:
+"client_engagement_run", message, error, reason, run }`, where `reason` is `client_engagement`,
+`no_active_project` or `engagement_unknown` and `run` is `investigation`, `update_branch` or
+`pr_resolve`. The message (`client_run_hold::notice`) names the run, says client engagements run
+only the development run until the governed path lands and names the way on. There is no command
+line verb for these runs; the command line reaches them only through the server.
+
+In the UI (`crates/ui/src/run_hold_notice.rs`) the four controls (Begin investigation, Re-run
+investigation, Update branch and Resolve with agent) map the refusal to `Refused(message)` on
+`StartRunOutcome` or `BeginInvestigationOutcome` and show the server's sentence under the control
+(`RunHoldNotice`, marked `run-hold-notice:<control>`), not as a toast. Tests:
+`crates/server/src/client_run_hold/tests.rs` (each route, each run start, the resume and the
+decision), `crates/ui/src/cockpit/uow/tests/run_hold_click_tests.rs` (a real click on each control)
+and `crates/ui/tests/clickthrough/client_run_hold.rs` (Begin investigation in the whole app).
+
 ### Structured clarifications (auto-saved + resumable)
 
 The `ClarificationStore` (in `crates/server/src/clarify.rs`) is now disk-backed
@@ -11344,10 +11511,61 @@ architect re-pasting context.
 ### Chorale tables
 
 The brownfield audit findings table and the proposed-rules table use
-`chorale-core` and `chorale-dioxus` (the headless table library from
-`github.com/zernst3/rust-chorale`). Columns are defined with `ColumnDef`,
+`chorale-core` and `chorale-dioxus` 0.3.0 from crates.io (the headless table library from
+`github.com/zernst3/rust-chorale`; no git or path dependency). Columns are defined with `ColumnDef`,
 rendered with `Table` / `CellRenderer` / `RowCellRenderer`. The cockpit overrides
 chorale's CSS variables to match the app's warm terracotta palette.
+
+**Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
+uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
+old hidden `RULE_GROUP_COLUMN` (whose value was the deviation sentence, just to get the text onto
+chorale's old header) and the rule-level bar above the table are gone. The renderer
+(`FindingsTable`) draws, beside chorale's chevron and group checkbox, either `QueueRuleHeader` (the
+rule id as the hub link, the sentence from `deviation_groups`, the row count, the rule-level
+decisions and the Option button) or `QueueLabelHeader` (a file's path and count). A chorale
+header is drawn by a plain callback, so every stateful piece is its own component: the Option
+popover is `OptionPopover`, which holds the open flag. The popover is `position: fixed`, placed
+from the button's rect and the window height read once in the click handler by the pure function
+`popover_place`: below the button, unless there is under `POPOVER_MIN_ROOM_BELOW` (240 px) of room
+below and more room above, in which case it opens above the button. The bulk decisions recompute their rows from
+the Queue's own `deviation_groups` (chorale exposes a group's label and row count, not its member
+rows), through the same `apply_rows`, `open_stack` and `ToolbarReasonPrompt` paths the bar used. The
+decisions are on a rule header only when the rule is the outer group (`RuleHeaderInfo::bulk`), since
+under the By file cut a rule header is one file's share. One line is CSS (`.queue-hdr`: flex, the
+sentence `overflow: hidden; text-overflow: ellipsis`, the buttons `flex: none`).
+
+**A filter and the header's numbers.** The Queue's column filter narrows the rows chorale shows in a
+group, but a rule-level bulk decision covers the whole rule (as it always did: a column filter does
+not narrow a bulk act). So that one line never shows two different counts unexplained,
+`header_count_text` says "2 of 3 rows shown" when the shown count and the bulk count differ, and
+"N rows" when they agree.
+
+**Header ids.** Every header control id comes from the chorale group key (`group_slug`), not the
+rule id, because under By file one rule has a header under each file. **G** resolves the cursor's
+own enclosing rule-depth header (`header_key_for_cursor`) and focuses that group's id.
+
+**Keyboard path.** chorale's grid handler stops every key that reaches it and a Tab from a cell
+never enters a header, so **G** is heard by a capture-phase `keydown` listener at the document
+(`QUEUE_KEYS_JS`, the review bridge's pattern; it reports a bare "g" only from the grid's own
+keyboard container), and `go_to_group_header` focuses the rule's first header control
+(`header_key_for_cursor` resolves the cursor's own enclosing rule-depth group key from chorale's active cell). **Esc** from a header control
+(`leave_group_header`) writes the active cell of the first row under the header into the table state
+and focuses the grid container.
+
+**Rule options.** The standalone rule alternatives panel is gone. `RuleOptionsHost`
+(`scan/rule_options.rs`) owns the staged overrides, the accepted set, the Why? modal and the re-run
+flow, derives every multi-option rule's line once (`rule_option_entries`, pure) and provides it as
+`RuleOptionsCtx` to its two readers: `OptionPopover` on a rule's header and `RuleOptionsView`, the
+**Rule options (n)** view, which is the same `CamerataTable` component over one row per multi-option
+rule (zero-violation rules included). Their Change selects call the same `on_pick`, so a pick from
+either is one staged override. `rescan_button_label` says "inspection".
+
+**Collapse.** chorale 0.3.0's `collapse_all_groups` sees every group on every page, so the page-size
+bump that `apply_grouping` used to make before collapsing is gone (a test collapses a group that
+sits on page 3). `load_all` is a separate need and still sets one view with
+`LOAD_ALL_PAGE_SIZE`. Camerata writes no `GroupedPaginationMode` through the state signal (the
+two writes in tests set a local state before mounting); any future write goes through
+`handle.set_grouped_pagination`.
 
 ### Chat: the focused finding (#454)
 
@@ -11638,6 +11856,20 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     command line half makes the same checks at its size; the app's own stops are different (its
     limit pauses the first attempt, a credit error stops the second), so the app run itself has
     no such check.
+
+    **Where the full size runs.** The command line's full size rehearsal runs in CI, on its own
+    runner from the test archive (the `rehearsal` job, "Full size rehearsal", which `govern`
+    requires), and in the local gate's `full-size-rehearsal` step. It once passed on macOS and
+    failed on a Linux runner (#631): the resume under the spend limit was not stopped. The cause
+    was the machine, not the platform. Its previews then ran the `ruff` and `eslint` found on the
+    machine's `PATH`. The Mac had both, so their thousands of lint findings priced the group
+    review far above the limit and the resume paused before it; the runner had neither, so the
+    group review was priced from the finder's rows alone and the resume finished under the limit.
+    Since #587 the previews run only Camerata's own provisioned tools (in the rehearsal, the rig's
+    fixture tools; `scan_tools::provisioned_tools_tests` pins that no tool resolves from `PATH`),
+    and since #719 the limit is set from the rig's own deterministic figures, so every machine
+    gets the same figures and the resume pauses before the group review on Linux as on macOS. The
+    app's full size rehearsal stays in the local gate step only.
 
     **Parity.** The app rehearsal first runs the command line rehearsal at the same size, then
     compares the two client packages entry by entry: JSON field by field, the workbook's inner
