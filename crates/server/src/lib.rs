@@ -4287,6 +4287,11 @@ pub(crate) async fn start_audit_job(
             // steps the synchronous route takes.
             report.settle_for_the_app(corpus.as_ref(), &sources);
 
+            // #791: a re-inspection that also read the files importing a changed file says how
+            // many on its cover, before the run and its report are saved.
+            if let Some(d) = &delta {
+                report.ledger.note_importers_read(d.importers_read);
+            }
             // The run is complete when no part failed or was left out; a scan that is not can be
             // resumed with "Run what remains". The export is the operator's own later step.
             // The build this inspection was scanned with, saved with the report so an export by

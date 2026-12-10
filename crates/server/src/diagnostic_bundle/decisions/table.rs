@@ -415,6 +415,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("carried_files", Number),
             ("carried_findings", Number),
             ("prior_sha", Drop),
+            ("importers_read", Number),
         ],
     );
     t.insert("ledger.client_suppressions_found", Node::Leaf(Number));

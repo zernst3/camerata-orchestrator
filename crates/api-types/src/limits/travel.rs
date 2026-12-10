@@ -52,7 +52,8 @@ impl LimitKey {
             | LimitKey::ContainerTimeoutMinutes
             | LimitKey::WorkInProgress
             | LimitKey::UsageLinePercent
-            | LimitKey::RenameLimit => Travel::WithProject,
+            | LimitKey::RenameLimit
+            | LimitKey::ImporterFiles => Travel::WithProject,
         }
     }
 }

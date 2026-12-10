@@ -2661,6 +2661,19 @@ machine**. Findings, the review screen and every export stay; only the code goes
 - *Source at `9b7e21c`, 14 commits newer than the inspection (`3f2a9c1`)*: the operator has moved on. The
   primary button is **Rescan changes**, which inspects only what changed since the inspection and
   keeps the findings for everything else. **Full re-inspection** runs the whole scan again.
+  Beside it, **Also read files that import a changed file** (off by default) widens the rescan
+  by one step: each file that did not change but imports a changed file directly is read too.
+  The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
+  package: Rust `crate::`, `self::` and `super::` paths; TypeScript and JavaScript relative paths
+  and `tsconfig.json` aliases; Python imports that exactly one file matches. An import through
+  another crate's or package's name (a Cargo workspace crate, a monorepo package) is not
+  followed yet (#1003), so a file can import a changed file and still not be read; the report
+  says so. The started rescan's header adds "plus 3 files that import a changed file (120
+  lines)", the report's message says how many were read per repository and how many lines they
+  hold, and the PDF cover says how many of the files re-audited were read for that reason.
+  Past the **Importer files** limit (Settings, This project, Limits) the rescan does not start and
+  says so. A unit's own **Rescan changes for** a repository (the Fix verification) never offers
+  the box.
 - *the inspected commit is not in this clone (history was rewritten)*: only **Full re-inspection**
   is offered, and the finding code views for that inspection are unavailable.
 - *Source deleted on 24 Oct 2026*: the code is gone. The card says what was removed ("2,729 files,
@@ -4867,6 +4880,7 @@ no schedule is saved and no scheduled inspection runs until it is.
 | Work in progress | 5 | Travels | The most pieces of work started and not yet finished at once. |
 | Usage line | 90 percent | Travels | The share of the week's usage after which no new piece starts. |
 | Rename limit | 1000 files | Travels | The most removed and added files git pairs up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. |
+| Importer files | 50 files | Travels | The most files that did not change a re-inspection also reads because they import a changed file, when **Also read files that import a changed file** is ticked. Past it the re-inspection refuses: raise the limit or untick the box. |
 
 Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
 Camerata starts today. The scheduled inspection spend limit is read when a schedule is saved

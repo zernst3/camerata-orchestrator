@@ -1034,6 +1034,10 @@ pub struct IncrementalCarry {
     /// The commit of the earlier inspection the carried findings came from, when known.
     #[serde(default)]
     pub prior_sha: Option<String>,
+    /// #791: of the files re-audited, how many did not change and were read because they import
+    /// a changed file (**Also read files that import a changed file**). 0 when not ticked.
+    #[serde(default)]
+    pub importers_read: usize,
 }
 
 /// One rule's convention accounting: the finder rows citing it, split into three parts that add
@@ -2271,6 +2275,14 @@ impl ScanLedger {
     }
 
     /// What this run carried forward from an earlier inspection, when it was incremental.
+    /// #791: how many of the re-audited files were read because they import a changed file. A
+    /// run that carried nothing (a full scan) read every file and records nothing.
+    pub fn note_importers_read(&mut self, files: usize) {
+        if let Some(carry) = self.incremental.as_mut() {
+            carry.importers_read = files;
+        }
+    }
+
     pub fn incremental(&self) -> Option<&IncrementalCarry> {
         self.incremental.as_ref()
     }

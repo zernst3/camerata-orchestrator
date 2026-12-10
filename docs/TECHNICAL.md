@@ -10116,6 +10116,84 @@ inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs
   git skips rename detection under a Rename limit of 1; a heavily rewritten rename). The
   integration test on the #426 sample repository follows once #426 lands.
 
+### Re-inspection: also read files that import a changed file (#791)
+
+A Govern re-inspection reads the code that changed and nothing else (owner ruling A10): a file
+that did not change but imports a changed one is not read. The Govern setting **Also read files
+that import a changed file** widens that by one step. It is off by default and is a per-request
+choice, not a stored project setting. Today it sits beside **Rescan changes** on the Workspace
+repository card, the one re-inspection path that is built; it moves into the re-inspection
+Pre-flight when #420 and #421 build it. A Fix verification never offers it and never widens.
+
+- **Request.** `POST /api/projects/:id/repos/:repo/rescan-changes` reads an optional body
+  `{ "read_importers": bool }` (`client_source::rescan::RescanRequest`, unknown fields refused).
+  An empty body is the default (changed files only), so older callers and the Fix unit's retest
+  (`cockpit/remediation.rs`, which sends `{}`) are unchanged. A body that does not read refuses
+  with `400 bad_rescan_request` and starts nothing, never a silent "not ticked".
+- **The search** (`crates/server/src/reinspection/importers.rs`, `direct_importers`). The import
+  graph is the checks' own (`camerata_checks::extract::resolver::build_import_graph`) plus
+  `resolver::module_name_edges`, the edges whose imported name is itself a module file (Rust
+  `use crate::billing;`, `use super::{tax, Total};`; Python `from shop import money`), which the
+  graph leaves out and which no checker sees. An importer is a file that did not change, is in the
+  current tree and has an edge to a changed path. A removed file is still a target: it is given to
+  the resolver with an empty body, so a file that still imports it resolves. One step only: a file
+  that imports an importer is not read. Covered: Rust (`crate::`, `self::`, `super::`),
+  TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases;
+  named, default, namespace, side-effect and type-only imports, re-exports, `import()` and
+  `require()`), Python (relative imports and dotted absolute imports that exactly one file
+  matches). An external package or an ambiguous specifier adds nothing. Not followed, so the
+  search can miss a real importer: an import through another crate's or package's name (a Cargo
+  workspace crate's `[package] name`, a monorepo package name; #1003), a Rust 2018 unprefixed
+  in-scope path, a `tsconfig.json` `extends` and a Python module more than one file could be. A changed file in another
+  language that `onboard::propose::lang_for_ext` knows (Go, Java and the rest) is counted as
+  `uncovered_changed` and the note says its importers were not looked for.
+- **Read set.** Ticked, each repository whose changes could be listed reads `changed ∪
+  importers` (`importers::widened`): the importers leave the carried set, so their AI findings are
+  found again instead of carried. A repository whose changes could not be listed is rescanned in
+  full already and has no search. `changed_files` in the response still counts only the files
+  that changed.
+- **Limit.** The **Importer files** limit (`LimitKey::ImporterFiles`, default 50, at most 20,000,
+  in Settings, This project, Limits) bounds the extra files across every repository of the
+  re-inspection. It is read only when the box is ticked. Past it the rescan refuses before any job
+  starts (`409 importer_files_over_limit`): "Not started: N files import a changed file, more than
+  the Importer files limit of L (Settings, This project, Limits). Raise the limit, or untick Also
+  read files that import a changed file." It refuses rather than read some of them, because the
+  operator ticked the box to read them all; the Rename limit (#427) refuses the same way.
+- **What it says.** The response carries `importers: { files, lines, list: [{ repo, path, lines,
+  reason: "imports a changed file", imports }] }` (`null` unticked). Each repository adds a note to
+  the run, which becomes the report's message: "acme/app: also read 3 files that import a changed
+  file (120 lines), because Also read files that import a changed file was ticked." or "acme/app:
+  the search found no file that did not change and imports a changed file, so nothing more was
+  read.", plus the uncovered sentence when it applies, and every ticked note ends with
+  `importers::NOT_FOLLOWED`: "The search follows imports inside one crate or package: Rust
+  crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and tsconfig.json
+  aliases; Python imports that exactly one file matches. An import through another crate's or
+  package's name is not followed." The zero case says what the search found, never that no such
+  file exists, because the search drops what it cannot resolve. The note gives a count and a line
+  total per repository, not paths: the per-file list with its reason is in the response only, and
+  the Pre-flight's "Show files" list is #421's. The job's `DeltaRetest` carries the count, and before the run
+  is saved the ledger records it on the incremental record (`ScanLedger::note_importers_read`,
+  `IncrementalCarry::importers_read`), so the cover sentence of the PDF and the JSON export reads
+  "12 files re-audited this run. 3 files of them did not change and were read because they import
+  a changed file. ..." Unticked, every one of these is as before. The
+  app's started-rescan header adds ", plus N files that import a changed file (L lines)"
+  (`camerata_ui_core::source::delta_header_with_importers`).
+- **Not built here.** The re-inspection Pre-flight's "What will be read" line and its estimate
+  (#421, #450, #451) do not exist yet; when they land they read the same search. The delta rescan
+  has no estimate of its own today.
+
+**Tests.** `reinspection/importers_tests.rs` (each import form of each language, the one-step
+rule, a removed file, uncovered languages, the limit, the note and the read set);
+`extract::resolver` `module_name_edges_resolve_a_module_imported_by_name_and_nothing_else`;
+`client_source/rescan_importers_tests.rs` (off reads the changed file only; ticked reads the
+importer and not an unrelated file, names it, finds its problem once and states it on the cover;
+past the limit nothing starts; the route refuses a body it cannot read);
+`report_export/fn_batch_c_incremental_tests.rs` (the cover sentence); `limits/tests.rs` (the
+default, the help and the reader); `ui-core` `a_ticked_rescan_header_adds_the_importer_line`;
+`cockpit/remediation/read_importers_click_tests.rs` (real components: off by default, unticked and
+ticked requests, the header and no box and no widening on a unit's retest); the whole-app
+click-through `crates/ui/tests/clickthrough/read_importers.rs`.
+
 ### SQLite (`camerata-persistence`)
 
 `crates/persistence` uses `sqlx` with the `sqlite` feature. It provides

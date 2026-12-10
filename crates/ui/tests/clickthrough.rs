@@ -67,6 +67,9 @@ mod queue_headers;
 #[path = "clickthrough/project_import_limits.rs"]
 mod project_import_limits;
 
+/// #791: Rescan changes with Also read files that import a changed file ticked.
+#[path = "clickthrough/read_importers.rs"]
+mod read_importers;
 /// #787: the agent finder's Rule index row in Inspection settings.
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;
