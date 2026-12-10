@@ -2678,7 +2678,14 @@ async fn onboard_audit(
             return Json(client_lock_blocked_report(&repos, why));
         }
     };
-    crate::ai_audit::with_run_stage_efforts(stage_efforts, onboard_audit_in_run(state, req)).await
+    // Boxed (#991), as the app job's body is (#738): the stage efforts wrapper holds the body by
+    // value, and in a debug build its poll frame keeps a slot the size of the whole body on the
+    // runtime worker's 2 MiB stack.
+    crate::ai_audit::with_run_stage_efforts(
+        stage_efforts,
+        Box::pin(onboard_audit_in_run(state, req)),
+    )
+    .await
 }
 
 /// The body of [`onboard_audit`], run inside the inspection's stage efforts.
@@ -2957,7 +2964,8 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
     // it (`with_app_run_model`). Production builds have no such seam.
     #[cfg(any(test, feature = "test-support"))]
     let test_run_model = crate::network_wait::app_run_model_in_scope();
-    let outcome = std::panic::AssertUnwindSafe(async move {
+    // Boxed (#991): the panic guard holds the body by value, as the job's does (#738).
+    let outcome = std::panic::AssertUnwindSafe(Box::pin(async move {
         let chosen_options = active_project
             .as_ref()
             .map(project_chosen_options)
@@ -3051,7 +3059,9 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
         if run_deterministic {
             // A tool that could not be provisioned mid-run makes the run incomplete (#587): the
             // reason is the run's error, so the report says the run did not finish.
-            if let Err(stop) = merge_scan_preview(
+            // Each stage is boxed, as on the job path and the command line (#738, #991): a stage
+            // awaited by value makes this body's future as large as the stage's.
+            if let Err(stop) = Box::pin(merge_scan_preview(
                 &mut report,
                 &sources,
                 &preview_rules,
@@ -3060,7 +3070,7 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
                 project_client_tooling(active_project.as_ref()),
                 &scan_scope,
                 &tools,
-            )
+            ))
             .await
             {
                 report.ai_error = Some(stop.to_string());
@@ -3084,7 +3094,12 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
             // the enrichment range below, so a known-exploited runtime vulnerability is labelled
             // and floored exactly like a dependency one.
             let runtime_rows_in = report.findings.len();
-            crate::runtime_audit::run_runtime_audit(&mut report, &sources, &scan_scope).await;
+            Box::pin(crate::runtime_audit::run_runtime_audit(
+                &mut report,
+                &sources,
+                &scan_scope,
+            ))
+            .await;
             let dep_audit_rows_in = report.findings.len();
             let mut osv_runs: Vec<crate::vuln_intel::OsvRun> = Vec::new();
             for (spec, dir) in crate::dep_audit::sources_to_audit(&mut report, &sources) {
@@ -3092,13 +3107,13 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
                 let repo_scope = scan_scope.for_repo(spec);
                 // osv-scanner is provisioned outside the 60 s bound; a failure there stops the run
                 // (#587, the run-integrity rule). Only the scan is bounded.
-                let run = crate::dep_audit::run_dep_audit_bounded(
+                let run = Box::pin(crate::dep_audit::run_dep_audit_bounded(
                     spec,
                     dir,
                     &repo_scope,
                     &tools,
                     dep_audit_timeout,
-                );
+                ));
                 let (dep_findings, dep_note, dep_files) = match run.await {
                     Ok(result) => result,
                     Err(stop) => {
@@ -3128,8 +3143,12 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
             // ORDER: this MUST stay before `apply_scan_severity_bounds` below. The KEV floor to
             // critical is written first and the corpus bounds get the last word; see
             // `vuln_intel::apply` and `tests/vuln_intel_call_order.rs`.
-            crate::vuln_intel::enrich_dependency_findings(&mut report, runtime_rows_in, &osv_runs)
-                .await;
+            Box::pin(crate::vuln_intel::enrich_dependency_findings(
+                &mut report,
+                runtime_rows_in,
+                &osv_runs,
+            ))
+            .await;
             crate::scan_ledger::record_addition_stage(
                 &mut report.ledger,
                 "dependency-audit-merge",
@@ -3238,7 +3257,7 @@ async fn onboard_audit_in_run(state: AppState, req: AuditReq) -> Json<crate::onb
         }
 
         report
-    })
+    }))
     .catch_unwind()
     .await;
 

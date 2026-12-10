@@ -1,4 +1,5 @@
-//! The app's scan job fits the stack of a tokio runtime worker (#738).
+//! The app's scan job (#738) and its synchronous inspection route (#991) fit the stack of a tokio
+//! runtime worker.
 //!
 //! The job runs the whole pipeline (the AI audit, the deterministic stages and the group
 //! reviewer) as one chain of futures on whichever worker polls it, and a worker's stack is 2 MiB.
@@ -8,19 +9,18 @@
 //! first stage ran, and a Rust file nested 24 braces deep (the nesting guard allows 64) overflowed
 //! the worker while `syn` read it. The command line read the same file 48 deep. The command line
 //! pins its path with `saved_report::the_reload_and_render_fit_the_default_thread_stack`, on the
-//! same file; this pins the app's.
+//! same file; this pins the app's. The synchronous route (`onboard_audit`) runs the same stages on
+//! a worker; until its body and stages were boxed it overflowed at 48 braces, so its test reads a
+//! file at the nesting guard's own limit. "Run what remains" starts the same job body; its tests
+//! (`cockpit_stop_resume_tests`, `restart_spend_tests`) run on 2 MiB workers too.
 
 use std::sync::Arc;
 
 use super::*;
 use crate::ai_audit::agent_finder::PieceAgent;
 use crate::cockpit_resume_tests::finished;
-use crate::cockpit_stop_resume_tests::rig;
+use crate::cockpit_stop_resume_tests::{on_runtime_workers, rig};
 use crate::test_support::deep_nesting;
-
-/// The stack of a tokio runtime worker (tokio's default, which the app's runtime keeps) and of a
-/// spawned Rust thread. Never raised: the job must fit what production gives it.
-const WORKER_STACK: usize = 2 * 1024 * 1024;
 
 /// An app inspection with both halves on: the agent finder's AI review and the deterministic
 /// stages.
@@ -42,56 +42,100 @@ fn request() -> AuditReq {
 /// A whole app inspection of a repository holding the deep Rust file runs to done on runtime
 /// workers with the 2 MiB stack production gives them, as the command line's run of the same
 /// file does on a 2 MiB thread. An overflow aborts the test binary, so a regression shows as a
-/// crashed run, not a failed assertion. The thread that waits for the job has the same stack.
+/// crashed run, not a failed assertion.
 #[test]
 #[serial_test::serial(process_env)]
 fn an_app_inspection_of_a_deeply_nested_file_fits_a_runtime_workers_two_mib_stack() {
-    std::thread::Builder::new()
-        .name("app-job-stack".to_string())
-        .stack_size(WORKER_STACK)
-        .spawn(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .thread_stack_size(WORKER_STACK)
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(async {
-                    if !camerata_test_env::python3_on_path_for(
-                        "an_app_inspection_of_a_deeply_nested_file_fits_a_runtime_workers_two_mib",
-                    ) {
-                        return;
-                    }
-                    let rig = rig();
-                    let repo = std::path::PathBuf::from(
-                        rig.state
-                            .settings
-                            .repo_path("acme/three")
-                            .expect("the rig sets the folder"),
-                    );
-                    deep_nesting::add_deep_rust_file(&repo);
-                    let job_id = crate::ai_audit::agent_finder::run::with_agent_override(
-                        Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>,
-                        start_audit_job(&rig.state, request(), AuditJobOptions::default()),
-                    )
-                    .await;
-                    let job = finished(&rig.state, &job_id).await;
-                    assert_eq!(job.status, "done", "{:?}", job.message);
-                    assert!(
-                        !rig.agent.seen().is_empty(),
-                        "the AI review ran its pieces on the worker"
-                    );
-                    let report = rig
-                        .state
-                        .get_last_scan(&rig.project_id)
-                        .expect("the inspection is the project's last scan");
-                    assert_eq!(
-                        report.files_scanned, 4,
-                        "the rig's three files and the deep file were scanned"
-                    );
-                });
-        })
-        .unwrap()
-        .join()
-        .expect("the app inspection finishes on 2 MiB runtime workers");
+    on_runtime_workers(async {
+        if !camerata_test_env::python3_on_path_for(
+            "an_app_inspection_of_a_deeply_nested_file_fits_a_runtime_workers_two_mib",
+        ) {
+            return;
+        }
+        let rig = rig();
+        let repo = std::path::PathBuf::from(
+            rig.state
+                .settings
+                .repo_path("acme/three")
+                .expect("the rig sets the folder"),
+        );
+        deep_nesting::add_deep_rust_file(&repo);
+        let job_id = crate::ai_audit::agent_finder::run::with_agent_override(
+            Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>,
+            start_audit_job(&rig.state, request(), AuditJobOptions::default()),
+        )
+        .await;
+        let job = finished(&rig.state, &job_id).await;
+        assert_eq!(job.status, "done", "{:?}", job.message);
+        assert!(
+            !rig.agent.seen().is_empty(),
+            "the AI review ran its pieces on the worker"
+        );
+        let report = rig
+            .state
+            .get_last_scan(&rig.project_id)
+            .expect("the inspection is the project's last scan");
+        assert_eq!(
+            report.files_scanned, 4,
+            "the rig's three files and the deep file were scanned"
+        );
+    });
+}
+
+/// #991: the synchronous inspection route (`POST /api/onboard/audit`, [`onboard_audit`]) runs the
+/// same stages as the job, on whichever runtime worker polls the request, so it is held to the
+/// same 2 MiB stack. Its file is as deep as the nesting guard lets `syn` read
+/// ([`camerata_checks::extract::nesting::MAX_RUST_NESTING`], 64 braces): the shared 32-brace file
+/// fitted even before the route's stages were boxed, while this one overflowed the worker at 48.
+/// The request is spawned as the server spawns a connection's task, so a worker polls it, never
+/// the waiting thread.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_onboard_audit_route_on_a_deeply_nested_file_fits_a_runtime_workers_two_mib_stack() {
+    on_runtime_workers(async {
+        if !camerata_test_env::python3_on_path_for(
+            "the_onboard_audit_route_on_a_deeply_nested_file_fits_a_runtime_workers_two_mib",
+        ) {
+            return;
+        }
+        let rig = rig();
+        let repo = std::path::PathBuf::from(
+            rig.state
+                .settings
+                .repo_path("acme/three")
+                .expect("the rig sets the folder"),
+        );
+        deep_nesting::add_deep_rust_file_at(
+            &repo,
+            camerata_checks::extract::nesting::MAX_RUST_NESTING,
+        );
+        let request = crate::ai_audit::agent_finder::run::with_agent_override(
+            Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>,
+            onboard_audit(State(rig.state.clone()), Json(request())),
+        );
+        let Json(report) = tokio::spawn(request)
+            .await
+            .expect("the request's task ends without a panic");
+        assert!(
+            report.ai_error.is_none() && !report.gated,
+            "{:?} {:?}",
+            report.ai_error,
+            report.message
+        );
+        assert!(
+            !rig.agent.seen().is_empty(),
+            "the AI review ran its pieces on the worker"
+        );
+        assert_eq!(
+            report.files_scanned, 4,
+            "the rig's three files and the deep file were scanned"
+        );
+        assert_eq!(
+            rig.state
+                .get_last_scan(&rig.project_id)
+                .map(|r| r.files_scanned),
+            Some(4),
+            "the route stored the inspection as the project's last scan"
+        );
+    });
 }
