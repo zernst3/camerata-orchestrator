@@ -90,7 +90,10 @@ async fn a_saved_subfolder_shows_as_needing_attention_with_the_root_named() {
         ),
         "the panel says why: {html}"
     );
-    assert!(html.contains("Resolve\u{2026}"), "Resolve… is offered: {html}");
+    assert!(
+        html.contains("Resolve\u{2026}"),
+        "Resolve… is offered: {html}"
+    );
 }
 
 #[tokio::test]

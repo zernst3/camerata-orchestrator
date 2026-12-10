@@ -59,7 +59,8 @@ fn folders(saved: impl Fn(&Path) -> PathBuf) -> (Folders, String) {
         .unwrap();
     // Written straight into the settings, the way a build before #788 could save it: the app's
     // routes refuse a subfolder now.
-    let settings = camerata_server::settings::SettingsStore::load_or_new(store.join("settings.json"));
+    let settings =
+        camerata_server::settings::SettingsStore::load_or_new(store.join("settings.json"));
     settings.set_repo_path(
         "acme/widgets",
         Some(saved(&f.clone).to_string_lossy().into_owned()),
@@ -94,7 +95,11 @@ fn a_saved_subfolder_needs_attention_naming_the_root_and_the_fix() {
     let out = camerata(&f, &["repo-health"]);
 
     let said = text(&out);
-    assert_eq!(out.status.code(), Some(1), "needs attention exits 1: {said}");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "needs attention exits 1: {said}"
+    );
     assert!(said.contains(&format!("Acme Portal ({project})")), "{said}");
     assert!(
         said.contains(&format!(

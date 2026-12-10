@@ -51,7 +51,11 @@ async fn repo_health_flags_a_saved_subfolder_and_names_the_root() {
     let fx = known_repository();
     let sub = saved_subfolder(&fx);
 
-    let body = get(&fx.state, &format!("/api/projects/{}/repo-health", fx.project)).await;
+    let body = get(
+        &fx.state,
+        &format!("/api/projects/{}/repo-health", fx.project),
+    )
+    .await;
     let row = health_row(&body);
     assert_eq!(
         row["resolved"], false,
@@ -80,7 +84,11 @@ async fn repo_health_flags_a_saved_subfolder_and_names_the_root() {
 #[serial_test::serial(process_env)]
 async fn the_saved_root_itself_still_resolves() {
     let fx = known_repository();
-    let body = get(&fx.state, &format!("/api/projects/{}/repo-health", fx.project)).await;
+    let body = get(
+        &fx.state,
+        &format!("/api/projects/{}/repo-health", fx.project),
+    )
+    .await;
     let row = health_row(&body);
     assert_eq!(row["resolved"], true, "{row}");
     assert_eq!(row["root"], Value::Null, "{row}");
@@ -105,7 +113,11 @@ async fn a_saved_subfolder_of_a_repository_outside_github_is_flagged_too() {
         Some(clone.join("lib").to_string_lossy().into_owned()),
     );
 
-    let body = get(&fx.state, &format!("/api/projects/{}/repo-health", project.id)).await;
+    let body = get(
+        &fx.state,
+        &format!("/api/projects/{}/repo-health", project.id),
+    )
+    .await;
     let row = &body["repos"][0];
     assert_eq!(row["resolved"], false, "{row}");
     assert_eq!(row["code"], NOT_REPO_ROOT, "{row}");
@@ -117,7 +129,11 @@ async fn a_saved_subfolder_of_a_repository_outside_github_is_flagged_too() {
 async fn the_readiness_gate_does_not_count_a_saved_subfolder_as_linked() {
     let fx = known_repository();
     saved_subfolder(&fx);
-    let body = get(&fx.state, &format!("/api/projects/{}/readiness", fx.project)).await;
+    let body = get(
+        &fx.state,
+        &format!("/api/projects/{}/readiness", fx.project),
+    )
+    .await;
     assert_ne!(body["readiness"], "ready", "{body}");
     assert_eq!(
         body["repos"][0]["root"],
@@ -167,10 +183,7 @@ async fn a_partial_inspection_lists_the_saved_subfolder_as_not_inspected_naming_
     .await;
     let text = body.to_string();
     assert!(
-        text.contains(&format!(
-            "inside the repository at {}",
-            fx.clone.display()
-        )),
+        text.contains(&format!("inside the repository at {}", fx.clone.display())),
         "the report says why the repository was not inspected: {body}"
     );
 }
@@ -197,7 +210,11 @@ async fn resolving_to_the_root_asks_first_when_another_project_has_the_repositor
     )
     .await;
     assert_eq!(body["code"], CONFIRM_CHANGE, "{body}");
-    assert_eq!(body["projects"], json!(["Example Client Ltd Portal"]), "{body}");
+    assert_eq!(
+        body["projects"],
+        json!(["Example Client Ltd Portal"]),
+        "{body}"
+    );
     assert_eq!(
         saved(&fx).as_deref(),
         Some(sub.to_string_lossy().as_ref()),
@@ -211,6 +228,10 @@ async fn resolving_to_the_root_asks_first_when_another_project_has_the_repositor
     )
     .await;
     assert_eq!(body["ok"], true, "{body}");
-    let health = get(&fx.state, &format!("/api/projects/{}/repo-health", fx.project)).await;
+    let health = get(
+        &fx.state,
+        &format!("/api/projects/{}/repo-health", fx.project),
+    )
+    .await;
     assert_eq!(health_row(&health)["resolved"], true, "{health}");
 }

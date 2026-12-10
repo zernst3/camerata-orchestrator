@@ -82,10 +82,7 @@ fn parse_readiness(v: &serde_json::Value) -> Readiness {
                         .get("deleted_at")
                         .and_then(|s| s.as_str())
                         .map(str::to_string),
-                    root: it
-                        .get("root")
-                        .and_then(|s| s.as_str())
-                        .map(str::to_string),
+                    root: it.get("root").and_then(|s| s.as_str()).map(str::to_string),
                 })
                 .collect()
         })

@@ -63,8 +63,13 @@ fn health_row(stack: &Stack) -> Value {
 fn a_saved_subfolder_needs_attention_and_resolve_to_the_root_asks_first() {
     let stack = Stack::open_app_with(Seed::Base, save_subfolder);
     let root: PathBuf = std::fs::canonicalize(&stack.clone).expect("the seeded clone is on disk");
-    let sub = Path::new(&health_row(&stack)["path"].as_str().unwrap_or_default().to_string())
-        .to_path_buf();
+    let sub = Path::new(
+        &health_row(&stack)["path"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+    )
+    .to_path_buf();
     assert!(sub.ends_with(SUBFOLDER), "the subfolder is saved: {sub:?}");
 
     // Opening the project pauses it, and the modal says why.

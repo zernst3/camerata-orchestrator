@@ -28,11 +28,11 @@ pub mod po_demo;
 pub mod projects_live;
 /// `camerata release-gate <zip>`: the export release gate over an existing product zip.
 pub mod release_gate_cmd;
-/// `camerata repo-health`: each project's repos as the app's repo health resolves them (#834).
-pub mod repo_health_cmd;
 /// `camerata repeatability`: the full AI pass twice, every answer cache bypassed, and the
 /// difference between the two runs (H5).
 pub mod repeatability_cmd;
+/// `camerata repo-health`: each project's repos as the app's repo health resolves them (#834).
+pub mod repo_health_cmd;
 pub mod run_snapshot_cmd;
 /// `camerata schedule`: scheduled inspections; `history` prints a project's schedule history.
 pub mod schedule_cmd;
