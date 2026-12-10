@@ -1323,9 +1323,7 @@ pub fn pdf_count_reconciliation_problems(
             *differ.entry(p.tag_key.clone()).or_insert(0) += 1;
         }
         for tag in &tags {
-            *differ
-                .entry(super::grid_places::tag_key(tag))
-                .or_insert(0) -= 1;
+            *differ.entry(super::grid_places::tag_key(tag)).or_insert(0) -= 1;
         }
         differ.retain(|_, n| *n != 0);
         if let Some((repo, path, line, _)) = differ.keys().next() {

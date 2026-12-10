@@ -42,9 +42,9 @@ mod consistency;
     reason = "built but not yet enforced: work order C wires the counts check into gate_report"
 )]
 mod counts_check;
-mod grid_places;
 pub mod engine_check;
 pub mod evidence;
+mod grid_places;
 pub mod held;
 pub mod holds;
 pub mod junk;

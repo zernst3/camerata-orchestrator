@@ -57,7 +57,10 @@ fn the_pdf_data_has_no_legacy_open_tally() {
         .and_then(serde_json::Value::as_object)
         .expect("anti-vacuity: the PDF data has an executive summary");
     assert!(summary.contains_key("do_now"), "anti-vacuity: {summary:?}");
-    assert!(!summary.contains_key("open"), "the legacy open tally is retired");
+    assert!(
+        !summary.contains_key("open"),
+        "the legacy open tally is retired"
+    );
 }
 
 /// A reviewed synthetic package (an accepted row, a ruled out row, a held row and two confirmed

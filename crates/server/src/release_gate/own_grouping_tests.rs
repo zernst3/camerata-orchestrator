@@ -53,7 +53,10 @@ fn two_places() -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     .expect("the package assembles");
     let report_json = package.report_json.clone();
     let bytes = super::zip_package(&package, STAND_IN_PDF).expect("the zip");
-    (read_zip_entries(&bytes).expect("the zip reads"), report_json)
+    (
+        read_zip_entries(&bytes).expect("the zip reads"),
+        report_json,
+    )
 }
 
 /// The (path, line) of each place in the grid.
