@@ -1044,12 +1044,15 @@ pub(crate) fn QueueHost(
                 )
                 .await
                 {
-                    Ok(decision) => {
-                        undo.set(Some(TreeUndo::for_site(
-                            &decision.id,
-                            st,
-                            crate::cockpit::undo_clock::now_ms(epoch),
-                        )));
+                    Ok((decision, note)) => {
+                        undo.set(Some(
+                            TreeUndo::for_site(
+                                &decision.id,
+                                st,
+                                crate::cockpit::undo_clock::now_ms(epoch),
+                            )
+                            .with_note(note),
+                        ));
                         prompt.set(None);
                         super::viewer::focus_element(QUEUE_REGION_ID);
                         after_write.call(());
@@ -1149,6 +1152,50 @@ pub(crate) fn QueueHost(
     let project = try_use_context::<camerata_ui::review_io::ReviewProject>()
         .map(|p| p.0)
         .unwrap_or_default();
+    // The stacked view's checked cards: one site decision each, in order, and one toast at the
+    // end when any of them replaced an earlier decision (#798). The undo bar is the last row's.
+    let decide_rows = use_callback({
+        let api = api.clone();
+        move |(rows, st, reason): (Vec<(String, String)>, TriageState, String)| {
+            let with_rows: Vec<(Option<SiteRow>, String)> = rows
+                .into_iter()
+                .map(|(_node, key)| {
+                    let row = view.peek().as_ref().and_then(|v| {
+                        v.escalated
+                            .iter()
+                            .chain(&v.below)
+                            .find(|r| r.site.site_key == key)
+                            .map(|r| r.site.clone())
+                    });
+                    (row, key)
+                })
+                .collect();
+            let run = run_id();
+            let api = api.clone();
+            spawn(async move {
+                let done =
+                    super::site_detail::post_rulings(&*api.writes, &with_rows, st, &reason, &run)
+                        .await;
+                if let Some((decision, note)) = done.last.clone() {
+                    undo.set(Some(
+                        TreeUndo::for_site(
+                            &decision.id,
+                            st,
+                            crate::cockpit::undo_clock::now_ms(epoch),
+                        )
+                        .with_note(note),
+                    ));
+                    after_write.call(());
+                }
+                if let Some(text) = done.replaced_toast(st) {
+                    toast.call((crate::toast::ToastKind::Info, text));
+                }
+                for message in done.refused {
+                    toast.call((crate::toast::ToastKind::Error, message));
+                }
+            });
+        }
+    });
     let bridge = use_code_bridge(
         loaded_sites,
         audited_shas,
@@ -1158,6 +1205,7 @@ pub(crate) fn QueueHost(
                 decide.call((key, st, reason));
             },
         ),
+        decide_rows,
         use_callback(move |(_node, key): (String, String)| state.write().focus(&key)),
         QUEUE_REGION_ID,
     );
@@ -1185,14 +1233,23 @@ pub(crate) fn QueueHost(
                 let api = api.clone();
                 let run = run_id();
                 spawn(async move {
-                    match super::tree::commit_batch(&*api.writes, &plan, &p.reason, &run).await {
-                        Ok(decision_id) => {
-                            undo.set(Some(TreeUndo::for_batch(
-                                &decision_id,
-                                plan.keys.len(),
-                                p.state,
-                                crate::cockpit::undo_clock::now_ms(epoch),
-                            )));
+                    match super::tree::commit_batch_recorded(&*api.writes, &plan, &p.reason, &run)
+                        .await
+                    {
+                        Ok(recorded) => {
+                            undo.set(Some(
+                                TreeUndo::for_batch(
+                                    &recorded.decision.id,
+                                    plan.keys.len(),
+                                    p.state,
+                                    crate::cockpit::undo_clock::now_ms(epoch),
+                                )
+                                .with_note(
+                                    camerata_ui_core::edits::replaces::replaced_count_sentence(
+                                        recorded.replaced,
+                                    ),
+                                ),
+                            ));
                             prompt.set(None);
                             super::viewer::focus_element(QUEUE_REGION_ID);
                             after_write.call(());

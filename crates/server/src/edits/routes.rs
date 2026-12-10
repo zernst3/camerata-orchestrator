@@ -593,6 +593,7 @@ pub(crate) async fn post_merge(
         }
     }
     let decision = NewDecisionReq {
+        replaces: None,
         ruling_scope: None,
         scope: Scope::Site,
         key: req.key.clone(),

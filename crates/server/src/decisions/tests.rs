@@ -19,7 +19,7 @@ use crate::{router, AppState};
 
 // ── fixtures ──────────────────────────────────────────────────────────────────────────────
 
-fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
+pub(super) fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
     Finding {
         repo: "acme/app".to_string(),
         path: path.to_string(),
@@ -34,7 +34,7 @@ fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
 
 /// A report holding `rows`, with every row keyed and the tree built, the way a stored
 /// inspection is.
-fn entry_of(project: &str, rows: Vec<Finding>, started: &str) -> InspectionEntry {
+pub(super) fn entry_of(project: &str, rows: Vec<Finding>, started: &str) -> InspectionEntry {
     let mut report = ScanReport::gated(&["acme/app".to_string()]);
     report.gated = false;
     report.findings = rows;
@@ -50,7 +50,7 @@ fn tree_of(rows: Vec<Finding>) -> (Vec<Finding>, ReviewTree) {
 }
 
 /// The rule node that holds `rule_id`.
-fn rule_node(tree: &ReviewTree, rule_id: &str) -> String {
+pub(super) fn rule_node(tree: &ReviewTree, rule_id: &str) -> String {
     tree.nodes
         .iter()
         .find(|n| n.level == NodeLevel::Rule && n.rule_ids.iter().any(|r| r == rule_id))
@@ -67,9 +67,9 @@ fn key_at(rows: &[Finding], path: &str) -> String {
         .clone()
 }
 
-const NOW: &str = "2026-11-04T09:00:00Z";
+pub(super) const NOW: &str = "2026-11-04T09:00:00Z";
 
-fn ctx(run_id: &str) -> DecisionCtx<'_> {
+pub(super) fn ctx(run_id: &str) -> DecisionCtx<'_> {
     DecisionCtx {
         run_id,
         engine_version: "0.0.0-test",
@@ -77,8 +77,9 @@ fn ctx(run_id: &str) -> DecisionCtx<'_> {
     }
 }
 
-fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
+pub(super) fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        replaces: None,
         ruling_scope: None,
         scope: Scope::Node(node_id.to_string()),
         key: String::new(),
@@ -93,8 +94,9 @@ fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq
     }
 }
 
-fn site_req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
+pub(super) fn site_req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        replaces: None,
         ruling_scope: None,
         scope: Scope::Site,
         key: key.to_string(),
@@ -891,7 +893,7 @@ fn a_tech_debt_decision_needs_no_reason_but_ignore_and_false_positive_do() {
 
 // ── the routes ────────────────────────────────────────────────────────────────────────────
 
-fn app_with_project() -> (AppState, axum::Router, String) {
+pub(super) fn app_with_project() -> (AppState, axum::Router, String) {
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let project = state
         .projects
@@ -901,7 +903,7 @@ fn app_with_project() -> (AppState, axum::Router, String) {
     (state, app, project.id)
 }
 
-async fn call(
+pub(super) async fn call(
     app: &axum::Router,
     method: &str,
     uri: &str,
@@ -926,7 +928,7 @@ async fn call(
     (status, json)
 }
 
-fn to_json<T: serde::Serialize>(v: &T) -> serde_json::Value {
+pub(super) fn to_json<T: serde::Serialize>(v: &T) -> serde_json::Value {
     serde_json::to_value(v).unwrap()
 }
 

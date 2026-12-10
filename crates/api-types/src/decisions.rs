@@ -196,8 +196,11 @@ pub struct Decision {
     /// Shrinks as the action is taken.
     #[serde(default)]
     pub kept_own: Vec<String>,
-    /// Per-site record written by that explicit action: the id of the reviewer's own record this
-    /// one replaced, so the audit trail shows per row what the group decision changed.
+    /// The id of the earlier record this one replaced, so the audit trail shows per row what
+    /// changed. Written by the explicit apply to rows that kept their own decision (the row's own
+    /// record), and by any decision on a moved row whose earlier decision was still waiting as a
+    /// stale one (#798): the earlier record stays in the file with its reason, and this link is
+    /// what the detail reads to say "Replaces the earlier ...".
     #[serde(default)]
     pub replaces: Option<String>,
 }
@@ -372,6 +375,13 @@ pub struct NewDecisionReq {
     /// decision that closes more than one rule needs `whole_place`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ruling_scope: Option<RulingScope>,
+    /// Site scope: the stale decision the reviewer saw waiting on the row when they decided (its
+    /// id), so the new record names what it replaces (#798). The server works the pending stale
+    /// decision out itself and records it whether or not this is set; a request that names a
+    /// different one, or one the row no longer has, is refused, since the screen it was made on
+    /// was out of date. Ignored on a group decision, where the server links each row itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
 }
 
 /// One disposition as the UI's onboarding draft held it. The states and buckets are the strings
@@ -408,6 +418,11 @@ pub struct DecisionRecorded {
     pub decision: Decision,
     /// Node decision: how many per-site records it wrote. Zero for a site decision.
     pub inherited_count: usize,
+    /// How many of the records this write made replace an earlier decision that was waiting as a
+    /// stale one on a moved row (#798): 0 or 1 for a site decision, up to `inherited_count` for a
+    /// group decision. The app's toast says it.
+    #[serde(default)]
+    pub replaced: usize,
 }
 
 /// The reply to a draft migration.
@@ -660,6 +675,7 @@ mod tests {
     #[test]
     fn the_route_bodies_wire_shapes_are_pinned() {
         let new = NewDecisionReq {
+            replaces: None,
             ruling_scope: None,
             scope: Scope::Node("rule:SEC-1".into()),
             key: String::new(),

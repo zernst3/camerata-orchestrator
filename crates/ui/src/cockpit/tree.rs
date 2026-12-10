@@ -32,6 +32,7 @@ use std::rc::Rc;
 
 use camerata_api_types::review_view::{SiteRow, TreeNodeView, TreeView, SITES_PAGE_SIZE};
 use camerata_ui_core::edits::context_for;
+use camerata_ui_core::edits::replaces::replaced_count_sentence;
 use camerata_ui_core::tree::batch::{
     batch_allowed, batch_blocked_reason, batch_heading, batch_plan, decision_request,
     decision_state_for, plan_sentence, stale_summary_note, summary_edit_request, summary_text,
@@ -1535,12 +1536,15 @@ pub(crate) fn TreeHost(
                 )
                 .await
                 {
-                    Ok(decision) => {
-                        undo.set(Some(TreeUndo::for_site(
-                            &decision.id,
-                            st,
-                            crate::cockpit::undo_clock::now_ms(epoch),
-                        )));
+                    Ok((decision, note)) => {
+                        undo.set(Some(
+                            TreeUndo::for_site(
+                                &decision.id,
+                                st,
+                                crate::cockpit::undo_clock::now_ms(epoch),
+                            )
+                            .with_note(note),
+                        ));
                         prompt.set(None);
                         let _ = node;
                         after_write.call(());
@@ -1557,6 +1561,42 @@ pub(crate) fn TreeHost(
         }
     });
 
+    // The stacked view's checked cards: one site decision each, in order, and one toast at the
+    // end when any of them replaced an earlier decision (#798). The undo bar is the last row's.
+    let decide_rows = use_callback({
+        let api = api.clone();
+        move |(rows, st, reason): (Vec<(String, String)>, TriageState, String)| {
+            let with_rows: Vec<(Option<SiteRow>, String)> = rows
+                .iter()
+                .map(|(node, key)| (state.peek().site(node, key).cloned(), key.clone()))
+                .collect();
+            let run = run_id();
+            let api = api.clone();
+            spawn(async move {
+                let done =
+                    super::site_detail::post_rulings(&*api.writes, &with_rows, st, &reason, &run)
+                        .await;
+                if let Some((decision, note)) = done.last.clone() {
+                    undo.set(Some(
+                        TreeUndo::for_site(
+                            &decision.id,
+                            st,
+                            crate::cockpit::undo_clock::now_ms(epoch),
+                        )
+                        .with_note(note),
+                    ));
+                    after_write.call(());
+                }
+                if let Some(text) = done.replaced_toast(st) {
+                    toast.call((crate::toast::ToastKind::Info, text));
+                }
+                for message in done.refused {
+                    toast.call((crate::toast::ToastKind::Error, message));
+                }
+            });
+        }
+    });
+
     // The viewer's and the stack's doors. Their decisions are this lane's site decisions.
     let project = try_use_context::<camerata_ui::review_io::ReviewProject>()
         .map(|p| p.0)
@@ -1566,6 +1606,7 @@ pub(crate) fn TreeHost(
         audited_shas,
         project,
         decide_site,
+        decide_rows,
         use_callback(move |(node, key): (String, String)| state.write().focus_site(&node, &key)),
         TREE_REGION_ID,
     );
@@ -1713,12 +1754,15 @@ pub(crate) fn TreeHost(
                                     decision_id: decision_id.clone(),
                                     count: recorded.decision.kept_own.len(),
                                 }));
-                                undo.set(Some(TreeUndo::for_batch(
-                                    &decision_id,
-                                    plan.keys.len(),
-                                    st,
-                                    crate::cockpit::undo_clock::now_ms(epoch),
-                                )));
+                                undo.set(Some(
+                                    TreeUndo::for_batch(
+                                        &decision_id,
+                                        plan.keys.len(),
+                                        st,
+                                        crate::cockpit::undo_clock::now_ms(epoch),
+                                    )
+                                    .with_note(replaced_count_sentence(recorded.replaced)),
+                                ));
                                 state.write().ticked.retain(|k| !plan.keys.contains(k));
                                 prompt.set(None);
                                 after_write.call(());
@@ -2169,6 +2213,7 @@ pub(crate) async fn plan_batch(
 /// Record the batch decision. Returns the id of the node record (the one the undo bar revokes).
 /// A blank reason or an empty plan is refused here, before anything is posted, in the words the
 /// reviewer reads; a refusal from the server comes back as its own words.
+#[cfg(test)]
 pub(crate) async fn commit_batch(
     writes: &dyn camerata_ui::review_io::ReviewWrites,
     plan: &BatchPlan,
@@ -2242,6 +2287,8 @@ pub(crate) async fn locate_site(
     }
 }
 
+#[cfg(test)]
+mod replaces_tests;
 #[cfg(test)]
 mod ruling_tests;
 #[cfg(test)]

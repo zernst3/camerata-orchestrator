@@ -169,6 +169,7 @@ pub(crate) fn SiteDetailView(
     let line = decision_line(&row, &ctx);
     let level = review_level_text(row.review_level.as_ref());
     let held = held_line(&row);
+    let replaces = camerata_ui_core::edits::replaces::replaces_line(&row);
     let crumb = ctx.crumbs.join(" > ");
     let outlier = is_outlier(&row);
     let ack = ack_line(&row);
@@ -519,6 +520,7 @@ pub(crate) fn SiteDetailView(
                     for state in [TriageState::Confirmed, TriageState::Ignored, TriageState::TechDebt, TriageState::FalsePositive] {
                         button {
                             key: "{state.label()}",
+                            id: "{decide_button_id(state)}",
                             class: "btn-edit-sm pane-dispose",
                             onclick: move |_| on_event.call(DetailEvent::Decide(state)),
                             "{state.label()}"
@@ -538,10 +540,27 @@ pub(crate) fn SiteDetailView(
                     }
                 }
             }
+            // Under the buttons, so its arrival after a decision moves nothing a pointer is on
+            // (#799): what this decision replaced (#798), the earlier reason in full.
+            if let Some(text) = replaces {
+                p { class: "site-detail-line site-detail-replaces", "{text}" }
+            }
             if picking {
                 p { class: "site-detail-chord", role: "status", "{chord_hint()}" }
             }
         }
+    }
+}
+
+/// The DOM id of a decision button, so a test or a click-through can press the real one.
+pub(crate) fn decide_button_id(state: TriageState) -> &'static str {
+    match state {
+        TriageState::Confirmed => "site-detail-decide-confirmed",
+        TriageState::Ignored => "site-detail-decide-ignored",
+        TriageState::TechDebt => "site-detail-decide-tech-debt",
+        TriageState::FalsePositive => "site-detail-decide-false-positive",
+        TriageState::MergedInto => "site-detail-decide-merged",
+        TriageState::Unresolved => "site-detail-decide-unresolved",
     }
 }
 
@@ -1404,11 +1423,22 @@ impl DetailCtl {
             }
         };
         let this = *self;
+        let before = row.clone();
         spawn(async move {
             let writes = this.api.peek().writes.clone();
             match run_write(&*writes, write.clone()).await {
                 Ok(posted) => {
-                    let outcome = after_write(&write, &posted);
+                    let mut outcome = after_write(&write, &posted);
+                    // A merge over a stale decision replaces it (#798): the bar says so.
+                    if let (Posted::Decision(d), Some((_, message))) =
+                        (&posted, outcome.undo.as_mut())
+                    {
+                        if let Some(note) =
+                            camerata_ui_core::edits::replaces::recorded_note(Some(&before), d)
+                        {
+                            *message = format!("{message} {note}");
+                        }
+                    }
                     let mut mode = this.mode;
                     let mut undo = this.undo;
                     let mut notice = this.notice;
@@ -1568,7 +1598,8 @@ impl DetailCtl {
 
 /// Post a site ruling from a key or a button. A ruling the server would refuse on a thrown-out
 /// row is refused here in words, and nothing is posted. `row` is the site when the lane has it
-/// loaded; without it the server's own refusal stands as the backstop.
+/// loaded; without it the server's own refusal stands as the backstop. Answers the record and,
+/// when it replaced a stale decision (#798), the sentence the lane's bar adds.
 pub(crate) async fn post_ruling(
     writes: &dyn ReviewWrites,
     row: Option<&SiteRow>,
@@ -1576,7 +1607,7 @@ pub(crate) async fn post_ruling(
     state: TriageState,
     reason: &str,
     run_id: &str,
-) -> Result<Decision, String> {
+) -> Result<(Decision, Option<String>), String> {
     let req = match row {
         Some(row) => camerata_ui_core::edits::ruling_request(row, state, reason, run_id)?,
         None => {
@@ -1585,11 +1616,57 @@ pub(crate) async fn post_ruling(
             camerata_ui_core::tree::batch::site_decision_request(key, decision, reason, run_id)
         }
     };
-    writes
-        .post_decision(req)
-        .await
-        .map(|r| r.decision)
-        .map_err(|e| e.message)
+    let done = writes.post_decision(req).await.map_err(|e| e.message)?;
+    let note = camerata_ui_core::edits::replaces::recorded_note(row, &done.decision);
+    Ok((done.decision, note))
+}
+
+/// What a run of site rulings made one after another did (the stacked view's checked cards).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct RulingsDone {
+    /// The last record written, with the note its bar adds: the one the undo bar revokes.
+    pub last: Option<(Decision, Option<String>)>,
+    /// How many rows were decided.
+    pub decided: usize,
+    /// How many of them replaced a stale decision (#798).
+    pub replaced: usize,
+    /// The refusals, in the server's words.
+    pub refused: Vec<String>,
+}
+
+impl RulingsDone {
+    /// What the toast says once every row is in, when any replaced an earlier decision:
+    /// `3 rows confirmed. 2 of them replace an earlier decision.`
+    pub(crate) fn replaced_toast(&self, state: TriageState) -> Option<String> {
+        let tail = camerata_ui_core::edits::replaces::replaced_count_sentence(self.replaced)?;
+        let head = camerata_ui_core::tree::batch::TreeUndo::for_batch("", self.decided, state, 0);
+        Some(format!("{} {tail}", head.message))
+    }
+}
+
+/// Post one site ruling per row, in order, and tally what they did. A refused row does not stop
+/// the others.
+pub(crate) async fn post_rulings(
+    writes: &dyn ReviewWrites,
+    rows: &[(Option<SiteRow>, String)],
+    state: TriageState,
+    reason: &str,
+    run_id: &str,
+) -> RulingsDone {
+    let mut done = RulingsDone::default();
+    for (row, key) in rows {
+        match post_ruling(writes, row.as_ref(), key, state, reason, run_id).await {
+            Ok((decision, note)) => {
+                done.decided += 1;
+                if decision.replaces.is_some() {
+                    done.replaced += 1;
+                }
+                done.last = Some((decision, note));
+            }
+            Err(message) => done.refused.push(message),
+        }
+    }
+    done
 }
 
 /// What a posted write answered.

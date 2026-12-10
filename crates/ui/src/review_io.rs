@@ -573,6 +573,9 @@ pub struct RecordingWrites {
     pub refuse: RefCell<Option<String>>,
     /// The rows a group decision it records says kept their own decision.
     pub kept_own: RefCell<Vec<String>>,
+    /// How many rows a group decision it records says replaced a stale decision (#798). A site
+    /// decision answers with the link its request named, as the server does.
+    pub replaced: RefCell<usize>,
 }
 
 impl RecordingWrites {
@@ -612,11 +615,18 @@ impl ReviewWrites for RecordingWrites {
                     sample_verdict: None,
                     confirmed_by_client: None,
                     kept_own: self.kept_own.borrow().clone(),
-                    replaces: None,
+                    replaces: req.replaces.clone(),
                     revoked_at: None,
+                };
+                let replaced = match req.scope {
+                    camerata_api_types::decisions::Scope::Site => {
+                        usize::from(req.replaces.is_some())
+                    }
+                    camerata_api_types::decisions::Scope::Node(_) => *self.replaced.borrow(),
                 };
                 self.log.borrow_mut().push(Written::Decision(req));
                 Ok(DecisionRecorded {
+                    replaced,
                     decision,
                     inherited_count: 0,
                 })
@@ -634,6 +644,7 @@ impl ReviewWrites for RecordingWrites {
                     .borrow_mut()
                     .push(Written::ApplyToKept(decision_id.to_string()));
                 Ok(DecisionRecorded {
+                    replaced: 0,
                     decision: Decision {
                         ruling_scope: None,
                         id: decision_id.to_string(),

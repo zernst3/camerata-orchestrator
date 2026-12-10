@@ -216,6 +216,22 @@ pub struct DecisionView {
     pub needed_me: Option<bool>,
     /// The client's acknowledgement of an Ignored row, once delivered.
     pub confirmed_by_client: Option<ClientAck>,
+    /// The earlier decision this one replaced (#798): a stale decision that was waiting on the
+    /// moved row, or the row's own decision a group decision was applied over. The detail reads
+    /// "Replaces the earlier ...". `None` when it replaced nothing.
+    #[serde(default)]
+    pub replaces: Option<ReplacedDecisionView>,
+}
+
+/// An earlier decision another one replaced, as the detail names it: its state, when, and the
+/// reason in full (blank when none was given).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplacedDecisionView {
+    pub id: String,
+    pub state: DecisionState,
+    pub reason: String,
+    pub decided_at: String,
 }
 
 /// An edit as a screen shows it (spec section 8: edited fields, stale edits).

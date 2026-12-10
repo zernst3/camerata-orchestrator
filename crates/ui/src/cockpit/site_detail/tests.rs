@@ -1745,3 +1745,45 @@ fn a_bar_spent_by_its_window_keeps_its_words_and_says_undo_no_longer_available()
     assert!(region.contains("Undo no longer available"), "{region}");
     assert!(!region.contains("pane-undo-left"), "{region}");
 }
+
+/// #798: the stacked view's checked cards are posted one by one, each naming the stale decision
+/// its row showed, and the toast at the end says how many replaced an earlier decision.
+#[tokio::test]
+async fn rulings_on_several_rows_say_how_many_replaced_an_earlier_decision() {
+    let stale = find(|r| {
+        r.stale_decision.is_some() && r.decision.is_none() && r.thrown_out_reason.is_none()
+    });
+    let plain = find(|r| {
+        r.stale_decision.is_none() && r.decision.is_none() && r.thrown_out_reason.is_none()
+    });
+    let writes = RecordingWrites::default();
+    let done = post_rulings(
+        &writes,
+        &[
+            (Some(stale.clone()), stale.site_key.clone()),
+            (Some(plain.clone()), plain.site_key.clone()),
+        ],
+        TriageState::Confirmed,
+        "",
+        "run-1",
+    )
+    .await;
+    assert_eq!((done.decided, done.replaced), (2, 1));
+    let log = writes.log.borrow();
+    let reqs: Vec<_> = log
+        .iter()
+        .filter_map(|w| match w {
+            Written::Decision(r) => Some(r.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reqs[0].replaces,
+        stale.stale_decision.as_ref().map(|s| s.id.clone())
+    );
+    assert_eq!(reqs[1].replaces, None);
+    assert_eq!(
+        done.replaced_toast(TriageState::Confirmed).as_deref(),
+        Some("2 rows confirmed. 1 of them replaces an earlier decision.")
+    );
+}
