@@ -754,8 +754,8 @@ impl FpReason {
             }
             Self::ConventionRuleAtMediumOrHigher => {
                 "The model judged that it departs from a convention the codebase follows, and \
-                 rated it medium or higher. A row from a deterministic check is a Defect and \
-                 never carries this reason."
+                 rated it medium or higher. A row from a deterministic check never carries this \
+                 reason."
             }
             Self::EvidenceNotFound => {
                 "The quoted code could not be found near the cited line of the file."
@@ -1560,15 +1560,14 @@ mod tests {
         assert_eq!(ReviewLevel::parse("reviewed"), None);
     }
 
-    /// The convention reason says what it now means (#184): a model-judged departure from the
-    /// codebase's own convention. A deterministic check writes a Defect, which never carries it.
+    /// The convention reason says what it now means (#184, #983): a model-judged departure from
+    /// the codebase's own convention. A row from a deterministic check never carries it.
     #[test]
     fn the_convention_reason_says_it_is_a_model_judged_departure() {
         assert_eq!(
             FpReason::ConventionRuleAtMediumOrHigher.sentence(),
             "The model judged that it departs from a convention the codebase follows, and rated \
-             it medium or higher. A row from a deterministic check is a Defect and never carries \
-             this reason."
+             it medium or higher. A row from a deterministic check never carries this reason."
         );
         assert_eq!(
             FpReason::ConventionRuleAtMediumOrHigher.label(),

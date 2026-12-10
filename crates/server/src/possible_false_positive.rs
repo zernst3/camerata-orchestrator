@@ -228,8 +228,8 @@ fn in_test_code_only(f: &Finding) -> bool {
 }
 
 /// (d) The model judged the row a departure from a convention the codebase follows, and a corpus
-/// rule that is not a security rule rated it medium or higher (#184). Rows from deterministic
-/// checks are `Defect`s and never carry it.
+/// rule that is not a security rule rated it medium or higher (#184). A row from a deterministic
+/// check never carries it (#983).
 ///
 /// A corpus rule that is not a security rule is not always a convention: a correctness rule
 /// (money held in a float, a missing foreign key index) finds objective faults, and its rows are
