@@ -12,7 +12,7 @@ const READ_ONLY: &str = "This is an earlier inspection. It is read only.";
 
 /// The id of the seeded project's first (earlier) inspection, from the store's own file.
 fn earlier_inspection(stack: &Stack) -> String {
-    let dir = stack.data.path().join("camerata/inspections");
+    let dir = stack.data.path().join("seed/camerata/inspections");
     for entry in std::fs::read_dir(&dir).expect("the inspections folder") {
         let path = entry.expect("an entry").path();
         if path.is_dir() || path.extension().is_none_or(|e| e != "json") {
@@ -41,13 +41,8 @@ fn an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest() {
     let decisions_before = support::get_json(&format!("{}/decisions", stack.api));
 
     // Open the earlier inspection.
-    stack
-        .tab
-        .navigate_to(&format!("{}/?inspection={earlier}", stack.page))
-        .expect("the page opens")
-        .wait_until_navigated()
-        .expect("the page loads");
-    stack.wait_text(".review-read-only", READ_ONLY);
+    stack.load_page_with(&format!("inspection={earlier}"));
+    stack.wait_text(".review-read-only-msg", READ_ONLY);
     stack.wait_text(".review-read-only button", "Open latest");
 
     // A decision on one of its rows is refused, and the screen says why.

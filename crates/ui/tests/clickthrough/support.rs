@@ -1018,6 +1018,16 @@ impl Stack {
         self.load_page();
     }
 
+    /// Load the page with `query` after its path (`inspection=<id>`, #790), the way a link that
+    /// opens one inspection would, and install the helpers. The page's first reads are not
+    /// awaited: the test waits on what it expects the page to show.
+    pub fn load_page_with(&self, query: &str) {
+        let url = format!("{}/?{query}", self.page.trim_end_matches('/'));
+        self.tab.navigate_to(&url).expect("the page loads");
+        self.tab.wait_until_navigated().expect("the page loaded");
+        self.install_helpers();
+    }
+
     /// The page's own helper functions (`T.*`), installed after every navigation.
     fn install_helpers(&self) {
         self.tab
