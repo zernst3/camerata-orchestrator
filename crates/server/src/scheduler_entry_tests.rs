@@ -35,6 +35,9 @@ pub(crate) struct Recording {
     pub(crate) bootout_fails_after_unloading: Mutex<Option<String>>,
     /// After a bootout, launchd still lists the job for this many more questions.
     pub(crate) bootout_lingers: Mutex<usize>,
+    /// Every question whether the job is listed fails with this (a `launchctl print` that could
+    /// not run).
+    pub(crate) fail_is_loaded: Mutex<Option<String>>,
     bootstrapped: Mutex<bool>,
 }
 
@@ -50,6 +53,9 @@ impl Recording {
 impl Launchd for Recording {
     fn is_loaded(&self, label: &str) -> Result<bool, String> {
         self.note(format!("is_loaded {label}"));
+        if let Some(why) = self.fail_is_loaded.lock().unwrap().clone() {
+            return Err(why);
+        }
         if *self.bootstrapped.lock().unwrap() {
             if let Some(why) = self.fail_is_loaded_after_bootstrap.lock().unwrap().clone() {
                 return Err(why);
@@ -293,6 +299,8 @@ fn install_writes_the_shown_text_registers_it_and_reads_it_back() {
             format!("is_loaded {LABEL}"),
             format!("bootstrap {}", path.display()),
             format!("is_loaded {LABEL}"),
+            // The answer's row asks launchd again (#1002).
+            format!("is_loaded {LABEL}"),
         ],
         "registered once, after the file was written, then read back"
     );
@@ -488,6 +496,8 @@ fn reinstall_unregisters_the_old_entry_then_writes_and_registers_the_new_one() {
             format!("bootout {LABEL}"),
             format!("is_loaded {LABEL}"),
             format!("bootstrap {}", r.entry_path().display()),
+            format!("is_loaded {LABEL}"),
+            // The answer's row asks launchd again (#1002).
             format!("is_loaded {LABEL}"),
         ],
         "the old job is let go and launchd no longer lists it before the new one is registered"

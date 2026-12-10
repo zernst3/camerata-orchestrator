@@ -37,7 +37,12 @@
 //! # Show
 //!
 //! [`SchedulerHost::view`] reads the file and judges it with `camerata_app_core::launchd_drift`.
-//! It writes nothing and asks launchd nothing.
+//! When the file is exactly what Camerata installs, it then asks launchd whether it lists the
+//! job (#1002), on every view, so the row never reads Installed for a file launchd is not
+//! running: a job let go with `launchctl bootout`, refused at login or a file copied in by hand
+//! reads Not loaded (Blocked, with Reinstall), and a question launchd does not answer reads
+//! launchd unanswered (Blocked, with the reason). A file that is missing or out of date is
+//! judged from the file alone. It writes nothing.
 //!
 //! # Seams
 //!
@@ -53,8 +58,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use camerata_api_types::scheduler_entry::{
-    not_installed_because, not_removed_because, EntryState, SchedulerEntryView, NOT_MAC_SENTENCE,
-    STALE_DIALOG_REASON,
+    launchd_did_not_answer, not_installed_because, not_removed_because, EntryState,
+    SchedulerEntryView, NOT_MAC_SENTENCE, STALE_DIALOG_REASON,
 };
 use camerata_app_core::launchd_drift::{judge, Drift};
 use camerata_app_core::launchd_entry::{
@@ -207,7 +212,8 @@ impl SchedulerHost {
         .map_err(|e| e.to_string().trim_end_matches('.').to_string())
     }
 
-    /// The row as it is now. Reads the entry file; writes nothing and asks launchd nothing.
+    /// The row as it is now. Reads the entry file and, when it is what Camerata installs, asks
+    /// launchd whether it lists the job; writes nothing.
     pub fn view(&self) -> SchedulerEntryView {
         let minutes = self.check_interval_minutes;
         let mut view = SchedulerEntryView {
@@ -219,6 +225,7 @@ impl SchedulerHost {
             cannot_build: None,
             on_disk_text: None,
             read_error: None,
+            launchd_error: None,
             check_interval_minutes: minutes,
             log_path: None,
         };
@@ -250,7 +257,14 @@ impl SchedulerHost {
                         let drift = judge(install, &text, &|p: &Path| p.is_file());
                         view.on_disk_text = Some(text);
                         match drift {
-                            Drift::Matches => EntryState::Installed,
+                            Drift::Matches => match self.launchd.is_loaded(LABEL) {
+                                Ok(true) => EntryState::Installed,
+                                Ok(false) => EntryState::NotLoaded,
+                                Err(why) => {
+                                    view.launchd_error = Some(launchd_did_not_answer(&why));
+                                    EntryState::LaunchdUnanswered
+                                }
+                            },
                             Drift::ProgramGone => EntryState::ProgramGone,
                             Drift::Differs => EntryState::Differs,
                         }
