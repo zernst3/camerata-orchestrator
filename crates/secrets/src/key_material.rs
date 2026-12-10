@@ -357,30 +357,66 @@ fn is_wallet_key(text: &str, value: &Range<usize>) -> bool {
     if cannot_be_a_key(&text[value.clone()]) {
         return false;
     }
-    let reach = floor_boundary(text, value.start.saturating_sub(KEY_LINE_PREFIX_CAP));
-    let line_start = text[reach..value.start]
-        .rfind('\n')
-        .map_or(reach, |i| reach + i + 1);
-    let prefix = &text[line_start..value.start];
+    let around = surroundings(text, value);
     let identifiers: Vec<&str> = re_identifier()
-        .find_iter(prefix)
+        .find_iter(around.prefix)
         .map(|m| m.as_str())
         .collect();
     if identifiers.last().is_some_and(|name| is_named_public(name)) {
         return false;
     }
-    if has_wallet_vocabulary(prefix) {
+    if has_wallet_vocabulary(around.prefix) {
         return true;
     }
     if identifiers.iter().any(|name| is_named_public(name)) {
         return false;
     }
-    let before =
-        &text[floor_boundary(text, value.start.saturating_sub(VOCABULARY_BEFORE))..value.start];
-    let ahead = &text[value.end..floor_boundary(text, value.end + VOCABULARY_AFTER)];
-    let after = ahead.split('\n').next().unwrap_or("");
-    has_wallet_vocabulary(before) || has_wallet_vocabulary(after)
+    has_wallet_vocabulary(around.before) || has_wallet_vocabulary(around.after)
 }
+
+/// Everything [`is_wallet_key`] reads around a 64-hex run, each part bounded whatever the length
+/// of the line, so the work per run is bounded too.
+struct Surroundings<'t> {
+    /// The run's line before it, read at most [`KEY_LINE_PREFIX_CAP`] bytes back.
+    prefix: &'t str,
+    /// Up to [`VOCABULARY_BEFORE`] bytes before the run, across lines.
+    before: &'t str,
+    /// The run's own line after it, at most [`VOCABULARY_AFTER`] bytes on.
+    after: &'t str,
+}
+
+fn surroundings<'t>(text: &'t str, value: &Range<usize>) -> Surroundings<'t> {
+    let reach = floor_boundary(text, value.start.saturating_sub(KEY_LINE_PREFIX_CAP));
+    let line_start = text[reach..value.start]
+        .rfind('\n')
+        .map_or(reach, |i| reach + i + 1);
+    let ahead = &text[value.end..floor_boundary(text, value.end + VOCABULARY_AFTER)];
+    Surroundings {
+        prefix: &text[line_start..value.start],
+        before: &text
+            [floor_boundary(text, value.start.saturating_sub(VOCABULARY_BEFORE))..value.start],
+        after: ahead.split('\n').next().unwrap_or(""),
+    }
+}
+
+/// The bytes [`wallet_hex_keys`] reads around the 64-hex runs of `text` (#994): the work count
+/// of the long-line test, which holds it to a fixed amount per run instead of timing the scan.
+#[cfg(test)]
+pub(crate) fn bytes_read_around_hex_runs(text: &str) -> (usize, usize) {
+    re_hex64()
+        .find_iter(text)
+        .map(|m| {
+            let around = surroundings(text, &m.range());
+            around.prefix.len() + around.before.len() + around.after.len()
+        })
+        .fold((0, 0), |(runs, bytes), read| (runs + 1, bytes + read))
+}
+
+/// The most [`surroundings`] reads around one run: its three caps, and a few bytes more for
+/// cuts moved back to a character boundary.
+#[cfg(test)]
+pub(crate) const MOST_READ_PER_RUN: usize =
+    KEY_LINE_PREFIX_CAP + VOCABULARY_BEFORE + VOCABULARY_AFTER + 3 * 3;
 
 /// S31: every 64-hex run (with or without `0x`) that [`is_wallet_key`]. The value includes the
 /// `0x`, so a quoted literal the named-literal shape also matches is reported once, as this.

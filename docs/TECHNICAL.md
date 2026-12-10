@@ -12170,17 +12170,34 @@ Anthropic calls. `api_base_tests.rs` holds the guard to it: no production source
 address. `openrouter_url(`, `OPENROUTER_API_BASE`, `openai_url(` and `OPENAI_API_BASE` are send
 markers in the model input guard, as the Anthropic builder is.
 
-**Timing in the shared suite (#704, #629).** The gate runs on busy machines (a 16 GB Mac at load
-30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as much
-as what the code costs. The wall-clock bound test of the command line transport and the two 30,000
-site tests no longer hold code to a fixed wall time or race a real timer against a process they
-started. New tests follow the three patterns below. A loose watchdog far above the expected time,
-which only stops a hang, is allowed (the 120 s bounds in `ai_only_tool_set_tests.rs` and
-`intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a 300 ms probe deadline in the two
-`probe_deadline_tests.rs`). The remaining tight wall-time checks are not converted yet and are
-tracked in #994: `highlight.rs` (1 s, 1 s and 5 s), `inspect_operator_stop_e2e.rs` (5 s),
-`key_material_round2.rs` (5 s) and `claude_version.rs` (a real 1 s timer against a started process,
-under 10 s). The three patterns:
+**Timing in the shared suite (#704, #629, #994).** The gate runs on busy machines (a 16 GB Mac at
+load 30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as
+much as what the code costs. No test in the suite holds code to a tight wall time or races a real
+timer against a process it started; new tests follow the three patterns below. A loose watchdog far
+above the expected time, which only stops a hang, is allowed (the 120 s bounds in
+`ai_only_tool_set_tests.rs` and `intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a
+300 ms probe deadline in the two `probe_deadline_tests.rs`, and the #994 watchdogs below). The
+last tight checks were converted in #994:
+
+- `highlight.rs`: "skipped quickly" (two 1 s bounds) is a work count. A per-thread count of
+  tree-sitter parses (test builds only) shows the structural guard skips deep nesting and a
+  multi-megabyte line before any parse, and the test of ordinary code shows the count counts a real
+  parse. The watchdog cancel test keeps its wall time only as a loose 60 s watchdog: cancelled, the
+  parse ends a moment after its 100 ms budget; uncancelled it runs for minutes.
+- `key_material_round2.rs`: "scanned in linear time" (5 s) is a work count. The bytes the wallet key
+  scan reads around each 64-hex run are summed and held to the three window caps per run, counted
+  before the scan runs, so a quadratic scan fails at the count instead of running long.
+- `claude_version.rs`: the hung `--version` test no longer races a real 1 s timer against the
+  stand-in it started. The probe takes what gives up on it (`read_version_until`): the timer in
+  production, and in the test the event of the stand-in writing its pid. "Given up on, not waited
+  out" is proved by order (a waited-out `sleep 60` ends with no version, not "did not answer"), and
+  "killed" is polled under a 60 s watchdog. The production timer has its own test whose outcome does
+  not depend on how fast the stand-in starts.
+- `inspect_operator_stop_e2e.rs`: the 5 s stop bound is a 120 s watchdog over the stopped run. That
+  the stop did not wait out a cancel (`CANCEL_TIMEOUT`) or the drain (`STOP_DRAIN`) is proved by
+  order: either lists the batch in the report's `not_canceled`, which the tests assert.
+
+The three patterns:
 
 - **An ordering proof** when the test is about what happens when a bound passes. The command line
   transport's wall-clock bound is `tokio::time::timeout` in production; a test can put its own
@@ -12208,7 +12225,11 @@ under 10 s). The three patterns:
 
 Under induced load (16 busy loops on 4 cores, the test process at a lower priority) the old tests
 failed with the symptoms seen on the gate and the new ones passed; each new check still fails when
-the behaviour it guards is broken (`docs/MUTATION_TESTING.md`, the #704 and #629 row).
+the behaviour it guards is broken (`docs/MUTATION_TESTING.md`, the #704 and #629 row). The #994
+checks were proved by mutation (the #994 row there): with the structural guard off, both highlight skip
+tests fail at the parse count; with the wallet scan's prefix cap removed, the long-line test fails
+at the byte count (8.2 GB read against 449 bytes a run) in under a second; with `kill_on_drop`
+off, the hung `--version` test fails with the child still running.
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:

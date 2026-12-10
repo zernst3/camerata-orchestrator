@@ -359,7 +359,16 @@ fn build_config(
     Some(config)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The tree-sitter highlights started on this thread: the tests' work count (#994), so "skipped
+    /// before any parse" is a count rather than a wall time.
+    static PARSES_STARTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn tree_sitter_spans(lang: SourceLang, source: &str, budget: Duration) -> Result<Spans, Abandon> {
+    #[cfg(test)]
+    PARSES_STARTED.with(|n| n.set(n.get() + 1));
     // Compiling a grammar's queries happens once per process and is not the file's cost, so the
     // clock starts after it.
     let config = config_for(lang).ok_or(Abandon::Failed)?;
@@ -857,32 +866,42 @@ mod tests {
         format!("{}{}\n", open.repeat(n), close.repeat(n))
     }
 
+    /// The tree-sitter highlights started on this thread so far.
+    fn parses_started() -> usize {
+        PARSES_STARTED.with(std::cell::Cell::get)
+    }
+
+    // "Skipped quickly" is a work count (#994): the structural guard skips the file before any
+    // parse, and the parse is the super-linear cost. A wall-time bound measured the machine's
+    // load as much as the guard. The guards themselves are one linear pass over the source.
+
     #[test]
-    fn pathologically_deep_input_is_skipped_quickly() {
+    fn pathologically_deep_input_is_skipped_before_any_parse() {
         for (path, open, close) in [("a.js", "[", "]"), ("a.rs", "(", ")"), ("a.py", "[", "]")] {
             let src = nested(open, close, 100_000);
-            let t = Instant::now();
+            let before = parses_started();
             let h = highlight(highlight_lang_for_path(path), &src);
             assert_eq!(h.status, HighlightStatus::Skipped, "{path}");
             assert!(h.lines.iter().all(Vec::is_empty));
-            assert!(
-                t.elapsed() < Duration::from_secs(1),
-                "{path}: {:?}",
-                t.elapsed()
-            );
+            assert_eq!(parses_started(), before, "{path} was parsed");
         }
     }
 
     #[test]
-    fn a_multi_megabyte_minified_line_is_skipped_quickly() {
+    fn a_multi_megabyte_minified_line_is_skipped_before_any_parse() {
         let line = format!("var a=[{}];", "1,".repeat(2_000_000));
         assert!(line.len() > 4_000_000);
-        let t = Instant::now();
+        let before = parses_started();
         let h = highlight(highlight_lang_for_path("a.min.js"), &line);
         assert_eq!(h.status, HighlightStatus::Skipped);
         assert_eq!(h.lines.len(), 1);
-        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+        assert_eq!(parses_started(), before, "the line was parsed");
     }
+
+    /// How long the cancelled parse below may take before the test calls it waited out: a loose
+    /// watchdog that only catches a parse the flag did not stop (#994). Cancelled, it ends a
+    /// moment after its 100 ms budget; uncancelled it runs for minutes.
+    const WAITED_OUT: Duration = Duration::from_secs(60);
 
     #[test]
     fn the_watchdog_cancels_a_parse_the_guards_did_not_catch() {
@@ -892,13 +911,16 @@ mod tests {
         let t = Instant::now();
         let r = tree_sitter_spans(SourceLang::JavaScript, &src, Duration::from_millis(100));
         assert!(matches!(r, Err(Abandon::OverBudget)));
-        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        assert!(t.elapsed() < WAITED_OUT, "{:?}", t.elapsed());
     }
 
     #[test]
     fn ordinary_code_just_under_the_guards_still_highlights() {
         let src = format!("var a = {};\n", nested("[", "]", 900).trim());
+        let before = parses_started();
         let h = highlight(highlight_lang_for_path("a.js"), &src);
         assert_eq!(h.status, HighlightStatus::Highlighted);
+        // The count the two skip tests above rely on counts a real parse.
+        assert_eq!(parses_started(), before + 1);
     }
 }
