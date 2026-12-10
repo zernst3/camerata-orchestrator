@@ -1473,7 +1473,7 @@ of whatever the cursor is on (a node or a place).
 | `candidate` | The group reviewer wanted it escalated, but it is below the line. |
 | `outlier` (with its reason) | The group reviewer says it does not share its group's cause. The reason words are: severity raise held, different object, different construct, only site in file, outlier in group, precondition added, unverified name, fix not grounded, contradiction, evidence unverified, in test code, could be intentional, wording flag. |
 | `new since MM-DD` | A member the group decision did not cover. It stays Unresolved. |
-| `stale: was X` or `stale edit` | An earlier decision or edit no longer applies, because the code under it changed. It is shown beside the row and nothing was applied. **Reapply** or **Discard** it. |
+| `stale: was X` or `stale edit` | An earlier decision or edit no longer applies, because the code under it changed. It is shown beside the row and nothing was applied. **Reapply** or **Discard** it, or decide the row afresh: a fresh decision replaces the stale one and says so (see "A fresh decision on a row with a stale decision" below). |
 | `moved, was line N` | The code moved; the row has a new key. |
 | `Possible duplicate` | Another cause has a row at the same place. See "Possible duplicate" below. |
 | `Possible false positive` | The engine has reasons to doubt the row. See "Possible false positive" below. |
@@ -1589,7 +1589,9 @@ server refuses a blank reason either way.
 9. **Wording flags**: the plain-text checks that flagged the row's wording (a "methodology leak",
    for instance).
 10. **Decision.** The row's decision in words with its reason; `inherited from its group` when it came
-    from a group decision; for a stale decision the buttons **Reapply** and **Discard**.
+    from a group decision; for a stale decision the buttons **Reapply** and **Discard**. Under the
+    buttons, after a fresh decision on a row that showed a stale one, the line "Replaces the earlier
+    Confirmed of 11-05: <its reason>." (or "no reason given." when it had none).
 11. **Client.** For an Ignored row: "Needs client confirmation", or "Accepted risk: <reason>" once
     the client acknowledged it, with a line "Confirmed by <who> on <date>: <note>". **record
     acknowledgement** opens a form ("Who at the client acknowledged this accepted risk (required)",
@@ -1610,6 +1612,34 @@ greyed in place with its words, and after you press its **Undo** it reads "Undon
 gone through, until the next decision replaces it. Screen readers read the words of the bars as
 status messages, not the countdown, and add "Undo no longer available" once the window has closed.
 **Reapply** on a stale decision records the earlier decision again with its state and its reason.
+
+**Nothing moves under the pointer after a round trip.** What arrives or leaves after a write you made
+never moves a button you could press next. The undo bar's place at the top of the pane is kept
+before any bar is there, so the bar's arrival moves nothing. A notice that says what happened (for
+example "Stale edit discarded. The field keeps the engine's text.") appears under the decision
+buttons, not above the fields. A line that leaves on the reload after your decision or your
+**Reapply** or **Discard** (the red held line, a stale edit's line, the stale decision's words and
+buttons, a chip of the head) keeps its room, empty, until you open another site. The bar above the
+Tree and the Escalations lanes keeps its place the same way, and the offer a group decision leaves
+(**Apply to them too**, **Keep their own**) appears beside its undo bar, not under it, so neither
+moves the columns. While the page reloads after a write, the open sites table and the pane keep
+what they show until the new page is in; no "Loading sites" line takes their place.
+
+**A fresh decision on a row with a stale decision.** A row whose code moved shows its earlier
+decision as stale. Pressing a decision on it (Confirmed, Ignored, Tech debt, False positive or a
+merge) records the new decision and names the stale one it replaces: the bar says "1 row confirmed.
+It replaces the earlier False positive of 11-05.", the stale chip goes and the Decision part of the
+detail then reads "Replaces the earlier False positive of 11-05: <reason>." with the earlier reason in
+full. The earlier decision and its reason stay in the record's history; nothing is retired without
+being shown. A decision on several rows at once (**Confirm all**, **False positive all** and the
+other group decisions, or the checked cards of the stacked view) does the same for each row, and
+its bar adds "N of them replace an earlier decision." **Reapply** and **Discard** still work as
+before. If the stale decision a row showed is no longer the one waiting on it when the decision
+reaches the server (someone else decided or discarded it meanwhile), nothing is recorded and the
+app says: "The earlier decision this row showed is no longer the one waiting on it. Nothing was
+recorded. Read the row again and decide." The lane reads its rows again at once, so the row shows
+what is waiting on it now and your next decision goes through. A **Merge into** on such a row
+names the stale decision it replaces the same way.
 
 **Merge into (key M).** Opens "Merge this site into another (the row stays in the tree)". Search by
 `path:line` or rule, pick the target, give a reason ("Why these are one problem (required)").

@@ -298,3 +298,72 @@ async fn ruling_out_the_carrier_by_name_writes_only_its_rule_and_promotes_the_ne
     );
     let _ = (&carrier, &next, &last);
 }
+
+/// #798 in the Escalations lane: the place ruling is a group decision, and when its record says
+/// a row replaced a stale decision the lane's bar says so. The real `QueueHost`, the real keys
+/// and the real commit, with the write side answering that 1 row replaced one.
+#[tokio::test(flavor = "current_thread")]
+async fn a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let (view, decided) = server_queues();
+    let writes = Rc::new(RecordingWrites::default());
+    *writes.replaced.borrow_mut() = 1;
+    QUEUE.with(|q| *q.borrow_mut() = Some((view, decided)));
+    WRITES.with(|w| *w.borrow_mut() = Some(writes.clone()));
+    LISTENERS.with(|l| l.borrow_mut().clear());
+    let mut vdom = VirtualDom::new(app);
+    note(&vdom.rebuild_to_vec());
+    pump(&mut vdom, 100).await;
+
+    // The keyboard on the queue, the cursor on the carrier, then "f", a reason and Enter.
+    let region = *listeners("keydown")
+        .first()
+        .expect("the queue region's keys");
+    send(
+        &vdom,
+        "focusin",
+        *listeners("focusin").first().unwrap(),
+        Box::new(SerializedFocusData::default()),
+    );
+    pump(&mut vdom, 20).await;
+    key(&vdom, region, "ArrowDown");
+    pump(&mut vdom, 20).await;
+    key(&vdom, region, "f");
+    pump(&mut vdom, 50).await;
+    let reason = *listeners("input").last().expect("the reason box");
+    send(
+        &vdom,
+        "input",
+        reason,
+        Box::new(SerializedFormData::new(
+            "the input is a constant".to_string(),
+            Vec::new(),
+        )),
+    );
+    pump(&mut vdom, 20).await;
+    let enter = SerializedKeyboardData::new(
+        Key::Enter,
+        Code::Unidentified,
+        Location::Standard,
+        false,
+        Modifiers::empty(),
+        false,
+    );
+    send(&vdom, "keydown", reason, Box::new(enter));
+    pump(&mut vdom, 50).await;
+
+    let groups = writes
+        .log
+        .borrow()
+        .iter()
+        .filter(|w| matches!(w, Written::Decision(req) if matches!(req.scope, Scope::Node(_))))
+        .count();
+    assert_eq!(groups, 1, "one place ruling");
+    let html = dioxus_ssr::render(&vdom);
+    let dock = &html[html.find("tree-undo-dock").expect("the lane's dock")..];
+    let dock = &dock[..dock.find("</div></div>").unwrap_or(dock.len())];
+    assert!(
+        dock.contains("1 of them replaces an earlier decision."),
+        "the bar says the row replaced an earlier decision: {dock}"
+    );
+}

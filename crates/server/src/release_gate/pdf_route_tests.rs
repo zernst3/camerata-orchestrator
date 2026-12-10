@@ -89,6 +89,7 @@ fn confirm_node() -> (String, NewDecisionReq) {
     (
         node.clone(),
         NewDecisionReq {
+            replaces: None,
             ruling_scope: None,
             scope: Scope::Node(node),
             key: String::new(),

@@ -632,7 +632,13 @@ pub(crate) async fn post_merge(
             );
         }
     }
+    // A merge on a moved row with a stale decision waiting replaces it and says so in its
+    // record, as a decision through `/decisions` does (#798).
+    let replaces = crate::decisions::routes::pending_stale(&state, &id, &latest)
+        .get(req.key.trim())
+        .cloned();
     let decision = NewDecisionReq {
+        replaces,
         ruling_scope: None,
         scope: Scope::Site,
         key: req.key.clone(),

@@ -7116,6 +7116,113 @@ one project with another project's ids. UI: `crates/ui/src/cockpit/review_shell/
 then the rerun after the code moved, so the earlier inspection holds nothing and its page shows
 **Export product**, which the test presses and the server refuses.
 
+### Nothing arrives or leaves under the pointer after a round trip (#799)
+
+#779 kept the undo bars in place when their window closed. #799 covers what arrives or leaves after
+the reviewer's own write, each of which could turn a quick second press into another decision:
+
+- **The detail's undo bar arriving.** Its slot (`site-detail-undo-slot`) is always the first thing
+  in the pane. With no bar it holds an invisible one of the same parts (`.pane-undo.pane-kept`,
+  `aria-hidden`, its button `tabindex="-1"`), so the bar's arrival after a write moves neither the
+  head's Code and Stack buttons nor anything under them. Long words are cut with an ellipsis (the
+  whole text is in the `title`), never wrapped onto a second line.
+- **The detail's notice arriving.** It is drawn under the decision buttons, beside the replaces
+  line, not above the fields.
+- **The dock above the columns and the offer a group decision leaves.** `UndoDock`
+  (`crates/ui/src/cockpit/tree.rs`, used by the Tree and the Escalations lane) is always drawn,
+  one bar high, with an invisible bar when there is none. `KeptOfferBar` is its child and sits
+  beside the bar, not under it; the dock's buttons never wrap.
+- **Lines leaving on the reload.** `PaneMemory` (`crates/ui-core/src/edits/anchor.rs`) remembers
+  what the pane drew for the site it shows: the held line, each stale edit's line, the stale
+  decision's words and buttons and the head's chips. When the reload after a decision, a Reapply or
+  a Discard drops one, the view draws its room instead, invisible and inert (`.pane-kept`, the
+  words taken from a `data-label` attribute by CSS so no reader, copy or text search finds them,
+  the buttons out of the tab order), until the pane opens another site. The stale decision's room
+  shares a grid cell with the decision's new words, so the line keeps the taller of the two.
+  The memory belongs to the lane, not the pane: `DetailCtl` holds it (`PaneRoom`, a `CopyValue`,
+  so writing to it re-renders nothing) and hands it to the pane in `DetailPanel.room`. The reload
+  after a write can leave the lane with no focused site for a moment, which unmounts the pane; a
+  memory the pane held was lost with it, the head lost a chip's line and the browser's scroll
+  anchoring moved the whole pane on a scrolled page.
+- **The table and the pane leaving during the reload.** `TreeState::reload_under`
+  (`crates/ui-core/src/tree/state.rs`) used to drop the rows of every open sub-group under the
+  written node until the new page came in. For that moment the table gave way to "Loading sites"
+  and the pane to "Select a node or a site.", the page grew shorter, the browser pulled a scrolled
+  view back up and every control moved. It now keeps the rows and marks the entry `refreshing`:
+  `SiteTable` draws the rows it has, shows no "Loading the next sites" line and keeps the "Show
+  more" button in its place (a press asks for nothing while the page is loading). `apply_page`
+  replaces the rows and `apply_failure` clears the mark.
+
+`.pane-kept` is `visibility: hidden; pointer-events: none`. Not covered: a field value whose
+height changes with the edit it shows, a chip or line that arrives with new words and a decision
+text that grows longer than the stale words it replaced.
+
+Tests: `crates/ui-core/src/edits/anchor.rs` (what `PaneMemory` keeps), the real components in
+`crates/ui/src/cockpit/site_detail/anchor_tests.rs` and the click-throughs in
+`crates/ui/tests/clickthrough/anchor.rs`, which read the top of the Code door, the Headline's edit
+button, every decision button and the first table row before the press and once the reload has
+settled, for the undo bar and the stale edit (Reapply), the notice (Discard), the dock with the kept
+offer (Confirm all), the held line (Confirmed on a held critical row) and the stale decision
+(Confirmed on a moved row). A sixth watches the page while the reload after a decision runs and
+fails if the table or the pane leaves it, or a loading or empty line arrives;
+`a_reload_keeps_the_rows_on_screen_until_the_new_page_lands` in `crates/ui-core/src/tree/state.rs`
+checks the state the same way. `pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere`
+in `crates/ui/tests/clickthrough.rs` reads the bar's place once the first press has landed: the
+harness scrolls a target to the middle of the view before it presses, and the second press of a
+double click lands where the pointer is after that scroll.
+
+### A fresh decision names the stale decision it replaces (#798)
+
+A moved row shows a decision of its old key as stale (`apply_to` in
+`crates/server/src/decisions/apply.rs`, D10). A decision on the new key used to hide it with no record of the link: the
+earlier decision was retired silently. The server now writes the link on every decision that lands
+on a row with a stale decision waiting:
+
+- `decide` in `crates/server/src/decisions/routes.rs` works out the pending stale decisions of the
+  latest run (`pending_stale`: `apply_to` over the tree with the moved links, key to the stale
+  record's id) before it records. A site decision stores `replaces: <stale id>`
+  (`DecisionStore::record_site` refuses an id that names no live record). A group or Fix decision
+  stores it on each per-site record it writes (`record_node_replacing`). The reply's `replaced`
+  counts the records that replace one (0 or 1 for a site, up to `inherited_count` for a group).
+- The app sends what the row showed: `NewDecisionReq.replaces`, filled from `row.stale_decision` by
+  `decision_request` (`crates/ui-core/src/edits.rs`). It is a cross-check, not the source: the
+  server records its own answer, and when the request names a stale decision that is no longer the
+  one waiting on the row it refuses with 409 `replaces_changed` and records nothing (fail closed).
+  A request that names none is recorded with the server's link. The code and its words are
+  `REPLACES_CHANGED_CODE` and `REPLACES_CHANGED_MESSAGE` in `crates/api-types/src/decisions.rs`;
+  `refusal_message` (`crates/ui/src/review_io.rs`) answers the shared words for that code.
+- On that refusal the lane reads its rows again (`read_again_after` in
+  `crates/ui-core/src/edits/replaces.rs`): the Tree's and the Escalations lane's site decision and
+  their stacked decisions (`RulingsDone::reads_again`) call the lane's `after_write`, and the
+  detail's own writes (merge, Reapply of a stale decision) call `on_changed`, which is the same
+  callback. Without it the row kept its out-of-date stale decision and every later press sent the
+  same `replaces` and was refused again. Any other refusal leaves the rows as they are.
+- The merge route (`post_merge` in `crates/server/src/edits/routes.rs`) writes a Merged-into
+  decision with the same link from `pending_stale`, so no route that writes a site decision
+  retires a stale one silently.
+- The earlier record stays in the file with its reason; the stale chip goes as before.
+- `GET /review/sites` fills `DecisionView.replaces` (`ReplacedDecisionView`: id, state, reason,
+  `decided_at`) from the live record the decision names (`decision_of` in
+  `crates/server/src/review_view/rows.rs`).
+- The app's words come from `crates/ui-core/src/edits/replaces.rs`: the bar of a site decision
+  ("1 row confirmed. It replaces the earlier False positive of 11-05."), a group's
+  ("12 rows confirmed. 3 of them replace an earlier decision.") and the detail's line under the
+  decision buttons ("Replaces the earlier Confirmed of 11-05: <reason>." or "no reason given.").
+  The stacked view's checked cards are posted one by one (`post_rulings` in `site_detail.rs`,
+  through the bridge's `decide_rows`) and say the count once at the end.
+- **Reapply** posts through the same route, so its record carries the link too. **Discard** revokes
+  the stale record as before and writes nothing new.
+
+`PostDecisionsReq::Decide` is boxed: the request with `replaces` is several times the size of a
+migration. The wire format is unchanged. Tests: `crates/server/src/decisions/replaces_tests.rs`
+(store, the decisions route and the merge route), `crates/ui/src/cockpit/tree/replaces_tests.rs`
+(the real tree lane: press Confirmed, the request names the stale id, the bar and the detail say
+what was replaced; a `replaces_changed` refusal reads the lane again and another refusal does not;
+Confirm all on a sub-group says how many rows replaced one),
+`a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar` in
+`crates/ui/src/cockpit/queue/ruling_tests.rs` (the Escalations lane's place ruling) and the
+click-through `a_fresh_decision_on_a_moved_row_names_the_one_it_replaces_and_moves_nothing`.
+
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
 > Added 2026-11-18. Source: `crates/cli/src/main.rs` (the clap definitions and their help text) and

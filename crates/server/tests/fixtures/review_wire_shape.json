@@ -178,6 +178,7 @@
             "inherited_from": "string",
             "needed_me": "null",
             "reason": "string",
+            "replaces": "null",
             "scope": "string",
             "state": "string"
           },
@@ -314,6 +315,7 @@
             "inherited_from": "null",
             "needed_me": "null",
             "reason": "string",
+            "replaces": "null",
             "scope": "string",
             "state": "string"
           },
@@ -815,6 +817,7 @@
           "inherited_from": "null",
           "needed_me": "null",
           "reason": "string",
+          "replaces": "null",
           "scope": "string",
           "state": "string"
         },
@@ -942,6 +945,7 @@
           "inherited_from": "null",
           "needed_me": "null",
           "reason": "string",
+          "replaces": "null",
           "scope": "string",
           "state": "string"
         },
