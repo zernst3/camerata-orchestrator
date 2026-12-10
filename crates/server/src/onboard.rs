@@ -2646,11 +2646,11 @@ pub async fn audit_repos_with_llm_controlled(
     ));
     let meter = std::sync::Arc::new(crate::ai_audit::UsageMeter::with_controls(controls.clone()));
     // The cost checkpoint reaches the job state the UI polls.
+    // Every call the meter records also counts as activity on the job, so the stall warning
+    // reads the run's real progress, the agent finder's included (#195), and the calls that skip
+    // the shared model client reach the app's usage meter (#197).
     if let Some((jobs, id)) = job {
-        let (jobs, id) = (jobs.clone(), id.to_string());
-        meter.set_job_sink(crate::cost_checkpoint::CheckpointSink::new(move |cp| {
-            jobs.set_cost_checkpoint(&id, cp.clone());
-        }));
+        meter.follow_job(jobs, id);
     }
     // Wave C: the clone-candidate judge's verdict cache. Seeded from the prior manifest even when
     // that manifest is not usable as an AI baseline (verdicts are keyed by the content of the

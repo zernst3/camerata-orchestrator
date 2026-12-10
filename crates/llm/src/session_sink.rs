@@ -144,6 +144,18 @@ impl SessionSink {
             .cloned()
     }
 
+    /// The records kept for the call `session_id` from position `from` on (0 = the first),
+    /// oldest first. Empty when there are none past `from`. For a caller that watches a call
+    /// while it runs and reads each record once.
+    pub fn stream_lines_since(&self, session_id: &str, from: usize) -> Vec<String> {
+        self.streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+            .map(|lines| lines.iter().skip(from).cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// Record one spawned session. A poisoned lock is recovered, never dropped: losing an id
     /// would leave a client's prompt on disk after "delete".
     pub fn record(&self, session: ModelSession) {

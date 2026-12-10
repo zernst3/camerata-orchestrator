@@ -1353,13 +1353,34 @@ impl Stack {
     /// around the recorded judgments is refused at the harness's proxy, so it never reaches the
     /// meter, and the proxy is where it shows.
     pub fn assert_no_model_calls(&self) {
+        // The usage meter counts the replies of the finder and of the batch rows (#197), and in a
+        // whole-app stack the recorded judgments give those. Each recorded answer is exactly one
+        // call on the meter, so the count stays exact: one more is a real call.
+        let recorded = match &self._server {
+            Server::InProcess(s) => {
+                s.finder.turns.load(std::sync::atomic::Ordering::SeqCst)
+                    + s.batches
+                        .accepted
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .len()
+            }
+            Server::Process(_) => 0,
+        };
         let usage = get_json(&format!("{}/api/usage", self.server));
-        assert_eq!(usage["calls"], json!(0), "a model was called: {usage}");
         assert_eq!(
-            usage["input_tokens"],
-            json!(0),
-            "tokens were spent: {usage}"
+            usage["calls"],
+            json!(recorded),
+            "the usage meter counts a call that no recorded answer gave, so a model was called \
+             ({recorded} recorded answers): {usage}"
         );
+        if recorded == 0 {
+            assert_eq!(
+                usage["input_tokens"],
+                json!(0),
+                "tokens were spent: {usage}"
+            );
+        }
         if let Server::InProcess(server) = &self._server {
             let (after_open, during_seed) = server.provider_connections();
             assert!(

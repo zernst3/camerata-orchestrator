@@ -67,6 +67,13 @@ name = "clickthrough_finish_deleting"
 path = "tests/clickthrough_finish_deleting.rs"
 required-features = ["liveview-review"]
 
+# #195, #197 and #198: the live scan view while an inspection started by a click runs. Its own
+# binary, so it adds no lines to tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_live_scan_view"
+path = "tests/clickthrough_live_scan_view.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"
