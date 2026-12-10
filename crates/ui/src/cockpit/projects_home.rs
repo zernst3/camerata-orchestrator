@@ -611,6 +611,11 @@ pub(super) fn ProjectsHome() -> Element {
                         "Import project (JSON)…"
                     }
                 }
+
+                // Saved command line runs no project lists (#906), with their Delete source.
+                super::outside_runs::OutsideRunsPanel {
+                    projects: list.iter().map(|p| (p.id.clone(), p.name.clone())).collect::<Vec<_>>(),
+                }
             }
         }
     }

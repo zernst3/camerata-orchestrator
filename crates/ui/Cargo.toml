@@ -67,6 +67,13 @@ name = "clickthrough_run_delete_source"
 path = "tests/clickthrough_run_delete_source.rs"
 required-features = ["liveview-review"]
 
+# #906: the Projects home's list of command line runs outside every project, and Delete source
+# from it. Its own binary, for the same reason.
+[[test]]
+name = "clickthrough_outside_runs"
+path = "tests/clickthrough_outside_runs.rs"
+required-features = ["liveview-review"]
+
 # #889: "Finish deleting" on the card of a repo whose deletion left a session file. Its own binary,
 # for the same reason.
 [[test]]

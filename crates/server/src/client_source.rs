@@ -36,6 +36,7 @@ pub mod git_requirement;
 pub mod guard;
 pub mod handlers;
 pub mod ops;
+pub mod outside_runs;
 pub mod purge;
 pub mod read;
 pub mod records;
@@ -65,6 +66,8 @@ mod guard_tests;
 mod list_lock_race_tests;
 #[cfg(test)]
 mod list_reread_tests;
+#[cfg(test)]
+mod outside_runs_tests;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]
