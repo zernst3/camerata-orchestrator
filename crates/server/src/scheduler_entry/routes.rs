@@ -33,10 +33,19 @@ async fn on_pool<T: Send + 'static>(
         })
 }
 
-fn answer(outcome: Result<SchedulerEntryView, (String, SchedulerEntryView)>) -> Response {
+/// The row after a done install or removal, or `409` with the refusal's sentence and the row as
+/// it is after it.
+fn answer(host: &SchedulerHost, outcome: Result<SchedulerEntryView, String>) -> Response {
     match outcome {
         Ok(view) => Json(view).into_response(),
-        Err((error, view)) => (StatusCode::CONFLICT, Json(Refused { error, view })).into_response(),
+        Err(error) => (
+            StatusCode::CONFLICT,
+            Json(Refused {
+                error,
+                view: host.view(),
+            }),
+        )
+            .into_response(),
     }
 }
 
@@ -55,26 +64,17 @@ pub(crate) async fn install_entry(
     State(state): State<AppState>,
     Json(req): Json<InstallReq>,
 ) -> Response {
-    let outcome = on_pool(&state, move |host| {
-        host.install(&req.shown_text)
-            .map_err(|error| (error, host.view()))
+    on_pool(&state, move |host| {
+        answer(host, host.install(&req.shown_text))
     })
-    .await;
-    match outcome {
-        Ok(outcome) => answer(outcome),
-        Err(resp) => resp,
-    }
+    .await
+    .unwrap_or_else(|resp| resp)
 }
 
 /// `POST /api/schedule/scheduler-entry/remove`: unregister the entry and delete its file. Only
 /// the owner's click on **Remove** in the question sends it.
 pub(crate) async fn remove_entry(State(state): State<AppState>) -> Response {
-    let outcome = on_pool(&state, |host| {
-        host.remove().map_err(|error| (error, host.view()))
-    })
-    .await;
-    match outcome {
-        Ok(outcome) => answer(outcome),
-        Err(resp) => resp,
-    }
+    on_pool(&state, |host| answer(host, host.remove()))
+        .await
+        .unwrap_or_else(|resp| resp)
 }
