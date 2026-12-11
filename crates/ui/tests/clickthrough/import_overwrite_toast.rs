@@ -75,6 +75,19 @@ fn the_changed_limits_toast_outlives_an_ordinary_toast_and_closes_from_the_keybo
         stack.page_text()
     );
 
+    // A screen reader announces it: the host is a polite live region and the toast is inside it.
+    let announced = stack.js_bool(&format!(
+        "(() => {{ const h = document.querySelector('.toast-host'); \
+         if (!h || h.getAttribute('aria-live') !== 'polite') return false; \
+         const t = [...document.querySelectorAll('.toast')].find(e => \
+         e.textContent.includes({})); return !!t && h.contains(t); }})()",
+        js_str(CHANGED)
+    ));
+    assert!(
+        announced,
+        "the changed-limits toast sits in a polite live region"
+    );
+
     // Its dismiss control is a named button in the tab order; Enter on it closes the toast.
     let focused = stack.js_bool(&format!(
         "(() => {{ const t = [...document.querySelectorAll('.toast')].find(e => \

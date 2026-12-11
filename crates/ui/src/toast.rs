@@ -111,6 +111,50 @@ pub fn ToastHost() -> Element {
     }
 }
 
+/// Test helper: the rendered toast host is a polite live region that announces each new card,
+/// and `text` is drawn inside it (not elsewhere on the page). `Err` says what is missing.
+#[cfg(test)]
+pub(crate) fn live_host_holding(html: &str, text: &str) -> Result<(), String> {
+    let start = html
+        .find("<div class=\"toast-host\"")
+        .ok_or_else(|| format!("no toast host in {html}"))?;
+    let open_end = start
+        + html[start..]
+            .find('>')
+            .ok_or_else(|| "the toast host tag never closes".to_string())?;
+    let open = &html[start..=open_end];
+    for attr in ["aria-live=\"polite\"", "aria-relevant=\"additions\""] {
+        if !open.contains(attr) {
+            return Err(format!("the toast host lacks {attr}: {open}"));
+        }
+    }
+    // Walk the nested divs to the host's own closing tag.
+    let mut depth = 1usize;
+    let mut at = open_end + 1;
+    while depth > 0 {
+        let next_open = html[at..].find("<div").map(|i| at + i);
+        let next_close = html[at..]
+            .find("</div>")
+            .map(|i| at + i)
+            .ok_or_else(|| "the toast host never closes".to_string())?;
+        match next_open {
+            Some(o) if o < next_close => {
+                depth += 1;
+                at = o + 4;
+            }
+            _ => {
+                depth -= 1;
+                at = next_close + 6;
+            }
+        }
+    }
+    if html[open_end..at].contains(text) {
+        Ok(())
+    } else {
+        Err(format!("{text:?} is not inside the toast host: {}", &html[start..at]))
+    }
+}
+
 /// How long a timed toast stays before auto-dismissing, from `CAMERATA_UI_TOAST_SECS`
 /// (default 10s). Applies to every [`ToastLife::Timed`] toast so a burst of story
 /// updates self-clears rather than piling up; the close X dismisses early.
@@ -676,6 +720,10 @@ mod tests {
         assert!(!html.contains("an ordinary toast"), "{html}");
         assert!(html.contains("aria-label=\"Dismiss\""), "{html}");
         assert!(html.contains("type=\"button\""), "{html}");
+        // A screen reader announces it: the host is a polite live region and the list is in it.
+        if let Err(why) = live_host_holding(&html, "a list to read") {
+            panic!("the toast that waits for a dismiss is announced: {why}");
+        }
     }
 
     fn toast(id: u64, life: ToastLife) -> Toast {

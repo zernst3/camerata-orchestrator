@@ -192,6 +192,9 @@ async fn the_changed_limits_toast_stays_past_the_timeout_and_closes_on_dismiss()
         html.contains("aria-label=\"Dismiss\""),
         "it carries a named dismiss control: {html}"
     );
+    if let Err(why) = crate::toast::live_host_holding(&html, CHANGED) {
+        panic!("a screen reader announces the changed-limits toast: {why}");
+    }
 
     click(&vdom, w.mark("toast-dismiss"));
     pump(&mut vdom, &mut w, 200).await;
