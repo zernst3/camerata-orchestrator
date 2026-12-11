@@ -102,8 +102,9 @@ fn the_rows_with_a_second_page_are_the_ones_read_from_two_pages() {
     assert_eq!(
         rows,
         vec![
-            // OpenAI's main page read again for the image, audio and moderation methods (#836).
-            (SdkLang::Ecma, "openai", 2),
+            // OpenAI's main page read again for the image, audio and moderation methods (#836),
+            // and its videos source for the one video method that takes a model (#998).
+            (SdkLang::Ecma, "openai", 3),
             (SdkLang::Python, "openai", 1),
             // The Bedrock row's second page is its Mantle client's source.
             (SdkLang::Ecma, "@anthropic-ai/bedrock-sdk", 2),
@@ -117,9 +118,11 @@ fn the_rows_with_a_second_page_are_the_ones_read_from_two_pages() {
             // The image, audio and moderation methods each read from the SDK's own page (#836).
             (SdkLang::Ecma, "@google/genai", 1),
             (SdkLang::Python, "google.genai", 1),
-            (SdkLang::Ecma, "@mistralai/mistralai", 3),
-            (SdkLang::Python, "mistralai", 4),
-            (SdkLang::Ecma, "ai", 3),
+            // The OCR page of each Mistral SDK, the Python source for its `_async` twin, and
+            // the Vercel AI SDK's video directory (#998).
+            (SdkLang::Ecma, "@mistralai/mistralai", 4),
+            (SdkLang::Python, "mistralai", 6),
+            (SdkLang::Ecma, "ai", 4),
         ]
     );
 }
