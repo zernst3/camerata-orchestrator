@@ -110,13 +110,20 @@ fn every_action_in_every_workflow_is_pinned_by_full_commit_sha_with_its_version(
             }
         }
     }
-    assert!(problems.is_empty(), "unpinned actions:\n{}", problems.join("\n"));
+    assert!(
+        problems.is_empty(),
+        "unpinned actions:\n{}",
+        problems.join("\n")
+    );
 }
 
 #[test]
 fn the_pin_check_refuses_a_tag_a_short_sha_and_a_sha_with_no_version() {
     let sha = "11d5960a326750d5838078e36cf38b85af677262";
-    assert_eq!(pin_problem(&format!("- uses: actions/checkout@{sha} # v4.4.0")), None);
+    assert_eq!(
+        pin_problem(&format!("- uses: actions/checkout@{sha} # v4.4.0")),
+        None
+    );
     assert!(pin_problem("- uses: actions/checkout@v4").is_some());
     assert!(pin_problem("- uses: actions/checkout@11d5960 # v4.4.0").is_some());
     assert!(pin_problem(&format!("- uses: actions/checkout@{sha}")).is_some());
@@ -172,7 +179,9 @@ fn the_macos_ui_checks_run_on_every_pull_request_into_main_and_the_integration_b
         );
     }
     assert!(
-        !code.iter().any(|l| l.contains("paths:") || l.contains("paths-ignore:")),
+        !code
+            .iter()
+            .any(|l| l.contains("paths:") || l.contains("paths-ignore:")),
         "the macOS UI checks run on every pull request; a path filter would let one pass unchecked"
     );
 }
@@ -257,4 +266,52 @@ fn the_ci_chrome_is_the_major_version_and_platform_the_baselines_were_approved_w
         sha.len() == 64 && sha.chars().all(|c| c.is_ascii_hexdigit()),
         "CHROME_SHA256 {sha:?} is not a SHA-256"
     );
+}
+
+#[test]
+fn the_click_through_runner_installs_the_pinned_typst_the_exports_render_with() {
+    let text = ui_macos();
+    let code: String = code_lines(&text)
+        .map(|(_, l)| l)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let job = code
+        .find("clickthrough:")
+        .expect("ui-macos.yml has no clickthrough job");
+    let typst = code[job..]
+        .find("./scripts/ci-install-typst.sh")
+        .expect("the click-through job does not install the pinned typst");
+    let suite = code[job..].find("./scripts/clickthrough.sh").unwrap();
+    assert!(
+        typst < suite,
+        "typst must be installed before the click-through suite runs"
+    );
+}
+
+#[test]
+fn the_ci_typst_checksums_are_the_products_own_pins() {
+    let root = workspace_root();
+    let script = fs::read_to_string(root.join("scripts/ci-install-typst.sh")).unwrap();
+    let pins = fs::read_to_string(root.join("crates/server/src/pinned_tools/pins.rs")).unwrap();
+    for target in [
+        "typst-x86_64-unknown-linux-musl",
+        "typst-aarch64-apple-darwin",
+    ] {
+        let in_script = script
+            .split(&format!("TYPST_TARGET=\"{target}\""))
+            .nth(1)
+            .and_then(|rest| rest.split("TYPST_SHA256=\"").nth(1))
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_else(|| panic!("scripts/ci-install-typst.sh has no checksum for {target}"));
+        let in_pins = pins
+            .split(&format!("{target}.tar.xz\""))
+            .nth(1)
+            .and_then(|rest| rest.split("sha256: \"").nth(1))
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_else(|| panic!("pins.rs has no pin for {target}"));
+        assert_eq!(
+            in_script, in_pins,
+            "scripts/ci-install-typst.sh and the product's pin disagree on {target}"
+        );
+    }
 }

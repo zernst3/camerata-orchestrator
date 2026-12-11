@@ -59,32 +59,66 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # A red check still saves the build, so the next push to the pull request starts warm.
+          cache-on-failure: true
       - name: Install the pinned Chrome for Testing
         run: ./scripts/ci-install-chrome.sh
       - name: Visual check
+        id: visual
         run: ./scripts/ci-gate.sh "Visual check" ./scripts/visual-check.sh
-      # The actual and diff PNGs of every image that differs, for review and, after review,
-      # re-approval (docs/UI_TESTING.md, "Approving baselines").
+      # The actual and diff PNGs of every image that differs, for review (docs/UI_TESTING.md,
+      # "Approving baselines").
       - name: Upload the visual diffs
-        if: failure()
+        if: failure() && steps.visual.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: visual-diff
           path: target/visual-diff
           if-no-files-found: warn
           retention-days: 14
+      # The approval flow's half on the runner: the baselines scripts/visual-approve.sh writes from
+      # this runner's render, uploaded for review. The workflow never commits them (it cannot: the
+      # token reads only); a person reviews them against the diffs and commits them.
+      - name: Render this runner's baselines for review
+        id: approve
+        if: failure() && steps.visual.outcome == 'failure'
+        run: ./scripts/ci-gate.sh "Runner baselines" ./scripts/visual-approve.sh
+      - name: Upload this runner's baselines
+        if: failure() && steps.approve.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-approve
+          path: crates/ui/tests/visual/baselines
+          if-no-files-found: error
+          retention-days: 14
+      # Whether the runner renders the same commit the same way twice: the check again, against
+      # the baselines it just wrote. Diagnostic only; the job is already red.
+      - name: Check this runner reproduces its own render
+        id: reproduce
+        if: failure() && steps.approve.outcome == 'success'
+        run: ./scripts/ci-gate.sh "Runner reproduces its render" ./scripts/visual-check.sh
       - name: Point at the diffs
         if: failure()
+        env:
+          VISUAL: ${{ steps.visual.outcome }}
+          APPROVE: ${{ steps.approve.outcome }}
+          REPRODUCE: ${{ steps.reproduce.outcome }}
         run: |
           {
             echo '### Visual check failed'
             echo
-            if [ -d target/visual-diff ]; then
-              echo "The actual and diff PNGs of each changed image are in the \`visual-diff\` artifact of this run:"
-              echo
-              echo '```'
-              ls target/visual-diff
-              echo '```'
+            if [ "$VISUAL" = failure ]; then
+              echo "- \`visual-diff\`: the actual and diff PNGs of each image that differs from the committed baselines."
+              if [ "$APPROVE" = success ]; then
+                echo "- \`visual-approve\`: the baselines folder as this runner would approve it, for review."
+              else
+                echo "- This runner's baselines could not be rendered (step: $APPROVE)."
+              fi
+              case "$REPRODUCE" in
+                success) echo "- A second render on this runner matched the first exactly: the runner is deterministic." ;;
+                failure) echo "- A second render on this runner did NOT match the first: see that step's annotations." ;;
+              esac
             else
               echo 'No image was compared (the failure is before the comparison: see the annotations).'
             fi
@@ -108,7 +142,14 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # A red check still saves the build, so the next push to the pull request starts warm.
+          cache-on-failure: true
       - name: Install the pinned Chrome for Testing
         run: ./scripts/ci-install-chrome.sh
+      # The harness seeds the machine's typst as the pinned one, and the export tests read real
+      # PDFs; the same pinned typst 0.15.0 the Linux test jobs install (scripts/ci-install-typst.sh).
+      - name: Install typst (pinned)
+        run: ./scripts/ci-install-typst.sh
       - name: Click-through suite
         run: ./scripts/ci-gate.sh "Click-through suite" ./scripts/clickthrough.sh
