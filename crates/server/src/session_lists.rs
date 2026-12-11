@@ -162,7 +162,10 @@ mod tests {
             let err = sink_for_loose(project)
                 .try_record(session("a"))
                 .expect_err("no list to keep");
-            assert!(err.to_string().contains("no place to keep the list"), "{err}");
+            assert!(
+                err.to_string().contains("no place to keep the list"),
+                "{err}"
+            );
         }
     }
 
