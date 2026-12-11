@@ -12752,20 +12752,14 @@ Anthropic calls. `api_base_tests.rs` holds the guard to it: no production source
 address. `openrouter_url(`, `OPENROUTER_API_BASE`, `openai_url(` and `OPENAI_API_BASE` are send
 markers in the model input guard, as the Anthropic builder is.
 
-**Timing in the shared suite (#704, #629, #994).** The gate runs on busy machines (a 16 GB Mac at
-load 30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as
-much as what the code costs. New tests follow the three patterns below. A loose watchdog far above
-the expected time, which only stops a hang, is allowed (the 120 s bounds in
+**Timing in the shared suite (#704, #629, #994, #1021).** The gate runs on busy machines (a 16 GB
+Mac at load 30 to 110, shared CI runners), where a wall time measures how long a test waited for a
+core as much as what the code costs. New tests follow the three patterns below. A loose watchdog
+far above the expected time, which only stops a hang, is allowed (the 120 s bounds in
 `ai_only_tool_set_tests.rs` and `intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a
 300 ms probe deadline in the two `probe_deadline_tests.rs`, and the #994 watchdogs below). The
-checks #704, #629 and #994 named are converted. Tight wall-time checks remain elsewhere and are
-tracked in #1021, among them `key_reader.rs` and `cli_system_prompt_tests.rs` (under 6 s against a
-process the test started), `stream_tests.rs` (under 3 s), `rate_limit.rs` (four under 50 ms),
-`held_tree/tests.rs` (30,000 rows under 1.5 s), the operator stop `listener_tests.rs` and
-`inspect_stop_signal_e2e.rs` (under 10.5 s), `clickthrough/app_server.rs` (under 2 s), and the
-assertions of `Highlighted` at the 250 ms default budget in `highlight.rs`
-(`every_language_yields_keyword_string_and_comment_spans`) and `onboard/source_file.rs`. The #994
-conversions:
+checks #704, #629 and #994 named are converted, and so are the tight wall-time checks #1021
+tracked (the #1021 conversions below). The #994 conversions:
 
 - `highlight.rs`: "skipped quickly" (two 1 s bounds) is a work count. A per-thread count of
   tree-sitter parses (test builds only) shows the structural guard skips deep nesting and a
@@ -12879,6 +12873,10 @@ same patterns; none keeps a wall time, and each new check fails on the regressio
   tests): no change. Both already read within the tests' 600 s highlight budget
   (`TEST_HIGHLIGHT_BUDGET`, since #610), and `a_zero_highlight_budget_always_skips_and_keeps_the_text`
   holds `decorate` to the budget it is given.
+- `highlight.rs` (`every_language_yields_keyword_string_and_comment_spans` and four more tests that
+  read spans at the 250 ms default budget): they now highlight within the same 600 s
+  `TEST_HIGHLIGHT_BUDGET`, since their subject is what the highlighter marks, not how fast. `a_zero_budget_is_skipped_not_slow` and the watchdog test still
+  hold the budget, and the skip tests still go through `highlight` at the default.
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
