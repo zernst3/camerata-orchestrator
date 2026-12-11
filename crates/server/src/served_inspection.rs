@@ -79,6 +79,7 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
     route("GET", "/api/projects/:id/review/sites", Access::Read),
     route("GET", "/api/projects/:id/review/queue", Access::Read),
     route("GET", "/api/projects/:id/review/engine-check", Access::Read),
+    route("GET", "/api/projects/:id/review/ai", Access::Read),
     route(
         "POST",
         "/api/projects/:id/review/engine-check/:key",

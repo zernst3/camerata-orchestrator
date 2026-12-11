@@ -114,7 +114,6 @@ pub(crate) fn ReviewShell(
                                 button {
                                     key: "{tab.lane.slug()}",
                                     id: "review-lane-{tab.lane.slug()}",
-                                    "data-control": "lane-{tab.lane.slug()}",
                                     class: if tab.active { "triage-tab active" } else { "triage-tab" },
                                     role: "tab",
                                     "aria-selected": "{tab.active}",

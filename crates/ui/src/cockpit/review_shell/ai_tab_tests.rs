@@ -1,5 +1,5 @@
 //! #759: the AI lane is the sixth tab (key `6`), only on a run with AI use. The real shell host
-//! against a mock server: the tab, the key and a click on the tab; on a run with no AI use, no tab
+//! against a mock server: the tab and its key; on a run with no AI use, no tab
 //! and a key `6` that does nothing.
 
 use camerata_api_types::review_view::ReviewShellView;
@@ -82,15 +82,15 @@ async fn a_run_with_ai_use_has_the_ai_tab_sixth_and_key_6_opens_it() {
     page.press(LANE_TABS, "6");
     let html = page.until("the AI lane", |h| h.contains(SUMMARY)).await;
     assert!(
-        html.contains("id=\"review-lane-ai\" data-control=\"lane-ai\" class=\"triage-tab active\""),
+        html.contains("id=\"review-lane-ai\" class=\"triage-tab active\""),
         "the AI tab is the active one: {html}"
     );
     assert_eq!(ai_reads(&server).await, 1);
 
-    // Back to the tree with `1`, and to the AI lane again with a click on its tab.
+    // Back to the tree with `1`, then to the AI lane again with `6` (the click-through clicks the tab).
     page.press(LANE_TABS, "1");
     page.until("the tree again", |h| !h.contains(SUMMARY)).await;
-    page.click("lane-ai");
+    page.press(LANE_TABS, "6");
     page.until("the AI lane again", |h| h.contains(SUMMARY))
         .await;
 }
@@ -112,9 +112,7 @@ async fn a_run_with_no_ai_use_has_no_ai_tab_and_key_6_does_nothing() {
     page.pump(300).await;
     let html = dioxus_ssr::render(&page.vdom);
     assert!(
-        html.contains(
-            "id=\"review-lane-tree\" data-control=\"lane-tree\" class=\"triage-tab active\""
-        ),
+        html.contains("id=\"review-lane-tree\" class=\"triage-tab active\""),
         "the tree is still showing: {html}"
     );
     assert!(!html.contains(SUMMARY), "{html}");
