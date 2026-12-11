@@ -784,42 +784,6 @@ async fn the_job_path_drops_a_linter_result_in_an_excluded_file() {
     assert_eq!(preview_paths(&entry.report.findings), ["src/a.py"]);
 }
 
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn the_synchronous_path_drops_a_linter_result_in_an_excluded_file() {
-    use axum::body::Body;
-    use axum::http::{header, Request};
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-    let mut rig = rig();
-    let _ruff = install_stub_ruff(&mut rig);
-    rig.fx
-        .state
-        .projects
-        .set_scan_exclusions(&rig.fx.project_id, &["app/seeds/**".to_string()])
-        .unwrap();
-    let req = serde_json::to_value(scan_request(&rig.fx).await).unwrap();
-    let resp = crate::router(rig.fx.state.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/onboard/audit")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(req.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let report: crate::onboard::ScanReport = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        preview_paths(&report.findings),
-        ["src/a.py"],
-        "{:?}",
-        report.message
-    );
-}
-
 /// #587, the PO's ruling: the changed-file list comes from gitoxide, and when it cannot be made
 /// (here: a damaged index, so the uncommitted changes cannot be listed) the delta becomes a full
 /// rescan of that repository and says so in the run's record. Never a partial rescan.

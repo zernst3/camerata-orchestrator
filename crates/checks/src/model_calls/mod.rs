@@ -29,7 +29,10 @@
 //!   determined. A class the table does not list but that comes from a listed SDK's module or
 //!   npm scope (`AnthropicNext` from `@anthropic-ai/sdk`) is read against that SDK's rows, alone,
 //!   inline or sharing a variable with a listed client, with the provider not determined (#872).
-//!   A client assigned through Python's `global` or `nonlocal` is visible where that name lives;
+//!   A client assigned through Python's `global` or `nonlocal` is visible where that name lives.
+//!   A client made by a function the same file defines and returns (`const c = makeClient()`)
+//!   is followed to its class (#998). A method the table does not list, called on such a client
+//!   with a `model` key, is still an entry with the operation not determined (#998);
 //! - a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`,
 //!   `generateText({ model: openai("...") })`, `GenerativeModel("...")`);
 //! - a method whose path is a table method but whose client is made in another file
@@ -41,8 +44,12 @@
 //!
 //! Not read at all, so a model call there has no entry: plain HTTP calls to a model API with no
 //! SDK (#723 owns them), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter
-//! notebook cells (`.ipynb`) and the image, audio and moderation endpoints the table does not
-//! list (#836).
+//! notebook cells (`.ipynb`).
+//!
+//! A call on what a function imported from another file returns is never followed into that
+//! file: in both languages it is read by the call's shape (in Python since the EM ruling on
+//! #998's design note: an imported lowercase name is a function whose return is not known, an
+//! imported capitalised name a class that is not an SDK's, #872).
 //!
 //! # The model id
 //!
@@ -71,6 +78,7 @@
 //! the reason, for the coverage statement (#725).
 
 mod ecma;
+mod ecma_returns;
 mod ecma_values;
 mod ecma_writes;
 mod python;
