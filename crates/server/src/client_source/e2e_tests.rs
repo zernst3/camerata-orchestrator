@@ -453,60 +453,65 @@ async fn purge_completeness_no_client_file_remains_in_any_known_location() {
     }
 }
 
-/// A scan that holds its HTTP request open (the synchronous audit) is still a scan: while it
-/// reads the checkout, deleting that checkout is refused, and the claim is released when the
-/// request ends.
+/// While the app's scan job reads the checkout, deleting that checkout is refused, and the refusal
+/// lifts when the job ends. (Until #829 this was proven on the synchronous audit route, which held
+/// its request open; the job is the app's only scan start now.)
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn a_synchronous_audit_blocks_deletion_while_it_runs() {
+async fn a_running_audit_job_blocks_deletion_while_it_runs() {
     let rig = rig();
     let fx = &rig.fx;
     let pid = fx.project_id.clone();
-    // A model that takes its time, so the request is observably in flight.
+    // A model that takes its time, so the job is observably in flight.
     let slow = "#!/bin/sh\n[ \"$*\" = --version ] && { echo '2.1.321 (Claude Code)'; exit 0; }\ncat > /dev/null\nsleep 2\ncat \"$(dirname \"$0\")/empty.json\"\n";
     let claude = rig.tools.path().join("claude");
     std::fs::write(&claude, slow).unwrap();
 
-    let state = fx.state.clone();
-    let scan = tokio::spawn(async move {
-        call(
-            &state,
-            "POST",
-            "/api/onboard/audit",
-            serde_json::json!({
-                "repos": [REPO],
-                "rules": [{ "id": RULE, "directive": "one currency", "repos": [] }],
-                "run_ai_review": true,
-                "run_deterministic": false,
-            }),
-        )
-        .await
-    });
+    let (status, body) = call(
+        &fx.state,
+        "POST",
+        "/api/onboard/audit/start",
+        serde_json::json!({
+            "repos": [REPO],
+            "rules": [{ "id": RULE, "directive": "one currency", "repos": [] }],
+            "run_ai_review": true,
+            "run_deterministic": false,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let job_id = body["job_id"].as_str().expect("a job id").to_string();
 
-    let mut running = false;
-    for _ in 0..100 {
-        if fx.state.source_ops.scan_running(&pid) {
-            running = true;
+    // The job is past its start checks once its run is saved: it reads the checkout from here on.
+    let mut saved = false;
+    for _ in 0..200 {
+        if !crate::run_store::list_runs().is_empty() {
+            saved = true;
             break;
         }
+        let job = fx.state.jobs.get(&job_id).expect("the job exists");
+        assert_eq!(
+            job.status, "running",
+            "the job ended early: {:?}",
+            job.message
+        );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(
-        running,
-        "the synchronous audit registered as a running scan"
-    );
+    assert!(saved, "the job saved its run and is reading the checkout");
+    assert!(fx.state.jobs.has_running_for_project(&pid));
     let refusal = delete_source(&fx.state, &pid, REPO, &delete_request())
         .await
         .err()
-        .expect("deletion is refused while the audit reads the checkout");
+        .expect("deletion is refused while the job reads the checkout");
     assert_eq!(refusal.code, "scan_in_progress");
     assert!(fx.checkout.exists(), "nothing was touched");
 
-    let (status, _) = scan.await.unwrap();
-    assert_eq!(status, StatusCode::OK);
+    let job = crate::cockpit_resume_tests::finished(&fx.state, &job_id).await;
+    assert_ne!(job.status, "running");
     assert!(
-        !fx.state.source_ops.scan_running(&pid),
-        "the claim is released when the request ends"
+        !fx.state.jobs.has_running_for_project(&pid) && !fx.state.source_ops.scan_running(&pid),
+        "the refusal lifts when the job ends"
     );
 }
 

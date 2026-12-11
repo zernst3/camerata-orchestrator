@@ -12,7 +12,9 @@ use crate::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE;
 use crate::onboard::{Finding, ScanReport};
 use crate::report_export::{build_report_json, render_data_json, ReportOptions};
 
-fn package_with(report: ScanReport, options: &ReportOptions) -> ProductPackage {
+fn package_with(mut report: ScanReport, options: &ReportOptions) -> ProductPackage {
+    // A finished run's rule fit stage leaves a decision for every made-up id (#742).
+    crate::rule_fit::judge_every_id_no_fit(&mut report);
     let sealed = report.seal();
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),

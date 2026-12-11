@@ -9,7 +9,9 @@ use super::*;
 use crate::onboard::{Finding, ScanReport};
 use crate::report_export::{build_report_json, render_data_json};
 
-fn package_for(report: ScanReport) -> ProductPackage {
+fn package_for(mut report: ScanReport) -> ProductPackage {
+    // A finished run's rule fit stage leaves a decision for every made-up id (#742).
+    crate::rule_fit::judge_every_id_no_fit(&mut report);
     let sealed = report.seal();
     let options = client_options();
     let json = build_report_json(
@@ -148,9 +150,11 @@ fn real_rows_clear_the_content_check() {
 use crate::report_export::{finding_key, DispositionWire};
 
 fn package_with(
-    report: ScanReport,
+    mut report: ScanReport,
     dispositions: &HashMap<String, DispositionWire>,
 ) -> ProductPackage {
+    // A finished run's rule fit stage leaves a decision for every made-up id (#742).
+    crate::rule_fit::judge_every_id_no_fit(&mut report);
     let sealed = report.seal();
     let options = client_options();
     let json = build_report_json(
