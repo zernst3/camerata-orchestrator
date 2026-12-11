@@ -1,0 +1,345 @@
+//! The screenshots of the visual regression (#608): one Chrome per worker, driven over the DevTools
+//! protocol, photographs each gallery page once it is ready to be photographed.
+//!
+//! Before #608 every screenshot was its own `chrome --screenshot` launch. That command photographs
+//! the page the moment its `load` event fires, right after it resizes the window to the size asked
+//! for, with no wait for a frame at that size, and when Chrome cannot take the picture it writes
+//! no file and says why only on its own error output, which the test threw away. On a loaded Mac
+//! that failed twice (2026-11-27 and 2026-11-28, a different state each time) with nothing to say
+//! why. The gallery pages themselves hold nothing to wait for: no script (only the `-show-next`
+//! copy carries one, which runs while the page parses), no image, no lazy content, no web font
+//! that can load (every hostname is unresolvable, see visual.rs) and no animation (`FREEZE_STYLE`).
+//!
+//! The steps here are the ones that command takes, in its order and with its own calls (a new
+//! target, the page loaded to its `load` event, `Browser.setContentsSize` to the exact size,
+//! `Page.captureScreenshot` of a clip of that size at scale 1), so the pixels are the same, with
+//! one step added before the capture: the page must be ready ([`READY_JS`]). Chrome's own words
+//! are kept for any failure, with the step that failed.
+
+use std::fs::File;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use headless_chrome::protocol::cdp::{Browser as BrowserDomain, Emulation, Page, Target};
+use headless_chrome::{Browser, Tab};
+
+#[path = "../common/watchdog.rs"]
+mod watchdog;
+use watchdog::{watchdog, Killed};
+
+/// The watchdog shell's name in a process listing.
+const WATCHDOG: &str = "visual-capture-watchdog";
+
+/// How long one wait in the page for it to be ready may run before the test asks again (a
+/// DevTools call that runs longer than the client allows is cut off).
+const READY_STEP: Duration = Duration::from_secs(2);
+
+/// Ready to photograph: everything below holds. It returns JSON text: `{"ready": true}`, or
+/// `{"ready": false, "why": "..."}` naming the first that does not. It waits at most
+/// `READY_STEP`; the caller asks again until the page is ready or its time runs out.
+///  - the tab shows the page asked for (a `file:` address ending in its file name `name`), so the
+///    gate can never photograph `about:blank` or another page;
+///  - the page has loaded (`document.readyState` is `complete`);
+///  - every font the page uses has loaded (`document.fonts.ready`);
+///  - the viewport is the size asked for (the resize has been laid out);
+///  - two animation frames have run with the layout unchanged between them: the second runs
+///    after the first has been drawn, so a frame of the page at this size exists, and no layout
+///    was pending.
+const READY_JS: &str = r#"(async (w, h, step, name) => {
+  const late = new Promise((done) => setTimeout(() => done('late'), step));
+  const frame = () => new Promise((done) => requestAnimationFrame(() => done('frame')));
+  const say = (why) => JSON.stringify({ ready: false, why });
+  if (location.protocol !== 'file:' || !decodeURIComponent(location.pathname).endsWith('/' + name)) {
+    return say('the tab shows ' + location.href + ', not ' + name);
+  }
+  if (document.readyState !== 'complete') {
+    const loaded = new Promise((done) => addEventListener('load', () => done('loaded'), { once: true }));
+    if (await Promise.race([loaded, late]) === 'late') return say('the page has not finished loading');
+  }
+  if (await Promise.race([document.fonts.ready.then(() => 'fonts'), late]) === 'late') {
+    return say('a font is still loading');
+  }
+  if (innerWidth !== w || innerHeight !== h) {
+    await Promise.race([frame(), late]);
+    return say('the viewport is ' + innerWidth + ' by ' + innerHeight + ', not ' + w + ' by ' + h);
+  }
+  const layout = () => [document.documentElement.scrollWidth, document.documentElement.scrollHeight,
+    JSON.stringify(document.body ? document.body.getBoundingClientRect() : null)].join(' ');
+  const before = layout();
+  for (let i = 0; i < 2; i++) {
+    if (await Promise.race([frame(), late]) === 'late') return say('no frame was drawn');
+  }
+  if (layout() !== before) return say('the layout was still changing');
+  return JSON.stringify({ ready: true });
+})"#;
+
+/// `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>`: run every page N times slower than this machine can
+/// (Chrome's own CPU throttling), as a loaded machine does (#608). Unset, or below 2, full speed. A
+/// value that is not a number fails the run: a slowdown asked for and not applied proves nothing.
+pub fn cpu_slowdown_from_env() -> Option<f64> {
+    let raw = std::env::var("CAMERATA_VISUAL_CPU_SLOWDOWN").ok()?;
+    let rate: f64 = raw.trim().parse().unwrap_or_else(|_| {
+        panic!("CAMERATA_VISUAL_CPU_SLOWDOWN is {raw:?}, not a number (try 20)")
+    });
+    (rate >= 2.0).then_some(rate)
+}
+
+/// One headless Chrome, up for as many screenshots as its worker takes. Killed on drop, and by its
+/// watchdog if the test process is killed before the drop can run: Chrome does not exit when its
+/// DevTools client goes away, so without one a stopped run would leave it up for good (#775).
+pub struct Chrome {
+    browser: Browser,
+    child: Child,
+    /// Chrome's own error output, kept for the failure messages.
+    log: PathBuf,
+    /// How much slower than the machine every page runs ([`cpu_slowdown_from_env`]).
+    slowdown: Option<f64>,
+    /// How long one step (the launch, a page's load and readiness, the capture) may take.
+    patience: Duration,
+    /// Kills Chrome and every process started with its profile folder once this test process is
+    /// gone. Dropped last, after Chrome itself.
+    _watch: Killed,
+}
+
+impl Chrome {
+    /// Start `chrome` headless with the flags every screenshot has always had (see visual.rs) and
+    /// the DevTools protocol on a free port, in a fresh `profile` folder, its error output in
+    /// `log`. Waits at most `patience` for it to say where its DevTools are.
+    pub fn launch(
+        chrome: &Path,
+        profile: &Path,
+        log: &Path,
+        slowdown: Option<f64>,
+        patience: Duration,
+    ) -> Result<Self, String> {
+        let _ = std::fs::remove_dir_all(profile);
+        // The watchdog is up before Chrome is: if this process dies between the two, the profile
+        // folder still names every Chrome process to kill.
+        let early_watch = watchdog(WATCHDOG, &[], profile);
+        let err =
+            File::create(log).map_err(|e| format!("could not write {}: {e}", log.display()))?;
+        // not a Camerata binary: Chrome.
+        let child = Command::new(chrome)
+            .args([
+                "--headless=new",
+                "--disable-gpu",
+                "--hide-scrollbars",
+                "--no-first-run",
+                "--no-default-browser-check",
+                // Pages must not depend on the network (see visual.rs).
+                "--host-resolver-rules=MAP * ~NOTFOUND",
+                "--force-device-scale-factor=1",
+                // No startup copy of the app bundle: parallel launches race on it (visual.rs).
+                "--disable-features=MacAppCodeSignClone",
+                "--remote-debugging-port=0",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(err)
+            .spawn()
+            .map_err(|e| format!("Chrome did not start: {e}"))?;
+        let watch = watchdog(WATCHDOG, &[child.id()], profile);
+        drop(early_watch);
+        // Killed on every early return from here on (before the watchdog, which drops after it).
+        let mut guard = ChildGuard(Some(child));
+        let url = wait_for_devtools(log, patience, guard.0.as_mut())?;
+        let browser = Browser::connect_with_timeout(url, patience * 4)
+            .map_err(|e| format!("could not connect to Chrome's DevTools: {e}"))?;
+        let child = guard.0.take().ok_or("Chrome was lost")?;
+        Ok(Self {
+            browser,
+            child,
+            log: log.to_path_buf(),
+            slowdown,
+            patience,
+            _watch: watch,
+        })
+    }
+
+    /// Photograph `page` at `width` by `height` into `out` (a PNG), in a new tab, once it is ready
+    /// ([`READY_JS`]). The tab is closed after. A failure says which step failed and why, in
+    /// Chrome's words where Chrome gave any.
+    pub fn shoot(&self, page: &Path, width: u32, height: u32, out: &Path) -> Result<(), String> {
+        let tab = self
+            .browser
+            .new_tab_with_options(Target::CreateTarget {
+                url: "about:blank".to_string(),
+                left: None,
+                top: None,
+                width: Some(width),
+                height: Some(height),
+                window_state: None,
+                browser_context_id: None,
+                enable_begin_frame_control: None,
+                new_window: Some(true),
+                background: None,
+                for_tab: None,
+                hidden: None,
+            })
+            .map_err(|e| self.said("opening a tab", &e.to_string()))?;
+        let shot = self.shoot_in(&tab, page, width, height);
+        let _ = tab.close_target();
+        let png = shot?;
+        std::fs::write(out, png).map_err(|e| format!("could not write {}: {e}", out.display()))
+    }
+
+    fn shoot_in(
+        &self,
+        tab: &Arc<Tab>,
+        page: &Path,
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, String> {
+        tab.set_default_timeout(self.patience);
+        if let Some(rate) = self.slowdown {
+            tab.call_method(Emulation::SetCPUThrottlingRate { rate })
+                .map_err(|e| self.said("slowing the page", &e.to_string()))?;
+        }
+        tab.navigate_to(&format!("file://{}", page.display()))
+            .map_err(|e| self.said("loading the page", &e.to_string()))?;
+        // The window's contents at exactly the size asked for, as `--screenshot` does.
+        let window = tab
+            .call_method(BrowserDomain::GetWindowForTarget { target_id: None })
+            .map_err(|e| self.said("finding the tab's window", &e.to_string()))?;
+        tab.call_method(BrowserDomain::SetContentsSize {
+            window_id: window.window_id,
+            width: Some(width),
+            height: Some(height),
+        })
+        .map_err(|e| self.said("sizing the window", &e.to_string()))?;
+        self.wait_until_ready(tab, page, width, height)?;
+        tab.capture_screenshot(
+            Page::CaptureScreenshotFormatOption::Png,
+            None,
+            Some(Page::Viewport {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(width),
+                height: f64::from(height),
+                scale: 1.0,
+            }),
+            true,
+        )
+        .map_err(|e| self.said("taking the screenshot", &e.to_string()))
+    }
+
+    /// Ask the tab whether it shows `page`, ready ([`READY_JS`]), until it does, for at most the
+    /// patience.
+    fn wait_until_ready(
+        &self,
+        tab: &Arc<Tab>,
+        page: &Path,
+        width: u32,
+        height: u32,
+    ) -> Result<(), String> {
+        let start = Instant::now();
+        let name = page
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let call = format!(
+            "{READY_JS}({width}, {height}, {}, {})",
+            READY_STEP.as_millis(),
+            serde_json::Value::String(name)
+        );
+        loop {
+            let answer = tab
+                .evaluate(&call, true)
+                .map_err(|e| self.said("asking the page whether it is ready", &e.to_string()))?;
+            let text = answer
+                .value
+                .as_ref()
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let seen: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            if seen["ready"] == serde_json::Value::Bool(true) {
+                return Ok(());
+            }
+            if start.elapsed() > self.patience {
+                let why = seen["why"].as_str().unwrap_or("the page did not answer");
+                return Err(format!(
+                    "the page was not ready to photograph after {:?}: {why}",
+                    self.patience
+                ));
+            }
+        }
+    }
+
+    /// `step` failed with Chrome's `error`, and the last lines Chrome wrote, if it has exited.
+    fn said(&self, step: &str, error: &str) -> String {
+        format!("{step} failed: {error}{}", last_words(&self.log))
+    }
+}
+
+/// Chrome is killed here; the watchdog, a field, is dropped after this runs.
+impl Drop for Chrome {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A Chrome process killed on drop unless it was taken.
+struct ChildGuard(Option<Child>);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Wait until Chrome writes `DevTools listening on ws://...` to `log`, for at most `patience`.
+/// Fails at once, with Chrome's last words, if it exits first.
+fn wait_for_devtools(
+    log: &Path,
+    patience: Duration,
+    child: Option<&mut Child>,
+) -> Result<String, String> {
+    let child = child.ok_or("Chrome was lost")?;
+    let start = Instant::now();
+    loop {
+        let mut text = String::new();
+        if let Ok(mut f) = File::open(log) {
+            let _ = f.read_to_string(&mut text);
+        }
+        if let Some(url) = text
+            .lines()
+            .find_map(|l| l.split("DevTools listening on ").nth(1))
+        {
+            return Ok(url.trim().to_string());
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(format!(
+                "Chrome exited ({status}) before it opened its DevTools{}",
+                last_words(log)
+            ));
+        }
+        if start.elapsed() > patience {
+            return Err(format!(
+                "Chrome did not open its DevTools within {patience:?}{}",
+                last_words(log)
+            ));
+        }
+        // The launch writes the line once; there is nothing else to wait on but the file.
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The last lines Chrome wrote to its error output, for a failure message (empty when none).
+fn last_words(log: &Path) -> String {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let tail = &lines[lines.len().saturating_sub(4)..];
+    format!(" (Chrome's last words: {})", tail.join(" | "))
+}

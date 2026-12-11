@@ -21,13 +21,33 @@
 //! font stack's local fallbacks. The baselines are therefore the local-font rendering on the
 //! platform recorded in `CHROME_VERSION`, not the Inter rendering an agent sees by hand.
 //!
+//! # Screenshots (#608)
+//!
+//! Each of `WORKERS` workers drives one headless Chrome over the DevTools protocol for its whole
+//! share of the states (`visual/capture.rs`), with the same flags and the same calls the old
+//! one-launch-per-screenshot `chrome --screenshot` made, so the pixels are the same (all 198
+//! images were checked identical to it). What changed: a page is photographed only once it is
+//! ready (loaded, its fonts loaded, the viewport at the size asked for, two animation frames run
+//! with the layout unchanged), never on a fixed sleep; a failure names the state, the step that
+//! failed and Chrome's own words; and a state that fails is tried once more on a fresh Chrome, as
+//! a failed launch was before. `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>` slows every page N times
+//! (Chrome's CPU throttling) to show the capture holds on a loaded machine. A page is photographed
+//! only once the tab shows it, so the gate can never photograph `about:blank`.
+//!
+//! A worker's Chrome stays up across screenshots, and Chrome does not exit when its DevTools
+//! client goes away, so each is watched as the click-through's are (#775,
+//! `common/watchdog.rs`): killed on drop, and by a watchdog shell in its own process group (with
+//! every process started with its profile folder) once the test process is gone, however it was
+//! stopped. No screenshot Chrome outlives a stopped run.
+//!
 //! # Parallel launches
 //!
 //! Chrome on macOS copies its own app bundle into a temporary folder at every start
 //! (`MacAppCodeSignClone`). With `WORKERS` launches at once those copies race, and a launch that
 //! loses dies at load time with a missing framework and a "quit unexpectedly" dialog on the
-//! desktop. Every screenshot launch therefore turns the copy off
+//! desktop. Every Chrome launch therefore turns the copy off
 //! (`--disable-features=MacAppCodeSignClone`); headless screenshots of local files do not need it.
+//! Each launch also gets a fresh profile folder.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -39,6 +59,10 @@ use std::time::{Duration, Instant};
 #[path = "visual/compare.rs"]
 mod compare;
 
+#[path = "visual/capture.rs"]
+mod capture;
+
+use capture::{cpu_slowdown_from_env, Chrome};
 use compare::*;
 
 /// The window-to-viewport bar this Chrome loses to its own chrome, in pixels, as measured by the
@@ -56,7 +80,8 @@ const EXPECTED_BAR: u32 = 0;
 /// Chrome processes run at once. The machine also builds Rust, so a few, not all cores.
 const WORKERS: usize = 4;
 
-/// One Chrome launch must finish inside this.
+/// One step of a screenshot (Chrome's launch, a page's load and readiness, the capture) must
+/// finish inside this.
 const CHROME_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// Measured on 2026-11-05 (Chrome 156.0.8078.80, macOS arm64, 112 images: 56 states at 1440 and
@@ -203,58 +228,73 @@ fn render_gallery(tag: &str) -> PathBuf {
     dir
 }
 
-/// Run one Chrome launch to completion or kill it at the timeout.
-fn run_chrome(
-    chrome: &Path,
-    profile: &Path,
-    page: &Path,
-    width: u32,
-    window: u32,
-    out: &Path,
-) -> bool {
-    // not a Camerata binary: Chrome.
-    let mut child = match Command::new(chrome)
-        .args([
-            "--headless=new",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--no-first-run",
-            "--no-default-browser-check",
-            // Pages must not depend on the network (see the module comment).
-            "--host-resolver-rules=MAP * ~NOTFOUND",
-            "--force-device-scale-factor=1",
-            // No startup copy of the app bundle: parallel launches race on it (module comment).
-            "--disable-features=MacAppCodeSignClone",
-        ])
-        .arg(format!("--user-data-dir={}", profile.display()))
-        .arg(format!("--window-size={width},{window}"))
-        .arg(format!("--screenshot={}", out.display()))
-        .arg(format!("file://{}", page.display()))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() > CHROME_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return false;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(_) => return false,
-        }
-    }
-    std::fs::metadata(out).is_ok_and(|m| m.len() > 0)
+/// The Chrome a worker photographs with: launched on first use, and again after a failure (a
+/// Chrome that failed once is not trusted with the next page). Each launch gets a fresh profile
+/// folder, so a launch never meets a profile another Chrome still holds.
+struct Worker<'a> {
+    chrome: &'a Path,
+    gallery: &'a Path,
+    name: String,
+    /// How much slower than the machine every page runs (`CAMERATA_VISUAL_CPU_SLOWDOWN`).
+    slowdown: Option<f64>,
+    launches: usize,
+    running: Option<Chrome>,
 }
 
-/// Screenshot `states` of a rendered gallery at every width into `shots`, a few Chromes at once.
-/// Returns the stems that could not be captured.
+impl<'a> Worker<'a> {
+    fn new(chrome: &'a Path, gallery: &'a Path, name: String, slowdown: Option<f64>) -> Self {
+        Self {
+            chrome,
+            gallery,
+            name,
+            slowdown,
+            launches: 0,
+            running: None,
+        }
+    }
+
+    /// Photograph `page` at `width` by `height` into `out` (see `capture.rs`).
+    fn shoot(&mut self, page: &Path, width: u32, height: u32, out: &Path) -> Result<(), String> {
+        if self.running.is_none() {
+            self.launches += 1;
+            let tag = format!("{}-{}", self.name, self.launches);
+            self.running = Some(Chrome::launch(
+                self.chrome,
+                &self.gallery.join(format!(".chrome-profile-{tag}")),
+                &self.gallery.join(format!(".chrome-{tag}.log")),
+                self.slowdown,
+                CHROME_TIMEOUT,
+            )?);
+        }
+        let shot = self.running.as_ref().map_or_else(
+            || Err("Chrome was lost".to_string()),
+            |c| c.shoot(page, width, height, out),
+        );
+        if shot.is_err() {
+            self.running = None;
+        }
+        shot
+    }
+
+    /// [`Self::shoot`], once more on a fresh Chrome if the first try failed (a launch can fail
+    /// once under load). Both failures are kept for the message.
+    fn shoot_with_retry(
+        &mut self,
+        page: &Path,
+        width: u32,
+        height: u32,
+        out: &Path,
+    ) -> Result<(), String> {
+        let _ = std::fs::remove_file(out);
+        let first = match self.shoot(page, width, height, out) {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        self.shoot(page, width, height, out)
+            .map_err(|again| format!("{first}; again on a fresh Chrome: {again}"))
+    }
+}
+
 /// The two window heights: the tall one most states are photographed in, and the `CAPTURE_HEIGHT`
 /// one for the short captures (`is_short`: `shell/*`, whose gradient background is drawn across
 /// the viewport, and the `-show-next` pages), which must be photographed in a viewport of the height
@@ -275,6 +315,8 @@ impl Windows {
     }
 }
 
+/// Screenshot `states` of a rendered gallery at every width into `shots`, a few Chromes at once.
+/// Returns each stem that could not be captured, with why.
 fn screenshot_all(
     chrome: &Path,
     gallery: &Path,
@@ -293,7 +335,12 @@ fn screenshot_all(
         for worker in 0..WORKERS.min(jobs.len().max(1)) {
             let (jobs, next, failed) = (&jobs, &next, &failed);
             scope.spawn(move || {
-                let profile = gallery.join(format!(".chrome-profile-{worker}"));
+                let mut photographer = Worker::new(
+                    chrome,
+                    gallery,
+                    format!("w{worker}"),
+                    cpu_slowdown_from_env(),
+                );
                 loop {
                     let i = next.fetch_add(1, Ordering::SeqCst);
                     let Some((screen, state, w)) = jobs.get(i) else {
@@ -301,24 +348,12 @@ fn screenshot_all(
                     };
                     let page = gallery.join(screen).join(format!("{state}.html"));
                     let out = shots.join(format!("{}.png", stem(screen, state, *w)));
-                    // One retry: a Chrome launch can fail once under load.
-                    let ok = run_chrome(
-                        chrome,
-                        &profile,
-                        &page,
-                        *w,
-                        windows.for_state(screen, state),
-                        &out,
-                    ) || run_chrome(
-                        chrome,
-                        &profile,
-                        &page,
-                        *w,
-                        windows.for_state(screen, state),
-                        &out,
-                    );
-                    if !ok {
-                        failed.lock().unwrap().push(stem(screen, state, *w));
+                    let window = windows.for_state(screen, state);
+                    if let Err(why) = photographer.shoot_with_retry(&page, *w, window, &out) {
+                        failed
+                            .lock()
+                            .unwrap()
+                            .push(format!("{}: {why}", stem(screen, state, *w)));
                     }
                 }
             });
@@ -334,11 +369,15 @@ fn probe(chrome: &Path, gallery: &Path, width: u32, window: u32) -> (u32, u32) {
     let page = gallery.join("probe.html");
     std::fs::write(&page, PROBE_HTML).unwrap();
     let out = gallery.join(format!("probe-{width}-{window}.png"));
-    let profile = gallery.join(".chrome-profile-probe");
-    assert!(
-        run_chrome(chrome, &profile, &page, width, window, &out),
-        "Chrome could not screenshot the viewport probe page"
+    let mut photographer = Worker::new(
+        chrome,
+        gallery,
+        format!("probe-{width}-{window}"),
+        cpu_slowdown_from_env(),
     );
+    if let Err(why) = photographer.shoot_with_retry(&page, width, window, &out) {
+        panic!("Chrome could not screenshot the viewport probe page: {why}");
+    }
     let img = decode(&std::fs::read(&out).unwrap()).unwrap();
     (painted_rows(&img), img.height())
 }
@@ -443,6 +482,107 @@ fn visual_regression_matches_baselines() {
             msg.push_str(&format!("  {}: {}\n", f.what, f.why));
         }
         panic!("{msg}");
+    }
+}
+
+/// A page that draws itself after its `load` event: one 20-pixel row per animation frame, 40 rows,
+/// each frame keeping the page busy for a while first, as a loaded machine is. `still` is the
+/// same page with its 40 rows from the start.
+fn drawing_page(still: bool) -> String {
+    let rows = if still {
+        (0..40)
+            .map(|i| format!("<div class=\"row\">row {i}</div>"))
+            .collect::<String>()
+    } else {
+        String::new()
+    };
+    let script = if still {
+        String::new()
+    } else {
+        "<script>addEventListener('load', () => { let n = 0; const step = () => { \
+           const until = performance.now() + 15; while (performance.now() < until) {} \
+           const row = document.createElement('div'); row.className = 'row'; \
+           row.textContent = 'row ' + n; document.body.appendChild(row); \
+           if (++n < 40) requestAnimationFrame(step); }; requestAnimationFrame(step); });</script>"
+            .to_string()
+    };
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body {{ margin: 0; \
+         background: #121110; color: #f1ede9; font: 14px sans-serif; }} \
+         .row {{ height: 20px; border-bottom: 1px solid #2e2a25; }}</style></head>\
+         <body>{rows}{script}</body></html>"
+    )
+}
+
+/// The pixels of a PNG file, for comparing two screenshots exactly.
+fn pixels(png: &Path) -> image::RgbaImage {
+    decode(&std::fs::read(png).unwrap()).unwrap()
+}
+
+/// #608: the screenshot waits until the page is ready to photograph, not only until its `load`
+/// event. Taken at `load`, as `chrome --screenshot` takes it, this page is still drawing its rows.
+#[test]
+fn a_page_still_drawing_at_its_load_event_is_photographed_once_it_holds_still() {
+    let (chrome, _) = installed_chrome();
+    let dir = target_dir().join("visual-run").join("readiness");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut photographer = Worker::new(&chrome, &dir, "readiness".to_string(), None);
+    for (name, still) in [("drawing", false), ("still", true)] {
+        let page = dir.join(format!("{name}.html"));
+        std::fs::write(&page, drawing_page(still)).unwrap();
+        if let Err(why) = photographer.shoot_with_retry(
+            &page,
+            1000,
+            CAPTURE_HEIGHT,
+            &dir.join(format!("{name}.png")),
+        ) {
+            panic!("Chrome could not screenshot the {name} page: {why}");
+        }
+    }
+    assert!(
+        pixels(&dir.join("drawing.png")) == pixels(&dir.join("still.png")),
+        "the page that draws its rows after its load event was photographed before it had drawn \
+         them all (compare {} with {})",
+        dir.join("drawing.png").display(),
+        dir.join("still.png").display()
+    );
+}
+
+/// #608: the two states Chrome could not screenshot on a loaded Mac, photographed with every page
+/// running 20 times slower than this machine can (Chrome's CPU throttling) and at full speed: both
+/// are taken, and they are the same pixels.
+#[test]
+fn the_states_chrome_failed_on_are_photographed_the_same_twenty_times_slower() {
+    let (chrome, _) = installed_chrome();
+    let gallery = render_gallery("slowed");
+    let mut fast = Worker::new(&chrome, &gallery, "fast".to_string(), None);
+    let mut slow = Worker::new(&chrome, &gallery, "slow".to_string(), Some(20.0));
+    for (screen, state) in [
+        ("inspection", "start-agent"),
+        ("detail", "new-since-decision"),
+    ] {
+        let page = gallery.join(screen).join(format!("{state}.html"));
+        for w in WIDTHS {
+            let name = stem(screen, state, w);
+            let (at_speed, slowed) = (
+                gallery.join(format!("{name}-fast.png")),
+                gallery.join(format!("{name}-slow.png")),
+            );
+            for (photographer, out) in [(&mut fast, &at_speed), (&mut slow, &slowed)] {
+                if let Err(why) = photographer.shoot_with_retry(&page, w, MAX_CAPTURE_HEIGHT, out) {
+                    panic!("Chrome could not screenshot {name}: {why}");
+                }
+            }
+            assert!(
+                pixels(&at_speed) == pixels(&slowed),
+                "{name} differs when the page runs 20 times slower: compare {} with {}",
+                at_speed.display(),
+                slowed.display()
+            );
+        }
     }
 }
 

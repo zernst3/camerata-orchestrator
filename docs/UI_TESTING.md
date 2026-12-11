@@ -189,9 +189,28 @@ request log right after a screen opens can race those reads (#747). `Stack::open
 `Stack::open_project` and `Stack::open_screen` return only once the screen has settled: every boot
 read the screen names has landed, nothing is in flight at the proxy, no loading marker is on the
 page and the log stayed still for three polls. The app's timed reads (`BACKGROUND_POLLS`: the usage
-meter, the health and notification watchers) are logged but never waited on. A click is pressed
-again only when its target never had the press: Chrome found the marked node gone, or the page moved
-under the pointer and the press landed on something inert. The mark puts a listener on the target
+meter, the health and notification watchers) are logged but never waited on.
+
+**Pressing (#917).** A press is never blind. Before the pointer moves, and again once it is on the
+target (its arrival can re-draw the page), the page must hold still: the target's box, the point to
+press and what is on top there the same for three animation frames running, with the target on top.
+A target that has gone off screen (the app scrolled the page after the mark, as the tree lane does
+when it follows its cursor) is scrolled back into view and the frames are counted again. Only then
+does the press go out, at that very point. A target that something else covers is not pressed: once
+`PATIENCE` runs out the test fails, naming what is on top of it. While the press is out, a guard in
+the page stops any part of it (the down, the up or the click) that would still reach something else
+that acts, before the app's listeners see it, and the test fails naming it; so a page that moves
+under a press can make a test fail but never makes the app act on the wrong thing. Once the pointer
+is on the target, a re-draw that removes it with no copy in its place and leaves something that acts
+under the pointer fails the test too, naming that thing; the harness does not guess which element
+was meant. To see a test hold on a loaded machine, run it with `CAMERATA_CLICK_CPU_SLOWDOWN=6`:
+every page then runs six times slower than the machine can (Chrome's own CPU throttling, over the
+DevTools protocol).
+
+A click is pressed
+again only when its target never had the press: Chrome found the marked node gone, the page found
+neither it nor a copy of it in its place, or the page moved between the press and its release and the
+click landed on something inert. The mark puts a listener on the target
 and the page judges where each press landed as it lands. A control's identity is what it is (its
 kind, role, label or text, route and class) and where it sits (the ids of it and of every element
 holding it, innermost first; the app gives each row, card and tree node an id built from what it
@@ -339,7 +358,9 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
 its own process group kills them if the test process itself is killed before its drop can run (a
-stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its test (#775).
+stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its test (#775). The visual
+gate's screenshot Chromes (`scripts/visual-check.sh`, one per worker for its whole share) are watched
+by the same watchdog (`crates/ui/tests/common/watchdog.rs`).
 
 ---
 

@@ -2582,15 +2582,18 @@ fn a_click_survives_the_target_being_redrawn_under_it() {
 #[test]
 fn a_press_that_lands_off_its_target_is_pressed_again() {
     let stack = Stack::open(Seed::Base);
-    // Between the find and the press, something covers the page (as a scroll or a re-draw moves
-    // what is under the pointer): the first press lands on the cover, which then goes away. The
-    // tab never got the press, so it is pressed again.
+    // While the press is down, something covers the page (a re-draw moves what is under the
+    // pointer between the press and its release, #917): the release lands on the cover and the
+    // click on the page around both, which nothing listens on, and the cover goes. The tab never
+    // got the click, so it is pressed again.
     stack.click_with(".triage-tab", "Escalations", |s| {
         assert!(s.js_bool(
-            "(() => { const c = document.createElement('div'); c.id = 't-cover'; \
-             c.style.cssText = 'position:fixed;inset:0;z-index:2147483647;'; \
-             c.addEventListener('click', () => c.remove()); \
-             document.body.appendChild(c); return true; })()"
+            "(() => { document.addEventListener('pointerdown', () => { \
+               const c = document.createElement('div'); c.id = 't-cover'; \
+               c.style.cssText = 'position:fixed;inset:0;z-index:2147483647;'; \
+               document.body.appendChild(c); \
+               document.addEventListener('click', () => c.remove(), { once: true }); \
+             }, { capture: true, once: true }); return true; })()"
         ));
     });
     assert_eq!(stack.js("T.count('#t-cover')").as_u64(), Some(0));
