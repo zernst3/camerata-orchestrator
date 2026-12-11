@@ -510,6 +510,83 @@ fn a_thirty_thousand_site_tree_view_is_under_2_mb_and_builds_within_its_budget()
     assert_eq!(RUN, "insp-test-1");
 }
 
+/// The speed budget of the first read of the Tasks of 30,000 sites (#936), in reference units of
+/// the work meter (`work_meter.rs`), measured as the cheapest of three cold reads. The walk is
+/// the headline's (a row partition, a Fix fold and the Task rules); later reads of the same
+/// report are hits.
+const TASKS_BUDGET_UNITS: u64 = 1_000_000;
+
+/// The review table's Tasks for 30,000 sites: every row in exactly one Task, drawn within its
+/// budget, worked out once for repeated reads, and the size of the answer stated.
+#[test]
+fn the_tasks_of_a_thirty_thousand_site_review_are_drawn_within_their_budget_once() {
+    let sealed = thirty_thousand();
+    let reviewed = apply_overlay(&sealed, &[], &[], &[]);
+    let read = |cache: &super::TasksCache| {
+        compose(&reviewed, &Stores::default(), |c| c.tasks_in(cache))
+    };
+    let mut cheapest: Option<(u64, std::time::Duration)> = None;
+    let mut view = None;
+    for _ in 0..3 {
+        // A cache of its own each time, so each of the three is a cold read.
+        let run = super::work_meter::metered(|| read(&super::TasksCache::new()));
+        if cheapest.is_none_or(|(best, _)| run.units < best) {
+            cheapest = Some((run.units, run.elapsed));
+        }
+        view = Some(run.value);
+    }
+    let (units, wall) = cheapest.expect("three reads ran");
+    let view = view.expect("three reads ran");
+    let bytes = serde_json::to_vec(&*view).unwrap();
+    eprintln!(
+        "30,000 sites: {} Tasks, ReviewTasksView {} bytes; first read (cheapest of three) {units} \
+         reference units of a budget of {TASKS_BUDGET_UNITS} ({wall:?} wall, not asserted)",
+        view.tasks.len(),
+        bytes.len()
+    );
+    // Every row of the fixture is open, so each is in exactly one Task.
+    let mut lists_of: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for key in view.tasks.iter().flat_map(|t| &t.rows) {
+        *lists_of.entry(key.as_str()).or_default() += 1;
+    }
+    assert_eq!(lists_of.len(), 30_000, "every row is in a Task");
+    for f in &reviewed.report().findings {
+        assert_eq!(lists_of.get(f.site_key.as_str()), Some(&1), "{}", f.site_key);
+    }
+    // The answer carries each row's site key once and little else per row: the Tasks' own words
+    // and the JSON punctuation of a list. A shape that added a field per row would break this.
+    let keys: usize = reviewed
+        .report()
+        .findings
+        .iter()
+        .map(|f| f.site_key.len() + 3)
+        .sum();
+    let per_task: usize = view
+        .tasks
+        .iter()
+        .map(|t| t.id.len() + t.title.len() + t.severity.len() + 64)
+        .sum();
+    assert!(
+        bytes.len() <= keys + per_task,
+        "{} bytes for {keys} bytes of site keys and {per_task} bytes of Task words",
+        bytes.len()
+    );
+    assert!(view.tasks.len() > 1, "{} Tasks", view.tasks.len());
+    assert!(
+        units <= TASKS_BUDGET_UNITS,
+        "the first read of the Tasks cost {units} reference units, over the budget of \
+         {TASKS_BUDGET_UNITS} ({wall:?} wall)"
+    );
+    // Repeated reads of one report walk it once.
+    let cache = super::TasksCache::new();
+    for _ in 0..3 {
+        assert_eq!(*read(&cache), *view);
+    }
+    assert_eq!(cache.walks(), 1, "three reads, one walk of the report");
+    let _: camerata_api_types::review_view::ReviewTasksView =
+        serde_json::from_slice(&bytes).unwrap();
+}
+
 #[test]
 fn after_a_rate_change_the_queue_and_the_client_export_agree_on_the_line() {
     use camerata_api_types::review::EscalationState;

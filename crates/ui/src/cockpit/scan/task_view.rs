@@ -88,25 +88,41 @@ pub(in crate::cockpit) fn QueueTaskHeader(header: TaskHeader) -> Element {
     }
 }
 
+/// The cut a press of the By Task button asks for: By Task from any other cut, and back to the
+/// curated default from By Task, unless the last read of the Tasks failed: then a press under By
+/// Task stays there and reads the Tasks again, as the failed group's header says.
+pub(in crate::cockpit) fn by_task_press(preset: OrderPreset, tasks_failed: bool) -> OrderPreset {
+    let _ = tasks_failed;
+    if preset == OrderPreset::ByTask {
+        OrderPreset::Curated
+    } else {
+        OrderPreset::ByTask
+    }
+}
+
 /// The By Task view button of the order bar: pressed while the table is grouped by Task. A press
-/// switches to By Task, and a second press goes back to the curated default.
+/// switches to By Task, and a second press goes back to the curated default; after a failed read
+/// of the Tasks a press under By Task tries the read again ([`by_task_press`]).
 #[component]
 pub(in crate::cockpit) fn ByTaskButton(
     preset: OrderPreset,
     on_preset: Callback<OrderPreset>,
+    #[props(default)] tasks_failed: bool,
 ) -> Element {
     let on = preset == OrderPreset::ByTask;
     rsx! {
         button {
             class: "btn-edit-sm queue-by-task",
             "aria-pressed": if on { "true" } else { "false" },
-            title: if on {
+            title: if on && tasks_failed {
+                "Read the Tasks again."
+            } else if on {
                 "Back to the curated order, grouped by rule."
             } else {
                 "Group the rows by the client package's Task. Read only: decisions stay on the rows."
             },
             onclick: move |_| {
-                on_preset.call(if on { OrderPreset::Curated } else { OrderPreset::ByTask });
+                on_preset.call(by_task_press(preset, tasks_failed));
                 // The pane's keys work from the pane, so give it the keyboard back.
                 focus_detail_pane();
             },

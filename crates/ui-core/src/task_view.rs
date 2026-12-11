@@ -31,6 +31,26 @@ pub const TASKS_NOT_READ_TITLE: &str = "Tasks not read yet";
 /// What the Task cell says while the Tasks have not been read.
 pub const TASK_CELL_NOT_READ: &str = "Not read yet";
 
+/// The start of the one group's title when the Tasks could not be read; the reason follows.
+pub const TASKS_FAILED_TITLE: &str = "Tasks could not be read";
+
+/// What follows the reason when the Tasks could not be read.
+pub const TASKS_RETRY_HINT: &str = "Press By Task to try again.";
+
+/// What the Task cell says when the Tasks could not be read.
+pub const TASK_CELL_FAILED: &str = "Could not read";
+
+/// The one group's title when the Tasks could not be read: "Tasks could not be read: <reason>.
+/// Press By Task to try again."
+pub fn tasks_failed_title(reason: &str) -> String {
+    let reason = reason.trim().trim_end_matches('.');
+    if reason.is_empty() {
+        format!("{TASKS_FAILED_TITLE}. {TASKS_RETRY_HINT}")
+    } else {
+        format!("{TASKS_FAILED_TITLE}: {reason}. {TASKS_RETRY_HINT}")
+    }
+}
+
 /// Where a row stands in the Task order: its Task's position, or after every Task.
 const NO_TASK_POSITION: usize = usize::MAX;
 
@@ -40,12 +60,40 @@ const NO_TASK_POSITION: usize = usize::MAX;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskIndex {
     read: Option<ReviewTasksView>,
+    /// The position of each listed row's Task, by site key.
+    at: std::collections::HashMap<String, usize>,
+    /// Why the last read failed, when it did (then `read` is `None`).
+    failed: Option<String>,
 }
 
 impl TaskIndex {
-    /// The index over the server's answer.
+    /// The index over the server's answer. A row listed under two Tasks is in the first.
     pub fn of(view: ReviewTasksView) -> Self {
-        Self { read: Some(view) }
+        let mut at = std::collections::HashMap::new();
+        for (position, task) in view.tasks.iter().enumerate() {
+            for key in &task.rows {
+                at.entry(key.clone()).or_insert(position);
+            }
+        }
+        Self {
+            read: Some(view),
+            at,
+            failed: None,
+        }
+    }
+
+    /// The index after a read of the Tasks failed with `reason`. Every row is then in one group
+    /// that says the Tasks could not be read and how to try again, never in a Task or in No Task.
+    pub fn failed(reason: impl Into<String>) -> Self {
+        Self {
+            failed: Some(reason.into()),
+            ..Self::default()
+        }
+    }
+
+    /// Why the last read of the Tasks failed, when it did.
+    pub fn failure(&self) -> Option<&str> {
+        self.failed.as_deref()
     }
 
     /// Whether the Tasks have been read.
@@ -56,8 +104,7 @@ impl TaskIndex {
     /// The Task `f` is in, with its position in the client package's order.
     pub fn task_of(&self, f: &FindingView) -> Option<(usize, &ReviewTask)> {
         let view = self.read.as_ref()?;
-        let at = *view.rows.get(&finding_key(f))?;
-        // A position the server did not list is no Task, never a panic.
+        let at = *self.at.get(&finding_key(f))?;
         view.tasks.get(at).map(|t| (at, t))
     }
 
@@ -76,16 +123,19 @@ impl TaskIndex {
             Some((at, task)) => format!("{:06} {}", at + 1, task.title),
             // `~` sorts after every digit, so these rows come last on a sort.
             None if self.is_read() => format!("~ {NO_TASK_TITLE}"),
+            None if self.failed.is_some() => format!("~ {TASKS_FAILED_TITLE}"),
             None => format!("~ {TASKS_NOT_READ_TITLE}"),
         }
     }
 
-    /// The Task column's TEXT for `f`: its Task's title, [`NO_TASK_TITLE`], or
-    /// [`TASK_CELL_NOT_READ`] before the Tasks are read.
+    /// The Task column's TEXT for `f`: its Task's title, [`NO_TASK_TITLE`],
+    /// [`TASK_CELL_FAILED`] after a failed read or [`TASK_CELL_NOT_READ`] before the Tasks are
+    /// read.
     pub fn title_of(&self, f: &FindingView) -> String {
         match self.task_of(f) {
             Some((_, task)) => task.title.clone(),
             None if self.is_read() => NO_TASK_TITLE.to_string(),
+            None if self.failed.is_some() => TASK_CELL_FAILED.to_string(),
             None => TASK_CELL_NOT_READ.to_string(),
         }
     }
@@ -136,12 +186,11 @@ pub fn task_groups(index: &TaskIndex, findings: &[FindingView]) -> Vec<TaskGroup
                 },
                 None => TaskGroup {
                     key: index.cell(f),
-                    title: if index.is_read() {
-                        NO_TASK_TITLE
-                    } else {
-                        TASKS_NOT_READ_TITLE
-                    }
-                    .to_string(),
+                    title: match index.failure() {
+                        _ if index.is_read() => NO_TASK_TITLE.to_string(),
+                        Some(reason) => tasks_failed_title(reason),
+                        None => TASKS_NOT_READ_TITLE.to_string(),
+                    },
                     severity: f.severity.to_ascii_lowercase(),
                     rows: 0,
                     no_task: index.is_read(),

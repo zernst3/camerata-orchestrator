@@ -25,7 +25,9 @@ fn sealed_report() -> crate::onboard::SealedReport {
 }
 
 fn tasks_of(reviewed: &ReviewedReport) -> ReviewTasksView {
-    compose_with(reviewed, &Stores::default(), None, |c| c.tasks())
+    compose_with(reviewed, &Stores::default(), None, |c| {
+        c.tasks_in(&super::TasksCache::new()).as_ref().clone()
+    })
 }
 
 fn key_of(reviewed: &ReviewedReport, rule: &str, path: &str) -> String {
@@ -37,6 +39,23 @@ fn key_of(reviewed: &ReviewedReport, rule: &str, path: &str) -> String {
         .expect("the row")
         .site_key
         .clone()
+}
+
+/// The Task `key` is in, as its position in the list, and how many lists it is in.
+pub(super) fn task_at(view: &ReviewTasksView, key: &str) -> (Option<usize>, usize) {
+    let mut lists = view
+        .tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.rows.iter().any(|r| r == key))
+        .map(|(at, _)| at);
+    let first = lists.next();
+    (first, first.map_or(0, |_| 1 + lists.count()))
+}
+
+/// Every row in some Task.
+fn placed(view: &ReviewTasksView) -> usize {
+    view.tasks.iter().map(|t| t.rows.len()).sum()
 }
 
 fn false_positive(key: &str) -> Decision {
@@ -77,25 +96,30 @@ fn every_open_row_is_in_the_task_the_client_package_draws() {
     assert_eq!(view.tasks.len(), counts.tasks.total, "{view:?}");
     // Every open row is in a Task, and every Task holds a row.
     for f in &reviewed.report().findings {
-        let at = view.rows.get(&f.site_key);
+        let (at, lists) = task_at(&view, &f.site_key);
         assert!(
-            at.is_some_and(|t| *t < view.tasks.len()),
+            at.is_some() && lists == 1,
             "{} {}: {view:?}",
             f.rule_id,
             f.path
         );
     }
     for t in 0..view.tasks.len() {
-        assert!(view.rows.values().any(|v| *v == t), "Task {t} holds no row");
+        assert!(!view.tasks[t].rows.is_empty(), "Task {t} holds no row");
     }
     // The rule at two places is one Task, at the highest severity among its Fixes.
-    let a = view.rows[&key_of(&reviewed, "SEC-NO-RAW-SQL-CONCAT-1", "src/a.rs")];
-    let b = view.rows[&key_of(&reviewed, "SEC-NO-RAW-SQL-CONCAT-1", "src/b.rs")];
+    let at = |rule: &str, path: &str| {
+        task_at(&view, &key_of(&reviewed, rule, path))
+            .0
+            .expect("in a Task")
+    };
+    let a = at("SEC-NO-RAW-SQL-CONCAT-1", "src/a.rs");
+    let b = at("SEC-NO-RAW-SQL-CONCAT-1", "src/b.rs");
     assert_eq!(a, b, "one Task of the rule");
     assert_eq!(view.tasks[a].severity, "critical");
     assert!(!view.tasks[a].title.is_empty());
     assert!(!view.tasks[a].id.is_empty());
-    let h = view.rows[&key_of(&reviewed, "SEC-AUTHZ-4", "src/h.rs")];
+    let h = at("SEC-AUTHZ-4", "src/h.rs");
     assert_ne!(a, h);
     assert_eq!(view.tasks[h].severity, "high");
 }
@@ -107,8 +131,8 @@ fn a_row_ruled_out_is_in_no_task() {
     let c = key_of(&open, "SEC-RULE-C", "src/c.rs");
     let reviewed = apply_overlay(&sealed, &[false_positive(&c)], &[], &[]);
     let view = tasks_of(&reviewed);
-    assert!(!view.rows.is_empty(), "anti-vacuity: {view:?}");
-    assert!(!view.rows.contains_key(&c), "{view:?}");
+    assert!(placed(&view) > 0, "anti-vacuity: {view:?}");
+    assert_eq!(task_at(&view, &c), (None, 0), "{view:?}");
     assert_eq!(view.tasks.len(), tasks_of(&open).tasks.len() - 1);
 }
 
@@ -139,4 +163,29 @@ fn the_tasks_are_the_tickets_in_order_and_by_title() {
         .map(|t| (t.title.clone(), t.id.clone()))
         .collect();
     assert_eq!(ours, tickets);
+}
+
+/// Drawing the Tasks walks the whole report, so a second read of the same report is a hit, and
+/// a decision (which can move a row out of its Task) is a miss.
+#[test]
+fn a_second_read_of_the_tasks_hits_the_cache_and_a_decision_misses_it() {
+    let sealed = sealed_report();
+    let cache = super::TasksCache::new();
+    let read = |r: &ReviewedReport| {
+        compose_with(r, &Stores::default(), None, |c| {
+            c.tasks_in(&cache).as_ref().clone()
+        })
+    };
+    let open = apply_overlay(&sealed, &[], &[], &[]);
+    let first = read(&open);
+    assert!(placed(&first) > 0, "anti-vacuity: {first:?}");
+    assert_eq!(cache.walks(), 1, "the first read walks the report");
+    assert_eq!(read(&open), first);
+    assert_eq!(cache.walks(), 1, "the second read is a hit");
+    let c = key_of(&open, "SEC-RULE-C", "src/c.rs");
+    let ruled = apply_overlay(&sealed, &[false_positive(&c)], &[], &[]);
+    let after = read(&ruled);
+    assert_eq!(cache.walks(), 2, "a decision is a miss");
+    assert_eq!(task_at(&after, &c), (None, 0), "{after:?}");
+    assert_eq!(after, tasks_of(&ruled), "the kept answer is the walk's");
 }

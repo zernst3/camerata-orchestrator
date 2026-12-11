@@ -614,14 +614,20 @@ pub(crate) async fn get_tasks(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    let latest_run = state
-        .inspections
-        .latest(&id)
-        .and_then(|latest| latest.report.run_id);
-    let (corpus, _problem) = load_review_corpus_checked(&state, &id, latest_run.as_deref()).await;
-    with_composer_using(&state, &id, q.run_id.as_deref(), corpus.as_ref(), |c| {
-        Json(c.tasks()).into_response()
-    })
+    let shown_run = match served(&state, &id, q.inspection.as_deref()) {
+        Ok(Some(shown)) => shown.entry.report.run_id,
+        // An unknown id is refused below, before anything is composed.
+        _ => None,
+    };
+    let (corpus, _problem) = load_review_corpus_checked(&state, &id, shown_run.as_deref()).await;
+    with_composer_using(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        corpus.as_ref(),
+        |c, _| Json(&*c.tasks()).into_response(),
+    )
 }
 
 /// `GET /api/projects/:id/review/settings`.

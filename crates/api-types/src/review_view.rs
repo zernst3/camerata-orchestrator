@@ -591,19 +591,22 @@ pub struct ReviewTask {
     pub title: String,
     /// The highest severity among its Fixes, lower case: the severity the report prints for it.
     pub severity: String,
+    /// The site keys of the rows in this Task, in report order. A row is in at most one Task; a
+    /// row in none (ruled out, accepted as risk, a convention or not checked) is in no list.
+    pub rows: Vec<String>,
 }
 
 /// `GET /api/projects/:id/review/tasks` (#936): the Tasks of the run, in the client package's
-/// order, and the Task each row is in. Worked out by the same rules the client package uses, so
+/// order, each with the rows it holds. Worked out by the same rules the client package uses, so
 /// the review table groups rows the way the package reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewTasksView {
-    /// Every Task, in the order the client package lists them.
+    /// Every Task, in the order the client package lists them. A list of rows under each Task,
+    /// not one map of every row to its Task: the answer then carries each site key once and
+    /// nothing else per row (about 2 MB at 30,000 rows), and its wire shape has no client text
+    /// for a field name.
     pub tasks: Vec<ReviewTask>,
-    /// The Task of each row, by the row's site key: a position in `tasks`. A row that is not
-    /// here is in no Task (ruled out, accepted as risk, a convention or not checked).
-    pub rows: std::collections::BTreeMap<String, usize>,
 }
 
 /// The numbers on the lane switcher (spec section 4).

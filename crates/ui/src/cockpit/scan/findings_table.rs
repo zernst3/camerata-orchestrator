@@ -1188,7 +1188,10 @@ pub(in crate::cockpit) fn FindingsTable(
     // THE TASKS (#936), read from the server when the table mounts and again each time By Task is
     // chosen, so the view groups by the Tasks as they stand after the decisions made since. A
     // table with no review server to ask (no project, no shared handle) never reads them and says
-    // so in the column and the view. A read that fails keeps the last answer.
+    // so in the column and the view. A read that fails says so with its reason and how to try
+    // again (press By Task), in place of any earlier answer: the Tasks it would have replaced may
+    // no longer be the run's (a refusal of an earlier run reads `run_changed`). The next good read
+    // clears it.
     let shared_api = try_use_context::<camerata_ui::review_io::ReviewApi>();
     let task_api = use_hook(|| {
         shared_api.or_else(|| {
@@ -1207,9 +1210,11 @@ pub(in crate::cockpit) fn FindingsTable(
         tasks_asked.set(true);
         let Some(api) = task_api.clone() else { return };
         spawn(async move {
-            if let Ok(view) = api.reads.tasks().await {
-                tasks_read.set(Some(TaskIndex::of(view)));
-            }
+            let index = match api.reads.tasks().await {
+                Ok(view) => TaskIndex::of(view),
+                Err(e) => TaskIndex::failed(e.message),
+            };
+            tasks_read.set(Some(index));
         });
     });
     // A new answer goes into the column's store; the table then derives its view again (By Task
@@ -2444,6 +2449,7 @@ pub(in crate::cockpit) fn FindingsTable(
             on_reset: Callback::new(move |()| handle.clear_sort()),
             preset: order_preset(),
             on_preset: set_order,
+            tasks_failed: tasks_read().is_some_and(|i| i.failure().is_some()),
         }
         // The raised prompt, mounted once for both sources. Rendering nothing when closed is
         // the point of §9.2: the Queue's resting state has no reason box in it at all.

@@ -477,8 +477,30 @@ impl<'a> ReviewComposer<'a> {
 
     /// `GET /api/projects/:id/review/tasks`: the Tasks of the run and the Task each row is in, for
     /// the review table's By Task view and Task column. Read-only.
-    pub fn tasks(&self) -> camerata_api_types::review_view::ReviewTasksView {
-        crate::xlsx_export::review_tasks(self.inputs.reviewed, self.inputs.corpus)
+    pub fn tasks(&self) -> std::sync::Arc<camerata_api_types::review_view::ReviewTasksView> {
+        self.tasks_in(&TASKS_CACHE)
+    }
+
+    /// [`Self::tasks`] kept in `cache`. Drawing the Tasks walks the whole report (a row
+    /// partition, a Fix fold and the Task rules), the walk the headline makes, and the table asks
+    /// on every mount and every By Task press, so the answer is kept under the headline's key
+    /// ([`fix_counts_key`]) and drawn again only when a decision, an edit, a new run or the corpus
+    /// changes it.
+    pub(crate) fn tasks_in(
+        &self,
+        cache: &TasksCache,
+    ) -> std::sync::Arc<camerata_api_types::review_view::ReviewTasksView> {
+        let key = fix_counts_key(
+            self.inputs.reviewed,
+            self.inputs.corpus,
+            self.inputs.engine_version,
+        );
+        cache.get_or_walk(key, || {
+            std::sync::Arc::new(crate::xlsx_export::review_tasks(
+                self.inputs.reviewed,
+                self.inputs.corpus,
+            ))
+        })
     }
 
     // ── section 10: the export gate ───────────────────────────────────────────────────────
@@ -570,7 +592,7 @@ impl<'a> ReviewComposer<'a> {
     }
 }
 
-/// How many reports' Fix counts a cache keeps at once (the newest stay).
+/// How many reports' answers a [`ReportCache`] keeps at once (the newest stay).
 const FIX_COUNTS_CACHE_ENTRIES: usize = 8;
 
 /// The headline counts of one report: its Tasks, and the Fixes they cover.
@@ -581,17 +603,27 @@ pub(crate) struct ShellHeadline {
 }
 
 /// The Task and Fix counts of recent reports, each under the SHA-256 digest of what the counts
-/// depend on ([`fix_counts_key`]). A hit is an equal digest, so a stale answer needs a hash
-/// collision of a strong hash.
-pub(crate) struct FixCountsCache {
-    entries: std::sync::Mutex<Vec<([u8; 32], ShellHeadline)>>,
-    /// How many times the report was walked to work the counts out (a test reads hits and misses).
+/// depend on ([`fix_counts_key`]).
+pub(crate) type FixCountsCache = ReportCache<ShellHeadline>;
+
+/// The Tasks of recent reports for the review table (#936), under the same digest as the Fix
+/// counts: the Tasks are drawn by the same walk from the same inputs, so what changes one changes
+/// the other. Shared, so a read clones a pointer and not 30,000 site keys.
+pub(crate) type TasksCache = ReportCache<std::sync::Arc<camerata_api_types::review_view::ReviewTasksView>>;
+
+/// An answer worked out by walking the whole report, kept for recent reports under the SHA-256
+/// digest of what it depends on ([`fix_counts_key`]). A hit is an equal digest, so a stale
+/// answer needs a hash collision of a strong hash.
+pub(crate) struct ReportCache<V> {
+    entries: std::sync::Mutex<Vec<([u8; 32], V)>>,
+    /// How many times the report was walked to work the answer out (a test reads hits and misses).
     walks: std::sync::atomic::AtomicUsize,
 }
 
 static FIX_COUNTS_CACHE: FixCountsCache = FixCountsCache::new();
+static TASKS_CACHE: TasksCache = TasksCache::new();
 
-impl FixCountsCache {
+impl<V: Clone> ReportCache<V> {
     pub(crate) const fn new() -> Self {
         Self {
             entries: std::sync::Mutex::new(Vec::new()),
@@ -599,24 +631,28 @@ impl FixCountsCache {
         }
     }
 
-    fn get_or_walk(&self, key: [u8; 32], walk: impl FnOnce() -> ShellHeadline) -> ShellHeadline {
+    fn get_or_walk(&self, key: [u8; 32], walk: impl FnOnce() -> V) -> V {
         let lock = || {
             self.entries
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        if let Some(hit) = lock().iter().find(|(k, _)| *k == key).map(|(_, v)| *v) {
+        if let Some(hit) = lock()
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone())
+        {
             return hit;
         }
         self.walks
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let headline = walk();
+        let answer = walk();
         let mut entries = lock();
         if entries.len() >= FIX_COUNTS_CACHE_ENTRIES {
             entries.remove(0);
         }
-        entries.push((key, headline));
-        headline
+        entries.push((key, answer.clone()));
+        answer
     }
 
     /// How many times the report was walked.

@@ -8,7 +8,9 @@
 use super::*;
 use camerata_api_types::review_view::{ReviewTask, ReviewTasksView};
 use camerata_ui::review_io::{RecordingWrites, ReviewApi};
-use camerata_ui::review_source::{FixtureReviewSource, ReviewSource, SourceFuture};
+use camerata_ui::review_source::{
+    FixtureReviewSource, ReviewSource, ReviewSourceError, SourceFuture,
+};
 use camerata_ui_core::task_view::{TaskGroup, TaskHeader, NO_TASK_NOTE};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -119,31 +121,35 @@ fn rows() -> Vec<FindingView> {
 
 fn tasks_view() -> ReviewTasksView {
     let rows = rows();
-    let mut map = std::collections::BTreeMap::new();
-    map.insert(finding_key(&rows[2]), 0);
-    map.insert(finding_key(&rows[0]), 1);
-    map.insert(finding_key(&rows[3]), 1);
     ReviewTasksView {
         tasks: vec![
             ReviewTask {
                 id: "t-sec".to_string(),
                 title: "Remove the hardcoded key".to_string(),
                 severity: "critical".to_string(),
+                rows: vec![finding_key(&rows[2])],
             },
             ReviewTask {
                 id: "t-dep".to_string(),
                 title: "Upgrade dependencies in acme/portal".to_string(),
                 severity: "high".to_string(),
+                rows: vec![finding_key(&rows[0]), finding_key(&rows[3])],
             },
         ],
-        rows: map,
     }
 }
 
-/// A review source whose Tasks are [`tasks_view`]; every other read is the fixture's.
+/// A review source whose Tasks are [`tasks_view`], or a refusal when `fail` is set; every other
+/// read is the fixture's.
 struct TaskSource {
     inner: FixtureReviewSource,
+    fail: bool,
+    /// Reads refused before the first answer, when `fail` is not set.
+    refusals: std::cell::Cell<usize>,
 }
+
+/// The reason the failing source gives.
+const REFUSAL: &str = "This screen is showing inspection insp-1, and the latest is insp-2. Reload.";
 
 impl ReviewSource for TaskSource {
     fn shell(&self) -> SourceFuture<'_, camerata_api_types::review_view::ReviewShellView> {
@@ -178,7 +184,15 @@ impl ReviewSource for TaskSource {
         self.inner.settings()
     }
     fn tasks(&self) -> SourceFuture<'_, ReviewTasksView> {
-        Box::pin(std::future::ready(Ok(tasks_view())))
+        let refuse = self.fail || self.refusals.get() > 0;
+        self.refusals.set(self.refusals.get().saturating_sub(1));
+        Box::pin(std::future::ready(if refuse {
+            Err(ReviewSourceError {
+                message: REFUSAL.to_string(),
+            })
+        } else {
+            Ok(tasks_view())
+        }))
     }
 }
 
@@ -187,6 +201,19 @@ thread_local! {
 }
 
 fn app() -> Element {
+    table(false, 0)
+}
+
+fn failing_app() -> Element {
+    table(true, 0)
+}
+
+/// The first read of the Tasks is refused; the next is answered.
+fn failing_once_app() -> Element {
+    table(false, 1)
+}
+
+fn table(fail: bool, refusals: usize) -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<FindingView>));
     let request = use_signal(|| Option::<String>::None);
@@ -194,6 +221,8 @@ fn app() -> Element {
     use_context_provider(|| ReviewApi {
         reads: Rc::new(TaskSource {
             inner: FixtureReviewSource::base(),
+            fail,
+            refusals: std::cell::Cell::new(refusals),
         }),
         writes: Rc::new(RecordingWrites::default()),
     });
@@ -241,6 +270,20 @@ fn task_headers(html: &str) -> Vec<String> {
     out
 }
 
+/// The text of each Task cell, in the order the table shows them.
+fn task_cells(html: &str) -> Vec<String> {
+    let marker = "class=\"queue-task-cell\"";
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find(marker) {
+        rest = &rest[at + marker.len()..];
+        let open = rest.find('>').map_or(0, |i| i + 1);
+        let end = rest.find("</span>").unwrap_or(rest.len());
+        out.push(strip_tags(&rest[open..end]));
+    }
+    out
+}
+
 fn strip_tags(s: &str) -> String {
     let mut out = String::new();
     let mut in_tag = false;
@@ -268,6 +311,24 @@ async fn the_table_shows_the_task_column_and_by_task_groups_its_rows_and_switche
     let html = dioxus_ssr::render(&vdom);
     assert!(html.contains(">Task<"), "the column header: {html}");
     assert!(task_headers(&html).is_empty(), "no Task headers yet");
+    assert!(!html.contains("000001"), "no sort value on screen");
+    // The Task cells read the Task's title, never the column's sort value ("000001 ..."). The
+    // curated cut opens with its rule groups closed, so the cells are read in the flat cut, where
+    // every row is on screen.
+    set_preset(&vdom, OrderPreset::CriticalFirst);
+    pump(&mut vdom, 300).await;
+    let html = dioxus_ssr::render(&vdom);
+    let cells = task_cells(&html);
+    assert_eq!(cells.len(), rows().len(), "every row has a Task cell: {cells:?}");
+    assert!(
+        cells.iter().any(|c| c == "Remove the hardcoded key"),
+        "a cell reads the Task's title: {cells:?}"
+    );
+    assert!(
+        cells.iter().any(|c| c == "No Task"),
+        "a row in no Task says so: {cells:?}"
+    );
+    assert!(!html.contains("000001"), "no sort value on screen: {cells:?}");
 
     // By Task: one header per Task in the client package's order, the No Task group last.
     set_preset(&vdom, OrderPreset::ByTask);
@@ -304,4 +365,83 @@ async fn the_table_shows_the_task_column_and_by_task_groups_its_rows_and_switche
     let html = dioxus_ssr::render(&vdom);
     assert!(task_headers(&html).is_empty(), "{html}");
     assert!(html.contains("queue-hdr-rule"), "the rule headers are back");
+}
+
+/// A failed read of the Tasks says so, with the reason and how to try again: in each Task cell
+/// and in the one group By Task shows. It never reads as "not read yet" forever, and never puts a
+/// row in a Task or in No Task.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_read_of_the_tasks_says_why_and_how_to_try_again() {
+    let mut vdom = VirtualDom::new(failing_app);
+    vdom.rebuild_in_place();
+    pump(&mut vdom, 300).await;
+
+    // The rows, in the flat cut where every row is on screen.
+    set_preset(&vdom, OrderPreset::CriticalFirst);
+    pump(&mut vdom, 300).await;
+    let html = dioxus_ssr::render(&vdom);
+    let cells = task_cells(&html);
+    assert_eq!(cells.len(), rows().len(), "{cells:?}");
+    assert!(cells.iter().all(|c| c == "Could not read"), "{cells:?}");
+
+    set_preset(&vdom, OrderPreset::ByTask);
+    pump(&mut vdom, 300).await;
+    let html = dioxus_ssr::render(&vdom);
+    let h = task_headers(&html);
+    assert_eq!(h.len(), 1, "one group: {h:?}");
+    assert!(
+        h[0].contains(&format!(
+            "Tasks could not be read: {} Press By Task to try again.",
+            REFUSAL
+        )),
+        "{h:?}"
+    );
+    assert!(h[0].contains("5 rows"), "{h:?}");
+    assert!(!html.contains("queue-hdr-no-task"), "no row claimed to be in no Task");
+    assert!(!html.contains("Tasks not read yet"), "{h:?}");
+}
+
+/// A press of By Task toggles the view, except under By Task after a failed read, where it stays
+/// and reads the Tasks again (the failed header says "Press By Task to try again").
+#[test]
+fn a_press_of_by_task_after_a_failed_read_reads_again_and_stays() {
+    assert_eq!(
+        by_task_press(OrderPreset::Curated, false),
+        OrderPreset::ByTask
+    );
+    assert_eq!(
+        by_task_press(OrderPreset::ByTask, false),
+        OrderPreset::Curated
+    );
+    assert_eq!(
+        by_task_press(OrderPreset::Curated, true),
+        OrderPreset::ByTask
+    );
+    assert_eq!(
+        by_task_press(OrderPreset::ByTask, true),
+        OrderPreset::ByTask,
+        "a press under a failed By Task tries again"
+    );
+}
+
+/// After a failed read, choosing By Task again reads the Tasks again, and a good answer clears
+/// the failure: the Task groups come back.
+#[tokio::test(flavor = "current_thread")]
+async fn trying_again_after_a_failed_read_shows_the_tasks() {
+    let mut vdom = VirtualDom::new(failing_once_app);
+    vdom.rebuild_in_place();
+    pump(&mut vdom, 300).await;
+    set_preset(&vdom, OrderPreset::ByTask);
+    pump(&mut vdom, 300).await;
+    let h = task_headers(&dioxus_ssr::render(&vdom));
+    assert_eq!(h.len(), 1, "{h:?}");
+    assert!(h[0].contains("Tasks could not be read"), "{h:?}");
+
+    // The press under By Task, as the button makes it after a failed read.
+    set_preset(&vdom, by_task_press(OrderPreset::ByTask, true));
+    pump(&mut vdom, 300).await;
+    let h = task_headers(&dioxus_ssr::render(&vdom));
+    assert_eq!(h.len(), 3, "the Tasks after the second read: {h:?}");
+    assert!(h[0].contains("Remove the hardcoded key"), "{h:?}");
+    assert!(h.iter().all(|x| !x.contains("could not be read")), "{h:?}");
 }

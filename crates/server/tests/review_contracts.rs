@@ -13,8 +13,8 @@ use camerata_api_types::review::{re_mark, EscalationBudget, EscalationReason, Ou
 use camerata_api_types::review_view::{
     EngineCheckError, EngineCheckLane, EngineCheckVerdict, EscalationBudgetOutcome,
     EscalationBudgetReq, ExportGateView, HoldReason, Marker, QueueView, ReviewSettingsView,
-    ReviewShellView, ReviewViewError, SampleSizeReq, SampleSizeResp, SampleStratum, SitesPage,
-    TreeView,
+    ReviewShellView, ReviewTasksView, ReviewViewError, SampleSizeReq, SampleSizeResp,
+    SampleStratum, SitesPage, TreeView,
 };
 use review::{call, path_key, review_fixture, ReviewFixture};
 use serde::de::DeserializeOwned;
@@ -413,6 +413,12 @@ async fn every_review_route_round_trips_into_the_ui_type() {
     assert_eq!(reasons, want, "a row of each kind the fixture holds");
     let settings: ReviewSettingsView = get(&f, "the settings", "/review/settings").await;
     assert_eq!(settings.escalation.floor, 1);
+    // #936: the Tasks the review table groups its rows by.
+    let tasks: ReviewTasksView = get(&f, "the Tasks", "/review/tasks").await;
+    assert!(
+        tasks.tasks.iter().any(|t| !t.rows.is_empty()),
+        "anti-vacuity: some row is in some Task: {tasks:?}"
+    );
 
     let req = EscalationBudgetReq {
         rate_per_kloc: 2.0,
@@ -447,6 +453,15 @@ async fn every_review_route_round_trips_into_the_ui_type() {
 async fn a_route_refuses_a_run_that_is_not_the_latest() {
     let f = review_fixture(6);
     let (status, err) = refused(&f, "GET", "/review?run_id=insp-some-older-run", None).await;
+    assert_eq!((status, err.code.as_str()), (409, "run_changed"));
+    // #936: the Tasks are refused the same way, so a table never groups by another run's Tasks.
+    let (status, err) = refused(
+        &f,
+        "GET",
+        "/review/tasks?run_id=insp-some-older-run",
+        None,
+    )
+    .await;
     assert_eq!((status, err.code.as_str()), (409, "run_changed"));
     // The latest run's own id is accepted.
     let ok: ReviewShellView = get(&f, "the shell", &format!("/review?run_id={}", f.run_id)).await;
@@ -610,6 +625,7 @@ async fn wire_shapes() -> Value {
         "engine_check": shape(&fetch("/review/engine-check".into()).await),
         "export_gate": shape(&fetch("/review/export-gate".into()).await),
         "settings": shape(&fetch("/review/settings".into()).await),
+        "tasks": shape(&fetch("/review/tasks".into()).await),
         "budget_outcome": shape(&outcome),
         "error": shape(&serde_json::from_str::<Value>(&error_body).unwrap()),
         "closed_lists": {

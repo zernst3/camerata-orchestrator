@@ -12,11 +12,12 @@ fn finding(rule: &str, sev: &str, path: &str, line: usize) -> FindingView {
     .expect("fixture")
 }
 
-fn task(id: &str, title: &str, severity: &str) -> ReviewTask {
+fn task(id: &str, title: &str, severity: &str, rows: &[&FindingView]) -> ReviewTask {
     ReviewTask {
         id: id.to_string(),
         title: title.to_string(),
         severity: severity.to_string(),
+        rows: rows.iter().map(|f| finding_key(f)).collect(),
     }
 }
 
@@ -30,22 +31,23 @@ fn sample() -> (Vec<FindingView>, TaskIndex) {
         finding("DEP-1", "high", "Cargo.lock", 2),
         finding("CONV-1", "medium", "src/b.rs", 4),
     ];
-    let mut map = std::collections::BTreeMap::new();
-    map.insert(finding_key(&rows[2]), 0);
-    map.insert(finding_key(&rows[0]), 1);
-    map.insert(finding_key(&rows[3]), 1);
     let view = ReviewTasksView {
         tasks: vec![
-            task("t-sec", "Remove the hardcoded key", "critical"),
-            task("t-dep", "Upgrade dependencies in acme/portal", "high"),
+            task("t-sec", "Remove the hardcoded key", "critical", &[&rows[2]]),
+            task(
+                "t-dep",
+                "Upgrade dependencies in acme/portal",
+                "high",
+                &[&rows[0], &rows[3]],
+            ),
             // A Task with no row in this table: no group for it.
             task(
                 "t-other",
                 "Apply the eslint configuration with auto-fix in acme/web",
                 "low",
+                &[],
             ),
         ],
-        rows: map,
     };
     (rows, TaskIndex::of(view))
 }
@@ -117,15 +119,11 @@ fn two_tasks_with_one_title_are_two_groups() {
         finding("R-1", "high", "src/a.rs", 1),
         finding("R-2", "low", "src/b.rs", 2),
     ];
-    let mut map = std::collections::BTreeMap::new();
-    map.insert(finding_key(&rows[0]), 0);
-    map.insert(finding_key(&rows[1]), 1);
     let index = TaskIndex::of(ReviewTasksView {
         tasks: vec![
-            task("a", "Validate the input", "high"),
-            task("b", "Validate the input", "low"),
+            task("a", "Validate the input", "high", &[&rows[0]]),
+            task("b", "Validate the input", "low", &[&rows[1]]),
         ],
-        rows: map,
     });
     let groups = task_groups(&index, &rows);
     assert_eq!(groups.len(), 2);
@@ -199,16 +197,60 @@ fn before_the_tasks_are_read_every_row_is_in_one_group_that_says_so() {
 }
 
 #[test]
-fn a_row_position_the_server_did_not_list_is_in_no_task() {
-    let rows = [finding("R-1", "high", "src/a.rs", 1)];
-    let mut map = std::collections::BTreeMap::new();
-    map.insert(finding_key(&rows[0]), 7);
+fn a_row_listed_under_two_tasks_is_in_the_first_and_an_unlisted_row_in_none() {
+    let rows = [
+        finding("R-1", "high", "src/a.rs", 1),
+        finding("R-2", "low", "src/b.rs", 2),
+    ];
     let index = TaskIndex::of(ReviewTasksView {
-        tasks: vec![task("a", "Only Task", "high")],
-        rows: map,
+        tasks: vec![
+            task("a", "First Task", "high", &[&rows[0]]),
+            task("b", "Second Task", "low", &[&rows[0]]),
+        ],
     });
-    assert!(index.task_of(&rows[0]).is_none());
-    assert_eq!(index.title_of(&rows[0]), NO_TASK_TITLE);
+    assert_eq!(index.task_of(&rows[0]).map(|(at, _)| at), Some(0));
+    assert_eq!(index.title_of(&rows[0]), "First Task");
+    assert!(index.task_of(&rows[1]).is_none());
+    assert_eq!(index.title_of(&rows[1]), NO_TASK_TITLE);
+}
+
+#[test]
+fn a_failed_read_puts_every_row_in_one_group_that_says_why_and_how_to_retry() {
+    let (rows, _) = sample();
+    let index = TaskIndex::failed("The server answered 409: Reload.");
+    assert_eq!(index.failure(), Some("The server answered 409: Reload."));
+    assert!(!index.is_read(), "a failed read is not an answer");
+    let groups = task_groups(&index, &rows);
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(
+        groups[0].title,
+        "Tasks could not be read: The server answered 409: Reload. Press By Task to try again."
+    );
+    assert!(!groups[0].no_task, "a failed read is not the package leaving rows out");
+    assert_eq!(groups[0].rows, rows.len());
+    assert_eq!(index.title_of(&rows[0]), TASK_CELL_FAILED);
+    assert_ne!(
+        index.cell(&rows[0]),
+        TaskIndex::default().cell(&rows[0]),
+        "a failed read is its own group, not the unread one"
+    );
+    // A reason with no full stop of its own gets one; an empty reason still reads as a sentence.
+    assert_eq!(
+        tasks_failed_title("no server"),
+        "Tasks could not be read: no server. Press By Task to try again."
+    );
+    assert_eq!(
+        tasks_failed_title(""),
+        "Tasks could not be read. Press By Task to try again."
+    );
+}
+
+#[test]
+fn a_good_read_after_a_failed_one_clears_the_failure() {
+    let (rows, index) = sample();
+    assert_eq!(index.failure(), None);
+    assert_eq!(index.title_of(&rows[2]), "Remove the hardcoded key");
+    assert_eq!(TaskIndex::default().failure(), None);
 }
 
 #[test]
@@ -218,6 +260,10 @@ fn no_dashes_and_no_serial_comma_in_the_words() {
         NO_TASK_NOTE,
         TASKS_NOT_READ_TITLE,
         TASK_CELL_NOT_READ,
+        TASKS_FAILED_TITLE,
+        TASKS_RETRY_HINT,
+        TASK_CELL_FAILED,
+        &tasks_failed_title("The server could not be reached."),
     ] {
         assert!(
             !text.contains('\u{2014}') && !text.contains('\u{2013}'),

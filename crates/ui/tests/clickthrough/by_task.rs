@@ -18,6 +18,14 @@ fn task_headers(stack: &Stack) -> Vec<String> {
     serde_json::from_str(&json).expect("the headers")
 }
 
+/// Choose an Order of the Queue by its key, as a person picking it in the Order select.
+fn choose_order(stack: &Stack, key: &str) {
+    stack.js(&format!(
+        "(() => {{ const s = document.querySelector('.queue-order-select'); s.value = '{key}'; \
+         s.dispatchEvent(new Event('change', {{ bubbles: true }})); return s.value; }})()"
+    ));
+}
+
 /// "Critical" for "critical".
 fn label(severity: &str) -> String {
     let mut c = severity.chars();
@@ -52,12 +60,34 @@ fn by_task_groups_the_queue_under_the_servers_tasks_and_switches_back() {
         !tasks.is_empty(),
         "anti-vacuity: the seed has Tasks: {view}"
     );
-    let rows = view["rows"].as_object().cloned().unwrap_or_default();
-    let rows_of = |t: usize| {
-        rows.values()
-            .filter(|v| v.as_u64() == Some(t as u64))
-            .count()
-    };
+    let rows_of = |t: usize| tasks[t]["rows"].as_array().map_or(0, Vec::len);
+
+    // The Task cells read the Task's title, never the column's sort value ("000001 ..."). The
+    // curated cut opens with its rule groups closed, so the cells are read in the flat cut
+    // ("Critical first"), where every row is on screen, and the curated cut is then restored.
+    choose_order(&stack, "critical_first");
+    stack.wait_for(
+        "the rows of the flat cut",
+        "T.count('.queue-split-table .queue-hdr-rule') === 0 && T.count('.queue-split-table td') > 0",
+    );
+    let cells: Vec<String> = serde_json::from_str(&stack.js_string(
+        "JSON.stringify([...document.querySelectorAll('.queue-split-table .queue-task-cell')].map(e => e.textContent.trim()))",
+    ))
+    .expect("the Task cells");
+    let titles: Vec<&str> = tasks.iter().filter_map(|t| t["title"].as_str()).collect();
+    assert!(
+        cells.iter().any(|c| titles.contains(&c.as_str())),
+        "some Task cell reads a server Task's title: {cells:?} {titles:?}"
+    );
+    assert!(
+        cells.iter().all(|c| {
+            let digits = c.chars().take_while(char::is_ascii_digit).count();
+            !(digits == 6 && c[6..].starts_with(' '))
+        }),
+        "no Task cell shows the sort value: {cells:?}"
+    );
+    choose_order(&stack, "curated");
+    stack.wait_for("the rule headers", "T.count('.queue-hdr-rule') > 0");
 
     // By Task: one header for each Task with a row here, in the server's order.
     stack.click(".queue-by-task", "By Task");

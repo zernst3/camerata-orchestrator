@@ -1594,26 +1594,33 @@ pub(crate) fn review_tasks(
                 .filter(|d| !crate::finding_status::is_suppressed(&d.status))
                 .map(|d| &d.facts),
         );
-    let mut rows = std::collections::BTreeMap::new();
+    let mut rows: Vec<Vec<String>> = vec![Vec::new(); tasks.len()];
+    let mut placed: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for facts in in_a_task {
         if let (Some(task), Some(key)) = (
             task_of_fix.get(&facts.fix_id),
             key_of_site.get(&facts.site_id),
         ) {
-            rows.insert(key.clone(), *task);
+            // A row is in one Task: its first Fix's.
+            if placed.insert(key.as_str()) {
+                if let Some(list) = rows.get_mut(*task) {
+                    list.push(key.clone());
+                }
+            }
         }
     }
     ReviewTasksView {
         tasks: tasks
             .iter()
-            .map(|t| ReviewTask {
+            .zip(rows)
+            .map(|(t, rows)| ReviewTask {
                 id: t.id.clone(),
                 // The title the Task's ticket prints, so the view reads as the tickets do.
                 title: tickets::ticket_title(t, &plan),
                 severity: t.severity.to_ascii_lowercase(),
+                rows,
             })
             .collect(),
-        rows,
     }
 }
 

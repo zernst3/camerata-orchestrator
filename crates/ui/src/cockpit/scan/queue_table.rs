@@ -470,6 +470,9 @@ pub(in crate::cockpit) fn QueueOrderBar(
     /// Invoked with the preset the curator picked.
     #[props(default)]
     on_preset: Callback<OrderPreset>,
+    /// The last read of the Tasks failed, so the By Task button reads them again (#936).
+    #[props(default)]
+    tasks_failed: bool,
 ) -> Element {
     let QueueOrder { text, manual } = order;
     rsx! {
@@ -500,7 +503,7 @@ pub(in crate::cockpit) fn QueueOrderBar(
                     }
                 }
             }
-            ByTaskButton { preset, on_preset }
+            ByTaskButton { preset, on_preset, tasks_failed }
             span {
                 class: if manual { "queue-order-value manual" } else { "queue-order-value" },
                 title: "Click any column header to re-cut the list; click it again to reverse. The curated default is severity, then kind (the unspecified alarm first, then defects, then deviations), then the cheapest deviations first.",
