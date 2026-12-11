@@ -707,7 +707,7 @@ struct Stated {
     title: String,
 }
 
-/// 7. A Task has one title on every surface, the one its ticket carries, and that title names
+/// Check 7: a Task has one title on every surface, the one its ticket carries, and that title names
 /// what the Task fixes (#1024). `json/inspection.json`, the Tasks sheet, the Fix plan's Task
 /// column and the PDF's line each state the title of the ticket with the same Task id (the
 /// ticket's cell is the title with a formula leader neutralized, `csv_cell`). A title that reads
