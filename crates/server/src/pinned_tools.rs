@@ -45,6 +45,7 @@ pub mod pins;
 pub mod platform;
 mod semgrep;
 mod tool_set;
+pub mod tree;
 pub mod typst;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -60,6 +61,8 @@ mod notices_tests;
 mod probe_deadline_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tree_tests;
 #[cfg(test)]
 mod typst_tests;
 
