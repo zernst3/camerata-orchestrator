@@ -372,6 +372,20 @@ async fn the_check_builds_no_model_client_and_makes_no_model_call() {
 /// The check refused: 422, the repository and `problem` named, nothing written, and the export
 /// still refused. Returns the sentence.
 pub(super) async fn assert_refused_and_nothing_written(saved: &Saved, problem: &str) -> String {
+    let message = assert_refused_for_the_repo_and_nothing_written(saved, problem).await;
+    assert!(
+        message.contains(REPO),
+        "the sentence does not name the repository: {message}"
+    );
+    message
+}
+
+/// [`assert_refused_and_nothing_written`] for a sentence that need not name the repository (the
+/// product owner's whole sentences): the answer's `repo` still does.
+pub(super) async fn assert_refused_for_the_repo_and_nothing_written(
+    saved: &Saved,
+    problem: &str,
+) -> String {
     let (status, body) = saved.check().await;
     assert_eq!(
         status,
@@ -384,10 +398,6 @@ pub(super) async fn assert_refused_and_nothing_written(saved: &Saved, problem: &
         "the refusal does not name the repository"
     );
     let message = answer["message"].as_str().expect("a message");
-    assert!(
-        message.contains(REPO),
-        "the sentence does not name the repository: {message}"
-    );
     assert!(
         message.contains(problem),
         "the sentence does not say `{problem}`: {message}"

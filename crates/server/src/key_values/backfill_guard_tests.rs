@@ -7,7 +7,10 @@
 use axum::http::StatusCode;
 use camerata_secrets::fixtures::wallet_hex_key;
 
-use super::tests::{assert_refused_and_nothing_written, files_with_a_key, state_of, Saved, REPO};
+use super::tests::{
+    assert_refused_and_nothing_written, assert_refused_for_the_repo_and_nothing_written,
+    files_with_a_key, state_of, Saved, REPO,
+};
 use crate::key_values::{KeyValueRecord, RunKeyValues};
 use crate::scan_ledger::{SkipReason, SkippedFile, SKIPPED_FILES_LISTED_PER_REASON};
 
@@ -122,13 +125,21 @@ async fn a_cut_list_of_excluded_files_that_cannot_tell_refuses_and_writes_nothin
         SKIPPED_FILES_LISTED_PER_REASON + 1,
     );
     exclude(&saved, &["chain-donations/src/payout/**"]);
-    assert_refused_and_nothing_written(
-        &saved,
-        "the project's exclusion list now leaves out src/payout/signer.ts, and the inspection \
-         named only part of the files it left out, so the check cannot tell whether the \
-         inspection read it",
-    )
-    .await;
+    let message =
+        assert_refused_for_the_repo_and_nothing_written(&saved, "src/payout/signer.ts").await;
+    // The product owner's sentence (PR 1017 ruling, round 2), word for word, with the counts
+    // from the ledger: one file named of the 1001 left out.
+    assert_eq!(
+        message,
+        format!(
+            "The project's exclusion list now leaves out src/payout/signer.ts, and the inspection \
+             named only 1 of the {} files it left out, so the check cannot tell whether the \
+             inspection read it. If the exclusion list changed since the inspection, put it back \
+             as it was and try again. If it did not change, this inspection cannot be checked; a \
+             new inspection can be, and it costs model calls.",
+            SKIPPED_FILES_LISTED_PER_REASON + 1
+        )
+    );
 }
 
 // ── Must-fix 2: every refusal the route and the check make, each writing nothing ─────────────
@@ -365,12 +376,13 @@ async fn an_earlier_inspection_with_no_record_is_refused_without_the_offer() {
         !message.contains(super::ACTION_LABEL),
         "the sentence sends the operator to a check that cannot help: {message}"
     );
-    assert!(
-        message.contains(
-            "The key-value check covers only the latest inspection of a project, so this earlier \
-             one cannot be checked and its exports stay refused."
-        ),
-        "the sentence does not say why: {message}"
+    // The product owner's sentence (PR 1017 ruling, round 2), word for word, after the record's.
+    assert_eq!(
+        message,
+        "This inspection was saved by a build that did not record the key values its secret \
+         search found, so no export of it can be checked for them yet. The key-value check covers \
+         only the latest inspection of a project, so this earlier inspection cannot be checked \
+         and its exports stay refused. Open the latest inspection to export."
     );
 }
 

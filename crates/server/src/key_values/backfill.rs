@@ -65,10 +65,14 @@ pub struct BackfillSource {
 pub struct SavedExclusions {
     /// Repo-relative, forward-slashed paths.
     pub paths: BTreeSet<String>,
-    /// False when the inspection's list of excluded files was cut at its limit
-    /// ([`crate::scan_ledger::SKIPPED_FILES_LISTED_PER_REASON`] names, over every repository), so
-    /// a file it left out may be missing from `paths`.
-    pub complete: bool,
+    /// The files the inspection named as left out by agreement, over every repository: fewer
+    /// than `total` when its list was cut at its limit
+    /// ([`crate::scan_ledger::SKIPPED_FILES_LISTED_PER_REASON`] names), so a file it left out may
+    /// be missing from `paths`.
+    pub named: usize,
+    /// The files the inspection left out by agreement, over every repository
+    /// (`skipped_totals.excluded_by_agreement`).
+    pub total: usize,
 }
 
 impl SavedExclusions {
@@ -85,25 +89,47 @@ impl SavedExclusions {
                 .filter(|f| f.repo.trim() == repo.trim())
                 .map(|f| f.path.clone())
                 .collect(),
-            complete: named >= input.skipped_totals.excluded_by_agreement,
+            named,
+            total: input.skipped_totals.excluded_by_agreement,
         }
+    }
+
+    /// Whether every file the inspection left out is named in `paths`.
+    fn complete(&self) -> bool {
+        self.named >= self.total
     }
 
     /// The refusal for the walk of today leaving out `now`: `None` when every file it leaves out
     /// was left out by the inspection too (a file left out then and read now only records more).
-    fn refusal(&self, now: &[String]) -> Option<String> {
+    ///
+    /// When the inspection's list was cut, the sentence is the product owner's (PR 1017 ruling,
+    /// round 2): the ledger keeps file names, not the list, so the check cannot tell a changed
+    /// list from an unchanged one, and the sentence gives the way out of each, the paid one with
+    /// its cost.
+    fn refusal(&self, repo: &str, now: &[String]) -> Option<BackfillRefusal> {
         let first = now.iter().find(|path| !self.paths.contains(*path))?;
-        Some(if self.complete {
-            format!(
-                "the project's exclusion list now leaves out files the inspection read (first: \
-                 {first}); put the list back as it was for the inspection and try again"
+        Some(if self.complete() {
+            BackfillRefusal::of(
+                repo,
+                format!(
+                    "the project's exclusion list now leaves out files the inspection read \
+                     (first: {first}); put the list back as it was for the inspection and try \
+                     again"
+                ),
             )
         } else {
-            format!(
-                "the project's exclusion list now leaves out {first}, and the inspection named \
-                 only part of the files it left out, so the check cannot tell whether the \
-                 inspection read it; put the list back as it was for the inspection and try again"
-            )
+            BackfillRefusal {
+                repo: Some(repo.to_string()),
+                problem: format!(
+                    "The project's exclusion list now leaves out {first}, and the inspection \
+                     named only {} of the {} files it left out, so the check cannot tell whether \
+                     the inspection read it. If the exclusion list changed since the inspection, \
+                     put it back as it was and try again. If it did not change, this inspection \
+                     cannot be checked; a new inspection can be, and it costs model calls.",
+                    self.named, self.total
+                ),
+                final_sentence: true,
+            }
         })
     }
 }
@@ -429,16 +455,19 @@ async fn read_repo(
     let part = run.part();
     let (repo_name, mut spent) = (repo.to_string(), *used);
     let joined = tokio::task::spawn_blocking(move || {
-        let extracted = crate::onboard::files::read_local_repo_files(&dir, &repo_scope)
-            .map_err(|e| format!("it could not be read ({e:#})"))?;
+        let extracted =
+            crate::onboard::files::read_local_repo_files(&dir, &repo_scope).map_err(|e| {
+                BackfillRefusal::of(&repo_name, format!("it could not be read ({e:#})"))
+            })?;
         if let Some(why) = &extracted.git_read_failure {
-            return Err(format!(
-                "the list of its committed files could not be read ({why})"
+            return Err(BackfillRefusal::of(
+                &repo_name,
+                format!("the list of its committed files could not be read ({why})"),
             ));
         }
         // Paths only, never contents: the file the list now leaves out is named, not opened.
-        if let Some(why) = excluded_then.refusal(&extracted.excluded_by_agreement) {
-            return Err(why);
+        if let Some(refusal) = excluded_then.refusal(&repo_name, &extracted.excluded_by_agreement) {
+            return Err(refusal);
         }
         let mut part = part;
         if let Some(p) = part.as_mut() {
@@ -463,7 +492,7 @@ async fn read_repo(
     .await;
     let (extracted, part, spent) = match joined {
         Ok(Ok(read)) => read,
-        Ok(Err(why)) => return Err(BackfillRefusal::of(repo, why)),
+        Ok(Err(refusal)) => return Err(refusal),
         Err(_) => {
             return Err(BackfillRefusal::of(
                 repo,

@@ -17,9 +17,11 @@ use super::KeyValueRecord;
 use crate::AppState;
 
 /// Why an earlier inspection's refusal offers no check, in place of the way out.
+/// The product owner's sentence (PR 1017 ruling, round 2): it names the export that works.
 pub const EARLIER_HAS_NO_CHECK: &str =
     "The key-value check covers only the latest inspection of a \
-     project, so this earlier one cannot be checked and its exports stay refused.";
+     project, so this earlier inspection cannot be checked and its exports stay refused. Open the \
+     latest inspection to export.";
 
 /// The route the action posts to, for `project_id`.
 pub fn route_for(project_id: &str) -> String {
