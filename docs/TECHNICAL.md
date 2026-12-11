@@ -13034,7 +13034,7 @@ the start (and the plan) is refused as for any such pattern, and the refusal add
 as "acme-repo/src/**"`. All three restore paths, a resume, a rerun
 (`--rerun-deterministic`) and a recheck (`--recheck-saved`), restore the saved arguments through
 `repo_folders::saved_args` and read those folders as saved, wherever they are run from, so the
-clone folder the run read stays an operator root of the release gate (check 21) and none of them
+clone folder the run read stays an operator root of the release gate (check 22) and none of them
 reads another folder of the same name. Fail closed: each of the three refuses a saved folder that
 is relative (a run saved by an older build), "run <id> saved its repository folder as the relative
 path P, so Camerata cannot tell which folder the run read or keep that folder out of the client
