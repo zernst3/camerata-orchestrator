@@ -1,0 +1,7 @@
+# #460: the chat route's model call retrieves from the store it reads in the same function.
+id = "store-read-by-chat-route"
+issue = 460
+file = "py-service/app/routes/help_chat.py"
+marker = "planted: store-read-by-chat-route"
+expect = "entry"
+stores = ["acme-help-center"]

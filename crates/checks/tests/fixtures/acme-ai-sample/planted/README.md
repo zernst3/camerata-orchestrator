@@ -28,3 +28,18 @@ A case with `issue = 786` holds a call site's runtime. It adds one field:
   the map's call site at the line has that runtime.
 - `reason = "app router"` with `expect = "not determined"`: the runtime is not determined and
   its reason contains those words.
+
+## Tools and stores cases (#460)
+
+A case with `issue = 460` holds a call's tools, a vector store or the stores a call retrieves
+from. It adds one of these:
+
+- `tools = ["a", "b"]` with `expect = "entry"`: the call site at the line has exactly these
+  tools, and its list is complete (`tools = []` for a call that gives the model none).
+- `store = "name"` and `access = "read"` (or `"write"`, `"read and write"`) with
+  `expect = "entry"`: the map holds a vector store at the line with that name and access.
+- `stores = ["name"]` with `expect = "entry"`: the call site at the line retrieves from these
+  stores.
+- `reason = "..."` with `expect = "not determined"`: the store at the line has its access not
+  determined, or else the call site at the line has its tool list not determined, with a reason
+  that contains those words.

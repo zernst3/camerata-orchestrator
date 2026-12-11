@@ -25,6 +25,19 @@ pub(crate) struct PlantedCase {
     /// For a case that expects "not determined": words the reason must contain.
     #[serde(default)]
     pub reason: Option<String>,
+    /// For a tools case (#460) that expects an entry: the call site's whole tool list, by name
+    /// (`[]` for a call that gives the model none).
+    #[serde(default)]
+    pub tools: Option<Vec<String>>,
+    /// For a store case (#460): the vector store entry at the line, by name.
+    #[serde(default)]
+    pub store: Option<String>,
+    /// For a store case (#460): the store's access (`read`, `write` or `read and write`).
+    #[serde(default)]
+    pub access: Option<String>,
+    /// For a retrieval case (#460): the stores the call site at the line retrieves from, by name.
+    #[serde(default)]
+    pub stores: Option<Vec<String>>,
 }
 
 /// What the inspection must produce for a planted case.
