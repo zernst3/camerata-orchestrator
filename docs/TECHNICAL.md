@@ -12699,7 +12699,17 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   (`crates/ui/tests/fix_tier_script.rs`), with real git for the merge checks. A step that is not
   built yet stops the walk with a sentence naming the step and its issue; it never skips. The walk
   is a ratchet: `#[should_panic]` on the step it stops at today, moved forward by each Fix story
-  that makes a step clickable, so the Mac gate stays green. A watchdog
+  that makes a step clickable, so the Mac gate stays green. The resume refusal (#892) has its own
+  test binary (`crates/ui/tests/clickthrough_resume_refusal.rs`, target
+  `clickthrough_resume_refusal`). Its seed, `Seed::RefusedResume`, is the base project ready for an
+  inspection plus one saved cockpit run of it that its spend limit stopped and whose stored reply
+  cannot be priced (`camerata_server::test_support::resume_refusal`, written in the test's process
+  into the stack's state folder). The test opens the project, clicks **Run what remains**, reads the
+  refusal word for word and the switched-off Start with its title and description, presses Start
+  and checks that nothing started: no resume, restart or inspection start was sent, the run's folder
+  is byte for byte as it was, no other run was saved, the run still lists as incomplete and no model
+  was asked. It then follows the way out the refusal names up to the pre-flight of a new
+  inspection, whose Start is on, and does not press it. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 **The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
@@ -13286,6 +13296,23 @@ resume job runs under the saved limit or a raised one from the resume query (a r
 accepted only for a run the spend limit stopped). A run saved with no limit and resumed with one
 through that query is therefore previewed without the refusal and refused when the job starts. It
 fails closed, before any call.
+
+*A refused plan in the cockpit (#892).* Both places that show a resume plan (the incomplete banner
+and the saved inspections panel) draw a plan's `refusal` with one function, `refused_resume` in
+`crates/ui/src/cockpit/scan/banners_panels.rs`: the line "Cannot resume now: <refusal>" and
+**Start: run only these parts** switched off beside it. Start is switched off with `aria-disabled`,
+not `disabled`, so it keeps focus and hover: its title and its description (`aria-describedby`, the
+line's id `scan-resume-refusal-<run id>`) are the line, the way the pre-flight's refused Start says
+why (#816). It has no handler, so pressing it sends nothing. The way out the spend refusal names,
+starting the inspection again, is the Inspection setup under the offer. The seeded run both tests
+start from is `camerata_server::test_support::resume_refusal::seed_unpriced_run` (feature
+`test-support`): a cockpit run of the project, stopped by its spend limit, its one AI scan reply
+stored through the run's journal from a stand-in model with no list price. The component test
+`crates/ui/src/cockpit/saved_inspections/resume_refusal_tests.rs` (in CI) renders the real panel
+on the server's own listing and preview of that run, clicks **Run what remains** and every control
+after it, and reads the refusal word for word, the switched-off Start and that no resume was asked
+for or sent. The click-through `crates/ui/tests/clickthrough_resume_refusal.rs` (below) does the
+same in the whole app.
 
 **Saved inspections in the cockpit.** `GET /api/inspections` lists the open project's saved runs
 (`run_store::list_inspections_in`): id, start time, repos, status (`complete`, `incomplete`,

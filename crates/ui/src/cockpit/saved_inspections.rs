@@ -288,7 +288,7 @@ pub(super) fn SavedInspectionsPanel(
                 div { class: "scan-resume-plan",
                     pre { class: "scan-resume-plan-text", "{plan.text}" }
                     if let Some(why) = plan.refusal.clone() {
-                        p { class: "onboard-gate-b scan-resume-refusal", "Cannot resume now: {why}" }
+                        {super::scan::refused_resume(id, &why)}
                     } else {
                         button {
                             class: "scan-resume-confirm",
@@ -429,6 +429,10 @@ pub(super) fn SavedInspectionsPanel(
         }
     }
 }
+
+/// #892: the resume refusal of #576 on the real panel, from a run the server's own code seeded.
+#[cfg(test)]
+mod resume_refusal_tests;
 
 #[cfg(test)]
 mod tests {

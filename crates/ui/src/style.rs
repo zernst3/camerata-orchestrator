@@ -1961,6 +1961,11 @@ html, body {
 .btn-run[aria-disabled="true"], .btn-run[aria-disabled="true"]:hover {
   background: var(--line); color: var(--ink-faint); cursor: not-allowed;
 }
+/* A resume plan the server refused (#892): Start stays, switched off with aria-disabled so it can
+   say why, and looks like the same button disabled. */
+.scan-resume-start-refused[aria-disabled="true"], .scan-resume-start-refused:disabled {
+  background: var(--line); color: var(--ink-faint); cursor: not-allowed;
+}
 /* In a button row, drop btn-run's standalone bottom margin so it aligns with the
    secondary buttons beside it (the margin is for standalone primary buttons). */
 .findings-toolbar { align-items: center; }
