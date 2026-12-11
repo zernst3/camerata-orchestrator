@@ -8,7 +8,7 @@
 //! the rows an export reads, by the one builder
 //! ([`camerata_api_types::not_checked::not_reviewed_row_for_final_rows`]):
 //!
-//! - at the end of both app engine paths ([`ScanReport::settle_for_the_app`]), over the engine's
+//! - at the end of the app engine path ([`ScanReport::settle_for_the_app`]), over the engine's
 //!   final rows, which the app's scan screen reads (it is handed the report before the seal);
 //! - at the seal ([`ScanReport::seal`]), over the engine's final rows;
 //! - at every export and on the review screen, over the reviewed rows with the reviewer's rulings
@@ -24,12 +24,12 @@ use std::path::PathBuf;
 use super::{Finding, ScanReport};
 
 impl ScanReport {
-    /// The last steps of both app engine paths (`onboard_audit_in_run` and `start_audit_job`),
-    /// after the last stage that adds, merges or fits a row and before the report is saved for the
+    /// The last steps of the app's engine path (`start_audit_job`, the one app scan path since
+    /// #829), after the last stage that adds, merges or fits a row and before the report is saved for the
     /// app: the tool causes (after the group reviewer, which re-sorts the rows of a rule), the
     /// development-only advisories lowered before the Fixes are grouped (#692), the upgrade
     /// groups, then the Not reviewed rows written again from the rows the app shows (#937). One
-    /// function, so the two paths cannot drift.
+    /// function, so no step is dropped or called on its own.
     pub(crate) fn settle_for_the_app(
         &mut self,
         corpus: Option<&camerata_rules::RuleSet>,

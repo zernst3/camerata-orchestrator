@@ -66,6 +66,10 @@ fn count_one(
     if !repo.is_dir() {
         anyhow::bail!("{} is not a directory", repo.display());
     }
+    // #995 (owner ruling: nothing lets a subfolder through): a folder inside a repository is
+    // refused naming the root, as `camerata inspect --repo` is, through the same check.
+    crate::inspect_cmd::refuse_subfolder_named(repo, "", "camerata count")
+        .map_err(|e| anyhow::anyhow!(e))?;
     let scope =
         ScanScope::from_patterns(&args.exclude).map_err(|e| anyhow::anyhow!("--exclude: {e}"))?;
     // Named from the folder as `camerata inspect` saves it (#592), so `--repo .` is named alike.

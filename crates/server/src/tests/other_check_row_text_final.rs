@@ -259,12 +259,12 @@ fn later_stages() -> [(&'static str, usize, Stage, usize); 4] {
 }
 
 /// The EM's round 1 must-fix on PR 955: the app's scan screen reads the report its engine path
-/// saves, before any seal. Both paths (`onboard_audit_in_run` and `start_audit_job`) end with
-/// [`crate::onboard::ScanReport::settle_for_the_app`], so the report they save carries the
+/// saves, before any seal. That path (`start_audit_job`, the one app path since #829) ends with
+/// [`crate::onboard::ScanReport::settle_for_the_app`], so the report it saves carries the
 /// final form: in the rule's `skip_reason` (the Not checked list) and in its pass disclosure (the
 /// Incomplete banner).
 #[test]
-fn the_report_both_app_engine_paths_save_reads_from_the_final_rows() {
+fn the_report_the_app_engine_path_saves_reads_from_the_final_rows() {
     for (case, at_preview, later_stage, final_findings) in later_stages() {
         let mut report = at_the_preview_pass(&[REPO], &[at_preview], &[]);
         later_stage(&mut report.findings);
@@ -296,17 +296,18 @@ fn the_report_both_app_engine_paths_save_reads_from_the_final_rows() {
     }
 }
 
-/// Both app engine paths end with the one settle function and nothing else of it, so neither can
-/// drop a step the other takes.
+/// The app's engine path (`start_audit_job`, the one app path since #829 removed the synchronous
+/// route) ends with the one settle function and calls no step of it on its own, so it cannot drop
+/// a step.
 #[test]
-fn both_app_engine_paths_end_with_the_one_settle_function() {
+fn the_app_engine_path_ends_with_the_one_settle_function() {
     let lib = include_str!("../lib.rs");
     let calls = lib
         .matches("report.settle_for_the_app(corpus.as_ref(), &sources);")
         .count();
     assert_eq!(
-        calls, 2,
-        "onboard_audit_in_run and start_audit_job each settle the report they save"
+        calls, 1,
+        "start_audit_job settles the report it saves, once"
     );
     for step in [
         "settle_tool_causes(&mut report",

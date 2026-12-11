@@ -1,7 +1,7 @@
-//! The owner's ruling on #587: Intel Macs are not supported. The app's two scan paths (the
-//! synchronous `onboard_audit` and the background audit job) refuse on one before any model call,
-//! in one plain line, and install nothing. Beside that check, the same two paths refuse a scan
-//! that needs the system git on a machine without it (#587), in the same way.
+//! The owner's ruling on #587: Intel Macs are not supported. The app's scan path (the background
+//! audit job, the only one since #829 removed the synchronous route) refuses on one before any
+//! model call, in one plain line, and installs nothing. Beside that check, the same path refuses
+//! a scan that needs the system git on a machine without it (#587), in the same way.
 
 use super::*;
 use camerata_test_env::EnvGuard;
@@ -108,26 +108,6 @@ fn audit_request() -> AuditReq {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
-async fn the_synchronous_scan_refuses_an_intel_mac_in_one_line_before_any_model_call() {
-    let fx = on_an_intel_mac();
-    let Json(report) = onboard_audit(State(fx.state.clone()), Json(audit_request())).await;
-    assert_eq!(
-        report.ai_error.as_deref(),
-        Some(crate::pinned_tools::platform::INTEL_MAC_REFUSAL),
-        "{:?}",
-        report.message
-    );
-    assert!(report.findings.is_empty(), "nothing was scanned");
-    assert!(report.actual_usage.is_none(), "no model was asked");
-    assert!(
-        fx.fakes.source.fetched().is_empty(),
-        "nothing was downloaded"
-    );
-    assert!(!fx.fakes.tooling().exists(), "nothing was installed");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
 async fn the_audit_job_refuses_an_intel_mac_in_one_line_before_any_model_call() {
     let fx = on_an_intel_mac();
     let id = start_audit_job(&fx.state, audit_request(), AuditJobOptions::default()).await;
@@ -182,26 +162,6 @@ async fn the_rerun_with_chosen_options_refuses_an_intel_mac_in_one_line_before_a
         fx.fakes.source.fetched().is_empty(),
         "nothing was downloaded"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
-async fn the_synchronous_scan_refuses_without_the_git_it_needs_before_any_model_call() {
-    let fx = without_git();
-    let Json(report) = onboard_audit(State(fx.state.clone()), Json(audit_request())).await;
-    assert_eq!(
-        report.ai_error.as_deref(),
-        Some(git_line().as_str()),
-        "{:?}",
-        report.message
-    );
-    assert!(report.findings.is_empty(), "nothing was scanned");
-    assert!(report.actual_usage.is_none(), "no model was asked");
-    assert!(
-        fx.fakes.source.fetched().is_empty(),
-        "nothing was downloaded"
-    );
-    assert!(!fx.fakes.tooling().exists(), "nothing was installed");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

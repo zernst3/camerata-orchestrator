@@ -890,15 +890,6 @@ async fn a_scan_with_no_active_project_is_refused_as_a_client_engagement() {
         repos: vec!["acme/never-read".to_string()],
         ..serde_json::from_value(serde_json::json!({ "repos": [] })).unwrap()
     };
-    let Json(report) = onboard_audit(State(state.clone()), Json(req())).await;
-    assert!(report.blocked, "{:?}", report.message);
-    assert!(report
-        .message
-        .as_deref()
-        .unwrap()
-        .contains("no active project"));
-    assert_eq!(report.files_scanned, 0);
-
     let job_id = start_audit_job(&state, req(), AuditJobOptions::default()).await;
     let job = state.jobs.get(&job_id).expect("the job exists");
     assert_eq!(job.status, "failed", "{:?}", job.message);
@@ -907,6 +898,7 @@ async fn a_scan_with_no_active_project_is_refused_as_a_client_engagement() {
         .as_deref()
         .unwrap_or_default()
         .contains("no active project"));
+    assert!(job.report.is_none(), "nothing was scanned");
 }
 
 /// H2: a client engagement's audit on the cli backend, or with an OpenRouter audit model, is
@@ -939,36 +931,29 @@ async fn a_client_engagement_audit_is_refused_before_any_repository_is_read() {
         ..serde_json::from_value(serde_json::json!({ "repos": [] })).unwrap()
     };
 
+    // The app's scan job refuses before anything is spawned: the job fails at once with the
+    // reason and makes no report.
     state
         .projects
         .set_backend(&p.id, crate::project::ProjectBackend::Cli)
         .unwrap();
-    let Json(report) = onboard_audit(State(state.clone()), Json(req(None))).await;
-    assert!(report.blocked, "{:?}", report.message);
-    assert!(report.message.as_deref().unwrap().contains("`cli` backend"));
-    assert_eq!(report.files_scanned, 0);
+    let job_id = start_audit_job(&state, req(None), AuditJobOptions::default()).await;
+    let job = state.jobs.get(&job_id).expect("the job exists");
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    assert!(
+        job.message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("`cli` backend"),
+        "{:?}",
+        job.message
+    );
+    assert!(job.report.is_none(), "nothing was scanned");
 
     state
         .projects
         .set_backend(&p.id, crate::project::ProjectBackend::Api)
         .unwrap();
-    let Json(report) = onboard_audit(
-        State(state.clone()),
-        Json(req(Some("deepseek/deepseek-chat"))),
-    )
-    .await;
-    assert!(report.blocked);
-    assert!(
-        report
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("`deepseek/deepseek-chat`"),
-        "{:?}",
-        report.message
-    );
-
-    // The async job path refuses the same way: the job fails at once with the reason.
     let job_id = start_audit_job(
         &state,
         req(Some("deepseek/deepseek-chat")),
@@ -1000,7 +985,7 @@ async fn a_client_engagement_audit_is_refused_before_any_repository_is_read() {
 }
 
 /// The same lock on a client project that keeps the AGENT default: its finder model is checked
-/// on both audit routes and the `cli` backend is refused, before any repository is read.
+/// on the app's scan job and the `cli` backend is refused, before any repository is read.
 #[tokio::test]
 async fn a_client_agent_project_is_refused_for_a_non_anthropic_finder_model_and_the_cli_backend() {
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
@@ -1031,18 +1016,6 @@ async fn a_client_agent_project_is_refused_for_a_non_anthropic_finder_model_and_
         .projects
         .set_backend(&p.id, crate::project::ProjectBackend::Api)
         .unwrap();
-    let Json(report) = onboard_audit(State(state.clone()), Json(req())).await;
-    assert!(report.blocked, "{:?}", report.message);
-    assert!(
-        report
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("`deepseek/deepseek-chat`"),
-        "{:?}",
-        report.message
-    );
-    assert_eq!(report.files_scanned, 0);
     let job_id = start_audit_job(&state, req(), AuditJobOptions::default()).await;
     let job = state.jobs.get(&job_id).expect("the job exists");
     assert_eq!(job.status, "failed", "{:?}", job.message);
@@ -1059,9 +1032,18 @@ async fn a_client_agent_project_is_refused_for_a_non_anthropic_finder_model_and_
         .projects
         .set_backend(&p.id, crate::project::ProjectBackend::Cli)
         .unwrap();
-    let Json(report) = onboard_audit(State(state.clone()), Json(req())).await;
-    assert!(report.blocked, "{:?}", report.message);
-    assert!(report.message.as_deref().unwrap().contains("`cli` backend"));
+    let job_id = start_audit_job(&state, req(), AuditJobOptions::default()).await;
+    let job = state.jobs.get(&job_id).expect("the job exists");
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    assert!(
+        job.message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("`cli` backend"),
+        "{:?}",
+        job.message
+    );
+    assert!(job.report.is_none(), "nothing was scanned");
 }
 
 /// The model steps of a project (decompose, clarify, authoring, escalation, diagrams, L3 ...)

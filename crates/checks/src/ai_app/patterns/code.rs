@@ -4,9 +4,11 @@
 //! only, never a comment or a string that merely mentions what it looks for.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use crate::extract::highlight::{
-    highlight, highlight_lang_for_path, line_ranges, HighlightStatus, TokenClass,
+    highlight_lang_for_path, highlight_with_budget, line_ranges, HighlightStatus, TokenClass,
+    DEFAULT_BUDGET,
 };
 
 /// One string literal: its byte range in the file (quotes included, as the highlighter spans
@@ -16,6 +18,18 @@ pub struct StringLit {
     pub range: Range<usize>,
     pub text: String,
 }
+
+/// The highlight budget [`CodeView::new`] reads a file within. In production it is the
+/// highlighter's [`DEFAULT_BUDGET`]: a real file that takes longer is skipped like any other the
+/// highlighter cannot read (an open coverage question, docs/TECHNICAL.md). In this crate's tests
+/// it is ten minutes, a budget no loaded runner reaches (#1009), so a test about what a rule
+/// reads never depends on how busy the machine is; the budget path itself is tested with an
+/// explicit budget ([`CodeView::with_budget`]).
+const VIEW_BUDGET: Duration = if cfg!(test) {
+    Duration::from_secs(600)
+} else {
+    DEFAULT_BUDGET
+};
 
 /// A file read as code tokens.
 #[derive(Debug, Clone)]
@@ -36,8 +50,14 @@ impl<'a> CodeView<'a> {
     /// or could not read the file within its limits (time, line length and nesting depth): the
     /// caller then reads nothing from it and never guesses.
     pub fn new(path: &'a str, content: &'a str) -> Option<Self> {
+        Self::with_budget(path, content, VIEW_BUDGET)
+    }
+
+    /// [`CodeView::new`] within an explicit highlight `budget`: `None` when the highlight runs
+    /// past it.
+    pub(crate) fn with_budget(path: &'a str, content: &'a str, budget: Duration) -> Option<Self> {
         let lang = highlight_lang_for_path(path)?;
-        let highlighted = highlight(Some(lang), content);
+        let highlighted = highlight_with_budget(Some(lang), content, budget);
         if highlighted.status != HighlightStatus::Highlighted {
             return None;
         }
@@ -410,6 +430,26 @@ mod tests {
         assert_eq!(unquote("'x'"), "x");
         assert_eq!(unquote("`x`"), "x");
         assert_eq!(unquote(" x "), "x");
+    }
+
+    #[test]
+    fn a_highlight_skipped_over_its_budget_gives_no_view() {
+        // The budget path alone (#1009): a zero budget skips the highlight, and a skipped
+        // highlight gives no view, so a rule reads nothing from the file and never guesses.
+        let src = "const a = f(\"x\");\n";
+        let skipped = highlight_with_budget(highlight_lang_for_path("a.ts"), src, Duration::ZERO);
+        assert_eq!(skipped.status, HighlightStatus::Skipped);
+        assert!(CodeView::with_budget("a.ts", src, Duration::ZERO).is_none());
+        // The same file within a budget it does not reach is read.
+        assert!(CodeView::with_budget("a.ts", src, VIEW_BUDGET).is_some());
+    }
+
+    #[test]
+    fn these_tests_read_within_a_budget_no_loaded_runner_reaches() {
+        // #1009: a 526 ms highlight on a loaded runner skipped a view these tests need, at the
+        // default 250 ms. In tests `CodeView::new` reads within minutes instead.
+        assert!(VIEW_BUDGET >= Duration::from_secs(60), "{VIEW_BUDGET:?}");
+        assert!(view("a.ts", "f();\n").code.contains("f()"));
     }
 
     #[test]
