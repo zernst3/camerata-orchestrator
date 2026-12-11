@@ -104,8 +104,10 @@ fn openai_twin_voice_management_provenance_and_other_libraries_are_not_entries()
 
 #[test]
 fn anthropic_twin_has_no_image_audio_embedding_or_moderation_endpoint() {
-    none("src/none.ts", fixture!("anthropic_twin.ts"));
-    none("app/none.py", fixture!("anthropic_twin.py"));
+    // No call gets a kind. Each names a model on a listed client, so since #998 each is an
+    // entry whose operation is not determined, never silently dropped.
+    unlisted_only("src/none.ts", fixture!("anthropic_twin.ts"), 4);
+    unlisted_only("app/none.py", fixture!("anthropic_twin.py"), 4);
 }
 
 // ── Google Gen AI ───────────────────────────────────────────────────────────────────────────
@@ -144,9 +146,11 @@ fn google_python_image_endpoints_are_entries_with_their_kind() {
 }
 
 #[test]
-fn google_twin_model_metadata_is_not_an_entry() {
-    none("src/look.ts", fixture!("google_twin.ts"));
-    none("app/look.py", fixture!("google_twin.py"));
+fn google_twin_model_metadata_has_no_kind() {
+    // `models.get` names a model, so since #998 it is an entry with no kind; `models.list`
+    // names none and is still not one.
+    unlisted_only("src/look.ts", fixture!("google_twin.ts"), 1);
+    unlisted_only("app/look.py", fixture!("google_twin.py"), 1);
 }
 
 // ── Mistral ─────────────────────────────────────────────────────────────────────────────────

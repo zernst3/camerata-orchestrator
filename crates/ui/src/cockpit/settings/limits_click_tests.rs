@@ -493,6 +493,16 @@ fn tag_of(html: &str, mark: &str) -> String {
     html[start..=end].to_string()
 }
 
+/// The text inside the element carrying `mark`, up to its first child or closing tag.
+fn text_of(html: &str, mark: &str) -> String {
+    let at = html
+        .find(&format!("data-control=\"{mark}\""))
+        .unwrap_or_else(|| panic!("no {mark}"));
+    let open_end = at + html[at..].find('>').unwrap() + 1;
+    let close = open_end + html[open_end..].find('<').unwrap();
+    html[open_end..close].to_string()
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_refused_load_shows_its_sentence_above_the_rows() {
@@ -563,6 +573,13 @@ async fn a_setting_nothing_reads_yet_says_when_it_takes_effect() {
         "Review rounds is not read yet"
     );
     assert!(html.contains("Takes effect when #659 lands."), "{html}");
+    // #1013: #428 and #429 closed as not planned; the end-of-Fix check (#394) is the first run
+    // that will call the diff map, so the Rename limit row names it.
+    assert_eq!(
+        text_of(&html, "limit-takes-effect-rename_limit"),
+        "Takes effect when #394 lands.",
+        "the Rename limit row names #394"
+    );
     for read_now in [
         "agents_at_once",
         "agent_turns",

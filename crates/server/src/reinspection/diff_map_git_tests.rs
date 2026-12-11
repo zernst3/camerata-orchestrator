@@ -406,7 +406,7 @@ async fn a_file_renamed_with_most_of_it_rewritten_reads_as_removed_and_added() {
     let m = diff_map_between(&dir, &from, &to, &defaults())
         .await
         .expect("the commits compare");
-    // Not followed: matching it by content is #428's job.
+    // Not followed: the map matches no content, so a caller (#394) must not read it as fixed.
     assert_eq!(m.path_fate("src/old.rs"), Ok(PathFate::Removed));
     assert_eq!(m.map_line("src/old.rs", 1), Ok(LineFate::FileRemoved));
     assert_eq!(m.is_added("src/new.rs"), Ok(true));

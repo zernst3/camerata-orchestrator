@@ -60,8 +60,15 @@ fn one_completions_on_the_aws_foundry_and_google_cloud_clients_are_call_sites() 
 }
 
 #[test]
-fn one_twin_completions_on_the_bedrock_and_vertex_clients_are_not_call_sites() {
-    none("src/legacy.ts", fixture!("hosted_completions_twin.ts"));
+fn one_twin_completions_on_the_bedrock_and_vertex_clients_have_no_kind() {
+    // Neither class has `completions`, so neither call is a generation. Each names a model on
+    // a listed client, so since #998 each is an entry whose operation is not determined.
+    for site in unlisted_only("src/legacy.ts", fixture!("hosted_completions_twin.ts"), 2) {
+        assert!(
+            provider_reason(&site).contains("customer's own cloud"),
+            "{site:#?}"
+        );
+    }
 }
 
 // ── 2: an unlisted class of a listed SDK that shares a variable with a listed client ────────
@@ -115,8 +122,13 @@ fn two_an_unlisted_class_with_a_model_the_code_does_not_show_still_has_an_entry(
 }
 
 #[test]
-fn two_twin_a_class_from_an_unrelated_package_in_the_variable_gives_no_entry() {
-    none("src/send.ts", fixture!("unlisted_twin.ts"));
+fn two_twin_a_class_from_an_unrelated_package_in_the_variable_has_no_kind() {
+    // `messages.create` is not an OpenAI method, and the variable may hold a mailer. It names a
+    // model on what may be a listed client, so since #998 it is an entry with no kind and the
+    // provider not determined.
+    let found = unlisted_only("src/send.ts", fixture!("unlisted_twin.ts"), 1);
+    assert_eq!(found[0].library, "openai");
+    assert!(provider_reason(&found[0]).contains("another object"));
 }
 
 // ── 3: Python `nonlocal` ────────────────────────────────────────────────────────────────────

@@ -289,3 +289,119 @@ async fn an_overwrite_names_every_limit_it_changed_even_one_sent_back_to_its_def
         serde_json::from_value(again["limits"].clone()).unwrap();
     assert_eq!(again.summary(), "No limits changed.");
 }
+
+/// Effort away from every default on this machine: Automatic effort off, Opus at low and the scan
+/// pass at max.
+fn save_effort_away_from_its_defaults() -> Value {
+    let mut req = SaveLimitsReq::defaults();
+    req.automatic_effort = false;
+    req.tier_effort
+        .insert("opus".to_string(), "low".to_string());
+    req.stage_effort
+        .insert("scan_pass".to_string(), "max".to_string());
+    serde_json::to_value(req).unwrap()
+}
+
+/// #993 (PO ruling): no import reads effort, so an export does not write it. Neither Automatic
+/// effort, nor the effort per model tier, nor the effort per inspection stage is in the file.
+#[tokio::test]
+async fn an_export_has_no_effort_field() {
+    let (_state, app, id) = app_with_project();
+    let (status, saved) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{id}/limits"),
+        Some(save_effort_away_from_its_defaults()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    let doc = export(&app, &id).await;
+    for field in ["automatic_effort", "tier_effort", "stage_effort"] {
+        assert!(
+            doc["limits"].get(field).is_none(),
+            "{field} is not exported: {}",
+            doc["limits"]
+        );
+    }
+}
+
+/// #993: an export made before the ruling still carries effort. It imports normally with the
+/// field ignored: this machine's effort is unchanged, and the summary says in one line that effort
+/// settings were not brought in and this machine's apply.
+#[tokio::test]
+async fn an_older_export_with_effort_imports_and_leaves_this_machines_effort_unchanged() {
+    let (state, app, id) = app_with_project();
+    let (status, saved) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{id}/limits"),
+        Some(save_effort_away_from_its_defaults()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let before = state.projects.get(&id).unwrap().limits().unwrap();
+
+    let doc = json!({
+        "name": "Acme",
+        "overwrite": true,
+        "limits": {
+            "run": { "agents_at_once": 2 },
+            "automatic_effort": true,
+            "tier_effort": { "opus": "max", "haiku": "low" },
+            "stage_effort": { "scan_pass": "low", "rule_fit": "max" }
+        }
+    });
+    let (_, imported) = call(&app, "POST", "/api/projects/import", Some(doc)).await;
+    assert_eq!(imported["ok"], true, "{imported}");
+    assert_eq!(imported["overwritten"], true, "{imported}");
+    let after = state.projects.get(&id).unwrap().limits().unwrap();
+    assert_eq!(after.agents_at_once(), 2, "the run limits import normally");
+    assert!(!after.automatic_effort(), "this machine's Automatic effort");
+    for tier in camerata_api_types::limits::ModelTier::ALL {
+        assert_eq!(
+            after.tier_effort(tier),
+            before.tier_effort(tier),
+            "{tier:?} keeps this machine's effort"
+        );
+    }
+    for stage in camerata_api_types::limits::InspectionStage::ALL {
+        assert_eq!(
+            after.stage_effort(stage),
+            before.stage_effort(stage),
+            "{stage:?} keeps this machine's effort"
+        );
+    }
+
+    let summary: camerata_api_types::limits::ImportedLimits =
+        serde_json::from_value(imported["limits"].clone()).unwrap();
+    assert!(
+        summary
+            .summary()
+            .contains("Effort settings were not brought in: this machine's effort settings apply."),
+        "{}",
+        summary.summary()
+    );
+
+    // A new project from the same older file starts with this machine's effort defaults.
+    let fresh_state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let fresh = router(fresh_state.clone());
+    let doc = json!({
+        "name": "Acme older export",
+        "limits": { "automatic_effort": false, "tier_effort": { "opus": "low" } }
+    });
+    let (_, created) = call(&fresh, "POST", "/api/projects/import", Some(doc)).await;
+    assert_eq!(created["ok"], true, "{created}");
+    let new_id = created["project"]["id"].as_str().unwrap().to_string();
+    let limits = fresh_state.projects.get(&new_id).unwrap().limits().unwrap();
+    assert!(limits.automatic_effort(), "the default Automatic effort");
+    let summary: camerata_api_types::limits::ImportedLimits =
+        serde_json::from_value(created["limits"].clone()).unwrap();
+    assert!(
+        summary
+            .summary()
+            .contains("Effort settings were not brought in"),
+        "{}",
+        summary.summary()
+    );
+}

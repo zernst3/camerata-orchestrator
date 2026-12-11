@@ -335,6 +335,14 @@ pub(crate) fn operation(shape: &Shape) -> Fact<Operation> {
     }
 }
 
+/// A method the table of SDK methods does not list, called with a `model` key on a client (#998).
+pub(crate) fn unlisted_method(path: &str) -> Fact<Operation> {
+    Fact::not_determined(because(format!(
+        "the method `{path}` is not in the table of SDK methods this extractor reads, so the kind \
+         of call is not determined; it is listed because it names a model on an SDK client"
+    )))
+}
+
 /// The operation shared by every shape, or not determined when they disagree.
 pub(crate) fn shared_operation(shapes: &[&Shape]) -> Fact<Operation> {
     let first = shapes.first().and_then(|s| s.operation);

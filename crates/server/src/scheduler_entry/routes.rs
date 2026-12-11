@@ -51,8 +51,8 @@ fn answer(host: &SchedulerHost, outcome: Result<SchedulerEntryView, String>) -> 
     }
 }
 
-/// `GET /api/schedule/scheduler-entry`: the row as it is now. Reads the file; writes nothing and
-/// asks launchd nothing.
+/// `GET /api/schedule/scheduler-entry`: the row as it is now. Reads the file and, when it is what
+/// Camerata installs, asks launchd whether it lists the job (#1002); writes nothing.
 pub(crate) async fn get_entry(State(state): State<AppState>) -> Response {
     match on_pool(&state, SchedulerHost::view).await {
         Ok(view) => Json(view).into_response(),
