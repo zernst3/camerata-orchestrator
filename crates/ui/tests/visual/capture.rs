@@ -45,9 +45,22 @@ const READY_STEP: Duration = Duration::from_secs(2);
 ///  - the page has loaded (`document.readyState` is `complete`);
 ///  - every font the page uses has loaded (`document.fonts.ready`);
 ///  - the viewport is the size asked for (the resize has been laid out);
-///  - two animation frames have run with the layout unchanged between them: the second runs
-///    after the first has been drawn, so a frame of the page at this size exists, and no layout
-///    was pending.
+///  - nothing moves: every animation and transition in `document.getAnimations()` that is still
+///    running is settled, the finite ones finished (`finish()`: their end state, the page a
+///    reader sees once it has moved) and the endless ones held at their start (`currentTime = 0`:
+///    a still pose, as an endless one has no end; the pose is kept as the element's own style
+///    with `commitStyles()` and the animation dropped, because a merely paused transform can go
+///    on being drawn by Chrome's compositor at the moment the pause landed). A call that had to
+///    settle any answers not ready, naming them, so the next call checks the settled page afresh;
+///  - two animation frames have run with the layout unchanged between them and with no animation
+///    running at their end: the second runs after the first has been drawn, so a frame of the page
+///    at this size exists, and no layout was pending. An animation or transition that started
+///    during them makes the answer not ready (the next call settles it): the page is never
+///    photographed while something on it moves.
+///
+/// The gallery pages carry `FREEZE_STYLE`, so none of theirs ever runs and the settling leaves
+/// them as they are; it holds the capture still for a page whose motion the freeze does not reach
+/// (a script's animation, a style with higher precedence).
 const READY_JS: &str = r#"(async (w, h, step, name) => {
   const late = new Promise((done) => setTimeout(() => done('late'), step));
   const frame = () => new Promise((done) => requestAnimationFrame(() => done('frame')));
@@ -66,12 +79,41 @@ const READY_JS: &str = r#"(async (w, h, step, name) => {
     await Promise.race([frame(), late]);
     return say('the viewport is ' + innerWidth + ' by ' + innerHeight + ', not ' + w + ' by ' + h);
   }
+  const moving = () => document.getAnimations().filter((a) => a.playState === 'running');
+  const named = (list) => list
+    .map((a) => a.animationName || a.transitionProperty || 'a script animation')
+    .join(', ');
+  const settling = moving();
+  if (settling.length > 0) {
+    for (const a of settling) {
+      const endless = !a.effect || a.effect.getComputedTiming().endTime === Infinity;
+      try {
+        if (endless) {
+          // Its pose at the start, kept as the element's own style; then the animation is
+          // dropped. A paused one would stay with the compositor, which can go on drawing the
+          // time the pause landed on rather than the start.
+          a.currentTime = 0;
+          a.commitStyles();
+          a.cancel();
+        } else {
+          a.finish();
+        }
+      } catch (e) {
+        // Not drawn (`commitStyles` needs a rendered element), or it cannot be finished: drop it.
+        a.cancel();
+      }
+    }
+    await Promise.race([frame(), late]);
+    return say('still moving, now settled: ' + named(settling));
+  }
   const layout = () => [document.documentElement.scrollWidth, document.documentElement.scrollHeight,
     JSON.stringify(document.body ? document.body.getBoundingClientRect() : null)].join(' ');
   const before = layout();
   for (let i = 0; i < 2; i++) {
     if (await Promise.race([frame(), late]) === 'late') return say('no frame was drawn');
   }
+  const started = moving();
+  if (started.length > 0) return say('started moving while checked: ' + named(started));
   if (layout() !== before) return say('the layout was still changing');
   return JSON.stringify({ ready: true });
 })"#;
@@ -164,6 +206,18 @@ impl Chrome {
     /// ([`READY_JS`]). The tab is closed after. A failure says which step failed and why, in
     /// Chrome's words where Chrome gave any.
     pub fn shoot(&self, page: &Path, width: u32, height: u32, out: &Path) -> Result<(), String> {
+        self.shoot_telling(page, width, height, out).map(|_| ())
+    }
+
+    /// [`Self::shoot`], and what the page answered each time it was not yet ready, in order (the
+    /// last answer, not listed, was ready).
+    pub fn shoot_telling(
+        &self,
+        page: &Path,
+        width: u32,
+        height: u32,
+        out: &Path,
+    ) -> Result<Vec<String>, String> {
         let tab = self
             .browser
             .new_tab_with_options(Target::CreateTarget {
@@ -183,8 +237,9 @@ impl Chrome {
             .map_err(|e| self.said("opening a tab", &e.to_string()))?;
         let shot = self.shoot_in(&tab, page, width, height);
         let _ = tab.close_target();
-        let png = shot?;
-        std::fs::write(out, png).map_err(|e| format!("could not write {}: {e}", out.display()))
+        let (png, answers) = shot?;
+        std::fs::write(out, png).map_err(|e| format!("could not write {}: {e}", out.display()))?;
+        Ok(answers)
     }
 
     fn shoot_in(
@@ -193,7 +248,7 @@ impl Chrome {
         page: &Path,
         width: u32,
         height: u32,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(Vec<u8>, Vec<String>), String> {
         tab.set_default_timeout(self.patience);
         if let Some(rate) = self.slowdown {
             tab.call_method(Emulation::SetCPUThrottlingRate { rate })
@@ -211,32 +266,35 @@ impl Chrome {
             height: Some(height),
         })
         .map_err(|e| self.said("sizing the window", &e.to_string()))?;
-        self.wait_until_ready(tab, page, width, height)?;
-        tab.capture_screenshot(
-            Page::CaptureScreenshotFormatOption::Png,
-            None,
-            Some(Page::Viewport {
-                x: 0.0,
-                y: 0.0,
-                width: f64::from(width),
-                height: f64::from(height),
-                scale: 1.0,
-            }),
-            true,
-        )
-        .map_err(|e| self.said("taking the screenshot", &e.to_string()))
+        let answers = self.wait_until_ready(tab, page, width, height)?;
+        let png = tab
+            .capture_screenshot(
+                Page::CaptureScreenshotFormatOption::Png,
+                None,
+                Some(Page::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: f64::from(width),
+                    height: f64::from(height),
+                    scale: 1.0,
+                }),
+                true,
+            )
+            .map_err(|e| self.said("taking the screenshot", &e.to_string()))?;
+        Ok((png, answers))
     }
 
     /// Ask the tab whether it shows `page`, ready ([`READY_JS`]), until it does, for at most the
-    /// patience.
+    /// patience. Returns why it was not ready each time it was not, in order.
     fn wait_until_ready(
         &self,
         tab: &Arc<Tab>,
         page: &Path,
         width: u32,
         height: u32,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<String>, String> {
         let start = Instant::now();
+        let mut answers = Vec::new();
         let name = page
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -258,8 +316,14 @@ impl Chrome {
                 .to_string();
             let seen: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
             if seen["ready"] == serde_json::Value::Bool(true) {
-                return Ok(());
+                return Ok(answers);
             }
+            answers.push(
+                seen["why"]
+                    .as_str()
+                    .unwrap_or("the page did not answer")
+                    .to_string(),
+            );
             if start.elapsed() > self.patience {
                 let why = seen["why"].as_str().unwrap_or("the page did not answer");
                 return Err(format!(

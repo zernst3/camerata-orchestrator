@@ -27,8 +27,9 @@
 //! share of the states (`visual/capture.rs`), with the same flags and the same calls the old
 //! one-launch-per-screenshot `chrome --screenshot` made, so the pixels are the same (all 198
 //! images were checked identical to it). What changed: a page is photographed only once it is
-//! ready (loaded, its fonts loaded, the viewport at the size asked for, two animation frames run
-//! with the layout unchanged), never on a fixed sleep; a failure names the state, the step that
+//! ready (loaded, its fonts loaded, the viewport at the size asked for, every running animation
+//! and transition settled, two animation frames run with the layout unchanged and nothing
+//! moving), never on a fixed sleep; a failure names the state, the step that
 //! failed and Chrome's own words; and a state that fails is tried once more on a fresh Chrome, as
 //! a failed launch was before. `CAMERATA_VISUAL_CPU_SLOWDOWN=<N>` slows every page N times
 //! (Chrome's CPU throttling) to show the capture holds on a loaded machine. A page is photographed
@@ -547,6 +548,80 @@ fn a_page_still_drawing_at_its_load_event_is_photographed_once_it_holds_still() 
         "the page that draws its rows after its load event was photographed before it had drawn \
          them all (compare {} with {})",
         dir.join("drawing.png").display(),
+        dir.join("still.png").display()
+    );
+}
+
+/// A page still moving when it is photographed, without `FREEZE_STYLE`: a half-black square that
+/// spins for ever (an infinite CSS animation) and a red square that turns green over a minute (a
+/// CSS transition, started a frame after `load`). `still` is the same page settled, with no
+/// motion at all: the square unturned, the other already green.
+fn moving_page(still: bool) -> String {
+    let (spin, fade, script) = if still {
+        ("", "background: #00ff00;", "")
+    } else {
+        (
+            "animation: spin 1s linear infinite;",
+            "background: #ff0000; transition: background-color 60s linear;",
+            "<script>addEventListener('load', () => requestAnimationFrame(() => \
+             document.getElementById('fade').classList.add('on')));</script>",
+        )
+    };
+    format!(
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body {{ margin: 0; \
+         background: #ffffff; }} #spin {{ width: 200px; height: 200px; background: \
+         linear-gradient(90deg, #000000 50%, #ffffff 50%); {spin} }} @keyframes spin {{ to {{ \
+         transform: rotate(360deg); }} }} #fade {{ width: 200px; height: 200px; {fade} }} \
+         #fade.on {{ background: #00ff00; }}</style></head><body><div id=\"spin\"></div>\
+         <div id=\"fade\"></div>{script}</body></html>"
+    )
+}
+
+/// The ready step settles what still moves before the page is photographed: the transition at its
+/// end, the endless spin at its start, so the shot is the settled page's. The page first answers
+/// that it is not ready, naming what was moving. Without the settling, the shot is taken
+/// mid-transition and at whatever angle the spin had reached.
+#[test]
+fn a_page_still_animating_is_photographed_settled_and_says_so_first() {
+    let (chrome, _) = installed_chrome();
+    let dir = target_dir().join("visual-run").join("settling");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let photographer = Chrome::launch(
+        &chrome,
+        &dir.join(".chrome-profile-settling"),
+        &dir.join(".chrome-settling.log"),
+        cpu_slowdown_from_env(),
+        CHROME_TIMEOUT,
+    )
+    .unwrap_or_else(|why| panic!("Chrome did not start: {why}"));
+    let mut answers = Vec::new();
+    for (name, still) in [("moving", false), ("still", true)] {
+        let page = dir.join(format!("{name}.html"));
+        std::fs::write(&page, moving_page(still)).unwrap();
+        let told = photographer
+            .shoot_telling(
+                &page,
+                1000,
+                CAPTURE_HEIGHT,
+                &dir.join(format!("{name}.png")),
+            )
+            .unwrap_or_else(|why| panic!("Chrome could not screenshot the {name} page: {why}"));
+        answers.push(told);
+    }
+    assert!(
+        answers[0].first().is_some_and(|a| a.contains("spin")),
+        "the moving page answered it was ready while its square was still spinning (its \
+         answers before ready: {:?})",
+        answers[0]
+    );
+    assert!(
+        pixels(&dir.join("moving.png")) == pixels(&dir.join("still.png")),
+        "the moving page was photographed unsettled (mid-transition, or its endless spin turned): \
+         compare {} with {}",
+        dir.join("moving.png").display(),
         dir.join("still.png").display()
     );
 }
