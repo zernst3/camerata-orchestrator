@@ -1,0 +1,9 @@
+# An edge function that forwards the request body to a model provider and never checks who is
+# calling (#726). The config switches its JWT check off, so the finding names
+# SUPABASE-AUTH-EDGE-JWT-1. The finding is at the endpoint line.
+id = "caller-check-edge-function"
+issue = 726
+rule_id = "AI-APP-ENDPOINT-CALLER-CHECK-1"
+file = "supabase/functions/ask-anyone/index.ts"
+marker = "planted: caller-check-edge-function"
+expect = "finding"

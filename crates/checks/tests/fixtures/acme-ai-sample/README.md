@@ -20,6 +20,12 @@ produce.
 - `py-service/`: the Python service (added the same way).
 - `supabase/functions/`: Supabase edge functions (Deno), such as the greeting function that
   calls a model API over plain HTTP (#723).
+- `supabase/functions/ask-anyone/`, `ask-member/` and `ask-shared-auth/` with
+  `supabase/config.toml`: the caller check rule's cases (#726): no caller check, a verified user
+  and a check in a package the repository does not hold.
+- `support-desk/`, `clinic-desk/` and `catalog-desk/`: three small apps for the privacy notice
+  rule's cases (#727), each with its own notice: one that names no model provider, one that names
+  it and a privacy page that fetches its notice at run time.
 - `next-site/`, `vite-app/` and `vite-ssr/`: the monorepo packages of the runtime cases (#786):
   a Next.js app router package, a Vite single-page app beside it and a Vite app with its own
   Express server.

@@ -516,8 +516,17 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    API host) shows the chip **AI app** in the detected stack list, and a line under it says why:
    "Found in:" with up to three signals and "and N more", for example "package.json (openai)",
    "package.json (openai, dev dependency)", "npm:openai in supabase/functions/chat/index.ts" or
-   "calls api.openai.com in src/ai.ts". The chip says only that the repo was detected as an AI
-   app; there are no AI rules (the `ai-app` domain) to propose yet. A repo with no such signal
+   "calls api.openai.com in src/ai.ts". The chip says the repo was detected as an AI app, and
+   the AI rules (the `ai-app` domain) are recommended for it. Two of them,
+   `AI-APP-ENDPOINT-CALLER-CHECK-1` (an endpoint that calls a model checks who the caller is) and
+   `AI-APP-PRIVACY-NOTICE-NAMES-AI-1` (where personal data reaches a model provider, the privacy
+   notice in the code mentions AI or names the provider), are deterministic checks over the AI
+   surface map. Their checks run once the map is part of the inspection; until then they reach
+   the inspection like any other selected rule. Where one of them cannot decide (no privacy notice
+   in the repository, or a caller check in code the inspection does not read) it says "not
+   determined" with the reason in the AI coverage statement, never a finding and never a silent
+   pass. The privacy notice rule checks for a mention only: it does not read the notice for
+   meaning and it is not legal advice. A repo with no such signal
    shows no chip and no line, and a package only named like a library (`openai-notes`) does not
    count. Test files and fixtures count like any other file.
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
@@ -2588,7 +2597,7 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**456 rules across 23 domains** as of 2026-12-06: Rust,
+- **All rules**: the full corpus (**458 rules across 23 domains** as of 2026-12-11: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
   always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
@@ -2621,7 +2630,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-456 corpus rules are emit-only.** For the operator, that means:
+458 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.

@@ -109,8 +109,11 @@ const STOP_WORDS: &[&str] = &[
 /// one the compliance gate blocks) must not be held for them, and the judge must never refile
 /// their rows. Each is the checker's own constant; `no_rule_of_the_shipped_library_reads_as_made_up`
 /// fails on the next library rule with an `AI-` id that is not listed here.
-const LIBRARY_AI_IDS: &[&str] =
-    &[camerata_checks::ai_app::patterns::browser_provider::RULE_BROWSER_PROVIDER_CALLS];
+const LIBRARY_AI_IDS: &[&str] = &[
+    camerata_checks::ai_app::patterns::browser_provider::RULE_BROWSER_PROVIDER_CALLS,
+    camerata_checks::ai_app::checks::endpoint_caller_check::RULE_ENDPOINT_CALLER_CHECK,
+    camerata_checks::ai_app::checks::privacy_notice::RULE_PRIVACY_NOTICE,
+];
 
 /// Whether `rule_id` is a name a model made up: an `AI-` id that is neither the engine's own nor a
 /// rule of the library.

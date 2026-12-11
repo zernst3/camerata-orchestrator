@@ -1,0 +1,7 @@
+# The twin: the same function verifies the caller's session token before the model call (#726).
+id = "caller-check-verified-user-twin"
+issue = 726
+rule_id = "AI-APP-ENDPOINT-CALLER-CHECK-1"
+file = "supabase/functions/ask-member/index.ts"
+marker = "planted: caller-check-verified-user-twin"
+expect = "no finding"

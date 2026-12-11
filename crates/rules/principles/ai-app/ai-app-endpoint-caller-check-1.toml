@@ -1,0 +1,69 @@
+id = "AI-APP-ENDPOINT-CALLER-CHECK-1"
+version = 1
+title = "An endpoint or edge function that calls a model checks who the caller is before the call"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+cwe = ["CWE-306"]
+# Severity, from #726: high when the endpoint checks no caller. An endpoint that checks the
+# caller but sets no per-caller limit is the bounded-use rule's, at medium, so this rule never
+# ranks it.
+min_severity = "high"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "A deterministic check over the AI surface map, never a model judgment. For each model call site the map lists every HTTP route or edge function that reaches the call, and for each one whether it checks who the caller is before the call: a verified session or token (a Supabase Auth user lookup with the request's token, a verified JWT, a server session), not only an id the client sends. A route or edge function the map shows with no caller check is a finding at its declaration line, citing the call's line, once for each call it reaches; a shared helper reached by a checked route and an unchecked one is reported at the unchecked one only. Where the map does not settle the question (the check sits in a helper or a package the inspection does not read, or the routes that reach the call are not fully traced) the result is not determined, with the reason, in the coverage statement and never a finding. Not this rule: a call in browser code (AI-APP-NO-BROWSER-PROVIDER-CALLS-1), a call no endpoint reaches (a batch job or a queue worker) and an endpoint that checks the caller but has no per-caller limit or spend cap (the bounded-use rule's, so an endpoint is reported once). When supabase/config.toml turns off an edge function's JWT check (verify_jwt = false), SUPABASE-AUTH-EDGE-JWT-1 reports the setting and this rule's finding names that rule, since both come from one missing check. A Supabase anon key is a valid JWT that ships to every visitor, so the platform's JWT check alone does not show who the caller is; a user lookup with the request's token does. A deliberately public endpoint (a free demo) is still reported, because the code alone cannot tell that design apart; dismiss the finding with that reason."
+
+# Source note: Names unauthorized use of a model and denial of wallet, running up the provider bill through uncontrolled requests, as the risk.
+[[sources]]
+url = "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/"
+title = "OWASP Top 10 for LLM Applications: LLM10:2025 Unbounded Consumption (Denial of Wallet)"
+
+# Source note: The weakness code for a function that does costly work with no check of who asks.
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/306.html"
+title = "CWE-306: Missing Authentication for Critical Functionality"
+
+# Source note: Documents that an edge function verifies the JWT by default, that the check can be turned off for one function, and how the function reads the user from the request's Authorization header.
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/auth"
+title = "Supabase docs: Edge Functions auth guide (verify_jwt default and disabling it for public/webhook functions)"
+
+[decision]
+question = "Does every endpoint or edge function that calls a model check who the caller is before the call?"
+default = "model-endpoints-check-the-caller"
+why = """
+An endpoint that takes a prompt and forwards it to a model provider with the app's key spends the
+app's money on every request. If it does not check who is calling, anyone who finds the address
+(in the browser's network tab, in the app's bundle or by guessing) can use the app's model account
+as a free model service, run up the bill until the provider cuts the app off or send it content
+the app's users never wrote (OWASP LLM10, denial of wallet). Apps built quickly on a backend such
+as Supabase often ship exactly this shape: an edge function with its JWT check switched off to get
+a demo working, or one that trusts the public anon key, and no user lookup in its place. The fix is
+the same everywhere: the endpoint reads a verified session or token and refuses the request before
+the model call when there is no signed-in caller.
+"""
+
+[[option]]
+id = "model-endpoints-check-the-caller"
+label = "Every endpoint that calls a model checks the caller first"
+directive = "Every HTTP route or edge function that calls a model checks who the caller is before the call, from a verified session or token (a Supabase Auth user lookup with the request's token, a verified JWT or a server session) and not from an id the client sends, and refuses the request when there is no signed-in caller."
+remediation = """
+In the endpoint at `<path>`, read the caller's session or token from the request and verify it
+before the model call: in a Supabase edge function, pass the request's Authorization header to a
+Supabase client and call auth.getUser, and return 401 when no user comes back; in a route handler,
+read the server session. Turn the platform's JWT check back on for the function where it was
+switched off. Then add a per-caller limit, since the caller is now known. Verify by re-running the
+inspection: the line no longer appears under this rule.
+"""
+effort = "low"
+why = "Only signed-in callers can spend the app's model account, and every call can be traced to a caller and limited per caller."
+
+[[option]]
+id = "a-model-endpoint-checks-no-caller"
+violates = true
+label = "An endpoint calls a model without checking who the caller is"
+directive = "An HTTP route or edge function calls a model with the app's key and does not check who the caller is before the call."
+why = "Anyone who finds the address can use the app's model account and run up its bill."

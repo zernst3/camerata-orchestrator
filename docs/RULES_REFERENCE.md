@@ -324,9 +324,13 @@ fastest way to predict what changing it does.
     (`expand_parent_domains`, `propose.rs:478`).
   - The `ai-app` domain is armed by the `AI app` framework label, which stack detection sets (through the `camerata-ai-detect` crate) from an
     AI library in a dependency file, a Deno import of a model SDK or a string literal naming a
-    model provider host (see TECHNICAL.md, "AI detection"). It has a witness and no corpus folder
-    yet; `DOMAINS_AWAITING_FIRST_RULE` in the `propose.rs` tests carries it until the first rule
-    lands. When the domain is armed, the model call-site extractor (#458) lists each call to a model
+    model provider host (see TECHNICAL.md, "AI detection"). Its corpus folder is
+    `principles/ai-app/`; it left `DOMAINS_AWAITING_FIRST_RULE` with its first rule (#371). Its
+    rules come in two shapes: pattern rules an `ArchChecker` answers from the code
+    (`AI-APP-NO-BROWSER-PROVIDER-CALLS-1`), and checks over the AI surface map that report a
+    finding only on a fact the map settles and "not determined" with the reason otherwise
+    (`AI-APP-ENDPOINT-CALLER-CHECK-1` and `AI-APP-PRIVACY-NOTICE-NAMES-AI-1`; TECHNICAL.md, "AI map
+    checks"). When the domain is armed, the model call-site extractor (#458) lists each call to a model
     SDK in JavaScript, TypeScript and Python with its model id, or "not determined" with the
     reason (TECHNICAL.md, "Model call sites and model ids"); a repo the domain is not armed on
     has no AI inventory at all. Not wired into the inspection yet.

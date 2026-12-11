@@ -28,3 +28,11 @@ A case with `issue = 786` holds a call site's runtime. It adds one field:
   the map's call site at the line has that runtime.
 - `reason = "app router"` with `expect = "not determined"`: the runtime is not determined and
   its reason contains those words.
+
+## Map rule cases (#726, #727)
+
+A rule case of a check over the AI map reads like any rule case. `not determined` on such a case
+means a coverage note on the call site at the line (the map check's "not determined"), never a
+finding; `reason` holds words the note must contain. `ai_app/map_planted_tests.rs` holds each case
+to its key. A case whose fact no extractor fills yet is listed there in `AWAITING_EXTRACTOR` with
+the story that fills it, and must give a coverage note on its call until then.
