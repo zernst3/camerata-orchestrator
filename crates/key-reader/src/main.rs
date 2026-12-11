@@ -137,3 +137,4 @@ mod tests {
         assert_eq!(exit_code(&Miss::Other), 1);
     }
 }
+// CI light set proof (#1047); this branch is never merged.
