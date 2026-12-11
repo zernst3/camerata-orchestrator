@@ -18,9 +18,6 @@ use camerata_api_types::review_view::{FrameworkReferencesView, SnapshotFramework
 use camerata_ui_core::framework_refs::block;
 use dioxus::prelude::*;
 
-/// The DOM attribute that marks the block, for a test or a screen reader to find it.
-pub(crate) const BLOCK_ATTR: &str = "data-framework-refs";
-
 /// What a surface shows for one finding or one rule.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) enum RefsShown {
