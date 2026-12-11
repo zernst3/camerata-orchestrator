@@ -362,12 +362,22 @@ pub const SAMPLE_ROWS: usize = 3;
 /// The invented ids a row carries for places merged into it: absorbed sites, collapsed sources
 /// and demoted matches, each once, never the row's own id.
 fn absorbed_invented_ids(f: &Finding) -> BTreeSet<&str> {
+    merged_invented_ids(f)
+        .into_iter()
+        .filter(|id| *id != f.rule_id)
+        .collect()
+}
+
+/// The invented ids of the places merged into `f`, each once, the row's own id among them when a
+/// merged place carries it. A recheck reads these from the stored run, so a reviewer's edit of the
+/// row's own id never takes one of them out of the hold (#742 round 3).
+fn merged_invented_ids(f: &Finding) -> BTreeSet<&str> {
     f.also_locations
         .iter()
         .map(|l| l.rule_id.as_str())
         .chain(f.flagged_by.iter().map(|b| b.rule_id.as_str()))
         .chain(f.also_matches.iter().map(String::as_str))
-        .filter(|id| *id != f.rule_id && is_invented_id(id))
+        .filter(|id| is_invented_id(id))
         .collect()
 }
 
@@ -844,7 +854,8 @@ pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
         .map(|d| (d.invented_id.as_str(), d.is_settled()))
         .collect();
     // A row whose rule id the reviewer edited is still a row of the stored run: only its own id
-    // is the reviewer's, and the places merged into it keep the ids a recheck reads (round 2).
+    // is the reviewer's, and the places merged into it keep the ids a recheck reads (round 2),
+    // even an id the edit gave the row itself (round 3).
     let mut seen = present_invented_ids(
         report
             .findings
@@ -856,7 +867,7 @@ pub fn not_judged_ids(report: &crate::onboard::ScanReport) -> Vec<String> {
             .findings
             .iter()
             .filter(|f| reviewer_exemption(f) == Some(ReviewerExemption::OwnIdOnly))
-            .flat_map(absorbed_invented_ids),
+            .flat_map(merged_invented_ids),
     );
     present_invented_ids(report.findings.iter())
         .into_iter()

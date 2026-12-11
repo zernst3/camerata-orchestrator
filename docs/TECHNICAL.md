@@ -8381,9 +8381,10 @@ a bad list is not a fit, and that `null` is always safe.
   reviewer decides it) and of a finding the reviewer added (`provenance` = `reviewer`), but only the
   row's own id for a row whose rule id the reviewer edited (#742 rounds 1 and 2). The places merged
   into an edited row are in the stored run under their own ids, so a recheck can judge them and a
-  made-up id among them still holds the run. Each row stays under the name the reviewer gave it. The add and edit
-  forms still take any rule id; refusing a new `AI-` id there was the other choice, left out so a
-  reviewer can name a problem the library has no rule for.
+  made-up id among them still holds the run, even when the edit gave the row that same id
+  (`rule_fit::merged_invented_ids`, round 3). Each row stays under the name the reviewer gave it.
+  The add and edit forms still take any rule id; refusing a new `AI-` id there was the other
+  choice, left out so a reviewer can name a problem the library has no rule for.
 * **A library rule is never a made-up name** (#742 round 1). `rule_fit::is_invented_id` is an `AI-`
   id that is neither the engine's own (`ENGINE_MADE_IDS`) nor a library rule's (`LIBRARY_AI_IDS`,
   the checker's own constant: today `AI-APP-NO-BROWSER-PROVIDER-CALLS-1` of the `ai-app` browser
@@ -8455,7 +8456,8 @@ only as a merged place, All source rows and Ruled out, the area of a fitted plac
 category and the citation of a fitted row; `release_gate/task_minors_tests.rs` pins the one fold of
 the counts and the gate's check of ticket lead lines; `release_gate/rule_id_round1_tests.rs` pins the
 library's own `AI-` id, the way on an app run's hold names, the reviewer's own `AI-` ids and the
-made-up id of a place merged into a row whose rule id the reviewer edited (round 2).
+made-up id of a place merged into a row whose rule id the reviewer edited, also when the edit gives
+the row that id (rounds 2 and 3).
 
 **Operator commands for a saved run:**
 

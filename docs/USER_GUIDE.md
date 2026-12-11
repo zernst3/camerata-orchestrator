@@ -4091,7 +4091,8 @@ it; the resume compares the names when it finishes, so no recheck is named for i
 added with a name of your own is shown under that name and does not hold the run: a recheck reads
 the stored run and would never see it. A rule id you edited does not hold the run for that row's own
 name either, but the places merged into the row keep the names the finder gave them, so a made-up
-name among them still holds the run until a recheck compares it.
+name among them still holds the run until a recheck compares it, even when you gave the row that
+same name.
 
 On a saved run, use the recheck:
 

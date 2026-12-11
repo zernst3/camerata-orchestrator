@@ -9,6 +9,7 @@
 //!   and a recheck read the stored run, so no recheck could clear it.
 //! * Round 2: a rule id edit exempts only the edited row's own id. The places merged into that
 //!   row are in the stored run, so a made-up id among them still holds it.
+//! * Round 3: that holds even when the edit gives the row the merged place's own made-up name.
 //!
 //! Synthetic rows only, in acme-* repositories.
 
@@ -343,6 +344,76 @@ fn a_rule_id_edit_keeps_the_hold_for_the_made_up_id_of_a_merged_place() {
     assert_eq!(
         crate::rule_fit::not_judged_ids(reviewed.report()),
         vec![MADE_UP.to_string()]
+    );
+    assert_eq!(
+        holds(reviewed.report()).len(),
+        1,
+        "{:?}",
+        reviewed.report().incomplete_reasons()
+    );
+}
+
+/// Round 3: the reviewer edits a stored row's rule id to the made-up name of a place merged into
+/// it, in a run with no decision for that name. The place is in the stored run under that name, so
+/// a recheck could judge it: the name still holds the run, though it is now the row's own id too.
+#[test]
+fn a_rule_id_edit_to_a_merged_places_made_up_name_keeps_its_hold() {
+    const PLACE_ID: &str = "AI-PLACE-NAME";
+    let mut report = scan_report();
+    let mut made_up = row(MADE_UP, "src/retry.rs", 77, "Retries with no backoff");
+    made_up.also_locations.push(MergedLocation::site(
+        made_up.repo.clone(),
+        "src/retry_again.rs",
+        30,
+        PLACE_ID,
+        "loop { send() }",
+        false,
+    ));
+    report.findings.push(made_up);
+    report.assign_site_keys();
+    let mut sealed_report = report;
+    // The row's own id is judged (no fit), the place's id has no decision.
+    let mut block = crate::rule_fit::RuleFitBlock::default();
+    block.set(crate::rule_fit::RuleFitDecision {
+        invented_id: MADE_UP.to_string(),
+        outcome: crate::rule_fit::FitOutcome::NoFit,
+        rule_id: String::new(),
+        reason: "no listed rule fits (test fixture)".to_string(),
+        by: crate::rule_fit::FitBy::Engine,
+        model: String::new(),
+        effort: String::new(),
+    });
+    sealed_report.ledger.record_rule_fit(block);
+    let sealed = sealed_report.seal();
+    assert_eq!(
+        crate::rule_fit::not_judged_ids(&sealed),
+        vec![PLACE_ID.to_string()],
+        "anti-vacuity: the sealed run holds for the place's made-up name"
+    );
+
+    let own = sealed
+        .findings
+        .iter()
+        .find(|f| f.rule_id == MADE_UP)
+        .unwrap();
+    let reviewed = apply_overlay(&sealed, &[], &[rule_id_edit(own, PLACE_ID)], &[]);
+    let edited = reviewed
+        .report()
+        .findings
+        .iter()
+        .find(|f| f.path == "src/retry.rs")
+        .unwrap();
+    assert_eq!(
+        edited.rule_id, PLACE_ID,
+        "anti-vacuity: the edit is applied"
+    );
+    assert_eq!(
+        edited.also_locations[0].rule_id, PLACE_ID,
+        "the merged place keeps the finder's name"
+    );
+    assert_eq!(
+        crate::rule_fit::not_judged_ids(reviewed.report()),
+        vec![PLACE_ID.to_string()]
     );
     assert_eq!(
         holds(reviewed.report()).len(),
