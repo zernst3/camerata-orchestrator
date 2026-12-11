@@ -452,9 +452,10 @@ fn a_write_to_a_removed_runs_list_is_refused_and_never_brings_the_folder_back() 
         .try_record(session(S2))
         .expect_err("the run is gone: the write is refused");
 
+    let why = err.to_string();
     assert!(
-        err.0.contains("could not be written") && err.0.contains("its lock could not be taken"),
-        "{err}"
+        why.contains("could not be written") && why.contains("its lock could not be taken"),
+        "{why}"
     );
     assert!(!run_dir.exists(), "the run's folder is not brought back");
 }
