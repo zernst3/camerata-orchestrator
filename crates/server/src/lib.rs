@@ -77,6 +77,10 @@ pub(crate) mod export_rules;
 pub mod feature_flags;
 pub mod finding_status;
 pub mod fix;
+pub mod fix_record_agreement;
+#[cfg(test)]
+pub(crate) mod fix_verification_fixture;
+pub mod fix_verification_start;
 pub mod fix_work_counts;
 pub mod follow_reviewers;
 pub mod github_issues;
