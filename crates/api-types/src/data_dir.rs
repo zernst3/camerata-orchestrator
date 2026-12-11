@@ -16,16 +16,22 @@
 //!
 //! # Tests
 //!
-//! A Camerata binary a test started (the same marks as the state folder guard:
-//! nextest's `NEXTEST_RUN_ID`, `CARGO_TARGET_TMPDIR` from a runner that passes it on or
-//! `state_dir::TEST_SPAWN_ENV`, which `camerata_test_env::offline_command` sets) refuses this
-//! machine's real app data folder (#985). With no `CAMERATA_DATA_DIR` and a platform folder
-//! outside the temp dir, [`data_dir`] prints one line naming the variable to set and the real
-//! folder, and the process exits with `state_dir::TEST_SPAWN_REFUSAL_EXIT` before anything there
-//! is read or written. On macOS the default app data folder is the default state folder, so a
-//! binary given only `CAMERATA_STATE_DIR` would otherwise still reach it. A cargo test binary
-//! itself (`target/<profile>/deps/...`) is not refused here: it would end the test process, and
-//! in process tests set the override through `camerata_test_env::EnvGuard`.
+//! Under a test this machine's real app data folder is never used (#985), by the same marks as
+//! the state folder guard. With no `CAMERATA_DATA_DIR` and a platform folder outside the temp
+//! dir:
+//!
+//! - a cargo test binary itself (`target/<profile>/deps/...`) is redirected: [`data_dir`]
+//!   returns `<temp>/camerata-test-data`, so every store an in process test opens (the
+//!   `vuln-intel` cache, the schedule store, ...) lives under
+//!   `<temp>/camerata-test-data/camerata`. A test that wants its own folder still sets the
+//!   override through `camerata_test_env::EnvGuard`;
+//! - a Camerata binary a test started (nextest's `NEXTEST_RUN_ID`, `CARGO_TARGET_TMPDIR` from a
+//!   runner that passes it on or `state_dir::TEST_SPAWN_ENV`, which
+//!   `camerata_test_env::offline_command` sets) is refused: [`data_dir`] prints one line naming
+//!   the variable to set and the real folder, and the process exits with
+//!   `state_dir::TEST_SPAWN_REFUSAL_EXIT` before anything there is read or written. On macOS the
+//!   default app data folder is the default state folder, so a binary given only
+//!   `CAMERATA_STATE_DIR` would otherwise still reach it.
 
 use std::path::{Path, PathBuf};
 
@@ -34,8 +40,9 @@ pub const DATA_DIR_ENV: &str = "CAMERATA_DATA_DIR";
 
 /// `CAMERATA_DATA_DIR` when set and non-blank, otherwise `dirs::data_dir()`.
 ///
-/// In a binary a test started, the platform folder outside the temp dir is refused: the process
-/// prints one line and exits (see the module docs).
+/// Under a test the platform folder outside the temp dir is never used (see the module docs):
+/// a cargo test binary gets `<temp>/camerata-test-data` in its place, and a binary a test
+/// started prints one line and exits.
 pub fn data_dir() -> Option<PathBuf> {
     let resolved = data_dir_from(std::env::var_os(DATA_DIR_ENV).as_deref(), dirs::data_dir());
     let overridden =
@@ -43,35 +50,64 @@ pub fn data_dir() -> Option<PathBuf> {
     let test_binary = std::env::current_exe()
         .ok()
         .is_some_and(|exe| crate::state_dir::is_cargo_test_binary(&exe));
-    if refuse_in_test(
+    let temp = std::env::temp_dir();
+    match data_guard(
         overridden,
         test_binary,
         crate::state_dir::started_by_test(),
         resolved.as_deref(),
-        &std::env::temp_dir(),
+        &temp,
     ) {
-        if let Some(real) = &resolved {
-            eprintln!("{}", refusal(real));
+        DataGuard::Off => resolved,
+        DataGuard::Redirect => Some(test_data_dir(&temp)),
+        DataGuard::Refuse => {
+            if let Some(real) = &resolved {
+                eprintln!("{}", refusal(real));
+            }
+            std::process::exit(crate::state_dir::TEST_SPAWN_REFUSAL_EXIT)
         }
-        std::process::exit(crate::state_dir::TEST_SPAWN_REFUSAL_EXIT)
     }
-    resolved
 }
 
-/// The pure rule behind the test guard of [`data_dir`]: refuse when a test started this binary
-/// (it is not a cargo test binary itself), no override names the folder and the platform
-/// folder is outside `temp`. No platform folder at all is nothing to refuse.
-fn refuse_in_test(
+/// What the test guard of [`data_dir`] does with the resolved folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DataGuard {
+    /// Not under a test, an override names the folder or the folder is inside the temp dir:
+    /// use it as resolved.
+    Off,
+    /// A cargo test binary: use [`test_data_dir`] under the temp dir.
+    Redirect,
+    /// A binary a test started: refuse and exit.
+    Refuse,
+}
+
+/// The pure rule behind the test guard of [`data_dir`]. An override or a folder inside `temp`
+/// is used as is. Otherwise a cargo test binary is redirected (also when no platform folder
+/// exists, so a test always resolves the same place) and a binary a test started is refused.
+/// A started binary with no platform folder has nothing to refuse.
+fn data_guard(
     overridden: bool,
     test_binary: bool,
     started_by_test: bool,
     resolved: Option<&Path>,
     temp: &Path,
-) -> bool {
-    !overridden
-        && !test_binary
-        && started_by_test
-        && resolved.is_some_and(|dir| !dir.starts_with(temp))
+) -> DataGuard {
+    let outside_temp = resolved.is_none_or(|dir| !dir.starts_with(temp));
+    if overridden || !outside_temp {
+        DataGuard::Off
+    } else if test_binary {
+        DataGuard::Redirect
+    } else if started_by_test && resolved.is_some() {
+        DataGuard::Refuse
+    } else {
+        DataGuard::Off
+    }
+}
+
+/// The app data folder a cargo test binary uses in place of the platform folder:
+/// `<temp>/camerata-test-data`, so the store root is `<temp>/camerata-test-data/camerata`.
+fn test_data_dir(temp: &Path) -> PathBuf {
+    temp.join("camerata-test-data")
 }
 
 /// The one line a binary a test started prints before it exits with
@@ -132,20 +168,48 @@ mod tests {
         assert_eq!(data_dir_from(None, None), None);
     }
 
-    /// #985: only a binary a test started, with no override and a real folder outside the temp
-    /// dir, is refused. A cargo test binary, an override, a folder inside the temp dir and no
-    /// folder at all are not.
+    /// #985: a binary a test started, with no override and a real folder outside the temp dir,
+    /// is refused. A cargo test binary on that folder is redirected under the temp dir. An
+    /// override, a folder inside the temp dir and no folder at all leave the guard off.
     #[test]
     fn the_test_guard_refuses_only_a_started_binary_on_a_real_folder() {
         let temp = Path::new("/tmp");
         let real = Some(Path::new("/home/acme/.local/share"));
         let inside = Some(Path::new("/tmp/home/.local/share"));
-        assert!(refuse_in_test(false, false, true, real, temp));
-        assert!(!refuse_in_test(true, false, true, real, temp));
-        assert!(!refuse_in_test(false, true, true, real, temp));
-        assert!(!refuse_in_test(false, false, false, real, temp));
-        assert!(!refuse_in_test(false, false, true, inside, temp));
-        assert!(!refuse_in_test(false, false, true, None, temp));
+        assert_eq!(
+            data_guard(false, false, true, real, temp),
+            DataGuard::Refuse
+        );
+        assert_eq!(
+            data_guard(false, true, true, real, temp),
+            DataGuard::Redirect
+        );
+        assert_eq!(
+            data_guard(false, true, false, real, temp),
+            DataGuard::Redirect
+        );
+        assert_eq!(data_guard(true, false, true, real, temp), DataGuard::Off);
+        assert_eq!(data_guard(true, true, true, real, temp), DataGuard::Off);
+        assert_eq!(data_guard(false, false, false, real, temp), DataGuard::Off);
+        assert_eq!(data_guard(false, false, true, inside, temp), DataGuard::Off);
+        assert_eq!(data_guard(false, true, true, inside, temp), DataGuard::Off);
+        assert_eq!(data_guard(false, false, true, None, temp), DataGuard::Off);
+        assert_eq!(
+            data_guard(false, true, true, None, temp),
+            DataGuard::Redirect
+        );
+    }
+
+    /// The redirect target is one fixed folder under the temp dir, so every store a cargo test
+    /// binary opens without an override lands under `<temp>/camerata-test-data/camerata`.
+    #[test]
+    fn a_redirected_test_binary_gets_a_folder_under_the_temp_dir() {
+        let temp = Path::new("/tmp");
+        assert_eq!(
+            test_data_dir(temp),
+            PathBuf::from("/tmp/camerata-test-data")
+        );
+        assert!(test_data_dir(temp).join("camerata").starts_with(temp));
     }
 
     #[test]

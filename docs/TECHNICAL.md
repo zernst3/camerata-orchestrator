@@ -4739,6 +4739,8 @@ offline `camerata inspect` asked for `www.cisa.gov`, `endoflife.date` and `servi
 proxy variable pointed at a recording listener and requires that no host was asked for and that
 the saved stamp shows the runtime feeds refused; `vuln_intel::tests::the_production_fetcher_never_connects_from_a_test_process`
 and `dep_audit::tests::offline_the_audit_never_starts_osv_scanner_for_a_scan` hold the two layers.
+The cache a refused fetch falls back to is `camerata_dir()/vuln-intel`, which in a test process is
+the redirected test folder (#985), so such a test never reads the real cache either.
 
 **The workbook is partitioned by finding KIND**, which replaced a single flat
 findings sheet on 2026-10-11. A row renders where its own columns mean something,
@@ -7620,9 +7622,14 @@ projects, settings and schedule history. A Camerata binary a test started (the s
 with no `CAMERATA_DATA_DIR` and a platform data folder outside the temp folder refuses when it first
 resolves the folder (`data_dir::data_dir`): it prints one line, `[camerata] Refused: a test started
 this Camerata binary without CAMERATA_DATA_DIR, ...` with the real folder in it. It exits with the
-same code 86 before it reads or writes anything there. A cargo test binary itself is not refused
-(exiting would end the test run); in process tests set the folder through
-`camerata_test_env::EnvGuard`. `crates/cli/tests/spawned_binary_refuses_the_real_data_dir.rs` plays
+same code 86 before it reads or writes anything there. A cargo test binary itself (the test's own
+process) is redirected as it is for the state folder: with no `CAMERATA_DATA_DIR` and the platform
+folder outside the temp folder it gets `<temp>/camerata-test-data`, so every store an in process
+test opens, the `vuln-intel` cache included, lives under `<temp>/camerata-test-data/camerata`. A
+test that wants its own folder sets the variable through `camerata_test_env::EnvGuard`. The rule
+is one pure function (`data_dir::data_guard`: off, redirect or refuse), and
+`app_dirs::tests::a_cargo_test_binary_without_the_variable_resolves_under_the_temp_dir` proves the
+redirect in process. `crates/cli/tests/spawned_binary_refuses_the_real_data_dir.rs` plays
 both triggers on a made-up home whose app data folder holds a schedule history, and the case done
 right. The source scan in `spawned_binary_gets_a_temp_state_dir.rs` requires `CAMERATA_DATA_DIR` on
 every spawn of a built binary as it requires the state folder (`every_spawn_of_a_built_binary_sets_a_data_folder`);
