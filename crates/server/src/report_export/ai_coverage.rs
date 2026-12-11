@@ -201,9 +201,12 @@ fn repo_statement(
                 .iter()
                 .map(|k| k.checked_text())
                 .collect();
+            // What the signals cannot see is named with them, so "no AI use found" is never
+            // read as "this repo uses no AI".
             s.headline = format!(
-                "No AI use found. Signals checked: {}.",
-                plain_list(&checked)
+                "No AI use found. Signals checked: {}. These signals do not detect {}.",
+                plain_list(&checked),
+                or_list(camerata_ai_detect::NOT_DETECTED)
             );
         }
         return s;
@@ -442,10 +445,19 @@ fn clean(text: &str) -> String {
 
 /// `a`, `a and b`, `a, b and c`: a plain list with no serial comma.
 fn plain_list(items: &[&str]) -> String {
+    joined(items, "and")
+}
+
+/// `a`, `a or b`, `a, b or c`: the same list for alternatives.
+fn or_list(items: &[&str]) -> String {
+    joined(items, "or")
+}
+
+fn joined(items: &[&str], last_word: &str) -> String {
     match items {
         [] => String::new(),
         [one] => (*one).to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => format!("{} {last_word} {last}", rest.join(", ")),
     }
 }
 
