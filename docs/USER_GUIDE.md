@@ -281,9 +281,10 @@ The other forms a secret takes stay out as well:
   Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
   rule, for up to six runs of unreadable characters (characters side by side) whose readings
   number at most 16,384 (longer runs need more readings, so five runs of four characters are
-  already past it). Separated words in those scripts are fine: `说明_文档.md` is copied. Above that the name cannot be read every way and is left out as unsure: a long Russian or Greek name, or a
+  already past it). Above that the name cannot be read every way and is left out as unsure: a long Russian or Greek name, or a
   name in one of those scripts with seven or more separated words, stays out, is named in the run
-  record and can be opted in.
+  record and can be opted in. Words in those scripts separated by `_` are read like any other
+  words, so `说明_文档.md` is copied.
 - **Hard links.** A file with more than one name stays out, because its other name may be a
   secret file inside or outside the repository.
 

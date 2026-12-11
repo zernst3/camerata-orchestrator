@@ -670,7 +670,7 @@ struct LookAlikePath {
 
 impl LookAlikePath {
     /// Readings made one at a time, so the check stops at the first a rule meets, shortened runs
-    /// read only up to [`names::MAX_SHORTENED_RUN`], and the rules skipped for a reading that
+    /// read only up to [`names::MAX_SHORTENED_RUN`] and the rules skipped for a reading that
     /// holds no watched word (#1064).
     const PRUNED: LookAlikePath = LookAlikePath {
         readings: pruned_readings,

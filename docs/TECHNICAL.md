@@ -700,9 +700,9 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `LONGEST_COMPLETING_WORD` plus one, 12 since `development` (11 letters) became a word a
   placeholder may complete (the issue's 8 predates that). Past it a shortened run reads the same:
   every check is a window no longer than the longest word or a rule that sees a run only as there
-  or not there, a shortened run holds at most two `UNREAD` placeholders before its `OTHER_SCRIPT`
-  ones (three side by side always spell `key`, which its length-3 reading still reads), and once
-  it is that long no window reaches across it and the windows at its ends see the same
+  or not there; a shortened run holds at most two `UNREAD` placeholders before its `OTHER_SCRIPT`
+  ones (three side by side always spell `key`, which its length-3 reading still reads); and once
+  it is that long no window reaches across it, and the windows at its ends see the same
   characters at every longer length. The cap still counts every length as before, so which names
   fail closed at it did not change. A reading that holds no watched word as it is skips the rules
   (`names::holds_watched_word`, `LookAlikePath::meets`): every rule needs one, which is also what

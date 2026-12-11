@@ -168,7 +168,7 @@ fn such_a_file_is_left_out_of_a_real_copy_named_with_the_opt_in_and_can_be_opted
     );
 }
 
-/// Every qualifier and environment word with one letter swapped (alone, carrying a mark, or with
+/// Every qualifier and environment word with one letter swapped (alone, carrying a mark or with
 /// a separator look-alike on either side of it), beside a key, token or secret word, is left out
 /// whenever the plain name is. A sweep, so a shape the named cases above miss is caught.
 #[test]

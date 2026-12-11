@@ -170,7 +170,7 @@ pub(super) fn holds_watched_word(folded: &str) -> bool {
 }
 
 /// Whether the characters `window` may spell `word`: each is the word's character or a
-/// placeholder, at least one is a placeholder, and a window that holds a placeholder for a
+/// placeholder, at least one is a placeholder and a window that holds a placeholder for a
 /// script with no Latin look-alikes ([`OTHER_SCRIPT`]) also holds a letter or digit the rules can
 /// read. A separator does not count as read, so two CJK characters before `_` cannot spell `id_`
 /// (`说明_文档.md` is copied; the PR 1015 follow-up list, #1064), while `i口_rsa` still counts.
