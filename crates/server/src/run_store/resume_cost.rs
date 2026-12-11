@@ -14,6 +14,13 @@
 //!   figures come first: the pre-flight estimate the run recorded, less everything already spent,
 //!   and the agent finder's pre-flight plan (pieces, the cost of one piece, the joints calls),
 //!   saved when the run started ([`crate::cost_checkpoint::CheckpointPlan::save_preflight`]).
+//!   The agent finder's plan also gives the stages after the finder their own figures (#891,
+//!   `CheckpointPlan::later_stages`): a group review or fix part still open is priced at its
+//!   figure less what its stored calls cost, so a run with nothing stored, or one partly finished,
+//!   reads "up to" the whole remaining cost. Its calibration, alternatives and detail parts call
+//!   no model (the finder rates and writes each finding itself) and are not model work. What no
+//!   figure made before the run can count, the rule fit judge and the duplicate check while the
+//!   finder is still to run, is named in [`ResumeEstimate::not_in_figure`].
 //!   Calls to send again are priced at the average of the stored ones. Work nothing prices is
 //!   named in [`ResumeEstimate::not_priced`] and the figure says it leaves it out: a stage that
 //!   has not run is never shown as costing $0.00. An estimate that is not known does not refuse
@@ -558,8 +565,8 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         .count();
 
     // The run's own pre-flight estimate, less everything already spent. The engine finder's
-    // covers the whole run; the agent finder's covers its finder stage only (the pre-flight says
-    // so), so it prices the finder's pieces below instead.
+    // covers the whole run. The agent finder's is priced part by part below instead, from its plan:
+    // the finder's pieces still to run and the later stages still open (#891).
     if let Some(full) = record.estimate_usd.filter(|_| !agent_finder) {
         let left = full - spend.usd;
         if left >= NOTHING_USD {

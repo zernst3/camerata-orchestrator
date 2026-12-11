@@ -141,6 +141,20 @@ pub fn agent_estimate_unavailable(reason: &str) -> String {
     }
 }
 
+/// The Engine finder's estimate when it cannot be shown, with the reason: a saved limit the run
+/// reads (each stage's effort, #866) cannot be read, so the run would refuse to start.
+pub const ESTIMATE_UNAVAILABLE: &str = "Estimate not available";
+
+/// The sentence for [`ESTIMATE_UNAVAILABLE`], with the reason after it.
+pub fn estimate_unavailable(reason: &str) -> String {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        format!("{ESTIMATE_UNAVAILABLE}.")
+    } else {
+        format!("{ESTIMATE_UNAVAILABLE}. {reason}")
+    }
+}
+
 /// One repository's Agent finder figures, as the preflight route sends them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRepoFigure {
@@ -168,7 +182,7 @@ pub struct AgentRepoFigure {
 /// The Agent finder's estimate as the screen shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentEstimateText {
-    /// "Estimated cost of the finder stage".
+    /// "Estimated cost".
     pub label: &'static str,
     /// "about $4.20".
     pub value: String,
