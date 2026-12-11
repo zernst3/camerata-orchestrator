@@ -184,7 +184,8 @@ pub(crate) struct ImportProjectReq {
     #[serde(default = "default_import_max_iterations")]
     pub(crate) max_iterations: serde_json::Value,
     /// The source project's saved limits (#673). Only the Run limits rows that travel are read
-    /// (#877); the effort settings and the rows that stay on each machine are not.
+    /// (#877); the effort settings and the rows that stay on each machine are not. An export no
+    /// longer writes effort (#993); an older file that does is only named in the summary.
     #[serde(default)]
     pub(crate) limits: camerata_api_types::limits::SavedLimits,
     /// The source project's per-unit budget, in an export made before #877. Read only to name it
@@ -314,10 +315,13 @@ pub(crate) async fn import_project(
     use crate::project::{ImportOutcome, ProjectImport};
     // Every Run limits row that travels is checked like a save: out of its bounds, the import is
     // refused before anything is created or overwritten (#877).
-    let limits = match check_import_limits(&req) {
+    let mut limits = match check_import_limits(&req) {
         Ok(limits) => limits,
         Err(why) => return Json(serde_json::json!({ "ok": false, "message": why })),
     };
+    // An export made before #993 still carries effort settings. They are never read: the import
+    // goes on normally and its summary says this machine's effort settings apply.
+    limits.summary.effort_left_out = req.limits.carries_effort();
     let loop_guard = limits
         .run
         .get(camerata_api_types::limits::LimitKey::LoopGuard.id())

@@ -489,8 +489,9 @@ enum Command {
     /// plus what the noise filter excluded. No model, no network. This is the number a quote is
     /// priced on. See `camerata::count_cmd`'s module doc comment.
     Count {
-        /// The repo (or folder) to count; give several paths for a project of several repos
-        /// (with --estimate: a line per repo and the total).
+        /// The repo to count (its root, or a folder in no repository; a folder inside a
+        /// repository is refused, naming the root); give several paths for a project of several
+        /// repos (with --estimate: a line per repo and the total).
         #[arg(required = true)]
         repo: Vec<PathBuf>,
         /// Print JSON instead of the plain-text table.

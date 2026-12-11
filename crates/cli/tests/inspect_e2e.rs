@@ -366,7 +366,7 @@ fn stage_minimal_git_repo(dest: &Path) {
 /// inspect` path must reach the exact same `scan_tools::run_scan_tools` external-tool pass the
 /// server/UI scan path reaches (both go through the shared `camerata_server::merge_scan_preview`
 /// — see `crates/cli/src/inspect_cmd.rs`'s call around its own `merge_scan_preview` line, and
-/// `crates/server/src/lib.rs`'s `onboard_audit`/`onboard_audit_start` handlers), and when that
+/// `crates/server/src/lib.rs`'s `start_audit_job`), and when that
 /// pass cannot run, the product export must disclose it loudly rather than silently reporting
 /// the taint-covered rule as "verified clean".
 ///

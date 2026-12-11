@@ -1279,12 +1279,28 @@ impl ScanReport {
     /// under it may belong to a library rule, and nothing ships to a client until a recheck has
     /// had them judged ([`crate::rule_fit::hold_reason_for`] names the way: the app's resume for an
     /// app run, the command line's recheck otherwise).
+    ///
+    /// An id with no decision at all is counted only when nothing else holds the run (#742 round
+    /// 1): a run stopped before rule fit (spend limit, outage, a repository not inspected) is
+    /// already held, and its resume runs rule fit before this hold could be the last reason, so a
+    /// recheck is never named as the way on for it. An id recorded not judged is always counted.
     pub fn incomplete_reasons(&self) -> Vec<String> {
+        use crate::rule_fit::HoldWay;
         let mut out = self.incomplete_reasons_besides_rule_fit();
-        out.extend(crate::rule_fit::hold_reason_for(
-            crate::rule_fit::not_judged_ids(self).len(),
-            self.ledger.rule_fit().app_run,
-        ));
+        let block = self.ledger.rule_fit();
+        let held_already = !out.is_empty();
+        let ids: Vec<String> = crate::rule_fit::not_judged_ids(self)
+            .into_iter()
+            .filter(|id| block.of(id).is_some() || !held_already)
+            .collect();
+        let way = if block.app_run {
+            HoldWay::App
+        } else if ids.iter().all(|id| block.of(id).is_none()) {
+            HoldWay::Either
+        } else {
+            HoldWay::CommandLine
+        };
+        out.extend(crate::rule_fit::hold_reason_by(ids.len(), way));
         out
     }
 
@@ -1389,7 +1405,7 @@ impl ScanReport {
     /// may. After an outage stop nothing later runs (#582 lists "the merges"): a merge would add
     /// rows to an inspection that is exported to nobody, and the dependency audit and the runtime
     /// pass reach out to the network. A resume runs them over the whole inspection. Every caller
-    /// (the command line, the app's job, the synchronous endpoint) asks this one function.
+    /// (the command line and the app's job) asks this one function.
     pub fn scan_merges_refusal(&self, what: &str) -> Option<String> {
         let outage = self.ledger.outage()?;
         Some(format!(
@@ -1743,7 +1759,7 @@ impl ScanReport {
     /// merges (all inside [`audit_repos`]), the scan-time external-tool preview pass
     /// (`crate::merge_scan_preview`), the dependency audit, and the evidence-of-violation gate
     /// (`crate::report_export::apply_evidence_gate`) — see each of those call sites in
-    /// `lib.rs`'s `onboard_audit`/`onboard_audit_start` and `camerata-cli`'s
+    /// `lib.rs`'s `start_audit_job` and `camerata-cli`'s
     /// `run_inspect_with_key_presence` for the exact order.
     ///
     /// This is a type-level guarantee, not a convention: [`crate::report_export::
@@ -4487,8 +4503,8 @@ pub async fn audit_repos_with_llm_controlled(
         // Filled by [`audit_repos`], the one place that builds a real CLI `Llm`; an injected
         // [`crate::llm::LlmPort`] has no Claude Code sessions to report.
         model_sessions: Vec::new(),
-        // Filled by the caller from the run's pin (the cockpit job, the synchronous route and
-        // `camerata inspect`), which knows the build and the rule library the run started on.
+        // Filled by the caller from the run's pin (the cockpit job and `camerata inspect`),
+        // which knows the build and the rule library the run started on.
         scanned_with: None,
         // Filled by the same callers from the saved run (#780), which knows when it started.
         inspection_started_at: None,
