@@ -277,7 +277,8 @@ pub fn agent_estimate_view(
     let expected: f64 = figures.iter().map(repo_usd).sum();
     let pieces: usize = figures.iter().map(|f| f.pieces).sum();
     let joints: usize = figures.iter().map(|f| f.joints_calls).sum();
-    let stage = |usd: Option<f64>| usd.map_or("not priced".to_string(), |v| format!("about {}", money(v)));
+    let stage =
+        |usd: Option<f64>| usd.map_or("not priced".to_string(), |v| format!("about {}", money(v)));
     let mut extra: Vec<String> = Vec::new();
     if group_review.is_none() {
         extra.push(agent_stage_not_priced("group review"));
@@ -473,8 +474,16 @@ mod tests {
         };
         // 4.2 + 0.5 and 1.0 + 0.3 + 0.5: the unpriced share is not counted.
         assert_eq!(text.value, "about $6.50");
-        assert!(text.stages.contains("group review not priced"), "{}", text.stages);
-        assert!(text.stages.contains("fix stage about $1.00"), "{}", text.stages);
+        assert!(
+            text.stages.contains("group review not priced"),
+            "{}",
+            text.stages
+        );
+        assert!(
+            text.stages.contains("fix stage about $1.00"),
+            "{}",
+            text.stages
+        );
         assert!(
             text.extra
                 .starts_with("The group review is not in the figure: its model has no list price"),

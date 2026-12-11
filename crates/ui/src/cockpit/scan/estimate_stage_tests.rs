@@ -26,7 +26,10 @@ fn dollars_after(text: &str, after: &str) -> f64 {
         .unwrap_or_else(|| panic!("no {after:?} in {text}"))
         + after.len();
     let rest = &text[at..];
-    let from = rest.find('$').unwrap_or_else(|| panic!("no figure after {after:?}: {text}")) + 1;
+    let from = rest
+        .find('$')
+        .unwrap_or_else(|| panic!("no figure after {after:?}: {text}"))
+        + 1;
     let figure: String = rest[from..]
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '.')
@@ -52,7 +55,10 @@ async fn the_agent_estimate_adds_the_group_review_and_the_fix_stage_to_the_finde
     let finder = dollars_after(&text, "Finder stage about");
     let group_review = dollars_after(&text, "group review about");
     let fix = dollars_after(&text, "fix stage about");
-    assert!((finder - 4.2).abs() < 1e-9, "the sizes route's figure: {text}");
+    assert!(
+        (finder - 4.2).abs() < 1e-9,
+        "the sizes route's figure: {text}"
+    );
     assert!(group_review > 0.0 && fix > 0.0, "{text}");
     let total = dollars_after(&text, "Estimated cost");
     assert!(

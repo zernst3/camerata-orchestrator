@@ -294,7 +294,9 @@ mod tests {
         for finder in [ProjectFinder::Agent, ProjectFinder::Engine] {
             let est = estimate_topic(finder, ProjectBackend::Api).body;
             assert!(
-                est.contains("Each stage is priced at the effort set for it under Inspection stage effort"),
+                est.contains(
+                    "Each stage is priced at the effort set for it under Inspection stage effort"
+                ),
                 "{est}"
             );
             assert!(!est.contains("does not change with"), "{est}");

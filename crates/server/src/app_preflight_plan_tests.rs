@@ -111,11 +111,8 @@ fn a_fresh_app_inspection_runs_under_the_preflight_checkpoint_plan() {
         .await;
         // The models the job resolves from the project, on its backend, as the job prices them.
         let project = rig.state.projects.active().expect("the rig's project");
-        let model = crate::project_step_model_or(
-            Some(&project),
-            crate::project::StepKind::Audit,
-            None,
-        );
+        let model =
+            crate::project_step_model_or(Some(&project), crate::project::StepKind::Audit, None);
         let calibration_model = crate::project_step_model_or(
             Some(&project),
             crate::project::StepKind::Calibration,
@@ -129,8 +126,7 @@ fn a_fresh_app_inspection_runs_under_the_preflight_checkpoint_plan() {
             incremental: false,
             stage_efforts: camerata_api_types::limits::StageEfforts::default(),
         };
-        let inputs =
-            crate::preflight::new_run_inputs(&first.controls, &facts, &selected, &calls);
+        let inputs = crate::preflight::new_run_inputs(&first.controls, &facts, &selected, &calls);
         let expected = crate::preflight::wording::agent_finder_checkpoint_plan(
             &inputs,
             first.force_pieces,
@@ -287,8 +283,7 @@ async fn the_command_line_and_the_app_build_one_plan_for_the_same_inputs() {
     };
     let gone = vec![("acme/gone".to_string(), _root.path().join("not-here"))];
     assert_eq!(
-        crate::preflight::new_run_checkpoint_plan(&engine, &gone, &selected, None, &calls())
-            .await,
+        crate::preflight::new_run_checkpoint_plan(&engine, &gone, &selected, None, &calls()).await,
         Ok(None)
     );
 }
@@ -305,7 +300,7 @@ async fn a_plan_that_cannot_be_built_refuses_the_start() {
     let why =
         crate::preflight::new_run_checkpoint_plan(&controls, &sources, &selected, None, &calls())
             .await
-        .expect_err("a repository that cannot be read refuses the start");
+            .expect_err("a repository that cannot be read refuses the start");
     assert!(why.starts_with("This inspection did not start: "), "{why}");
     assert!(why.contains("acme/gone could not be read"), "{why}");
     assert!(why.contains("no model was called"), "{why}");

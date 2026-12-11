@@ -920,8 +920,7 @@ async fn changing_the_finder_redraws_the_run_block_and_the_estimate_without_a_re
     screen.pump(900).await;
     let html = screen.html();
     assert!(!html.contains("id=\"inspection-run-mode\""), "{html}");
-    assert!(visible_text(&block(&html, "inspection-estimate"))
-        .contains("Finder stage about $4.20"));
+    assert!(visible_text(&block(&html, "inspection-estimate")).contains("Finder stage about $4.20"));
 }
 
 // ── The settings are on the screen after rules are proposed too ─────────────────────────────

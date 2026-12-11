@@ -514,9 +514,7 @@ pub(crate) fn agent_later_stages(inputs: &PreflightInputs<'_>) -> AgentLaterStag
             && id.contains("haiku")
             && calibration.is_none())
     };
-    let fix_price = fix_model
-        .filter(|id| fix_priceable(id))
-        .and_then(priced);
+    let fix_price = fix_model.filter(|id| fix_priceable(id)).and_then(priced);
     let group_review_price = priced(&inputs.group_review_model);
     let judge_price = inputs.clone_judge_model.as_deref().and_then(priced);
     let zero = PricedModel {
@@ -1499,7 +1497,10 @@ mod tests {
                 id: &inputs.group_review_model,
                 ..price(&inputs.group_review_model)
             }),
-            fix: inputs.fix_model.as_deref().map(|id| PricedModel { id, ..price(id) }),
+            fix: inputs
+                .fix_model
+                .as_deref()
+                .map(|id| PricedModel { id, ..price(id) }),
             clone_judge: None,
         };
         let d = camerata_ui_core::scan::estimate_run_stage_dollars(
@@ -1530,7 +1531,10 @@ mod tests {
         let p = build_agent_finder(&pf_inputs, None, FINDER);
         let finder = crate::preflight::agent_finder_estimate(&repos[0], None, Some(FINDER));
         let (gr, fix, problems) = later_of(&pf_inputs, &repos[0]);
-        assert!(gr > 0.0 && fix > 0.0 && problems > 0, "{gr} {fix} {problems}");
+        assert!(
+            gr > 0.0 && fix > 0.0 && problems > 0,
+            "{gr} {fix} {problems}"
+        );
         assert!(
             (p.estimate_usd.unwrap() - (finder.expected_usd + gr + fix)).abs() < 1e-9,
             "{}",
@@ -1549,7 +1553,8 @@ mod tests {
             p.text
         );
         assert!(
-            p.text.contains("the rule fit judge and the duplicate check are not in this figure"),
+            p.text
+                .contains("the rule fit judge and the duplicate check are not in this figure"),
             "{}",
             p.text
         );
@@ -1669,6 +1674,9 @@ mod tests {
             .expect("pieces");
         let plan_up = agent_finder_checkpoint_plan(&agent, None, FINDER).expect("pieces");
         assert!(plan_up.later_stages_usd > plan_base.later_stages_usd);
-        assert_eq!(plan_up.per_piece_usd, plan_base.per_piece_usd, "the finder has no effort");
+        assert_eq!(
+            plan_up.per_piece_usd, plan_base.per_piece_usd,
+            "the finder has no effort"
+        );
     }
 }

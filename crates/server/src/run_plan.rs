@@ -396,7 +396,9 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
             .ok();
             if agent {
                 // The real run's own plan, from the one producer the real run builds it with.
-                if let Some(plan) = crate::preflight::checkpoint_plan_for_run(&controls, &pf_inputs)? {
+                if let Some(plan) =
+                    crate::preflight::checkpoint_plan_for_run(&controls, &pf_inputs)?
+                {
                     controls.checkpoint.plan = Some(plan);
                 }
                 let paused: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));

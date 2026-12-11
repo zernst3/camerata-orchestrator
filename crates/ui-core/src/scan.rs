@@ -1478,8 +1478,7 @@ fn estimate_run_stages_with_regeneration<'a>(
         Some(m) => {
             let e = group_review_estimate_with(fit, sites, repo.selected, flags.backend);
             let gr_scale = output_scale(m.id);
-            let gout =
-                e.output_tokens * gr_scale + e.calls as f64 * extra(Effort::GroupReview);
+            let gout = e.output_tokens * gr_scale + e.calls as f64 * extra(Effort::GroupReview);
             (
                 e.input_tokens,
                 gout,

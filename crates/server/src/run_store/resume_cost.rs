@@ -619,8 +619,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                 let paid: f64 = paid_by_part
                     .iter()
                     .filter(|(kind, repo, _)| {
-                        *kind == p.kind
-                            && (repo.is_empty() || p.repo.is_empty() || *repo == p.repo)
+                        *kind == p.kind && (repo.is_empty() || p.repo.is_empty() || *repo == p.repo)
                     })
                     .map(|(_, _, usd)| usd)
                     .sum();

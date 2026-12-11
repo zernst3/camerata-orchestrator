@@ -85,7 +85,10 @@ fn raised(stage: InspectionStage) -> &'static str {
 
 #[test]
 fn the_default_efforts_are_the_stages_own_and_the_settings_defaults() {
-    assert_eq!(RunEfforts::default(), RunEfforts::of(&StageEfforts::default()));
+    assert_eq!(
+        RunEfforts::default(),
+        RunEfforts::of(&StageEfforts::default())
+    );
     for stage in PRICED_STAGES {
         assert_eq!(RunEfforts::default().get(stage), stage.default_effort());
         assert_eq!(RunEfforts::default().extra_tokens_per_call(stage), 0.0);
@@ -97,10 +100,12 @@ fn the_default_efforts_are_the_stages_own_and_the_settings_defaults() {
 /// that stage.
 #[test]
 fn a_higher_effort_raises_the_estimate_for_that_stage_only() {
-    let base = estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    let base =
+        estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(RunEfforts::default()));
     for stage in PRICED_STAGES {
         let effort = raised(stage);
-        let up = estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(with(stage, effort)));
+        let up =
+            estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(with(stage, effort)));
         assert!(
             dollars_of(&up, stage) > dollars_of(&base, stage),
             "{} at {effort}: {} is not above {}",
@@ -136,14 +141,18 @@ fn a_higher_effort_raises_the_expected_figure_the_ceiling_and_the_tokens() {
     assert!(up.expected.0 > base.expected.0, "tokens");
     assert!(up.expected.1 > base.expected.1, "expected dollars");
     assert!(up.ceiling_usd > base.ceiling_usd, "ceiling");
-    assert_eq!(up.expected.2, base.expected.2, "the calls are the same calls");
+    assert_eq!(
+        up.expected.2, base.expected.2,
+        "the calls are the same calls"
+    );
 }
 
 /// A stage set below its default keeps its default's figure: the measured output cannot be split
 /// into thinking and text, so the estimate errs high, never low.
 #[test]
 fn a_lower_effort_keeps_the_default_figure() {
-    let base = estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    let base =
+        estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(RunEfforts::default()));
     let down = estimate_run_stage_dollars(
         &repo(),
         "parallel",
@@ -170,7 +179,9 @@ fn the_extra_thinking_rises_with_the_effort() {
         let above: Vec<&f64> = levels
             .iter()
             .zip(&extras)
-            .filter(|(e, _)| levels.iter().position(|l| l == *e) > levels.iter().position(|l| *l == default))
+            .filter(|(e, _)| {
+                levels.iter().position(|l| l == *e) > levels.iter().position(|l| *l == default)
+            })
             .map(|(_, x)| x)
             .collect();
         assert!(above.iter().all(|x| **x > 0.0), "{default}: {extras:?}");
@@ -197,7 +208,8 @@ fn the_raised_stages_are_named_in_the_settings_words() {
 /// figures, at API prices and at each stage's effort; a stage with no priced model is `None`.
 #[test]
 fn the_agent_finders_later_stages_are_the_run_estimates_own_at_their_effort() {
-    let (gr, fix) = agent_later_stages(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    let (gr, fix) =
+        agent_later_stages(&repo(), "parallel", &models(), flags(RunEfforts::default()));
     let mut no_detail = flags(RunEfforts::default());
     no_detail.terse_output = false;
     let d = estimate_run_stage_dollars(&repo(), "parallel", &models(), no_detail);

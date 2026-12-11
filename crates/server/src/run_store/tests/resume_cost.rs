@@ -553,10 +553,7 @@ fn plan_with_later_stages() -> CheckpointPlan {
 }
 
 /// An agent finder run under `plan`, every part at `status`.
-fn agent_run_under(
-    plan: CheckpointPlan,
-    status: PartStatus,
-) -> (tempfile::TempDir, Arc<RunStore>) {
+fn agent_run_under(plan: CheckpointPlan, status: PartStatus) -> (tempfile::TempDir, Arc<RunStore>) {
     let repo = git_repo();
     let store = new_run(&repo);
     agent_finder(&store);
@@ -598,7 +595,10 @@ fn an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan() {
         "{text}"
     );
     // What remains still lists every part.
-    assert!(text.contains("acme/api: calibration and estimates (not started)"), "{text}");
+    assert!(
+        text.contains("acme/api: calibration and estimates (not started)"),
+        "{text}"
+    );
     assert!(!text.contains('\u{2014}'), "{text}");
 }
 

@@ -197,11 +197,8 @@ pub async fn new_run_checkpoint_plan(
         return Ok(None);
     }
     let facts = gather_scan_facts(sources, selected, corpus, &controls.scope).await;
-    checkpoint_plan_for_run(
-        controls,
-        &new_run_inputs(controls, &facts, selected, calls),
-    )
-    .map_err(plan_refusal)
+    checkpoint_plan_for_run(controls, &new_run_inputs(controls, &facts, selected, calls))
+        .map_err(plan_refusal)
 }
 
 /// The sentence a new app run fails with when its checkpoint plan cannot be built.

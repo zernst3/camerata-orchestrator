@@ -1538,7 +1538,7 @@ async fn run_inspect_pipeline_as(
         // scan job also call (#635). A repo that could not be read was refused above.
         if let Some(plan) =
             camerata_server::preflight::checkpoint_plan_for_run(&controls, &preflight_inputs)
-            .map_err(InspectError::Failed)?
+                .map_err(InspectError::Failed)?
         {
             controls.checkpoint.plan = Some(plan);
         }
