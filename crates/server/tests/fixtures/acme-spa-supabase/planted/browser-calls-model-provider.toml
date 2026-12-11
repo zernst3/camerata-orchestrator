@@ -1,0 +1,7 @@
+id = "browser-calls-model-provider"
+issue = 853
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "src/lib/assistant.ts"
+marker = "planted: browser-calls-model-provider"
+expect = "finding"
+found_by = "deterministic"

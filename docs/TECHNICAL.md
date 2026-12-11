@@ -8994,7 +8994,7 @@ What still changes an id on purpose: reordering two calls in one function swaps 
 
 **Registration slots.** `ai_app/registry.rs` holds two traits and two slot lists. An `AiExtractor` has `locate` (adds call sites and stores to `Found` before ids exist) and `enrich` (fills sections of the built map; it cannot add or remove entries, and `build_map` returns `MapBuildError::EntriesChanged` if an extractor replaced or reordered entries, so no id or location changes after the build). An `AiMapCheck` has `rule_ids` and `check(map, repo)`, which returns an `AiCheckReport`: `violations` (the usual `ArchViolation`, with the lines cited) and `coverage_notes` (the rule, the entry and the reason the map does not settle the question). `build_map` runs every extractor's `locate`, builds the map, then runs every `enrich`; `run_checks` runs the checks and sorts their results. Each extractor and check lives in its own file under `ai_app/extractors/` or `ai_app/checks/` with one function, `register`, returning `None` until its story fills it. The files and their slot lines (`EXTRACTOR_SLOTS`, `CHECK_SLOTS`) already exist for the thin slice: extractors #458, #459, #460, #461 and #724 (the call-site extractor first), and checks #371, #374, #375, #381, #382, #726, #727 and #729 (item 1). A story edits only its own file. A test fails when a file has no slot or a slot has no file.
 
-**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
+**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it. The proof fixture `acme-spa-supabase` (#853) uses the same key format with one more field; section 13 lists both keyed fixture apps.
 
 ## 6s. Fix states (#404)
 
@@ -12595,6 +12595,35 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   (git is not a Camerata binary, so `camerata_test_env::offline_command` has nothing to switch
   off), with the ambient git variables removed and no system or global configuration read.
   `camerata-test-env` stays a dev-dependency only.
+
+  **Keyed fixture apps.** Two made-up apps carry a key: one TOML file per planted case under
+  `planted/` (id, issue, rule id, file, a marker comment on the planted line and what the
+  inspection must produce), each planted defect with a twin it must not flag.
+  - `crates/checks/tests/fixtures/acme-ai-sample/`, the keyed sample app of the AI extractors and
+    rules (section 6r).
+  - `crates/server/tests/fixtures/acme-spa-supabase/`, the proof fixture (#853): a React and Vite
+    single-page app that calls Supabase from the browser, with migrations (tables, policies, two
+    views, `SECURITY DEFINER` functions) and Deno edge functions for Stripe. It plants one defect
+    and one twin, in a file of its own, for each check the site's page names. Its key adds
+    `found_by`: `deterministic` (the security floor and the architectural checkers) or `finder`
+    (the model finder). `crates/server/tests/acme_spa_supabase_proof.rs` pins the page's check
+    list (`SITE_CHECKS`) to it: stack detection through `onboard::scan_repos` gives every domain
+    the page relies on and the proposal pre-checks every site check; routing
+    (`scan_routing::files_for_rule` with `applies_to` and the candidate locator) sends each check
+    the file and line of each case; the deterministic half of `onboard::audit_repos_with_llm`
+    reports each `deterministic` case at its line and nothing of its rule in a twin's file; and
+    the finder over the same entry point carries each `finder` case to its line. The finder's
+    model answers a scan pass only with the rows whose rule the pass lists and whose line it
+    shows, so a row reaches the report only through the real routing, locators, parsing,
+    grounding and merge. On every build those rows are the key's own; the model's judgment is the
+    replay of a live run's rows (`recorded/finder-replies.json`, refused when made on an older
+    copy of the app), which an operator makes through `camerata inspect` with Camerata's own key
+    store, as the test file's `finder` module says. Until that first paid run is recorded the
+    replay prints that it has nothing to check. The tests copy the app to a temporary folder
+    without the key, the recordings or the marker comments (line numbers unchanged, so the model
+    is never told which line is planted), and write a made-up service-role JWT
+    (`camerata_secrets::fixtures::jwt`) in place of the `{{SERVICE_ROLE_JWT}}` token, so the
+    repository holds no key-shaped literal.
 - **Full-flow E2E integration tests**: hermetic whole-pipeline walks that thread ONE scenario
   through the seams the other suites prove in isolation, in order, together. These are NOT browser
   tests; they drive the in-process native `AppState`, never a real model:

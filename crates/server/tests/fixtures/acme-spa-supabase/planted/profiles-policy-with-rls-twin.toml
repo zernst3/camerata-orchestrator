@@ -1,0 +1,7 @@
+id = "profiles-policy-with-rls-twin"
+issue = 853
+rule_id = "SUPABASE-RLS-POLICY-DISABLED-1"
+file = "supabase/migrations/20240101000000_profiles.sql"
+marker = "planted: profiles-policy-with-rls-twin"
+expect = "no finding"
+found_by = "deterministic"

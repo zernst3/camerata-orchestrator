@@ -1,0 +1,7 @@
+id = "monthly-report-hardcoded-service-role-key"
+issue = 853
+rule_id = "SEC-NO-HARDCODED-SECRETS-1"
+file = "supabase/functions/monthly-report/index.ts"
+marker = "planted: monthly-report-hardcoded-service-role-key"
+expect = "finding"
+found_by = "deterministic"

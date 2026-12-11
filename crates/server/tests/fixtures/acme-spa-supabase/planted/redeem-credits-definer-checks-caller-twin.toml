@@ -1,0 +1,7 @@
+id = "redeem-credits-definer-checks-caller-twin"
+issue = 853
+rule_id = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
+file = "supabase/migrations/20240110000000_redeem_credits.sql"
+marker = "planted: redeem-credits-definer-checks-caller-twin"
+expect = "no finding"
+found_by = "deterministic"

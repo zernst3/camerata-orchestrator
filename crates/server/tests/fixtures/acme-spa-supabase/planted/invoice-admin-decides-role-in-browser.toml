@@ -1,0 +1,7 @@
+id = "invoice-admin-decides-role-in-browser"
+issue = 853
+rule_id = "ARCH-SERVER-AUTHZ-1"
+file = "src/components/InvoiceAdmin.tsx"
+marker = "planted: invoice-admin-decides-role-in-browser"
+expect = "finding"
+found_by = "finder"

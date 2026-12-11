@@ -1,0 +1,7 @@
+id = "team-documents-user-metadata-admin"
+issue = 853
+rule_id = "SUPABASE-RLS-USER-METADATA-1"
+file = "supabase/migrations/20240106000000_team_documents.sql"
+marker = "planted: team-documents-user-metadata-admin"
+expect = "finding"
+found_by = "finder"

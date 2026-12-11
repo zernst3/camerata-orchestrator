@@ -1,0 +1,7 @@
+id = "order-checkout-prices-on-server-twin"
+issue = 853
+rule_id = "ARCH-SERVER-COMPUTED-AMOUNT-1"
+file = "supabase/functions/create-order-checkout/index.ts"
+marker = "planted: order-checkout-prices-on-server-twin"
+expect = "no finding"
+found_by = "finder"

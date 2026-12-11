@@ -1,0 +1,7 @@
+id = "service-role-key-behind-vite-prefix"
+issue = 853
+rule_id = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"
+file = ".env.example"
+marker = "planted: service-role-key-behind-vite-prefix"
+expect = "finding"
+found_by = "deterministic"

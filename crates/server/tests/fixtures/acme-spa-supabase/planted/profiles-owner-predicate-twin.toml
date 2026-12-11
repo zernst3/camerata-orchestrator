@@ -1,0 +1,7 @@
+id = "profiles-owner-predicate-twin"
+issue = 853
+rule_id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+file = "supabase/migrations/20240101000000_profiles.sql"
+marker = "planted: profiles-owner-predicate-twin"
+expect = "no finding"
+found_by = "finder"

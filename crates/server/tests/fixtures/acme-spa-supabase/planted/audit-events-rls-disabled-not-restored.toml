@@ -1,0 +1,7 @@
+id = "audit-events-rls-disabled-not-restored"
+issue = 853
+rule_id = "SUPABASE-RLS-DISABLED-NOT-RESTORED-1"
+file = "supabase/migrations/20240104000000_audit_events.sql"
+marker = "planted: audit-events-rls-disabled-not-restored"
+expect = "finding"
+found_by = "deterministic"

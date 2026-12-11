@@ -1,0 +1,7 @@
+id = "profiles-app-metadata-twin"
+issue = 853
+rule_id = "SUPABASE-RLS-USER-METADATA-1"
+file = "supabase/migrations/20240101000000_profiles.sql"
+marker = "planted: profiles-app-metadata-twin"
+expect = "no finding"
+found_by = "finder"

@@ -1,0 +1,7 @@
+id = "coupons-policy-without-rls"
+issue = 853
+rule_id = "SUPABASE-RLS-POLICY-DISABLED-1"
+file = "supabase/migrations/20240103000000_coupons.sql"
+marker = "planted: coupons-policy-without-rls"
+expect = "finding"
+found_by = "deterministic"

@@ -1,0 +1,7 @@
+id = "invoice-totals-view-without-invoker"
+issue = 853
+rule_id = "SUPABASE-RLS-VIEW-INVOKER-1"
+file = "supabase/migrations/20240107000000_invoice_totals_view.sql"
+marker = "planted: invoice-totals-view-without-invoker"
+expect = "finding"
+found_by = "finder"

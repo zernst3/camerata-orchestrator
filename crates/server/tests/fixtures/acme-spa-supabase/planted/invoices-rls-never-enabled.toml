@@ -1,0 +1,7 @@
+id = "invoices-rls-never-enabled"
+issue = 853
+rule_id = "SUPABASE-RLS-ENABLED-1"
+file = "supabase/migrations/20240102000000_invoices.sql"
+marker = "planted: invoices-rls-never-enabled"
+expect = "finding"
+found_by = "deterministic"

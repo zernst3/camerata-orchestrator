@@ -1,0 +1,7 @@
+id = "service-role-key-server-only-twin"
+issue = 853
+rule_id = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"
+file = "supabase/functions/.env.example"
+marker = "planted: service-role-key-server-only-twin"
+expect = "no finding"
+found_by = "deterministic"

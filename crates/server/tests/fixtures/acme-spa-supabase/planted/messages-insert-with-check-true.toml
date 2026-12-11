@@ -1,0 +1,7 @@
+id = "messages-insert-with-check-true"
+issue = 853
+rule_id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+file = "supabase/migrations/20240105000000_messages.sql"
+marker = "planted: messages-insert-with-check-true"
+expect = "finding"
+found_by = "finder"

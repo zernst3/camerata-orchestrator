@@ -1,0 +1,7 @@
+id = "invoice-row-uses-server-permission-twin"
+issue = 853
+rule_id = "ARCH-SERVER-AUTHZ-1"
+file = "src/components/InvoiceRow.tsx"
+marker = "planted: invoice-row-uses-server-permission-twin"
+expect = "no finding"
+found_by = "finder"

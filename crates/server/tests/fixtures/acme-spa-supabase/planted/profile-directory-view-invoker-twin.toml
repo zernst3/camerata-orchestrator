@@ -1,0 +1,7 @@
+id = "profile-directory-view-invoker-twin"
+issue = 853
+rule_id = "SUPABASE-RLS-VIEW-INVOKER-1"
+file = "supabase/migrations/20240108000000_profile_directory_view.sql"
+marker = "planted: profile-directory-view-invoker-twin"
+expect = "no finding"
+found_by = "finder"

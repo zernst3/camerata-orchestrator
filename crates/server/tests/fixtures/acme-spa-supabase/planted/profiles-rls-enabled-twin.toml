@@ -1,0 +1,7 @@
+id = "profiles-rls-enabled-twin"
+issue = 853
+rule_id = "SUPABASE-RLS-ENABLED-1"
+file = "supabase/migrations/20240101000000_profiles.sql"
+marker = "planted: profiles-rls-enabled-twin"
+expect = "no finding"
+found_by = "deterministic"
