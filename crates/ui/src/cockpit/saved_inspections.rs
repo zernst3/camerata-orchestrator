@@ -51,8 +51,9 @@ fn state_folder_block(folder: &StateFolder) -> Element {
 }
 
 /// Wait until the audit job `job_id` is no longer running or stopping (done, failed or
-/// cancelled), or until it has vanished (the server restarted). `status` asks the server for the job's status, `None` when
-/// the job is unknown; `pause` waits between asks. The Bombe is held by the caller.
+/// cancelled), or until it has vanished (the server restarted). `status` asks the server for the
+/// job's status, `None` when the job is unknown; `pause` waits between asks. The Bombe is held by
+/// the caller.
 pub(super) async fn wait_until_job_ends<S, SF, P, PF>(mut status: S, mut pause: P)
 where
     S: FnMut() -> SF,
