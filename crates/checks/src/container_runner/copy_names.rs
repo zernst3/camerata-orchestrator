@@ -196,25 +196,34 @@ pub(super) fn has_placeholder(folded: &str) -> bool {
     folded.contains([UNREAD, OTHER_SCRIPT])
 }
 
-/// The most runs of placeholders [`mixed_readings`] reads every way (4 to the power of this many
-/// readings, 4,096). A name with more fails closed.
+/// The most runs of placeholders [`mixed_readings`] reads every way. A name with more fails
+/// closed.
 pub(super) const MAX_PLACEHOLDER_RUNS: usize = 6;
 
+/// The most readings [`mixed_readings`] gives one name (six runs of up to two characters each
+/// always fit: 5 to the power of 6 is 15,625). A name that would need more fails closed.
+pub(super) const MAX_READINGS: usize = 16_384;
+
 /// Every reading of the folded name in which each run of placeholders (characters the fold could
-/// not read, side by side) plays one role of its own: kept (a swapped letter, for
-/// [`could_hide_watched_word`]), removed (an inserted mark), read as `.` or read as `-` (a
-/// separator). Two unreadable characters in different roles (`prod\u{2219}se\u{0483}crets.exs`, a
-/// separator and a mark) are read together this way (#1004). `None` when the name has more than
-/// [`MAX_PLACEHOLDER_RUNS`] runs: it cannot be read every way, so the caller fails closed.
+/// not read, side by side) plays one role of its own: kept (swapped letters, for
+/// [`could_hide_watched_word`]), removed (inserted marks), read as `.` or read as `-` (a
+/// separator), or, for a run of two or more, kept at every shorter length down to one (#1004,
+/// review round 1 on PR 1015): a run of two read as one character covers a swapped letter
+/// carrying a mark, in either order (`sec\u{13A1}\u{0483}ets.yml` reads `sec?ets.yml`), a run of
+/// three read as two covers two letters and a mark, and so on. A shortened run keeps its
+/// characters that may imitate a Latin letter first. Two unreadable characters in different
+/// runs and roles (`prod\u{2219}se\u{0483}crets.exs`, a separator and a mark) are read together
+/// this way. `None` when the name has more than [`MAX_PLACEHOLDER_RUNS`] runs or would need more
+/// than [`MAX_READINGS`] readings: it cannot be read every way, so the caller fails closed.
 pub(super) fn mixed_readings(folded: &str) -> Option<Vec<String>> {
     // The name as text between runs: `texts[0] run texts[1] run ... texts[n]`.
     let mut texts: Vec<String> = vec![String::new()];
-    let mut runs: Vec<String> = Vec::new();
+    let mut runs: Vec<Vec<char>> = Vec::new();
     let mut in_run = false;
     for c in folded.chars() {
         let placeholder = c == UNREAD || c == OTHER_SCRIPT;
         if placeholder && !in_run {
-            runs.push(String::new());
+            runs.push(Vec::new());
         } else if !placeholder && in_run {
             texts.push(String::new());
         }
@@ -231,22 +240,41 @@ pub(super) fn mixed_readings(folded: &str) -> Option<Vec<String>> {
     if runs.len() > MAX_PLACEHOLDER_RUNS {
         return None;
     }
-    let mut readings = Vec::with_capacity(4usize.pow(runs.len() as u32));
-    for mut choice in 0..4usize.pow(runs.len() as u32) {
+    // Each run's roles: kept whole, removed, `.`, `-`, then kept at each shorter length.
+    let roles: Vec<Vec<String>> = runs.iter().map(|run| run_roles(run)).collect();
+    let total = roles
+        .iter()
+        .try_fold(1usize, |total, r| total.checked_mul(r.len()))
+        .filter(|total| *total <= MAX_READINGS)?;
+    let mut readings = Vec::with_capacity(total);
+    for mut choice in 0..total {
         let mut reading = texts[0].clone();
-        for (run, text) in runs.iter().zip(&texts[1..]) {
-            match choice % 4 {
-                0 => reading.push_str(run),
-                1 => {}
-                2 => reading.push('.'),
-                _ => reading.push('-'),
-            }
-            choice /= 4;
+        for (run_roles, text) in roles.iter().zip(&texts[1..]) {
+            reading.push_str(&run_roles[choice % run_roles.len()]);
+            choice /= run_roles.len();
             reading.push_str(text);
         }
         readings.push(reading);
     }
     Some(readings)
+}
+
+/// The ways [`mixed_readings`] reads one run of placeholders: kept whole, removed, read as `.`,
+/// read as `-`, then kept at every shorter length from one less down to one, the placeholders
+/// that may imitate a Latin letter ([`UNREAD`]) kept first.
+fn run_roles(run: &[char]) -> Vec<String> {
+    let mut roles = vec![
+        run.iter().collect::<String>(),
+        String::new(),
+        ".".to_string(),
+        "-".to_string(),
+    ];
+    let mut unread_first: Vec<char> = run.to_vec();
+    unread_first.sort_by_key(|c| *c != UNREAD);
+    for len in (1..run.len()).rev() {
+        roles.push(unread_first[..len].iter().collect());
+    }
+    roles
 }
 
 /// Characters that show nothing in a file name: zero-width spaces and joiners, direction marks,

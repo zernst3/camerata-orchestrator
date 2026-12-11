@@ -227,6 +227,11 @@ fn two_unreadable_characters_in_different_roles_leave_the_name_out() {
             "prod\u{2219}t\u{13A4}ken.js",
             // A separator look-alike before `.env`'s swapped letter.
             "app\u{2219}\u{13AC}nv.txt",
+            // Side by side: Cherokee `Ꭱ` (U+13A1) for `r` carrying the titlo, in either order
+            // (review round 1 on PR 1015).
+            "sec\u{13A1}\u{0483}ets.yml",
+            "sec\u{0483}\u{13A1}ets.yml",
+            "prod-sec\u{13A1}\u{0483}ets.exs",
         ],
         ExclusionRule::UnsureLookAlike,
     );
@@ -240,6 +245,10 @@ fn a_folder_with_unreadable_characters_in_different_roles_is_left_out() {
     );
     assert_eq!(
         folder_rule("k8s\u{2219}se\u{0483}crets"),
+        Some(ExclusionRule::UnsureLookAlike)
+    );
+    assert_eq!(
+        folder_rule("sec\u{13A1}\u{0483}ets"),
         Some(ExclusionRule::UnsureLookAlike)
     );
     let src = tempfile::tempdir().unwrap();
@@ -267,6 +276,16 @@ fn a_name_with_more_unreadable_runs_than_the_rules_read_fails_closed() {
     // Six are read every way, and this one meets no rule in any reading.
     let six = "z\u{13A0}q\u{13A0}j\u{13A0}z\u{13A0}q\u{13A0}j\u{13A0}.md";
     assert_eq!(exclusion_rule(six), None);
+}
+
+#[test]
+fn a_name_whose_runs_would_need_more_readings_than_the_cap_fails_closed() {
+    // Six runs of two characters (5 to the power of 6 readings) are read every way and meet no
+    // rule; six runs of three (6 to the power of 6) are past the cap, so the name is out.
+    let two = "z\u{53E3}\u{53E3}q\u{53E3}\u{53E3}j\u{53E3}\u{53E3}z\u{53E3}\u{53E3}q\u{53E3}\u{53E3}j\u{53E3}\u{53E3}.md";
+    assert_eq!(exclusion_rule(two), None);
+    let three = "z\u{53E3}\u{53E3}\u{53E3}q\u{53E3}\u{53E3}\u{53E3}j\u{53E3}\u{53E3}\u{53E3}z\u{53E3}\u{53E3}\u{53E3}q\u{53E3}\u{53E3}\u{53E3}j\u{53E3}\u{53E3}\u{53E3}.md";
+    assert_eq!(exclusion_rule(three), Some(ExclusionRule::UnsureLookAlike));
 }
 
 #[test]

@@ -683,12 +683,16 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   hold a letter the fold read, so a name wholly in Japanese is copied and `t口ken.sh` is not.
   `mixed_readings` (an added mark or a separator, `hides_a_rule`): the rules read the name again
   with each run of placeholders (placeholders side by side) in a role of its own, kept, removed,
-  read as `.` or read as `-`, every combination of roles across the runs, and a reading with a
-  kept run also goes through `could_hide_watched_word` (`se\u{0483}crets.yml`, `\u{A4F8}env`,
-  `prod\u{2219}secret.exs`, and since #1004 two characters in different roles:
-  `prod\u{2219}se\u{0483}crets.exs`, a separator and a mark). Up to `MAX_PLACEHOLDER_RUNS` (6)
-  runs are read every way (4,096 readings); a name with more runs cannot be read every way and
-  fails closed as `UnsureLookAlike`. **camelCase (#1004).** `split_camel` puts a `-` at every camelCase
+  read as `.` or read as `-`, and a run of two or more also kept at every shorter length down to
+  one (`run_roles`; the placeholders that may imitate a Latin letter are kept first), every
+  combination of roles across the runs; a reading with a kept run also goes through
+  `could_hide_watched_word` (`se\u{0483}crets.yml`, `\u{A4F8}env`, `prod\u{2219}secret.exs`, and
+  since #1004 two characters in different roles: `prod\u{2219}se\u{0483}crets.exs`, a separator
+  and a mark in separate runs, and `sec\u{13A1}\u{0483}ets.yml`, a swapped letter carrying a mark,
+  one run of two read as one character). Up to `MAX_PLACEHOLDER_RUNS` (6) runs and
+  `MAX_READINGS` (16,384) readings are read every way (six runs of up to two characters each
+  always fit); a name with more runs, or with runs long enough to need more readings, cannot be
+  read every way and fails closed as `UnsureLookAlike`. **camelCase (#1004).** `split_camel` puts a `-` at every camelCase
   word boundary before the fold (a lower-case letter or digit before an upper-case one, or the
   last capital of an acronym before a lower-case word; characters that show nothing are skipped
   when the neighbours are read), and `folded_readings` gives the rules both the name as it is and
