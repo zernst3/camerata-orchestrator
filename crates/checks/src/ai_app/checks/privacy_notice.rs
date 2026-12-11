@@ -170,7 +170,7 @@ fn note_text(
     let call_at = format!("{}:{}", site.location().file, site.location().line);
     let pages = join_and(&near.iter().map(|c| c.path).collect::<Vec<_>>());
     let notice_part = if near.is_empty() {
-        "no privacy notice or terms page was found in this repository (it may live outside the \
+        "no privacy notice or terms page was found in this repo (it may live outside the \
          inspected code, on a website or in a document)"
             .to_string()
     } else if readable.is_empty() {
