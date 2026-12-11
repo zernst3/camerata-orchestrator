@@ -506,11 +506,99 @@ fn first_difference(a: &Value, b: &Value, at: &str) -> Option<String> {
     }
 }
 
-/// #479: a mapping changes no byte of any client surface, for any rule. Stronger than the
-/// snapshot above (every byte of the PDF data, `json/inspection.json`, the workbook and every
-/// `json/` and `csv/` dataset, not only the citations) and needs no snapshot, so it covers a rule
-/// added after the snapshot was written. Rendering a mapping is feature C; until then nothing in
-/// an export may read one.
+/// The label the mapping of [`with_a_mapping_on_every_rule`] renders as (#488).
+const MAPPING_LABEL: &str = "EU AI Act, Article 15(1) (evidence for)";
+
+/// `surfaces` with what #488 adds for a mapping taken out, and how many of the label it held:
+/// each row's `framework_references` and the `framework_references_note` in the JSON and the
+/// datasets, the column of that name in the CSV, and in the workbook the Framework references
+/// column (the columns to its right move back one letter) and the disclaimer row above All
+/// problems.
+fn without_framework_references(surfaces: &Value) -> (Value, usize) {
+    fn strip_json(value: &mut Value, labels: &mut usize) {
+        match value {
+            Value::Object(map) => {
+                map.remove("framework_references_note");
+                if let Some(refs) = map.remove("framework_references") {
+                    *labels += refs.to_string().matches(MAPPING_LABEL).count();
+                }
+                map.values_mut().for_each(|v| strip_json(v, labels));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| strip_json(v, labels)),
+            _ => {}
+        }
+    }
+    fn letters_to_index(letters: &str) -> usize {
+        letters
+            .chars()
+            .fold(0, |n, c| n * 26 + (c as usize - 'A' as usize + 1))
+    }
+    fn index_to_letters(mut n: usize) -> String {
+        let mut out = Vec::new();
+        while n > 0 {
+            let rem = (n - 1) % 26;
+            out.push((b'A' + rem as u8) as char);
+            n = (n - 1) / 26;
+        }
+        out.iter().rev().collect()
+    }
+    let mut out = surfaces.clone();
+    let mut labels = 0;
+    for key in ["pdf", "inspection", "datasets", "csv"] {
+        if let Some(v) = out.get_mut(key) {
+            strip_json(v, &mut labels);
+        }
+    }
+    if let Some(Value::Array(sheets)) = out.get_mut("workbook") {
+        for sheet in sheets.iter_mut() {
+            let Some(Value::Array(rows)) = sheet.get_mut("rows") else {
+                continue;
+            };
+            // The disclaimer row above the header.
+            rows.retain(|row| {
+                row.as_array().is_none_or(|cells| {
+                    !(cells.len() == 1
+                        && cells[0][1] == camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER)
+                })
+            });
+            let column = rows.iter().find_map(|row| {
+                row.as_array()?.iter().find_map(|cell| {
+                    (cell[1] == crate::xlsx_export::vocabulary::H_FRAMEWORK_REFERENCES)
+                        .then(|| letters_to_index(cell[0].as_str().unwrap_or("")))
+                })
+            });
+            let Some(column) = column else { continue };
+            for row in rows.iter_mut() {
+                let Value::Array(cells) = row else { continue };
+                cells.retain(|cell| {
+                    let here = letters_to_index(cell[0].as_str().unwrap_or(""));
+                    if here == column {
+                        labels += cell[1]
+                            .as_str()
+                            .unwrap_or("")
+                            .matches(MAPPING_LABEL)
+                            .count();
+                    }
+                    here != column
+                });
+                for cell in cells.iter_mut() {
+                    let here = letters_to_index(cell[0].as_str().unwrap_or(""));
+                    if here > column {
+                        cell[0] = Value::from(index_to_letters(here - 1));
+                    }
+                }
+            }
+        }
+    }
+    (out, labels)
+}
+
+/// #479, narrowed by #488: a mapping changes no byte of any client surface, for any rule, except
+/// the framework references #488 renders from it. Stronger than the snapshot above (every byte of
+/// the PDF data, `json/inspection.json`, the workbook and every `json/` and `csv/` dataset, not
+/// only the citations) and needs no snapshot, so it covers a rule added after the snapshot was
+/// written. The references are taken out of the export with the mapping before the comparison,
+/// and the test first holds that they are there, so it cannot pass by rendering nothing.
 #[tokio::test]
 async fn a_mapping_on_every_rule_changes_no_byte_of_any_export() {
     let corpus = corpus().await;
@@ -544,6 +632,20 @@ async fn a_mapping_on_every_rule_changes_no_byte_of_any_export() {
         );
         let after: Value =
             serde_json::from_str(&after_text.replace(&mapped_digest, &digest)).expect("still JSON");
+        // #488: the references are there (in the JSON, the datasets, the CSV and the workbook),
+        // and they are all the mapping changed.
+        let (after, labels) = without_framework_references(&after);
+        assert!(
+            labels > 0,
+            "{}: the export shows the mapping's framework references",
+            input.name
+        );
+        let (_, before_labels) = without_framework_references(&before);
+        assert_eq!(
+            before_labels, 0,
+            "{}: no reference without a mapping",
+            input.name
+        );
         if let Some(diff) = first_difference(&before, &after, input.name) {
             panic!("a framework mapping changed an export: {diff}");
         }

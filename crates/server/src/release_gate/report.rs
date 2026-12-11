@@ -65,6 +65,11 @@ pub enum CheckId {
     /// Fixes once each, the PDF's escalation list has one entry for each escalated place, and its
     /// top three are three distinct Fixes.
     FixParity,
+    /// The framework references of every finding agree across `json/inspection.json`, the
+    /// finding datasets (JSON and CSV) and the workbook's All problems and Fix plan sheets, and
+    /// the disclaimer sits exactly where references are shown (#488). A package with no
+    /// reference passes.
+    FrameworkReferenceParity,
     /// No em dash, en dash or multiplication sign in any file a client receives: the PDF's text,
     /// every workbook string, every CSV and JSON file and the README.
     ClientTextStyle,
@@ -86,7 +91,7 @@ pub enum CheckId {
 
 impl CheckId {
     /// Every check, in run order.
-    pub const ALL: [CheckId; 22] = [
+    pub const ALL: [CheckId; 23] = [
         CheckId::Secrets,
         CheckId::DatasetSet,
         CheckId::DatasetParity,
@@ -105,6 +110,7 @@ impl CheckId {
         CheckId::UnsyncedReviewerChanges,
         CheckId::SplitRuleWithoutDecision,
         CheckId::FixParity,
+        CheckId::FrameworkReferenceParity,
         CheckId::ClientTextStyle,
         CheckId::FrameworkClaimWords,
         CheckId::InternalNotes,
@@ -151,6 +157,7 @@ impl CheckId {
             CheckId::UnsyncedReviewerChanges => "unsynced reviewer changes",
             CheckId::SplitRuleWithoutDecision => "reviewer decision on split rules",
             CheckId::FixParity => "one fix per row",
+            CheckId::FrameworkReferenceParity => "framework reference parity",
             CheckId::ClientTextStyle => "client text style",
             CheckId::FrameworkClaimWords => "framework claim words",
             CheckId::InternalNotes => "internal notes kept out",

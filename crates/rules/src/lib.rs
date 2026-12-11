@@ -42,13 +42,13 @@ pub mod severity_bounds;
 
 mod frameworks;
 pub use frameworks::{
-    format_framework_due, framework_claim_hits, framework_claim_hits_about, framework_due_report,
-    frameworks_registry_path, rules_with_framework_claim_words, rules_with_invalid_framework_refs,
-    rules_with_stale_framework_refs, AllowedName, ClaimHit, ClaimKind, ClaimWord, FrameworkDue,
-    FrameworkDueReport, FrameworkDueSubject, FrameworkEntry, FrameworkNotAged, FrameworkRef,
-    FrameworkRegistry, FrameworkRegistryError, ReferenceForm, FRAMEWORK_CLAIM_ALLOWLIST,
-    FRAMEWORK_CLAIM_PHRASES, FRAMEWORK_CLAIM_WORDS, FRAMEWORK_LIMITS_NOTE,
-    FRAMEWORK_REFERENCES_DISCLAIMER, FRAMEWORK_RELATIONS,
+    compare_references, format_framework_due, framework_claim_hits, framework_claim_hits_about,
+    framework_due_report, frameworks_registry_path, rules_with_framework_claim_words,
+    rules_with_invalid_framework_refs, rules_with_stale_framework_refs, AllowedName, ClaimHit,
+    ClaimKind, ClaimWord, FrameworkDue, FrameworkDueReport, FrameworkDueSubject, FrameworkEntry,
+    FrameworkNotAged, FrameworkRef, FrameworkRegistry, FrameworkRegistryError, ReferenceForm,
+    FRAMEWORK_CLAIM_ALLOWLIST, FRAMEWORK_CLAIM_PHRASES, FRAMEWORK_CLAIM_WORDS,
+    FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER, FRAMEWORK_RELATIONS,
 };
 pub use freshness::{
     client_rules_last_reviewed, confirm_domain, confirm_in_text, corpus_freshness_path,

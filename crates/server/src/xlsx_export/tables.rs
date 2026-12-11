@@ -89,6 +89,9 @@ pub(super) struct Table {
     /// The sheet's title line and the first line under it, for the one sheet that carries a
     /// banner above its header (All source rows).
     pub banner: Option<(String, String)>,
+    /// Fixed sentences written one per row above the header, each in the first column (#488: the
+    /// framework references disclaimer above All problems). Not used with a banner.
+    pub notes_above: Vec<String>,
     /// What an empty table says in place of its first row.
     pub empty_note: Option<String>,
     /// A note stored on the first header cell.
@@ -106,6 +109,7 @@ impl Table {
             cols,
             rows: Vec::new(),
             banner: None,
+            notes_above: Vec::new(),
             empty_note: None,
             header_note: None,
             frozen_cols: 1,
@@ -118,7 +122,7 @@ impl Table {
         if self.banner.is_some() {
             2
         } else {
-            0
+            self.notes_above.len() as u32
         }
     }
 
@@ -190,6 +194,10 @@ pub(super) fn write_table(
     if let Some((title, line)) = &table.banner {
         ws.write_text_with_format(top, 0, title, &fmts.title)?;
         ws.write_text(top + 1, 0, line)?;
+    } else {
+        for (i, note) in table.notes_above.iter().enumerate() {
+            ws.write_text(top + i as u32, 0, note)?;
+        }
     }
 
     // Header cells: plain, then the spacer that carries the way back, then the technical band.

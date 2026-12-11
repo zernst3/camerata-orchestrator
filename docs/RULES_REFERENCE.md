@@ -1116,13 +1116,15 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
   `Rule::frameworks`. No corpus rule carries one yet: authoring mappings is feature B. Every
   field parses leniently (a missing key reads as empty text) and the gates below are strict.
 - **Not a source.** `[[sources]]` grounds the rule and is the only thing a citation is built
-  from (section 3.9). A mapping changes no citation and nothing in an export reads it until
-  feature C renders it. `framework_citation_golden_tests` (`crates/server/src/report_export/`)
-  pins every rule's citation text in the PDF data, `json/inspection.json`, the workbook and every
-  `json/` and `csv/` dataset against a snapshot written before #479, checks that an export with
-  a mapping on every rule is byte identical to one without (apart from the rule library digest,
-  which moves with any rule revision) and checks that `citations_fixes.rs` and `RuleSource`
-  never name the field.
+  from (section 3.9). A mapping changes no citation. The one thing in an export that reads it
+  is the framework references of each finding (#488, `docs/TECHNICAL.md`): the package names the
+  items of the rule a finding counts under, from the inspection's rule snapshot.
+  `framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
+  citation text in the PDF data, `json/inspection.json`, the workbook and every `json/` and
+  `csv/` dataset against a snapshot written before #479, checks that an export with a mapping on
+  every rule is byte identical to one without once those references are taken out (and apart
+  from the rule library digest, which moves with any rule revision) and checks that
+  `citations_fixes.rs` and `RuleSource` never name the field.
 - **`relevance` vs `relation`.** `[[sources]].relevance` is free text about why a source
   supports the rule; `[[frameworks]].relation` is a fixed two word vocabulary
   (`FRAMEWORK_RELATIONS`): `evidence for` (the rule checks what the item requires) or

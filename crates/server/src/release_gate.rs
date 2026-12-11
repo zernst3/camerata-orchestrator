@@ -45,6 +45,7 @@ mod counts_check;
 pub mod engine_check;
 pub mod evidence;
 mod framework_claims;
+mod framework_refs_check;
 mod grid_places;
 pub mod held;
 pub mod holds;
@@ -342,6 +343,9 @@ pub(crate) fn assemble_package(
     (report_json, data_json, pdf): (AuditReportJson, String, Vec<u8>),
 ) -> anyhow::Result<ProductPackage> {
     let report = reviewed.report();
+    // #488: no package that renders a framework reference the registry does not accept. The
+    // rules are the inspection's own snapshot, the ones every surface below reads.
+    crate::framework_refs::require_valid_mappings(corpus, crate::corpus_freshness::today_utc())?;
     let xlsx = crate::xlsx_export::build_workbook_with_counts(
         reviewed,
         corpus,
@@ -411,6 +415,18 @@ pub(crate) fn assemble_package(
         );
         if let Some(at) = readme.find(&paragraph_end) {
             readme.insert_str(at + paragraph_end.len(), &no_tree_sentence);
+        }
+    }
+
+    // #488: a package that shows framework references says where they are, after the paragraph of
+    // json/inspection.json.
+    if findings_export.framework_references_note.is_some() {
+        let anchor = format!(
+            "\n\n{}\n",
+            camerata_api_types::package_paths::DECISIONS_JSON
+        );
+        if let Some(at) = readme.find(&anchor) {
+            readme.insert_str(at + 2, &crate::framework_refs::readme_paragraph());
         }
     }
 
@@ -633,6 +649,10 @@ fn audit_zip_with_home(
     fix_and_place.extend(place_archive_problems(&entries));
     fix_and_place.extend(merged_rule_fix_problems(&entries));
     report.record(CheckId::FixParity, fix_and_place);
+    report.record(
+        CheckId::FrameworkReferenceParity,
+        framework_refs_check::archive_problems(&entries),
+    );
     report.record(
         CheckId::Content,
         if archive_content {
