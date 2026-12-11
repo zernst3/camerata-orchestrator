@@ -1267,8 +1267,9 @@ async fn export_product_success_names_the_release_checks_in_a_header() {
              merged rows, reviewer decision on restored findings, reviewer decision on split-out problems, reviewer correction on \
              flagged findings, reviewer decision on critical and unsure findings, \
              confidentiality marking, manifest, provenance, unsynced \
-             reviewer changes, reviewer decision on split rules, one fix per row, client text \
-             style, internal notes kept out, operator paths kept out"
+             reviewer changes, reviewer decision on split rules, one fix per row, framework \
+             reference parity, client text style, framework claim words, internal notes kept \
+             out, operator paths kept out"
         )
     );
 }
