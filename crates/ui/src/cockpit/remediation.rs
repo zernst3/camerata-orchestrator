@@ -552,6 +552,12 @@ pub(super) fn FindingsSourceSection(
     }
 }
 
+/// #791: **Also read files that import a changed file** on the Workspace card's Rescan changes,
+/// and never on this unit's retest (a Fix verification).
+#[cfg(test)]
+#[path = "remediation/read_importers_click_tests.rs"]
+mod read_importers_click_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

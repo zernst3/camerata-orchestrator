@@ -1,0 +1,29 @@
+[package]
+name = "camerata-sighup-probe"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+version = "0.0.0"
+
+# The one read of SIGHUP's current setting, and the workspace's only unsafe code (owner ruling on
+# PR 918, round 3). Its own crate so the exception is visible and cannot spread: every other crate
+# keeps `unsafe_code = "forbid"`, and tests/unsafe_pin.rs fails if any other crate holds `unsafe`
+# or this one holds more than one unsafe block. NEVER add a second unsafe block here.
+#
+# The lints are the workspace's, copied because `workspace = true` cannot override one of them:
+# `unsafe_code` is "deny" here (so the one block can allow it) instead of "forbid". Every other
+# entry must match `[workspace.lints]`; the pin test compares the two tables.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# The pin test lexes every Rust file of the workspace (comments dropped, strings kept whole) to
+# find the `unsafe` keyword, and reads the two lint tables.
+proc-macro2 = "1"
+toml = "0.8"

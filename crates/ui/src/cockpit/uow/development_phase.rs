@@ -401,7 +401,8 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                             uows_refresh += 1;
                                             poll_run_to_done(rid, active_run, uow_refresh, Some(toasts)).await
                                         }
-                                        StartRunOutcome::Blocked(reason) => crate::toast::push_toast(
+                                        StartRunOutcome::Blocked(reason)
+                                        | StartRunOutcome::Refused(reason) => crate::toast::push_toast(
                                             toasts,
                                             crate::toast::ToastKind::Warning,
                                             reason,
@@ -616,7 +617,8 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                             StartRunOutcome::Started(rid) => {
                                                 poll_run_to_done(rid, active_run, uow_refresh, Some(toasts)).await;
                                             }
-                                            StartRunOutcome::Blocked(reason) => crate::toast::push_toast(
+                                            StartRunOutcome::Blocked(reason)
+                                            | StartRunOutcome::Refused(reason) => crate::toast::push_toast(
                                                 toasts,
                                                 crate::toast::ToastKind::Warning,
                                                 reason,

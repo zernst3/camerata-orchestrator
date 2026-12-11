@@ -20,7 +20,7 @@ impl<T> Default for Scoped<T> {
     }
 }
 
-impl<T: Copy> Scoped<T> {
+impl<T: Clone> Scoped<T> {
     pub(crate) fn insert(&mut self, key: String, visible: Range<usize>, value: T) {
         self.by_key.entry(key).or_default().push((visible, value));
     }
@@ -43,7 +43,7 @@ impl<T: Copy> Scoped<T> {
         visible
             .into_iter()
             .filter(|(range, _)| range.len() == innermost)
-            .map(|(_, value)| *value)
+            .map(|(_, value)| value.clone())
             .collect()
     }
 }

@@ -175,7 +175,7 @@ pub struct RuleHubView {
     /// The observed convention's authored label, for the two kinds that carry one.
     pub convention_label: Option<String>,
     /// The alternative option the audit evaluated this rule against, when it is multi-option.
-    /// Relocated here from the standalone `RuleAlternativesPanel` (design §9.1).
+    /// Relocated here from the standalone rule alternatives panel (now the Rule options view) (design §9.1).
     pub evaluated_option_id: Option<String>,
     /// Counts only. See [`ConformingSites`].
     pub conforming: Option<ConformingSites>,

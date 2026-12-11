@@ -3,5 +3,8 @@
 //! A problem's line number shifts whenever code is added above it. Before the engine can say
 //! "this is the same problem" or "this place was fixed" across two commits, it has to know where
 //! the original place went. [`diff_map`] answers that from the git diff between the two commits.
+//! [`importers`] finds the files that import a changed file, which a Govern re-inspection reads
+//! too when its setting is ticked (#791).
 
 pub mod diff_map;
+pub mod importers;

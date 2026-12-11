@@ -22,10 +22,10 @@ use serde::{Deserialize, Serialize};
 pub use camerata_app_core::project::{
     default_hierarchy_schema, default_max_iterations, default_model, default_operating_principles,
     default_routine_secs, default_watched_secs, export_ruleset, parse_ruleset, CustomRule,
-    HierarchySchema, ImportOutcome, L3ReviewConfig, MemoryEntry, MemoryKind, MemoryStatus,
-    ModelProfile, OperatingPrinciple, Project, ProjectBackend, ProjectImport, ProjectRuleset,
-    ReviewOnError, ReviewSettings, ReviewTier, RuleSelection, StallThresholds, StepKind,
-    StepModels, TypeRelation, WorkType, DEFAULT_MODEL,
+    HierarchySchema, ImportOutcome, L3ReviewConfig, LimitsBefore, MemoryEntry, MemoryKind,
+    MemoryStatus, ModelProfile, OperatingPrinciple, Project, ProjectBackend, ProjectImport,
+    ProjectRuleset, ReviewOnError, ReviewSettings, ReviewTier, RuleSelection, StallThresholds,
+    StepKind, StepModels, TypeRelation, WorkType, DEFAULT_MODEL,
 };
 
 use crate::model_tier::TierMap;
@@ -257,6 +257,12 @@ impl ProjectStore {
         .join();
     }
 
+    /// Whether the store can be read at all (its lock is not poisoned). A caller that found no
+    /// active project uses it to tell "none" from "cannot tell" (#913).
+    pub fn readable(&self) -> bool {
+        self.inner.lock().is_ok()
+    }
+
     /// Look up a project by id.
     pub fn get(&self, id: &str) -> Option<Project> {
         let s = self.inner.lock().ok()?;
@@ -368,11 +374,19 @@ impl ProjectStore {
                 if !overwrite {
                     return Some(ImportOutcome::Conflict);
                 }
+                // What the project held before, read under this same lock (#877).
+                let before = LimitsBefore {
+                    max_iterations: existing.max_iterations,
+                    limits: existing.limits.clone(),
+                };
                 // Overwrite in place — keep the same id, replace the full transferable config.
                 existing.repos = import.repos;
                 existing.ruleset = import.ruleset;
                 existing.onboarded = import.onboarded;
                 existing.max_iterations = import.max_iterations;
+                // The travelling Run limits come from the file; this machine keeps its own
+                // budgets and effort settings (#877).
+                existing.limits = existing.limits.with_imported_run(&import.run_limits);
                 existing.tier_map = import.tier_map;
                 existing.process_rule_config = import.process_rule_config;
                 existing.step_models = import.step_models;
@@ -389,7 +403,7 @@ impl ProjectStore {
                 existing.hierarchy_schema = import.hierarchy_schema.resolve_effective();
                 let updated = existing.clone();
                 s.active = Some(updated.id.clone());
-                ImportOutcome::Overwritten(updated)
+                ImportOutcome::Overwritten(updated, before)
             } else {
                 s.counter += 1;
                 let id = format!("proj-{}", s.counter);
@@ -404,10 +418,11 @@ impl ProjectStore {
                     process_rule_config: import.process_rule_config,
                     step_models: import.step_models,
                     stall_thresholds: import.stall_thresholds,
-                    // The limits map is not part of the export (the Loop guard travels as
-                    // `max_iterations`): an imported project starts its limits at the defaults,
-                    // like its development run spend limit.
-                    limits: Default::default(),
+                    // The travelling Run limits come from the file (#877; the Loop guard as
+                    // `max_iterations`). The budgets and the effort settings start at their
+                    // defaults, like the development run spend limit.
+                    limits: camerata_api_types::limits::SavedLimits::default()
+                        .with_imported_run(&import.run_limits),
                     l3_review: import.l3_review,
                     model_profile: import.model_profile,
                     vision_enabled: import.vision_enabled,
@@ -1013,7 +1028,7 @@ mod tests {
             )
             .unwrap();
         let overwritten = match outcome {
-            ImportOutcome::Overwritten(p) => p,
+            ImportOutcome::Overwritten(p, _) => p,
             other => panic!("expected Overwritten, got {other:?}"),
         };
         // Same id preserved.

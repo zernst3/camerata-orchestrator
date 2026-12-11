@@ -180,7 +180,8 @@ pub const SMALL_FAULTS: Faults = Faults {
 ///
 /// The previews run the rig's fixture tools, never the machine's own: before #587 a machine
 /// with `ruff` and `eslint` on its PATH added about 4,150 lint findings, the group review was
-/// priced at about $7.10 from them, and a $4.00 limit paused the resume before it. On the rig
+/// priced at about $7.10 from them, and a $4.00 limit paused the resume before it; a Linux CI
+/// runner had neither tool, so the same resume finished under the limit there (#631). On the rig
 /// alone (deterministic): attempt A counts $3.29; the resume spends $1.30 (the rest of the
 /// finder, the fixes and the clone judge) before the group review. Since #719 the fake ruff
 /// reports 38 findings at its fixed rate, so the group review is priced at $1.83 (117 findings,

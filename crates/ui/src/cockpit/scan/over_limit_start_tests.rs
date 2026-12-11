@@ -715,3 +715,60 @@ async fn not_read_groups_and_general_rules_lines_are_listed_rows_expand_and_star
         start_button_tag(&html)
     );
 }
+
+/// #861: images, fonts and other binary files show as rows of their own group, before the types
+/// nobody has listed, each in the server's words and expanding to its files on a click of the
+/// real toggle. Information only: Start stays on.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn binary_file_rows_show_under_their_own_group_and_expand_to_their_files() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let server = MockServer::start().await;
+    stub_screen(&server).await;
+    let mut body = sizes(&serde_json::json!([]));
+    body[0]["unrecognized_types"] = serde_json::json!([
+        {"line": "Images, fonts and other binary files (not code) (.png, 2 files)", "paths": ["api/logo.png", "api/icon.png"]},
+        {"line": "Images, fonts and other binary files (not code) (.woff2, 1 file)", "paths": ["api/font.woff2"]},
+        {"line": "File type not recognized (.zzz, 1 file)", "paths": ["api/a.zzz"]}
+    ]);
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/preflight"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut vdom = VirtualDom::new(results);
+    let mut seen = Seen::default();
+    seen.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut seen, 1_200).await;
+    let html = dioxus_ssr::render(&vdom);
+    let png = html
+        .find("Images, fonts and other binary files (not code) (.png, 2 files)")
+        .expect("the .png row");
+    let woff2 = html
+        .find("Images, fonts and other binary files (not code) (.woff2, 1 file)")
+        .expect("the .woff2 row");
+    let zzz = html
+        .find("File type not recognized (.zzz, 1 file)")
+        .expect("the .zzz row");
+    assert!(png < woff2 && woff2 < zzz, "{html}");
+    assert!(!html.contains("api/logo.png"), "collapsed: {html}");
+
+    // Open the first binary row: its files are listed, the type not recognized's are not.
+    let toggle = seen
+        .clickable("not-read-row-0")
+        .expect("the first row's toggle is on the page");
+    click(&mut vdom, toggle);
+    pump(&mut vdom, &mut seen, 200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("api/logo.png") && html.contains("api/icon.png"),
+        "{html}"
+    );
+    assert!(!html.contains("api/a.zzz"), "{html}");
+    assert!(
+        !start_button_tag(&html).contains("disabled"),
+        "{}",
+        start_button_tag(&html)
+    );
+}

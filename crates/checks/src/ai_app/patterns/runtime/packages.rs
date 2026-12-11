@@ -189,6 +189,36 @@ impl Packages {
     }
 }
 
+/// The files outside JavaScript and TypeScript that decide the package of the files in `dirs`
+/// (#945): in each folder above them, the repository root included, its `package.json` and the
+/// HTML entry of each build tool in [`SPA_BUILDERS`]. `dirs` are the folders of the files read
+/// (`""` for the root). The runtime decision reads nothing else that is not code, so a reader that
+/// collects files by glob (`camerata-check`, the write-time gate) asks for these to read a file
+/// as the full scan does. Sorted, each once; most do not exist, and the reader skips those.
+pub fn decision_paths_above<'a>(dirs: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
+    let mut folders: BTreeSet<&str> = BTreeSet::new();
+    for dir in dirs {
+        folders.insert("");
+        let mut at = dir;
+        while !at.is_empty() && folders.insert(at) {
+            at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
+        }
+    }
+    let names = std::iter::once("package.json").chain(SPA_BUILDERS.iter().map(|(_, entry)| *entry));
+    folders
+        .into_iter()
+        .flat_map(|folder| {
+            names.clone().map(move |name| {
+                if folder.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{folder}/{name}")
+                }
+            })
+        })
+        .collect()
+}
+
 /// The folder of a `package.json` path: `Some("")` at the root, `None` for any other file.
 fn manifest_root(path: &str) -> Option<&str> {
     if path == "package.json" {

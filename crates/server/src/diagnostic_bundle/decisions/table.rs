@@ -158,6 +158,23 @@ pub(super) fn build_standard() -> DecisionTable {
         t.insert(&format!("ledger.stages[].{list}[][0]"), Node::Leaf(Text));
         t.insert(&format!("ledger.stages[].{list}[][1]"), Node::Leaf(Number));
     }
+    // #924: the key values the secret search found, as keyed digests. The run's digest key, the
+    // digests and where each value was found never go in a bundle; the state, the form and the
+    // kind of key say what was recorded.
+    t.leaves(
+        "ledger.key_values",
+        &[("state", Enum(e::KEY_VALUES_STATE)), ("reason", Text)],
+    );
+    t.insert("ledger.key_values.set.key", Node::Leaf(Drop));
+    t.leaves(
+        "ledger.key_values.set.windows[]",
+        &[
+            ("digest", Drop),
+            ("form", Enum(e::KEY_VALUE_FORM)),
+            ("kind", Text),
+            ("source", Drop),
+        ],
+    );
     t.insert("ledger.not_a_problem_notes[]", Node::Leaf(Text));
     t.leaves(
         "ledger.input",
@@ -196,6 +213,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("name_not_text", Number),
             ("smart_contract", Number),
             ("unrecognized_type", Number),
+            ("binary_file", Number),
             ("secret_over_budget", Number),
             ("secret_search_ran", Bool),
             ("secret_searched", Number),
@@ -220,7 +238,12 @@ pub(super) fn build_standard() -> DecisionTable {
     );
     t.leaves(
         "ledger.input.unrecognized_types[]",
-        &[("repo", Repo), ("extension", Text), ("files", Number)],
+        &[
+            ("repo", Repo),
+            ("extension", Text),
+            ("files", Number),
+            ("binary", Bool),
+        ],
     );
     t.leaves(
         "ledger.path_hygiene",
@@ -392,6 +415,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("carried_files", Number),
             ("carried_findings", Number),
             ("prior_sha", Drop),
+            ("importers_read", Number),
         ],
     );
     t.insert("ledger.client_suppressions_found", Node::Leaf(Number));

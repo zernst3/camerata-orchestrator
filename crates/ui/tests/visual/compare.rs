@@ -47,9 +47,11 @@ pub const CAPTURE_HEIGHT: u32 = 1400;
 /// (`kept_height`), at least `CAPTURE_HEIGHT` and at most this, so a change anywhere in a page
 /// shorter than this is compared. Measured 2026-11-05: every state but one paints at most 3868
 /// rows (`queue/30k` at 1000); `tree/30k` paints at least 12,000 (a long generated list of
-/// near-identical rows) and keeps its first 4800. The cap is never silent: a state whose content
-/// reaches it fails unless it is named in `CAPPED`.
-pub const MAX_CAPTURE_HEIGHT: u32 = 4800;
+/// near-identical rows) and keeps only its first rows. Raised from 4800 on 2026-12-10, when the
+/// review lanes' always-drawn undo dock (PR 977) took `queue/30k` at 1000 from 4654 rows past
+/// 4800: its bottom stays compared rather than being cut. The cap is never silent: a state
+/// whose content reaches it fails unless it is named in `CAPPED`.
+pub const MAX_CAPTURE_HEIGHT: u32 = 5600;
 
 /// A page whose painted content ends within this many rows of `MAX_CAPTURE_HEIGHT` counts as
 /// reaching the cap: a list cut by the window ends on a row boundary, not exactly on the last

@@ -68,6 +68,17 @@ fn harness() -> Element {
         Callback::new(|d: (String, String, TriageState, String)| {
             DECIDED.with(|l| l.borrow_mut().push(d))
         }),
+        // The stack's several rows: one decision each, recorded as the lane would post them.
+        Callback::new(
+            |(rows, st, why): (Vec<(String, String)>, TriageState, String)| {
+                DECIDED.with(|l| {
+                    l.borrow_mut().extend(
+                        rows.into_iter()
+                            .map(|(node, key)| (node, key, st, why.clone())),
+                    )
+                })
+            },
+        ),
         Callback::new(|s: (String, String)| LANDED.with(|l| l.borrow_mut().push(s))),
         "camerata-tree-region",
     );

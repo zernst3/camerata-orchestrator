@@ -26,7 +26,7 @@ use camerata_checks::extract::enclosing::{enclosing_block, slice_lines};
 
 use super::files::MAX_FILE_BYTES;
 use super::source_file::{decode, read_bytes, Origin, Refused};
-use crate::workspace::{git_command, GitEnv, GIT_READS};
+use crate::workspace::GIT_READS;
 
 /// The result of one finding-context lookup. Serializes straight to the endpoint's JSON body
 /// via [`to_json`](FindingContextOutcome::to_json) — see the design doc §3 for the wire shape.
@@ -251,41 +251,7 @@ pub(crate) enum GitReadError {
     Busy,
 }
 
-/// Whether `rel_path` at commit `sha` is a regular file (tree entry mode 100644 or 100755), by
-/// the read-only `git ls-tree`. The path follows `--`, so it can never be read as an option.
-async fn is_regular_file_at(dir: &Path, sha: &str, rel_path: &str) -> bool {
-    let Ok(output) = git_command(Some(dir), GitEnv::Isolated)
-        .args([
-            "-c",
-            "core.quotepath=off",
-            "ls-tree",
-            "-z",
-            sha,
-            "--",
-            rel_path,
-        ])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .await
-    else {
-        return false;
-    };
-    if !output.status.success() {
-        return false;
-    }
-    // `<mode> SP <type> SP <object> TAB <path> NUL`; the entry for exactly this path.
-    let wanted = rel_path.trim_end_matches('/').as_bytes();
-    output.stdout.split(|b| *b == 0).any(|entry| {
-        let Some(tab) = entry.iter().position(|b| *b == b'\t') else {
-            return false;
-        };
-        let (meta, path) = (&entry[..tab], &entry[tab + 1..]);
-        path == wanted && (meta.starts_with(b"100644 ") || meta.starts_with(b"100755 "))
-    })
-}
-
-/// A commit that has been checked to exist in a clone. Checking is one process, and a batch asks
+/// A commit that has been checked to exist in a clone. Checking opens the repository, and a batch asks
 /// for many files of one commit, so the check is its own step: [`VerifiedCommit::verify`] once,
 /// then [`read_git_blob_at`] per file. A single-file read is that same pair
 /// (`source_file::read_bytes`, `Origin::Git`); the batch holds the commit and uses
@@ -311,9 +277,16 @@ impl VerifiedCommit {
     }
 }
 
-/// `git cat-file blob <sha>:<path>` at a verified commit: the file as it was at the commit, never
-/// the working tree. The output is read only up to `cap_bytes + 1` bytes, so an oversized blob is
-/// detected (and the process killed) without buffering it.
+/// The file `rel_path` as it was at a verified commit, never the working tree, read in process
+/// through gitoxide (#733: no system git is needed). Only a regular file is shown (tree entry mode
+/// 100644 or 100755): a link's blob is its target path and a submodule is a commit, neither of
+/// which is the code a reader expects, and a folder is not a file either. The size comes from the
+/// object's header first, so a blob over `cap_bytes` is refused without being read into memory.
+///
+/// The path is looked up as the name git stores, one `/`-separated component at a time: a name
+/// git's command line would read as a pathspec (`:colon.rs`) is that file, and an empty
+/// component (`a//b`, a trailing `/`) or a `.` names nothing. An object the clone cannot read is
+/// refused as not found, never shown as an empty file.
 ///
 /// The gate slot ([`GIT_READS`]) is taken here, per file, and released when the blob is read.
 pub(crate) async fn read_git_blob_at(
@@ -321,45 +294,88 @@ pub(crate) async fn read_git_blob_at(
     rel_path: &str,
     cap_bytes: usize,
 ) -> Result<Vec<u8>, GitReadError> {
-    use tokio::io::AsyncReadExt;
-
-    let (dir, sha) = (commit.dir.as_path(), commit.sha.as_str());
-    // From here a process runs: one of a bounded number at once.
+    // From here a read of client code runs: one of a bounded number at once.
     let Some(_slot) = GIT_READS.enter().await else {
         return Err(GitReadError::Busy);
     };
     #[cfg(test)]
     let _trace = trace::SlotTrace::enter();
-    // Only a regular file is shown. A symlink's blob is its target path and a submodule is a
-    // commit, neither of which is the code a reader expects; a directory is not a file either.
-    if !is_regular_file_at(dir, sha, rel_path).await {
-        return Err(GitReadError::NotFound);
+    let (dir, sha, rel_path) = (commit.dir.clone(), commit.sha.clone(), rel_path.to_string());
+    crate::client_source::git::blocking_until_dropped(move |_stop| {
+        blob_at_commit(&dir, &sha, &rel_path, cap_bytes)
+    })
+    .await
+    .unwrap_or(Err(GitReadError::NotFound))
+}
+
+/// [`read_git_blob_at`]'s blocking read.
+fn blob_at_commit(
+    dir: &Path,
+    sha: &str,
+    rel_path: &str,
+    cap_bytes: usize,
+) -> Result<Vec<u8>, GitReadError> {
+    use crate::client_source::git::{commit_of, is_full_sha, open_trusted};
+    let repo = open_trusted(dir).map_err(|_| GitReadError::NotFound)?;
+    if !is_full_sha(sha) {
+        return Err(GitReadError::CommitUnavailable);
     }
-    // `sha:` makes the argument an object name; nothing in `rel_path` can be read as an option.
-    let spec = format!("{sha}:{rel_path}");
-    let mut child = git_command(Some(dir), GitEnv::Isolated)
-        .args(["-c", "core.quotepath=off", "cat-file", "blob", &spec])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+    let id =
+        gix::ObjectId::from_hex(sha.as_bytes()).map_err(|_| GitReadError::CommitUnavailable)?;
+    let commit = commit_of(&repo, id).ok_or(GitReadError::CommitUnavailable)?;
+    let mut tree = repo
+        .find_commit(commit)
+        .and_then(|c| c.tree())
         .map_err(|_| GitReadError::NotFound)?;
-    let Some(stdout) = child.stdout.take() else {
+    let components: Vec<&str> = rel_path.split('/').collect();
+    let Some((last, folders)) = components.split_last() else {
         return Err(GitReadError::NotFound);
     };
-    let mut bytes = Vec::new();
-    let cap = cap_bytes as u64 + 1;
-    if stdout.take(cap).read_to_end(&mut bytes).await.is_err() {
+    for folder in folders {
+        let entry = entry_named(&tree, folder)?;
+        if !entry.mode.is_tree() {
+            return Err(GitReadError::NotFound);
+        }
+        tree = repo
+            .find_tree(entry.oid)
+            .map_err(|_| GitReadError::NotFound)?;
+    }
+    let entry = entry_named(&tree, last)?;
+    if !matches!(
+        entry.mode.kind(),
+        gix::objs::tree::EntryKind::Blob | gix::objs::tree::EntryKind::BlobExecutable
+    ) {
         return Err(GitReadError::NotFound);
     }
-    if bytes.len() > cap_bytes {
-        // Dropping the child kills it; the rest of the blob is never read.
+    let header = repo
+        .find_header(entry.oid)
+        .map_err(|_| GitReadError::NotFound)?;
+    if header.size() > cap_bytes as u64 {
         return Err(GitReadError::TooLarge);
     }
-    match child.wait().await {
-        Ok(status) if status.success() => Ok(bytes),
-        _ => Err(GitReadError::NotFound),
+    let blob = repo
+        .find_blob(entry.oid)
+        .map_err(|_| GitReadError::NotFound)?;
+    Ok(blob.detach().data)
+}
+
+/// The entry of `tree` whose stored name is exactly `name`. An empty name (from `a//b` or a
+/// trailing `/`) and `.` match nothing, as no tree holds them.
+fn entry_named(tree: &gix::Tree<'_>, name: &str) -> Result<gix::objs::tree::Entry, GitReadError> {
+    if name.is_empty() || name == "." {
+        return Err(GitReadError::NotFound);
     }
+    for entry in tree.iter() {
+        let entry = entry.map_err(|_| GitReadError::NotFound)?;
+        if entry.filename() == name.as_bytes() {
+            return Ok(gix::objs::tree::Entry {
+                mode: entry.mode(),
+                filename: entry.filename().to_owned(),
+                oid: entry.oid().to_owned(),
+            });
+        }
+    }
+    Err(GitReadError::NotFound)
 }
 
 /// Test seams of the git object read, thread-local so parallel tests cannot see each other.
@@ -558,6 +574,10 @@ pub(crate) fn canonicalize_existing_prefix(p: &Path) -> PathBuf {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "commit_blob_tests.rs"]
+mod commit_blob_tests;
 
 #[cfg(test)]
 mod tests {

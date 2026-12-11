@@ -108,7 +108,7 @@ pub(super) fn array_of(entries: &Entries, name: &str) -> Result<Vec<Value>, Prob
     }
 }
 
-fn severity_slot(s: &str) -> usize {
+pub(super) fn severity_slot(s: &str) -> usize {
     match s {
         "critical" => 0,
         "high" => 1,
@@ -299,7 +299,10 @@ pub(super) fn recount(
     // rows' `fix_id` and `severity`. A Fix with a problem and nothing left to do is accepted.
     #[derive(Default)]
     struct Held {
-        open: Option<usize>,
+        /// The worst severity among the places of the Fix still to do (the producer's "to do":
+        /// a problem row not accepted, or an advisory not suppressed), never "open", which only
+        /// decides the head of a place.
+        to_do: Option<usize>,
         live: Option<usize>,
         has_problem: bool,
     }
@@ -320,7 +323,7 @@ pub(super) fn recount(
                 text(r, "disposition_kind").as_str(),
                 "Ignored" | "BaselineAccepted" | "WaivedInline"
             ) {
-                worse(&mut held.open, severity_slot(&text(r, "severity")));
+                worse(&mut held.to_do, severity_slot(&text(r, "severity")));
             }
         }
     }
@@ -333,7 +336,7 @@ pub(super) fn recount(
         held.has_problem = true;
         worse(&mut held.live, severity_slot(&text(d, "severity")));
         if !is_suppressed_row(d) {
-            worse(&mut held.open, severity_slot(&text(d, "severity")));
+            worse(&mut held.to_do, severity_slot(&text(d, "severity")));
         }
     }
     // The severity rank of each Fix to do, for the Tasks below.
@@ -344,12 +347,12 @@ pub(super) fn recount(
             continue;
         };
         if to_do.contains(&id) {
-            let rank = held.open.or(held.live).unwrap_or(3);
+            let rank = held.to_do.or(held.live).unwrap_or(3);
             rank_of_fix.insert(id.clone(), rank.min(3));
             c.fixes
                 .by_severity
                 .add(["critical", "high", "medium", "low"][rank.min(3)]);
-        } else if held.has_problem && held.open.is_none() {
+        } else if held.has_problem && held.to_do.is_none() {
             c.fixes.accepted += 1;
         }
     }
@@ -1381,7 +1384,7 @@ pub(super) fn word_rank(word: &str) -> Option<usize> {
 /// The rank of a place from the buckets of its rows: a held row or an unknown bucket needs a
 /// decision whatever else is there, then the earliest row for action, then information only, then
 /// accepted risk. Written here for the gate alone.
-fn place_rank(buckets: &[String]) -> usize {
+pub(super) fn place_rank(buckets: &[String]) -> usize {
     let known = ["do_now", "do_next", "plan", "informational", "accepted"];
     if buckets.iter().any(|b| !known.contains(&b.as_str())) {
         return 3;

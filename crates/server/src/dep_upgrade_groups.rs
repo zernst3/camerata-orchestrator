@@ -11,14 +11,19 @@
 //!   rows form their own group ("no fixed version yet");
 //! * **direct**: the package is a direct dependency of the lockfile's project. The action is
 //!   "Upgrade the package to >= the highest fixed version of its advisories";
-//! * **via**: the package is transitive. The action is to upgrade the DIRECT dependency whose
-//!   dependency tree brings it in (the first by name when several do). The registry is never
-//!   asked, so the parent version that ships the fix is not named: the Fix says the parent, at
-//!   its version in the lockfile, must be upgraded to a version that pulls in the minimum fixed
-//!   version of the transitive package (#643, [`parent_upgrade`]). The row's own Fix says the
-//!   same, so no surface tells the client to install the transitive package itself;
+//! * **via**: the package is transitive. The action is on the DIRECT dependencies whose
+//!   dependency trees bring it in, every one of them (#827). The version ranges on the way are
+//!   read from the lockfile ([`npm_range`]): when every one already allows the fixed version, the
+//!   Fix is a lockfile refresh; otherwise it names each parent whose ranges hold the package back.
+//!   The registry is never asked, so the parent version that ships the fix is not named: the Fix
+//!   says the parent, at its version in the lockfile, must be upgraded to a version that pulls in
+//!   the minimum fixed version of the transitive package (#643, [`parent_upgrade`]). The row's own
+//!   Fix says the same, so no surface tells the client to install the transitive package itself.
+//!   What the ranges say is part of the action: rows a refresh fixes and rows that need a parent
+//!   upgrade are two Fixes;
 //! * **override**: transitive and no direct dependency reaches it in the lockfile's tree. The
-//!   action is an override or resolution entry, stated as such;
+//!   action is an override or resolution entry, stated as such by the Fix and by each of its rows
+//!   (#828, [`override_upgrade`]);
 //! * **package**: the lockfile's tree could not be read (a format this stage does not parse, or
 //!   no folder for the repo). The rows group by package, and the Fix says "Upgrade the package".
 //!
@@ -43,9 +48,24 @@ use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::Finding;
 use crate::review_tree::TextSource;
 
+mod npm_range;
+mod override_upgrade;
 mod parent_upgrade;
-pub use parent_upgrade::PARENT_VERSION_CAPTURE;
-pub(crate) use parent_upgrade::{fix_text as parent_upgrade_fix, ParentUpgrade};
+pub(crate) use override_upgrade::{fix_text as override_fix, OverrideUpgrade};
+pub(crate) use parent_upgrade::{fix_text as parent_upgrade_fix, Chain, ParentUpgrade};
+pub use parent_upgrade::{CHAIN_CAPTURE, PARENT_VERSION_CAPTURE};
+
+/// The action one dependency row states when it is not the plain package upgrade the dependency
+/// check wrote: the parent upgrade of a package that comes in through a parent (#643), or the
+/// override of a package no direct dependency reaches (#828). Each from the one producer its Fix
+/// text reads, so the row and its Fix say the same thing. `None` for a direct upgrade, a package
+/// whose tree was not read and an advisory with no fixed version.
+pub(crate) fn row_action_text(f: &Finding) -> Option<String> {
+    if let Some(up) = ParentUpgrade::of(f) {
+        return parent_upgrade_fix(&[&up]);
+    }
+    OverrideUpgrade::of(f).and_then(|o| override_fix(&[&o]))
+}
 
 /// The row capture that stores the upgrade action read from the lockfile's tree.
 pub const UPGRADE_CAPTURE: &str = "dep_upgrade";
@@ -60,8 +80,9 @@ const NAMED_PACKAGES: usize = 5;
 enum Action {
     /// Upgrade this direct dependency.
     Direct(String),
-    /// Upgrade this direct dependency, which brings the vulnerable package in.
-    Via(String),
+    /// Act on these direct dependencies (sorted, never empty), which bring the vulnerable package
+    /// in, as the lockfile's version ranges say ([`Chain`]).
+    Via(Vec<String>, Chain),
     /// Override this transitive package.
     Override(String),
     /// The tree was not read: upgrade this package.
@@ -74,22 +95,27 @@ impl Action {
     fn encode(&self) -> String {
         match self {
             Action::Direct(p) => format!("direct:{p}"),
-            Action::Via(p) => format!("via:{p}"),
+            Action::Via(parents, _) => format!("via:{}", parents.join(",")),
             Action::Override(p) => format!("override:{p}"),
             Action::Package(p) => format!("package:{p}"),
             Action::NoFix(p) => format!("nofix:{p}"),
         }
     }
 
+    /// The action stored in [`UPGRADE_CAPTURE`]. A via action stores its parents only; what the
+    /// ranges say is stored apart ([`CHAIN_CAPTURE`]) and read as [`Chain::Unknown`] here.
     fn decode(s: &str) -> Option<Action> {
         let (kind, name) = s.split_once(':')?;
         if name.is_empty() {
             return None;
         }
+        if kind == "via" {
+            let parents = decode_names(name);
+            return (!parents.is_empty()).then_some(Action::Via(parents, Chain::Unknown));
+        }
         let name = name.to_string();
         Some(match kind {
             "direct" => Action::Direct(name),
-            "via" => Action::Via(name),
             "override" => Action::Override(name),
             "package" => Action::Package(name),
             "nofix" => Action::NoFix(name),
@@ -101,9 +127,21 @@ impl Action {
     fn read_from_tree(&self) -> bool {
         matches!(
             self,
-            Action::Direct(_) | Action::Via(_) | Action::Override(_)
+            Action::Direct(_) | Action::Via(..) | Action::Override(_)
         )
     }
+}
+
+/// A comma separated list of package names, sorted and once each (a package name never holds a
+/// comma). Every build before #827 stored one name.
+fn decode_names(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect()
 }
 
 /// `(package, version)` of a dependency row's `snippet` (`name@version`). The version is empty for
@@ -127,6 +165,10 @@ fn version_key(v: &str) -> (u64, u64, u64, String) {
 
 // ── Reading a lockfile's tree ───────────────────────────────────────────────────────────────
 
+/// For each installed `(package, version)` and each direct dependency that reaches it, the ranges
+/// asked for it inside that direct dependency's tree (`None`: a range that is not text).
+type RangesInto = BTreeMap<((String, String), String), BTreeSet<Option<String>>>;
+
 /// What a lockfile's tree says. `map` holds, for each installed `(package, version)`, the direct
 /// dependencies whose tree reaches it (a direct dependency reaches itself). `complete` is false
 /// when some direct dependencies could not be read, so a package no direct dependency reaches is
@@ -142,6 +184,20 @@ pub(crate) struct Reach {
     /// versions of that direct dependency whose tree reaches it. Only those: a workspace member
     /// at another version that does not bring the package in is not named (#643).
     via_versions: BTreeMap<((String, String), String), BTreeSet<String>>,
+    /// For each installed `(package, version)` and each direct dependency that reaches it, the
+    /// version ranges asked for it by the packages inside that direct dependency's tree: the
+    /// ranges that decide its version when the lockfile is refreshed (#827). `None` is a range the
+    /// lockfile records as something other than text: it is not read, never taken for `*`.
+    ranges_into: RangesInto,
+    /// The package names (lowercase) the root `package.json` pins: npm `overrides` at any depth,
+    /// Yarn `resolutions` and `pnpm.overrides`. A pinned package keeps its version on a lockfile
+    /// refresh whatever the ranges say. `None` when the root `package.json` could not be read or
+    /// one of those fields is not an object, so a pin cannot be ruled out (#827, EM ruling round
+    /// 1).
+    pinned: Option<BTreeSet<String>>,
+    /// Each installed `(package, version)` bundled inside its parent (`"inBundle": true`): it
+    /// ships in the parent's tarball, so a lockfile refresh does not change it.
+    bundled: BTreeSet<(String, String)>,
     pub(crate) complete: bool,
 }
 
@@ -199,17 +255,99 @@ impl Reach {
             .flat_map(|(_, vs)| non_empty(vs))
             .collect()
     }
+
+    /// The version ranges the packages inside `direct`'s tree ask for `package` at `version`
+    /// (at every installed version when `version` is empty, as [`Self::parents_of`] reads it).
+    /// Empty when the lockfile records no range on the way; `None` for a range that is not text.
+    pub(crate) fn ranges_into(
+        &self,
+        direct: &str,
+        package: &str,
+        version: &str,
+    ) -> BTreeSet<Option<String>> {
+        if !version.is_empty() {
+            return self
+                .ranges_into
+                .get(&(
+                    (package.to_string(), version.to_string()),
+                    direct.to_string(),
+                ))
+                .cloned()
+                .unwrap_or_default();
+        }
+        self.ranges_into
+            .iter()
+            .filter(|(((name, _), d), _)| name == package && d == direct)
+            .flat_map(|(_, rs)| rs.iter().cloned())
+            .collect()
+    }
+
+    /// What the version ranges inside each of `parents`' trees say about `package` at `version`
+    /// and its `fixed` version (#827): see [`parent_upgrade::Chain`]. Not known, whatever the
+    /// ranges say, when the root manifest pins the package or may pin it, or when the installed
+    /// package is bundled inside its parent: a refresh then keeps the version it has.
+    fn chain(&self, parents: &[String], package: &str, version: &str, fixed: &str) -> Chain {
+        let pinned = self
+            .pinned
+            .as_ref()
+            .is_none_or(|names| names.contains(&package.to_ascii_lowercase()));
+        let bundled = if version.is_empty() {
+            self.bundled.iter().any(|(name, _)| name == package)
+        } else {
+            self.bundled
+                .contains(&(package.to_string(), version.to_string()))
+        };
+        if pinned || bundled {
+            return Chain::Unknown;
+        }
+        let mut blocking: Vec<String> = Vec::new();
+        let mut unknown = false;
+        for parent in parents {
+            let ranges = self.ranges_into(parent, package, version);
+            if ranges.is_empty() {
+                unknown = true;
+                continue;
+            }
+            let verdicts: Vec<Option<bool>> = ranges
+                .iter()
+                .map(|r| r.as_deref().and_then(|r| npm_range::allows(r, fixed)))
+                .collect();
+            if verdicts.contains(&Some(false)) {
+                blocking.push(parent.clone());
+            } else if verdicts.contains(&None) {
+                unknown = true;
+            }
+        }
+        if unknown {
+            Chain::Unknown
+        } else if blocking.is_empty() {
+            Chain::Refresh
+        } else {
+            Chain::Upgrade(blocking)
+        }
+    }
 }
 
-/// Walk `edges` from each direct dependency and record what each one reaches.
+/// What holds an installed package where it is beside the ranges: the root manifest's pins and
+/// the bundled packages (see [`Reach::pinned`] and [`Reach::bundled`]).
+struct Holds {
+    pinned: Option<BTreeSet<String>>,
+    bundled: BTreeSet<(String, String)>,
+}
+
+/// Walk `edges` (each the target node and the version range asked for it, `None` when the range
+/// is not text) from each direct dependency and record what each one reaches and the ranges
+/// asked on the way.
 fn reach_of(
     nodes: &[(String, String)],
-    edges: &[Vec<usize>],
+    edges: &[Vec<(usize, Option<String>)>],
     direct: &[(String, usize)],
     complete: bool,
+    holds: Holds,
 ) -> Reach {
     let mut out: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     let mut via_versions: BTreeMap<((String, String), String), BTreeSet<String>> = BTreeMap::new();
+    let mut ranges_into: RangesInto = BTreeMap::new();
     for (name, start) in direct.iter().map(|(n, s)| (n, *s)) {
         let mut seen = vec![false; nodes.len()];
         let mut queue = VecDeque::from([start]);
@@ -222,7 +360,12 @@ fn reach_of(
                 .entry((nodes[i].clone(), name.clone()))
                 .or_default()
                 .insert(nodes[start].1.clone());
-            for &next in &edges[i] {
+            for (next, range) in &edges[i] {
+                let next = *next;
+                ranges_into
+                    .entry((nodes[next].clone(), name.clone()))
+                    .or_default()
+                    .insert(range.clone());
                 if !seen[next] {
                     seen[next] = true;
                     queue.push_back(next);
@@ -233,8 +376,72 @@ fn reach_of(
     Reach {
         map: out,
         via_versions,
+        ranges_into,
+        pinned: holds.pinned,
+        bundled: holds.bundled,
         complete,
     }
+}
+
+/// The package names (lowercase) a root `package.json` pins: every key of npm `overrides` (at
+/// any depth: a nested key pins a package inside the parent it sits under), Yarn `resolutions`
+/// (`P`, `**/P`, `D/P`, `D/**/P`) and `pnpm.overrides` (`P`, `D>P`), each with its version
+/// selector dropped and a scoped name kept whole. Every name a key mentions counts, so a key
+/// read too widely only makes more rows not known. `None` when the manifest does not parse or a
+/// pin field is not an object: a pin cannot then be ruled out.
+fn pinned_names(manifest: &str) -> Option<BTreeSet<String>> {
+    let v: serde_json::Value = serde_json::from_str(manifest).ok()?;
+    let root = v.as_object()?;
+    let mut fields: Vec<&serde_json::Value> = Vec::new();
+    fields.extend(root.get("overrides"));
+    fields.extend(root.get("resolutions"));
+    if let Some(pnpm) = root.get("pnpm") {
+        fields.extend(pnpm.as_object()?.get("overrides"));
+    }
+    let mut out = BTreeSet::new();
+    for field in fields {
+        collect_pin_keys(field.as_object()?, &mut out);
+    }
+    Some(out)
+}
+
+/// Add the names every key of `map` (and of each object value inside it) mentions.
+fn collect_pin_keys(map: &serde_json::Map<String, serde_json::Value>, out: &mut BTreeSet<String>) {
+    for (key, value) in map {
+        out.extend(pin_key_names(key));
+        if let Some(inner) = value.as_object() {
+            collect_pin_keys(inner, out);
+        }
+    }
+}
+
+/// The package names one pin key mentions: `D>P` and `D/**/P` name D and P, `P@^6` names P,
+/// `@scope/P@1` names `@scope/P`. `.`, `*` and `**` name nothing.
+fn pin_key_names(key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in key.split('>') {
+        let mut segments = part.split('/');
+        while let Some(segment) = segments.next() {
+            // `@scope` and the name after it are one package name.
+            let token = if segment.starts_with('@') {
+                segments
+                    .next()
+                    .map_or_else(|| segment.to_string(), |name| format!("{segment}/{name}"))
+            } else {
+                segment.to_string()
+            };
+            let scoped = usize::from(token.starts_with('@'));
+            let name = match token[scoped..].find('@') {
+                Some(at) => &token[..scoped + at],
+                None => token.as_str(),
+            };
+            let name = name.trim();
+            if !name.is_empty() && !matches!(name, "." | "*" | "**") {
+                out.push(name.to_ascii_lowercase());
+            }
+        }
+    }
+    out
 }
 
 /// The direct dependency names of a `package.json`.
@@ -325,15 +532,20 @@ fn npm_reach(lock: &str, package_json: &str) -> Option<Reach> {
                 .map_or(String::new(), |i| at[..i].to_string());
         }
     };
-    let edges: Vec<Vec<usize>> = keys
+    // Each edge keeps the range the entry asks for. A range that is not a string is kept as no
+    // range (`None`), which the range check does not read, so it claims nothing from it: empty
+    // text would read as `*` and allow every version.
+    let edges: Vec<Vec<(usize, Option<String>)>> = keys
         .iter()
         .map(|k| {
             let entry = &packages[k.as_str()];
             ["dependencies", "optionalDependencies", "peerDependencies"]
                 .iter()
                 .filter_map(|s| entry.get(*s).and_then(|d| d.as_object()))
-                .flat_map(|d| d.keys())
-                .filter_map(|dep| resolve(k, dep))
+                .flatten()
+                .filter_map(|(dep, range)| {
+                    resolve(k, dep).map(|i| (i, range.as_str().map(str::to_string)))
+                })
                 .collect()
         })
         .collect();
@@ -345,7 +557,23 @@ fn npm_reach(lock: &str, package_json: &str) -> Option<Reach> {
                 .filter_map(|n| resolve(from, n).map(|i| (n.clone(), i)))
         })
         .collect();
-    Some(reach_of(&nodes, &edges, &direct, true))
+    // A package bundled inside its parent ships in the parent's tarball.
+    let bundled: BTreeSet<(String, String)> = keys
+        .iter()
+        .zip(&nodes)
+        .filter(|(k, _)| {
+            packages[k.as_str()]
+                .get("inBundle")
+                .and_then(|b| b.as_bool())
+                == Some(true)
+        })
+        .map(|(_, node)| node.clone())
+        .collect();
+    let holds = Holds {
+        pinned: pinned_names(package_json),
+        bundled,
+    };
+    Some(reach_of(&nodes, &edges, &direct, true, holds))
 }
 
 /// A dependency entry line of a classic `yarn.lock`: `name "range"` or `"@scope/name" "range"`.
@@ -411,11 +639,15 @@ pub(crate) fn yarn_reach(lock: &str, manifests: &[String], complete: bool) -> Op
             }
         }
     }
-    let edges: Vec<Vec<usize>> = raw_deps
+    let edges: Vec<Vec<(usize, Option<String>)>> = raw_deps
         .iter()
         .map(|deps| {
             deps.iter()
-                .filter_map(|(n, r)| specs.get(&format!("{n}@{r}")).copied())
+                .filter_map(|(n, r)| {
+                    specs
+                        .get(&format!("{n}@{r}"))
+                        .map(|&i| (i, Some(r.clone())))
+                })
                 .collect()
         })
         .collect();
@@ -423,7 +655,12 @@ pub(crate) fn yarn_reach(lock: &str, manifests: &[String], complete: bool) -> Op
         .iter()
         .filter_map(|(n, r)| specs.get(&format!("{n}@{r}")).map(|&i| (n.clone(), i)))
         .collect();
-    Some(reach_of(&nodes, &edges, &direct, complete))
+    // The root manifest is the first: only the root's `resolutions` (and `pnpm.overrides`) pin.
+    let holds = Holds {
+        pinned: manifests.first().and_then(|m| pinned_names(m)),
+        bundled: BTreeSet::new(),
+    };
+    Some(reach_of(&nodes, &edges, &direct, complete, holds))
 }
 
 /// The tree of the lockfile at `repo_root/lock_rel`, read with the `package.json` beside it.
@@ -580,9 +817,12 @@ pub(crate) fn workspace_manifests(
 struct Row {
     idx: usize,
     action: Action,
-    /// A via row's parent versions read from the lockfile's tree, to store on the row. `None`
-    /// when the row already stores them or the tree was not read.
-    parent_versions: Option<BTreeSet<String>>,
+    /// Whether the action was read from the lockfile's tree in this regroup (and so its parents,
+    /// their versions and what the ranges say are stored on the row).
+    from_tree: bool,
+    /// A via row's parents' versions read from the lockfile's tree, in their stored form, to store
+    /// on the row. `None` when the row already stores them or the tree was not read.
+    parent_versions: Option<String>,
 }
 
 /// The tree of the lockfile `f` is in, read once for each (repo, lockfile). `None` when the repo
@@ -654,36 +894,61 @@ fn regroup(
             .get("osv_fixed_version")
             .filter(|v| !v.trim().is_empty())
             .cloned();
-        let action = if fixed.is_none() {
-            Action::NoFix(package.clone())
-        } else if let Some(stored) = f
+        let stored = f
             .captures
             .get(UPGRADE_CAPTURE)
             .and_then(|s| Action::decode(s))
-        {
-            stored
-        } else {
-            match reach_in(&mut reach_cache, sources, f) {
-                None => Action::Package(package.clone()),
-                Some(reach) => match reach.parents_of(&package, &version) {
-                    Some(parents) if parents.contains(&package) => Action::Direct(package.clone()),
-                    Some(parents) if !parents.is_empty() => {
-                        Action::Via(parents.iter().next().cloned().unwrap_or_default())
+            .map(|action| match action {
+                // What the ranges say is stored apart from the parents.
+                Action::Via(parents, _) => {
+                    let chain = ParentUpgrade::of(f).map_or(Chain::Unknown, |up| up.chain);
+                    Action::Via(parents, chain)
+                }
+                other => other,
+            });
+        // A via row an earlier build regrouped stores the first parent by name and nothing about
+        // the ranges (#827): its tree is read again when the folder is there.
+        let stale_via =
+            matches!(stored, Some(Action::Via(..))) && !f.captures.contains_key(CHAIN_CAPTURE);
+        let mut from_tree = false;
+        let action = match (fixed.as_deref(), stored) {
+            (None, _) => Action::NoFix(package.clone()),
+            (Some(_), Some(stored)) if !stale_via => stored,
+            (Some(fixed), stored) => match reach_in(&mut reach_cache, sources, f) {
+                None => stored.unwrap_or_else(|| Action::Package(package.clone())),
+                Some(reach) => {
+                    from_tree = true;
+                    match reach.parents_of(&package, &version) {
+                        Some(parents) if parents.contains(&package) => {
+                            Action::Direct(package.clone())
+                        }
+                        Some(parents) if !parents.is_empty() => {
+                            let parents: Vec<String> = parents.into_iter().collect();
+                            let chain = reach.chain(&parents, &package, &version, fixed);
+                            Action::Via(parents, chain)
+                        }
+                        // Not reached by any direct dependency read: an override only when every
+                        // direct dependency was read, else no claim is made about who brings it in.
+                        _ if reach.complete => Action::Override(package.clone()),
+                        _ => Action::Package(package.clone()),
                     }
-                    // Not reached by any direct dependency read: an override only when every
-                    // direct dependency was read, else no claim is made about who brings it in.
-                    _ if reach.complete => Action::Override(package.clone()),
-                    _ => Action::Package(package.clone()),
-                },
-            }
+                }
+            },
         };
-        // A via row names its parent's current version. A row an earlier build regrouped stores
-        // the parent and not its version: the tree is read for it when the folder is there.
+        // A via row names its parents' current versions. A row an earlier build regrouped may
+        // store the parent and not its version: the tree is read for it when the folder is there.
         let parent_versions = match &action {
-            Action::Via(parent) if !f.captures.contains_key(PARENT_VERSION_CAPTURE) => {
-                reach_in(&mut reach_cache, sources, f)
-                    .map(|reach| reach.versions_of(parent, &package, &version))
-                    .filter(|vs| !vs.is_empty())
+            Action::Via(parents, _)
+                if from_tree || !f.captures.contains_key(PARENT_VERSION_CAPTURE) =>
+            {
+                reach_in(&mut reach_cache, sources, f).and_then(|reach| {
+                    let by_parent: BTreeMap<String, BTreeSet<String>> = parents
+                        .iter()
+                        .map(|p| (p.clone(), reach.versions_of(p, &package, &version)))
+                        .collect();
+                    let encoded = parent_upgrade::encode_versions(&by_parent);
+                    (!encoded.is_empty()).then_some(encoded)
+                })
             }
             _ => None,
         };
@@ -692,6 +957,7 @@ fn regroup(
             Row {
                 idx,
                 action,
+                from_tree,
                 parent_versions,
             },
         ));
@@ -744,17 +1010,30 @@ fn regroup(
                     .insert(UPGRADE_CAPTURE.to_string(), value);
             }
         }
-        if let Some(versions) = &row.parent_versions {
-            findings[row.idx].captures.insert(
-                PARENT_VERSION_CAPTURE.to_string(),
-                parent_upgrade::encode_versions(versions),
-            );
+        // What the ranges say is stored with a via action read from the tree; a row whose action
+        // was read again and is no longer via drops it.
+        let captures = &mut findings[row.idx].captures;
+        match &row.action {
+            Action::Via(_, chain) if row.from_tree => {
+                captures.insert(CHAIN_CAPTURE.to_string(), chain.encode());
+                if row.parent_versions.is_none() {
+                    captures.remove(PARENT_VERSION_CAPTURE);
+                }
+            }
+            Action::Via(..) => {}
+            _ => {
+                captures.remove(CHAIN_CAPTURE);
+            }
         }
-        // A via row's own Fix names the parent upgrade (#643). The dependency check wrote
-        // "Upgrade <package>" before the tree was read, which the client cannot act on.
-        if let Some(text) =
-            ParentUpgrade::of(&findings[row.idx]).and_then(|up| parent_upgrade_fix(&[&up]))
-        {
+        if let Some(versions) = &row.parent_versions {
+            findings[row.idx]
+                .captures
+                .insert(PARENT_VERSION_CAPTURE.to_string(), versions.clone());
+        }
+        // A via row's own Fix names the parent upgrade (#643), and an override row's names the
+        // override (#828). The dependency check wrote "Upgrade <package>" before the tree was
+        // read, which the client cannot act on in either case.
+        if let Some(text) = row_action_text(&findings[row.idx]) {
             if findings[row.idx].fix_specific.as_deref() != Some(text.as_str()) {
                 findings[row.idx].fix_specific = Some(text);
             }
@@ -794,7 +1073,7 @@ fn group_text(
                 format!("{label}. This one upgrade closes every advisory listed."),
             )
         }
-        Action::Via(parent) => {
+        Action::Via(parents, _) => {
             // The one producer of the parent-upgrade sentence, so the Fix and each of its rows
             // say the same thing (#643).
             let refs: Vec<&ParentUpgrade> = ups.iter().collect();
@@ -805,25 +1084,34 @@ fn group_text(
             ) {
                 (Some(label), Some(cause), Some(summary)) => (label, cause, summary),
                 // No member row states a fixed version (cannot happen for a via group, whose
-                // rows all have one): say the parent is the upgrade, with no version.
+                // rows all have one): say the parents are the upgrade, with no version.
                 _ => {
+                    let parent = parents.join(" and ");
                     let label = format!("Upgrade {parent} to pull in fixed dependencies");
                     let cause = format!(
-                        "{parent} brings in packages with known advisories, so {parent} is the \
-                         package to upgrade."
+                        "{parent} {} in packages with known advisories, so {parent} {} to \
+                         upgrade.",
+                        if parents.len() == 1 {
+                            "brings"
+                        } else {
+                            "bring"
+                        },
+                        if parents.len() == 1 {
+                            "is the package"
+                        } else {
+                            "are the packages"
+                        }
                     );
                     (label.clone(), cause, format!("{label}."))
                 }
             }
         }
         Action::Override(p) => {
+            // The one producer of the override sentence, so the Fix and each of its rows say the
+            // same thing (#828).
             let v = highest(p);
-            let label = format!("Add an override for {p} to >= {v}");
-            let cause = format!(
-                "{p} is brought in by other packages and no direct dependency of the project \
-                 reaches it in the lockfile, so the way to fix it is an override or resolution \
-                 entry that pins {p} to {v} or later."
-            );
+            let label = override_upgrade::label(p, &v);
+            let cause = override_upgrade::cause(p, &v);
             (label.clone(), cause, format!("{label}."))
         }
         Action::NoFix(p) => {
@@ -890,3 +1178,6 @@ fn write_texts(
 #[cfg(test)]
 #[path = "dep_upgrade_groups_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod chain_tests;

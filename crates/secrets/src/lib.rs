@@ -17,6 +17,7 @@ mod firebase;
 pub mod fixtures;
 mod json;
 mod key_material;
+pub mod key_values;
 pub mod model_input;
 pub mod published;
 mod redact;
@@ -29,6 +30,7 @@ pub use detect::{
     match_lines_for_rule_in_file, SecretMatch,
 };
 pub use json::{find_secret_hits_in_json, find_secrets_in_json, redact_json_values, JsonHit};
+pub use key_values::{KeyValueHit, KeyValueSet, KeyValueSetError, ValueForm, ValueOrigin};
 pub use redact::{
     has_real_redaction_marker, is_published_example_mask, redact, redact_for_client,
     redact_fragment, redact_fragment_for_client, redact_str, redact_str_for_client, Redacted,

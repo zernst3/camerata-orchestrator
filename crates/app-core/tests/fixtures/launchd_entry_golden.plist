@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>dev.camerata.schedule-run-due</string>
+  <string>com.cantusworks.camerata.scheduler</string>
   <key>ProgramArguments</key>
   <array>
     <string>/Applications/Camerata.app/Contents/MacOS/camerata</string>

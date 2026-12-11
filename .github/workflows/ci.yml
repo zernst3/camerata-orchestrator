@@ -12,6 +12,8 @@ name: CI
 #   test (partitions 1..N)   need `build`; each runs 1/N of the tests from the archive, except
 #                            the two very long tests
 #   test-long                needs `build`; one runner for each of those two tests
+#   rehearsal                needs `build`; the full size rehearsal of the whole scan, an
+#                            `#[ignore]`d wall time test, on its own runner (#631)
 #   verify-tests             needs the test jobs; proves the sharded run ran exactly the tests a
 #                            plain `cargo test` lists
 #   govern                   needs every blocking gate; green only if all of them are
@@ -258,6 +260,8 @@ jobs:
       # tests render with.
       - name: Install system packages
         run: ./scripts/ci-apt-deps.sh
+      # The PDF tests compile with it, among them the compiled-PDF key check (#832), which is
+      # not ignored and fails, naming typst, if this step is ever dropped.
       - name: Install typst (pinned)
         run: ./scripts/ci-install-typst.sh
       # Some tests run cargo or clippy against a fixture, so the pinned toolchain is installed
@@ -352,6 +356,58 @@ jobs:
   # Proof that sharding dropped nothing: the tests the shards ran (JUnit) must equal, name for
   # name and count for count, the tests a plain `cargo test` lists, minus the `#[ignore]`d ones
   # (which neither runner runs; their number is printed so a new ignore is visible).
+  # Gate 4b'': the full size rehearsal of the whole scan (zero model calls, about 200K lines and
+  # three attempts). It is `#[ignore]`d in the normal suite for wall time only, so it is in
+  # neither the partitions nor the count proof; it runs here, on its own runner, from the same
+  # archive, with the same binary and assertions. It failed here once (#631) because its spend
+  # figures then depended on the lint tools on the machine's PATH; since #587 and #719 they come
+  # from the rig's own fixture tools, so Linux and macOS give the same figures. Its JUnit file is
+  # named outside `junit-*` on purpose: verify-tests compares only the tests that are not ignored.
+  rehearsal:
+    name: Full size rehearsal
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      CAMERATA_NO_KEYCHAIN: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        run: ./scripts/ci-free-disk.sh
+      - name: Install system packages
+        run: ./scripts/ci-apt-deps.sh
+      - name: Install typst (pinned)
+        run: ./scripts/ci-install-typst.sh
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+      - name: Install cargo-nextest (pinned)
+        run: ./scripts/ci-install-nextest.sh
+      - name: Download the test archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive
+      - name: Full size rehearsal
+        run: >
+          ./scripts/ci-gate.sh "Full size rehearsal"
+          cargo nextest run --profile ci --no-fail-fast
+          --archive-file nextest-archive.tar.zst
+          --workspace-remap .
+          --extract-to .
+          --run-ignored only
+          --filterset 'test(=the_full_size_rehearsal_of_the_whole_scan_runs_to_a_gated_export)'
+      - name: Upload JUnit results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rehearsal-junit
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+
   verify-tests:
     name: Every test ran (sharded run equals cargo test list)
     needs: [build, test, test-long]
@@ -441,7 +497,7 @@ jobs:
   # tests of the run into the job summary.
   govern:
     name: Camerata governs its own code
-    needs: [paths, ignores, fmt, clippy, self-measurement, build, test, test-long, verify-tests, doctests, deny, clean-container]
+    needs: [paths, ignores, fmt, clippy, self-measurement, build, test, test-long, rehearsal, verify-tests, doctests, deny, clean-container]
     if: always()
     runs-on: ubuntu-latest
     steps:

@@ -349,17 +349,89 @@ fn defaults(home: &Path) -> (PathBuf, PathBuf) {
     (old, new)
 }
 
+/// The variable `camerata_test_env::offline_command` sets on every binary a test starts through
+/// it (#632), and the exit code of a binary that refused the real folders. Spelled out here so
+/// a rename on one side alone fails [`the_marker_and_the_refusal_are_the_ones_the_resolver_uses`].
+const TEST_SPAWN: &str = "CAMERATA_TEST_SPAWN";
+const REFUSED_EXIT: i32 = 86;
+
+/// A home with a saved run in its old default folder and its temp folder beside it, so the home
+/// is "outside temp" for a child as a real home is for a real test run. It keeps the two default
+/// folders the resolver computes for it.
+struct FakeHome {
+    root: tempfile::TempDir,
+    home: PathBuf,
+    tmp: PathBuf,
+    old: PathBuf,
+    new: PathBuf,
+    run: PathBuf,
+}
+
+impl FakeHome {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let (home, tmp) = (root.path().join("home"), root.path().join("tmp"));
+        fs::create_dir_all(&tmp).unwrap();
+        let (old, new) = defaults(&home);
+        let run = old.join("runs/r-1/run.json");
+        fs::create_dir_all(run.parent().unwrap()).unwrap();
+        fs::write(&run, r#"{"run_id":"r-1"}"#).unwrap();
+        Self {
+            root,
+            home,
+            tmp,
+            old,
+            new,
+            run,
+        }
+    }
+
+    /// The real folders were neither read for a move nor written: the run is where it was and
+    /// nothing reached the new folder.
+    fn untouched(&self, what: &str, stderr: &str) {
+        assert!(
+            self.run.is_file(),
+            "{what}: the run left the old folder {}:\n{stderr}",
+            self.old.display()
+        );
+        assert!(
+            !self.new.join("runs").exists(),
+            "{what}: a run arrived in the new folder:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("[camerata] Moved") && !stderr.contains("were not moved"),
+            "{what}: the move ran: {stderr}"
+        );
+    }
+
+    /// The binary refused at once, with the exit code and a sentence that names the variable to
+    /// set and both real folders: the test that started it fails, it does not quietly pass on a
+    /// temp folder (#632).
+    fn refused(&self, what: &str, output: &std::process::Output) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(REFUSED_EXIT),
+            "{what}: the binary did not refuse the real folders:\n{stderr}"
+        );
+        assert!(
+            stderr.contains(
+                "Refused: a test started this Camerata binary without CAMERATA_STATE_DIR"
+            ) && stderr.contains(&*self.new.to_string_lossy())
+                && stderr.contains(&*self.old.to_string_lossy()),
+            "{what}: the refusal names the variable and both real folders:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("no-such-run"),
+            "{what}: the command ran past the refusal:\n{stderr}"
+        );
+        self.untouched(what, &stderr);
+    }
+}
+
 #[test]
 fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp() {
-    let root = tempfile::tempdir().unwrap();
-    // The child's temp folder is a sibling of its home, so the home is "outside temp" for it,
-    // as a real home is for a real test run.
-    let (home, tmp) = (root.path().join("home"), root.path().join("tmp"));
-    fs::create_dir_all(&tmp).unwrap();
-    let (old, new) = defaults(&home);
-    let run = old.join("runs/r-1/run.json");
-    fs::create_dir_all(run.parent().unwrap()).unwrap();
-    fs::write(&run, r#"{"run_id":"r-1"}"#).unwrap();
+    let fx = FakeHome::new();
     for harness_var in ["NEXTEST_RUN_ID", "CARGO_TARGET_TMPDIR"] {
         let other = if harness_var == "NEXTEST_RUN_ID" {
             "CARGO_TARGET_TMPDIR"
@@ -371,9 +443,9 @@ fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp()
         // home is a temp folder, so no real folder can be reached.
         // deliberately unsets the state folder
         let output = Command::new(env!("CARGO_BIN_EXE_camerata"))
-            .current_dir(root.path())
+            .current_dir(fx.root.path())
             .args(["diagnose", "bundle", "--run", "no-such-run", "--out"])
-            .arg(root.path().join("out"))
+            .arg(fx.root.path().join("out"))
             .env("CAMERATA_NO_KEYCHAIN", "1")
             // No test downloads (#587).
             .env("CAMERATA_OFFLINE", "1")
@@ -381,23 +453,113 @@ fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp()
             .env_remove("XDG_DATA_HOME")
             .env_remove("XDG_CACHE_HOME")
             .env_remove(other)
-            .env("HOME", &home)
-            .env("TMPDIR", &tmp)
+            .env_remove(TEST_SPAWN)
+            .env("HOME", &fx.home)
+            .env("TMPDIR", &fx.tmp)
             .env(harness_var, "1")
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            run.is_file(),
-            "with {harness_var} set the run left the old folder:\n{stderr}"
-        );
-        assert!(
-            !new.join("runs").exists(),
-            "with {harness_var} set a run arrived in the new folder:\n{stderr}"
-        );
-        assert!(
-            !stderr.contains("[camerata] Moved") && !stderr.contains("were not moved"),
-            "with {harness_var} set the move ran: {stderr}"
-        );
+        fx.refused(&format!("with {harness_var} set"), &output);
     }
+}
+
+/// #632: under plain `cargo test` a spawned binary inherits no harness variable, so the shared
+/// spawn helper marks it. A binary started through `offline_command` with no state folder
+/// refuses the real folders and exits with the refusal code, whatever runner runs the test.
+#[test]
+fn a_binary_started_through_the_offline_helper_without_a_state_folder_refuses() {
+    let fx = FakeHome::new();
+    // deliberately unsets the state folder
+    let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
+    cmd.current_dir(fx.root.path())
+        .args(["diagnose", "bundle", "--run", "no-such-run", "--out"])
+        .arg(fx.root.path().join("out"))
+        .env_remove("CAMERATA_STATE_DIR")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CACHE_HOME")
+        // No harness variable: only the helper's mark says a test started it.
+        .env_remove("NEXTEST_RUN_ID")
+        .env_remove("CARGO_TARGET_TMPDIR")
+        .env("HOME", &fx.home)
+        .env("TMPDIR", &fx.tmp);
+    let output = cmd.output().unwrap();
+    fx.refused("started through the offline helper", &output);
+}
+
+/// The guard never gets in the way of a test that does it right: the same command through the
+/// helper, with the harness variable and the mark, runs on the temp state folder it was given.
+#[test]
+fn a_binary_started_by_a_test_with_a_state_folder_runs_on_it() {
+    let fx = FakeHome::new();
+    let state = fx.root.path().join("state");
+    let output = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"))
+        .current_dir(fx.root.path())
+        .args(["diagnose", "bundle", "--run", "no-such-run", "--out"])
+        .arg(fx.root.path().join("out"))
+        .env("CAMERATA_STATE_DIR", &state)
+        .env("NEXTEST_RUN_ID", "1")
+        .env("HOME", &fx.home)
+        .env("TMPDIR", &fx.tmp)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_ne!(output.status.code(), Some(REFUSED_EXIT), "{stderr}");
+    assert!(
+        stderr.contains("no-such-run") && !stderr.contains("Refused: a test started"),
+        "the command ran on its own state folder and refused only the unknown run:\n{stderr}"
+    );
+    fx.untouched("with a state folder", &stderr);
+}
+
+#[test]
+fn the_marker_and_the_refusal_are_the_ones_the_resolver_uses() {
+    assert_eq!(TEST_SPAWN, camerata_api_types::state_dir::TEST_SPAWN_ENV);
+    assert_eq!(TEST_SPAWN, camerata_test_env::TEST_SPAWN_ENV);
+    assert_eq!(
+        REFUSED_EXIT,
+        camerata_api_types::state_dir::TEST_SPAWN_REFUSAL_EXIT
+    );
+}
+
+/// #632: one folder serving as both default folders (the same `XDG_DATA_HOME` and
+/// `XDG_CACHE_HOME`, outside temp) is guarded too. Before, the resolver returned that folder
+/// before it asked the guard. macOS ignores the XDG variables, so there the two defaults differ
+/// and the binary refuses on the usual path.
+#[test]
+fn a_binary_a_test_started_refuses_one_real_folder_serving_as_both_defaults() {
+    let fx = FakeHome::new();
+    let same = fx.home.join("xdg");
+    // deliberately unsets the state folder
+    let output = Command::new(env!("CARGO_BIN_EXE_camerata"))
+        .current_dir(fx.root.path())
+        .args(["diagnose", "bundle", "--run", "no-such-run", "--out"])
+        .arg(fx.root.path().join("out"))
+        .env("CAMERATA_NO_KEYCHAIN", "1")
+        // No test downloads (#587).
+        .env("CAMERATA_OFFLINE", "1")
+        .env_remove("CAMERATA_STATE_DIR")
+        .env_remove("CARGO_TARGET_TMPDIR")
+        .env_remove(TEST_SPAWN)
+        .env("XDG_DATA_HOME", &same)
+        .env("XDG_CACHE_HOME", &same)
+        .env("HOME", &fx.home)
+        .env("TMPDIR", &fx.tmp)
+        .env("NEXTEST_RUN_ID", "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(REFUSED_EXIT),
+        "one folder as both defaults: the binary did not refuse it:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Refused: a test started this Camerata binary without CAMERATA_STATE_DIR"),
+        "{stderr}"
+    );
+    assert!(
+        !same.exists(),
+        "one folder as both defaults: the binary created {}:\n{stderr}",
+        same.display()
+    );
 }

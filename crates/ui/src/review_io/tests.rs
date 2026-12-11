@@ -113,6 +113,7 @@ async fn a_server_that_is_not_there_is_named() {
 async fn a_decision_is_posted_as_json_and_the_record_comes_back() {
     let server = MockServer::start().await;
     let req = NewDecisionReq {
+        replaces: None,
         ruling_scope: None,
         scope: Scope::Node("sub:X/1".to_string()),
         key: String::new(),
@@ -361,6 +362,24 @@ fn a_refusal_is_read_whatever_route_wrote_it() {
         refusal_message(422, &e),
         "the new value is the one the field already has"
     );
+}
+
+/// #798: the refusal of a decision whose row's stale decision changed comes back in the shared
+/// words, which the lanes know and read the row again on.
+#[test]
+fn a_decision_refused_because_the_stale_decision_changed_says_the_shared_words() {
+    use camerata_api_types::decisions::{
+        DecisionError, REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
+    };
+    let body = serde_json::to_vec(&DecisionError {
+        ok: false,
+        code: REPLACES_CHANGED_CODE.to_string(),
+        message: "an older server's own wording".to_string(),
+    })
+    .unwrap();
+    let said = refusal_message(409, &body);
+    assert_eq!(said, REPLACES_CHANGED_MESSAGE);
+    assert!(camerata_ui_core::edits::replaces::read_again_after(&said));
 }
 
 #[test]
@@ -612,6 +631,7 @@ async fn the_client_acknowledgement_posts_who_and_the_note_on_the_decision() {
     let dec = FixtureReviewSource::base()
         .recorded
         .post_decision(NewDecisionReq {
+            replaces: None,
             ruling_scope: None,
             scope: Scope::Site,
             key: "k".to_string(),
@@ -906,4 +926,65 @@ async fn the_recording_writes_log_a_verdict_and_a_needed_me_and_refuse_when_told
     let err = writes.set_needed_me("dec-1", true).await.unwrap_err();
     assert_eq!(err.message, "The server said no.");
     assert_eq!(writes.log.borrow().len(), 2, "a refusal writes nothing");
+}
+
+// ── #790: an inspection opened by its id ─────────────────────────────────────────────────
+
+#[tokio::test]
+async fn an_opened_inspection_rides_on_every_read_and_every_write() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review/tree"))
+        .and(query_param("inspection", "insp-early"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(dataset_base().tree))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/p1/decisions"))
+        .and(query_param("inspection", "insp-early"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(ReviewViewError {
+            ok: false,
+            code: "read_only".to_string(),
+            message: "This is an earlier inspection. It is read only.".to_string(),
+        }))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let src = http(&server).for_inspection(Some("insp-early"));
+    assert!(src.tree().await.is_ok());
+    let refused = src
+        .post_decision(NewDecisionReq {
+            scope: Scope::Site,
+            key: "k1".to_string(),
+            state: DecisionState::Confirmed,
+            reason: String::new(),
+            decided_by: String::new(),
+            needed_me: None,
+            sample_verdict: None,
+            except: Vec::new(),
+            run_id: String::new(),
+            decided_at: String::new(),
+            ruling_scope: None,
+            replaces: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "This is an earlier inspection. It is read only."
+    );
+}
+
+#[tokio::test]
+async fn the_latest_sends_no_inspection_id() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review/tree"))
+        .and(wiremock::matchers::query_param_is_missing("inspection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(dataset_base().tree))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(http(&server).for_inspection(None).tree().await.is_ok());
 }
