@@ -1812,8 +1812,9 @@ pub(crate) async fn sign_off_run(
             uow = state.uow.get_or_create(&run.story_id);
         } else if let Some((owner, repo_name)) = pr_repo.split_once('/') {
             let token = state.github_token().unwrap_or_default();
-            let comment_url = crate::arm::post_pr_comment(
+            let comment_url = match crate::arm::post_pr_comment(
                 &state.projects,
+                &crate::key_values::FoundKeyValues::of(&state),
                 owner,
                 repo_name,
                 pr_number,
@@ -1821,7 +1822,23 @@ pub(crate) async fn sign_off_run(
                 &token,
             )
             .await
-            .unwrap_or_default(); // graceful degradation: None on any failure
+            {
+                Ok(url) => url,
+                // #1006: the evidence holds a found key value. The sign-off stands; the comment
+                // is skipped and the unit's history carries the check's sentence (never the
+                // value).
+                Err(e) => {
+                    if let Some(refusal) = crate::key_values::send_refusal_in(&e) {
+                        state.uow.append_history(
+                            &run.story_id,
+                            "evidence_pr_comment_skipped",
+                            &refusal.to_string(),
+                        );
+                        uow = state.uow.get_or_create(&run.story_id);
+                    }
+                    None // graceful degradation: None on any failure
+                }
+            };
 
             if let Some(url) = comment_url {
                 // Record the PR comment link in the UoW history (best-effort update).
@@ -1945,7 +1962,12 @@ pub(crate) async fn post_clarification(
                 if let Err(e) = state
                     .provider
                     .current()
-                    .post_clarifying_questions(&state.projects, reference, &questions)
+                    .post_clarifying_questions(
+                        &state.projects,
+                        &crate::key_values::FoundKeyValues::of(&state),
+                        reference,
+                        &questions,
+                    )
                     .await
                 {
                     eprintln!("[camerata-server] clarify write-back to tracker failed: {e}");

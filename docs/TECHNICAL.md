@@ -11447,6 +11447,69 @@ triage Ignore and Tech debt and the two comment controls show the notice sentenc
 (`delivery_notice::Delivery` tells a refusal from a failure so a refusal never reads as a missing
 token permission).
 
+### Found key values in sent text (#1006)
+
+Every text the app sends to a code host passes the value-aware seal sweep's own check (section 6i,
+`key_values::refuse_text`, no second matcher) before the request is built. The check is
+`FoundKeyValues::refuse_send(what, text)` in `crates/server/src/key_values.rs`; a route builds it
+with `FoundKeyValues::of(&state)` and passes it to the primitive beside the `ProjectStore`. Each
+primitive calls it right after `refuse_client_repo` and before the recording host
+(`workspace::outbound::intercept`) or any transport:
+
+| Primitive | Text checked (`what`) |
+| --- | --- |
+| `github_issues::comment_on_issue` | the comment (`pr::post_pr_comment` goes through it) |
+| `github_issues::create_issue_returning_id` | the issue title and body |
+| `github_issues::add_labels_to_issue` | the labels |
+| `onboard::create_issue` (and `create_tech_debt_ticket`) | the issue title and body |
+| `arm::post_pr_comment` | the comment |
+| `workspace::open_pr_with_base` (and `open_pr`, `open_branch_pr`) | the pull request title and body |
+| `workspace::ship` | the pull request title and body, before the push |
+| `ProviderHandle::post_clarifying_questions` | the questions, when the handle is live |
+| `ProviderHandle::push_status` | every string of the status report, when the handle is live |
+| `create_app::scaffold_and_register` | the new repository's name and description, before the scaffold |
+
+The routes that open a pull request after a push (`uow_pr_open`, `uow_intake_ship` per repository,
+`ship_repo` through `ship`) check the title and body before the worktree push, so a refusal sends
+nothing at all. Writes that carry no text the app wrote are not checked: `add_assignee_to_issue`
+(a login), `link_sub_issue` (ids), the issue reads, `arm::arm_repo`, emit and ignore (governance
+files through the contents API) and `create_and_push_repo`. Branch pushes (`push_branch`,
+`apply_local`) carry code and commit messages, not text the app writes to the code host, and are
+not part of this check. The `camerata worktracker-live` command posts a fixed question.
+
+Which values: the found key values of every inspection on this machine, not only the receiving
+project's. A client repository is refused whole by the delivery guard above, so client text
+reaches a code host only by being copied into a note on an internal repository; checking every
+record covers that. The records read are every `InspectionStore` entry of every project, each
+project's last inspection (`last_scan`) and the most recent one (`recent_scan`), skipping a report
+already read by its run id. It fails closed: a record that is `SavedBeforeRecording` or
+`Unreadable` refuses every send, with the location naming the inspection (`(the inspection of
+<project> started <time>)`) and the way out (`KEY_VALUE_CHECK_WAY_OUT`). A run still in progress has
+no record yet and is not read.
+
+A refusal is the typed `KeyValueRefusal` (`"<what> was not written: <line> <why>"`, naming the
+line and the place the value was found, never the value). `AppError` answers it through
+`client_delivery::refused_response`, and the handlers that answer a refusal themselves call
+`KeyValueRefusal::send_response`: `409` with `{ ok: false, refused: "key_values", gate:
+"key_values", message, error, problems: [{ file, location, message }] }`. The design publish turns
+it into a warning on the node, the onboarding open-pr and emit-local routes into the repository's
+message, the sign-off into a skipped evidence comment (`evidence_pr_comment_skipped` in the unit's
+history, the sign-off still recorded) and the clarification write-back into a log line, the
+question staying in the local record.
+
+Tests (`crates/server/src/key_values_send_tests.rs`): a found key value is planted from
+`camerata_secrets::fixtures` into a saved inspection of a client project, and each route is called
+on an internal project's recorded repository (`recorded-` owner, no network) with the value in its
+text: every route answers the refusal with zero recorded calls and no hex of the value in the
+body, and a clean twin of each reaches the recording host. A saved inspection with no record or an
+unreadable one refuses every send; a machine with only clean or unsearched inspections sends. Every
+primitive is called directly twice (planted, then clean). Source scans keep the list of text sends
+(`TEXT_SENDS`: the check comes before `intercept(`, the transport and any push) and the list of
+writes that send no text (`NO_TEXT_SENDS`) in step with the files that call the code host. The UI
+reads `refused: "key_values"` as a refusal (`delivery_notice::refusal_notice`), so every delivery
+control shows the sentence; the notice under Ship and Open PR links to the User Guide section "Key
+values in what the app sends".
+
 ### Client engagement run hold (#913)
 
 PR feedback resolution (`pr_resolve_run.rs`), the branch update (`update_branch_run.rs`) and the

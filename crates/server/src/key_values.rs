@@ -143,6 +143,213 @@ pub fn refuse_text(record: &KeyValueRecord, file: &str, text: &str) -> Result<()
     }
 }
 
+/// The `refused` (and `gate`) value of the answer to a send the check refused (#1006): how a
+/// client tells this refusal from the client-delivery one (`client_delivery::REFUSED`).
+pub const SEND_REFUSED: &str = "key_values";
+
+impl KeyValueRefusal {
+    /// The JSON body of a refused send (#1006): `{ ok: false, refused: "key_values", gate:
+    /// "key_values", message, error, problems }`, the shape the client-delivery refusal has, so
+    /// every control that shows that notice shows this sentence the same way. Never a value.
+    pub fn send_body(&self) -> serde_json::Value {
+        let problems: Vec<serde_json::Value> = self
+            .problems
+            .iter()
+            .map(|(at, why)| serde_json::json!({ "file": self.file, "location": at, "message": why }))
+            .collect();
+        serde_json::json!({
+            "ok": false,
+            "refused": SEND_REFUSED,
+            "gate": SEND_REFUSED,
+            "message": self.to_string(),
+            "error": self.to_string(),
+            "problems": problems,
+        })
+    }
+
+    /// `409 Conflict` with [`Self::send_body`]: the status the client-delivery refusal answers
+    /// with, so a control that reads a 409 as a refusal reads this one too.
+    pub fn send_response(&self) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        (
+            axum::http::StatusCode::CONFLICT,
+            axum::Json(self.send_body()),
+        )
+            .into_response()
+    }
+}
+
+/// The text of an issue or a pull request as the check reads it: the title, then the body on the
+/// next line, so a value split between the two is still one value.
+pub fn titled(title: &str, body: &str) -> String {
+    format!("{title}\n{body}")
+}
+
+/// Every string of `value` (object keys included), one per line: the text of a structured send
+/// (a tracker status report) as the check reads it, whatever the tracker renders from it.
+pub fn strings_of(value: &serde_json::Value) -> String {
+    fn walk(value: &serde_json::Value, out: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) => out.push(text.clone()),
+            serde_json::Value::Array(items) => items.iter().for_each(|v| walk(v, out)),
+            serde_json::Value::Object(map) => {
+                for (key, v) in map {
+                    out.push(key.clone());
+                    walk(v, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(value, &mut out);
+    out.join("\n")
+}
+
+/// The refusal inside `err`, when a send primitive raised one (so a route answers with the
+/// sentence instead of a generic failure).
+pub fn send_refusal_in(err: &anyhow::Error) -> Option<&KeyValueRefusal> {
+    err.downcast_ref::<KeyValueRefusal>()
+}
+
+/// Every key value list this machine holds (#1006): the record of every saved inspection of every
+/// project, of each project's last completed scan and of the most recent scan. The check every
+/// text the app sends to a code host passes before the request is built
+/// ([`Self::refuse_send`]).
+///
+/// The lists of ALL inspections are read, not only those of the project whose repository
+/// receives the text: client text reaches an issue, a comment or a pull request of an internal
+/// repository by being copied there (a client engagement's own repository is refused whole by
+/// `client_delivery`), so a check limited to the receiving project would never see a client's
+/// key. Each list is read under its store's lock; nothing is cloned.
+#[derive(Clone)]
+pub struct FoundKeyValues {
+    source: FoundSource,
+}
+
+#[derive(Clone)]
+enum FoundSource {
+    /// The app's stores.
+    App(crate::AppState),
+    /// Fixed records `(where the record is, record)`, for tests of the primitives.
+    #[cfg(test)]
+    Records(Vec<(String, KeyValueRecord)>),
+}
+
+impl FoundKeyValues {
+    /// The lists `state` holds.
+    pub fn of(state: &crate::AppState) -> Self {
+        Self {
+            source: FoundSource::App(state.clone()),
+        }
+    }
+
+    /// No list at all: a machine with no inspection. Tests of the primitives only.
+    #[cfg(test)]
+    pub fn none() -> Self {
+        Self {
+            source: FoundSource::Records(Vec::new()),
+        }
+    }
+
+    /// Fixed records `(where, record)`. Tests of the primitives only.
+    #[cfg(test)]
+    pub fn records(records: Vec<(String, KeyValueRecord)>) -> Self {
+        Self {
+            source: FoundSource::Records(records),
+        }
+    }
+
+    /// THE check before text leaves for a code host (#1006): refuse `text`, the whole of what
+    /// `what` (`"The comment"`) would send, when a found key value is in it or when any list
+    /// cannot be read (fail closed). It is the seal sweep's own check ([`refuse_text`]), run once
+    /// per list; a refusal names the line, the kind of value and where the search found it, or
+    /// the inspection whose list cannot be read. Never the value.
+    pub fn refuse_send(&self, what: &str, text: &str) -> Result<(), KeyValueRefusal> {
+        let mut problems: Vec<(String, String)> = Vec::new();
+        let mut check = |label: &dyn Fn() -> String, record: &KeyValueRecord| {
+            if let Err(refusal) = refuse_text(record, what, text) {
+                for (at, why) in refusal.problems {
+                    // A list that cannot be read is named by its inspection: "(whole file)" says
+                    // nothing about which one needs the key-value check.
+                    let at = if record.for_export().is_err() {
+                        label()
+                    } else {
+                        at
+                    };
+                    if !problems.iter().any(|(a, w)| *a == at && *w == why) {
+                        problems.push((at, why));
+                    }
+                }
+            }
+        };
+        match &self.source {
+            FoundSource::App(state) => {
+                let name = |project_id: &str| {
+                    state
+                        .projects
+                        .get(project_id)
+                        .map_or_else(|| project_id.to_string(), |p| p.name)
+                };
+                // One run's list is read once, wherever it is kept.
+                let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut first = |report: &crate::onboard::ScanReport| match &report.run_id {
+                    Some(id) => seen.insert(id.clone()),
+                    None => true,
+                };
+                state.inspections.for_each_entry(|entry| {
+                    if first(&entry.report) {
+                        check(
+                            &|| {
+                                format!(
+                                    "(the inspection of {} started {})",
+                                    name(&entry.project_id),
+                                    entry.started_at
+                                )
+                            },
+                            entry.report.ledger.key_values(),
+                        );
+                    }
+                });
+                {
+                    let last = state.last_scan.lock().unwrap_or_else(|e| e.into_inner());
+                    for (project_id, report) in last.iter() {
+                        if first(report) {
+                            check(
+                                &|| format!("(the last inspection of {})", name(project_id)),
+                                report.ledger.key_values(),
+                            );
+                        }
+                    }
+                }
+                let recent = state.recent_scan.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(report) = recent.as_ref() {
+                    if first(report) {
+                        check(
+                            &|| "(the most recent inspection)".to_string(),
+                            report.ledger.key_values(),
+                        );
+                    }
+                }
+            }
+            #[cfg(test)]
+            FoundSource::Records(records) => {
+                for (label, record) in records {
+                    check(&|| label.clone(), record);
+                }
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(KeyValueRefusal {
+                file: what.to_string(),
+                problems,
+            })
+        }
+    }
+}
+
 /// The values one inspection records, as it reads each repository: the run's set, or why it could
 /// not be made. Every part of the pipeline that reads client text records into it or into a part
 /// made by [`Self::part`].
@@ -244,3 +451,7 @@ pub(crate) fn record_unread_files(
 #[cfg(test)]
 #[path = "key_values_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "key_values_send_tests.rs"]
+mod send_tests;

@@ -156,6 +156,16 @@ pub fn refusal_in(err: &anyhow::Error) -> Option<Refusal> {
     err.downcast_ref::<Refusal>().copied()
 }
 
+/// The answer to a send a primitive refused, of either kind: this guard's refusal, or the
+/// key-value check's (#1006, [`crate::key_values::KeyValueRefusal::send_response`]). `None` for any
+/// other error, which the route answers as it always has.
+pub fn refused_response(err: &anyhow::Error) -> Option<Response> {
+    if let Some(refusal) = refusal_in(err) {
+        return Some(refusal.into_response());
+    }
+    crate::key_values::send_refusal_in(err).map(crate::key_values::KeyValueRefusal::send_response)
+}
+
 /// The repository a name stands for, normalized so two spellings of one repository compare equal:
 /// trimmed and lower-cased (the hosting service treats names case-insensitively), then a URL
 /// scheme (`https://`, `http://`, `ssh://`, `git://`), user info (`git@`, `user:token@`), a host

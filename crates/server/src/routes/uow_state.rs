@@ -273,6 +273,9 @@ pub(crate) async fn uow_intake_ship(
         &uow,
     );
     let numeric_id = uow.commit_reference();
+    // #1006: each PR's text is checked before its branch is pushed, so a refusal sends nothing;
+    // `open_pr_with_base` checks again before it builds the request.
+    let keys = crate::key_values::FoundKeyValues::of(&state);
 
     // ── Multi-repo path: intake.repos has explicit selections ─────────────────
     if !uow.intake.repos.is_empty() {
@@ -288,6 +291,30 @@ pub(crate) async fn uow_intake_ship(
             if let Err(refusal) =
                 crate::client_delivery::refuse_client_repo(&state.projects, &scope.repo)
             {
+                results.push(RepoShipResult {
+                    repo: scope.repo.clone(),
+                    branch: scope_branch.clone(),
+                    ok: false,
+                    pr_url: None,
+                    pr_number: None,
+                    error: Some(refusal.to_string()),
+                });
+                continue;
+            }
+            // The PR's compliant machine title/body, made before anything is pushed.
+            let (title, body) = crate::vcs_choke::compliant_machine_pr(
+                &vcs_config,
+                &format!("Camerata: {story_id} ({})", scope.repo),
+                &format!(
+                    "Opened by Camerata for story `{story_id}` in repo `{}`.",
+                    scope.repo
+                ),
+                &numeric_id,
+            );
+            if let Err(refusal) = keys.refuse_send(
+                "The pull request",
+                &crate::key_values::titled(&title, &body),
+            ) {
                 results.push(RepoShipResult {
                     repo: scope.repo.clone(),
                     branch: scope_branch.clone(),
@@ -349,16 +376,7 @@ pub(crate) async fn uow_intake_ship(
                 continue;
             }
 
-            // Open (or discover) the PR. Compliant machine title/body + HARD-BLOCK gate.
-            let (title, body) = crate::vcs_choke::compliant_machine_pr(
-                &vcs_config,
-                &format!("Camerata: {story_id} ({})", scope.repo),
-                &format!(
-                    "Opened by Camerata for story `{story_id}` in repo `{}`.",
-                    scope.repo
-                ),
-                &numeric_id,
-            );
+            // Open (or discover) the PR. HARD-BLOCK gate on the title/body made above.
             if let Err(e) = crate::vcs_choke::gated_pr(&vcs_config, &title, &body) {
                 results.push(RepoShipResult {
                     repo: scope.repo.clone(),
@@ -372,6 +390,7 @@ pub(crate) async fn uow_intake_ship(
             }
             match crate::workspace::open_pr_with_base(
                 &state.projects,
+                &keys,
                 &scope.repo,
                 &scope_branch,
                 base_branch.as_deref(),
@@ -435,6 +454,19 @@ pub(crate) async fn uow_intake_ship(
     if let Err(refusal) = crate::client_delivery::refuse_client_repo(&state.projects, &repo) {
         return refusal.into_response();
     }
+    // The PR's compliant machine title/body, made and checked before anything is pushed.
+    let (title, body) = crate::vcs_choke::compliant_machine_pr(
+        &vcs_config,
+        &format!("Camerata: {story_id}"),
+        &format!("Opened by Camerata for story `{story_id}`."),
+        &numeric_id,
+    );
+    if let Err(refusal) = keys.refuse_send(
+        "The pull request",
+        &crate::key_values::titled(&title, &body),
+    ) {
+        return refusal.send_response();
+    }
     let override_path = state.settings.repo_path(&repo);
     let Some(dir) = crate::workspace::resolve_uow_worktree(
         override_path.as_deref(),
@@ -459,18 +491,13 @@ pub(crate) async fn uow_intake_ship(
         }
         return bad(format!("could not push `{branch}`: {e}"));
     }
-    // Compliant machine title/body + HARD-BLOCK gate (GAP-2).
-    let (title, body) = crate::vcs_choke::compliant_machine_pr(
-        &vcs_config,
-        &format!("Camerata: {story_id}"),
-        &format!("Opened by Camerata for story `{story_id}`."),
-        &numeric_id,
-    );
+    // HARD-BLOCK gate on the compliant machine title/body made above (GAP-2).
     if let Err(e) = crate::vcs_choke::gated_pr(&vcs_config, &title, &body) {
         return bad(format!("VCS-action gate blocked the machine PR: {e}"));
     }
     match crate::workspace::open_pr_with_base(
         &state.projects,
+        &keys,
         &repo,
         &branch,
         base_branch.as_deref(),
@@ -506,8 +533,8 @@ pub(crate) async fn uow_intake_ship(
             })
             .into_response()
         }
-        Err(e) => match crate::client_delivery::refusal_in(&e) {
-            Some(refusal) => refusal.into_response(),
+        Err(e) => match crate::client_delivery::refused_response(&e) {
+            Some(refused) => refused,
             None => bad(format!("could not open the PR: {e}")),
         },
     }

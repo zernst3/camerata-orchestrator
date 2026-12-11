@@ -381,6 +381,7 @@ pub fn existing_governance_files(dir: &std::path::Path, will_write: &[String]) -
 /// would help (currently unused — all failures degrade gracefully via `Ok(None)`).
 pub async fn post_pr_comment(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     owner: &str,
     repo: &str,
     pr_number: u64,
@@ -390,6 +391,8 @@ pub async fn post_pr_comment(
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
 
     crate::client_delivery::refuse_client_repo(projects, &format!("{owner}/{repo}"))?;
+    // #1006: no comment leaves with a key value an inspection found in it.
+    keys.refuse_send("The comment", body)?;
     #[cfg(test)]
     if let Some(e) =
         crate::workspace::outbound::intercept("post_pr_comment", &format!("{owner}/{repo}"))

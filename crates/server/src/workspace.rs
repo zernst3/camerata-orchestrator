@@ -2343,19 +2343,22 @@ pub async fn cherry_pick(dir: &Path, sha: &str) -> anyhow::Result<String> {
 /// `apply_local_and_push`). Returns the PR URL; tolerant of a pre-existing open PR.
 pub async fn open_branch_pr(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     repo: &str,
     branch: &str,
     title: &str,
     body: &str,
     token: &str,
 ) -> anyhow::Result<String> {
-    open_pr(projects, repo, branch, title, body, token).await
+    open_pr(projects, keys, repo, branch, title, body, token).await
 }
 
 /// Push the local branch to GitHub (authenticated transient command), then open a PR
 /// into the default branch. Returns the PR URL. This is the explicit ship step.
+#[allow(clippy::too_many_arguments)]
 pub async fn ship(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     repo: &str,
     branch: &str,
     title: &str,
@@ -2364,6 +2367,8 @@ pub async fn ship(
     token: &str,
 ) -> anyhow::Result<String> {
     crate::client_delivery::refuse_client_repo(projects, repo)?;
+    // #1006: the pull request's text is checked before the push, so a refusal sends nothing.
+    keys.refuse_send("The pull request", &crate::key_values::titled(title, body))?;
     #[cfg(test)]
     if let Some(e) = outbound::intercept("ship", repo) {
         return Err(e);
@@ -2379,20 +2384,21 @@ pub async fn ship(
         anyhow::bail!("git push {branch}: {}", stderr_of(&push));
     }
     // 2. Open the PR via the GitHub API.
-    open_pr(projects, repo, branch, title, body, token).await
+    open_pr(projects, keys, repo, branch, title, body, token).await
 }
 
 /// Open a PR for `head` into the repo's default branch (tolerant of a pre-existing
 /// open PR, which it returns). Mirrors the transport pattern used by `arm`.
 async fn open_pr(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     repo: &str,
     head: &str,
     title: &str,
     body: &str,
     token: &str,
 ) -> anyhow::Result<String> {
-    open_pr_with_base(projects, repo, head, None, title, body, token)
+    open_pr_with_base(projects, keys, repo, head, None, title, body, token)
         .await
         .map(|p| p.url)
 }
@@ -2412,8 +2418,10 @@ pub struct OpenedPr {
 /// branch. Tolerant of a pre-existing PR for the head (state=all so a merged/closed one
 /// is also discovered + returned). This is the number-carrying variant used by the PR
 /// lifecycle; the plain [`open_pr`] keeps returning just the url for `ship`/governance.
+#[allow(clippy::too_many_arguments)]
 pub async fn open_pr_with_base(
     projects: &crate::project::ProjectStore,
+    keys: &crate::key_values::FoundKeyValues,
     repo: &str,
     head: &str,
     base: Option<&str>,
@@ -2424,6 +2432,8 @@ pub async fn open_pr_with_base(
     use camerata_worktracker::{HttpTransport, ReqwestTransport};
 
     crate::client_delivery::refuse_client_repo(projects, repo)?;
+    // #1006: no pull request leaves with a key value an inspection found in its text.
+    keys.refuse_send("The pull request", &crate::key_values::titled(title, body))?;
     #[cfg(test)]
     if let Some(e) = outbound::intercept("open_pr_with_base", repo) {
         return Err(e);
@@ -4323,14 +4333,32 @@ mod tests {
                 .await
                 .map(|_| ())
                 .unwrap_err(),
-            open_pr_with_base(&own, repo, "feat", None, "t", "b", "tok")
-                .await
-                .map(|_| ())
-                .unwrap_err(),
-            ship(&own, repo, "feat", "t", "b", dir.path(), "tok")
-                .await
-                .map(|_| ())
-                .unwrap_err(),
+            open_pr_with_base(
+                &own,
+                &crate::key_values::FoundKeyValues::none(),
+                repo,
+                "feat",
+                None,
+                "t",
+                "b",
+                "tok",
+            )
+            .await
+            .map(|_| ())
+            .unwrap_err(),
+            ship(
+                &own,
+                &crate::key_values::FoundKeyValues::none(),
+                repo,
+                "feat",
+                "t",
+                "b",
+                dir.path(),
+                "tok",
+            )
+            .await
+            .map(|_| ())
+            .unwrap_err(),
         ];
         for e in errs {
             let msg = e.to_string();

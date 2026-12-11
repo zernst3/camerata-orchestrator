@@ -275,6 +275,7 @@ pub(crate) async fn onboard_ticket(
     });
     match crate::onboard::create_tech_debt_ticket(
         &state.projects,
+        &crate::key_values::FoundKeyValues::of(&state),
         owner,
         repo,
         &token,
@@ -285,8 +286,9 @@ pub(crate) async fn onboard_ticket(
     {
         Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
         // #785: a repository that is not an internal project's is refused whichever project is open.
-        Err(e) => match crate::client_delivery::refusal_in(&e) {
-            Some(refusal) => refusal.into_response(),
+        // #1006: so is a ticket that holds a found key value.
+        Err(e) => match crate::client_delivery::refused_response(&e) {
+            Some(refused) => refused,
             None => {
                 Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
             }
@@ -1033,6 +1035,7 @@ pub(crate) async fn onboard_open_pr(
     for repo in &repos {
         match crate::workspace::open_branch_pr(
             &state.projects,
+            &crate::key_values::FoundKeyValues::of(&state),
             repo,
             crate::arm::ARM_BRANCH,
             title,
@@ -1948,10 +1951,20 @@ pub(crate) async fn onboard_ci_rules(
         }
     };
 
-    match crate::onboard::create_issue(&state.projects, owner, repo, &token, &title, &body).await {
+    match crate::onboard::create_issue(
+        &state.projects,
+        &crate::key_values::FoundKeyValues::of(&state),
+        owner,
+        repo,
+        &token,
+        &title,
+        &body,
+    )
+    .await
+    {
         Ok(url) => Json(serde_json::json!({ "ok": true, "url": url })).into_response(),
-        Err(e) => match crate::client_delivery::refusal_in(&e) {
-            Some(refusal) => refusal.into_response(),
+        Err(e) => match crate::client_delivery::refused_response(&e) {
+            Some(refused) => refused,
             None => {
                 Json(serde_json::json!({ "ok": false, "message": format!("{e}") })).into_response()
             }
@@ -2633,6 +2646,7 @@ pub(crate) async fn emit_project_local(
                     }
                     match crate::workspace::open_branch_pr(
                         &state.projects,
+                        &crate::key_values::FoundKeyValues::of(&state),
                         repo,
                         crate::arm::ARM_BRANCH,
                         &title,

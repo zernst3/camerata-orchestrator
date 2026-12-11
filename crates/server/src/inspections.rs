@@ -424,6 +424,14 @@ impl InspectionStore {
             .cloned()
     }
 
+    /// Call `f` with every entry of every project, under the lock and without cloning. How the
+    /// key-value check of a send reads every saved inspection's list (#1006).
+    pub fn for_each_entry(&self, mut f: impl FnMut(&InspectionEntry)) {
+        for entry in self.lock().values().flatten() {
+            f(entry);
+        }
+    }
+
     /// Every entry for a project, newest first.
     pub fn list(&self, project_id: &str) -> Vec<InspectionEntry> {
         self.lock()

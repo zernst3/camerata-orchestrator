@@ -24,6 +24,23 @@ pub(crate) fn refusal_body() -> serde_json::Value {
     })
 }
 
+/// The sentence a server answers a send whose text holds a found key value with (#1006): the seal
+/// sweep's own words, naming where the value was found (a planted fixture path) and never the
+/// value.
+pub(crate) const KEY_VALUE_SENTENCE: &str = "The comment was not written: (line 1) holds the private key the secret search found at acme/chain-donations: src/signer.ts:1; no file may ship a key value the search found (value-aware seal sweep)";
+
+/// The refusal a server answers a send route with when the text holds a found key value.
+pub(crate) fn key_value_refusal_body() -> serde_json::Value {
+    serde_json::json!({
+        "ok": false,
+        "refused": "key_values",
+        "gate": "key_values",
+        "message": KEY_VALUE_SENTENCE,
+        "error": KEY_VALUE_SENTENCE,
+        "problems": [{ "file": "The comment", "location": "(line 1)", "message": "holds the private key" }],
+    })
+}
+
 /// `text` as the page's HTML carries it (the server-side renderer escapes an apostrophe).
 pub(crate) fn escaped(text: &str) -> String {
     text.replace('&', "&#38;")
