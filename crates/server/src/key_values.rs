@@ -230,7 +230,7 @@ pub struct FoundKeyValues {
 #[derive(Clone)]
 enum FoundSource {
     /// The app's stores.
-    App(crate::AppState),
+    App(Box<crate::AppState>),
     /// Fixed records `(where the record is, record)`, for tests of the primitives.
     #[cfg(test)]
     Records(Vec<(String, KeyValueRecord)>),
@@ -240,7 +240,7 @@ impl FoundKeyValues {
     /// The lists `state` holds.
     pub fn of(state: &crate::AppState) -> Self {
         Self {
-            source: FoundSource::App(state.clone()),
+            source: FoundSource::App(Box::new(state.clone())),
         }
     }
 
