@@ -156,6 +156,13 @@ pub struct AgentRepoFigure {
     /// The registry has no prices for the Finder model, so the figure uses the default finder
     /// model's prices.
     pub default_prices: bool,
+    /// This repository's share of the group review and its fix stage (#891), priced by the run
+    /// estimate's arithmetic over the sites it expects for the files read
+    /// ([`super::agent_later_stages`]). `None` when the stage could not be priced (its model has
+    /// no list price, or the repository's rule choice is not known yet): the screen then says the
+    /// stage is not in the figure, never that it is free.
+    pub group_review_usd: Option<f64>,
+    pub fix_usd: Option<f64>,
 }
 
 /// The Agent finder's estimate as the screen shows it.
@@ -170,8 +177,11 @@ pub struct AgentEstimateText {
     pub model_line: String,
     /// "3 pieces, 1 joints call".
     pub calls: String,
-    /// The one line that says the other stages are extra.
-    pub extra: &'static str,
+    /// What the figure holds, stage by stage: "Finder stage about $4.20, group review about $0.31,
+    /// fix stage about $0.85." A stage that could not be priced says "not priced".
+    pub stages: String,
+    /// The line that names what the figure leaves out: the stages it cannot price.
+    pub extra: String,
     /// What the figure is priced on ([`AGENT_ESTIMATE_BASIS`]).
     pub basis: &'static str,
     /// One line for each repository, only when there are several.
@@ -179,10 +189,19 @@ pub struct AgentEstimateText {
 }
 
 /// The label over the Agent finder's figure.
-pub const AGENT_ESTIMATE_LABEL: &str = "Estimated cost of the finder stage";
+pub const AGENT_ESTIMATE_LABEL: &str = "Estimated cost";
 
-/// The line that keeps the figure honest: it is the finder stage only.
-pub const AGENT_ESTIMATE_EXTRA: &str = "Other stages are extra.";
+/// The line that keeps the figure honest: the stages it does not price, whose calls are known only
+/// once the finder has named its findings.
+pub const AGENT_ESTIMATE_EXTRA: &str =
+    "The rule fit judge and the duplicate check are extra and are not in the figure.";
+
+/// The sentence for a stage after the finder that could not be priced (#891).
+pub fn agent_stage_not_priced(stage: &str) -> String {
+    format!(
+        "The {stage} is not in the figure: its model has no list price or the rules are not chosen yet."
+    )
+}
 
 /// What the Agent finder's figure is priced on (GitHub #336).
 pub const AGENT_ESTIMATE_BASIS: &str =
@@ -234,16 +253,32 @@ pub fn agent_estimate_view(
         };
         return AgentEstimateView::Unavailable(agent_estimate_unavailable(&reason));
     }
-    let expected: f64 = figures.iter().map(|f| f.expected_usd).sum();
+    let finder: f64 = figures.iter().map(|f| f.expected_usd).sum();
+    // A stage is priced when every repository's share of it is.
+    let group_review: Option<f64> = figures.iter().map(|f| f.group_review_usd).sum();
+    let fix: Option<f64> = figures.iter().map(|f| f.fix_usd).sum();
+    let repo_usd = |f: &AgentRepoFigure| {
+        f.expected_usd + f.group_review_usd.unwrap_or(0.0) + f.fix_usd.unwrap_or(0.0)
+    };
+    let expected: f64 = figures.iter().map(repo_usd).sum();
     let pieces: usize = figures.iter().map(|f| f.pieces).sum();
     let joints: usize = figures.iter().map(|f| f.joints_calls).sum();
+    let stage = |usd: Option<f64>| usd.map_or("not priced".to_string(), |v| format!("about {}", money(v)));
+    let mut extra: Vec<String> = Vec::new();
+    if group_review.is_none() {
+        extra.push(agent_stage_not_priced("group review"));
+    }
+    if fix.is_none() {
+        extra.push(agent_stage_not_priced("fix stage"));
+    }
+    extra.push(AGENT_ESTIMATE_EXTRA.to_string());
     let mut repo_lines = Vec::new();
     if figures.len() + unreadable.len() > 1 {
         for f in figures {
             repo_lines.push(format!(
                 "{}: about {}, {}",
                 f.repo,
-                money(f.expected_usd),
+                money(repo_usd(f)),
                 plural(f.pieces, "piece", "pieces")
             ));
         }
@@ -268,7 +303,13 @@ pub fn agent_estimate_view(
             plural(pieces, "piece", "pieces"),
             plural(joints, "joints call", "joints calls")
         ),
-        extra: AGENT_ESTIMATE_EXTRA,
+        stages: format!(
+            "Finder stage about {}, group review {}, fix stage {}.",
+            money(finder),
+            stage(group_review),
+            stage(fix)
+        ),
+        extra: extra.join(" "),
         basis: AGENT_ESTIMATE_BASIS,
         repo_lines,
     })
@@ -330,6 +371,8 @@ mod tests {
             high_usd: usd * 1.8,
             less_certain: false,
             default_prices: false,
+            group_review_usd: Some(0.3),
+            fix_usd: Some(0.5),
         }
     }
 
@@ -366,15 +409,21 @@ mod tests {
         assert!(!incremental_flag(ProjectFinder::Engine, true));
     }
 
+    /// #891: the Agent finder's figure is the finder stage, the group review and the fix stage,
+    /// and it names what it does not price.
     #[test]
-    fn the_agent_estimate_says_the_finder_stage_and_that_the_others_are_extra() {
+    fn the_agent_estimate_prices_the_group_review_and_the_fix_stage_and_names_what_is_extra() {
         let AgentEstimateView::Figure(text) =
             agent_estimate_view(&[figure("acme/api", 3, 1, 4.2)], &[], "Claude Opus 5.5")
         else {
             panic!("a figure was given");
         };
-        assert_eq!(text.label, "Estimated cost of the finder stage");
-        assert_eq!(text.value, "about $4.20");
+        assert_eq!(text.label, "Estimated cost");
+        assert_eq!(text.value, "about $5.00");
+        assert_eq!(
+            text.stages,
+            "Finder stage about $4.20, group review about $0.30, fix stage about $0.50."
+        );
         // The figure is priced for the chosen model, and the screen names it. No range is shown.
         assert_eq!(
             text.model_line,
@@ -382,12 +431,44 @@ mod tests {
         );
         assert!(!text.model_line.contains("most likely"));
         assert_eq!(text.calls, "3 pieces, 1 joints call");
-        assert_eq!(text.extra, "Other stages are extra.");
+        assert_eq!(
+            text.extra,
+            "The rule fit judge and the duplicate check are extra and are not in the figure."
+        );
         assert!(text.repo_lines.is_empty(), "one repository needs no list");
-        let all = format!("{} {} {}", text.value, text.calls, text.extra);
+        // The finder's own words, never the engine's. The extra line names the rule fit judge,
+        // an agent finder stage, so it is checked word for word above instead.
+        let all = format!("{} {} {}", text.value, text.calls, text.stages);
         for engine_word in ["token", "pass", "rule"] {
             assert!(!all.contains(engine_word), "{engine_word}: {all}");
         }
+    }
+
+    /// #891: a stage after the finder that could not be priced is named as not priced and left
+    /// out of the figure, never shown as free.
+    #[test]
+    fn a_later_stage_that_cannot_be_priced_is_named_and_left_out_never_free() {
+        let mut unpriced = figure("acme/api", 3, 1, 4.2);
+        unpriced.group_review_usd = None;
+        let AgentEstimateView::Figure(text) = agent_estimate_view(
+            &[unpriced, figure("acme/web", 1, 0, 1.0)],
+            &[],
+            "Claude Opus 5.5",
+        ) else {
+            panic!("a figure was given");
+        };
+        // 4.2 + 0.5 and 1.0 + 0.3 + 0.5: the unpriced share is not counted.
+        assert_eq!(text.value, "about $6.50");
+        assert!(text.stages.contains("group review not priced"), "{}", text.stages);
+        assert!(text.stages.contains("fix stage about $1.00"), "{}", text.stages);
+        assert!(
+            text.extra
+                .starts_with("The group review is not in the figure: its model has no list price"),
+            "{}",
+            text.extra
+        );
+        assert_eq!(text.repo_lines[0], "acme/api: about $4.70, 3 pieces");
+        assert_eq!(text.repo_lines[1], "acme/web: about $1.80, 1 piece");
     }
 
     /// GitHub #715: a Finder model with too few recorded runs of its own is priced on the runs of
@@ -449,7 +530,7 @@ mod tests {
         ) else {
             panic!("figures were given");
         };
-        assert_eq!(text.value, "about $5.00");
+        assert_eq!(text.value, "about $6.60");
         assert_eq!(text.calls, "3 pieces, 1 joints call");
         assert_eq!(text.repo_lines.len(), 3, "{:?}", text.repo_lines);
         assert!(text.repo_lines[2].contains("acme/old"));
@@ -496,6 +577,7 @@ mod tests {
             AGENT_ESTIMATE_UNAVAILABLE.to_string(),
             AGENT_ESTIMATE_LABEL.to_string(),
             AGENT_ESTIMATE_EXTRA.to_string(),
+            agent_stage_not_priced("group review"),
             AGENT_ESTIMATE_BASIS.to_string(),
             engine_basis_line("batch").to_string(),
             engine_basis_line("parallel").to_string(),

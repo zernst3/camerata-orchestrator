@@ -249,6 +249,7 @@ fn run_flags(backend: ProjectBackend) -> RunFlags {
         deep: false,
         backend,
         terse_output: true,
+        efforts: crate::scan::RunEfforts::default(),
     }
 }
 

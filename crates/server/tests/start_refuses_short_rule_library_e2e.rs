@@ -448,6 +448,7 @@ async fn the_plan_refuses_a_short_rule_library_for_the_engine_finder_too() {
         incremental: false,
         client_engagement: false,
         start_warnings: Vec::new(),
+        stage_efforts: camerata_api_types::limits::StageEfforts::default(),
     })
     .await
     .unwrap_err();
