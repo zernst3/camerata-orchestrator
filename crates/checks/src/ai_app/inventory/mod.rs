@@ -75,7 +75,8 @@ use std::collections::BTreeMap;
 /// Version 2 (#786): [`Runtime`] gained `worker`.
 /// Version 3 (#836): [`Operation`] gained `image`, `speech`, `transcription`, `translation` and
 /// `moderation`.
-pub const SCHEMA_VERSION: u32 = 3;
+/// Version 4 (#998): [`Operation`] gained `video` and `ocr`.
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// The language of the file a call site is in. The extractors cover these three (#458).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -115,6 +116,12 @@ pub enum Operation {
     /// Classify content against a provider's safety categories (#836).
     #[serde(rename = "moderation")]
     Moderation,
+    /// Make a video from a prompt or an image (#998).
+    #[serde(rename = "video")]
+    Video,
+    /// Read the text and layout of a document or an image (#998).
+    #[serde(rename = "ocr")]
+    Ocr,
 }
 
 /// One model call site and every fact the code shows about it.

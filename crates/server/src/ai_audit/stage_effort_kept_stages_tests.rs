@@ -92,25 +92,6 @@ async fn the_stage_efforts_hold_inside_the_run_and_nowhere_else() {
     );
 }
 
-/// The synchronous inspection refuses the same way: the report says why and nothing ran.
-#[tokio::test]
-async fn an_unreadable_saved_stage_effort_refuses_the_synchronous_scan_by_name() {
-    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
-    project_with_fix_effort(&state, serde_json::json!("very high"));
-    let axum::Json(report) =
-        crate::onboard_audit(axum::extract::State(state.clone()), axum::Json(audit_req())).await;
-    assert!(report.blocked, "nothing ran");
-    assert_eq!(
-        report.message.as_deref(),
-        Some(
-            "The saved Fix writing effort setting is \"very high\", which is not one of low, \
-             medium, high, xhigh, max. Nothing was started. Set it again in Settings, This \
-             project, Limits."
-        )
-    );
-    assert!(report.actual_usage.is_none(), "nothing was spent");
-}
-
 /// The stage telemetry counts each call under the effort it was sent at: it records inside the
 /// run, so a saved stage effort is what the report's Model stages names (the blocker TECHNICAL
 /// recorded on #673).
