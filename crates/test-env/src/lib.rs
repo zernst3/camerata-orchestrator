@@ -372,3 +372,4 @@ mod tests {
         }
     }
 }
+// CI light set proof (#1047); this branch is never merged.
