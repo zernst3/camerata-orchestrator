@@ -1,11 +1,13 @@
 //! The key-value check's guards (#1005 review round 1): a project's exclusion list that now
-//! leaves out a file the inspection read refuses the check. Every value is made up at runtime by
+//! leaves out a file the inspection read refuses the check, and every refusal the route and the
+//! check make is held by a test that writes nothing. Every value is made up at runtime by
 //! `camerata_secrets::fixtures`; a failing assertion never prints text that may hold one.
 
 use axum::http::StatusCode;
 use camerata_secrets::fixtures::wallet_hex_key;
 
 use super::tests::{assert_refused_and_nothing_written, files_with_a_key, state_of, Saved, REPO};
+use crate::key_values::{KeyValueRecord, RunKeyValues};
 use crate::scan_ledger::{SkipReason, SkippedFile, SKIPPED_FILES_LISTED_PER_REASON};
 
 /// The file of [`files_with_a_key`] that holds the key, repo-relative.
@@ -54,9 +56,20 @@ fn excluded_then(saved: &Saved, paths: &[&str], total: usize) {
     });
 }
 
+/// The bytes of the project's saved inspection file.
+fn saved_file(saved: &Saved) -> Vec<u8> {
+    let path = saved
+        .state
+        .inspections
+        .file_for(&saved.project_id)
+        .expect("a file store");
+    std::fs::read(path).expect("the file reads")
+}
+
 // ── Must-fix 1: an exclusion list that now leaves out a file the inspection read ──────────────
 
 #[tokio::test]
+#[serial_test::serial(key_value_check)]
 async fn a_file_excluded_now_that_the_inspection_read_refuses_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(41)));
     // The inspection read the key file. Afterwards its folder goes on the exclusion list, so the
@@ -71,6 +84,7 @@ async fn a_file_excluded_now_that_the_inspection_read_refuses_and_writes_nothing
 }
 
 #[tokio::test]
+#[serial_test::serial(key_value_check)]
 async fn a_file_excluded_then_and_still_excluded_now_lets_the_check_through() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(42)));
     excluded_then(&saved, &[KEY_FILE], 1);
@@ -85,6 +99,7 @@ async fn a_file_excluded_then_and_still_excluded_now_lets_the_check_through() {
 
 /// A file excluded then and read now only records more: harmless, so the check goes ahead.
 #[tokio::test]
+#[serial_test::serial(key_value_check)]
 async fn a_file_excluded_then_and_read_now_lets_the_check_through() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(43)));
     excluded_then(&saved, &[KEY_FILE], 1);
@@ -97,6 +112,7 @@ async fn a_file_excluded_then_and_read_now_lets_the_check_through() {
 /// The inspection named only the first files it left out: a file excluded now that is not among
 /// them may or may not have been read, so the check cannot tell and refuses.
 #[tokio::test]
+#[serial_test::serial(key_value_check)]
 async fn a_cut_list_of_excluded_files_that_cannot_tell_refuses_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(44)));
     excluded_then(
@@ -112,4 +128,157 @@ async fn a_cut_list_of_excluded_files_that_cannot_tell_refuses_and_writes_nothin
          inspection read it",
     )
     .await;
+}
+
+// ── Must-fix 2: every refusal the route and the check make, each writing nothing ─────────────
+
+#[tokio::test]
+#[serial_test::serial(key_value_check)]
+async fn an_inspection_that_read_uncommitted_changes_refuses_and_writes_nothing() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(45)));
+    resave(&saved, |report| {
+        report.provenance.audited_refs[0].dirty = true
+    });
+    assert_refused_and_nothing_written(&saved, "read it with uncommitted changes").await;
+}
+
+/// The guard that stops the check from replacing a run's own record.
+#[tokio::test]
+#[serial_test::serial(key_value_check)]
+async fn an_inspection_with_its_runs_own_record_is_not_checked_and_its_file_is_unchanged() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(46)));
+    let record = RunKeyValues::start().into_record();
+    assert!(
+        matches!(record, KeyValueRecord::Recorded { backfill: None, .. }),
+        "a run's record: {}",
+        state_of(&record)
+    );
+    resave(&saved, |report| report.ledger.record_key_values(record));
+    let before = saved_file(&saved);
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::CONFLICT, "the check answered: {body}");
+    assert!(
+        body.contains("already has the key-value record its run made"),
+        "the sentence does not say why: {body}"
+    );
+    assert!(
+        saved_file(&saved) == before,
+        "the saved inspection file changed"
+    );
+    assert!(
+        matches!(
+            saved.record(),
+            KeyValueRecord::Recorded { backfill: None, .. }
+        ),
+        "the run's record was replaced: {}",
+        state_of(&saved.record())
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(key_value_check)]
+async fn an_inspection_that_read_no_client_file_is_not_checked_and_writes_nothing() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(47)));
+    resave(&saved, |report| {
+        report.ledger.record_key_values(KeyValueRecord::NotSearched)
+    });
+    let before = saved_file(&saved);
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::CONFLICT, "the check answered: {body}");
+    assert!(
+        body.contains("read no client file"),
+        "the sentence does not say why: {body}"
+    );
+    assert!(
+        saved_file(&saved) == before,
+        "the saved inspection file changed"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(key_value_check)]
+async fn a_running_inspection_of_the_project_refuses_the_check_and_writes_nothing() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(48)));
+    let _running = saved
+        .state
+        .jobs
+        .create("audit", Some(saved.project_id.clone()));
+    let before = saved_file(&saved);
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::CONFLICT, "the check answered: {body}");
+    assert!(
+        body.contains("An inspection of this project is running"),
+        "the sentence does not say why: {body}"
+    );
+    assert!(
+        saved_file(&saved) == before,
+        "the saved inspection file changed"
+    );
+    assert_eq!(
+        state_of(&saved.record()),
+        "saved before recording",
+        "a record was written"
+    );
+}
+
+/// A newer inspection saved while the check ran: the record is for an inspection that is no
+/// longer the latest, so it is written nowhere.
+#[tokio::test]
+#[serial_test::serial(key_value_check)]
+async fn a_record_for_an_inspection_that_is_no_longer_the_latest_is_written_nowhere() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(49)));
+    let before = saved_file(&saved);
+    let record = RunKeyValues::start().into_record();
+
+    let written = saved
+        .state
+        .record_backfilled_key_values(&saved.project_id, "2026-11-01T08:00:00Z", &record)
+        .expect("no write error");
+    assert!(!written, "a record was saved for another inspection");
+    assert!(
+        saved_file(&saved) == before,
+        "the saved inspection file changed"
+    );
+    assert_eq!(
+        state_of(&saved.record()),
+        "saved before recording",
+        "a record was written"
+    );
+}
+
+/// A record that cannot be read is made again by the check, and the export then passes.
+#[tokio::test]
+#[serial_test::serial(key_value_check)]
+async fn an_unreadable_record_is_replaced_by_the_checks_record_and_the_export_passes() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(50)));
+    resave(&saved, |report| {
+        report.ledger.record_key_values(KeyValueRecord::Unreadable {
+            reason: "the record's digests did not load".to_string(),
+        })
+    });
+    let (status, _) = saved.triage_log().await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "refused before the check"
+    );
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    assert!(
+        matches!(
+            saved.record_on_disk(),
+            KeyValueRecord::Recorded {
+                backfill: Some(_),
+                ..
+            }
+        ),
+        "the saved record is not the check's: {}",
+        state_of(&saved.record_on_disk())
+    );
+    let (status, _) = saved.triage_log().await;
+    assert_eq!(status, StatusCode::OK, "the triage log is still refused");
 }
