@@ -5659,7 +5659,7 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   every other call's wait. The wait sits on the run's model seam
   (`crates/server/src/network_wait.rs`, `run_model_seam`), so the finder, the fix stage, the clone
   check and the batch seam all wait the same way; the agent finder's own wire follows the same steps
-  (`agent_finder/api_agent.rs`, the network steps of `RetryPolicy::AGENT_FINDER`). Three surfaces build that seam, each with its own
+  (`agent_finder/api_agent.rs`, the network steps of `RetryPolicy::AGENT_FINDER`). Two surfaces build that seam, each with its own
   `operator_stop::RunControl` in scope (`with_run_control`) for the audit and for the stages after
   it (rule fit, group reviewer, possible-duplicate check): `camerata inspect`, the app's scan job
   (`start_audit_job`); the synchronous `POST /api/onboard/audit` built it too (#699) until #829
@@ -8628,7 +8628,7 @@ The release gate's check that every critical row has a reviewer decision reads e
 
 ## 6m-1. Dependency scope and development-only severity (#692)
 
-`dep_scope::settle_dependency_scopes` runs immediately before `settle_dependency_upgrades` at each of its three call sites (the two scan paths in `lib.rs` and the recheck), so the Fixes are grouped, ordered and counted from the lowered severity. It asks no model and makes no network call, reads only the inspected folder (a link or a path outside it is never followed) and is repeatable.
+`dep_scope::settle_dependency_scopes` runs immediately before `settle_dependency_upgrades` at each of its two call sites (`ScanReport::settle_for_the_app` at the end of the app's scan job and the recheck), so the Fixes are grouped, ordered and counted from the lowered severity. It asks no model and makes no network call, reads only the inspected folder (a link or a path outside it is never followed) and is repeatable.
 
 **Scope** is stored on each `DEP-AUDIT-1` row as the `dep_scope` capture (`production`, `development`, `unknown`). The rule is that development is proved or the row is unknown. Per lockfile: `package-lock.json` and `npm-shrinkwrap.json` by the entry's `dev` flag (v2 and v3 `packages`, v1 `dependencies`); `devOptional` is production (a dev dependency that is also an optional dependency of a production package still installs without dev). A coordinate the lockfile does not list is production when the `package.json`'s `dependencies` names it and unknown otherwise; the manifest never proves development. Classic `yarn.lock` uses the tree the #610 reader builds, split by the manifests' sections: production when any direct `dependencies` entry reaches it, development only when every reaching entry is development (unknown beats development in `Scope::merge`), and the whole file is unknown when `reach.complete` is false (a workspace member listed and not read). `Cargo.lock`: each local lock package (no `source`) must have its own `Cargo.toml` read (the root and its plain or `dir/*` members), each of its lock dependencies must be named in that manifest's `[dependencies]`, `[build-dependencies]` (production) or `[dev-dependencies]` (development), with `package = "x"` renames and `workspace = true` entries resolved through `[workspace.dependencies]`; otherwise the whole lockfile is unknown. Graph walk from the production roots then the development roots, production winning. `pubspec.lock`: `direct main` is production, `direct dev` is unknown (it reflects only the root pubspec and the lockfile has no tree), a transitive package is production only when the lockfile has no `direct dev` entry. A package installed in several places is production when any place ships it. Any other lockfile, or one that cannot be read, is unknown. A stored `dep_scope` is used only when no lockfile or manifest can be read at all (the index is `None`); when something was read, the fresh answer wins, unknown included, and a row an earlier read lowered returns to its original severity.
 
@@ -8869,7 +8869,7 @@ carries a fit the run does not record.
 
 **Where it runs.**
 
-* **An inspection** (`camerata inspect`, and both scan paths of the app): on the final rows, right
+* **An inspection** (`camerata inspect` and the app's scan job): on the final rows, right
   before the group reviewer, whenever the AI review ran.
 * **A recheck of a saved run** (`--recheck-saved`, section 6k): before the final checks. Without a
   flag it applies the engine's match and the recorded decisions and makes **no call**; ids with no
@@ -9315,7 +9315,7 @@ A pending slot is a month whose slot time is at or before `now`, after `counting
 
 **Is launchd running it (#1002).** A file that matches is not proof the job runs: launchd may have let it go (`launchctl bootout`, a refusal at login, a file copied in by hand). So on every view, when the drift check says `Matches`, `SchedulerHost::view` asks launchd through the same `Launchd` seam install and remove use (`is_loaded`, production `launchctl print gui/<uid>/<label>` with its 20 second limit). Listed reads Installed (Pass). Not listed reads `NotLoaded`, Blocked: "The entry file is there but launchd is not running it, so scheduled inspections run only while Camerata is open." with **Show entry**, **Reinstall** and **Remove**; Reinstall needs no bootout (launchd lists nothing) and registers the file again. A question that fails reads `LaunchdUnanswered`, Blocked: "Camerata could not ask launchd whether it is running the entry." with the same buttons and the reason under the row (`launchd_error`, "launchd did not answer: <reason>."). A row that reads Pass is never a guess. A missing file and an out of date one are judged from the file alone and launchd is not asked, since they are already Not installed or Blocked. The answer an install or a removal returns is a view too, so it also asks.
 
-**The row and its routes.** `camerata_api_types::scheduler_entry` holds the routes, the states (`NotMac`, `NotInstalled`, `Installed`, `ProgramGone`, `Differs`), each state's status, sentence and buttons, the dialog's words and the shapes, shared by the server and the app.
+**The row and its routes.** `camerata_api_types::scheduler_entry` holds the routes, the states (`NotMac`, `NotInstalled`, `Installed`, `ProgramGone`, `Differs`, `NotLoaded` and `LaunchdUnanswered`), each state's status, sentence and buttons, the dialog's words and the shapes, shared by the server and the app.
 
 | Route | What it does |
 |---|---|

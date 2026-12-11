@@ -268,8 +268,9 @@ The other forms a secret takes stay out as well:
   look-alike and an added mark in the same name (`prod∙se҃crets.exs`) and a look-alike letter
   with a mark on it (`secᎡ҃ets.yml`) still leave it out. A name written in Chinese, Japanese,
   Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
-  rule, for up to six runs of unreadable characters (characters side by side). Above that the
-  name cannot be read every way and is left out as unsure: a long Russian or Greek name, or a
+  rule, for up to six runs of unreadable characters (characters side by side) whose readings
+  number at most 16,384 (longer runs need more readings, so five runs of four characters are
+  already past it). Above that the name cannot be read every way and is left out as unsure: a long Russian or Greek name, or a
   name in one of those scripts with seven or more separated words, stays out, is named in the run
   record and can be opted in.
 - **Hard links.** A file with more than one name stays out, because its other name may be a

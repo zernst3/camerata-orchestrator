@@ -161,7 +161,7 @@ async fn an_ai_only_audit_job_provisions_typst_before_any_model_call() {
     assert!(!fx.tooling.join("pinned").exists(), "nothing was installed");
 }
 
-/// The one computation both app paths call: the deterministic pass's tools only when it runs, and
+/// The one computation the app's scan job calls: the deterministic pass's tools only when it runs, and
 /// the PDF report's Typst either way.
 #[test]
 #[serial_test::serial(process_env)]
