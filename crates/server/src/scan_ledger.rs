@@ -1499,23 +1499,34 @@ impl SkippedTotals {
     }
 
     fn add(&mut self, reason: SkipReason) {
+        *self.count_of(reason) += 1;
+    }
+
+    /// Take one file off `reason`'s count (a file a later stage names under another reason).
+    fn remove(&mut self, reason: SkipReason) {
+        let count = self.count_of(reason);
+        *count = count.saturating_sub(1);
+    }
+
+    /// The count `reason` adds to.
+    fn count_of(&mut self, reason: SkipReason) -> &mut usize {
         match reason {
-            SkipReason::Oversize => self.oversize += 1,
-            SkipReason::BeyondFileCap => self.beyond_file_cap += 1,
-            SkipReason::NotText => self.not_text += 1,
-            SkipReason::ExcludedByAgreement => self.excluded_by_agreement += 1,
-            SkipReason::LongLine => self.long_line += 1,
-            SkipReason::TooDeeplyNested => self.too_deeply_nested += 1,
-            SkipReason::Generated => self.generated += 1,
-            SkipReason::GeneratedUnsearched => self.generated_unsearched += 1,
-            SkipReason::NotInspectedType => self.not_inspected_type += 1,
-            SkipReason::NotInspectedVersionsOnly => self.not_inspected_versions_only += 1,
-            SkipReason::SmartContract => self.smart_contract += 1,
-            SkipReason::UnrecognizedType => self.unrecognized_type += 1,
-            SkipReason::BinaryFile => self.binary_file += 1,
-            SkipReason::ExcludedNeverRead => self.excluded_never_read += 1,
-            SkipReason::Symlink => self.symlink += 1,
-            SkipReason::NameNotText => self.name_not_text += 1,
+            SkipReason::Oversize => &mut self.oversize,
+            SkipReason::BeyondFileCap => &mut self.beyond_file_cap,
+            SkipReason::NotText => &mut self.not_text,
+            SkipReason::ExcludedByAgreement => &mut self.excluded_by_agreement,
+            SkipReason::LongLine => &mut self.long_line,
+            SkipReason::TooDeeplyNested => &mut self.too_deeply_nested,
+            SkipReason::Generated => &mut self.generated,
+            SkipReason::GeneratedUnsearched => &mut self.generated_unsearched,
+            SkipReason::NotInspectedType => &mut self.not_inspected_type,
+            SkipReason::NotInspectedVersionsOnly => &mut self.not_inspected_versions_only,
+            SkipReason::SmartContract => &mut self.smart_contract,
+            SkipReason::UnrecognizedType => &mut self.unrecognized_type,
+            SkipReason::BinaryFile => &mut self.binary_file,
+            SkipReason::ExcludedNeverRead => &mut self.excluded_never_read,
+            SkipReason::Symlink => &mut self.symlink,
+            SkipReason::NameNotText => &mut self.name_not_text,
         }
     }
 }
@@ -2341,6 +2352,65 @@ impl ScanLedger {
     /// read cannot be shown to have read the right thing.
     pub fn input(&self) -> &ScanInputFacts {
         &self.input
+    }
+
+    /// Name a file a stage after the walk read from disk and refused for its TOML depth
+    /// (`camerata_ai_detect::toml_guard`, #990): the runtime audit's version files and the
+    /// dependency scope's Cargo files, which can sit where the walk never names a file (a
+    /// lockfile, a vendored or build folder). Never silent, and never twice:
+    ///
+    /// - a file already named keeps its row, except one named as a file whose declared versions
+    ///   are checked, which is then not true: its row moves to [`SkipReason::TooDeeplyNested`];
+    /// - a new file is counted, and named while the reason is under
+    ///   [`SKIPPED_FILES_LISTED_PER_REASON`] (after the rows of every repo, before the binary and
+    ///   unrecognized-type rows, as `SkippedFileList::finish` orders them), counted as one more not
+    ///   named after.
+    ///
+    /// A file past the list's bound under another reason is not visible here, so it could be
+    /// counted twice; the bound is a thousand files per reason.
+    pub fn record_too_deep_read(&mut self, repo: &str, path: &str, bytes: Option<u64>) {
+        let input = &mut self.input;
+        if let Some(row) = input
+            .skipped_files
+            .iter_mut()
+            .find(|s| s.repo == repo && s.path == path)
+        {
+            if row.reason == SkipReason::NotInspectedVersionsOnly {
+                input.skipped_totals.remove(row.reason);
+                input.skipped_totals.add(SkipReason::TooDeeplyNested);
+                row.reason = SkipReason::TooDeeplyNested;
+            }
+            return;
+        }
+        input.skipped_totals.add(SkipReason::TooDeeplyNested);
+        let named = input
+            .skipped_files
+            .iter()
+            .filter(|s| s.reason == SkipReason::TooDeeplyNested)
+            .count();
+        if named >= SKIPPED_FILES_LISTED_PER_REASON {
+            input.skipped_beyond_cap_total += 1;
+            return;
+        }
+        let at = input
+            .skipped_files
+            .iter()
+            .position(|s| {
+                matches!(
+                    s.reason,
+                    SkipReason::BinaryFile | SkipReason::UnrecognizedType
+                )
+            })
+            .unwrap_or(input.skipped_files.len());
+        input.skipped_files.insert(
+            at,
+            SkippedFile {
+                repo: repo.to_string(),
+                path: path.to_string(),
+                reason: SkipReason::TooDeeplyNested,
+                bytes,
+            },
+        );
     }
 
     /// Record the sealed row set's path hygiene. Called from
@@ -3773,6 +3843,9 @@ fn merge_rule_entries(
 
 #[cfg(test)]
 mod scope_tests;
+
+#[cfg(test)]
+mod too_deep_read_tests;
 
 #[cfg(test)]
 mod finder_rule_index_tests;

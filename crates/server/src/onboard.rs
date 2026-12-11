@@ -2793,6 +2793,7 @@ pub async fn audit_repos_with_llm_controlled(
                     long_line_contents,
                     skipped_too_deep,
                     too_deep_contents,
+                    too_deep_on_disk,
                     skipped_sizes,
                     matched_patterns,
                     file_cap,
@@ -3059,7 +3060,10 @@ pub async fn audit_repos_with_llm_controlled(
                         not_text: skipped_unreadable,
                         excluded_by_agreement,
                         long_line: skipped_long_line,
-                        too_deeply_nested: skipped_too_deep,
+                        too_deeply_nested: skipped_too_deep
+                            .into_iter()
+                            .chain(too_deep_on_disk)
+                            .collect(),
                         generated,
                         symlink: symlinks,
                         name_not_text: names_not_text,

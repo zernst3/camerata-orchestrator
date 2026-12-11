@@ -699,7 +699,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    `pyproject.toml` or any other `.toml`) nested more than 32 levels deep is treated the same way:
    no real manifest nests that deep, and reading one could stop the inspection, so it is not read,
    listed as "nested more than 32 levels deep, too deep to read safely" before the start and under
-   Coverage, and still searched for secrets. Add the file to Excluded by agreement if you want it
+   Coverage, and still searched for secrets. A lockfile (`Cargo.lock`, `poetry.lock`, `uv.lock`)
+   or a `Pipfile` nested that deep is listed with the same reason, because the dependency checks
+   that read it cannot read it either; a `Pipfile` is then not listed as a file whose declared
+   versions are checked. Add the file to Excluded by agreement if you want it
    left alone completely; it is then never opened. Searching holds for a file up to 20 MB, and for 200 MB of such files in all in one run (the secret search budget): files are searched in path order, and a file that does not fit in what is left of the budget is checked by name only, with its own warning before the start. Coverage
    counts these files in one sentence ("4 files were
    not read for the inspection: ...") and then says how many of them were still searched for

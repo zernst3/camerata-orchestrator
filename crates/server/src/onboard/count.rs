@@ -271,6 +271,12 @@ fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup>
     let (plain, versions, smart_contract) =
         super::files::split_not_inspected(&extracted.not_inspected);
     let (binary, unrecognized) = super::files::split_unrecognized(&extracted.unrecognized);
+    let too_deep: Vec<String> = extracted
+        .skipped_too_deep
+        .iter()
+        .chain(&extracted.too_deep_on_disk)
+        .cloned()
+        .collect();
     [
         (
             SkipReason::ExcludedByAgreement,
@@ -280,7 +286,7 @@ fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup>
         (SkipReason::BeyondFileCap, &extracted.skipped_beyond_cap),
         (SkipReason::NotText, &extracted.skipped_unreadable),
         (SkipReason::LongLine, &extracted.skipped_long_line),
-        (SkipReason::TooDeeplyNested, &extracted.skipped_too_deep),
+        (SkipReason::TooDeeplyNested, &too_deep),
         (SkipReason::Generated, &extracted.generated),
         (SkipReason::NotInspectedType, &plain),
         (SkipReason::NotInspectedVersionsOnly, &versions),

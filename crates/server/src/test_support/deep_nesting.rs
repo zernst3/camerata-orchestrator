@@ -61,6 +61,38 @@ pub fn deep_cargo_manifest() -> String {
     )
 }
 
+/// A top-level key holding `depth` nested inline tables (`deep = {a = {a = ... 1}}`), the shape
+/// that costs the `toml` parser the most stack per level (about 21 KB in a debug build, #990). Its
+/// depth as the TOML depth check counts it is `depth`.
+pub fn toml_inline_tables(depth: usize) -> String {
+    format!("deep = {}1{}\n", "{a = ".repeat(depth), "}".repeat(depth))
+}
+
+/// A top-level key holding `depth` nested inline arrays (`deep = [[[...1...]]]`).
+pub fn toml_inline_arrays(depth: usize) -> String {
+    format!("deep = {}1{}\n", "[".repeat(depth), "]".repeat(depth))
+}
+
+/// A `Cargo.toml` whose deepest value is [`toml_inline_tables`]`(depth)`, ahead of a plain
+/// `[package]` table.
+pub fn cargo_manifest_with_inline_tables(depth: usize) -> String {
+    format!(
+        "{}\n[package]\nname = \"acme-three\"\nversion = \"0.1.0\"\n",
+        toml_inline_tables(depth)
+    )
+}
+
+/// A `pyproject.toml` whose deepest value is [`toml_inline_tables`]`(depth)`, ahead of a
+/// `[project]` table that declares a Python version and Django (so stack detection, the dead code
+/// checks and the runtime audit all have something to read in it).
+pub fn pyproject_with_inline_tables(depth: usize) -> String {
+    format!(
+        "{}\n[project]\nname = \"acme-three\"\nrequires-python = \">=3.11\"\n\
+         dependencies = [\"django>=4.2\"]\n",
+        toml_inline_tables(depth)
+    )
+}
+
 /// Write [`deep_rust_source`] to [`DEEP_RUST_FILE`] in the git repository at `repo` and commit it,
 /// so the scan sees it as part of the checkout.
 pub fn add_deep_rust_file(repo: &Path) {
@@ -120,5 +152,22 @@ mod tests {
         );
         assert!(nesting::parseable(SourceLang::Rust, &at_limit));
         const { assert!(STACK_TEST_BRACE_DEPTH <= nesting::MAX_RUST_NESTING / 2) };
+    }
+
+    /// The TOML helpers are as deep as they say, and the at-limit manifests are what the depth
+    /// check lets through.
+    #[test]
+    fn the_toml_helpers_are_as_deep_as_they_say() {
+        use camerata_ai_detect::toml_guard::{toml_depth, within_limit, MAX_TOML_NESTING};
+        assert_eq!(toml_depth(&toml_inline_tables(7)), 7);
+        assert_eq!(toml_depth(&toml_inline_arrays(7)), 7);
+        for at_limit in [
+            cargo_manifest_with_inline_tables(MAX_TOML_NESTING),
+            pyproject_with_inline_tables(MAX_TOML_NESTING),
+        ] {
+            assert_eq!(toml_depth(&at_limit), MAX_TOML_NESTING, "{at_limit}");
+            assert!(within_limit(&at_limit));
+        }
+        assert!(!within_limit(&toml_inline_arrays(MAX_TOML_NESTING + 1)));
     }
 }

@@ -159,7 +159,16 @@ pub struct Detected {
     pub declarations: Vec<Declaration>,
     /// True when the walk stopped at its entry limit, so some files were not read.
     pub truncated: bool,
+    /// The TOML files this pass refused for their depth (`camerata_ai_detect::toml_guard`, #990):
+    /// a version file it walked to, or a project file it opened beside a framework lockfile.
+    /// Repository-relative, forward slashes, in path order, each once. The scan names each in the
+    /// report's not-read list ([`crate::scan_ledger::ScanLedger::record_too_deep_read`]).
+    pub too_deep: Vec<String>,
 }
+
+/// The version files [`reader_for`] reads as TOML. A text nested past the depth limit is refused
+/// before its reader sees it and named in [`Detected::too_deep`].
+const TOML_VERSION_FILES: &[&str] = &["pyproject.toml", "poetry.lock", "uv.lock"];
 
 /// Directories never walked: dependencies, build output, VCS metadata, tests, examples and docs.
 /// Test fixtures, examples and sample projects hold deliberately old versions that the repository
@@ -1057,11 +1066,13 @@ const FRAMEWORK_LOCKFILES: &[&str] = &[
 ];
 
 /// What a read of a sibling manifest needs: the repo root and the project's Excluded by
-/// agreement list, passed explicitly (never ambient) so no reader can skip it.
+/// agreement list, passed explicitly (never ambient) so no reader can skip it, and where a TOML
+/// sibling refused for its depth is named (#990).
 #[derive(Clone, Copy)]
 struct SiblingReader<'a> {
     root: &'a Path,
     scope: &'a RepoScope,
+    too_deep: &'a std::cell::RefCell<Vec<String>>,
 }
 
 impl SiblingReader<'_> {
@@ -1084,6 +1095,25 @@ impl SiblingReader<'_> {
             return None;
         }
         std::fs::read_to_string(path).ok()
+    }
+
+    /// `dir/name` parsed as TOML, behind the depth check (#990). A file nested too deep is not
+    /// parsed: it reads as absent and is named in [`Detected::too_deep`].
+    fn toml_beside(&self, dir: &Path, name: &str) -> Option<toml::Table> {
+        let text = self.beside(dir, name)?;
+        match camerata_ai_detect::toml_guard::parse_table(&text) {
+            Ok(doc) => Some(doc),
+            Err(refused) => {
+                if refused.is_too_deep() {
+                    if let Ok(rel) = dir.join(name).strip_prefix(self.root) {
+                        self.too_deep
+                            .borrow_mut()
+                            .push(rel.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+                None
+            }
+        }
     }
 
     fn json_beside(&self, dir: &Path, name: &str) -> Option<serde_json::Value> {
@@ -1432,31 +1462,27 @@ fn requirement_name(requirement: &str) -> String {
 /// dependency: `project.dependencies` or `tool.poetry.dependencies` in `pyproject.toml`, or
 /// `[packages]` in a `Pipfile`.
 fn python_project_lists_django(rd: SiblingReader, dir: &Path) -> bool {
-    let in_pyproject = rd
-        .beside(dir, "pyproject.toml")
-        .and_then(|t| camerata_ai_detect::toml_guard::parse_table(&t).ok())
-        .is_some_and(|doc| {
-            let pep621 = doc
-                .get("project")
-                .and_then(|p| p.get("dependencies"))
-                .and_then(|d| d.as_array())
-                .is_some_and(|deps| {
-                    deps.iter()
-                        .filter_map(|d| d.as_str())
-                        .any(|d| requirement_name(d) == "django")
-                });
-            let poetry = doc
-                .get("tool")
-                .and_then(|t| t.get("poetry"))
-                .and_then(|p| p.get("dependencies"))
-                .and_then(|d| d.as_table())
-                .is_some_and(|deps| deps.keys().any(|k| requirement_name(k) == "django"));
-            pep621 || poetry
-        });
+    let in_pyproject = rd.toml_beside(dir, "pyproject.toml").is_some_and(|doc| {
+        let pep621 = doc
+            .get("project")
+            .and_then(|p| p.get("dependencies"))
+            .and_then(|d| d.as_array())
+            .is_some_and(|deps| {
+                deps.iter()
+                    .filter_map(|d| d.as_str())
+                    .any(|d| requirement_name(d) == "django")
+            });
+        let poetry = doc
+            .get("tool")
+            .and_then(|t| t.get("poetry"))
+            .and_then(|p| p.get("dependencies"))
+            .and_then(|d| d.as_table())
+            .is_some_and(|deps| deps.keys().any(|k| requirement_name(k) == "django"));
+        pep621 || poetry
+    });
     in_pyproject
         || rd
-            .beside(dir, "Pipfile")
-            .and_then(|t| camerata_ai_detect::toml_guard::parse_table(&t).ok())
+            .toml_beside(dir, "Pipfile")
             .and_then(|doc| doc.get("packages").and_then(|p| p.as_table()).cloned())
             .is_some_and(|pkgs| pkgs.keys().any(|k| requirement_name(k) == "django"))
 }
@@ -1512,6 +1538,8 @@ pub fn detect_declarations(root: &Path, scope: &RepoScope) -> Detected {
     let mut detected = Detected::default();
     let mut visited = 0usize;
     walk(root, root, scope, &mut visited, &mut detected);
+    detected.too_deep.sort();
+    detected.too_deep.dedup();
     detected
 }
 
@@ -1558,16 +1586,28 @@ fn walk(root: &Path, dir: &Path, scope: &RepoScope, visited: &mut usize, out: &m
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
+        // A TOML version file nested too deep to parse safely is not read, and named (#990).
+        if TOML_VERSION_FILES.contains(&name.as_str())
+            && !camerata_ai_detect::toml_guard::within_limit(&text)
+        {
+            out.too_deep.push(rel);
+            continue;
+        }
         let mut found = reader(&rel, &text);
         if FRAMEWORK_LOCKFILES.contains(&name.as_str()) {
             let folder = path.parent().unwrap_or(root);
+            let too_deep = std::cell::RefCell::new(Vec::new());
+            let siblings = SiblingReader {
+                root,
+                scope,
+                too_deep: &too_deep,
+            };
             for d in &mut found {
-                if let Some(why) =
-                    exclusion_reason(SiblingReader { root, scope }, folder, d.product)
-                {
+                if let Some(why) = exclusion_reason(siblings, folder, d.product) {
                     d.version = Version::Excluded(why.to_string());
                 }
             }
+            out.too_deep.extend(too_deep.into_inner());
         }
         out.declarations.extend(found);
         if out.truncated {

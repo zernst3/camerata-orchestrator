@@ -243,6 +243,79 @@ fn a_cargo_dev_dependency_and_what_only_it_brings_in_are_development_but_not_low
     }
 }
 
+/// The not-read list of `report`, as Coverage states it: `(path, reason)`.
+fn not_read(report: &crate::onboard::ScanReport) -> Vec<(String, String)> {
+    crate::report_export::coverage_gaps::coverage_gaps(report)
+        .skipped_files
+        .into_iter()
+        .map(|s| (s.path, s.reason))
+        .collect()
+}
+
+/// #990 review: a `Cargo.lock` or `Cargo.toml` this pass reads from disk and refuses for its depth
+/// is named in the report's not-read list, never refused silently. The one here sits in a vendored
+/// folder: osv-scanner is given it, the file walk never names it. The row's scope is unknown, as
+/// for any lockfile that cannot be read, and a second pass names nothing twice.
+#[test]
+fn a_cargo_file_too_deep_to_read_is_named_in_the_not_read_list() {
+    let limit = camerata_ai_detect::toml_guard::MAX_TOML_NESTING;
+    let deep = format!(
+        "deep = {}1{}\n",
+        "[".repeat(limit + 1),
+        "]".repeat(limit + 1)
+    );
+    let dir = cargo_dir();
+    write(
+        dir.path(),
+        "vendor/acme-lock/Cargo.lock",
+        &format!("{deep}\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\n"),
+    );
+    write(
+        dir.path(),
+        "vendor/acme-lock/Cargo.toml",
+        "[package]\nname = \"acme-lock\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        dir.path(),
+        "vendor/acme-manifest/Cargo.lock",
+        "version = 3\n\n[[package]]\nname = \"acme-manifest\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        dir.path(),
+        "vendor/acme-manifest/Cargo.toml",
+        &format!("{deep}\n[package]\nname = \"acme-manifest\"\nversion = \"0.1.0\"\n"),
+    );
+    let mut report = report_of(vec![
+        advisory(
+            "vendor/acme-lock/Cargo.lock",
+            "serde@1.0.0",
+            "high",
+            "RUSTSEC-2000-0020",
+        ),
+        advisory(
+            "vendor/acme-manifest/Cargo.lock",
+            "serde@1.0.0",
+            "high",
+            "RUSTSEC-2000-0021",
+        ),
+        advisory("Cargo.lock", "serde@1.0.0", "high", "RUSTSEC-2000-0022"),
+    ]);
+    for _ in 0..2 {
+        settle_dependency_scopes(&mut report, &sources(dir.path()));
+        let too_deep = "nested more than 32 levels deep, too deep to read safely".to_string();
+        assert_eq!(
+            not_read(&report),
+            [
+                ("vendor/acme-lock/Cargo.lock".to_string(), too_deep.clone()),
+                ("vendor/acme-manifest/Cargo.toml".to_string(), too_deep),
+            ]
+        );
+        assert_eq!(scope_of(&report.findings[0]), "unknown");
+        assert_eq!(scope_of(&report.findings[1]), "unknown");
+        assert_eq!(scope_of(&report.findings[2]), "production");
+    }
+}
+
 #[test]
 fn a_cargo_package_a_normal_dependency_also_needs_is_production() {
     let dir = cargo_dir();

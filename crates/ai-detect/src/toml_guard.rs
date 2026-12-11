@@ -116,6 +116,9 @@ enum Open {
     Table,
 }
 
+/// The UTF-8 byte order mark.
+const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+
 fn scan(b: &[u8], stop_over: Option<usize>) -> usize {
     // The open inline arrays and tables, each with the level of what it holds. On the heap: the
     // call stack stays constant however deep the text is.
@@ -124,7 +127,14 @@ fn scan(b: &[u8], stop_over: Option<usize>) -> usize {
     let mut key_parts = 0usize;
     let mut at = At::LineStart;
     let mut max = 0usize;
-    let mut i = 0usize;
+    // The parser drops a leading UTF-8 byte order mark (`toml_edit`'s document parser takes an
+    // optional `EF BB BF` first). Skip it too, or the first line would not start at
+    // `At::LineStart` and a header there would be read as a key and counted as nothing.
+    let mut i = if b.starts_with(UTF8_BOM) {
+        UTF8_BOM.len()
+    } else {
+        0
+    };
     let over = |max: usize| stop_over.is_some_and(|limit| max > limit);
     while i < b.len() {
         let c = b[i];
@@ -364,6 +374,21 @@ mod tests {
         );
         assert_eq!(toml_depth("x = [1.5, 2.5, 3.5, 4.5, 5.5]\n"), 1);
         assert_eq!(toml_depth("x = [ # a comment [[[[\n 1 ]\n"), 1);
+    }
+
+    /// The parser drops a leading UTF-8 byte order mark, so the check reads the header after it
+    /// as a header (it once read the mark as the start of a key and the header as nothing).
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_first_header() {
+        assert_eq!(toml_depth("\u{FEFF}[a.b.c]\nz = 1\n"), 3);
+        let deep = format!("\u{FEFF}{}", header_of(MAX_TOML_NESTING + 1));
+        assert!(!within_limit(&deep));
+        assert!(parse_table(&deep).expect_err("too deep").is_too_deep());
+        let at_limit = format!("\u{FEFF}{}", header_of(MAX_TOML_NESTING));
+        assert_eq!(toml_depth(&at_limit), MAX_TOML_NESTING);
+        assert!(parse_table(&at_limit).is_ok(), "{at_limit}");
+        // A mark anywhere but the start is not skipped: the parser refuses it there.
+        assert!(parse_table("x = 1\n\u{FEFF}[a]\n").is_err());
     }
 
     /// Real manifests stay far under the limit and parse as before.

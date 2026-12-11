@@ -3263,7 +3263,8 @@ overflowed the runtime worker.
 `camerata_ai_detect::toml_guard` is the check. `toml_depth` measures the nesting in one linear
 pass with a constant call stack (a heap stack of open brackets): how many tables and arrays hold
 the deepest value, each header part, each dotted key part before the last and each inline array or
-table counting one level, comments and strings skipped. `parse_table` and `from_str` refuse a text
+table counting one level, comments and strings skipped, and a leading UTF-8 byte order mark
+skipped as the parser skips it (so a header on the first line is still counted). `parse_table` and `from_str` refuse a text
 past `MAX_TOML_NESTING` (32) before the parser sees it (`TomlReadError::TooDeep`). Every level
 counts the same, so 32 levels cost at most about 700 KB of stack, the budget the scan path tests
 prove for a Rust file 32 braces deep; a real `Cargo.toml` or `pyproject.toml` nests five to seven.
@@ -3293,9 +3294,37 @@ runs a whole app inspection of a repository whose `Cargo.toml` nests 120 inline 
 `toml` crate's own limit, past where it overflows) on 2 MiB runtime workers; the guard's own test
 (`toml_guard::tests`) refuses 100,000 levels on a 2 MiB thread and parses the limit on one.
 
-Not walked, so not named by the walk: the lockfiles (`Cargo.lock`, `poetry.lock`, `uv.lock`) and
-`Pipfile`, which the dependency scope and the runtime audit read from disk. The guard refuses them
-there (fail closed) without a crash, but the report does not yet list them as not read.
+The limit is proved on the scan path, not only on a fresh thread:
+`app_job_stack_tests::manifests_at_the_toml_depth_limit_are_read_on_two_mib_workers` runs a whole
+app inspection, on 2 MiB runtime workers, of a repository whose `Cargo.toml` and `pyproject.toml`
+each nest exactly 32 inline tables (the costliest shape), and both are read. That rig turns the
+dependency stages off, so
+`runtime_audit::tests::the_runtime_audit_reads_manifests_at_the_toml_depth_limit_on_two_mib_workers`
+runs the runtime audit on a 2 MiB worker over a `pyproject.toml`, `poetry.lock` and `Pipfile` at the
+limit.
+
+**TOML files read from disk by later stages.** The dependency scope reads `Cargo.lock` and the
+`Cargo.toml` files beside it, and the runtime audit reads `pyproject.toml`, `poetry.lock`, `uv.lock`
+and the `Pipfile` beside a Python lockfile, from disk, after the walk. A lockfile is noise to the
+walk, `uv.lock` a type nothing recognizes and `Pipfile` a type not inspected yet, so the walk does
+not admit them. Each is still named when it is too deep, by two channels:
+
+- **The walk** checks the files the stages read that it does not admit
+  (`files::DISK_READ_TOML_FILES`: `Cargo.lock`, `poetry.lock`, `uv.lock`, `Pipfile`) outside noise
+  folders. One past the limit goes in `ExtractedRepo::too_deep_on_disk` and is named with the same
+  reason in the pre-start warning, `camerata count` and Coverage. A `Pipfile` there is no longer
+  listed as a file whose declared versions are checked, which would not be true. A lockfile there
+  is still searched for secrets with the other lockfiles.
+- **The stages** name what they refuse themselves, for the files the walk never names (a
+  lockfile in a vendored or build folder, which osv-scanner is given and the runtime audit walks
+  to): `runtime_audit::detect::Detected::too_deep` (its version files and the siblings it opens,
+  through `SiblingReader::toml_beside`) folded in by `fold_runtime_audit`, and the files
+  `dep_scope::read_index` refuses, named by `settle_dependency_scopes`. Both go through
+  `ScanLedger::record_too_deep_read`, which names a file once (a file already named keeps its
+  row) and moves a file named as versions-only to the too-deep reason.
+
+A stage that does not run reads nothing and names nothing: with the dependency audit turned off,
+only the walk names these files.
 
 ---
 
