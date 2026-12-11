@@ -382,14 +382,27 @@ scripts. Any mismatch stops the job with a sentence naming it. A re-approval on 
 bumps the pin (version and SHA-256) in the same change; until it does, `ci_workflows` fails on
 Linux CI.
 
-**Approving baselines.** The baselines stay the ones `scripts/visual-approve.sh` writes on the
-owner's Mac, reviewed in the pull request that changes them; the workflow never writes to the
-repository. When a change moves pixels on purpose, the pull request's visual job goes red, its
-`visual-diff` artifact shows exactly what moved, and the author re-approves those states on the
-Mac (`scripts/visual-approve.sh screen/state ...`) and commits the new baselines with the change.
-If the runner and the Mac ever render the same commit differently (both on the recorded Chrome
-major), the job's diff artifact is the evidence, and the owner rules which machine's render is the
-source of truth; the tolerance and the compared rows are never widened to make the two agree.
+**Typst.** The click-through harness seeds the test machine's `typst` as the pinned one, and the
+export tests read real PDFs, so the click-through job installs the same pinned typst 0.15.0 as the
+Linux test jobs (`scripts/ci-install-typst.sh`, with the product's own macOS arm64 checksum).
+
+**Approving baselines.** The workflow never writes to the repository. When the visual job fails,
+it uploads two artifacts: `visual-diff` (the actual and diff PNGs of each image that differs) and
+`visual-approve` (the baselines folder as `scripts/visual-approve.sh` writes it from the runner's
+render). It then checks the job again against the baselines it just wrote, and the job summary
+says whether a second render on the runner matched the first. A person reviews the diffs and
+commits the baselines they approve with the change; the tolerance and the compared rows are never
+widened to make a render pass.
+
+**Which machine is the source of truth (open, the owner rules).** On the first run (#1035, Chrome
+for Testing 159.0.8154.59 on `macos-26`), all 198 images had the size of their baseline (the layout
+is the same) and all 198 differed in text anti-aliasing: 4 to 1,718 pixels per image, largest
+channel delta 1 to 18. With the exact tolerance, the Mac's baselines cannot pass on the runner and
+the runner's cannot pass on the Mac. The proposal is in the pull request for #1035: the runner's
+render as the one source of truth, approved from its `visual-approve` artifact, since anyone can
+reproduce it (a pinned runner label and a pinned Chrome), while the Mac's render moves with its
+own macOS and Chrome updates. Until the owner rules, the baselines stay the Mac's and the visual
+job stays red on every pull request; the click-through job is unaffected.
 
 ---
 
