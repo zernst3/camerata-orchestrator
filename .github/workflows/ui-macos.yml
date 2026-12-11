@@ -1,0 +1,108 @@
+name: macOS UI checks
+
+# The visual check (scripts/visual-check.sh) and the click-through suite (scripts/clickthrough.sh)
+# drive headless Chrome, so the Linux jobs in ci.yml cannot run them. They run here, on a
+# GitHub-hosted Apple Silicon macOS runner, on every pull request into main and the integration
+# branch (#1035). The local release gate keeps its own visual and click-through steps until this
+# workflow has passed alongside them for several batches; retiring them is the owner's decision.
+#
+# Guard area (docs/UI_TESTING.md, "The macOS UI checks in CI"): every action is pinned to a full
+# commit SHA with its version as the trailing comment, the token reads the repository only, no
+# secret is read and nothing runs on pull_request_target. The one download beyond the toolchain
+# the other jobs use is the pinned, checksum-verified Chrome for Testing build
+# (scripts/ci-install-chrome.sh). crates/test-env/tests/ci_workflows.rs checks all of this.
+
+on:
+  pull_request:
+    branches: [main, feat/audit-report-export]
+  # Pushes to the two base branches run it too: the merged result is checked, and the Rust cache
+  # a pull request restores is saved there (a pull request's own cache is visible only to it).
+  push:
+    branches: [main, feat/audit-report-export]
+
+# A new push to a pull request cancels its older run; the base branches keep every run.
+concurrency:
+  group: ui-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Least privilege: nothing here writes to the repository, issues or packages. Uploading this
+# run's own artifacts needs no extra permission.
+permissions:
+  contents: read
+
+env:
+  # Plain output: scripts/ci-gate.sh re-emits the failure lines as annotations, and macOS sed
+  # cannot strip colour codes the way the Linux runners' sed does.
+  CARGO_TERM_COLOR: never
+  RUSTFLAGS: "-D warnings"
+  # No developer keychain on a runner, and no prompt to wait on.
+  CAMERATA_NO_KEYCHAIN: "1"
+
+jobs:
+  # The pixel-diff visual regression at 1x (--force-device-scale-factor=1, both widths), against
+  # the approved baselines in crates/ui/tests/visual/baselines/.
+  visual:
+    name: macOS UI checks (visual)
+    # A pinned arm64 label, not macos-latest: the label must not move to a new macOS (and new
+    # system fonts) under the baselines without a review.
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install the pinned Chrome for Testing
+        run: ./scripts/ci-install-chrome.sh
+      - name: Visual check
+        run: ./scripts/ci-gate.sh "Visual check" ./scripts/visual-check.sh
+      # The actual and diff PNGs of every image that differs, for review and, after review,
+      # re-approval (docs/UI_TESTING.md, "Approving baselines").
+      - name: Upload the visual diffs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-diff
+          path: target/visual-diff
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Point at the diffs
+        if: failure()
+        run: |
+          {
+            echo '### Visual check failed'
+            echo
+            if [ -d target/visual-diff ]; then
+              echo "The actual and diff PNGs of each changed image are in the \`visual-diff\` artifact of this run:"
+              echo
+              echo '```'
+              ls target/visual-diff
+              echo '```'
+            else
+              echo 'No image was compared (the failure is before the comparison: see the annotations).'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Every click-through binary (the review lanes, the whole app, the Agent Pack, the Fix tier walk
+  # and the rest), each against a fresh seeded server and a headless Chrome.
+  clickthrough:
+    name: macOS UI checks (click-through)
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@035fceb3c12fb0c6a9461b52775e16473133e591 # 1.95.0 branch
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install the pinned Chrome for Testing
+        run: ./scripts/ci-install-chrome.sh
+      - name: Click-through suite
+        run: ./scripts/ci-gate.sh "Click-through suite" ./scripts/clickthrough.sh
