@@ -476,9 +476,9 @@ fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>>
 /// (`{ ...defaults, headers }`, one step) is one too. An object inside an argument (a body built
 /// with `JSON.stringify({ .. })`, a helper's own options) is not the call's.
 ///
-/// Only the argument where the call takes its options ([`options_positions`]) can leave them
-/// unshown: a request body or a URL built from a value the file does not show says nothing about
-/// where the request goes.
+/// Only an axios argument where the call takes its destination options ([`options_positions`])
+/// can leave them unshown: a request body, a URL or a `fetch` init built from a value the file
+/// does not show says nothing about where the request goes.
 fn option_parts(view: &CodeView<'_>, args: Range<usize>) -> shapes::OptionParts {
     let positions = options_positions(view, args.start);
     let mut parts = shapes::OptionParts::default();
@@ -501,17 +501,19 @@ fn option_parts(view: &CodeView<'_>, args: Range<usize>) -> shapes::OptionParts 
     parts
 }
 
-/// The arguments where the call whose `(` is at `open` takes its request options, by the
-/// documented signatures: `fetch(input, init)`, `axios(config)` or `axios(url, config)`,
-/// `axios.get|delete|head|options(url, config)`, `axios.post|put|patch(url, data, config)` and
-/// `axios.request|create(config)`.
+/// The arguments where the call whose `(` is at `open` may take its destination from options
+/// (a `url` or `baseURL` key), by the documented signatures: `axios(config)` or
+/// `axios(url, config)`, `axios.get|delete|head|options(url, config)`,
+/// `axios.post|put|patch(url, data, config)` and `axios.request|create(config)`. None for
+/// `fetch(input, init)`: `init` never carries the destination, only headers and a body, so an
+/// `init` the file does not show cannot hide where the request goes (round 1 review of PR 1020).
 fn options_positions(view: &CodeView<'_>, open: usize) -> &'static [usize] {
     let before = view.code[..open].trim_end();
     let name_start = before
         .rfind(|c: char| !is_ident_char(c))
         .map_or(0, |i| i + 1);
     match &before[name_start..] {
-        "fetch" => &[1],
+        "fetch" => &[],
         "axios" => &[0, 1],
         "get" | "delete" | "head" | "options" => &[1],
         "post" | "put" | "patch" => &[2],

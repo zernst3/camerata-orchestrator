@@ -389,3 +389,36 @@ const local = { headers: { Authorization: k } };\n\
 export const ask = (o: AxiosRequestConfig) => axios.post(\"/v1/chat\", {}, o ?? local);\n";
     not_assessed_at_call(PATH, src);
 }
+
+/// `fetch(input, init)` takes its destination from `input` only: an `init` the file does not
+/// show in full can hide an auth header, never where the request goes, so it is never a Not
+/// assessed row (round 1 review of PR 1020).
+#[test]
+fn a_fetch_init_the_file_does_not_show_in_full_is_not_a_row() {
+    for call in [
+        "fetch(\"/api/chat\", init ?? { headers: { Authorization: k } })",
+        "fetch(url, Object.assign({}, init, { headers: { Authorization: k } }))",
+        "fetch(\"/api/chat\", flag ? init : { headers: { Authorization: k } })",
+    ] {
+        let src = format!(
+            "\"use client\";\n\
+export const MODEL_HOST = \"https://api.openai.com/v1\";\n\
+export const save = (url: string, flag: boolean, init?: RequestInit) => {call};\n"
+        );
+        let v = one(PATH, &src);
+        assert!(v.is_empty(), "{call}: {v:?}");
+    }
+}
+
+/// The twin: a model host in `fetch`'s own first argument is still the destination, whatever
+/// shape `init` takes.
+#[test]
+fn a_fetch_to_a_model_host_with_an_unshown_init_is_still_a_defect() {
+    let src = "\"use client\";\n\
+export const ask = (init?: RequestInit) =>\n  \
+fetch(\"https://api.openai.com/v1/chat/completions\", init ?? { headers: { Authorization: k } });\n";
+    let v = one(PATH, src);
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].grade, ViolationGrade::Defect);
+    assert_eq!(v[0].line, 3);
+}
