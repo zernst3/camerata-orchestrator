@@ -1480,7 +1480,12 @@ inspection spend limit stay; every other row travels, the Loop guard included.
   overwrite. An older file that still carries any effort setting (#993) sets `effort_left_out`,
   and the summary ends with "Effort settings were not brought in: this machine's effort settings
   apply." (`EFFORT_NOT_IMPORTED`); the effort settings themselves are never read. The Projects
-  page toast is `projects_home::imported_toast`, built from `ImportedLimits::summary()`.
+  page toast is `projects_home::imported_toast`, built from `ImportedLimits::summary()`. Tests
+  for #993: the routes (`project_limits_travel_tests.rs`), the real Import button against a stub
+  answer (`project_home_tests.rs`, `an_import_of_a_file_with_effort_says_this_machines_effort_
+  applies`) and the whole app (`clickthrough/project_import_limits.rs`: the export carries no
+  effort field, and an older file with `tier_effort` overwrites the project, shows the line and
+  leaves Settings' effort as it was).
 
 **Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
 keeps the value. A setting saved while a run is going applies from the next run start.
