@@ -398,7 +398,10 @@ widened to make a render pass.
 for Testing 159.0.8154.59 on `macos-26`), all 198 images had the size of their baseline (the layout
 is the same) and all 198 differed in text anti-aliasing: 4 to 1,718 pixels per image, largest
 channel delta 1 to 18. With the exact tolerance, the Mac's baselines cannot pass on the runner and
-the runner's cannot pass on the Mac. The proposal is in the pull request for #1035: the runner's
+the runner's cannot pass on the Mac. The runner is deterministic: a second render on the same
+runner matched the baselines it had just written, at the exact tolerance, and the per-image
+differences from the Mac's baselines were identical on every run. The proposal is in the pull
+request for #1035: the runner's
 render as the one source of truth, approved from its `visual-approve` artifact, since anyone can
 reproduce it (a pinned runner label and a pinned Chrome), while the Mac's render moves with its
 own macOS and Chrome updates. Until the owner rules, the baselines stay the Mac's and the visual
