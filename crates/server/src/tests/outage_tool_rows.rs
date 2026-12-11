@@ -39,8 +39,8 @@ fn outage_stopped_report_with_tool_rows() -> crate::onboard::ScanReport {
     report
 }
 
-/// Run the preview pass over the outage-stopped report, as every caller does (the app's job, the
-/// synchronous route and the command line all call this one function).
+/// Run the preview pass over the outage-stopped report, as every caller does (the app's job and
+/// the command line both call this one function).
 async fn run_preview_pass(report: &mut crate::onboard::ScanReport) {
     let dir = tempfile::tempdir().expect("temp dir");
     std::fs::write(dir.path().join("app.py"), "print('acme')\n").expect("write");

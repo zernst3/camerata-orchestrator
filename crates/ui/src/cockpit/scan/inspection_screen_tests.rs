@@ -281,14 +281,6 @@ pub(super) async fn mount_job(server: &MockServer, status: &str) {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "job_id": "job-9" })))
         .mount(server)
         .await;
-    Mock::given(method("POST"))
-        .and(path("/api/onboard/audit"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "repos": ["me/api"], "files_scanned": 1, "findings": [],
-            "proposed_rules": [], "gated": false
-        })))
-        .mount(server)
-        .await;
     Mock::given(method("GET"))
         .and(path("/api/onboard/audit/job/job-9"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -644,7 +636,7 @@ async fn the_inspect_button_starts_a_saved_job_with_no_model_and_its_label_chang
     assert_eq!(started.len(), 1, "one saved job was started");
     assert!(
         requests_to(&server, "/api/onboard/audit").await.is_empty(),
-        "the plain request path was not used"
+        "the removed synchronous route (#829) was not asked"
     );
     let body = &started[0];
     assert!(body.get("model").is_none(), "no model is sent: {body}");

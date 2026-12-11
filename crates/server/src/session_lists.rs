@@ -13,7 +13,7 @@
 //!   no project has the same file, and it is ONLY that run's: there is no list shared by runs.
 //!   Importing the run into a project copies its ids onto the inspection
 //!   ([`merge_run_sessions`]).
-//! - A call with no run folder (the synchronous audit route, an alternatives rescan) keeps one
+//! - A call with no run folder (an alternatives rescan, a development console step) keeps one
 //!   list per project in `<state folder>/model-sessions/<project id>.jsonl`. A call with no run
 //!   folder AND no project has nowhere to keep a list, so its Claude Code calls are refused.
 //!
@@ -73,7 +73,7 @@ pub fn loose_list_in(state_dir: &Path, project_id: &str) -> PathBuf {
     state_dir.join(LOOSE_DIR).join(file_name_for(project_id))
 }
 
-/// The sink of a call with no run folder (the synchronous audit route, an alternatives rescan):
+/// The sink of a call with no run folder (an alternatives rescan, a development console step):
 /// the project's list in the state folder in use. With no project there is no list to keep, so
 /// the sink refuses every Claude Code call (nothing is sent without a place to record it).
 pub fn sink_for_loose(project_id: Option<&str>) -> SessionSink {
