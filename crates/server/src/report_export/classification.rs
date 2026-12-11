@@ -203,8 +203,11 @@ pub(crate) fn category_for_finding(
     // The reviewer's category wins over the rule's own domain.
     let reviewer_category =
         overlay::reviewer_edited_field(finding, camerata_api_types::edits::EditField::Category);
+    // A row fitted to a library rule lives in that rule's area (#742), as the rule's own rows do:
+    // it is counted under the rule, so its place, its Fix and its Task sit where the rule's other
+    // places sit, and the scorecard counts the rule in one area.
     if let Some(rule) = corpus
-        .and_then(|c| c.get_by_id(&finding.rule_id))
+        .and_then(|c| c.get_by_id(crate::rule_fit::grouping_rule_id(finding)))
         .filter(|_| !reviewer_category)
     {
         return category_display_label(&rule.domain);

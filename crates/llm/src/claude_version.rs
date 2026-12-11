@@ -83,9 +83,14 @@ enum Probe {
 }
 
 /// Run the probe on a thread of its own (so a caller already inside an async runtime is not
-/// blocked on a runtime of ours), bounded by `timeout`. The child is killed when the wait is
-/// given up on (`kill_on_drop`), so a hung `claude` is not left running.
-fn probe(program: std::ffi::OsString, timeout: std::time::Duration) -> Probe {
+/// blocked on a runtime of ours), until it answers or `give_up` resolves, whichever is first.
+/// The child is killed when the wait is given up on (`kill_on_drop`), so a hung `claude` is not
+/// left running.
+fn probe<G, F>(program: std::ffi::OsString, give_up: G) -> Probe
+where
+    G: FnOnce() -> F,
+    F: std::future::Future<Output = ()>,
+{
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -96,21 +101,39 @@ fn probe(program: std::ffi::OsString, timeout: std::time::Duration) -> Probe {
     runtime.block_on(async move {
         let mut cmd = tokio::process::Command::from(version_probe(&program));
         cmd.kill_on_drop(true);
-        match tokio::time::timeout(timeout, cmd.output()).await {
-            Ok(Ok(out)) => Probe::Ran(out),
-            Ok(Err(e)) => Probe::CouldNotRun(e.to_string()),
-            Err(_) => Probe::TimedOut,
+        tokio::select! {
+            biased;
+            out = cmd.output() => match out {
+                Ok(out) => Probe::Ran(out),
+                Err(e) => Probe::CouldNotRun(e.to_string()),
+            },
+            () = give_up() => Probe::TimedOut,
         }
     })
 }
 
 /// [`read_version`] with the time it may take given, so a test need not wait the full bound.
 fn read_version_within(program: &OsStr, timeout: std::time::Duration) -> Result<Version, String> {
+    read_version_until(program, timeout, move || tokio::time::sleep(timeout))
+}
+
+/// [`read_version_within`] with what gives up on the probe passed in: the timer in production.
+/// A test passes an event instead (#994), so it never races a real timer against the process it
+/// started. `timeout` only words the message.
+fn read_version_until<G, F>(
+    program: &OsStr,
+    timeout: std::time::Duration,
+    give_up: G,
+) -> Result<Version, String>
+where
+    G: FnOnce() -> F + Send + 'static,
+    F: std::future::Future<Output = ()>,
+{
     let program = program.to_os_string();
     let shown = program.to_string_lossy().into_owned();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(probe(program, timeout));
+        let _ = tx.send(probe(program, give_up));
     });
     let out = match rx.recv() {
         Ok(Probe::Ran(out)) => out,
@@ -281,15 +304,21 @@ mod tests {
         assert!(err.contains("exited with"), "{err}");
     }
 
-    #[test]
-    fn a_hung_version_command_is_given_up_on_and_killed() {
-        let dir = std::env::temp_dir().join(format!("camerata-claude-hang-{}", std::process::id()));
+    /// A loose watchdog over each wait below: it only stops a test that would otherwise hang.
+    /// Nothing here is held to it as a speed bound (#994).
+    const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// A fake `claude` that hangs (`exec sleep 60`) once its marker exists, after writing its pid
+    /// to the returned file. The helper's warm-up run must not hang, so the marker is made after.
+    fn hanging(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("camerata-claude-hang-{}-{tag}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let pid_file = dir.join("pid");
-        // The helper's warm-up run must not hang: the script hangs only once the marker exists.
+        let _ = std::fs::remove_file(&pid_file);
         let marker = dir.join("go");
         let bin = fake(
-            "hang",
+            tag,
             &format!(
                 "[ -e {} ] || exit 0\necho $$ > {}\nexec sleep 60",
                 marker.display(),
@@ -297,13 +326,40 @@ mod tests {
             ),
         );
         std::fs::write(&marker, "").unwrap();
-        let started = std::time::Instant::now();
+        (bin, pid_file)
+    }
+
+    #[test]
+    fn the_timer_gives_up_on_a_version_command_that_never_answers() {
+        // The production path, on its real timer. The outcome does not depend on how fast the
+        // stand-in starts: started or not after a second, it has not answered.
+        let (bin, _) = hanging("hang-timer");
         let err =
             read_version_within(bin.as_os_str(), std::time::Duration::from_secs(1)).unwrap_err();
+        assert!(err.contains("did not answer within 1 seconds"), "{err}");
+    }
+
+    #[test]
+    fn a_hung_version_command_is_given_up_on_and_killed() {
+        let (bin, pid_file) = hanging("hang");
+        // Given up on by an event, not a timer (#994): the moment the stand-in has started and
+        // written its pid, so the pid is always there to check and a busy machine that starts
+        // it late changes nothing. Being given up on, not waited out, is proved by the message:
+        // a `sleep 60` waited out would end with no version printed, not "did not answer".
+        let pid_written = pid_file.clone();
+        let started = move || async move {
+            let since = std::time::Instant::now();
+            while !std::fs::read_to_string(&pid_written).is_ok_and(|p| p.ends_with('\n'))
+                && since.elapsed() < WATCHDOG
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        let err = read_version_until(bin.as_os_str(), std::time::Duration::from_secs(20), started)
+            .unwrap_err();
         assert!(err.contains("did not answer"), "{err}");
-        assert!(started.elapsed() < std::time::Duration::from_secs(10));
         let pid = std::fs::read_to_string(&pid_file)
-            .unwrap()
+            .expect("the stand-in started within the watchdog")
             .trim()
             .to_string();
         // Killed: gone, or a zombie waiting only to be reaped.
@@ -319,7 +375,9 @@ mod tests {
             let stat = String::from_utf8_lossy(&out.stdout).trim().to_string();
             stat.is_empty() || stat.starts_with('Z')
         };
-        for _ in 0..40 {
+        // Polled until gone; the watchdog only stops a child that was never killed.
+        let since = std::time::Instant::now();
+        while since.elapsed() < WATCHDOG {
             if gone() {
                 return;
             }

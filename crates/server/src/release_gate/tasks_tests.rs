@@ -111,7 +111,7 @@ pub(super) fn tasks_by_kind(entries: &BTreeMap<String, Vec<u8>>) -> BTreeMap<Str
     out
 }
 
-fn fix_ids(task: &Value) -> Vec<String> {
+pub(super) fn fix_ids(task: &Value) -> Vec<String> {
     task["fix_ids"]
         .as_array()
         .unwrap()
@@ -838,7 +838,9 @@ fn the_gate_refuses_a_pdf_roll_up_that_drops_a_task() {
 /// The entries of a package whose rows wait for a decision. The release gate refuses an unsure row
 /// nobody has decided, so these packages are zipped without it: the checks under test are the
 /// counts check's.
-fn ungated_entries_of(package: &ProductPackage) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+pub(super) fn ungated_entries_of(
+    package: &ProductPackage,
+) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     let report = package.report_json.clone();
     let bytes = super::zip_package(package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
     (read_zip_entries(&bytes).unwrap(), report)
