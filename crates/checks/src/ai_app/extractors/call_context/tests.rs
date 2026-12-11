@@ -178,7 +178,11 @@ fn the_runtime_is_filled_and_the_rest_stays_not_extracted() {
     }
     let json = map.to_json().unwrap();
     assert!(json.contains("\"value\": \"browser\""), "{json}");
-    assert!(json.contains("\"schema_version\": 2"), "{json}");
+    let version = format!(
+        "\"schema_version\": {}",
+        crate::ai_app::inventory::SCHEMA_VERSION
+    );
+    assert!(json.contains(&version), "{json}");
 }
 
 #[test]

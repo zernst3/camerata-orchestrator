@@ -289,6 +289,7 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
         SkipReason::SmartContract,
         SkipReason::Symlink,
         SkipReason::NameNotText,
+        SkipReason::BinaryFile,
         SkipReason::UnrecognizedType,
     ]
     .into_iter()
@@ -308,6 +309,7 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
                 crate::onboard::files::not_inspected_versions_in_a_list()
             ),
             SkipReason::SmartContract => crate::onboard::files::smart_contract_in_a_list(),
+            SkipReason::BinaryFile => crate::onboard::files::binary_in_a_list(),
             SkipReason::UnrecognizedType => crate::onboard::files::unrecognized_type_in_a_list(),
             // Said as the other reasons are, in the middle of a list: "29 symbolic links (not read
             // through)".
@@ -409,12 +411,20 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
             crate::onboard::files::not_inspected_versions_in_a_list()
         ));
     }
-    // Smart contract files and files of a type not recognized are never opened either (#855).
+    // Smart contract files, binary files and files of a type not recognized are never opened
+    // either (#855, #861).
     if totals.smart_contract > 0 {
         parts.push(format!(
             "{} {}",
             totals.smart_contract,
             crate::onboard::files::smart_contract_in_a_list()
+        ));
+    }
+    if totals.binary_file > 0 {
+        parts.push(format!(
+            "{} {}",
+            totals.binary_file,
+            crate::onboard::files::binary_in_a_list()
         ));
     }
     if totals.unrecognized_type > 0 {
@@ -432,6 +442,7 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
         + totals.not_inspected_type
         + totals.not_inspected_versions_only
         + totals.smart_contract
+        + totals.binary_file
         + totals.unrecognized_type;
     let mut out: Vec<String> = Vec::new();
     if totals.secret_searched > 0 {
@@ -578,7 +589,7 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
             .iter()
             .map(|t| RepoNoteJson {
                 repo: t.repo.clone(),
-                text: crate::onboard::files::unrecognized_type_line(&t.extension, t.files),
+                text: crate::onboard::files::type_line_in_group(t.binary, &t.extension, t.files),
             })
             .collect(),
         rules_applied: Vec::new(),

@@ -33,6 +33,8 @@
 
 mod apply;
 mod migrate;
+#[cfg(test)]
+mod replaces_tests;
 pub(crate) mod routes;
 #[cfg(test)]
 mod tests;
@@ -295,7 +297,24 @@ impl DecisionStore {
                  finding the engine threw out needs a reason",
             ));
         }
+        // The earlier decision this one replaces (#798) stays in the file with its reason; the
+        // link must name a record that is there and live, or the trail would point at nothing.
+        let replaces = req
+            .replaces
+            .as_deref()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(str::to_string);
         self.mutate(project_id, |pd| {
+            if let Some(earlier) = &replaces {
+                if !pd
+                    .decisions
+                    .iter()
+                    .any(|d| d.id == *earlier && d.is_active())
+                {
+                    return Err(DecisionStoreError::NotFound(earlier.clone()));
+                }
+            }
             let id = next_top_level_id(&pd.decisions);
             let decision = Decision {
                 ruling_scope: stored_scope(req),
@@ -321,7 +340,7 @@ impl DecisionStore {
                 sample_verdict: req.sample_verdict.clone(),
                 confirmed_by_client: None,
                 kept_own: Vec::new(),
-                replaces: None,
+                replaces,
                 revoked_at: None,
             };
             pd.decisions.push(decision.clone());
@@ -357,6 +376,34 @@ impl DecisionStore {
         req: &NewDecisionReq,
         ctx: DecisionCtx<'_>,
     ) -> Result<(Decision, usize), DecisionStoreError> {
+        self.record_node_replacing(
+            project_id,
+            node_id,
+            members,
+            kept_own,
+            &BTreeMap::new(),
+            req,
+            ctx,
+        )
+        .map(|(node, written, _)| (node, written))
+    }
+
+    /// [`Self::record_node_keeping`], naming `stale`: for each member whose earlier decision is
+    /// still waiting as a stale one (a moved row), that decision's id. The member's per-site
+    /// record carries it as [`Decision::replaces`] (#798), so a group decision never retires a
+    /// stale decision silently. Returns the node record, how many per-site records it wrote and
+    /// how many of them replace an earlier decision.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_node_replacing(
+        &self,
+        project_id: &str,
+        node_id: &str,
+        members: &[String],
+        kept_own: &[String],
+        stale: &BTreeMap<String, String>,
+        req: &NewDecisionReq,
+        ctx: DecisionCtx<'_>,
+    ) -> Result<(Decision, usize, usize), DecisionStoreError> {
         if matches!(req.state, DecisionState::MergedInto(_)) {
             return Err(DecisionStoreError::NodeMerge);
         }
@@ -415,6 +462,22 @@ impl DecisionStore {
             };
             pd.decisions.reserve(covered.len() + 1);
             pd.decisions.push(node.clone());
+            let live: std::collections::HashSet<&str> = pd
+                .decisions
+                .iter()
+                .filter(|d| d.is_active())
+                .map(|d| d.id.as_str())
+                .collect();
+            // Only a link to a record that is there and live is written.
+            let links: BTreeMap<&str, String> = covered
+                .iter()
+                .filter_map(|k| {
+                    let earlier = stale.get(k)?;
+                    live.contains(earlier.as_str())
+                        .then(|| (k.as_str(), earlier.clone()))
+                })
+                .collect();
+            let replaced = links.len();
             // One record per member, so every site holds the decision and its reason in the file.
             for (i, key) in covered.iter().enumerate() {
                 pd.decisions.push(Decision {
@@ -435,11 +498,11 @@ impl DecisionStore {
                     sample_verdict: None,
                     confirmed_by_client: None,
                     kept_own: Vec::new(),
-                    replaces: None,
+                    replaces: links.get(key.as_str()).cloned(),
                     revoked_at: None,
                 });
             }
-            Ok((node, covered.len()))
+            Ok((node, covered.len(), replaced))
         })
     }
 

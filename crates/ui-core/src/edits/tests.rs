@@ -546,6 +546,7 @@ fn merge_keeps_the_row() {
     // The merged row reads "Merged into path:line" in its Decision line, not a removal.
     let mut merged = row.clone();
     merged.decision = Some(DecisionView {
+        replaces: None,
         id: "dec-1".into(),
         state: DecisionState::MergedInto(target.site_key.clone()),
         reason: "same helper".into(),

@@ -34,8 +34,8 @@ use serde::{Deserialize, Serialize};
 use super::guard::{guard, run_in_flight_refusal, GuardedTarget, Intent};
 use super::ops::OpGuard;
 use super::purge::{
-    execute, find_session_paths, is_session_id, plan, remove_after_sessions, remove_path,
-    walk_totals,
+    execute, find_session_paths, is_session_id, live_runs_refusal, plan, remove_after_sessions,
+    remove_path, remove_saved_run, saved_runs, walk_totals, HeldRuns,
 };
 use super::records::{
     format_bytes, group_thousands, now_rfc3339, PurgeOutcome, PurgedItem, PurgedKind,
@@ -238,6 +238,13 @@ enum Action {
     },
     /// A decision, edit or engine-check file (after the memory copies are forgotten).
     StoreFile(PathBuf),
+    /// A saved run folder: removed like [`Action::AfterSessions`], and only under the run's lock,
+    /// taken before anything was removed (#815).
+    SavedRun {
+        path: PathBuf,
+        ids: Vec<String>,
+        unreadable: Option<String>,
+    },
     /// An inspection file: kept until every other item is clear, because the Claude Code
     /// session ids it records are how a retry finds the session files.
     Inspection(PathBuf),
@@ -252,7 +259,8 @@ impl Action {
             | Action::Draft
             | Action::StripShared(_)
             | Action::Dev(..)
-            | Action::AfterSessions { .. } => 1,
+            | Action::AfterSessions { .. }
+            | Action::SavedRun { .. } => 1,
             Action::Memory => 2,
             Action::StoreFile(_) => 3,
             Action::Inspection(_) | Action::ProjectRecord => 4,
@@ -288,6 +296,9 @@ fn path_step(category: &str, path: PathBuf) -> Step {
         Action::Path(path),
     )
 }
+
+/// The category of a saved run folder's item.
+const SAVED_RUN: &str = "saved run";
 
 /// Everything found, ready to preview or execute. Holds the repos' operation claims.
 struct Built {
@@ -619,7 +630,7 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
                 }
             }
             let list = crate::session_lists::run_list_path(&dir);
-            session_lists.push(("saved run".to_string(), dir, list));
+            session_lists.push((SAVED_RUN.to_string(), dir, list));
         }
         for list in crate::session_lists::loose_lists_for(cli, &project.id) {
             session_lists.push(("model session list".to_string(), list.clone(), list));
@@ -686,15 +697,24 @@ async fn build(state: &AppState, project_id: &str, preview: bool) -> Result<Buil
     }
     for (category, path, named, unreadable) in guarded {
         let item = path_step(&category, path.clone());
+        let action = if category == SAVED_RUN {
+            Action::SavedRun {
+                path,
+                ids: named,
+                unreadable,
+            }
+        } else {
+            Action::AfterSessions {
+                path,
+                ids: named,
+                unreadable,
+            }
+        };
         add(
             &mut extras,
             Step {
                 item: item.item,
-                action: Action::AfterSessions {
-                    path,
-                    ids: named,
-                    unreadable,
-                },
+                action,
             },
         );
     }
@@ -1258,6 +1278,7 @@ pub async fn delete_all(
         ));
     };
     let built = build(state, project_id, false).await?;
+    after_plan();
     let Built {
         project,
         owned,
@@ -1271,9 +1292,22 @@ pub async fn delete_all(
         not_reached,
     } = built;
 
+    // Every saved run the delete removes is locked before anything is removed, and each stays
+    // locked until its folder is gone. A live one refuses the whole delete: the look at each
+    // run's lock in the plan cannot see a run that starts or resumes after it (#815).
+    let run_dirs: Vec<PathBuf> = targets
+        .iter()
+        .flat_map(|(_, p)| saved_runs(p))
+        .chain(extras.iter().filter_map(|s| match &s.action {
+            Action::SavedRun { path, .. } => Some(path.clone()),
+            _ => None,
+        }))
+        .collect();
+    let mut held = HeldRuns::take(run_dirs).map_err(|live| live_runs_refusal("project", &live))?;
+
     let mut items: Vec<ProjectDeletionItem> = Vec::new();
     for (target, p) in targets {
-        for done in execute(state, &target, p).await {
+        for done in execute(state, &target, p, &mut held).await {
             items.push(from_purged(&done));
         }
     }
@@ -1363,6 +1397,14 @@ pub async fn delete_all(
                 })
                 .await;
             }
+            Action::SavedRun {
+                path,
+                ids,
+                unreadable,
+            } => {
+                let claude = state.storage_roots.claude_projects_dir.clone();
+                item.outcome = remove_saved_run(&mut held, claude, path, ids, unreadable).await;
+            }
             Action::Memory => {
                 if !memory_forgotten {
                     forget_console_memory(state, &project, &owned);
@@ -1446,6 +1488,25 @@ pub async fn delete_all(
         record_path,
         record_not_saved,
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's step between the plan (with its look at each saved run's lock) and the deletion:
+    /// a run that starts or resumes in that window is the race #815 closes.
+    pub(super) static AFTER_PLAN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run the test's `AFTER_PLAN` step, if one is set. Outside tests it does nothing.
+fn after_plan() {
+    #[cfg(test)]
+    {
+        let hook = AFTER_PLAN.with(|h| h.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
 }
 
 /// Write the record (JSON and text) into the records folder; returns the JSON file's path.

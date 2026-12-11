@@ -1420,8 +1420,8 @@ Every number the console uses as a limit has a default and is a setting (owner r
   (`resolve_for_project` takes it, and the save writes it there), so one value has one place;
   the older `POST /api/projects/:id/max-iterations` and the Loop guard control under Stall
   thresholds are retired. `start_governed_run` reads it through `Limits::loop_guard()`. It
-  travels in a project export and an import checks its bounds (see the `projects.json` row);
-  the other limits do not travel yet. The per-unit budget is not in the map: it is the existing
+  travels in a project export as `max_iterations`, under the one export rule below. The per-unit
+  budget is not in the map: it is the existing
   `dev_run_spend_limit_cents`, so there is one source for it, and the limits route is the only
   way to set it (the older `POST /api/projects/:id/dev-run-spend-limit` is retired).
 - `Limits` is the checked set a run reads. Its fields are private (a named field per limit) and
@@ -1437,6 +1437,47 @@ Every number the console uses as a limit has a default and is a setting (owner r
 - The effort settings (Automatic effort, effort per model tier, each inspection stage's effort)
   are saved in the same `SavedLimits`. The stage defaults equal the `scan::*_EFFORT` constants (a
   ui-core test keeps them equal).
+
+**Run limits in a project export (#877).** One rule for every Run limits row, kept in the
+registry: `LimitKey::travel()` (`crates/api-types/src/limits/travel.rs`) names every key, with no
+wildcard arm, as `Travel::WithProject` (project policy) or `Travel::StaysOnMachine` (money for one
+engagement on one machine). The engagement budget, the per-unit budget and the scheduled
+inspection spend limit stay; every other row travels, the Loop guard included.
+
+- Export (`export_project`): `SavedLimits::for_export` drops the staying rows from the limits map
+  and the export clears `dev_run_spend_limit_cents` (the per-unit budget). The effort settings are
+  in the file but no import reads them.
+- Import (`import_project`): `check_import_limits` puts the file's `max_iterations` under
+  `loop_guard` and a `dev_run_spend_limit_cents` left in an older file under
+  `per_unit_budget_dollars`, then `limits::check_import` checks the file's run map before
+  anything is created or overwritten. A travelling row outside its bounds is refused with "The
+  <label> in this import is <value>, which is outside <min> to <max>. Nothing was imported. Fix the
+  value in the file and import again."; one that is not a whole number (a string, a fraction,
+  null) says "which is not a whole number from <min> to <max>" instead; an unknown key is refused
+  by name. Never clamped. A staying row is never checked or kept; a non-null one is named in
+  `left_out`. `max_iterations` is read as raw JSON so a negative or fractional Loop guard gets the
+  sentence, not the parser's 422.
+- Store (`ProjectStore::import_or_overwrite`): `ProjectImport::run_limits` carries the checked
+  travelling rows. A new project gets `SavedLimits::default().with_imported_run(..)`; an
+  overwrite gets `existing.limits.with_imported_run(..)`, which keeps the project's staying rows
+  and effort settings and replaces its travelling rows with the file's (a row the file does not
+  carry goes back to its default). The Loop guard stays the project's `max_iterations`, never a
+  map entry; `dev_run_spend_limit_cents` is untouched on an overwrite and `None` on a new project.
+  An overwrite returns `ImportOutcome::Overwritten(project, LimitsBefore)`: the project's
+  `max_iterations` and `limits` as they were, read under the same lock as the write, so there is
+  no gap between reading them and replacing them.
+- Response: the import's `{ ok, project, overwritten }` gains `limits`, an `ImportedLimits`:
+  `brought_in`, `left_out` (staying rows the file carried) and `overwrite`. For a new project,
+  `brought_in` is each travelling row the file set away from its default, in Settings order, with
+  label, value and unit. For an overwrite, `CheckedImport::overwrite_summary` compares the
+  travelling rows before (`LimitsBefore`, the Loop guard from the old `max_iterations`, a row with
+  no saved value counted at its default) with the rows after, and `brought_in` is every row whose
+  value changed, each with `was`, the old value: a tightened cap the file leaves out, and so sends
+  back to its default, is named. The summary reads "Limits brought in: ..." or "No limits brought
+  in: every limit is at its default." for a new project and "Limits changed (1): Agents at once
+  3 runs (was 1)." (the count first, then every changed row) or "No limits changed." for an
+  overwrite. The Projects page toast is `projects_home::imported_toast`, built from
+  `ImportedLimits::summary()`.
 
 **Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
 keeps the value. A setting saved while a run is going applies from the next run start.
@@ -1527,8 +1568,8 @@ Limits not read by any code yet (saved and shown with "Takes effect when #N land
 so their stories read them): compiling agents (#664), review rounds (#659), messages per agent and
 open questions (#666), CLI daily tokens (#663), escalation steps (#661), engagement budget (#659),
 container timeout (#658), work in progress and usage line (#664). The rename limit waits on #428:
-the re-inspection diff map's git call takes it from `Limits::rename_limit`, and no run calls that
-yet. Automatic effort and the effort per model tier are read by the coordinator (#661). Context
+the re-inspection diff map's comparison takes it from `Limits::rename_limit`, and no run calls
+that yet. Automatic effort and the effort per model tier are read by the coordinator (#661). Context
 per role is #710 and the review table is #711.
 
 ### Cancellation
@@ -2375,14 +2416,22 @@ Where each dependency file comes from in a real inspection: the file reader admi
 `build.gradle.kts`, `deno.json` and import maps, which are inspected files. The others are of a
 type the inspection does not read (`Pipfile`, `go.mod`, `Gemfile`, `build.sbt`, `deno.jsonc`,
 `Directory.Packages.props`, `.csproj`, `.fsproj` and `.vbproj`; `is_admissible_text` in
-`onboard/files.rs` declines them, and `Pipfile`, `Gemfile`, `.props` and the three .NET project
-types are in `NOT_INSPECTED_TYPES`). The walk names each of those that AI detection parses
+`onboard/files.rs` declines them, and `Pipfile`, `Gemfile`, `go.mod`, `.props` and the three .NET
+project types are in `NOT_INSPECTED_TYPES`). The walk names each of those that AI detection parses
 (`propose::is_ai_dependency_file`, derived from the parser table in `camerata-ai-detect`) in
 `ExtractedRepo::ai_detection_only`: paths only, never a noise path, a file excluded by agreement
 or one over `MAX_FILE_BYTES`. Stack detection opens them (`files::read_for_ai_detection`, in the
 blocking task of `scan_repos` and `audit_repos` and in the grounding digest; never through a link)
 and hands them to AI detection alone (`detect_stack_with_ai_manifests`): they can add `AI app`
-and its signals, never a language or another framework. They are not inspected, billed, counted,
+and its signals, never a language or another framework. The one exception is a file named in
+`propose::READ_FOR_FRAMEWORK_DETECTION`, today `go.mod` (#862): it goes through the whole
+framework detection (`detect_frameworks_and_ai`), so `Go modules`, Gin, Echo, Chi, Fiber, Gorilla
+Mux, GORM and gRPC-Go fire from it as from an admitted manifest, and still no language. `go.mod` is in
+`NOT_INSPECTED_TYPES`; the runtime audit reads its `go` directive, so it is listed with the versions
+only reason, never as a file type not recognized. `pom.xml` (the other manifest #862 names) is an
+admitted file (`.xml` in `CONFIG_TEXT_EXTS` since H8), so its `Spring` comes from the files read;
+`tests/stack_manifests_e2e.rs` holds both through the real walk, `scan_repos`, `camerata count` and
+the pre-start check. They are not inspected, billed, counted,
 searched for secrets or sent to a model. They stay listed under Coverage as before. `camerata
 count` and the pre-start check never open them, so a repo with no AI library reads, bills and
 detects exactly what it did before (owner principle and #370 option 2, 2026-12-04).
@@ -2456,8 +2505,9 @@ the areas), never on Not checked, so a clean run keeps "Everything in scope was 
 with no rule rows says "No rules were recorded as checked for this inspection." above its Rules
 applied rows, and Start here's Rows count for the sheet includes both. The three new
 `CoverageGapsJson` fields are skipped when empty, so an export with nothing to state keeps its
-shape. `SkippedFileList::finish` moves every `UnrecognizedType` row after every other repo's rows,
-so one repo's images never push another repo's skipped files out of the PDF's capped list. A
+shape. `SkippedFileList::finish` moves every `UnrecognizedType` row, then every `BinaryFile` row, after
+every other repo's rows, so one repo's images never push another repo's skipped files, or a type
+nobody has listed, out of the PDF's capped list. A
 tracked name that is not UTF-8 and of no recognized type is named under the name-not-text
 reason, never silent.
 
@@ -4370,7 +4420,14 @@ takes it, `routes::run_belongs_to_project` lists it under no project,
 with no default ledger: the one in the repo's folder is the last inspection's).
 The diagnostic bundle keeps the origin value (`decisions::enums::RUN_ORIGIN`).
 An explicit pass id given to `inspect --resume`, `--rerun-deterministic` or
-`--recheck-saved` is refused because its saved arguments are not `inspect`'s. Its sessions are
+`--recheck-saved` is refused by name (#939): beside each one's cockpit origin check,
+`repo_folders::refuse_repeatability_pass` refuses a `Repeatability` run before its saved
+arguments are read, with "run <id> is a pass of `camerata repeatability`: it measures how much
+the findings drift between passes and writes no report, so `camerata inspect <flag>` has nothing
+to carry on. To measure again, run `camerata repeatability` again; for a report, start an
+inspection with `camerata inspect`. `camerata run delete-source --run <id>` removes the pass's
+Claude Code sessions" (`tests/inspect_repeatability_pass_refused.rs`). Before it the user read
+only that the run "did not save the arguments it was started with". Its sessions are
 removed like any run's: `camerata run delete-source --run <id>`, or a
 project's "Delete source", whose `runs_of_project` and `runs_covering` go by
 the checkouts a run covers, whatever its origin. A build from before this
@@ -5011,7 +5068,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 
 | # | Check (label) | What it holds |
 |---|---|---|
-| 1 | secrets | no secret value in any client visible byte: every string of every file (`data.json`, `json/inspection.json`, each dataset in both formats, every workbook cell and shared string, the README, the manifest, member names), zero-width characters stripped, never a field list |
+| 1 | secrets | no secret value in any client visible byte: every string of every file (`data.json`, `json/inspection.json`, each dataset in both formats, every workbook cell and shared string, the README, the manifest, member names), zero-width characters stripped, never a field list; and no key value the run's own secret search found, in any form (the value-aware seal sweep, #924, section 6i "Wallet key material") |
 | 2 | dataset set | exactly the promised files and datasets are in the package (list below), the PDF starts with `%PDF-`, the workbook parses |
 | 3 | dataset parity | every dataset's CSV agrees with its JSON, and `json/inspection.json` agrees with `all-findings` |
 | 4 | row parity | the PDF's rows and `json/inspection.json`'s rows are the same set (needs the in memory rows, so `release-gate <zip>` cannot run it) |
@@ -5610,7 +5667,33 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   run for with that repository's own text (`tests/other_check_row_text_repos.rs`). The
   integrity gate reads it as a tool that did not run (`SkipClass::ToolFailed`); the row's cell
   state drops the leading "Not reviewed: ", which the cell label adds back once
-  (`tests/other_check_row_text.rs`). The stderr stop line (`inspect_cmd::outage_stop_line`)
+  (`tests/other_check_row_text.rs`).
+  The form is chosen from the final rows, never from the preview pass's count (#937). Rule fit,
+  the duplicate check and a reviewer's ruling change how many findings sit under the rule after
+  the preview pass writes the row, so `ScanReport::restate_not_reviewed_rows`
+  (`onboard/not_reviewed_rows.rs`) writes every such ledger row and disclosure again from the
+  rows, with `not_reviewed_row_for_final_rows`: at the end of both app engine paths (the report
+  the app's scan screen shows, which it gets before any seal), at the seal and in the reviewer overlay
+  (`report_export/overlay.rs`, after every ruling and merge, and again for an older client's
+  dispositions), which every export and the review screen read. A row counts under the rule as
+  the preview pass counted it (`finding_grounds_to`: its own rule, its tool's floor rule or a rule
+  merged into it) or when rule fit filed it there, and a row a reviewer ruled out (False positive,
+  the counts' `ruled_out`) does not count. With no finding left the row reads "Not reviewed:
+  <pass> did not run." (`not_reviewed_with_no_finding_left`), which claims no finding and which
+  the integrity gate and the PDF read like the other two forms (`is_not_reviewed_row`); the builder
+  asserts a count above zero. The merged rows count from the same final counts
+  (`ScanLedger::final_findings_under_rule`, never persisted: an entry not counted yet reads its
+  `findings_emitted`). Repositories a partly checked rule did not run for that name the same pass
+  share one text with their findings added up (`gap_reason`: two repositories with one finding
+  each read the plural), and a row of no single repository counts every repository's findings
+  once, never beside their own rows (`other_check_findings`) (`tests/other_check_row_text_final.rs`).
+  Both app engine paths (`onboard_audit_in_run` and `start_audit_job`) end with one function,
+  `ScanReport::settle_for_the_app` (the tool causes, the dependency scopes and upgrade groups,
+  then the restate), so the two cannot drift; a test reads `lib.rs` for exactly two calls and no
+  step of it called on its own. A resume builds its report afresh from the run's stored replies,
+  so no saved disclosure is carried into a run that writes it again; were one carried with an
+  earlier count, the restate makes it the same as the new line, and it drops the copy so the
+  banner and the PDF list it once. The stderr stop line (`inspect_cmd::outage_stop_line`)
   and the run's `incomplete_reasons` (written to `run.json`) name the trigger's own phrase
   (`OutageTrigger::phrase`): the provider not reached, a rate limit that would not clear or a
   billing refusal.
@@ -6962,6 +7045,184 @@ with an explicit step, `Stack::close_undo_windows` (the clock jumps 10 s), and w
 change a click causes, never on time. A test that races a five second clock is a test that depends
 on the machine. The scan findings table's undo keeps its own clock.
 
+### Serving an inspection by its id, read only once compared (#790)
+
+Every review, decision and export route under `/api/projects/:id/` takes an optional query
+parameter `inspection` naming one of the project's inspections (`insp-<project>-<n>-<hex>`). Without
+it, or with the latest inspection's id, the route serves the latest inspection exactly as before. The
+list of routes, and what each does with an earlier inspection, is one table:
+`INSPECTION_ROUTES` in `crates/server/src/served_inspection.rs`.
+
+* **Unknown id.** A route given an id the project does not hold answers 404
+  `{"ok":false,"code":"no_such_inspection","message":"This project has no inspection <id>."}` and
+  does nothing else.
+* **Reads of an earlier inspection** (`Access::Read`): the review shell, tree, sites, queue, Engine
+  Check lane, export gate, settings, the escalation budget preview, decisions, standards, edits, the
+  reviewed report, the finding chat context, the rewrite advisory and the triage log CSV all read
+  the earlier inspection's own report and run id. The shell carries `read_only: true`
+  (`ReviewShellView::read_only`, `crates/api-types/src/review_view.rs`), which the UI words as the
+  banner. Decisions, standards and edits are project wide and carried by site key, so an earlier
+  inspection shows the ones in force now, matched against its own places. Reading an earlier
+  inspection's Engine Check lane records no second look draw: draws are recorded on the latest
+  inspection only.
+* **Writes to an earlier inspection** (`Access::Write`): every decision, standard, edit, added
+  finding, merge, Engine Check verdict, escalation budget, sample size and the product export answer
+  409 `{"ok":false,"code":"read_only","message":"This is an earlier inspection. It is read only."}`
+  (`EARLIER_INSPECTION_READ_ONLY`). The check runs before the handler reads its body and before it
+  writes anything.
+* **The deep report** (`Access::LatestOnly`): only the latest inspection's deep report is kept, so an
+  earlier one answers 409 `not_kept`.
+* **The audit report** (`Access::ClientReport`, `POST audit-report`): a client-facing PDF of an
+  earlier inspection would carry today's decisions, not what was delivered then, so it answers 409
+  `{"ok":false,"code":"not_rebuilt","message":"A client report is built from the latest inspection
+  only: this earlier inspection's report would carry today's decisions, not what was delivered
+  then."}` (`NOT_REBUILT`) until #416 records what was compared and delivered.
+* **Another project's inspection.** An id is looked up in the asking project's own list
+  (`InspectionStore::get`), never across projects: project A given project B's id answers
+  `no_such_inspection`, on every route.
+
+Every inspection that is not the latest is read only, whether or not a later one was compared with
+it. A decision is recorded against the latest inspection's run id and carried by site key, so a
+write against an earlier one would change the latest; refusing it is the closed default. The
+`run_id` screen check (`409 run_changed`) compares against the inspection the route serves, so a
+screen open on an earlier inspection is never told the run changed.
+
+The UI pins one inspection per review mount: `HttpReviewSource::for_inspection`
+(`crates/ui/src/review_io.rs`) sends `inspection` on every read and every write, and the latest sends
+none. `ReviewShellHost` (`crates/ui/src/cockpit/review_shell.rs`) reads the `OpenInspection` context
+and remounts its body when it changes; the read only banner's **Open latest** sets it back to the
+latest. The liveview mount takes `?inspection=<id>` on its page and hands it to the live connection
+(`crates/ui/src/liveview.rs`, `ws_path`).
+
+The export panel under the lanes (`AuditReportExportPanel`, `crates/ui/src/cockpit/scan/exports.rs`)
+is a sibling of the shell, so it reads `OpenInspection` itself (`opened_inspection`): its export
+gate (`ExportGateHost { inspection }`, which builds `ReviewApi::http_for` when no screen shares a
+`ReviewApi`), the product export, the triage log and the deep report requests all carry the id. The
+liveview mount keys the panel by the opened inspection, so **Open latest** draws it afresh on the
+latest. On the desktop app no `OpenInspection` is provided and the panel acts on the latest as before.
+
+Tests: `crates/server/src/served_inspection/route_tests.rs` has one HTTP test per listed route
+(unknown id refused with nothing changed, earlier read served or write refused with nothing changed,
+the latest id served as none). `route_list_tests.rs` scans the server's route literals: a review,
+decision, standard, edit, finding, merge, report, export, triage, escalation, sample or advisory
+route that is neither in `INSPECTION_ROUTES` nor explained in `NOT_AN_INSPECTION` fails the build, so
+a new route cannot read the latest without taking an id.
+`a_project_cannot_read_or_write_another_projects_inspection_by_its_id` calls every listed route of
+one project with another project's ids. UI: `crates/ui/src/cockpit/review_shell/read_only_tests.rs`
+(the real shell host against a mock server), `crates/ui/src/cockpit/scan/export_panel_inspection_tests.rs`
+(the real export panel with an earlier inspection opened) and the click-through
+`an_earlier_inspection_is_read_only_and_open_latest_shows_the_latest`
+(`crates/ui/tests/clickthrough/earlier_inspection.rs`), on the `moved-clean` seed: the clean project,
+then the rerun after the code moved, so the earlier inspection holds nothing and its page shows
+**Export product**, which the test presses and the server refuses.
+
+### Nothing arrives or leaves under the pointer after a round trip (#799)
+
+#779 kept the undo bars in place when their window closed. #799 covers what arrives or leaves after
+the reviewer's own write, each of which could turn a quick second press into another decision:
+
+- **The detail's undo bar arriving.** Its slot (`site-detail-undo-slot`) is always the first thing
+  in the pane. With no bar it holds an invisible one of the same parts (`.pane-undo.pane-kept`,
+  `aria-hidden`, its button `tabindex="-1"`), so the bar's arrival after a write moves neither the
+  head's Code and Stack buttons nor anything under them. Long words are cut with an ellipsis (the
+  whole text is in the `title`), never wrapped onto a second line.
+- **The detail's notice arriving.** It is drawn under the decision buttons, beside the replaces
+  line, not above the fields.
+- **The dock above the columns and the offer a group decision leaves.** `UndoDock`
+  (`crates/ui/src/cockpit/tree.rs`, used by the Tree and the Escalations lane) is always drawn,
+  one bar high, with an invisible bar when there is none. `KeptOfferBar` is its child and sits
+  beside the bar, not under it; the dock's buttons never wrap.
+- **Lines leaving on the reload.** `PaneMemory` (`crates/ui-core/src/edits/anchor.rs`) remembers
+  what the pane drew for the site it shows: the held line, each stale edit's line, the stale
+  decision's words and buttons and the head's chips. When the reload after a decision, a Reapply or
+  a Discard drops one, the view draws its room instead, invisible and inert (`.pane-kept`, the
+  words taken from a `data-label` attribute by CSS so no reader, copy or text search finds them,
+  the buttons out of the tab order), until the pane opens another site. The stale decision's room
+  shares a grid cell with the decision's new words, so the line keeps the taller of the two.
+  The memory belongs to the lane, not the pane: `DetailCtl` holds it (`PaneRoom`, a `CopyValue`,
+  so writing to it re-renders nothing) and hands it to the pane in `DetailPanel.room`. The reload
+  after a write can leave the lane with no focused site for a moment, which unmounts the pane; a
+  memory the pane held was lost with it, the head lost a chip's line and the browser's scroll
+  anchoring moved the whole pane on a scrolled page.
+- **The table and the pane leaving during the reload.** `TreeState::reload_under`
+  (`crates/ui-core/src/tree/state.rs`) used to drop the rows of every open sub-group under the
+  written node until the new page came in. For that moment the table gave way to "Loading sites"
+  and the pane to "Select a node or a site.", the page grew shorter, the browser pulled a scrolled
+  view back up and every control moved. It now keeps the rows and marks the entry `refreshing`:
+  `SiteTable` draws the rows it has, shows no "Loading the next sites" line and keeps the "Show
+  more" button in its place (a press asks for nothing while the page is loading). `apply_page`
+  replaces the rows and `apply_failure` clears the mark.
+
+`.pane-kept` is `visibility: hidden; pointer-events: none`. Not covered: a field value whose
+height changes with the edit it shows, a chip or line that arrives with new words and a decision
+text that grows longer than the stale words it replaced.
+
+Tests: `crates/ui-core/src/edits/anchor.rs` (what `PaneMemory` keeps), the real components in
+`crates/ui/src/cockpit/site_detail/anchor_tests.rs` and the click-throughs in
+`crates/ui/tests/clickthrough/anchor.rs`, which read the top of the Code door, the Headline's edit
+button, every decision button and the first table row before the press and once the reload has
+settled, for the undo bar and the stale edit (Reapply), the notice (Discard), the dock with the kept
+offer (Confirm all), the held line (Confirmed on a held critical row) and the stale decision
+(Confirmed on a moved row). A sixth watches the page while the reload after a decision runs and
+fails if the table or the pane leaves it, or a loading or empty line arrives;
+`a_reload_keeps_the_rows_on_screen_until_the_new_page_lands` in `crates/ui-core/src/tree/state.rs`
+checks the state the same way. `pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere`
+in `crates/ui/tests/clickthrough.rs` reads the bar's place once the first press has landed: the
+harness scrolls a target to the middle of the view before it presses, and the second press of a
+double click lands where the pointer is after that scroll.
+
+### A fresh decision names the stale decision it replaces (#798)
+
+A moved row shows a decision of its old key as stale (`apply_to` in
+`crates/server/src/decisions/apply.rs`, D10). A decision on the new key used to hide it with no record of the link: the
+earlier decision was retired silently. The server now writes the link on every decision that lands
+on a row with a stale decision waiting:
+
+- `decide` in `crates/server/src/decisions/routes.rs` works out the pending stale decisions of the
+  latest run (`pending_stale`: `apply_to` over the tree with the moved links, key to the stale
+  record's id) before it records. A site decision stores `replaces: <stale id>`
+  (`DecisionStore::record_site` refuses an id that names no live record). A group or Fix decision
+  stores it on each per-site record it writes (`record_node_replacing`). The reply's `replaced`
+  counts the records that replace one (0 or 1 for a site, up to `inherited_count` for a group).
+- The app sends what the row showed: `NewDecisionReq.replaces`, filled from `row.stale_decision` by
+  `decision_request` (`crates/ui-core/src/edits.rs`). It is a cross-check, not the source: the
+  server records its own answer, and when the request names a stale decision that is no longer the
+  one waiting on the row it refuses with 409 `replaces_changed` and records nothing (fail closed).
+  A request that names none is recorded with the server's link. The code and its words are
+  `REPLACES_CHANGED_CODE` and `REPLACES_CHANGED_MESSAGE` in `crates/api-types/src/decisions.rs`;
+  `refusal_message` (`crates/ui/src/review_io.rs`) answers the shared words for that code.
+- On that refusal the lane reads its rows again (`read_again_after` in
+  `crates/ui-core/src/edits/replaces.rs`): the Tree's and the Escalations lane's site decision and
+  their stacked decisions (`RulingsDone::reads_again`) call the lane's `after_write`, and the
+  detail's own writes (merge, Reapply of a stale decision) call `on_changed`, which is the same
+  callback. Without it the row kept its out-of-date stale decision and every later press sent the
+  same `replaces` and was refused again. Any other refusal leaves the rows as they are.
+- The merge route (`post_merge` in `crates/server/src/edits/routes.rs`) writes a Merged-into
+  decision with the same link from `pending_stale`, so no route that writes a site decision
+  retires a stale one silently.
+- The earlier record stays in the file with its reason; the stale chip goes as before.
+- `GET /review/sites` fills `DecisionView.replaces` (`ReplacedDecisionView`: id, state, reason,
+  `decided_at`) from the live record the decision names (`decision_of` in
+  `crates/server/src/review_view/rows.rs`).
+- The app's words come from `crates/ui-core/src/edits/replaces.rs`: the bar of a site decision
+  ("1 row confirmed. It replaces the earlier False positive of 11-05."), a group's
+  ("12 rows confirmed. 3 of them replace an earlier decision.") and the detail's line under the
+  decision buttons ("Replaces the earlier Confirmed of 11-05: <reason>." or "no reason given.").
+  The stacked view's checked cards are posted one by one (`post_rulings` in `site_detail.rs`,
+  through the bridge's `decide_rows`) and say the count once at the end.
+- **Reapply** posts through the same route, so its record carries the link too. **Discard** revokes
+  the stale record as before and writes nothing new.
+
+`PostDecisionsReq::Decide` is boxed: the request with `replaces` is several times the size of a
+migration. The wire format is unchanged. Tests: `crates/server/src/decisions/replaces_tests.rs`
+(store, the decisions route and the merge route), `crates/ui/src/cockpit/tree/replaces_tests.rs`
+(the real tree lane: press Confirmed, the request names the stale id, the bar and the detail say
+what was replaced; a `replaces_changed` refusal reads the lane again and another refusal does not;
+Confirm all on a sub-group says how many rows replaced one),
+`a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar` in
+`crates/ui/src/cockpit/queue/ruling_tests.rs` (the Escalations lane's place ruling) and the
+click-through `a_fresh_decision_on_a_moved_row_names_the_one_it_replaces_and_moves_nothing`.
+
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
 > Added 2026-11-18. Source: `crates/cli/src/main.rs` (the clap definitions and their help text) and
@@ -7033,7 +7294,7 @@ What a run reads is what it bills, from one list. A project's Excluded by agreem
 
 The four have no twin (`twins::classify` returns `None` for `SecretShape::is_key_material` before any other check): no placeholder or template form (`example` and `sample` are BIP-39 words) and no published example, so a well-known development key or phrase (a local chain's default accounts and mnemonic) is reported and redacted like any other key outside test scope (product ruling: anyone can sign with one). `key_material::redacted_form` keeps no character of the value (no tail), keeps a multi-line value's newline count and uses no credential word (`key`, `secret`, `token`, `pass`, `auth`) and no wallet word, so the form re-matches nothing and the export release gate does not stop on the text after it. `audit::audit_content_with` sets the row's `secret-kind` capture to the shape's display name (`wallet private key`, `wallet recovery phrase`, `Solana keypair`, `encrypted wallet keystore`) and appends `Kind found: ...` to the row's detail (`key_material_kinds`), and the rule's `finding_detail` opens with "This value is <a:secret-kind>." (the rule text of the current rule version). Every row's snippet, of any floor rule, is cut from the file redacted as a whole (`redact_visible_for_client` once per file, on the first row), because a key whose wallet word is on the line above is not recognisable in its own line. On a line longer than the snippet, `redact::snippet_around_masked` centres the window on the first character where the masked line differs from the raw one (where the first masked form starts), since an already masked value cannot be found again; the text shown comes only from the masked line. The gateway arm denies an agent write carrying any of the four, as it does every `SEC-NO-HARDCODED-SECRETS-1` shape, outside test scope and, as for every credential rule, in test scope too (`TestScopePolicy::Downgrade` denies at the gate). Its refusal (`key_material_refusal`) names the kind and the way on, never the value: "This value is a wallet private key. It was found as 0x… (64 hex chars, private signing material). Read it from the environment or a secret store at run time." then, outside a test file, "Or keep it in test scope, where a test builds a made-up value at run time; a literal is refused in a test file too.", and in a test file "A literal is refused in a test file too: a test keeps key material in test scope by building a made-up value at run time." The chat scrubber maps them to `SecretKind::HardcodedCredential`.
 
-Code cut from a client file never carries a key known only by its context (review round 2). Every path that cuts redacts the whole file first and then cuts: the audit snippet of every floor row; the agent driver's `Read` (before the 64 KiB budget cuts it) and `Grep` (lines are matched and shown from the redacted file, so a pattern cannot probe a key and line numbers hold), both with the model input switch; the finding-context viewer's enclosing block; the clone advisory's first line of a site; the grounding digest's manifests and docs (before the length cap); the evidence check, which also compares a window cut from the file redacted whole, so a snippet masked that way is not marked unverified; the agent finder's place and census snippets and the snippet of a lead nothing settled (`model_files_for_display` redacts the model-side set whole when the operator switched model redaction off; `joints::unresolved_findings` applies it itself, so every caller is covered). A row the model writes (a quoted snippet, `detail`, `fix_specific`, a recommendation's `evidence`) goes through `redact_string`, which also masks as a fragment (`redact_fragment_for_client`) when the run may have had a model read raw code, the only case in which a model can have quoted a key; with model redaction on for the whole run nothing changes. That is a property of the run, not of the sealing process: `RunRecord::raw_model_input` is set to `Some(true)` on any start, resume or recheck with the switch off and is never cleared (a refused attempt that puts `run.json` back as found carries the mark over; an import reads the mark and makes the importing process mask, and changes no record) (`Some(false)` is a run every process of which had it on; no record, a run saved before the field, counts as marked), and `onboard::redact::note_run_model_redaction` makes the process mask from then on, because stage checkpoints keep raw model replies and replay them on resume. The same masking covers the calibration reason, the fix text (assigned and authored fallback) and the regenerated detail and fix direction. With it, a row may lose an unnamed 64-hex digest or any row's run of twelve or more BIP-39 words (the fragment phrase rule, `fragment_phrase_runs`, which masks the run wherever it sits, as `... (N-word recovery phrase)`), and the evidence check may mark such a row unverified; all fail safe. A recommendation's evidence is redacted before the 200 character cap that makes its snippet. Known limits (#924): a partial Solana keypair array, and a phrase with anything other than whitespace between two words (a comma, a word array, a prefix on each wrapped line), are not recognised in a fragment, which is also what the whole-file search itself finds. The calibration window and the fix stage's context window already read `files_for_model`, which is redacted whole. Where the whole file is not at hand, text is redacted as a fragment (`camerata_secrets::redact_fragment` and `redact_fragment_for_client`): every 64-hex run whose own nearest name does not say it is public and that could be a key at all is masked, with no wallet word needed. That covers a symbol search hit (one line the in-process search found), a clone disagreement token (masked before it is cut to 40 characters), the token the clone judge reads and the L3 reviewer's diff. A fragment mask can hide a digest too: a reader loses a hash, never gains a key.
+Code cut from a client file never carries a key known only by its context (review round 2). Every path that cuts redacts the whole file first and then cuts: the audit snippet of every floor row; the agent driver's `Read` (before the 64 KiB budget cuts it) and `Grep` (lines are matched and shown from the redacted file, so a pattern cannot probe a key and line numbers hold), both with the model input switch; the finding-context viewer's enclosing block; the clone advisory's first line of a site; the grounding digest's manifests and docs (before the length cap); the evidence check, which also compares a window cut from the file redacted whole, so a snippet masked that way is not marked unverified; the agent finder's place and census snippets and the snippet of a lead nothing settled (`model_files_for_display` redacts the model-side set whole when the operator switched model redaction off; `joints::unresolved_findings` applies it itself, so every caller is covered). A row the model writes (a quoted snippet, `detail`, `fix_specific`, a recommendation's `evidence`) goes through `redact_string`, which also masks as a fragment (`redact_fragment_for_client`) when the run may have had a model read raw code, the only case in which a model can have quoted a key; with model redaction on for the whole run nothing changes. That is a property of the run, not of the sealing process: `RunRecord::raw_model_input` is set to `Some(true)` on any start, resume or recheck with the switch off and is never cleared (a refused attempt that puts `run.json` back as found carries the mark over; an import reads the mark and makes the importing process mask, and changes no record) (`Some(false)` is a run every process of which had it on; no record, a run saved before the field, counts as marked), and `onboard::redact::note_run_model_redaction` makes the process mask from then on, because stage checkpoints keep raw model replies and replay them on resume. The same masking covers the calibration reason, the fix text (assigned and authored fallback) and the regenerated detail and fix direction. With it, a row may lose an unnamed 64-hex digest or any row's run of twelve or more BIP-39 words (the fragment phrase rule, `fragment_phrase_runs`, which masks the run wherever it sits, as `... (N-word recovery phrase)`), and the evidence check may mark such a row unverified; all fail safe. A recommendation's evidence is redacted before the 200 character cap that makes its snippet. Known limits (#924): a partial Solana keypair array, and a phrase with anything other than whitespace between two words (a comma, a word array, a prefix on each wrapped line), are not recognised in a fragment, which is also what the whole-file search itself finds; the value-aware seal sweep below refuses an export that still carries one of the values the search found. The calibration window and the fix stage's context window already read `files_for_model`, which is redacted whole. Where the whole file is not at hand, text is redacted as a fragment (`camerata_secrets::redact_fragment` and `redact_fragment_for_client`): every 64-hex run whose own nearest name does not say it is public and that could be a key at all is masked, with no wallet word needed. That covers a symbol search hit (one line the in-process search found), a clone disagreement token (masked before it is cut to 40 characters), the token the clone judge reads and the L3 reviewer's diff. A fragment mask can hide a digest too: a reader loses a hash, never gains a key.
 
 Measured on 2026-12-08 over an installed `ethers` 6.17.0, `viem` 2.58.10, `@noble/curves` 2.5.0 and `@solana/web3.js` 3.2.1 tree with its own dependencies (a node_modules of 19,880 source and doc files): 312 key material hits with the round 1 code, 108 with the round 2 code (the round 3 name rule, which hides a signer word beside a domain word no longer, can only add hits; the rerun on an installed tree is scheduled before the smoke test week) (47 hex keys and 61 phrases; no keypair, no keystore). Every remaining hit is an example key or phrase the libraries write into their own README, doc comments or tests (`const privateKey = '...'` examples, a BLS `G1 keys` example, `Mnemonic.toSeed('...')` examples, test vectors in `ox/tempo/*.test.ts`), which the rule reports as it reports any key a repository holds. The curve constants (`BigInt('0x...')` and `n: '0x...'`), the word list digests, an API key default and the far-away wallet words of a minified line that the round 1 code reported are gone. One `const priv = '...'` x25519 example inside a source map was reported before only because a wallet word sat far back on the same minified line; it is not reported now (no wallet word within 160 bytes).
 
@@ -7041,9 +7302,17 @@ Not found (stated limits): a recovery phrase split over lines, numbered or follo
 
 Tests: `crates/secrets/src/tests/key_material.rs` (each kind and its clean twin, the window, the word list digest, the forms), `crates/secrets/src/tests/key_material_round2.rs` (the name rules, the values that cannot be keys, the pair check, the linear scan, the development phrase, the fragment mask), the fragment path tests (`api_agent_driver/key_context_tests.rs`, `onboard::audit::hold_scope_tests`, `onboard::finding_context::tests`, `onboard::symbol_refs::tests`, `onboard::clone_advisory::findings::key_context_tests`, `clone_rules::judge::key_context_tests`, `grounding::redaction_tests`, `review_agent::redaction_tests`, `onboard::evidence_check::tests`, `onboard::redact::tests`), the gateway's `a_key_material_refusal_names_the_kind_and_the_way_on` and `crates/server/tests/key_material_e2e.rs` (a made-up repo inspected end to end: one row per site with the kind named, a compact and a pretty-printed keypair, the twins unreported (a zigzag byte table, a curve constant in `node_modules/`, a checksum and a transaction hash), keys in `dist/` and `node_modules/` found by the #619 search and no value in the report, the PDF data, the json and csv exports, the workbook or the logs).
 
+**The value-aware seal sweep (#924, `crates/secrets/src/key_values.rs`, `server/src/key_values.rs`, `server/src/release_gate/key_values.rs`).** Masking by shape can miss a value the model rewrote (a key split over lines, a phrase with commas between its words, a keypair cut short), so every export is also checked for the values themselves. At search time the run records each key material value the secret search found (`KeyValueSet::record_file`: every `SEC-NO-HARDCODED-SECRETS-1` match whose shape `is_key_material` and that counts as a finding, so a lockfile twin or a test fixture is not recorded) as keyed digests of its overlapping windows, never the value: HMAC-SHA256 (`ring::hmac`) under a key drawn from `SystemRandom` for each run, over every window of 32 hex digits (`HEX_WINDOW`, 128 bits) of a private key, a keystore ciphertext and a keypair's secret half, every window of 8 BIP-39 words (`WORD_WINDOW`, 88 bits) of a phrase and every window of 16 bytes (`BYTE_WINDOW`) of a keypair's secret half. Each window carries a domain label (`hex`, `words`, `bytes`) and the place it was found (`<repo>: <path>, line N`) and the kind, for the refusal. The digests and the run's HMAC key are saved on the ledger (`ScanLedger::key_values`, a `KeyValueRecord`), so a digest can be matched only inside its own run: the key is random per run, so two runs' records cannot be compared, and a record holds nothing a value can be read back from without guessing it whole. Every repo read records: the read files, the reference and long-line files, the over-limit files (#619) and the pruned files (`secret_only::search_recording`); an AI-only run, which skips the floor, runs the same search over the same files only to record (`record_unread_files`, within the same byte budgets). A search task that fails, a part made under another key and a machine with no random source make the record `Unreadable`.
+
+`KeyValueSet::find_in` reads text as three streams, whatever lies between the pieces: hex digits (lowercased, `0x` and `\x` prefixes skipped, a run continuing across up to `MAX_GAP` (16) characters that are not letters or digits, so a key split over quoted pieces, lines, comment leaders or a `0x` byte list joins up), decimal bytes 0 to 255 (a keypair array, compact, pretty or cut short) and BIP-39 words (letters only, split at a lower to upper case change, every word not on the list ignored, so commas, a word array, `+` joins, numbers, hyphens, a prefix on every line, other prose and NBSP do not break a phrase). Many everyday words are on the list themselves (`word`, `seed`, `first`, `then`, `key`), so the word stream tests three window shapes at each list word, not only the run of 8 (`word_windows`, round 1 of PR 969): the plain run, 8 of the next 9 with one inner word left out (one stray list word inside the window: a `seed:` prefix on each wrapped line, a `then`) and every other word over 15 (a label word before every phrase word: `word 1: ...`, `first ..., then ...`). That is about 9 keyed digests per list word, only when the set holds a phrase window; a window is still 8 phrase words in order, so 7 of them and a stray never match. Recording keeps only the plain run. Invisible characters (soft hyphen, zero-width space, joiner and non-joiner, word joiner, the invisible operators and the byte order mark) are removed first. A hit is the line, the form and the origin; the found text is never returned. An empty set costs nothing.
+
+The checks: the release gate's secrets check (check 1, no new check id) reads every file of the package for the run's values (`package_problems`): every string of every JSON file by its path (object keys included) and the whole file decoded and raw, every CSV cell by row and column and the whole file, every workbook cell, header and footer, extra part and shared string and the workbook's text joined in sheet order, the README and manifest by line, the PDF's data (`data.json`) and, built with `pdf-text`, the PDF's text by page, and every member name. A location that would itself carry a found value (a member, sheet, column or key named by it) reads "(a name that holds a found key value)". The PDF route checks the stand-in package before Typst runs, so the lone PDF is held too. The operator's triage log (`operator_csv`, the HTTP route and `camerata inspect`) and the deep report Markdown route (`latest_deep_report_with_key_values`, refused with 422 `{ok:false, gate:"key_values", message, problems}`) check their own text with `refuse_text`; the app's deep report panel shows the route's sentence as an error toast and opens no report (`fetch_deep_report` returns the server's `message`, like `fetch_triage_log`). Fail closed: a record saved by a build before #924 (the field is missing: `KeyValueRecord::SavedBeforeRecording`, the serde default) or one that does not load (`Unreadable`, read leniently so the rest of the ledger still loads) refuses every export of the inspection with one sentence and no file written. The sentence never sends the operator to a paid rerun (PO ruling on PR 969): it ends with `KEY_VALUE_CHECK_WAY_OUT`, which names the key-value check of the saved inspection, no model call and nothing to pay (#1005, which swaps in its own wording when it lands; until then the sentence says the check is coming). `feat/audit-report-export` does not merge to `main` before #1005; `NotSearched` (the default of a new ledger, a report built by hand or by a run that never reached the search) has nothing to check. A recheck does not backfill a record; a new run or a resume does. The refusal names the file and the row, cell or line and where the value was found, never the value.
+
+Stated limits: a quote shorter than one window (under 32 hex digits, 8 phrase words or 16 bytes) is not matched; more than one stray list word inside 9 words, or two label words before each phrase word, breaks the windows; a value written in another encoding (base58, base64, a WIF) is not; a file over the secret search's byte budget is not searched, so a value only it holds is not recorded; only key material is recorded (an API token is masked by shape, not by value); the standalone `camerata release-gate <zip>` has no run record, so it does not run this check; text sent to a model (a group reviewer reading a member line that quotes a phrase) is outside the sweep, which checks what ships. Tests: `crates/secrets/src/tests/key_values.rs` (every writing of each form, the window lengths, the values that are not keys, the saved form), `server/src/key_values_tests.rs` (the ledger states, an inspection's record, the AI-only search, the triage log and deep report refusals) and `server/src/release_gate/key_values_tests.rs` (a model row quoting a found key with redaction off, a resume with the switch flipped, a phrase with other text on its line, a clean run sealed unchanged, the two fail closed states, every file kind and member names).
+
 **Secret search over files the inspection prunes (#619, `onboard/secret_only.rs`).** Files `is_noise_path` prunes (build output, dependencies, lockfiles, minified bundles, source maps, codegen) are still opened by the secret-shaped floor rules (`audit::SECRET_SHAPED_RULES`: `SEC-NO-HARDCODED-SECRETS-1`, `SEC-NO-PRIVATE-KEY-1`, `SEC-NO-VENDOR-TOKEN-1`, `SEC-NO-SECRET-FILE-1`), with no model call. `WalkSink::classify` names each one after the exclusion check (an agreed exclusion wins, so none is named) and before the noise return: `secret_only::class_of` gives its class (`SecretOnlyClass`: `Lockfile` by `NOISE_FILES`, `Vendored` by `VENDORED_DIRS` such as `node_modules`, `vendor`, `Pods`, `.venv`, else `Generated` by name or folder) or `None` for version control's data (`.git`, `.svn`, `.hg`), the engine's own output, a folder named in `CAMERATA_SCAN_EXCLUDE_DIRS` and a binary extension (`BINARY_EXTS`). The list is `ExtractedRepo::secret_only` (path, class, size; never content) and is not part of `files`, the counted lines, the billed count or `excluded_noise_paths`. Limits: a file over `MAX_SECRET_SCAN_BYTES` (20 MB) is counted and never opened (not searched, and its name is not checked either: it never reaches `audit_unread_paths`); one run opens at most `MAX_SECRET_ONLY_TOTAL_BYTES` (256 MB, a budget of its own so a vendored tree cannot use up the over-limit files' 200 MB) in path order, every read is charged, whether or not the file decodes (a file that does not fit is not searched); a repository names at most `MAX_SECRET_ONLY_FILES` (100,000), the rest are counted in `ExtractedRepo::secret_only_unnamed` (tests set a small limit with `files::with_secret_only_limit`). Untracked files that are not ignored are walked and searched as well as tracked ones; ignored and never committed ones are not walked. Binary extensions, `.git`/`.svn`/`.hg`, the engine's own output and folders in `CAMERATA_SCAN_EXCLUDE_DIRS` are in no count. A search task that panics keeps the run's byte budget, is not recorded as having run, and records a failed pass (`secret_only::settle_join`, `FAILED_PASS_NAME`). `enrich_secret_context` builds the `.gitignore` matcher once per call and `attach_secret_history_capture` asks git once per distinct path. **Measured (not a gate):** on a synthetic vendored tree built in a temp dir (20,000 package folders of about 10 KB each, 195 MB, ignored harness `secret_only_perf_on_a_large_synthetic_vendored_tree`), a debug build on a loaded laptop took 1.8 s to walk and name the files and 37.9 s to search them, which is the worst case the 256 MB budget allows; a release build is faster. `secret_only::search` opens one file at a time (blocking IO, one `spawn_blocking` per repo) and returns the rows (the same `secret_findings_in` and `enrich_secret_context` steps as the over-limit files) and the counts per class. The counts are `SkippedTotals::secret_only` (`SecretOnlyTotals`: `files` met and `searched` per class), outside `SkippedTotals::total` because these files are in the excluded-noise figure, not in the files-not-read list; `coverage_gaps::skipped_summary_sentence` states them with `secret_only::coverage_sentence`, which names the limits and, when a file the architectural check may be given as reference text was met (`SecretOnlyTotals::reference_files`, counted in the walk from `is_generated_only_noise`; not for `dist/`, minified bundles or source maps), that generated code in a `generated/` folder or with a `.gen` or `.generated` suffix may still reach the architectural check as reference text (`ReferenceFiles`, unchanged). The method text (`inspected_types_sentence(pruned_searched)`) claims the search only when `skipped_totals.secret_only.ran` is true and says "were not searched for secrets in this run" otherwise, and "the secret search met none of them in this run" when it ran and met none (`inspected_types_sentence(Option<bool>)`). A link or a path that is no longer a regular file is never opened and is not charged to the budget. The list-limit test hook (`with_secret_only_limit`) is `cfg(test)` and resets itself when the test panics. The non-git walk (`read_local_repo_files_noise_denylist`) still does not descend into noise folders (it cannot tell committed from installed), so there only lockfiles and files named as generated are searched; the git walk sees exactly the tracked files (`git ls-files` union) plus untracked, non-ignored ones. The label of a file that declares itself generated is `GENERATED_FILES_LABEL` ("generated: searched for secrets and by the linters, not billed"): the linters run over the folder as they do over any file, so "secrets only" was wrong.
 
-Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed dependency file that AI detection parses (`Pipfile`, `Gemfile`, `Directory.Packages.props` and the .NET project files) is also opened by stack detection for AI detection alone (`ExtractedRepo::ai_detection_only`, see the AI detection section); it is still not inspected, billed or counted. It keeps its listing. A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. Smart contract code (`SMART_CONTRACT_TYPES`: `.sol`, `.vy`, `.move`, `.cairo`) is in `NOT_INSPECTED_TYPES` and is split off by `files::is_smart_contract_type` into its own reason (`SkipReason::SmartContract`, "Smart contract code (outside this inspection)", preflight `smart_contract_paths`). Every other file nothing claims is no longer only tallied: the walk lists its path in `ExtractedRepo::unrecognized` (never opened), and it reaches every surface as `SkipReason::UnrecognizedType` ("File type not recognized"), with one line per type, "File type not recognized (.zzz, 2 files)" (`files::unrecognized_type_line`), from `ScanInputFacts::unrecognized_types` in Coverage and the Not checked sheet, from `scope::not_read_rows` in the start warning, and from `RepoSizeWire::unrecognized_types` in the pre-start check, where each group is a row that expands to its paths (`source_ui::NotReadRowView`, ids `not-read-row-N`, 100 paths shown then "and N more"). The pre-start rows are information only and never hold Start. The operator tally `unclassified_types` is unchanged. The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
+Hand-written files of a type the inspection does not read yet are the one list `NOT_INSPECTED_TYPES` in `onboard/files.rs`: `WalkSink::classify` names them (never opening them) only after the exclusion list, the noise filter and every admission list have declined them, so a type moves out of the list by moving into an admission list. They are not read, billed or searched for secrets, and every surface states them from `ExtractedRepo::not_inspected`: `camerata count` (a `not_read` group, one text line with a per type tally and the paths capped at 10), the start warning and preflight (`not_inspected_paths`), the app's over limit notice and Coverage (`SkipReason::NotInspectedType`, "not billed" in the summary). A listed name that the runtime audit (`runtime_audit::reads_declared_runtime`) or the dependency audit (`dep_audit::reads_package_manifest`) still opens for declared versions is split off by `files::is_versions_only_type`, derived from those readers so it cannot drift, and carries the second reason (`SkipReason::NotInspectedVersionsOnly`, preflight `not_inspected_versions_only_paths`). A listed dependency file that AI detection parses (`Pipfile`, `Gemfile`, `Directory.Packages.props` and the .NET project files) is also opened by stack detection for AI detection alone (`ExtractedRepo::ai_detection_only`, see the AI detection section); it is still not inspected, billed or counted. It keeps its listing. A listed type excluded by agreement is named as excluded by agreement, and a tracked file missing from disk is not listed. `ExtractedRepo::unclassified_types` counts the files nothing claims by type and is serialized only in `camerata count --json` (`unclassified_types`), for the operator. Smart contract code (`SMART_CONTRACT_TYPES`: `.sol`, `.vy`, `.move`, `.cairo`) is in `NOT_INSPECTED_TYPES` and is split off by `files::is_smart_contract_type` into its own reason (`SkipReason::SmartContract`, "Smart contract code (outside this inspection)", preflight `smart_contract_paths`). Every other file nothing claims is no longer only tallied: the walk lists its path in `ExtractedRepo::unrecognized` (never opened), and it reaches every surface as `SkipReason::UnrecognizedType` ("File type not recognized"), with one line per type, "File type not recognized (.zzz, 2 files)" (`files::not_read_type_line`), from `ScanInputFacts::unrecognized_types` in Coverage and the Not checked sheet, from `scope::not_read_rows` in the start warning, and from `RepoSizeWire::unrecognized_types` in the pre-start check, where each group is a row that expands to its paths (`source_ui::NotReadRowView`, ids `not-read-row-N`, 100 paths shown then "and N more"). The pre-start rows are information only and never hold Start. Images, fonts and other binary files (#861) are their own group so "File type not recognized" is left for types nobody has listed: `files::BINARY_TYPES` lists the extensions (images, fonts, audio and video, archives, office documents and binary data; `.svg` is text that can carry script and is deliberately not there, and compiled code and packaged builds such as `.dll`, `.class`, `.jar` and `.wasm` are code, so they stay under File type not recognized until their own group, #996, held by `compiled_and_packaged_code_stays_under_file_type_not_recognized`), consulted only for a file nothing else claims (`no_binary_type_is_admitted_listed_or_noise` holds the list clear of every admission list, `NOT_INSPECTED_TYPES` and the noise filter, so a binary key store stays admitted for the secret search). The walk keeps them in `ExtractedRepo::unrecognized`, and every surface splits them off with `files::split_unrecognized`, as `split_not_inspected` splits smart contract code: `SkipReason::BinaryFile` ("Images, fonts and other binary files (not code)", `SkippedTotals::binary_file`, "of images, fonts and other binary files (not code)" in the Coverage summary, ledger reason `binary_file`) in `camerata count`, the ledger and Coverage. Each type line names its group (`not_read_type_line`: "Images, fonts and other binary files (not code) (.png, 2 files)"), and the binary types come first in each repo's lines (`files::binary_types_first`, in `scope::not_read_rows` and `SkippedFileList::record_repo`), so the pre-start rows, the start warning, the Coverage lines and the Not checked sheet need no field of their own; `ScanInputFacts::unrecognized_types` and `RepoSizeWire::unrecognized_types` carry both groups' type lines. `SkippedFileList::finish` puts the binary rows last, after every other repo's rows and after the types not recognized, so images never push a type nobody has listed out of the PDF's capped list. The operator tally `unclassified_types` is unchanged (it still counts binary types). The method text (`files::inspected_types_sentence`) says a file of such a type is listed under Coverage as not read.
 
 * `CAMERATA_DISABLE_DEP_AUDIT` (turns the dependency audit off; a test seam, never for production), `dep_audit.rs`;
 * `CAMERATA_NO_KEYCHAIN` (do not read the OS keychain; a test seam that adds no credential source), `crates/llm/src/credentials.rs`;
@@ -7161,11 +7430,12 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
+| `camerata run outside [--json]` | List the saved command line runs that sit outside every project (#906): no project records or lists them and none was imported. Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. | |
 | `camerata cost-regression --baseline <LEDGER> --current <LEDGER> [--threshold-pct N]` | Compare two inspections of the same code: cost per 1,000 counted lines. Default threshold `DEFAULT_COST_REGRESSION_PCT`. | 0 within, 1 regressed, 2 cannot compare |
-| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|pack] [--force]` | Write a demo review project into a data directory through the server's own stores. `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
+| `camerata seed-review <FIXTURE> --data-dir <DIR> [--variant base\|moved\|clean\|moved-clean\|pack] [--force]` | Write a demo review project into a data directory through the server's own stores. `moved-clean` is the `clean` project, then the `moved` rerun: the earlier inspection holds nothing (#790). `pack` is the Agent Pack's client project (#773): the clean inspection of the sample `acme/agent-pack-sample`, whose clone holds the files a coding tool reads, on a client engagement. No model, no network. Refuses a non empty data directory unless `--force`. Never deletes. | 0 seeded, 1 refused |
 | `camerata schedule set <PROJECT> --day D --time HH:MM [--run monthly]` | Set one project's inspection schedule (#491, section 6v): monthly on a day from 1 to 28 at a local time. Refused with one sentence on stderr and nothing written for an unknown project id (the known ids are named), a time that is not HH:MM, no released inspection, a release run kind (until #498), a day outside 1 to 28, an unset scheduled inspection spend limit (there is no limit flag) or a failing key check. Setting a paused schedule again keeps it paused. Prints "Saved." and the summary line. No model, no network. | 0 saved, 1 refused |
 | `camerata schedule show <PROJECT>` | Print the schedule's summary line (the Schedule panel's: "Monthly on day 3 at 09:00. Next: 2027-01-03 09:00.", or "Paused. ..." in place of the next due time, or "No schedule. ...") and the spend limit line. A schedule file that cannot be read prints the unreadable sentence and counts as no schedule. Changes nothing. | 0 |
 | `camerata schedule pause <PROJECT>` / `resume <PROJECT>` | Pause needs no check. Resume runs the same key check as a save and prints "Resumed." and the summary. Both refuse for no schedule or an unreadable file. | 0 done, 1 refused |
@@ -8608,7 +8878,7 @@ Functions with no name. Express-style files register many anonymous handlers sid
 
 What still changes an id on purpose: reordering two calls in one function swaps their ids. A new call above an existing one in the same function shifts the existing one's ordinal. Changing a handler's route or method gives its calls new ids, like a rename. Any change to the inputs bumps `IDENTITY_VERSION`, which every map records, so a later delta compares ids only between maps of the same version (`AiInventory::ids_comparable_with`). `the_identity_rule_is_pinned` holds the rule to a value computed outside Rust.
 
-**Versions.** Every map records `schema_version` (its JSON shape) and `identity_version` (the id rule). Adding a fact with a default needs no bump; renaming or removing a field, changing a field's type, adding a field with no default or adding an enum value bumps `SCHEMA_VERSION`. Reading a map (`AiInventory::from_json`, or any serde reader, through `#[serde(try_from)]`) refuses one written with a newer schema or identity version than the build knows, and one holding a "pending" id (an entry the build never assigned). An older map loads. The identity version is still 1. The schema version is 2 since #786 added `worker` to `Runtime` (6z1); nothing stored a version 1 map before that, since the map is not wired into the scan yet.
+**Versions.** Every map records `schema_version` (its JSON shape) and `identity_version` (the id rule). Adding a fact with a default needs no bump; renaming or removing a field, changing a field's type, adding a field with no default or adding an enum value bumps `SCHEMA_VERSION`. Reading a map (`AiInventory::from_json`, or any serde reader, through `#[serde(try_from)]`) refuses one written with a newer schema or identity version than the build knows, and one holding a "pending" id (an entry the build never assigned). An older map loads. The identity version is still 1. The schema version is 3 since #836 added the `image`, `speech`, `transcription`, `translation` and `moderation` operations (6u); it was 2 when #786 added `worker` to `Runtime` (6z1). Nothing stored a version 1 or 2 map, since the map is not wired into the scan yet. The backward-compatibility rule starts once the map is wired into the package: from then on a change to the map is additive or carries a version bump, with a test that loads a map of the older version (the PO approved the kind names and schema 3 on PR 961).
 
 **Determinism.** `AiInventory::build` sorts entries by file, then line, then column (then by content, for two entries at one position), assigns the ordinals and ids and then sorts and de-duplicates every list inside each entry. Building the same input twice, or in any order, gives byte-identical JSON (`to_json`).
 
@@ -8685,19 +8955,19 @@ The owner is asked to confirm this order on the pull request.
 
 **The gate and absence.** It runs only when the `ai-app` domain is armed: the caller passes `AiAppDomain::Armed` or `NotArmed`, the decision stack detection made (#370), rather than the extractor deciding again. Not armed returns `None`: a repository with no AI library has no inventory, not an empty section. Armed with no call site gives an empty map.
 
-**What counts as a call.** It reads syntax trees (the tree-sitter grammars the highlighter and the extractor layer use), so a comment or a string that names an SDK is never a call, and it skips test code (`extract::paths::is_test_path`), vendored and built code (`node_modules/`, `dist/`, `build/`, `.next/`, `vendor/`, `site-packages/`, virtual environments, `*.min.js`, `*.d.ts`). Imports are resolved first (ES imports, `require`, dynamic `import()`, `npm:`, `jsr:` and CDN specifiers with versions dropped; Python `import` and `from ... import`). A call is then one of: a method on a client the file constructs (`new OpenAI()`, `anthropic.Anthropic()`, a class field, `self.client`, `with Mistral() as m`), on an inline construction or on a module that is itself a client (Python `openai.chat.completions.create`); a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`, `generateText(...)`, `GenerativeModel(...)`, `init_chat_model(...)`); or a table method of two segments or more whose client is made in another file, when the call names a model. That last kind names the library by the call's shape (every library that has it, sorted: `@mistralai/mistralai or openai`; a JavaScript `messages.create` names every `@anthropic-ai/` package that carries it, the main SDK and the cloud packages, since the cloud clients carry the same resources) and says the provider is not determined. A client stored in a local variable is that client only inside its function, so two functions that each make a `client` of a different SDK do not hide each other's calls. An assignment with no declaration (`client = new Anthropic()` after `let client = new OpenAI()`) belongs to the nearest function that declares the name, else to the whole file; a Python name a function declares `global` is the module's variable, visible in the whole file. When one variable holds clients of more than one SDK at the same scope (`if a: client = OpenAI() else: client = Anthropic()`, or `let client` set in two branches), every one of them is kept: the call is listed when any of them has the method, the entry names each library that has it and the provider is not determined ("the variable holds clients of more than one SDK"). In Python, `with_raw_response` and `with_streaming_response` between a resource and its method (`client.chat.completions.with_raw_response.create(...)`) are read through, since they return the same call's raw or streamed response. When the variable holds an SDK client in one branch and an imported class that is not one in another, the provider is not determined ("the variable may hold an SDK client or another object"). A receiver constructed from an imported class that is not an SDK client (a messaging client's `messages.create`) is never read as a model call. A class imported from a module a table row lists, or in JavaScript from the npm scope of a listed package (`@anthropic-ai/`), is not known to be a non-client: the next cloud class an SDK adds stays open to the shape rule, with the provider not determined.
+**What counts as a call.** It reads syntax trees (the tree-sitter grammars the highlighter and the extractor layer use), so a comment or a string that names an SDK is never a call, and it skips test code (`extract::paths::is_test_path`), vendored and built code (`node_modules/`, `dist/`, `build/`, `.next/`, `vendor/`, `site-packages/`, virtual environments, `*.min.js`, `*.d.ts`). Imports are resolved first (ES imports, `require`, dynamic `import()`, `npm:`, `jsr:` and CDN specifiers with versions dropped; Python `import` and `from ... import`). A call is then one of: a method on a client the file constructs (`new OpenAI()`, `anthropic.Anthropic()`, a class field, `self.client`, `with Mistral() as m`), on an inline construction or on a module that is itself a client (Python `openai.chat.completions.create`); a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`, `generateText(...)`, `GenerativeModel(...)`, `init_chat_model(...)`); or a table method of two segments or more whose client is made in another file, when the call names a model. That last kind names the library by the call's shape (every library that has it, sorted: `@mistralai/mistralai or openai`; a JavaScript `messages.create` names every `@anthropic-ai/` package that carries it, the main SDK and the cloud packages, since the cloud clients carry the same resources) and says the provider is not determined. A client stored in a local variable is that client only inside its function, so two functions that each make a `client` of a different SDK do not hide each other's calls. An assignment with no declaration (`client = new Anthropic()` after `let client = new OpenAI()`) belongs to the nearest function that declares the name, else to the whole file; a Python name a function declares `global` is the module's variable, visible in the whole file, and one it declares `nonlocal` is the variable of the nearest enclosing function that binds it (a parameter or a write; a function in between that neither binds nor declares it is passed over), visible in that function (#872). When one variable holds clients of more than one SDK at the same scope (`if a: client = OpenAI() else: client = Anthropic()`, or `let client` set in two branches), every one of them is kept: the call is listed when any of them has the method, the entry names each library that has it and the provider is not determined ("the variable holds clients of more than one SDK"). In Python, `with_raw_response` and `with_streaming_response` between a resource and its method (`client.chat.completions.with_raw_response.create(...)`) are read through, since they return the same call's raw or streamed response. When the variable holds an SDK client in one branch and an imported class that is not one in another, the provider is not determined ("the variable may hold an SDK client or another object"). A receiver constructed from an imported class that is not an SDK client (a messaging client's `messages.create`) is never read as a model call. A class imported from a module a table row lists, or in JavaScript from the npm scope of a listed package (`@anthropic-ai/`), is not known to be a non-client: the next cloud class an SDK adds (`AnthropicNext`) is stored as an unlisted class of that SDK (`receiver::Held::Unlisted`) and its methods are read against the rows of the module that exports it, or of its npm scope when no row lists the module. A call on it is an entry whether the class is stored alone, made inline (`new AnthropicNext().messages.create(...)`) or shares a variable with a listed client, and whether or not the code shows the model; its library is the module it is imported from and its provider is not determined ("a class the table of SDKs does not list"; "more than one SDK" when the variable may also hold another library's client). Before #872 such a class was never stored, so a call on a variable it shared with a listed client was dropped. When every object the receiver may hold is such a class and none of their rows has the method (a `@langchain/openai` class called as `c.chat.completions.create(...)`), the receiver tells nothing and the call is left to the shape rule above, as it was before #872. A listed constructor (`new ChatOpenAI(...)`) is a call site itself and is never stored as an unlisted class, in both languages.
 
-**The table.** `model_calls/table.rs` is the one list of SDK shapes: OpenAI, Anthropic (with its clients for Amazon Bedrock, Google Vertex AI and the other cloud classes the Python package exports, and the JavaScript `@anthropic-ai/bedrock-sdk` (with its `AnthropicBedrockMantle`), `vertex-sdk`, `aws-sdk`, `foundry-sdk` and `google-cloud-sdk` packages), Mistral, Google Gen AI and the older Generative AI SDK, the Vercel AI SDK with its provider packages, LlamaIndex and the LangChain model wrappers with `init_chat_model` and LangChain's provider keys, each in each language it ships. Each row names its client classes, the methods that call a model, the constructors and functions that name one, where the model id sits and how it was checked: the public reference read and the date (2026-12-06; the rows the round 1 review named were read again on 2026-12-07, each from its own package page), with any further page read for a name the main page does not show (`also`), or, for the few rows whose page could not be read (the deprecated Google JavaScript SDK, LlamaIndex.TS, some LangChain and LlamaIndex partner packages), the reason. Not in it: image, audio and moderation endpoints (the map's operations are generation, embedding and agent runs; #836 adds them), Anthropic's `messages.batches.create` (the model sits in each request's `params`), OpenAI's older `beta.chat.completions.runTools` (the current helpers page names only `chat.completions.runTools`, which is in it) and plain HTTP calls with no SDK (#723). The older Google SDKs make a model object first, so `getGenerativeModel` is the call site with the operation not determined.
+**The table.** `model_calls/table.rs` is the one list of SDK shapes: OpenAI, Anthropic (with its clients for Amazon Bedrock, Google Vertex AI and the other cloud classes the Python package exports, and the JavaScript `@anthropic-ai/bedrock-sdk` (with its `AnthropicBedrockMantle`), `vertex-sdk`, `aws-sdk`, `foundry-sdk` and `google-cloud-sdk` packages), Mistral, Google Gen AI and the older Generative AI SDK, the Vercel AI SDK with its provider packages, LlamaIndex and the LangChain model wrappers with `init_chat_model` and LangChain's provider keys, each in each language it ships. Each row names its client classes, the methods that call a model, the constructors and functions that name one, where the model id sits and how it was checked: the public reference read and the date (2026-12-06; the rows the round 1 review named were read again on 2026-12-07, each from its own package page), with any further page read for a name the main page does not show (`also`), or, for the few rows whose page could not be read (the deprecated Google JavaScript SDK, LlamaIndex.TS, some LangChain and LlamaIndex partner packages), the reason. The operations are generation, embedding, agent run and, since #836 (schema version 3), image, speech, transcription, translation and moderation: OpenAI's `images.generate`, `images.edit`, `images.createVariation` (`create_variation`), `audio.speech.create`, `audio.transcriptions.create`, `audio.translations.create` and `moderations.create`; Google Gen AI's `models.generateImages`, `editImage`, `upscaleImage`, `recontextImage` and `segmentImage` (Python's snake case names, also under `aio.`); Mistral's `audio.speech.complete`, `audio.transcriptions.complete` and `stream`, `classifiers.moderate` and `moderateChat` (`moderate_chat`, and Python's `_async` twins); the Vercel AI SDK's `generateImage`, `generateSpeech`, `experimental_streamSpeech`, `transcribe` and `streamTranscription` with their `experimental_` names. Each of those rows cites the page it was read from on 2026-12-10 (`also`). The Anthropic SDK has none of these endpoints. The AWS, Foundry and Google Cloud clients of the JavaScript SDK extend `Anthropic` itself, so they keep its legacy `completions` below `@anthropic-ai/sdk` 1.0.0, which their 0.x releases require; Bedrock and Vertex extend `BaseAnthropic` and have none (#872). Not in it: video generation, Mistral's custom `classifiers.classify` and its OCR, OpenAI's realtime sessions, Anthropic's `messages.batches.create` (the model sits in each request's `params`), OpenAI's older `beta.chat.completions.runTools` (the current helpers page names only `chat.completions.runTools`, which is in it) and plain HTTP calls with no SDK (#723). The older Google SDKs make a model object first, so `getGenerativeModel` is the call site with the operation not determined.
 
 **The provider.** The SDK's own, lowercase. For the Vercel AI SDK it comes from the provider function in the model value (`anthropic("...")`, `openai.embedding("...")`, a `createOpenAI` provider); a gateway string (`"anthropic/..."`) leaves it not determined. For a Vercel provider package outside the table (`@ai-sdk/azure`, a `createAmazonBedrock` provider) the provider and the model id are not determined, and the reason names the package. For `init_chat_model` it is the `model_provider` keyword (read as LangChain reads it: `-` as `_`, lowercase) or else the `key:` prefix of the model id, each only when it is a key of LangChain's provider list, a table row with its check date: `openai`, `anthropic`, `google_genai` and `mistralai` map to the table's `openai`, `anthropic`, `google` and `mistral`. Any other listed key (`groq`, `azure_openai`, `bedrock`) leaves the provider not determined with the key named, and a prefix outside the list (`ft:...`, `llama3:8b`) is not a provider at all. A hosted client (`AzureOpenAI`, `AnthropicBedrock`, `AnthropicVertex` and the other Anthropic cloud classes) or a client with its own base URL (`baseURL`, `base_url`) leaves it not determined with the reason.
 
-**The model id.** Exactly one of the four `ModelId` cases: a string literal (a template string without substitutions counts); a module-level constant in the same file, or a property of a module-level constant object, dict or class, with its name (`SUMMARY_MODEL`, `CONFIG.models.chat`, `SETTINGS["chat_model"]`; when one constant refers to another, the one that holds the value), up to 8 constants deep (a key written twice in a constant object or dict gives the last one, as the language does, and a spread or `**` after it makes the value not determined, since it can replace it); the default of an environment lookup with the variable's name (`process.env.X ?? "..."`, `process.env["X"] || "..."`, `import.meta.env`, `Bun.env`, `Deno.env.get("X") ?? "..."`, `os.getenv("X", "...")`, `os.environ.get("X") or "..."`), also through a constant; or not determined, with a plain reason: a parameter (naming the function), an import (naming the module, not followed), an environment variable with no default, a variable set inside the function, a module variable that is not a constant or a Python name written twice, a constant object or dict the file writes into at the model's key, a template string with substitutions, a value computed at runtime, a request built outside the call (an options identifier that is not a module constant, including a parameter that shadows one, a spread with no model key or a spread after it, which can replace it) or no model named at all, where the library's default applies. A Python name counts every write at module scope, a `from x import *` (which can rebind any name), inside `if`, `try`, `with`, `for` and `while` blocks too, through `global` in a function, as a tuple, `for` or `with` target and as an import of the same name. A write into a constant's keys counts anywhere in the file unless a parameter or local shadows the name there: `CONFIG.model = ...`, `CONFIG["models"] = ...`, `delete`, `Object.assign` and `Reflect.set` in JavaScript, `SETTINGS["k"] = ...`, `Config.MODEL = ...`, `del`, `update`, `setdefault`, `pop`, `setattr` and `delattr` in Python, each also when it writes a key that holds the model id or one inside it. A class attribute also written inside a block of the class body or through `cls.MODEL = ...` in a method is not settled. A literal longer than 128 characters or shaped like a key or token is never copied.
+**The model id.** Exactly one of the four `ModelId` cases: a string literal (a template string without substitutions counts); a module-level constant in the same file, or a property of a module-level constant object, dict or class, with its name (`SUMMARY_MODEL`, `CONFIG.models.chat`, `SETTINGS["chat_model"]`; when one constant refers to another, the one that holds the value), up to 8 constants deep (a key written twice in a constant object or dict gives the last one, as the language does, and a spread or `**` after it makes the value not determined, since it can replace it; in JavaScript a later shorthand (`{ model: "a", model }`), a computed literal key (`["model"]: ...`) or an accessor or method of that name replaces the earlier value, the same in an options object, and a later key the code computes (`[key]: ...`, or a Python dict key that is not a string, number, `True`, `False` or `None` literal) makes it not determined, #872; a computed key only counts as later when a member names the model key before it, so `{ [extra]: 1, modelName: "a" }` reads `a`, and an options object that names no model key but has a computed key is read like a spread with no model key: the model id is not shown at the call, so the shape rule does not take it for a model call); the default of an environment lookup with the variable's name (`process.env.X ?? "..."`, `process.env["X"] || "..."`, `import.meta.env`, `Bun.env`, `Deno.env.get("X") ?? "..."`, `os.getenv("X", "...")`, `os.environ.get("X") or "..."`), also through a constant; or not determined, with a plain reason: a parameter (naming the function), an import (naming the module, not followed), an environment variable with no default, a variable set inside the function, a module variable that is not a constant or a Python name written twice, a constant object or dict the file writes into at the model's key, a template string with substitutions, a value computed at runtime, a request built outside the call (an options identifier that is not a module constant, including a parameter that shadows one, a spread with no model key or a spread after it, which can replace it) or no model named at all, where the library's default applies. A Python name counts every write at module scope, a `from x import *` (which can rebind any name), inside `if`, `try`, `with`, `for` and `while` blocks too, through `global` in a function, as a tuple, `for` or `with` target and as an import of the same name. A write into a constant's keys counts anywhere in the file unless a parameter or local shadows the name there: `CONFIG.model = ...`, `CONFIG["models"] = ...`, `delete`, `Object.assign` and `Reflect.set` in JavaScript, `SETTINGS["k"] = ...`, `Config.MODEL = ...`, `del`, `update`, `setdefault`, `pop`, `setattr` and `delattr` in Python, each also when it writes a key that holds the model id or one inside it. A class attribute also written inside a block of the class body or through `cls.MODEL = ...` in a method is not settled. A literal longer than 128 characters or shaped like a key or token is never copied.
 
 **Fail closed.** A file nested deeper than the walkers accept (400 levels) is not silently dropped: `ModelCallInventory::unread` names it with the reason, for the coverage statement (#725). Files are read in parallel; a reader that stops unexpectedly names every file in its group as unread. The registry's `AiExtractor` has no channel for unread files, which is why the wire-up goes through `model_call_inventory` (above).
 
 **Out of scope.** Following imports into other files (the default on #458's open question: "not determined" is shown, because following imports is where deterministic extraction turns into guessing), plain HTTP calls to a provider with no SDK (#723 owns them; the sample test names its key `edge-function-provider-fetch` as a known gap, so it cannot pass silently), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter notebook cells, other languages and the runtime a call runs in (`context.runtime`, which the browser rule's runtime decision fills once #371 lands).
 
-**Planted cases.** In the sample app: `js-service/` (a literal, a constant, an environment default through the Vercel AI SDK, a parameter and an import) and `py-service/` (a literal, a constant, an environment default, an import and two SDKs in one file), each with its key file under `planted/` (issue 458), plus twins with no key file (`js-service/src/mentions-only.js`, the settings files and `py-service/tests/test_reply.py`). `acme-no-ai-sample/` is a made-up app with no AI library and look-alike calls, for the absent case. `model_calls/tests/` runs everything through the entry point: a positive case and a negative twin per SDK and language, the six acceptance criteria, the two-SDK case, the edges, the round 1 review findings (`review_clients.rs`, `review_values.rs`), the round 2 review findings (`review_round3.rs`), the mutation kills (`mutation_kills.rs`, `mutation_kills_round2.rs`, which also reads every table row by a call) and the planted cases (armed by the same `camerata-ai-detect` stack detection runs).
+**Planted cases.** In the sample app: `js-service/` (a literal, a constant, an environment default through the Vercel AI SDK, a parameter and an import) and `py-service/` (a literal, a constant, an environment default, an import and two SDKs in one file), each with its key file under `planted/` (issue 458), plus twins with no key file (`js-service/src/mentions-only.js`, the settings files and `py-service/tests/test_reply.py`). `acme-no-ai-sample/` is a made-up app with no AI library and look-alike calls, for the absent case. `model_calls/tests/` runs everything through the entry point: a positive case and a negative twin per SDK and language, the six acceptance criteria, the two-SDK case, the edges, the round 1 review findings (`review_clients.rs`, `review_values.rs`), the round 2 review findings (`review_round3.rs`), the four remaining silent drops and three pinning tests (`silent_drops.rs`, #872) and the image, audio, embedding and moderation endpoints per SDK with a no-entry twin each (`endpoint_kinds.rs`, #836), both reading small fixture files under `crates/checks/tests/fixtures/model-calls/`, the mutation kills (`mutation_kills.rs`, `mutation_kills_round2.rs`, which also reads every table row by a call) and the planted cases (armed by the same `camerata-ai-detect` stack detection runs).
 
 ## 6u2. Fix work counts (#412)
 
@@ -9082,7 +9352,7 @@ JSON files in `dirs::data_dir()/camerata/`:
 
 | File | Store type | Contents |
 |---|---|---|
-| `projects.json` | `ProjectStore` (`crates/server/src/project.rs`) | All projects: id, name, repos list, `ProjectRuleset` (selections/cross-repo/process/custom), onboarded repo set, `TierMap` (fleet bands + fallback chains), `DesignerBand` (enabled + model), `StepModels` (per-step helper models), `ModelProfile` (Balanced/MaxEfficiency/MaxQuality/Custom), `L3ReviewConfig` (enabled + model), stall thresholds, loop guard, the soft-context layers (product brief, operating principles, curated memory; see 5b), and the work `HierarchySchema` (work-item `WorkType`s + `TypeRelation` nesting rules, the design-page work-type graph; `GET`/`POST /api/projects/:id/hierarchy`). All of these travel with the project export. Of the Limits settings (#673) only the loop guard travels, as `max_iterations`; the other Run limits and the effort settings start at their defaults on import. `POST /api/projects/import` checks the loop guard against `LimitKey::LoopGuard` (1 to 20) before anything is created or overwritten and refuses a value outside it, naming the field, the value and the range (`import_loop_guard_refusal`); it is never clamped. The Projects page shows that sentence in its error toast. A `max_iterations` that is not a whole number, or is past `i64::MAX`, is refused earlier by the JSON parser (422, no sentence), which is accepted because an export always writes a whole number. |
+| `projects.json` | `ProjectStore` (`crates/server/src/project.rs`) | All projects: id, name, repos list, `ProjectRuleset` (selections/cross-repo/process/custom), onboarded repo set, `TierMap` (fleet bands + fallback chains), `DesignerBand` (enabled + model), `StepModels` (per-step helper models), `ModelProfile` (Balanced/MaxEfficiency/MaxQuality/Custom), `L3ReviewConfig` (enabled + model), stall thresholds, loop guard, the soft-context layers (product brief, operating principles, curated memory; see 5b), and the work `HierarchySchema` (work-item `WorkType`s + `TypeRelation` nesting rules, the design-page work-type graph; `GET`/`POST /api/projects/:id/hierarchy`). All of these travel with the project export. Of the Limits settings (#673) every Run limits row marked `Travel::WithProject` travels (#877; the loop guard as `max_iterations`); the budgets (`Travel::StaysOnMachine`) are left out of the file and never read from one, and the effort settings are not read on import. `POST /api/projects/import` checks every travelling row against its bounds before anything is created or overwritten and refuses a value outside them, or one that is not a whole number, naming the field, the value and the range (`check_import_limits`, see Per-project limits); it is never clamped. The Projects page shows that sentence in its error toast, and on success a toast listing the limits brought in or, on an overwrite, every limit it changed with its old value. |
 | `settings.json` | `SettingsStore` (`crates/server/src/settings.rs`) | `workspace_root` (the dir under which repos are cloned) + `repo_paths` (machine-local per-repo path overrides; never travels in export) + `bombe_enabled` (global animation on/off). Credentials (OpenRouter key, GitHub token) are stored in the system keychain, not in this file. |
 | `onboarding-draft-<project>.json` (one file per project, each with its own `.bak` and set-aside copies; the old shared `onboarding-draft.json` is split on first start and kept as `onboarding-draft.json.shared-backup`) | `DraftStore` (`crates/server/src/draft.rs`) | In-flight brownfield onboarding state, a `{ project_id: draft }` map in each project's file (one draft PER PROJECT, opaque JSON the UI owns) — opening a project with a draft prompts continue/start-over. Survives a restart; lost only if the scan hasn't produced output yet. |
 | `uow.json` | `UowStore` (`crates/server/src/uow.rs`, methods under `crates/server/src/uow/`) | `HashMap<story_id, UnitOfWork>`. Each UoW holds `branch`, `DevStatus`, the precise `UowStage` lifecycle, `history`, `gate_provenance`, `sign_off`, `evidence`, and a `decisions` read-cache (durable home is the `ArtifactStore`). See §10. |
@@ -9275,8 +9545,42 @@ Its sentence (`RunSourceDeleted::message`) says what was done: "The Claude Code 
 were removed from this machine. Its findings, reports and any checkout stay.", with no session
 listed "Run X had no Claude Code session files on this machine. Nothing was removed.", and with
 sessions listed but no file removed "The N Claude Code sessions listed for run X had no files left
-on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). The app list of runs outside
-projects is follow-up #906. Each `camerata repeatability` pass on the Claude Code backend is such a
+on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). The runs no
+project lists are listed by `client_source::outside_runs` (#906): `list_outside_runs` walks the
+`runs/` folder of every state folder deletion searches (`StorageRoots::state_dirs`, the folder in
+use first, so each row is one `delete_run_sessions` finds) and keeps a run started on the command
+line (origin `Cli` or `Repeatability`) that records no project, that no project lists
+(`routes::run_belongs_to_project` false for every project, the inspections list's own test) and
+that `InspectionStore::find_run` does not find. A row carries the date, repositories, recorded
+backend (`backend_label`), origin, status and `SessionFiles`: `None` (no list), `Listed { listed,
+left }` (`left` counts the listed ids found in `present_session_ids`, which walks the Claude Code
+folder once per list with `purge::find_session_paths`'s rules: real project folders only, a plain
+`<id>.jsonl` file or a real `<id>` sidecar folder; `None` with no Claude Code folder) or
+`Unreadable` (a damaged list, never read as empty), with the one sentence
+(`session_files_line`) the app and the command line both print. `can_delete_source` is a list and
+not live; `can_import` is a `Cli` run not live (a repeatability pass has no report). Routes:
+`GET /api/inspections/outside`, and `POST /api/inspections/:id/import` (`import_outside_run`: the
+command line's `run_import::import_cli_run` on the app's own state, the run folder found in the
+same state folders, refusals with their `ImportRefusal::code` in the app's words
+(`refusal_in_app_message`: `no_project` names the repositories and the way on through a project's
+Inspection screen, and no refusal names `--project`), 404 for an unknown run or project, 400 for a
+bad id; the success sentence `imported_in_app_message` drops the command line's "close the app"
+advice). The body is read as bytes: empty names no project, anything else must parse as
+`ImportBody` (`deny_unknown_fields`) or the route answers 400 `bad_request` and writes nothing, so
+a body that names a project is never read as one that names none. `camerata run outside [--json]` prints the same rows
+(`list_outside_runs_here`, `render_text`). The app shows them on the Projects home
+(`crates/ui/src/cockpit/outside_runs.rs`, `OutsideRunsPanel`), each row with the saved runs'
+`RunDeleteSource` (its `on_removed` makes the panel read the list again, and the row keeps its
+result line) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
+select is bound to it). A run no project holds can only be refused here; the import that goes
+through is on the project's Inspection screen: `InspectionSummary.can_import` (origin `Cli`, not
+live; cleared by `GET /api/inspections` for a run already imported) puts the same `RunImport`, with
+the project fixed to the open one (`SavedInspections.project_id`), on the run's row, under
+**Saved runs with Claude Code session files** or, for a run with no sessions,
+`Offer::importable` ("Command line runs to import into this project"). Tests:
+`client_source/outside_runs_tests.rs`,
+`run_import/tests/app_import.rs`, `crates/cli/tests/run_outside_e2e.rs`,
+`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`. Each `camerata repeatability` pass on the Claude Code backend is such a
 run (#907, origin `Repeatability`).
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
@@ -9946,20 +10250,47 @@ problem's line moves when code is added above it, and its file can be renamed or
 before #428 can say "the same problem" or #429 "this place did not change", the engine maps the
 inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs` does that.
 
-- **Input.** Four texts git prints for the same pair of commits (`GitTexts`), all with `-M`:
-  `git diff --unified=0` (each file's runs of changed lines, renames paired),
-  `git diff --name-status -z` (every path touched), `git diff --raw -z --no-abbrev` (each file's
-  old and new blob ids) and `git diff --numstat -z` (each file's lines gained and lost). The name
-  list is read by the rescan's `parse_name_status_z` and must name exactly the paths the diff
-  names, so a diff cut short between two files is caught. The blob list says which blocks must
-  exist and which must show changes: a block shows hunks or "Binary files" exactly when its blob
-  ids differ (or an added or removed file is not empty). So a diff cut inside the last file's
-  header, which would read as a pure rename or a mode change only with every line kept, is
-  caught, binary files included, and so is a type change whose added block was cut away. Each
-  file's hunks must add up to the line counts, so a cut between two hunks of the last file is
-  caught too; a binary file whose content did not change (moved or made executable) is counted
-  `-` by git and shows no body, which the blob list has already vouched for.
-- **The map** (`DiffMap::from_git_text`, pure). `path_fate(old_path)` is the same path, renamed to
+- **Input.** `diff_map_between(dir, from, to, limits)` (`diff_map/repo.rs`, #896) compares the
+  two commits in process through gitoxide, as the delta rescan's `changed_paths` does: no system
+  git is started (the PO ruling: Camerata neither downloads nor requires git), so a machine
+  without git, or a Mac without the Command Line Tools, compares as any other. It reads the tree
+  diff with renames paired and each changed file's runs of changed lines, and feeds them to one
+  builder that refuses what the map does not handle (below). It follows what
+  `git diff -M --unified=0` gave the map before (#427, PR 886):
+  - **Renames** are found as git finds them (gitoxide follows git's algorithm): exact renames
+    first, then files whose name is unique on both sides at a stricter similarity, then every
+    remaining removed file against every remaining added one at 50% similarity, scored on byte
+    spans as git scores them. Copies are not looked for; empty files are never paired.
+  - **Changed lines** come from git's default line diff: Myers, then git's indent heuristic to place
+    a change that could sit in more than one place, on each blob as stored (no text conversion, no
+    external diff command and no `diff.algorithm`, driver algorithm or `diff.indentHeuristic` from
+    the repository). Lines keep their line ends, so a `\r` before one or a last line without one is
+    a change, as it is for git. A file is binary as git decides without its text conversion
+    (`--no-textconv`): when its attributes say so (`-diff`, the `binary` macro, a driver with
+    `binary = true`), when it is above `core.bigFileThreshold` or, when nothing says, when its first
+    8,000 bytes hold a NUL. gitoxide reads a file under a driver with a `textconv` as text (it
+    expects the conversion to run), so for those files the reader applies git's rule itself
+    (`TextconvDrivers`, PR 952 round 1). Attributes are read from the repository's index, where
+    git reads the working tree's files: they differ only while a `.gitattributes` edit is not
+    staged. One known difference is kept: a file whose `diff` attribute is set (no driver named)
+    and that holds a NUL is text for git and binary here, so its lines are refused rather than
+    followed (fail closed).
+  - **Kinds.** A mode change alone shows no lines. A link whose target changed is a one-line
+    change, as for git. A type change (a link that became a file) removes the old file and adds
+    the new one. Folders are not files: a folder rename is read
+    through its files' renames. A **submodule** that was added, removed, pointed at another commit,
+    moved to another path or replaced by a file is refused (`DiffMapError::Unsupported`, "the submodule at <path>
+    changed"): the files under it are not in the diff, so they would read as unchanged and every
+    problem in them as still open at the same place. The delta rescan refuses submodules for the
+    same reason. Before #896 the git text showed a submodule as its one pointer line and the map
+    went on.
+  - **Commits.** Both shas must be full. Each must name a commit: an annotated tag is peeled to its
+    commit (as `<sha>^{commit}` does); a tree or a blob is refused (`DiffMapError::NotACommit`).
+  - **Fail closed.** What gitoxide cannot read is refused in a plain sentence
+    (`DiffMapError::Git`, "git could not compare the two commits: ..."), never an empty map: no
+    repository (or one owned by another user), a commit that is not there, file content missing
+    from the object store. A dropped future stops the comparison at its next check.
+- **The map** (`DiffMap`, its questions pure). `path_fate(old_path)` is the same path, renamed to
   a new one or removed; `is_added(new_path)` names new files. `map_line(old_path, old_line)` is
   the line's new path and number, deleted with the span of new lines that replaced it
   (possibly empty) or file removed. A file the diff does not name maps every line to itself. A
@@ -9968,6 +10299,10 @@ inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs
   "code did not change" guard: true when a line within the radius was deleted or rewritten, when
   lines were inserted inside the window or right at its edge, for a removed file and for a
   changed binary file; false for an unnamed file, a pure rename and a mode-only change.
+- **The builder** refuses, from either reader: the same old path twice, two files ending at one
+  path, two different names that read the same once decoded (names that are not UTF-8 are read
+  lossily, as the rest of the engine reads paths) and runs of changed lines out of order or that
+  disagree about where the lines moved.
 - **Paths.** Every question takes a path written from the top of the repository, as git and the
   inspection's file list write it. A path the diff does not name and that is not written so
   (absolute, a drive letter, climbing out with `..`, a `.` part, `./` in front, a doubled or
@@ -9981,49 +10316,135 @@ inspected commit onto the later one. `crates/server/src/reinspection/diff_map.rs
   "removed" therefore do not mean "gone": #428 matches moved code by its content and must not
   report those problems as fixed. Both are pinned by tests: the moved blocks in
   `diff_map_path_tests.rs` and the rewritten rename in `diff_map_git_tests.rs`.
-- **Odd input.** Names quoted by git (quotes, backslashes, control characters, bytes outside
-  ASCII, octal escapes), the tab git adds after a `---` / `+++` name with a space, names that are
-  not UTF-8 (read lossily, as the rest of the engine reads paths), CRLF content, a whole diff with
-  CRLF line ends, "No newline at end of file" markers and hunks fused with context lines.
-- **Fail closed.** Malformed or truncated text is an error with a plain sentence, never an empty
-  map: text cut in a line, a hunk or a file's header, a block with nothing after `diff --git`, a
-  hunk with more or fewer lines than its header, hunks out of order or whose numbers disagree, a
-  line number above 2^32 - 1, unknown header lines, the same path twice, two files ending at one
-  path, two different names that read the same once decoded, a copy (not asked for), a name list,
-  blob list or line counts cut short or disagreeing with the diff. Only all four texts empty means
-  nothing changed. The `diff --git` line is read for paths only when no rename lines name them
-  (an unquoted rename can split into two equal but wrong halves).
-- **The git call.** `diff_map_between(dir, from, to, limits)` (`diff_map/git.rs`) is the one
-  function that runs git (through `workspace::git_command`, killed on drop) four times, for two
-  full shas only. It fixes the output whatever the repository's settings say (no colour,
-  external diff or text conversion, `a/` and `b/` prefixes, quoted names, no relative paths, no
-  fused hunks, a submodule as its one pointer line under any `diff.submodule` setting) and runs
-  git in the C locale so its warnings are in English. How many files git searches for renames
-  is the **Rename limit** setting (`LimitKey::RenameLimit`, default 1000, git's own default;
-  Settings, This project, Limits), passed as `-c diff.renameLimit=<setting>` beside the other
-  pinned settings, so the repository's own `diff.renameLimit` cannot change it. When more files
-  were removed and added than the setting allows, git skips the search and a moved file would
-  look removed with every problem in it fixed. The call then refuses
-  (`DiffMapError::RenamesSkipped`) with a sentence that names the setting and its value and says
-  to compare closer commits (or raise the setting). It never falls back to "removed". No run
-  calls it yet; #428 and #429 will, and the setting says "Takes effect when #428 lands." until
-  then. It uses the system git, so it joins the readers listed under "Other shell-outs, still on
-  the system git" in section 8. The PO ruled that moving it to gitoxide (#896) is a blocking
-  prerequisite of #428, so the "no git required" claim holds when a run first calls it.
-- **Tests.** `reinspection/diff_map_tests.rs` (every case above on literal diff text),
-  `diff_map_cut_tests.rs` (a cut at every line break of a rename's header, a binary rename cut
-  before its binary line, a type change with a block cut away), `diff_map/parse.rs` (quoting, header
-  splitting, hunk numbering, bounds), `diff_map/numstat.rs` and `diff_map/raw.rs` (records,
-  renames, binaries, empty files, type changes, cuts),
-  `diff_map_property_tests.rs` (3,000 seeded random edit scripts: every surviving line maps to
-  the line with identical content, every deletion is reported and absent, a place reported
-  unchanged is a contiguous window of kept lines), `diff_map_path_tests.rs` (paths outside the
-  repository root refused, unnamed paths unchanged, blocks moved within and between files) and
-  `diff_map_git_tests.rs` (the real git on a repository built in the test, with a binary file
-  moved and one made executable, an empty file added and a type change, under settings that
-  change how git prints a diff, the repository's `diff.renameLimit` among them; the refusal when
-  git skips rename detection under a Rename limit of 1; a heavily rewritten rename). The
-  integration test on the #426 sample repository follows once #426 lands.
+- **The text reader, kept for tests.** Before #896 the map was made from four texts git printed
+  (the patch with `--unified=0`, `--name-status -z`, `--raw -z --no-abbrev` and `--numstat -z`, all
+  with `-M`), cross-checked so a text cut short could never read as a smaller change.
+  `DiffMap::from_git_text` and its readers (`diff_map/text.rs`, `parse.rs`, `numstat.rs`,
+  `raw.rs`) are now compiled for tests only: they are the reference of the parity tests, and the
+  tests of the map's questions on literal diff text build their maps with them. Their cases
+  (quoted names, CRLF diffs, every cut of a header) are as #427 left them.
+- **The Rename limit.** How many files the comparison searches for renames is the **Rename limit**
+  setting (`LimitKey::RenameLimit`, default 1000, git's own default; Settings, This project,
+  Limits). It bounds the search as `diff.renameLimit` bounds git's: when the removed files times
+  the added files left after the exact and same-name passes exceed the setting squared, the search
+  is skipped and a moved file would look removed with every problem in it fixed. The comparison
+  then refuses (`DiffMapError::RenamesSkipped`) with a sentence that names the setting and its
+  value and says to compare closer commits (or raise the setting). It never falls back to
+  "removed". The repository's own `diff.renames` and `diff.renameLimit` play no part. No run calls
+  it yet; #428 and #429 will, and the setting says "Takes effect when #428 lands." until then.
+  How long a comparison may take at a high Rename limit (the search grows with the square of the
+  files, up to 32,767 squared) is not bounded here, and the setting's help says a high value can
+  take long. The rename search itself cannot be stopped midway: a dropped future stops the
+  comparison only at its next check, after the search, which is weaker than the removed
+  shell-out, whose git process was killed when its future was dropped. A time limit that refuses
+  plainly belongs to #394, the end-of-Fix check that will call the map (EM ruling on PR 952,
+  moved from #428 when that issue closed).
+- **Tests.** `diff_map_parity_tests.rs` maps each repository both ways, through gitoxide and
+  through the real git run exactly as the removed shell-out ran it, and requires the same map or
+  the same refusal: the #426 sample repository (`acme-shop`, every pair of its three commits both
+  ways, at Rename limits 1 to 6, 8, 1000 and 32,767, crossing the point where its renames stop
+  being searched), a repository with every kind of change under repository settings that change
+  how git prints a diff and 24 seeded random repositories (edit scripts over shared lines,
+  renames at every similarity, files moved under a shared name, removals, additions, mode, CRLF,
+  binary and final-newline changes) at three limits, both ways. `diff_map_settings_tests.rs` does
+  the same for what attributes and settings decide: a driver with a text conversion (a file that
+  holds a NUL, a driver with `binary = true`), `-diff`, the `binary` macro, `diff` set, a driver
+  git does not know, an external diff command and `core.bigFileThreshold`, with a binary file
+  renamed with edits, a link to link change and a file made executable and renamed with edits; it
+  checks that `diff.algorithm` (histogram, patience, minimal), a driver's algorithm and
+  `diff.indentHeuristic=false` leave the gitoxide map as it was (histogram, patience and
+  `diff.indentHeuristic=false` are seen to move git's own answer), and pins the `diff`-set-plus-NUL difference. `diff_map_repo_tests.rs`
+  (repositories made with gitoxide): no git command is built for a comparison, and it works in a
+  child process whose `PATH` is empty; a changed submodule is refused; a tree or blob sha is
+  refused and a tag is peeled; no repository, a missing commit and missing file content are
+  refused. `diff_map_git_tests.rs` (the real git builds the repository; gitoxide compares): every
+  kind of change, a commit that is not there, a sha that is not full, the refusal under a Rename
+  limit of 1, the setting over the repository's `diff.renameLimit` and a heavily rewritten rename.
+  `reinspection/diff_map_tests.rs` (every case of #427 on literal diff text),
+  `diff_map_cut_tests.rs`, `diff_map/parse.rs`, `diff_map/numstat.rs` and `diff_map/raw.rs` (the
+  text reader), `diff_map_property_tests.rs` (3,000 seeded random edit scripts: every surviving
+  line maps to the line with identical content, every deletion is reported and absent, a place
+  reported unchanged is a contiguous window of kept lines) and `diff_map_path_tests.rs` (paths
+  outside the repository root refused, unnamed paths unchanged, blocks moved within and between
+  files).
+
+### Re-inspection: also read files that import a changed file (#791)
+
+A Govern re-inspection reads the code that changed and nothing else (owner ruling A10): a file
+that did not change but imports a changed one is not read. The Govern setting **Also read files
+that import a changed file** widens that by one step. It is off by default and is a per-request
+choice, not a stored project setting. Today it sits beside **Rescan changes** on the Workspace
+repository card, the one re-inspection path that is built; it moves into the re-inspection
+Pre-flight when #420 and #421 build it. A Fix verification never offers it and never widens.
+
+- **Request.** `POST /api/projects/:id/repos/:repo/rescan-changes` reads an optional body
+  `{ "read_importers": bool }` (`client_source::rescan::RescanRequest`, unknown fields refused).
+  An empty body is the default (changed files only), so older callers and the Fix unit's retest
+  (`cockpit/remediation.rs`, which sends `{}`) are unchanged. A body that does not read refuses
+  with `400 bad_rescan_request` and starts nothing, never a silent "not ticked".
+- **The search** (`crates/server/src/reinspection/importers.rs`, `direct_importers`). The import
+  graph is the checks' own (`camerata_checks::extract::resolver::build_import_graph`) plus
+  `resolver::module_name_edges`, the edges whose imported name is itself a module file (Rust
+  `use crate::billing;`, `use super::{tax, Total};`; Python `from shop import money`), which the
+  graph leaves out and which no checker sees. An importer is a file that did not change, is in the
+  current tree and has an edge to a changed path. A removed file is still a target: it is given to
+  the resolver with an empty body, so a file that still imports it resolves. One step only: a file
+  that imports an importer is not read. Covered: Rust (`crate::`, `self::`, `super::`),
+  TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases;
+  named, default, namespace, side-effect and type-only imports, re-exports, `import()` and
+  `require()`), Python (relative imports and dotted absolute imports that exactly one file
+  matches). An external package or an ambiguous specifier adds nothing. Not followed, so the
+  search can miss a real importer: an import through another crate's or package's name (a Cargo
+  workspace crate's `[package] name`, a monorepo package name; #1003), a Rust 2018 unprefixed
+  in-scope path, a `tsconfig.json` `extends` and a Python module more than one file could be. A changed file in another
+  language that `onboard::propose::lang_for_ext` knows (Go, Java and the rest) is counted as
+  `uncovered_changed` and the note says its importers were not looked for.
+- **Read set.** Ticked, each repository whose changes could be listed reads `changed ∪
+  importers` (`importers::widened`): the importers leave the carried set, so their AI findings are
+  found again instead of carried. A repository whose changes could not be listed is rescanned in
+  full already and has no search. `changed_files` in the response still counts only the files
+  that changed.
+- **Limit.** The **Importer files** limit (`LimitKey::ImporterFiles`, default 50, at most 20,000,
+  in Settings, This project, Limits) bounds the extra files across every repository of the
+  re-inspection. It is read only when the box is ticked. Past it the rescan refuses before any job
+  starts (`409 importer_files_over_limit`): "Not started: N files import a changed file, more than
+  the Importer files limit of L (Settings, This project, Limits). Raise the limit, or untick Also
+  read files that import a changed file." It refuses rather than read some of them, because the
+  operator ticked the box to read them all; the Rename limit (#427) refuses the same way.
+- **What it says.** The response carries `importers: { files, lines, list: [{ repo, path, lines,
+  reason: "imports a changed file", imports }] }` (`null` unticked). Each repository adds a note to
+  the run, which becomes the report's message: "acme/app: also read 3 files that import a changed
+  file (120 lines), because Also read files that import a changed file was ticked." or "acme/app:
+  the search found no file that did not change and imports a changed file, so nothing more was
+  read.", plus the uncovered sentence when it applies, and every ticked note ends with
+  `importers::NOT_FOLLOWED`: "The search follows imports inside one crate or package: Rust
+  crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and tsconfig.json
+  aliases; Python imports that exactly one file matches. An import through another crate's or
+  package's name is not followed." The zero case says what the search found, never that no such
+  file exists, because the search drops what it cannot resolve. The note gives a count and a line
+  total per repository, not paths: the per-file list with its reason is in the response only, and
+  the Pre-flight's "Show files" list is #421's. The job's `DeltaRetest` carries the count, and before the run
+  is saved the ledger records it on the incremental record (`ScanLedger::note_importers_read`,
+  `IncrementalCarry::importers_read`), so the cover sentence of the PDF and the JSON export reads
+  "12 files re-audited this run. 3 files of them did not change and were read because they import
+  a changed file. ..." Unticked, every one of these is as before. The
+  app's started-rescan header adds ", plus N files that import a changed file (L lines)"
+  (`camerata_ui_core::source::delta_header_with_importers`).
+- **Not built here.** The re-inspection Pre-flight's "What will be read" line and its estimate
+  (#421, #450, #451) do not exist yet; when they land they read the same search. The delta rescan
+  has no estimate of its own today.
+
+**Tests.** `reinspection/importers_tests.rs` (each import form of each language, the one-step
+rule, a removed file, uncovered languages, the limit, the note and the read set);
+`extract::resolver` `module_name_edges_resolve_a_module_imported_by_name_and_nothing_else`;
+`client_source/rescan_importers_tests.rs` (off reads the changed file only; ticked reads the
+importer and not an unrelated file, names it, finds its problem once and states it on the cover;
+past the limit nothing starts; the route refuses a body it cannot read);
+`report_export/fn_batch_c_incremental_tests.rs` (the cover sentence); `limits/tests.rs` (the
+default, the help and the reader); `ui-core` `a_ticked_rescan_header_adds_the_importer_line`;
+`cockpit/remediation/read_importers_click_tests.rs` (real components: off by default, unticked and
+ticked requests, the header and no box and no widening on a unit's retest); the whole-app
+click-through `crates/ui/tests/clickthrough/read_importers.rs`.
 
 ### SQLite (`camerata-persistence`)
 
@@ -10331,10 +10752,9 @@ in `client_source/git.rs`, the deletion guard's and the status card's reads of u
 stashes, unpushed commits and linked worktrees (`dirty_file_count`, `stash_count`, `unpushed`,
 `common_dir`, `linked_worktrees`). They are development controls or deletion. Without git the
 status card shows a re-fetched clone as clean (it is) and deleting a source is refused at the
-worktree check, with nothing removed (tested). `reinspection/diff_map/git.rs`
-(`diff_map_between`, #427) runs `git diff` for the re-inspection's line map; no run calls it yet,
-and without git it refuses in a plain sentence rather than return an empty map. Moving it to
-gitoxide (#896) blocks #428, the first run that would call it (PO ruling).
+worktree check, with nothing removed (tested). The re-inspection's line map
+(`reinspection/diff_map/repo.rs`, `diff_map_between`) no longer runs git: #896 moved it to
+gitoxide before #428 first calls it (PO ruling), tested with an empty `PATH`.
 
 The last three readers of an inspected repository that used the system git (#587 follow-ups
 #733, #734 and #735) read through gitoxide now (the table above): the finding code view at the
@@ -10402,6 +10822,8 @@ and reachable on the current machine, so path issues are surfaced immediately.
 **Override-aware resolution and the link endpoint.** `workspace::resolve_repo_dir(override, root, repo)` is the one resolution primitive: the per-repo path override wins, else `<workspace_root>/<owner>/<repo>`, else `None`. Both the Workspace status path (`checkout_status_resolved`) and the readiness/health path (`repo_resolution`) build on it, and both count a folder as the repo's clone only when it is a git checkout whose `origin` matches `owner/repo`, compared with `eq_ignore_ascii_case` on the parsed `owner/repo` (the same invariant `validate_link_target` enforces; a mismatch there was the stuck-paused bug). `checkout_status_resolved` never hard-fails on a missing workspace root: a repo can resolve via its override alone. `POST /api/projects/:id/repos/:repo/link` (handler `link_repo`) is the "link an existing clone" path: it calls `validate_link_target` (folder is a git clone AND its `origin` matches the repo) and records the folder as a per-repo override via `settings.set_repo_path` ONLY on success, returning the freshly derived readiness; on any failure it returns 400 with the reason and records nothing. It never clones.
 
 **The repo path rule (#788).** `crates/server/src/repo_path_rule.rs` decides which local folder may be saved for a repository, following the PO ruling of 2026-12-05. (1) A folder inside a repository is refused: `enclosing_root_blocking` runs `gix::discover` from the picked folder and compares the repository's working folder (its git dir for a bare repository) with the pick, both canonicalized; when they differ the pick is inside a repository. `POST /api/git/detect-repo` and `POST /api/repo-path` answer `{ ok: false, code: "inside_repository", repo, root, message }`, where `repo` is the name the root itself would get and `message` is the PO's notice. A repository nested in another (its own `.git`) is its own root and is accepted. When a repository is there but cannot be read, the pick is refused with `code: "repo_path_unchecked"` and the reason (fail closed). (2) `settings.repo_paths` holds one folder per repository for every project on the machine, so a save never silently changes the folder another project reads. `projects_affected` takes the folder the repository resolves to now: the saved folder, or, with nothing saved, the workspace default `<workspace_root>/<owner>/<repo>` when `repo_resolution` finds it a checkout of the repository (with nothing resolving, a first save asks nothing; clearing when nothing is saved changes nothing). When the new path names a different folder (or clears a saved one) and a project other than the request's `project` lists the repository (in `repos` or `onboarded`), `check_save` answers `{ ok: false, code: "confirm_change", repo, projects, message }` and nothing is saved. The request's `confirm: true` (the app's **Change for all**) saves it. Rule 2 holds on every route that saves a folder: `POST /api/repo-path` (onboarding browse, **Resolve…**), `POST /api/onboard/greenfield` (below) and `POST /api/projects/:id/repos/:repo/link` (the readiness gate's **Select existing clone...**, the Workspace's **Link to this folder...**). The link route runs `validate_link_target` first, then `check_link` (the same `check_save` with the route's project left out of the list); its refusals carry `error` too, with 409 for `confirm_change` and 400 for the others, and its body takes an optional `confirm`. In the app, `RepoPicker` (onboarding, sent the open project) and `RepoHealthPanel` (**Resolve…**, sent its project) show either answer under the picker through `PathNoticeView`, and the readiness gate's `ResolveModal` and the Workspace's `RepoCard` show the link's `LinkOutcome::Confirm` through it too: **Use <name> instead** re-runs the pick on the root through the normal rules (the already-onboarded guard included), **Change for all** re-sends with `confirm`, **Cancel** sends nothing. A `repo_path_unchecked` answer on the onboarding browse is shown as a refusal under the picker (`RepoDetect::Refused`). While a pick's round trip runs its buttons are disabled and a second click is dropped, so a double click sends one save. In **Resolve…** the button is offered only when the enclosing repository is the one being resolved, so another repository's root is never saved as this one's folder. A `project` the request names must be the open project (`state.projects.active()`): any other id is refused with `code: "project_not_active"` before anything is read, since it would hide that project from the confirm. `RepoPicker` drops its notice when the open project changes, so a confirm shown for one project is never sent for another. A saved folder that is broken (unreadable) counts as a folder, so it asks; an unreadable workspace default checkout counts as nothing resolving (`default_checkout` returns `None`), so a first save then asks nothing. The greenfield scaffold (`onboard_greenfield`) takes a free-text name, so before it writes anything `greenfield_name_in_use` refuses (`ok: false`, a plain sentence, fail closed) a name that already has a saved folder or that a project other than the open one lists in `repos` or `onboarded` (compared without case); a fresh name scaffolds as before and sets its folder. The link route needs the folder's own `.git` (`validate_link_target`), so it never saves a subfolder. The edges are pinned by route tests (`repo_path_rule/tests/edges.rs`): a `.git` file whose `gitdir:` target is missing answers `repo_path_unchecked` and saves nothing; a symlink to a subfolder is refused naming the real root and a symlink to the root is accepted (discovery is physical and both sides are canonicalized); a folder whose `.git` is a file (a submodule or a linked worktree) is its own root. Round 3 pins: a greenfield name in use is refused with nothing written (`a_greenfield_name_with_a_saved_folder_is_refused_before_anything_is_written`, `a_greenfield_name_another_project_lists_is_refused_and_a_fresh_name_is_not`) and a save naming a project that is not the open one is refused (`a_save_naming_a_project_that_is_not_the_open_one_is_refused`). Settings keys for saved folders are case sensitive while the project match is not: a save under another casing makes a second key and asks nothing (no folder another project reads changes).
+
+**A saved folder that is not its repository's root (#834).** The first rule above stops new saves, but a folder saved before it can be inside its repository, and git (`gix::discover`, so `detect_remote_repo`) reads such a folder as the whole repository, so repo health used to show it resolved. `workspace::repo_resolution` now runs `repo_path_rule::enclosing_root_blocking` on a saved folder (the override, not the workspace default) that exists, before any origin check: when the root is elsewhere the row is unresolved with `code: "not_repo_root"`, `root` (the canonical root) and the reason "the saved folder <path> is inside the repository at <root>, not its root. Resolve it to <root>."; when the check cannot run the row is unresolved with that reason (fail closed). `RepoResolution` carries `code` and `root` (both `null` otherwise), so `GET /api/projects/:id/repo-health`, `GET /api/projects/:id/readiness` (which then pauses the project) and the post-save resolution of `POST /api/repo-path` all have them. An inspection (`resolve_local_sources`, used by `/api/onboard/scan`, the audits and the preflight) already refused a folder without its own `.git`; its reason now names the root through the same check ("<path> is inside the repository at <root>, not its root. Resolve it to <root>"), so the refusal, and with `allow_partial` the report's not-inspected entry, say what to do. In the app, `RepoHealthPanel` draws such a row with `.repo-health-not-root` (`camerata_ui_core::readiness::not_root_text`, naming the saved folder and the root) and the heading hint `NOT_ROOT_HINT`, with **Resolve…** as for any unresolved row; the readiness gate's `ResolveModal` draws `.readiness-repo-not-root` in place of the "no local match" prompt (the ui-core `RepoResolution` has `root`). **Resolve…** and **Select existing clone...** save through `check_save` and `check_link`, so the #788 confirm applies. The root is offered only when it is this repository: `workspace::root_is_repo_blocking` reads the root's origin first, and a folder inside a different repository keeps the reason "that folder is a different repo (origin: <owner/repo>)" (an inspection says "<path>: that folder is a different repo (origin: <owner/repo>)"), with no `code` or `root`. Tests: `repo_path_rule/tests/saved_subfolder.rs` (routes), `cockpit/scan/repo_picker_tests/not_root.rs` and `readiness_gate/not_root_tests.rs` (real components) and the click-through `crates/ui/tests/clickthrough/saved_subfolder.rs`.
 
 ---
 
@@ -12117,7 +12539,19 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   stamps its own writes. Its hook (`stack.pack_sample()`) commits a client's edit to the clone and
   re-runs the token-free check at the new commit: a deterministic-only re-inspection through the
   server's own start route, which is where the pack's check runs (#554). A client inspection
-  refuses to start on a build with uncommitted changes, so the hook needs a committed build. A watchdog
+  refuses to start on a build with uncommitted changes, so the hook needs a committed build. The
+  Fix tier's lane (#789) has its own test binary too (`crates/ui/tests/clickthrough_fix_tier.rs`):
+  one walk of the whole Fix tier owner flow (section 2 of the Fix tier flow on #247) on the made-up
+  sample `acme-shop-planted` (two repositories, seven Fixes, one excluded, one needing a decision,
+  one Family that edits a test, one conflicting pair). Its seed, `Seed::ShopPlanted`, makes the
+  client project through the server's own routes, inspects both clones with the deterministic
+  checks only, decides each row the release gate holds and saves the results as the project's
+  onboarding draft. Its stub script builder plans the Families with the real planner (#668) and
+  says what the stubbed model and code host answer; its unit tests run in CI
+  (`crates/ui/tests/fix_tier_script.rs`), with real git for the merge checks. A step that is not
+  built yet stops the walk with a sentence naming the step and its issue; it never skips. The walk
+  is a ratchet: `#[should_panic]` on the step it stops at today, moved forward by each Fix story
+  that makes a step clickable, so the Mac gate stays green. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 **The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
@@ -12478,9 +12912,27 @@ is still held and then releases it; letting go never removes the file. An empty 
 holds reads as nothing working on the run, and a file with content that nobody holds is a holder
 that died (stale, taken over as before). Removing the file in either order would let a second taker lock a new file at
 the same path while the first still held the old one. The file goes only with the deletes of a
-whole run: the cleanup, under the lock; a project delete or a checkout purge, which delete the run
-folders they cover without taking the lock (#815). The cleanup deletes a run under its lock,
-`run.json` first, so nothing can open the run between the decision and the delete. It rules a run
+whole run, and every one of them is made under the run's lock with `run.json` taken away first
+(removed by the cleanup, renamed by a project delete or a checkout purge), so nothing can open the
+run between the decision and the delete: the cleanup, and a project delete or
+a checkout purge (#815). A project delete ("Delete project and all its data") and a checkout purge
+("Delete source", and its retry) take the lock of every run folder they cover
+(`run_store::lock_for_delete`, held in `purge::HeldRuns`) after the plan and before anything is
+removed. A run a live process holds refuses the whole delete (409 `scan_in_progress`, the message
+names each live run and its process) and nothing is removed; a run turning live after the plan's
+look at its lock is caught by the lock itself, not by that look. The locks are held while the rest
+of the delete runs, and each run folder is removed under its own: `run.json` renamed to
+`run.json.deleting` (`run_store::DELETING_RECORD_FILE`), then the folder, then the lock is let go
+(a resume in the meantime is refused as busy). The run's session list is re-read and removed under
+the list's own lock as well (`purge::remove_after_sessions_with`, #940), taken after the run's
+lock in the same order as the cleanup, so a session id written to the list while the delete runs
+keeps the list and the run, and the item reads failed until the late session is removed. Nothing opens, lists or resumes a run by the marked
+record; only the two delete planners (`runs_of_project`, `runs_covering`) fall back to it when
+`run.json` is absent, so a folder whose removal stopped part way is still attributed to its project
+or checkout, and the next delete lists it, locks it and removes the rest instead of reporting the
+project removed with the folder still on disk. A folder whose lock cannot
+be taken for another reason (permissions) is kept and its item reads failed; a run folder is never
+removed without its lock. The cleanup rules a run
 out on the listed record without its lock and locks only a run the listing allows, deciding again on
 the record read under the lock; a resume of that run in the instant the lock is held is refused as
 busy and goes ahead when asked again. A run whose folder is deleted between the look for its record

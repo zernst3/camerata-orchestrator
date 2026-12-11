@@ -98,20 +98,63 @@ fn target_names(target: Node<'_>) -> Vec<Node<'_>> {
 
 /// The names a function declares `global`, outside the functions nested in it.
 pub(super) fn declared_global(body: Node<'_>, source: &str) -> Vec<String> {
+    declared(body, "global_statement", source)
+}
+
+/// The names a function declares `nonlocal`, outside the functions nested in it.
+pub(super) fn declared_nonlocal(body: Node<'_>, source: &str) -> Vec<String> {
+    declared(body, "nonlocal_statement", source)
+}
+
+fn declared(body: Node<'_>, statement: &str, source: &str) -> Vec<String> {
     let mut out = Vec::new();
     for child in named_children(body) {
         match child.kind() {
             "function_definition" | "class_definition" | "lambda" => {}
-            "global_statement" => out.extend(
+            kind if kind == statement => out.extend(
                 named_children(child)
                     .into_iter()
                     .filter(|n| n.kind() == "identifier")
                     .map(|n| text(n, source).to_string()),
             ),
-            _ => out.extend(declared_global(child, source)),
+            _ => out.extend(declared(child, statement, source)),
         }
     }
     out
+}
+
+/// Whether `function` (a `def` or a `lambda`) has a parameter called `name`.
+pub(super) fn has_parameter(function: Node<'_>, name: &str, source: &str) -> bool {
+    let Some(params) = function.child_by_field_name("parameters") else {
+        return false;
+    };
+    named_children(params).into_iter().any(|p| {
+        let id = match p.kind() {
+            "identifier" => Some(p),
+            "default_parameter" | "typed_default_parameter" => p.child_by_field_name("name"),
+            "typed_parameter" | "list_splat_pattern" | "dictionary_splat_pattern" => {
+                named_children(p)
+                    .into_iter()
+                    .find(|c| c.kind() == "identifier")
+            }
+            _ => None,
+        };
+        id.is_some_and(|id| text(id, source) == name)
+    })
+}
+
+/// Whether the function `function` binds `name` itself: a parameter, or a write of the name in
+/// its body outside the functions and classes nested in it.
+pub(super) fn binds_name(function: Node<'_>, name: &str, source: &str) -> bool {
+    if has_parameter(function, name, source) {
+        return true;
+    }
+    let Some(body) = function.child_by_field_name("body") else {
+        return false;
+    };
+    let mut writes = HashMap::new();
+    record_writes(body, source, &mut writes);
+    writes.contains_key(name)
 }
 
 /// The methods of a dict that change its entries.

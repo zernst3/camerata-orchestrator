@@ -135,7 +135,14 @@ pub struct ReviewApi {
 impl ReviewApi {
     /// The real thing: one [`HttpReviewSource`] for both sides.
     pub fn http(base: &str, project_id: String) -> Self {
-        let http = Rc::new(HttpReviewSource::new(base, project_id));
+        Self::http_for(base, project_id, None)
+    }
+
+    /// The same, opened on the inspection `inspection` (#790); `None` is the latest. Every read
+    /// and every write carries the id, so the server serves that inspection and refuses a write
+    /// to an earlier one.
+    pub fn http_for(base: &str, project_id: String, inspection: Option<&str>) -> Self {
+        let http = Rc::new(HttpReviewSource::new(base, project_id).for_inspection(inspection));
         Self {
             reads: http.clone(),
             writes: http,
@@ -159,6 +166,8 @@ pub struct HttpReviewSource {
     project_id: String,
     /// The inspection the screens are about; blank means the latest.
     run_id: String,
+    /// The inspection opened by its id (#790); `None` is the latest.
+    inspection: Option<String>,
     client: reqwest::Client,
 }
 
@@ -170,8 +179,16 @@ impl HttpReviewSource {
             base: base.trim_end_matches('/').to_string(),
             project_id,
             run_id: String::new(),
+            inspection: None,
             client: reqwest::Client::new(),
         }
+    }
+
+    /// The same source opened on the inspection `inspection` (#790); `None` is the latest.
+    #[must_use]
+    pub fn for_inspection(mut self, inspection: Option<&str>) -> Self {
+        self.inspection = inspection.map(str::to_string);
+        self
     }
 
     /// The same source pinned to one inspection.
@@ -186,11 +203,20 @@ impl HttpReviewSource {
     }
 
     fn run_query(&self) -> Vec<(&'static str, String)> {
-        if self.run_id.is_empty() {
-            Vec::new()
-        } else {
-            vec![("run_id", self.run_id.clone())]
+        let mut query = self.inspection_query();
+        if !self.run_id.is_empty() {
+            query.push(("run_id", self.run_id.clone()));
         }
+        query
+    }
+
+    /// `inspection=<id>` when an earlier inspection is open, on every read and every write, so
+    /// the server serves that one and refuses a write to it (#790). Nothing for the latest.
+    fn inspection_query(&self) -> Vec<(&'static str, String)> {
+        self.inspection
+            .iter()
+            .map(|id| ("inspection", id.clone()))
+            .collect()
     }
 
     async fn get_json<T: DeserializeOwned>(
@@ -216,6 +242,7 @@ impl HttpReviewSource {
         let resp = self
             .client
             .post(self.url(path))
+            .query(&self.inspection_query())
             .json(body)
             .send()
             .await
@@ -261,6 +288,14 @@ pub fn refusal_message(status: u16, body: &[u8]) -> String {
         .is_ok_and(|v| v.get("code").and_then(|c| c.as_str()) == Some("fix_was_split"))
     {
         return FIX_WAS_SPLIT_MESSAGE.to_string();
+    }
+    // The row's stale decision changed since it was read (#798): the lanes know these words and
+    // read the row again, so they are the shared ones whatever the body says.
+    if serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|v| {
+        v.get("code").and_then(|c| c.as_str())
+            == Some(camerata_api_types::decisions::REPLACES_CHANGED_CODE)
+    }) {
+        return camerata_api_types::decisions::REPLACES_CHANGED_MESSAGE.to_string();
     }
     if let Ok(e) = serde_json::from_slice::<ReviewViewError>(body) {
         return e.message;
@@ -392,7 +427,7 @@ impl ReviewSource for HttpReviewSource {
     }
 
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView> {
-        Box::pin(self.get_json("review/settings", Vec::new()))
+        Box::pin(self.get_json("review/settings", self.inspection_query()))
     }
 }
 
@@ -573,6 +608,9 @@ pub struct RecordingWrites {
     pub refuse: RefCell<Option<String>>,
     /// The rows a group decision it records says kept their own decision.
     pub kept_own: RefCell<Vec<String>>,
+    /// How many rows a group decision it records says replaced a stale decision (#798). A site
+    /// decision answers with the link its request named, as the server does.
+    pub replaced: RefCell<usize>,
 }
 
 impl RecordingWrites {
@@ -612,11 +650,18 @@ impl ReviewWrites for RecordingWrites {
                     sample_verdict: None,
                     confirmed_by_client: None,
                     kept_own: self.kept_own.borrow().clone(),
-                    replaces: None,
+                    replaces: req.replaces.clone(),
                     revoked_at: None,
+                };
+                let replaced = match req.scope {
+                    camerata_api_types::decisions::Scope::Site => {
+                        usize::from(req.replaces.is_some())
+                    }
+                    camerata_api_types::decisions::Scope::Node(_) => *self.replaced.borrow(),
                 };
                 self.log.borrow_mut().push(Written::Decision(req));
                 Ok(DecisionRecorded {
+                    replaced,
                     decision,
                     inherited_count: 0,
                 })
@@ -634,6 +679,7 @@ impl ReviewWrites for RecordingWrites {
                     .borrow_mut()
                     .push(Written::ApplyToKept(decision_id.to_string()));
                 Ok(DecisionRecorded {
+                    replaced: 0,
                     decision: Decision {
                         ruling_scope: None,
                         id: decision_id.to_string(),

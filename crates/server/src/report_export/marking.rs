@@ -860,11 +860,10 @@ pub(crate) fn failed_pass_disclosures(
             // only an internal export; the client-facing form carries no failure wording.
             if f.scope_note {
                 // #911: a rule whose tool did not run but which has findings from another check
-                // prints the shared row text as written, as the app and the workbook do.
+                // prints the shared row text as written, as the app and the workbook do, in the
+                // form the final rows chose (#937).
                 if let Some((rule_id, text)) = f.reason.split_once(": ") {
-                    if camerata_api_types::not_checked::is_not_reviewed_with_findings_from_other_checks(
-                        text,
-                    ) {
+                    if camerata_api_types::not_checked::is_not_reviewed_row(text) {
                         return format!("{pass} for {}, {rule_id}: {text}", f.repo);
                     }
                 }

@@ -244,7 +244,7 @@ impl ImportRefusal {
 }
 
 /// `a and b`, `a, b and c`: a plain list with no serial comma.
-fn plain_list(items: &[String]) -> String {
+pub(crate) fn plain_list(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
