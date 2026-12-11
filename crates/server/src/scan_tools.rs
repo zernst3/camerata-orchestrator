@@ -239,15 +239,20 @@ pub async fn run_scan_tools<'r>(
                 });
             }
             Err(e) => {
-                coverage_notes.push(CoverageNote {
-                    tool_failed: tool_invoked_and_failed(&e),
-                    repo: None,
-                    tool: tool.name().to_string(),
-                    message: format!(
+                let message = match e.downcast_ref::<InstallChangedNotRun>() {
+                    // #709: the sentence is the whole reason the rules read as not assessed.
+                    Some(changed) => changed.0.clone(),
+                    None => format!(
                         "Could not preview {} rule(s) with {}: {e}. It enforces once wired into CI.",
                         rules.len(),
                         tool.name()
                     ),
+                };
+                coverage_notes.push(CoverageNote {
+                    tool_failed: tool_invoked_and_failed(&e),
+                    repo: None,
+                    tool: tool.name().to_string(),
+                    message,
                 });
                 0
             }

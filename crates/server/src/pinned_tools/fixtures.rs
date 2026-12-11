@@ -140,7 +140,9 @@ pub const RECORD: &str = record_fn!();
 
 /// Where a fake at `program` keeps its `what` record: see [`RECORD`].
 pub fn record_path(program: &Path, what: &str) -> PathBuf {
-    let text = program.to_string_lossy().replacen("/pinned/", "/fake-records/", 1);
+    let text = program
+        .to_string_lossy()
+        .replacen("/pinned/", "/fake-records/", 1);
     PathBuf::from(format!("{text}.{what}"))
 }
 

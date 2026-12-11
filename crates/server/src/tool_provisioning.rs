@@ -108,6 +108,15 @@ pub enum ProvisionError {
     )]
     NoAnswer { tool: &'static str, within: String },
 
+    /// A file of the tool's install is missing, added or changed since Camerata installed it
+    /// (#709, [`crate::pinned_tools::tree`]). The tool is not run. `sentence` is the one plain
+    /// sentence that names the tool and the first file that differs, never its contents.
+    #[error("{sentence}")]
+    InstallChanged {
+        tool: &'static str,
+        sentence: String,
+    },
+
     /// An I/O error while creating directories, copying files, or probing.
     #[error("I/O error during provisioning: {0}")]
     Io(#[from] std::io::Error),
@@ -528,6 +537,8 @@ async fn eslint_probe(
     if !eslint_workspace_is_current(workspace) {
         return Ok(false);
     }
+    // Nothing in the workspace is started until its whole tree matches its record (#709).
+    eslint_tree_unchanged(workspace).await?;
     let mut probe = tokio::process::Command::new(eslint_bin(workspace));
     if let Some(path) = path_env {
         probe.env("PATH", path);
@@ -560,6 +571,31 @@ pub fn eslint_workspace_is_current(workspace: &Path) -> bool {
     eslint_bin(workspace).exists()
         && eslint_packages_installed(workspace)
         && eslint_config_is_current(workspace)
+        && crate::pinned_tools::tree::has_tree_manifest(workspace)
+}
+
+/// How a refusal names a file of the eslint workspace: under the tooling folder's `eslint`.
+const ESLINT_TREE_LABEL: &str = "eslint";
+
+/// The whole-tree check of an eslint workspace (#709), before anything in it is started.
+async fn eslint_tree_unchanged(workspace: &Path) -> Result<(), ProvisionError> {
+    let root = workspace.to_path_buf();
+    let checked = tokio::task::spawn_blocking(move || {
+        let canonical = root.canonicalize()?;
+        Ok::<_, std::io::Error>(crate::pinned_tools::tree::check_tree(
+            &canonical,
+            ESLINT_TREE_LABEL,
+        ))
+    })
+    .await
+    .map_err(|e| ProvisionError::InstallFailed {
+        tool: "eslint",
+        detail: format!("the install check task failed: {e}"),
+    })??;
+    checked.map_err(|d| ProvisionError::InstallChanged {
+        tool: "eslint",
+        sentence: d.refusal("eslint"),
+    })
 }
 
 /// `true` when every package in [`ESLINT_NPM_PACKAGES`] is present in the
@@ -1015,6 +1051,14 @@ async fn build_eslint_tree(dir: &Path, npm: &NpmCommand) -> Result<(), Provision
 
     // The embedded flat config, so eslint can find it.
     tokio::fs::write(eslint_config_path(dir), ESLINT_CONFIG).await?;
+    // The whole tree's record, last: a tree without it is never read as current (#709).
+    let root = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || crate::pinned_tools::tree::write_tree_manifest(&root))
+        .await
+        .map_err(|e| ProvisionError::InstallFailed {
+            tool: "eslint",
+            detail: format!("the install record task failed: {e}"),
+        })??;
     Ok(())
 }
 

@@ -138,6 +138,10 @@ async fn a_hung_eslint_in_a_provisioned_workspace_is_a_stop() {
     assert_eq!(npm.installs(), 1);
     let bin = eslint_bin(&eslint_workspace_dir(tooling.path()));
     std::fs::write(&bin, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    // The hung stand-in is recorded as the install, so the whole-tree check (#709) passes and the
+    // probe is what this test exercises.
+    let workspace = eslint_workspace_dir(tooling.path()).canonicalize().unwrap();
+    crate::pinned_tools::tree::write_tree_manifest(&workspace).unwrap();
 
     let err = provision(tooling.path(), &npm, short_for("eslint"))
         .await

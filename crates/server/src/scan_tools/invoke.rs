@@ -85,6 +85,19 @@ impl std::fmt::Display for ProvisioningFailed {
 
 impl std::error::Error for ProvisioningFailed {}
 
+/// A tool whose install changed after Camerata installed it (#709): not run. Its text is the one
+/// sentence that names the tool and the first file that differs, and it is the whole note.
+#[derive(Debug)]
+pub(super) struct InstallChangedNotRun(pub(super) String);
+
+impl std::fmt::Display for InstallChangedNotRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InstallChangedNotRun {}
+
 fn provisioning_error(tool: ScanTool, e: tool_provisioning::ProvisionError) -> anyhow::Error {
     use tool_provisioning::ProvisionError as P;
     match e {
@@ -95,6 +108,7 @@ fn provisioning_error(tool: ScanTool, e: tool_provisioning::ProvisionError) -> a
         | P::RealToolingProtected { .. } => {
             tool_not_run(format!("{} provisioning: {e}", tool.name()))
         }
+        P::InstallChanged { sentence, .. } => anyhow::Error::new(InstallChangedNotRun(sentence)),
         other => anyhow::Error::new(ProvisioningFailed(other.to_string())),
     }
 }
@@ -103,7 +117,9 @@ fn provisioning_error(tool: ScanTool, e: tool_provisioning::ProvisionError) -> a
 /// was not run (see [`ToolNotRun`]). A program that cannot be started because it is not on the
 /// machine (`NotFound`) was never run, so it is the absence case.
 pub(crate) fn tool_invoked_and_failed(error: &anyhow::Error) -> bool {
-    if error.downcast_ref::<ToolNotRun>().is_some() {
+    if error.downcast_ref::<ToolNotRun>().is_some()
+        || error.downcast_ref::<InstallChangedNotRun>().is_some()
+    {
         return false;
     }
     error
@@ -593,9 +609,20 @@ pub(super) async fn run_one_tool<'r>(
             let bin_str = semgrep_bin.to_string_lossy().into_owned();
             let args = semgrep_args(&rules_str);
             let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            let (stdout, _ok, stderr) =
-                run_capture_stdout_env(dir, &bin_str, &arg_refs, &path_env, on_progress.as_ref())
-                    .await?;
+            // No compiled module is written into the pinned CPython or the venv (#709): see
+            // `pinned_tools::semgrep`'s `python_child`.
+            let semgrep_env: [(&str, &Path); 2] = [
+                ("PATH", child_path.as_path()),
+                ("PYTHONDONTWRITEBYTECODE", Path::new("1")),
+            ];
+            let (stdout, _ok, stderr) = run_capture_stdout_env(
+                dir,
+                &bin_str,
+                &arg_refs,
+                &semgrep_env,
+                on_progress.as_ref(),
+            )
+            .await?;
             match parse_sarif(repo, ScanTool::Semgrep, &stdout) {
                 Ok(fs) => Ok((fs, Vec::new())),
                 Err(e) => Err(tool_output_error(

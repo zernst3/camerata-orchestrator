@@ -339,8 +339,9 @@ async fn missing_eslint_binary_is_not_provisioned() {
 // verify the probe logic detects "binary present + exits 0 → provisioned".
 
 /// Lay down the NON-binary half of a provisioned eslint workspace: every
-/// required package, and a workspace config byte-identical to the bundled
-/// asset. The stub-binary tests below need this because
+/// required package, a workspace config byte-identical to the bundled
+/// asset, and (last, so it covers the stub binary written before) the whole-tree
+/// record a provisioned workspace has (#709). The stub-binary tests below need this because
 /// [`eslint_is_provisioned`] deliberately no longer accepts a bare binary as
 /// proof of provisioning — see its doc comment for the write-once defect that
 /// change closes.
@@ -361,6 +362,7 @@ fn stub_eslint_packages_and_config(ws: &Path) {
     }
     let asset = ESLINT_CONFIG.as_bytes().to_vec();
     std::fs::write(eslint_config_path(ws), asset).unwrap();
+    crate::pinned_tools::tree::write_tree_manifest(ws).unwrap();
 }
 
 #[cfg(unix)]

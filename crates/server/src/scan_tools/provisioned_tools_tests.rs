@@ -292,11 +292,12 @@ async fn a_tool_whose_install_changed_is_not_run_and_its_note_is_the_sentence() 
     )];
     let lookup = lookup_over(&rules);
     let repo = python_repo();
+    let chosen = [selected("PY-SQL-1")];
     let scan = || {
         run_scan_tools(
             "acme/api",
             repo.path(),
-            &[selected("PY-SQL-1")],
+            &chosen,
             &lookup,
             None,
             None,
@@ -360,7 +361,12 @@ async fn the_rules_of_a_refused_tool_are_not_assessed_with_the_sentence() {
         "import evil\n",
     )
     .unwrap();
-    let rules = vec![rule_with(RULE, EnforcementKind::Mechanical, false, &["semgrep"])];
+    let rules = vec![rule_with(
+        RULE,
+        EnforcementKind::Mechanical,
+        false,
+        &["semgrep"],
+    )];
     let lookup = lookup_over(&rules);
     let repo = python_repo();
     let (_, notes, attempted) = run_scan_tools(

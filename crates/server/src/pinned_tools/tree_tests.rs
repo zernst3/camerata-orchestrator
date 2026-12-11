@@ -35,7 +35,10 @@ fn entry_folder(tools: &FakeTools, artifact: Artifact) -> String {
 
 /// The path of `rel` under `artifact`'s install, as a refusal names it.
 fn named(tools: &FakeTools, artifact: Artifact, rel: &str) -> String {
-    format!("pinned/{}/{rel}", tools.env.pins(artifact).install_dir_name())
+    format!(
+        "pinned/{}/{rel}",
+        tools.env.pins(artifact).install_dir_name()
+    )
 }
 
 #[tokio::test]
@@ -73,10 +76,17 @@ async fn a_changed_file_the_pin_does_not_list_refuses_the_tool() {
         .for_platform(platform)
         .expect("the real pins cover every platform")
         .files[0];
-    let folder = Path::new(entry).parent().unwrap().to_string_lossy().into_owned();
+    let folder = Path::new(entry)
+        .parent()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let tools = FakeTools::with_extra_files(
         Artifact::Ruff,
-        &[(&format!("{folder}/data/defaults.toml"), b"line-length = 88\n")],
+        &[(
+            &format!("{folder}/data/defaults.toml"),
+            b"line-length = 88\n",
+        )],
     );
     tools.env.ensure_ruff().await.expect("provisions");
     let rel = format!("{folder}/data/defaults.toml");
@@ -117,7 +127,10 @@ async fn a_standard_library_module_changed_after_install_refuses_semgrep() {
             named(&tools, Artifact::Python, rel)
         )
     );
-    assert!(!text.contains("evil") && !text.contains("CONTENTS-THAT"), "{text}");
+    assert!(
+        !text.contains("evil") && !text.contains("CONTENTS-THAT"),
+        "{text}"
+    );
     assert!(
         FakeTools::runs_of(&semgrep).len() == 1,
         "semgrep ran once, at its install, and never after the change: {:?}",
@@ -151,8 +164,9 @@ async fn a_changed_eslint_package_refuses_eslint() {
     crate::tool_provisioning::ensure_eslint_with(tools.tooling(), &npm)
         .await
         .expect("eslint provisions");
-    let workspace =
-        crate::tool_provisioning::eslint_workspace_dir(tools.tooling()).canonicalize().unwrap();
+    let workspace = crate::tool_provisioning::eslint_workspace_dir(tools.tooling())
+        .canonicalize()
+        .unwrap();
     std::fs::write(
         workspace.join("node_modules/eslint/bin/eslint.js"),
         "// changed\n",
@@ -183,7 +197,8 @@ async fn a_file_added_to_the_node_runtime_refuses_node() {
     std::fs::write(&at, SECRET).unwrap();
     let err = tools.env.ensure_node().await.expect_err("refused");
     assert!(
-        err.to_string().starts_with("node was not run because pinned/node-")
+        err.to_string()
+            .starts_with("node was not run because pinned/node-")
             && err.to_string().ends_with(&format!(
                 "/{rel} was added to its install after Camerata installed it."
             )),
@@ -197,9 +212,7 @@ async fn a_changed_typst_tree_refuses_the_pdf_with_the_sentence() {
     typst_for_report_in(&tools.env).await.expect("provisions");
     let rel = format!("{}/fonts.dat", entry_folder(&tools, Artifact::Typst));
     std::fs::write(install_dir(&tools, Artifact::Typst).join(&rel), SECRET).unwrap();
-    let err = typst_for_report_in(&tools.env)
-        .await
-        .expect_err("refused");
+    let err = typst_for_report_in(&tools.env).await.expect_err("refused");
     assert_eq!(
         err,
         format!(
@@ -234,7 +247,13 @@ async fn an_unchanged_install_is_used_without_a_refusal_every_time() {
         typst_for_report_in(&tools.env).await.expect("typst");
         tools.env.ensure_osv_scanner().await.expect("osv-scanner");
     }
-    assert_eq!(tools.source.fetched().len(), 5, "{:?}", tools.source.fetched());
+    // ruff, the CPython semgrep runs on, typst and osv-scanner, each downloaded once.
+    assert_eq!(
+        tools.source.fetched().len(),
+        4,
+        "{:?}",
+        tools.source.fetched()
+    );
 }
 
 /// Python writes the compiled form of every module it imports beside the module unless told not
@@ -374,7 +393,10 @@ fn a_rewrite_that_restores_the_modification_time_is_still_caught() {
         .unwrap()
         .set_modified(before)
         .unwrap();
-    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), before);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().modified().unwrap(),
+        before
+    );
     assert_eq!(
         tree::check_tree(dir.path(), "t"),
         Err(TreeDifference {

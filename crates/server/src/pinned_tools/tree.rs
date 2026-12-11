@@ -100,7 +100,10 @@ struct Found {
 }
 
 enum FoundKind {
-    File { abs: PathBuf, meta: std::fs::Metadata },
+    File {
+        abs: PathBuf,
+        meta: std::fs::Metadata,
+    },
     Link(Vec<u8>),
     Other,
     Unreadable,

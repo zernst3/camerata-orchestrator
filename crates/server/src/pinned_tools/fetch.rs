@@ -327,8 +327,10 @@ pub fn install_dir(tooling: &Path, artifact: &ArtifactPins) -> PathBuf {
 }
 
 /// True when `artifact` is installed for `platform` from exactly its pin: the marker names the
-/// pin, and every file the pin lists is present and still hashes to what was installed
-/// ([`installed_files_verified`]). Reads the disk only; starts no process, so the tool list can
+/// pin, every file the pin lists is present and still hashes to what was installed
+/// ([`installed_files_verified`]), and the install has its whole-tree record (#709; an install
+/// made before the record existed is installed again). The whole tree is checked before each
+/// use, not here ([`verify_install_tree`]). Reads the disk only; starts no process, so the tool list can
 /// be computed without side effects.
 pub fn is_installed(tooling: &Path, artifact: &ArtifactPins, platform: Platform) -> bool {
     let Some(pin) = artifact.for_platform(platform) else {
@@ -338,7 +340,21 @@ pub fn is_installed(tooling: &Path, artifact: &ArtifactPins, platform: Platform)
     let marker_ok = std::fs::read_to_string(dir.join(INSTALL_MARKER))
         .map(|m| m == marker_text(artifact, pin))
         .unwrap_or(false);
-    marker_ok && installed_files_verified(&dir, pin)
+    marker_ok && installed_files_verified(&dir, pin) && super::tree::has_tree_manifest(&dir)
+}
+
+/// The whole-tree check of `artifact`'s install before it is used (#709): `Err` with the one
+/// sentence that names `artifact` and the first file that differs from the install's record.
+/// Hashes the tree (from the in-process cache where a file is unchanged); call it off the async
+/// workers.
+pub fn verify_install_tree(tooling: &Path, artifact: &ArtifactPins) -> Result<(), ProvisionError> {
+    let label = format!("pinned/{}", artifact.install_dir_name());
+    super::tree::check_tree(&install_dir(tooling, artifact), &label).map_err(|d| {
+        ProvisionError::InstallChanged {
+            tool: artifact.name,
+            sentence: d.refusal(artifact.name),
+        }
+    })
 }
 
 /// The entry point of an installed artifact (its first listed file).
@@ -502,6 +518,15 @@ async fn build_install(
             })??
     };
     tokio::fs::write(staging.join(INSTALLED_HASHES), hashes).await?;
+    // The whole tree's record (#709): every file, not only the ones the pin lists. Its paths are
+    // relative, so it holds once the staging folder is renamed into place.
+    let root = staging.to_path_buf();
+    tokio::task::spawn_blocking(move || super::tree::write_tree_manifest(&root))
+        .await
+        .map_err(|e| ProvisionError::InstallFailed {
+            tool: artifact.name,
+            detail: format!("the install record task failed: {e}"),
+        })??;
     Ok(())
 }
 
