@@ -253,7 +253,9 @@ The other forms a secret takes stay out as well:
   `service` word is copied (`secret-store.ts`, `test_secret_rotation.py`, `test_credentials.py`).
   A change of letter case inside a name separates words too, so `prodSecrets.js`, `AWSSecrets.js`
   and `privateKey.txt` stay out like `prod-secrets.js` and `private-key.txt`, and `SecretsManager.ts`
-  is copied. A route folder named `[secret]` (Next.js or SvelteKit) is a secret folder.
+  is copied. This also leaves out source files named for a kind of key or token, or for a local
+  one, in camelCase: `AuthTokenService.ts` and `localStorageKeys.ts` stay out as unsure and can be
+  opted in. A route folder named `[secret]` (Next.js or SvelteKit) is a secret folder.
 - **Look-alike letters.** Names are read in lower case with look-alike letters read as the
   letters they imitate (a Cyrillic `е`, a Greek `ο`, fullwidth, mathematical and accented letters)
   and invisible characters dropped, so `sеcrets.yml` with a Cyrillic `е` stays out like
@@ -266,7 +268,10 @@ The other forms a secret takes stay out as well:
   look-alike and an added mark in the same name (`prod∙se҃crets.exs`) and a look-alike letter
   with a mark on it (`secᎡ҃ets.yml`) still leave it out. A name written in Chinese, Japanese,
   Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
-  rule.
+  rule, for up to six runs of unreadable characters (characters side by side). Above that the
+  name cannot be read every way and is left out as unsure: a long Russian or Greek name, or a
+  name in one of those scripts with seven or more separated words, stays out, is named in the run
+  record and can be opted in.
 - **Hard links.** A file with more than one name stays out, because its other name may be a
   secret file inside or outside the repository.
 

@@ -53,6 +53,20 @@ fn a_camel_case_secret_or_key_name_stays_out() {
 }
 
 #[test]
+fn camel_case_leaves_out_code_named_for_a_kind_of_key_or_a_local_key() {
+    // Accepted on review round 1 of PR 1015, and said so in the docs: a qualifier before the
+    // word, or an environment name beside it, now reads in camelCase too.
+    assert_rule(
+        &["AuthTokenService.ts", "apiKeyProvider.ts"],
+        ExclusionRule::QualifiedKeyOrTokenName,
+    );
+    assert_rule(
+        &["localStorageKeys.ts"],
+        ExclusionRule::UnsureKeyOrTokenName,
+    );
+}
+
+#[test]
 fn camel_case_code_about_secrets_is_still_copied() {
     assert_copied(&[
         "SecretsManager.ts",

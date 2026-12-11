@@ -699,7 +699,10 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   the split name: a name is left out when either reading meets a rule, and for a folder the
   stronger rule wins. So `prodSecrets.js`, `AWSSecrets.js` and `privateKey.txt` stay out like
   `prod-secrets.js` and `private-key.txt`, `SecretsManager.ts` and `TokenService.ts` are copied,
-  and `.NetRc` stays out by its unsplit reading. `names::words` splits on every ASCII character that is not a letter
+  and `.NetRc` stays out by its unsplit reading. With the qualifier and environment rules this
+  also leaves out camelCase code named for a kind of key or token or a local one
+  (`AuthTokenService.ts` is `QualifiedKeyOrTokenName`, `localStorageKeys.ts` is
+  `UnsureKeyOrTokenName`), accepted on review round 1 of PR 1015. `names::words` splits on every ASCII character that is not a letter
   or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
   `orig`, `tmp`, `swp`) and words of digits at the end. On the folded name: `EnvFile` is `.env`
   followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:

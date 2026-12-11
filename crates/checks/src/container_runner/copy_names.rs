@@ -11,9 +11,13 @@
 //! letter of a watched word (a swapped letter), and [`mixed_readings`] gives the name with each
 //! run of placeholders kept, removed (an inserted mark) or read as `.` or `-` (a separator), each
 //! run in a role of its own, which the rules then read again (EM ruling round 1 on PR 949;
-//! #1004). A name with more runs than it reads every way fails closed. A letter of a script with no Latin look-alikes (Chinese,
-//! Japanese, Korean, Arabic, Hebrew, the Indic scripts, Thai) only counts beside a letter the
-//! rules can read (`t口ken`), so a name written wholly in one of those scripts is copied.
+//! #1004). A letter of a script with no Latin look-alikes (Chinese, Japanese, Korean, Arabic,
+//! Hebrew, the Indic scripts, Thai) only counts beside a letter the rules can read (`t口ken`), so
+//! a name written wholly in one of those scripts is copied when it has up to six runs of
+//! unreadable characters (characters side by side) and fits [`MAX_READINGS`]. Above that the
+//! name cannot be read every way and is left out (fail closed, accepted on review round 1 of PR
+//! 1015): a long Russian or Greek name, or a name in one of those scripts with seven or more
+//! separated words, is left out as unsure and named in the run record, and a job can opt it in.
 
 /// A placeholder for a letter of a script with no Latin look-alikes.
 pub(super) const OTHER_SCRIPT: char = '\u{FFFC}';
