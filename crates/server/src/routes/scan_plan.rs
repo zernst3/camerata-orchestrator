@@ -6,8 +6,8 @@
 //! command line calls, fed from the active project instead of from flags. It makes no model call
 //! and reads no credential (the backend is resolved as if a key were saved, as plan-only does).
 //!
-//! The start of a fresh inspection ([`crate::onboard_audit_start`] and the synchronous
-//! `onboard_audit`) runs [`start_spend_refusal`] before anything is spawned: a client inspection
+//! The start of a fresh inspection ([`crate::onboard_audit_start`], the app's only start since
+//! #829) runs [`start_spend_refusal`] before anything is spawned: a client inspection
 //! with a blank or zero spend limit does not start, and a limit under the projection refuses for
 //! the reason a real run gives. The server is the authority; the scan screen only shows it first.
 
@@ -164,8 +164,8 @@ pub(crate) async fn start_spend_refusal(
     }
     req.max_cost_usd?;
     // Boxed: the plan's future (the walk, the rule split, the pre-flight) is large, and the scan
-    // job and the synchronous start await this one inline, so unboxed it would sit on their
-    // stacks and overflow a test thread's.
+    // job awaits this one inline, so unboxed it would sit on its stack and overflow a test
+    // thread's.
     let plan = Box::pin(app_plan(state, project, req)).await.ok();
     spend_refusal_given_plan(client_engagement, req, plan.as_ref())
 }

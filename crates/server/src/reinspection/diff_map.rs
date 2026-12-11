@@ -1,9 +1,10 @@
 //! Where each line and each file of one commit went in a later commit (#427).
 //!
 //! A problem's line number shifts whenever code is added above it, and its file can be renamed or
-//! removed. To say "this is the same problem" or "this place was fixed" across two commits
-//! (#428, #429), the engine first has to know where the original place went. [`DiffMap`] answers
-//! that from the comparison of the two commits.
+//! removed. To say "this is the same problem" or "this place was fixed" across two commits (the
+//! end-of-Fix check, #394, is the first caller; #428 and #429 closed as not planned), the engine
+//! first has to know where the original place went. [`DiffMap`] answers that from the comparison
+//! of the two commits.
 //!
 //! The one function that reads the repository is [`diff_map_between`] (`repo.rs`). It compares
 //! the commits in process through gitoxide (#896): no system git is started. Each changed file
@@ -32,7 +33,8 @@
 //! The map follows lines, not content. A block moved within a file or to another file reads as
 //! deleted at its old place and added at its new one, and a file renamed with more than half of it
 //! rewritten reads as removed plus a new file. So "deleted" and "removed" do not mean "gone":
-//! matching moved code by its content is #428's job, which must not report those problems as fixed.
+//! a caller (#394 first) must not report those problems as fixed. Matching moved code by its
+//! content is not built (it was #428's, closed as not planned).
 //!
 //! Line numbers are 1-based. A [`Hunk`] keeps git's numbering for `--unified=0`: a side with no
 //! lines names the line before the change (`@@ -39,0 +40,10 @@` inserts ten lines after old
@@ -376,8 +378,8 @@ impl DiffMap {
     /// Whether any line within `radius` of `old_line` in `old_path` was touched: deleted or
     /// rewritten or new lines inserted inside the window or right at its edge. A removed file
     /// and a binary file that changed are always changed; a file the diff does not name, a pure
-    /// rename and a mode-only change never are. The "code did not change" guard of #429 errs
-    /// toward "changed".
+    /// rename and a mode-only change never are. The "code did not change" guard (first called by
+    /// #394) errs toward "changed".
     pub fn place_changed(
         &self,
         old_path: &str,

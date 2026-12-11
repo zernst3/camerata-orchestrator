@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use tree_sitter::Node;
 
+use super::ecma_returns::{local_functions, returned_values};
 use super::ecma_values::{self as values, Names};
 use super::receiver::{self, ClientBinding, Held, UnlistedClass};
 use super::resolve;
@@ -50,10 +51,18 @@ pub(super) fn calls(path: &str, source: &str) -> Result<Vec<Recognized>, Reason>
         names,
         clients: Scoped::default(),
         factories: HashMap::new(),
+        functions: local_functions(&nodes, source),
     };
     for node in &nodes {
         if matches!(node.kind(), "new_expression" | "call_expression") {
             file.bind_construction(*node);
+        }
+    }
+    // A second pass, once every construction is stored: a client a same-file function returns
+    // may be held in a variable inside that function (#998).
+    for node in &nodes {
+        if node.kind() == "call_expression" {
+            file.bind_returned(*node);
         }
     }
     Ok(nodes
@@ -258,7 +267,14 @@ struct File<'s, 't> {
     /// listed SDK, or an imported class that is not an SDK's.
     clients: Scoped<Held>,
     factories: HashMap<String, FactoryBinding>,
+    /// The functions the file defines, by name: a declaration, or a variable whose value is a
+    /// function or an arrow function. A name defined more than once has every definition.
+    functions: HashMap<String, Vec<Node<'t>>>,
 }
+
+/// How many same-file functions a returned client is followed through (`a()` returns `b()`,
+/// which returns the client) before the extractor stops.
+const MAX_RETURN_HOPS: usize = 4;
 
 impl<'s, 't> File<'s, 't> {
     /// What a name resolves to through the file's imports.
@@ -344,6 +360,84 @@ impl<'s, 't> File<'s, 't> {
         }))
     }
 
+    /// Record the client a call of a same-file function returns (`const c = makeClient()`), when
+    /// it returns one (#998).
+    fn bind_returned(&mut self, call: Node<'t>) {
+        let Some(key) = assigned_key(call, self.source) else {
+            return;
+        };
+        let held = self.returned(call, 0);
+        if held.is_empty() {
+            return;
+        }
+        let visible = visible_range(call, &key, self.source);
+        for h in held {
+            self.clients.insert(key.clone(), visible.clone(), h);
+        }
+    }
+
+    /// What a call of a function the file defines may return, when that may be an SDK client:
+    /// each `return` (or an arrow function's expression body) read as a construction
+    /// ([`File::held_of`]), a call of another same-file function, or a variable holding a stored
+    /// client at that point. A return the file does not settle (a parameter, a value it computes)
+    /// is an object that is not an SDK's ([`Held::Other`]), so the variable may hold either and
+    /// the provider is not determined. `null` and `undefined` are no object at all and are
+    /// skipped. Empty when the callee is imported (another file, not followed: see the PR's
+    /// design note), defined more than once or not at all, or returns no SDK client: the call is
+    /// then read as before.
+    fn returned(&self, call: Node<'_>, hops: usize) -> Vec<Held> {
+        if hops >= MAX_RETURN_HOPS || call.kind() != "call_expression" {
+            return Vec::new();
+        }
+        let Some(callee) = call.child_by_field_name("function").map(unwrap) else {
+            return Vec::new();
+        };
+        if callee.kind() != "identifier" {
+            return Vec::new();
+        }
+        let name = text(callee, self.source);
+        if self.imports.get(name).is_some() {
+            return Vec::new();
+        }
+        let [function] = self
+            .functions
+            .get(name)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        else {
+            return Vec::new();
+        };
+        let mut held = Vec::new();
+        for value in returned_values(*function) {
+            let value = unwrap(value);
+            match value.kind() {
+                "null" | "undefined" => {}
+                "new_expression" => held.push(self.held_of(value).unwrap_or(Held::Other)),
+                "call_expression" => {
+                    let inner = self.returned(value, hops + 1);
+                    if inner.is_empty() {
+                        held.push(Held::Other);
+                    }
+                    held.extend(inner);
+                }
+                "identifier" => {
+                    let stored = self
+                        .clients
+                        .get(text(value, self.source), value.start_byte());
+                    if stored.is_empty() {
+                        held.push(Held::Other);
+                    }
+                    held.extend(stored);
+                }
+                _ => held.push(Held::Other),
+            }
+        }
+        if held.iter().all(|h| matches!(h, Held::Other)) {
+            return Vec::new();
+        }
+        held
+    }
+
     /// A Vercel AI SDK provider factory call (`createOpenAI({...})`).
     fn factory_of(&self, call: Node<'_>) -> Option<FactoryBinding> {
         let callee = call.child_by_field_name("function")?;
@@ -383,14 +477,32 @@ impl<'s, 't> File<'s, 't> {
             Base::Name(name) => Some(name.clone()),
             Base::This => Some("this".to_string()),
             Base::Inline(inline) => {
-                let held = [self.held_of(*inline)?];
-                return match self.client_method(node, &held, &segments.join(".")) {
-                    None if receiver::only_unlisted(&held) => self.by_shape(node, &segments),
+                let held: Vec<Held> = match inline.kind() {
+                    "call_expression" => self.returned(*inline, 0),
+                    _ => self.held_of(*inline).into_iter().collect(),
+                };
+                // A call whose result the file does not show (a function from another file) is
+                // read by the call's shape, as when its result is stored in a variable first.
+                if held.is_empty() && inline.kind() == "call_expression" {
+                    return self.by_shape(node, &segments);
+                }
+                if held.is_empty() {
+                    return None;
+                }
+                let path = segments.join(".");
+                return match self.client_method(node, &held, &path) {
+                    None if receiver::only_unlisted(&held) => self
+                        .by_shape(node, &segments)
+                        .or_else(|| self.unlisted_method(node, &held, &path)),
+                    None => self.unlisted_method(node, &held, &path),
                     found => found,
                 };
             }
         };
         let receiver_key = receiver_key?;
+        // Unlisted classes alone whose rows lack the method, kept for the fail-closed rule once
+        // the shape rule has had its turn.
+        let mut unlisted_only: Option<(Vec<Held>, String)> = None;
         for split in (0..=segments.len()).rev() {
             let mut key = receiver_key.clone();
             for segment in &segments[..split] {
@@ -402,12 +514,18 @@ impl<'s, 't> File<'s, 't> {
                 continue;
             }
             // Clients of SDKs, or constructions of something else: either way the receiver is
-            // known, and only the table decides. Unlisted classes alone whose rows lack the
-            // method say nothing: the call stays open to the shape rule, as before #872.
-            let found = self.client_method(node, &bindings, &segments[split..].join("."));
-            if found.is_some() || !receiver::only_unlisted(&bindings) {
+            // known, and only the table decides; a method it does not list that names a model
+            // is still an entry (#998). Unlisted classes alone whose rows lack the method say
+            // nothing yet: the call stays open to the shape rule, as before #872.
+            let path = segments[split..].join(".");
+            let found = self.client_method(node, &bindings, &path);
+            if found.is_some() {
                 return found;
             }
+            if !receiver::only_unlisted(&bindings) {
+                return self.unlisted_method(node, &bindings, &path);
+            }
+            unlisted_only.get_or_insert((bindings, path));
         }
         if let Base::Name(name) = &base {
             if self
@@ -418,7 +536,22 @@ impl<'s, 't> File<'s, 't> {
                 return None;
             }
         }
-        self.by_shape(node, &segments)
+        self.by_shape(node, &segments).or_else(|| {
+            let (held, path) = unlisted_only?;
+            self.unlisted_method(node, &held, &path)
+        })
+    }
+
+    /// A method the table does not list on a receiver that may hold an SDK client, when the
+    /// call passes an options object with a `model` key ([`receiver::unlisted_method`], #998).
+    fn unlisted_method(&self, node: Node<'t>, held: &[Held], path: &str) -> Option<Recognized> {
+        let position = values::model_key_position(node, self.source)?;
+        let call = receiver::unlisted_method(held, path)?;
+        let shape = table::UNLISTED_ECMA.get(position)?;
+        let mut found = self.bound(node, call.sdk, shape, call.provider);
+        found.library = call.library;
+        found.operation = call.operation;
+        Some(found)
     }
 
     /// A method `path` on a receiver that holds one of `held` ([`receiver::method_on`]).

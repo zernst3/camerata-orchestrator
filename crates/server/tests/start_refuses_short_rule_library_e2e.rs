@@ -5,8 +5,8 @@
 //! > Not started: the rule library could not be fully loaded. <file or folder>: <problem>. Fix it
 //! > and start again.
 //!
-//! Both of the app's start routes are driven through the real router: the synchronous
-//! `POST /api/onboard/audit` and the job route `POST /api/onboard/audit/start`, whose
+//! The app's start route is driven through the real router: the job route
+//! `POST /api/onboard/audit/start` (the only one since #829 removed the synchronous route), whose
 //! `start_audit_job` is also where the resume, the restart and the delta rescan start. Each
 //! request runs with a recording model in scope (the seam a started job reads), which must be
 //! asked nothing, and afterwards the saved runs list and the runs folder must be empty.
@@ -322,71 +322,13 @@ async fn the_job_start_refuses_a_rule_file_that_cannot_be_read() {
     the_job_start_is_refused(Library::Unreadable).await;
 }
 
-// ── the synchronous route ─────────────────────────────────────────────────────────────────────
-
-async fn the_synchronous_start_is_refused(kind: Library) {
-    let (_root, dir, file) = library(kind);
-    let app = App::new();
-    let _env = env_for(&dir, &app);
-    let report = app
-        .send("POST", "/api/onboard/audit", Some(audit_body()))
-        .await;
-    assert_eq!(report["blocked"], true, "{report}");
-    assert_names(
-        report["ai_blocked_reason"]
-            .as_str()
-            .or_else(|| report["message"].as_str())
-            .unwrap(),
-        kind,
-        &dir,
-        file.as_deref(),
-    );
-    assert!(
-        report["findings"].as_array().is_none_or(Vec::is_empty),
-        "{report}"
-    );
-    app.assert_nothing_ran().await;
-}
-
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn the_synchronous_start_refuses_a_rule_file_that_does_not_parse() {
-    the_synchronous_start_is_refused(Library::OneFileBroken).await;
-}
-
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn the_synchronous_start_refuses_a_missing_library_naming_the_folder() {
-    the_synchronous_start_is_refused(Library::Missing).await;
-}
-
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn the_synchronous_start_refuses_an_empty_library_folder_naming_it() {
-    the_synchronous_start_is_refused(Library::Empty).await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn the_synchronous_start_refuses_a_rule_file_that_cannot_be_read() {
-    let probe = library(Library::Unreadable);
-    if std::fs::read(probe.2.as_ref().unwrap()).is_ok() {
-        eprintln!("this user reads a file with no permissions; the unreadable case cannot be made");
-        return;
-    }
-    drop(probe);
-    the_synchronous_start_is_refused(Library::Unreadable).await;
-}
-
 // ── a full library is not refused ─────────────────────────────────────────────────────────────
 
-/// A full library passes the check: the start goes on to its next check (the spend limit for the
-/// job, the build check for the synchronous route, neither a model call), and its reason is never
-/// the library's.
+/// A full library passes the check: the job start goes on to its next check (the spend limit, not
+/// a model call), and its reason is never the library's.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn a_full_library_is_not_refused_on_either_route() {
+async fn a_full_library_does_not_refuse_the_job_start() {
     let (_root, dir, _) = library(Library::Full);
     let app = App::new();
     let _env = env_for(&dir, &app);
@@ -400,15 +342,7 @@ async fn a_full_library_is_not_refused_on_either_route() {
     let message = polled["job"]["message"].as_str().unwrap_or_default();
     assert!(!message.starts_with(PREFIX), "{polled}");
     assert!(polled["job"].get("rule_file").is_none(), "{polled}");
-    let report = app
-        .send("POST", "/api/onboard/audit", Some(audit_body()))
-        .await;
-    for field in ["ai_blocked_reason", "message"] {
-        let text = report[field].as_str().unwrap_or_default();
-        assert!(!text.starts_with(PREFIX), "{report}");
-    }
-    // The start stopped at a later check (the spend limit for the job, the build check for the
-    // synchronous route), before any model call.
+    // The start stopped at a later check (the spend limit), before any model call.
     assert_eq!(
         app.model.calls.load(Ordering::SeqCst),
         0,

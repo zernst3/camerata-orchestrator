@@ -199,6 +199,12 @@ impl SchedulerRig {
         lock(&self.inner.calls).clone()
     }
 
+    /// launchd lets the job go outside Camerata, as `launchctl bootout` or a refusal at login
+    /// does (#1002); the entry file stays.
+    pub fn let_go_outside_camerata(&self) {
+        *lock(&self.inner.loaded) = false;
+    }
+
     /// The next registration is refused with `why`.
     pub fn fail_next_bootstrap(&self, why: &str) {
         *lock(&self.inner.fail_bootstrap) = Some(why.to_string());

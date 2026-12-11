@@ -1625,7 +1625,7 @@ async fn evidence_negating_rule_requirement_is_held_not_healthy_positive_twin_st
         // test must adapt to): the evidence gate used to run IMPLICITLY inside
         // `build_report_json` (see `apply_evidence_gate`'s doc comment for why that was
         // itself the bug); it is now an explicit upstream pipeline step the caller runs
-        // BEFORE sealing, exactly like `onboard_audit`/`onboard_audit_start` do in
+        // BEFORE sealing, exactly like the app's scan job (`start_audit_job`) does in
         // `lib.rs`. Every assertion below is unchanged — only the missing call is added.
         apply_evidence_gate(&mut report);
 
@@ -1838,8 +1838,8 @@ async fn req_c2_the_sites_vs_rows_check_is_gone_because_a_sub_groups_members_are
 // asserts `k > 0` directly, so this cannot silently regress to a no-op.
 
 /// Build one report whose evidence gate AND external-tool preview merge BOTH fire, run
-/// through the exact same scan-pipeline steps `onboard_audit`/`onboard_audit_start`
-/// (`crates/server/src/lib.rs`) apply in production — a simulated
+/// through the exact same scan-pipeline steps the app's scan job (`start_audit_job`,
+/// `crates/server/src/lib.rs`) applies in production: a simulated
 /// `external-tool-preview-merge` ledger stage (standing in for `merge_scan_preview`, which
 /// mutates `report.findings` in place before this point in the real pipeline), then
 /// [`apply_evidence_gate`], then [`crate::onboard::ScanReport::seal`] — never the other

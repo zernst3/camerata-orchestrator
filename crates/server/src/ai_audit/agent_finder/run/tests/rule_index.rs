@@ -254,14 +254,12 @@ async fn the_room_holds_the_index_and_one_file_per_rule_only_with_the_setting_on
 }
 
 /// #787 round 2, question 2, cockpit: a client engagement on the agent finder with the rule
-/// index on is refused by the client lock on both audit routes, before any repository is read.
-/// The same project with the index off passes the lock.
+/// index on is refused by the client lock on the app's scan job (its only audit route since #829),
+/// before any repository is read. The same project with the index off passes the lock.
 #[tokio::test]
-async fn a_client_engagement_refuses_the_rule_index_on_both_audit_routes() {
+async fn a_client_engagement_refuses_the_rule_index_on_the_audit_job() {
     use crate::AuditJobOptions;
     use crate::AuditReq;
-    use axum::extract::State;
-    use axum::Json;
     let req = || AuditReq {
         repos: vec!["acme/never-read".to_string()],
         ..serde_json::from_value(serde_json::json!({ "repos": [] })).unwrap()
@@ -305,13 +303,6 @@ async fn a_client_engagement_refuses_the_rule_index_on_both_audit_routes() {
         .as_deref(),
         Some(crate::client_lock::RULE_INDEX_REFUSAL)
     );
-    let Json(report) = crate::onboard_audit(State(state.clone()), Json(req())).await;
-    assert!(report.blocked, "{:?}", report.message);
-    assert_eq!(
-        report.message.as_deref(),
-        Some(crate::client_lock::RULE_INDEX_REFUSAL)
-    );
-    assert_eq!(report.files_scanned, 0);
     let job_id = crate::start_audit_job(&state, req(), AuditJobOptions::default()).await;
     let job = state.jobs.get(&job_id).expect("the job exists");
     assert_eq!(job.status, "failed", "{:?}", job.message);
@@ -319,6 +310,7 @@ async fn a_client_engagement_refuses_the_rule_index_on_both_audit_routes() {
         job.message.as_deref(),
         Some(crate::client_lock::RULE_INDEX_REFUSAL)
     );
+    assert!(job.report.is_none(), "nothing was scanned");
     // With the index off the lock lets the same project through.
     state
         .projects

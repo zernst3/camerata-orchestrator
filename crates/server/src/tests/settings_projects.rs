@@ -123,46 +123,6 @@ fn audit_req_scan_type_flags_default_true() {
     assert!(req.run_deterministic, "the other flag stays true");
 }
 
-/// B3: the synchronous desktop endpoint has no job to record a batch id on, so a resolved
-/// Batch (the API default, or a forced one) runs in real time and says so ONCE in the notes.
-/// Every other mode, and no note, otherwise.
-#[test]
-fn the_synchronous_endpoint_never_runs_a_batch() {
-    use crate::ai_audit::{resolve_scan_mode, ScanMode};
-    let mut notes = Vec::new();
-    // The API-default resolution is Batch; the synchronous endpoint turns it into real time.
-    let resolved = resolve_scan_mode(
-        None,
-        &crate::llm::BackendResolution::Api,
-        crate::efficiency::EfficiencyConfig::default(),
-    )
-    .mode;
-    assert_eq!(
-        resolved,
-        ScanMode::Batch,
-        "the premise: batch is the default"
-    );
-    assert_eq!(
-        synchronous_scan_mode(resolved, &mut notes),
-        ScanMode::Parallel
-    );
-    assert_eq!(notes, vec![SYNCHRONOUS_SCAN_REALTIME_NOTICE.to_string()]);
-    assert!(!SYNCHRONOUS_SCAN_REALTIME_NOTICE.contains('\u{2014}'));
-    // A forced batch is real time here too.
-    let mut notes = Vec::new();
-    assert_eq!(
-        synchronous_scan_mode(ScanMode::Batch, &mut notes),
-        ScanMode::Parallel
-    );
-    assert_eq!(notes.len(), 1);
-    // Other modes pass through with no note.
-    for mode in [ScanMode::Parallel, ScanMode::Sequential] {
-        let mut notes = Vec::new();
-        assert_eq!(synchronous_scan_mode(mode, &mut notes), mode);
-        assert!(notes.is_empty());
-    }
-}
-
 /// `effective_scan_modes`: both-false is never a no-op — it coerces back to both-true and
 /// flags the coercion. Any other combination passes through untouched.
 #[test]

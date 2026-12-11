@@ -9,6 +9,8 @@ use super::support::{js_str, Seed, Stack};
 
 const NOT_INSTALLED: &str = "Not installed. Scheduled inspections run only while Camerata is open.";
 const INSTALLED: &str = "Installed. Checks every 60 minutes and at login.";
+const NOT_LOADED: &str = "The entry file is there but launchd is not running it, so scheduled \
+     inspections run only while Camerata is open.";
 const INSTALL_ROUTE: &str = "/api/schedule/scheduler-entry/install";
 const REMOVE_ROUTE: &str = "/api/schedule/scheduler-entry/remove";
 const TEXT_BOX: &str = "[data-control='scheduler-entry-dialog-text']";
@@ -159,6 +161,56 @@ fn a_failed_install_shows_its_sentence_and_leaves_nothing_behind() {
     assert_eq!(
         stack.text("[data-control='scheduler-entry-sentence']"),
         NOT_INSTALLED
+    );
+    stack.assert_no_model_calls();
+}
+
+#[test]
+fn an_entry_launchd_let_go_reads_blocked_and_reinstall_registers_it_again() {
+    let stack = Stack::open_app(Seed::Base);
+    stack.open_project("Acme Portal", &INSPECTION);
+    let rig = stack.app_server().scheduler.clone();
+    let health = "[data-control='inspection-view-schedule-health']";
+
+    stack.click(health, "Schedule health");
+    stack.wait_text("[data-control='scheduler-entry-sentence']", NOT_INSTALLED);
+    stack.click(
+        "[data-control='scheduler-entry-install']",
+        "Install scheduler entry",
+    );
+    stack.click(
+        "[data-control='scheduler-entry-confirm-install']",
+        "Install",
+    );
+    stack.wait_text("[data-control='scheduler-entry-sentence']", INSTALLED);
+
+    // launchd lets the job go while the file stays; the view, opened again, asks launchd.
+    rig.let_go_outside_camerata();
+    stack.click(health, "Schedule health");
+    stack.click(health, "Schedule health");
+    stack.wait_text("[data-control='scheduler-entry-sentence']", NOT_LOADED);
+    assert_eq!(
+        stack.text("[data-control='scheduler-entry-status']"),
+        "Blocked"
+    );
+    assert!(rig.entry_path().exists(), "the file is still there");
+
+    // Reinstall opens the dialog; Install registers the file again.
+    let before = stack.mark();
+    let bootstraps =
+        |calls: Vec<String>| calls.iter().filter(|c| c.starts_with("bootstrap")).count();
+    let registered = bootstraps(rig.calls());
+    stack.click("[data-control='scheduler-entry-reinstall']", "Reinstall");
+    stack.click(
+        "[data-control='scheduler-entry-confirm-install']",
+        "Install",
+    );
+    stack.wait_text("[data-control='scheduler-entry-sentence']", INSTALLED);
+    assert_eq!(posts_to(&stack, before, INSTALL_ROUTE), 1);
+    assert_eq!(bootstraps(rig.calls()), registered + 1, "{:?}", rig.calls());
+    assert_eq!(
+        stack.text("[data-control='scheduler-entry-status']"),
+        "Pass"
     );
     stack.assert_no_model_calls();
 }
