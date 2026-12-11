@@ -396,6 +396,9 @@ async fn a_client_repo_is_refused_by_the_onboarding_routes_under_an_internal_act
     let result = &json["results"][0];
     assert_eq!(result["ok"], false, "{json}");
     assert_eq!(result["message"], NOTICE, "{json}");
+    // #814: the entry says it is a delivery refusal, so the screen shows the notice under the
+    // control instead of a line in a toast.
+    assert_eq!(result["refused"], REFUSED, "{json}");
     // Ignore (writes the baseline file through the code host).
     let (status, json) = call(
         &rig.state,
@@ -412,6 +415,54 @@ async fn a_client_repo_is_refused_by_the_onboarding_routes_under_an_internal_act
         outbound::calls_for(repo).is_empty(),
         "the code host was asked"
     );
+}
+
+/// #814: Apply reports each repository on its own. A client repository applied under an internal
+/// active project is refused in its own result, and that result says it is a delivery refusal, so
+/// the screen shows the notice under Apply. Nothing reaches the code host.
+#[tokio::test]
+async fn apply_marks_a_client_repo_result_as_a_delivery_refusal_under_an_internal_project() {
+    let repo = "recorded-client/shared-apply";
+    let rig = rig_with_client_repo(repo);
+    list_on_internal(&rig, repo);
+    clone_on_disk(&rig, repo);
+    rig.state.projects.set_active(&rig.internal);
+    let (_, json) = call(
+        &rig.state,
+        "/api/onboard/apply",
+        serde_json::json!({ "rules": [{
+            "id": "R-1", "title": "A rule", "directive": "Do the thing.",
+            "enforcement": "prose", "scope": "repo-local", "repos": [repo]
+        }] }),
+    )
+    .await;
+    let result = &json["results"][0];
+    assert_eq!(result["repo"], repo, "{json}");
+    assert_eq!(result["ok"], false, "{json}");
+    assert_eq!(result["message"], NOTICE, "{json}");
+    assert_eq!(result["refused"], REFUSED, "{json}");
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
+}
+
+/// #814: a per-repository failure that is not a delivery refusal keeps its words and carries no
+/// refusal mark, so the screen still reports it as a failure.
+#[test]
+fn a_repo_failure_is_marked_refused_only_for_a_delivery_refusal() {
+    let refused = super::repo_failure(
+        "acme/app",
+        &anyhow::Error::new(super::Refusal(HoldReason::ClientEngagement)),
+    );
+    assert_eq!(refused["repo"], "acme/app");
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["message"], NOTICE);
+    assert_eq!(refused["refused"], REFUSED);
+    let failed = super::repo_failure("acme/app", &anyhow::anyhow!("push rejected"));
+    assert_eq!(failed["ok"], false);
+    assert_eq!(failed["message"], "push rejected");
+    assert!(failed.get("refused").is_none(), "{failed}");
 }
 
 #[tokio::test]

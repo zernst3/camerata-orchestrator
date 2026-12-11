@@ -24,7 +24,9 @@ async fn emit_project_local_posts_cascade_flags_and_summarizes_results() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let (ok, summary) = super::emit_project_local("proj-1", true, false, false).await;
+    let answer = super::emit_project_local("proj-1", true, false, false).await;
+    assert_eq!(answer.notice, None);
+    let (ok, summary) = answer.summary.expect("a summary line");
 
     assert!(ok, "all repos ok");
     assert!(
@@ -54,7 +56,9 @@ async fn emit_project_local_returns_top_level_message_on_early_return() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let (ok, summary) = super::emit_project_local("proj-9", false, false, false).await;
+    let answer = super::emit_project_local("proj-9", false, false, false).await;
+    assert_eq!(answer.notice, None);
+    let (ok, summary) = answer.summary.expect("a summary line");
 
     assert!(!ok);
     assert_eq!(summary, "No local path configured for this project.");
@@ -77,10 +81,73 @@ async fn emit_project_local_empty_results_reports_nothing_emitted() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let (ok, summary) = super::emit_project_local("proj-2", false, false, false).await;
+    let answer = super::emit_project_local("proj-2", false, false, false).await;
+    assert_eq!(answer.notice, None);
+    let (ok, summary) = answer.summary.expect("a summary line");
 
     assert!(!ok, "empty results is treated as a failure");
     assert!(summary.contains("Nothing emitted"), "summary={summary}");
+}
+
+/// #814: a push refused on a client engagement is the notice for under Emit, never a toast line.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn emit_project_local_reads_a_refused_push_as_the_notice() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    // emit-local answers a refusal with 200 and the refusal body, like its other errors.
+    Mock::given(method("POST"))
+        .and(path("/api/projects/proj-3/emit-local"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(crate::delivery_notice::click_support::refusal_body()),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let answer = super::emit_project_local("proj-3", true, true, false).await;
+    assert_eq!(
+        answer.notice.as_deref(),
+        Some(crate::delivery_notice::NOTICE)
+    );
+    assert_eq!(answer.summary, None, "nothing else to say");
+}
+
+/// #814: one repository refused among others: its notice goes under Emit, the others still
+/// summarize into the toast line.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn emit_project_local_reads_one_refused_repo_as_the_notice_and_summarizes_the_rest() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/proj-4/emit-local"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true,
+            "results": [
+                { "repo": "acme/client", "ok": false, "refused": "client_delivery",
+                  "message": crate::delivery_notice::NOTICE },
+                { "repo": "acme/own", "ok": true, "branch": "camerata/governance" }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let answer = super::emit_project_local("proj-4", true, true, false).await;
+    assert_eq!(
+        answer.notice.as_deref(),
+        Some(crate::delivery_notice::NOTICE)
+    );
+    let (ok, summary) = answer.summary.expect("the other repository");
+    assert!(!ok, "not everything went");
+    assert_eq!(summary, "acme/own: committed to branch");
+    assert!(!summary.contains("Not sent"), "{summary}");
 }
 
 #[tokio::test]
@@ -294,7 +361,7 @@ async fn apply_rules_posts_rules_custom_findings_and_parses_results() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let res = super::apply_rules(&rules, &[], &[]).await;
 
-    let (ok, message, results) = res.expect("Some on 2xx");
+    let (ok, message, results) = res.done().expect("Done on 2xx");
     assert!(ok);
     assert_eq!(message, "applied");
     assert_eq!(results.len(), 1);

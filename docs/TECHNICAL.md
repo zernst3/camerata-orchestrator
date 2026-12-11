@@ -11441,11 +11441,33 @@ for an internal one, with the exact list of calls asserted; every spelling of a 
 `ship` and the sign-off comment; the tracker writes and `create_app` have their own tests. Source
 scans keep `GUARDED_ROUTES`, the router, the primitives' first line and the list of files that call
 a delivery primitive in step (a scan is a tripwire, not a proof; the primitives' own check is the
-stop). The Ship and Open PR controls show the notice under the control
-(`crates/ui/src/delivery_notice.rs`) and send nothing further; Apply, Emit, Open governance PR,
-triage Ignore and Tech debt and the two comment controls show the notice sentence in a message
-(`delivery_notice::Delivery` tells a refusal from a failure so a refusal never reads as a missing
-token permission).
+stop). Every UI control a client engagement refuses shows the notice directly under itself, with
+the link button to the Docs section (`DeliveryNotice` in `crates/ui/src/delivery_notice.rs`), and
+sends nothing further: Push and Ship in Repository Workspace, Push & open PR, Push branch, Open PR,
+Ship all and Comment link in Governed Development (#785), and Add rules to repo(s), Emit rules
+locally, Open governance PR, triage Process, Post PR comment and the two work item comments in
+Intake and Investigation (#814). Each control wraps its button and the notice in one
+`.delivery-control`, holds the notice in a signal set from `delivery_notice::Delivery::Refused`
+(which tells a refusal from a failure, so a refusal never reads as a missing token permission) and
+clears it on the next click; a toast is left only for other failures. Like Open PR, Comment link
+stays enabled on a client engagement, where no pull request can open, so its click explains
+itself.
+
+Apply, Open governance PR and Emit rules locally answer per repository, so a client repository
+listed on an internal project is refused inside one result rather than for the whole request.
+`client_delivery::repo_failure` writes that result: `{ repo, ok: false, message }`, plus
+`refused: "client_delivery"` when the error is a `Refusal`. The UI reads the mark
+(`ArmResultView::is_refused`, `EmitAnswer.notice` from `emit_project_local`) and shows that
+result's notice under the control; the other repositories are reported as before. Tests: the
+server route tests assert the mark for Apply and Open governance PR, and one real-component click
+test per control (`cockpit/rules/tests/delivery_click.rs`,
+`cockpit/scan/delivery_triage_click_tests.rs`, `cockpit/uow/tests/delivery_click_tests.rs` and
+`delivery_comment_click_tests.rs`) clicks it against a refusing stub and asserts through
+`click_support::assert_notice_under`: the sentence appears once (not also in a toast) inside the
+notice that follows the clicked control; the link button sits in that notice; a click on the link
+asks for the Docs section and sends nothing. The browser click-through
+(`crates/ui/tests/clickthrough/client_delivery.rs`) does the same for Emit rules locally with Push
+ticked against the real server and checks the clone keeps its commit and branch.
 
 ### Client engagement run hold (#913)
 

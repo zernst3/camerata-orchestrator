@@ -527,6 +527,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     };
     let mut queue_rule_filter = use_signal(|| Option::<String>::None);
     let mut processing = use_signal(|| false);
+    // The delivery notice under Process (#814): the server refused an Ignore or a Tech debt on a
+    // client engagement. Cleared when Process is clicked again.
+    let mut process_notice = use_signal(|| Option::<String>::None);
     // ── THE GATED CONVENTION COMMIT (design §3; Q3 + Q4) ──────────────────────
     // The curator's adopt/skip state, his openness record, and his `NoConvention` picks. One
     // model serves both informational panels because a pick and an adoption write the same
@@ -2165,6 +2168,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     ProcessGate {
                         counts: triage_counts,
                         processing: processing(),
+                        notice: process_notice(),
                         on_process: Callback::new(move |()| {
                                 let d = dispositions.read().clone();
                                 // Group ignored findings by (repo, reason) -> baseline waiver;
@@ -2210,6 +2214,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 }
                                 if ignore_groups.is_empty() && debt_later.is_empty() && debt_now.is_empty() { return; }
                                 processing.set(true);
+                                process_notice.set(None);
                                 spawn(async move {
                                     let mut ok = 0usize;
                                     let mut failed = 0usize;
@@ -2243,7 +2248,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                     }
                                     let msg = format!("Processed {ok} finding(s): ignores → baseline; tech-debt → GitHub issues (resolve-now issues are flagged for the dev engine when Pillar 2 lands).");
                                     if let Some(notice) = refused {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, notice);
+                                        // The notice under Process, never a toast (#814). What
+                                        // did go (another repository's) is still reported.
+                                        process_notice.set(Some(notice));
+                                        if ok > 0 {
+                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
+                                        }
                                     } else if failed == 0 {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
                                     } else {

@@ -2,15 +2,18 @@
 //! (a baseline pull request) and Tech debt (a ticket). The real results screen is mounted over a
 //! stub server holding a saved draft with the decisions already made, Process is clicked, and
 //! the assertions read what the operator is told and the requests that went out. A refusal must
-//! read as the owner's notice, never as a missing token permission.
+//! read as the owner's notice, never as a missing token permission, and it shows directly under
+//! Process with the link button, not as a toast (#814).
 
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::delivery_notice::click_support::{escaped, posts, refusal_body, Mounted, ToastList};
-use crate::delivery_notice::NOTICE;
+use crate::delivery_notice::click_support::{
+    assert_notice_under, escaped, posts, refusal_body, Mounted, ToastList,
+};
+use crate::delivery_notice::{CTRL_PROCESS_TRIAGE, NOTICE};
 
 /// The saved draft the stub serves (the tests run one at a time).
 static DRAFT: std::sync::Mutex<Value> = std::sync::Mutex::new(Value::Null);
@@ -78,12 +81,14 @@ async fn process_and_read(server: &MockServer) -> (String, Vec<String>) {
     page.until("the Process button", |h| h.contains("Process ignored"))
         .await;
     page.pump(300).await;
-    page.click("process-triage");
+    page.click(CTRL_PROCESS_TRIAGE);
     let html = page
         .until("the notice", |h| {
             h.contains(&escaped(NOTICE)) || h.contains("failed (needs GitHub")
         })
         .await;
+    // #814: under Process, with the link button, once (not also a toast).
+    assert_notice_under(&mut page, server, CTRL_PROCESS_TRIAGE).await;
     let sent = posts(server)
         .await
         .into_iter()
