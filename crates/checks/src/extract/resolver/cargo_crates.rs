@@ -18,6 +18,7 @@ use toml::Value;
 
 use super::directory_of;
 use super::normalize_join;
+use super::workspace::{UnreadManifest, DOES_NOT_PARSE};
 use crate::extract::{Import, ImportKind};
 
 /// The dependency tables of a `Cargo.toml`, at the top and under each `[target.…]`.
@@ -48,6 +49,9 @@ struct Crate {
 #[derive(Debug, Default)]
 pub(super) struct Crates {
     crates: Vec<Crate>,
+    /// Every `Cargo.toml` that does not parse: the crate it defines, and the names its
+    /// dependency table gives, are unknown.
+    pub(super) unread: Vec<UnreadManifest>,
 }
 
 /// The names one importing file can use, ready to resolve its `use` declarations.
@@ -64,14 +68,22 @@ impl Crates {
     }
 
     pub(super) fn load(files: &[(String, String)], path_set: &HashSet<&str>) -> Self {
-        let manifests: BTreeMap<String, Value> = files
-            .iter()
-            .filter(|(p, _)| p == "Cargo.toml" || p.ends_with("/Cargo.toml"))
-            .filter_map(|(p, c)| {
-                let value = c.parse::<toml::Table>().ok()?;
-                Some((directory_of(p).to_string(), Value::Table(value)))
-            })
-            .collect();
+        let mut unread = Vec::new();
+        let mut manifests: BTreeMap<String, Value> = BTreeMap::new();
+        for (p, c) in files {
+            if !(p == "Cargo.toml" || p.ends_with("/Cargo.toml")) {
+                continue;
+            }
+            match c.parse::<toml::Table>() {
+                Ok(value) => {
+                    manifests.insert(directory_of(p).to_string(), Value::Table(value));
+                }
+                Err(_) => unread.push(UnreadManifest {
+                    path: p.clone(),
+                    reason: DOES_NOT_PARSE,
+                }),
+            }
+        }
         let mut crates: Vec<Crate> = manifests
             .iter()
             .filter_map(|(dir, manifest)| {
@@ -100,7 +112,7 @@ impl Crates {
             let deps = dependency_names(&crates, i, &manifests);
             crates[i].deps = deps;
         }
-        Self { crates }
+        Self { crates, unread }
     }
 
     /// The names a file can use, or `None` when the file belongs to no crate the inspection

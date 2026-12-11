@@ -20,12 +20,40 @@ use super::ts_extends::ExtendedTsConfigs;
 use super::{resolve_ecma, ResolvedImport, TsConfigs};
 use crate::extract::{self, SourceLang};
 
+/// Why a manifest that defines names imports use could not be read, as the note writes it.
+pub const DOES_NOT_PARSE: &str = "does not parse";
+/// A `package.json` or `tsconfig.json` that would parse without its comments or trailing commas.
+pub const COMMENTS_NOT_READ: &str = "comments or trailing commas are not read";
+/// A `pnpm-workspace.yaml` whose `packages:` list is in a form the search does not read.
+pub const PACKAGES_LIST_NOT_READ: &str = "packages list not read";
+
+/// A manifest that defines names imports use (a `Cargo.toml`, a `package.json`, a
+/// `pnpm-workspace.yaml` or a `tsconfig.json` or a config one extends) that the search could not
+/// read. An import through a name it defines is not followed, so the note names it rather than
+/// implying no importer exists.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnreadManifest {
+    /// The file, written from the top of the repository.
+    pub path: String,
+    /// Why it could not be read: [`DOES_NOT_PARSE`], [`COMMENTS_NOT_READ`] or
+    /// [`PACKAGES_LIST_NOT_READ`].
+    pub reason: &'static str,
+}
+
+/// What [`workspace_name_edges`] found: the edges, and the manifests it could not read.
+#[derive(Debug, Default)]
+pub struct WorkspaceEdges {
+    pub edges: Vec<ResolvedImport>,
+    /// Sorted by path, one entry per file.
+    pub unread: Vec<UnreadManifest>,
+}
+
 /// Every edge an import makes through a crate name, a workspace package name or an alias
 /// inherited through `extends`, as [`super::module_name_edges`] does for an imported module
 /// name. An ECMA specifier the graph already resolves (a relative path, the nearest
 /// `tsconfig.json`'s own alias) is the graph's edge and is not resolved again, so a nearer alias
 /// always wins over a package of the same name, as TypeScript resolves it. Python adds nothing.
-pub fn workspace_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
+pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
     let path_set: HashSet<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
     let crates = Crates::load(files, &path_set);
     let workspaces = Workspaces::load(files);
@@ -80,5 +108,118 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
             _ => {}
         }
     }
-    out
+    let mut unread: Vec<UnreadManifest> = crates
+        .unread
+        .into_iter()
+        .chain(workspaces.unread)
+        .chain(extended.unread(&tsconfigs))
+        .collect();
+    unread.sort();
+    unread.dedup_by(|a, b| a.path == b.path);
+    WorkspaceEdges { edges: out, unread }
+}
+
+/// Why a `package.json` or `tsconfig.json` that `serde_json` rejects could not be read:
+/// [`COMMENTS_NOT_READ`] when the file would parse without its comments and trailing commas
+/// (JSONC, which `tsc --init` writes), else [`DOES_NOT_PARSE`]. Only names the reason: the file
+/// is still not read (reading JSONC is a follow-up, as the checks' graph shares the loader).
+pub(super) fn json_unread_reason(text: &str) -> &'static str {
+    let plain_json = serde_json::from_str::<serde_json::Value>(text).is_ok();
+    if !plain_json && serde_json::from_str::<serde_json::Value>(&without_jsonc(text)).is_ok() {
+        COMMENTS_NOT_READ
+    } else {
+        DOES_NOT_PARSE
+    }
+}
+
+/// `text` without its `//` and `/* */` comments and the commas that close a list or an object,
+/// strings left as written.
+fn without_jsonc(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                out.push(c);
+                while let Some(s) = chars.next() {
+                    out.push(s);
+                    match s {
+                        '\\' => out.extend(chars.next()),
+                        '"' => break,
+                        _ => {}
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                for s in chars.by_ref() {
+                    if s == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = ' ';
+                for s in chars.by_ref() {
+                    if prev == '*' && s == '/' {
+                        break;
+                    }
+                    prev = s;
+                }
+                out.push(' ');
+            }
+            _ => out.push(c),
+        }
+    }
+    // A comma whose next non-blank character closes a list or an object is dropped. The
+    // comments are gone, so the only text left to skip is strings.
+    let mut cleaned = String::with_capacity(out.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    let chars: Vec<char> = out.chars().collect();
+    for (i, &c) in chars.iter().enumerate() {
+        if in_string {
+            cleaned.push(c);
+            match (escaped, c) {
+                (true, _) => escaped = false,
+                (false, '\\') => escaped = true,
+                (false, '"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        if c == '"' {
+            in_string = true;
+        }
+        let closes = c == ','
+            && chars[i + 1..]
+                .iter()
+                .find(|n| !n.is_whitespace())
+                .is_some_and(|n| *n == '}' || *n == ']');
+        if !closes {
+            cleaned.push(c);
+        }
+    }
+    cleaned
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_json_file_is_told_apart_as_jsonc_or_broken() {
+        assert_eq!(
+            json_unread_reason("{\n  // a note\n  \"a\": [1, 2,],\n  /* b */ \"b\": \"//x\",\n}"),
+            COMMENTS_NOT_READ
+        );
+        assert_eq!(json_unread_reason("{\"a\": \"x,]\" ,}"), COMMENTS_NOT_READ);
+        assert_eq!(json_unread_reason("{\"a\": "), DOES_NOT_PARSE);
+        assert_eq!(json_unread_reason("{\"a\": 1 // open"), DOES_NOT_PARSE);
+        assert_eq!(
+            json_unread_reason("{\"a\": \"\\\"//\", \"b\": 1,}"),
+            COMMENTS_NOT_READ
+        );
+    }
 }

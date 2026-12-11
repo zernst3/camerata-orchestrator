@@ -531,3 +531,169 @@ fn typescript_a_nearer_alias_wins_over_a_workspace_package_of_the_same_name() {
         ["packages/web/src/cart.ts"]
     );
 }
+
+// ── a manifest the search cannot read is named in the note (#1003 round 1) ──────────────────
+
+/// The note the search adds for `current` with `changed_paths` changed.
+fn note_of(current: &[(&str, &str)], changed_paths: &[&str]) -> String {
+    repo_note(
+        "acme/app",
+        &direct_importers(&repo(current), &changed(changed_paths)),
+    )
+}
+
+#[test]
+fn rust_a_dependency_crate_whose_cargo_toml_does_not_parse_is_named_in_the_note() {
+    let current = [
+        ("crates/money/Cargo.toml", "[package\nname = \"money\"\n"),
+        MONEY_LIB,
+        MONEY_RATES,
+        (
+            "crates/cart/Cargo.toml",
+            "[package]\nname = \"cart\"\n\n[dependencies]\nmoney = { path = \"../money\" }\n",
+        ),
+        ("crates/cart/src/lib.rs", "pub mod total;\n"),
+        ("crates/cart/src/total.rs", "use money::rates::rate;\n"),
+    ];
+    assert!(found(&current, &["crates/money/src/rates.rs"]).is_empty());
+    let note = note_of(&current, &["crates/money/src/rates.rs"]);
+    assert!(
+        note.contains(
+            " 1 file that defines names imports use could not be read, so imports through its \
+             names were not followed: crates/money/Cargo.toml (does not parse). The search \
+             follows"
+        ),
+        "{note}"
+    );
+}
+
+#[test]
+fn npm_a_workspace_root_package_json_with_a_trailing_comma_is_named_in_the_note() {
+    let current = [
+        (
+            "package.json",
+            "{\"private\": true, \"workspaces\": [\"packages/*\"],}\n",
+        ),
+        (
+            "packages/money/package.json",
+            r#"{"name": "@acme/money", "main": "src/index.ts"}"#,
+        ),
+        ("packages/money/src/index.ts", "export const total = 1;\n"),
+        (
+            "packages/web/src/cart.ts",
+            "import { total } from '@acme/money';\n",
+        ),
+    ];
+    assert!(found(&current, &["packages/money/src/index.ts"]).is_empty());
+    let note = note_of(&current, &["packages/money/src/index.ts"]);
+    assert!(
+        note.contains(
+            "could not be read, so imports through its names were not followed: package.json \
+             (comments or trailing commas are not read)."
+        ),
+        "{note}"
+    );
+}
+
+#[test]
+fn pnpm_a_workspace_list_in_a_form_the_search_does_not_read_is_named_in_the_note() {
+    let current = [
+        ("package.json", r#"{"name": "acme", "private": true}"#),
+        ("pnpm-workspace.yaml", "packages: [\n  'packages/*',\n]\n"),
+        (
+            "packages/money/package.json",
+            r#"{"name": "@acme/money", "main": "src/index.ts"}"#,
+        ),
+        ("packages/money/src/index.ts", "export const total = 1;\n"),
+        (
+            "packages/web/src/cart.ts",
+            "import { total } from '@acme/money';\n",
+        ),
+    ];
+    assert!(found(&current, &["packages/money/src/index.ts"]).is_empty());
+    let note = note_of(&current, &["packages/money/src/index.ts"]);
+    assert!(
+        note.contains("not followed: pnpm-workspace.yaml (packages list not read)."),
+        "{note}"
+    );
+}
+
+#[test]
+fn typescript_a_commented_base_config_a_package_config_extends_is_named_in_the_note() {
+    // `tsc --init` writes comments, so a commented base config every package extends is the
+    // common monorepo layout. The search does not read comments (a follow-up), so it names the
+    // file instead of reporting a scope it did not search.
+    let current = [
+        (
+            "tsconfig.base.json",
+            "{\n  // shared by every package\n  \"compilerOptions\": {\"baseUrl\": \".\", \
+             \"paths\": {\"@money/*\": [\"packages/money/src/*\"]}}\n}\n",
+        ),
+        (
+            "packages/web/tsconfig.json",
+            r#"{"extends": "../../tsconfig.base.json"}"#,
+        ),
+        ("packages/money/src/rates.ts", "export const rate = 1;\n"),
+        (
+            "packages/web/src/cart.ts",
+            "import { rate } from '@money/rates';\n",
+        ),
+    ];
+    assert!(found(&current, &["packages/money/src/rates.ts"]).is_empty());
+    let note = note_of(&current, &["packages/money/src/rates.ts"]);
+    assert!(
+        note.contains(
+            "not followed: tsconfig.base.json (comments or trailing commas are not read)."
+        ),
+        "{note}"
+    );
+}
+
+#[test]
+fn typescript_a_tsconfig_json_with_comments_and_a_broken_one_are_both_named_in_the_note() {
+    let current = [
+        (
+            "packages/web/tsconfig.json",
+            "{\n  /* aliases */\n  \"compilerOptions\": {\"paths\": {\"@money/*\": \
+             [\"../money/src/*\"]}},\n}\n",
+        ),
+        ("packages/api/tsconfig.json", "{\"compilerOptions\": \n"),
+        ("packages/money/src/rates.ts", "export const rate = 1;\n"),
+        (
+            "packages/web/src/cart.ts",
+            "import { rate } from '@money/rates';\n",
+        ),
+    ];
+    assert!(found(&current, &["packages/money/src/rates.ts"]).is_empty());
+    let note = note_of(&current, &["packages/money/src/rates.ts"]);
+    assert!(
+        note.contains(
+            " 2 files that define names imports use could not be read, so imports through those \
+             names were not followed: packages/api/tsconfig.json (does not parse) and \
+             packages/web/tsconfig.json (comments or trailing commas are not read). The search \
+             follows"
+        ),
+        "{note}"
+    );
+}
+
+#[test]
+fn manifests_that_parse_are_never_named_in_the_note() {
+    // A pnpm file without a packages list, a registry `extends` and a workspace without a
+    // package are all read: none is a file the search could not read.
+    let current = [
+        WORKSPACE,
+        MONEY_CRATE,
+        MONEY_LIB,
+        MONEY_RATES,
+        ("package.json", r#"{"name": "acme", "private": true}"#),
+        ("pnpm-workspace.yaml", "catalog:\n  react: ^18.0.0\n"),
+        (
+            "tsconfig.json",
+            r#"{"extends": "@acme-registry/tsconfig/base.json"}"#,
+        ),
+        ("web/src/cart.ts", "export const cart = 1;\n"),
+    ];
+    let note = note_of(&current, &["crates/money/src/rates.rs"]);
+    assert!(!note.contains("could not be read"), "{note}");
+}

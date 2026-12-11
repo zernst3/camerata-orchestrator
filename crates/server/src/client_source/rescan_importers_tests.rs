@@ -226,7 +226,9 @@ async fn ticked_the_rescan_also_reads_the_importer_and_says_so() {
               inspection reads: a Rust crate that the importing crate's Cargo.toml lists with a \
               path, or an npm, pnpm or yarn workspace package. An import through a name that leads \
               outside the repository, to a built file or to more than one file is not followed, and \
-              neither is a Python import more than one file could match."
+              neither is a Python import more than one file could match. An import through a name \
+              defined in a manifest the inspection does not read or cannot parse is not followed \
+              either."
                 .to_string()
         ),
         "{notes:?}"

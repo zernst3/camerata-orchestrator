@@ -298,8 +298,9 @@ pub const READ_IMPORTERS_HELP: &str = "Off by default: a re-inspection reads the
      tsconfig.json aliases, extends included; Python imports that exactly one file matches. It \
      also follows an import through a Rust workspace crate's name or an npm, pnpm or yarn \
      workspace package's name to one file of the repository. An import through a name that \
-     leads outside the repository, to a built file or to more than one file is not followed. \
-     The Importer files limit in Settings, This project, Limits bounds how many.";
+     leads outside the repository, to a built file or to more than one file is not followed, and \
+     neither is an import through a name defined in a manifest the inspection does not read or \
+     cannot parse. The Importer files limit in Settings, This project, Limits bounds how many.";
 
 /// The line a ticked rescan adds (#791): `3 files that import a changed file (120 lines)`.
 pub fn importer_line(files: u64, lines: u64) -> String {
@@ -641,7 +642,8 @@ mod tests {
                 "It also follows an import through a Rust workspace crate's name or an npm, pnpm \
                  or yarn workspace package's name to one file of the repository. An import \
                  through a name that leads outside the repository, to a built file or to more \
-                 than one file is not followed."
+                 than one file is not followed, and neither is an import through a name defined \
+                 in a manifest the inspection does not read or cannot parse."
             ),
             "{READ_IMPORTERS_HELP}"
         );

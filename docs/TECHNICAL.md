@@ -10436,9 +10436,27 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     An `extends` that names a registry package, a missing file or a file that does not parse
     makes the chain unknown and nothing resolves through it. The checks' own graph still does not
     follow `extends`.
+  - *Manifests the search cannot read* (round 1 of #1003). `workspace_name_edges` returns
+    `WorkspaceEdges { edges, unread }`; `unread` lists, sorted by path with one reason each
+    (`resolver::UnreadManifest`), every `Cargo.toml` and `package.json` that does not parse,
+    every `pnpm-workspace.yaml` with a `packages` key whose list is not a block list or a one line
+    flow list (a flow list over several lines, a quoted or indented key, a scalar: "packages list
+    not read"; a file without the key or with an empty list is read), every `tsconfig.json` that
+    does not parse and every config an `extends` chain reaches from a parsed `tsconfig.json` that
+    does not parse. A JSON file that would parse without its `//` and `/* */` comments and
+    trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
+    only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
+    checks' graph and reading it there would change findings; a follow-up); anything else is
+    "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
+    "1 file that defines names imports use could not be read, so imports through its names were
+    not followed: crates/money/Cargo.toml (does not parse)." (or "N files ... those names ...",
+    five paths and then "and N more") before `NOT_FOLLOWED`. A registry or missing `extends` and
+    a manifest outside the project's scope are not listed: they are not files the inspection
+    reads, and `NOT_FOLLOWED` covers them.
 - **Not followed**, so the search can miss a real importer: a crate or package name that leads
   outside the repository, to a manifest or entry file the inspection does not read (a built
-  file) or to more than one file; a Rust 2018 unprefixed in-scope path, a Rust path written in
+  file, a workspace root left out of the project's scope) or to more than one file; a name
+  defined in a manifest the search cannot parse (named in the note, above); a Rust 2018 unprefixed in-scope path, a Rust path written in
   code without `use` and a Python module more than one file could be. A changed file in another
   language that `onboard::propose::lang_for_ext` knows (Go, Java and the rest) is counted as
   `uncovered_changed` and the note says its importers were not looked for.
@@ -10467,7 +10485,9 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   reads: a Rust crate that the importing crate's Cargo.toml lists with a path, or an npm, pnpm or
   yarn workspace package. An import through a name that leads outside the repository, to a built
   file or to more than one file is not followed, and neither is a Python import more than one
-  file could match." The zero case says what the search found, never that no such
+  file could match. An import through a name defined in a manifest the inspection does not read
+  or cannot parse is not followed either." Before it, when the search could not read a manifest,
+  the note names it (see *Manifests the search cannot read*). The zero case says what the search found, never that no such
   file exists, because the search drops what it cannot resolve. The note gives a count and a line
   total per repository, not paths: the per-file list with its reason is in the response only, and
   the Pre-flight's "Show files" list is #421's. The job's `DeltaRetest` carries the count, and before the run
@@ -10487,8 +10507,12 @@ rule, a removed file, uncovered languages, the limit, the note and the read set)
 rename and a `[lib] name`, the crate root, an integration test naming its own crate, each Rust
 name that is not followed; an npm package by `main`, by `exports` conditions, subpaths and
 patterns, by `module` and by path; pnpm and yarn lists; each package name that is not followed;
-a file outside the workspace; an alias through `extends`; a nearer alias over a package);
-`extract::resolver::npm_packages` (workspace globs, package name splitting, pnpm lists);
+a file outside the workspace; an alias through `extends`; a nearer alias over a package; each
+kind of manifest the search cannot read named in the note, and manifests that parse never named);
+`reinspection/importers_tests.rs` `the_note_names_the_manifests_the_search_could_not_read_a_few_by_path`;
+`extract::resolver::workspace` (a JSONC file told apart from a broken one);
+`extract::resolver::npm_packages` (workspace globs, package name splitting, pnpm lists, a list
+in a form not read told apart from no list);
 `extract::resolver` `module_name_edges_resolve_a_module_imported_by_name_and_nothing_else`;
 `client_source/rescan_importers_tests.rs` (off reads the changed file only; ticked reads the
 importer and not an unrelated file, names it, finds its problem once and states it on the cover;

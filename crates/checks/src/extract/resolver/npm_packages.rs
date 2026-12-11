@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
+use super::workspace::{json_unread_reason, UnreadManifest, PACKAGES_LIST_NOT_READ};
 use super::{directory_of, normalize_join, try_ecma_extensions};
 
 /// One workspace: its folder and its packages by name (`None`: a name two packages claim).
@@ -39,6 +40,10 @@ struct Package {
 #[derive(Debug, Default)]
 pub(super) struct Workspaces {
     workspaces: Vec<Workspace>,
+    /// Every `package.json` that does not parse and every `pnpm-workspace.yaml` whose
+    /// `packages:` list is in a form not read: a workspace or a package name they define is
+    /// unknown.
+    pub(super) unread: Vec<UnreadManifest>,
 }
 
 impl Workspaces {
@@ -48,19 +53,37 @@ impl Workspaces {
     }
 
     pub(super) fn load(files: &[(String, String)]) -> Self {
-        let manifests: BTreeMap<&str, Value> = files
-            .iter()
-            .filter(|(p, _)| p == "package.json" || p.ends_with("/package.json"))
-            .filter_map(|(p, c)| Some((directory_of(p), serde_json::from_str(c).ok()?)))
-            .collect();
+        let mut unread = Vec::new();
+        let mut manifests: BTreeMap<&str, Value> = BTreeMap::new();
+        for (p, c) in files {
+            if !(p == "package.json" || p.ends_with("/package.json")) {
+                continue;
+            }
+            match serde_json::from_str(c) {
+                Ok(value) => {
+                    manifests.insert(directory_of(p), value);
+                }
+                Err(_) => unread.push(UnreadManifest {
+                    path: p.clone(),
+                    reason: json_unread_reason(c),
+                }),
+            }
+        }
         let mut lists: BTreeMap<&str, Vec<String>> = manifests
             .iter()
             .filter_map(|(dir, m)| Some((*dir, npm_workspace_patterns(m)?)))
             .collect();
         for (path, content) in files {
             if path == "pnpm-workspace.yaml" || path.ends_with("/pnpm-workspace.yaml") {
-                if let Some(patterns) = pnpm_workspace_patterns(content) {
-                    lists.insert(directory_of(path), patterns);
+                match pnpm_packages_list(content) {
+                    Ok(Some(patterns)) if !patterns.is_empty() => {
+                        lists.insert(directory_of(path), patterns);
+                    }
+                    Ok(_) => {}
+                    Err(()) => unread.push(UnreadManifest {
+                        path: path.clone(),
+                        reason: PACKAGES_LIST_NOT_READ,
+                    }),
                 }
             }
         }
@@ -72,7 +95,7 @@ impl Workspaces {
             })
             .collect();
         workspaces.sort_by(|a, b| b.root.len().cmp(&a.root.len()).then(a.root.cmp(&b.root)));
-        Self { workspaces }
+        Self { workspaces, unread }
     }
 
     /// The file of the repository a bare `specifier` written in `importer` names through a
@@ -228,35 +251,60 @@ fn npm_workspace_patterns(manifest: &Value) -> Option<Vec<String>> {
     (!patterns.is_empty()).then_some(patterns)
 }
 
-/// The `packages:` list of a `pnpm-workspace.yaml`, as a block list (`- 'apps/*'`) or a flow
-/// list (`['apps/*']`). Anything else reads as no list, so the workspace is not followed.
-pub(super) fn pnpm_workspace_patterns(text: &str) -> Option<Vec<String>> {
+/// The `packages:` list of a `pnpm-workspace.yaml`. `Ok(None)`: the file has no `packages` key.
+/// `Ok(Some(patterns))`: its list is a block list (`- 'apps/*'`) or a flow list on one line
+/// (`['apps/*']`). `Err`: the key is there but its list is in another form (a flow list over
+/// several lines, a quoted or indented key, a scalar value). The search does not read YAML
+/// beyond these forms, so an `Err` is a file the note names.
+fn pnpm_packages_list(text: &str) -> Result<Option<Vec<String>>, ()> {
     let mut lines = text.lines();
-    let rest = lines.find_map(|l| l.strip_prefix("packages:"))?;
-    let rest = strip_comment(rest).trim();
-    let patterns: Vec<String> = if let Some(flow) = rest.strip_prefix('[') {
-        flow.strip_suffix(']')?
-            .split(',')
-            .map(|s| unquote(s.trim()))
-            .filter(|s| !s.is_empty())
-            .collect()
-    } else if rest.is_empty() {
-        let mut out = Vec::new();
-        for line in lines {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            match trimmed.strip_prefix('-') {
-                Some(item) => out.push(unquote(strip_comment(item).trim())),
-                None => break,
-            }
-        }
-        out
-    } else {
-        return None;
+    let Some(rest) = lines.find_map(|l| l.strip_prefix("packages:")) else {
+        return if text.lines().any(names_packages_key) {
+            Err(()) // a key the forms above do not cover
+        } else {
+            Ok(None)
+        };
     };
-    (!patterns.is_empty()).then_some(patterns)
+    let rest = strip_comment(rest).trim();
+    if let Some(flow) = rest.strip_prefix('[') {
+        let items = flow.strip_suffix(']').ok_or(())?;
+        return Ok(Some(
+            items
+                .split(',')
+                .map(|s| unquote(s.trim()))
+                .filter(|s| !s.is_empty())
+                .collect(),
+        ));
+    }
+    if !rest.is_empty() {
+        return Err(());
+    }
+    let mut out = Vec::new();
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        match trimmed.strip_prefix('-') {
+            Some(item) => out.push(unquote(strip_comment(item).trim())),
+            // An indented value that is not a list item: a form not read.
+            None if out.is_empty() && line.starts_with(char::is_whitespace) => return Err(()),
+            None => break,
+        }
+    }
+    Ok(Some(out))
+}
+
+/// Whether a line of YAML is a `packages` key in any spelling: indented, quoted or with a space
+/// before the colon.
+fn names_packages_key(line: &str) -> bool {
+    let t = line.trim_start();
+    ["packages", "\"packages\"", "'packages'"]
+        .iter()
+        .any(|key| {
+            t.strip_prefix(key)
+                .is_some_and(|after| after.trim_start().starts_with(':'))
+        })
 }
 
 /// `text` up to a ` #` comment that is not inside quotes.
@@ -397,6 +445,16 @@ mod tests {
         assert_eq!(split_package_name("@acme"), None);
     }
 
+    /// The `packages:` list of a `pnpm-workspace.yaml`, as a block list (`- 'apps/*'`) or a flow
+    /// list on one line (`['apps/*']`). `None` for a file without a list, an empty list or one in any
+    /// other form.
+    fn pnpm_workspace_patterns(text: &str) -> Option<Vec<String>> {
+        pnpm_packages_list(text)
+            .ok()
+            .flatten()
+            .filter(|p| !p.is_empty())
+    }
+
     #[test]
     fn pnpm_lists_read_in_block_and_flow_form_and_nothing_else() {
         assert_eq!(
@@ -409,5 +467,25 @@ mod tests {
         );
         assert_eq!(pnpm_workspace_patterns("catalog:\n  react: 18\n"), None);
         assert_eq!(pnpm_workspace_patterns("packages: apps/*\n"), None);
+    }
+
+    #[test]
+    fn a_pnpm_list_in_a_form_not_read_is_told_apart_from_no_list() {
+        assert_eq!(pnpm_packages_list("catalog:\n  react: 18\n"), Ok(None));
+        assert_eq!(pnpm_packages_list("packages: []\n"), Ok(Some(Vec::new())));
+        assert_eq!(
+            pnpm_packages_list("packages:\nother: 1\n"),
+            Ok(Some(Vec::new()))
+        );
+        for unread in [
+            "packages: [\n  'apps/*',\n]\n",
+            "packages: apps/*\n",
+            "packages:\n  apps/*\n",
+            "\"packages\": ['apps/*']\n",
+            "packages : ['apps/*']\n",
+            "  packages:\n    - apps/*\n",
+        ] {
+            assert_eq!(pnpm_packages_list(unread), Err(()), "{unread}");
+        }
     }
 }

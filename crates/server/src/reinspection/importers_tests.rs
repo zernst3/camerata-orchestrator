@@ -278,6 +278,7 @@ fn search_of(n: usize, lines_each: usize) -> ImporterSearch {
             })
             .collect(),
         uncovered_changed: 0,
+        unread_manifests: Vec::new(),
     }
 }
 
@@ -334,6 +335,40 @@ fn the_note_names_what_was_also_read_or_that_the_search_found_nothing_more() {
     );
 }
 
+#[test]
+fn the_note_names_the_manifests_the_search_could_not_read_a_few_by_path() {
+    let unread = |paths: &[&str]| -> Vec<resolver::UnreadManifest> {
+        paths
+            .iter()
+            .map(|p| resolver::UnreadManifest {
+                path: p.to_string(),
+                reason: resolver::DOES_NOT_PARSE,
+            })
+            .collect()
+    };
+    let mut search = ImporterSearch::default();
+    search.unread_manifests = unread(&["a/Cargo.toml"]);
+    assert_eq!(
+        repo_note("acme/app", &search),
+        format!(
+            "acme/app: the search found no file that did not change and imports a changed file, \
+             so nothing more was read. 1 file that defines names imports use could not be read, \
+             so imports through its names were not followed: a/Cargo.toml (does not parse). \
+             {NOT_FOLLOWED_SENTENCE}"
+        )
+    );
+    search.unread_manifests = unread(&["a", "b", "c", "d", "e", "f", "g"]);
+    let note = repo_note("acme/app", &search);
+    assert!(
+        note.contains(
+            " 7 files that define names imports use could not be read, so imports through those \
+             names were not followed: a (does not parse), b (does not parse), c (does not \
+             parse), d (does not parse), e (does not parse) and 2 more. The search follows"
+        ),
+        "{note}"
+    );
+}
+
 /// The words every ticked note ends with: what the search does not follow.
 const NOT_FOLLOWED_SENTENCE: &str =
     "The search follows imports inside one crate or package: Rust crate::, self:: and \
@@ -343,7 +378,9 @@ const NOT_FOLLOWED_SENTENCE: &str =
      inspection reads: a Rust crate that the importing crate's Cargo.toml lists with a \
      path, or an npm, pnpm or yarn workspace package. An import through a name that leads \
      outside the repository, to a built file or to more than one file is not followed, and \
-     neither is a Python import more than one file could match.";
+     neither is a Python import more than one file could match. An import through a name \
+     defined in a manifest the inspection does not read or cannot parse is not followed \
+     either.";
 
 #[test]
 fn rust_a_crate_name_the_importing_crate_does_not_declare_is_not_followed_and_the_note_says_so() {

@@ -11,10 +11,11 @@
 //! and nothing is resolved through it: a later config the search could not read might have
 //! replaced the alias.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
+use super::workspace::{json_unread_reason, UnreadManifest};
 use super::{directory_of, normalize_join, resolve_paths_alias, TsConfigFile, TsConfigs};
 
 /// How many configs deep `extends` is followed; deeper is not followed.
@@ -42,6 +43,59 @@ impl<'f> ExtendedTsConfigs<'f> {
                 .map(|(p, c)| (p.as_str(), c.as_str()))
                 .collect(),
         }
+    }
+
+    /// Every `tsconfig.json` of the repository that does not parse, and every config an
+    /// `extends` chain reaches from a `tsconfig.json` that does parse and that does not parse
+    /// itself, sorted by path. The graph skips a `tsconfig.json` it cannot parse (its aliases
+    /// are unknown), and a chain with such a config resolves nothing ([`Self::resolve`]), so
+    /// each is a file the note names. A registry or missing `extends` is not here: it is not a
+    /// file the inspection reads.
+    pub(super) fn unread(&self, tsconfigs: &TsConfigs) -> Vec<UnreadManifest> {
+        let mut unread: BTreeMap<&str, &'static str> = BTreeMap::new();
+        for (path, body) in &self.bodies {
+            let is_tsconfig = *path == "tsconfig.json" || path.ends_with("/tsconfig.json");
+            if is_tsconfig && serde_json::from_str::<TsConfigFile>(body).is_err() {
+                unread.insert(path, json_unread_reason(body));
+            }
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut walk: Vec<(String, Option<Value>)> = tsconfigs
+            .entries
+            .iter()
+            .map(|(dir, config)| (dir.clone(), config.extends.clone()))
+            .collect();
+        while let Some((dir, extends)) = walk.pop() {
+            let bases: Vec<&str> = match &extends {
+                Some(Value::String(one)) => vec![one.as_str()],
+                Some(Value::Array(many)) => many.iter().filter_map(Value::as_str).collect(),
+                _ => Vec::new(),
+            };
+            for base in bases {
+                let Some(path) = self.extended_path(&dir, base) else {
+                    continue;
+                };
+                if !seen.insert(path.clone()) {
+                    continue;
+                }
+                let Some((key, body)) = self.bodies.get_key_value(path.as_str()) else {
+                    continue;
+                };
+                match serde_json::from_str::<TsConfigFile>(body) {
+                    Ok(parsed) => walk.push((directory_of(&path).to_string(), parsed.extends)),
+                    Err(_) => {
+                        unread.insert(key, json_unread_reason(body));
+                    }
+                }
+            }
+        }
+        unread
+            .into_iter()
+            .map(|(path, reason)| UnreadManifest {
+                path: path.to_string(),
+                reason,
+            })
+            .collect()
     }
 
     /// The file a bare `specifier` written in `importer` names through an alias its nearest
