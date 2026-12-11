@@ -609,7 +609,8 @@ pub(crate) type FixCountsCache = ReportCache<ShellHeadline>;
 /// The Tasks of recent reports for the review table (#936), under the same digest as the Fix
 /// counts: the Tasks are drawn by the same walk from the same inputs, so what changes one changes
 /// the other. Shared, so a read clones a pointer and not 30,000 site keys.
-pub(crate) type TasksCache = ReportCache<std::sync::Arc<camerata_api_types::review_view::ReviewTasksView>>;
+pub(crate) type TasksCache =
+    ReportCache<std::sync::Arc<camerata_api_types::review_view::ReviewTasksView>>;
 
 /// An answer worked out by walking the whole report, kept for recent reports under the SHA-256
 /// digest of what it depends on ([`fix_counts_key`]). A hit is an equal digest, so a stale

@@ -226,7 +226,10 @@ fn a_failed_read_puts_every_row_in_one_group_that_says_why_and_how_to_retry() {
         groups[0].title,
         "Tasks could not be read: The server answered 409: Reload. Press By Task to try again."
     );
-    assert!(!groups[0].no_task, "a failed read is not the package leaving rows out");
+    assert!(
+        !groups[0].no_task,
+        "a failed read is not the package leaving rows out"
+    );
     assert_eq!(groups[0].rows, rows.len());
     assert_eq!(index.title_of(&rows[0]), TASK_CELL_FAILED);
     assert_ne!(

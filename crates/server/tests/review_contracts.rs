@@ -455,14 +455,16 @@ async fn a_route_refuses_a_run_that_is_not_the_latest() {
     let (status, err) = refused(&f, "GET", "/review?run_id=insp-some-older-run", None).await;
     assert_eq!((status, err.code.as_str()), (409, "run_changed"));
     // #936: the Tasks are refused the same way, so a table never groups by another run's Tasks.
-    let (status, err) = refused(
-        &f,
+    let (status, text) = call(
+        &f.app,
         "GET",
-        "/review/tasks?run_id=insp-some-older-run",
+        &format!("{}/review/tasks?run_id=insp-some-older-run", base(&f)),
         None,
     )
     .await;
-    assert_eq!((status, err.code.as_str()), (409, "run_changed"));
+    assert_eq!(status, 409, "the Tasks of another run: {text}");
+    let err: ReviewViewError = round_trip("the Tasks refusal", &text);
+    assert_eq!(err.code, "run_changed");
     // The latest run's own id is accepted.
     let ok: ReviewShellView = get(&f, "the shell", &format!("/review?run_id={}", f.run_id)).await;
     assert_eq!(ok.run_id, f.run_id);

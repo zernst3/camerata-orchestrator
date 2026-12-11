@@ -513,8 +513,10 @@ fn a_thirty_thousand_site_tree_view_is_under_2_mb_and_builds_within_its_budget()
 /// The speed budget of the first read of the Tasks of 30,000 sites (#936), in reference units of
 /// the work meter (`work_meter.rs`), measured as the cheapest of three cold reads. The walk is
 /// the headline's (a row partition, a Fix fold and the Task rules); later reads of the same
-/// report are hits.
-const TASKS_BUDGET_UNITS: u64 = 1_000_000;
+/// report are hits. Quiet, a cold read costs about 5,100 units on a 4 core Linux machine (about
+/// 16 s of wall time in a debug build); the budget keeps the headline's headroom over that (2.2
+/// times).
+const TASKS_BUDGET_UNITS: u64 = 11_500;
 
 /// The review table's Tasks for 30,000 sites: every row in exactly one Task, drawn within its
 /// budget, worked out once for repeated reads, and the size of the answer stated.
@@ -522,9 +524,8 @@ const TASKS_BUDGET_UNITS: u64 = 1_000_000;
 fn the_tasks_of_a_thirty_thousand_site_review_are_drawn_within_their_budget_once() {
     let sealed = thirty_thousand();
     let reviewed = apply_overlay(&sealed, &[], &[], &[]);
-    let read = |cache: &super::TasksCache| {
-        compose(&reviewed, &Stores::default(), |c| c.tasks_in(cache))
-    };
+    let read =
+        |cache: &super::TasksCache| compose(&reviewed, &Stores::default(), |c| c.tasks_in(cache));
     let mut cheapest: Option<(u64, std::time::Duration)> = None;
     let mut view = None;
     for _ in 0..3 {
@@ -551,15 +552,21 @@ fn the_tasks_of_a_thirty_thousand_site_review_are_drawn_within_their_budget_once
     }
     assert_eq!(lists_of.len(), 30_000, "every row is in a Task");
     for f in &reviewed.report().findings {
-        assert_eq!(lists_of.get(f.site_key.as_str()), Some(&1), "{}", f.site_key);
+        assert_eq!(
+            lists_of.get(f.site_key.as_str()),
+            Some(&1),
+            "{}",
+            f.site_key
+        );
     }
-    // The answer carries each row's site key once and little else per row: the Tasks' own words
-    // and the JSON punctuation of a list. A shape that added a field per row would break this.
+    // The answer carries each row's site key once and nothing else per row but a list's comma;
+    // the rest is the Tasks' own words. A shape that added a field per row would break this. A
+    // key is counted as JSON writes it (its NUL separators are six bytes each).
     let keys: usize = reviewed
         .report()
         .findings
         .iter()
-        .map(|f| f.site_key.len() + 3)
+        .map(|f| serde_json::to_string(&f.site_key).unwrap().len() + 1)
         .sum();
     let per_task: usize = view
         .tasks

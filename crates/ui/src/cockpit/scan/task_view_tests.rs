@@ -208,9 +208,10 @@ fn failing_app() -> Element {
     table(true, 0)
 }
 
-/// The first read of the Tasks is refused; the next is answered.
-fn failing_once_app() -> Element {
-    table(false, 1)
+/// The first two reads of the Tasks (on mount and on choosing By Task) are refused; the next is
+/// answered.
+fn failing_twice_app() -> Element {
+    table(false, 2)
 }
 
 fn table(fail: bool, refusals: usize) -> Element {
@@ -319,7 +320,11 @@ async fn the_table_shows_the_task_column_and_by_task_groups_its_rows_and_switche
     pump(&mut vdom, 300).await;
     let html = dioxus_ssr::render(&vdom);
     let cells = task_cells(&html);
-    assert_eq!(cells.len(), rows().len(), "every row has a Task cell: {cells:?}");
+    assert_eq!(
+        cells.len(),
+        rows().len(),
+        "every row has a Task cell: {cells:?}"
+    );
     assert!(
         cells.iter().any(|c| c == "Remove the hardcoded key"),
         "a cell reads the Task's title: {cells:?}"
@@ -328,7 +333,10 @@ async fn the_table_shows_the_task_column_and_by_task_groups_its_rows_and_switche
         cells.iter().any(|c| c == "No Task"),
         "a row in no Task says so: {cells:?}"
     );
-    assert!(!html.contains("000001"), "no sort value on screen: {cells:?}");
+    assert!(
+        !html.contains("000001"),
+        "no sort value on screen: {cells:?}"
+    );
 
     // By Task: one header per Task in the client package's order, the No Task group last.
     set_preset(&vdom, OrderPreset::ByTask);
@@ -397,7 +405,10 @@ async fn a_failed_read_of_the_tasks_says_why_and_how_to_try_again() {
         "{h:?}"
     );
     assert!(h[0].contains("5 rows"), "{h:?}");
-    assert!(!html.contains("queue-hdr-no-task"), "no row claimed to be in no Task");
+    assert!(
+        !html.contains("queue-hdr-no-task"),
+        "no row claimed to be in no Task"
+    );
     assert!(!html.contains("Tasks not read yet"), "{h:?}");
 }
 
@@ -428,7 +439,7 @@ fn a_press_of_by_task_after_a_failed_read_reads_again_and_stays() {
 /// the failure: the Task groups come back.
 #[tokio::test(flavor = "current_thread")]
 async fn trying_again_after_a_failed_read_shows_the_tasks() {
-    let mut vdom = VirtualDom::new(failing_once_app);
+    let mut vdom = VirtualDom::new(failing_twice_app);
     vdom.rebuild_in_place();
     pump(&mut vdom, 300).await;
     set_preset(&vdom, OrderPreset::ByTask);

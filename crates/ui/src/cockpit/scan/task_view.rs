@@ -92,8 +92,7 @@ pub(in crate::cockpit) fn QueueTaskHeader(header: TaskHeader) -> Element {
 /// curated default from By Task, unless the last read of the Tasks failed: then a press under By
 /// Task stays there and reads the Tasks again, as the failed group's header says.
 pub(in crate::cockpit) fn by_task_press(preset: OrderPreset, tasks_failed: bool) -> OrderPreset {
-    let _ = tasks_failed;
-    if preset == OrderPreset::ByTask {
+    if preset == OrderPreset::ByTask && !tasks_failed {
         OrderPreset::Curated
     } else {
         OrderPreset::ByTask

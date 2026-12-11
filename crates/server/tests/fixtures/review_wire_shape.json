@@ -956,6 +956,18 @@
     "run_id": "string",
     "total": "number"
   },
+  "tasks": {
+    "tasks": [
+      {
+        "id": "string",
+        "rows": [
+          "string"
+        ],
+        "severity": "string",
+        "title": "string"
+      }
+    ]
+  },
   "tree": {
     "group_reviewed": "bool",
     "nodes": [
