@@ -264,7 +264,7 @@ struct Scan {
 }
 
 /// Drive the REAL scan pipeline over the fixture with the malformed corpus, in the SAME order
-/// `onboard_audit` / `onboard_audit_start` / `camerata inspect` do it:
+/// the app's scan job (`start_audit_job`) and `camerata inspect` do it:
 /// `split_scannable_rules_from` -> `audit_repos` -> `record_corpus_load_failures` ->
 /// `apply_evidence_gate` -> `seal` -> the exporters.
 ///

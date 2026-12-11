@@ -110,3 +110,71 @@ fn every_travelling_limit_comes_in_with_the_import_and_every_budget_stays_behind
     }
     stack.assert_no_model_calls();
 }
+
+/// #993 on the whole app: no import reads effort, so an export does not write it. With this
+/// machine's effort away from its defaults (Automatic effort off, Opus at max), the export carries
+/// no `automatic_effort`, `tier_effort` or `stage_effort`. An older-shaped file that still carries
+/// `"tier_effort": {"opus": "low"}`, imported over the project with the real button, is taken: the
+/// toast says effort settings were not brought in and this machine's apply, and Settings still
+/// shows Automatic effort off and Opus at max.
+#[test]
+fn the_export_carries_no_effort_and_an_older_file_with_effort_leaves_this_machines_alone() {
+    let stack = Stack::open_app(Seed::Base);
+    stack.wait_text(".pg-card-name", "Acme Portal");
+
+    // Every Run limits row saved as it is; only the effort moves away from its defaults.
+    let view = get_json(&format!("{}/limits", stack.api));
+    let mut run = serde_json::Map::new();
+    for row in view["rows"].as_array().expect("rows") {
+        run.insert(
+            row["key"].as_str().expect("a key").to_string(),
+            row["value"].clone(),
+        );
+    }
+    let save = json!({
+        "run": run,
+        "automatic_effort": false,
+        "tier_effort": { "opus": "max" }
+    });
+    let (status, body) = post_json(&format!("{}/limits", stack.api), &save);
+    assert_eq!(status, 200, "{body}");
+
+    let mut doc = get_json(&format!("{}/export", stack.api));
+    for field in ["automatic_effort", "tier_effort", "stage_effort"] {
+        assert!(
+            doc["limits"].get(field).is_none(),
+            "{field} is not exported: {}",
+            doc["limits"]
+        );
+    }
+
+    // An export made before #993: the same project, with this effort written into it.
+    doc["limits"]["tier_effort"] = json!({ "opus": "low" });
+    let dir = tempfile::tempdir().expect("a folder");
+    let file = dir.path().join("camerata-project-acme-portal.json");
+    std::fs::write(&file, doc.to_string()).expect("the export file");
+
+    stack.script_platform(&json!({ "files": [file] }));
+    stack.click("[data-test='import-project']", "Import project (JSON)");
+    stack.click("[data-test='import-overwrite']", "Overwrite");
+    stack.wait_text(
+        ".toast-msg",
+        "Effort settings were not brought in: this machine's effort settings apply.",
+    );
+
+    stack.wait_for_screen(&INSPECTION);
+    stack.open_screen(&LIMITS_ON_SETTINGS);
+    stack.click(".limits-view-btn", "Effort");
+    assert!(
+        !stack.js_bool(
+            "document.querySelector(\"[data-control='limits-automatic-effort']\").checked"
+        ),
+        "Automatic effort is still off on this machine"
+    );
+    assert_eq!(
+        stack.js_string("document.querySelector(\"[data-control='limits-tier-opus']\").value"),
+        "max",
+        "Opus keeps this machine's effort"
+    );
+    stack.assert_no_model_calls();
+}
