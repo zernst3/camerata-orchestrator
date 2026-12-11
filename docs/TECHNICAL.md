@@ -681,10 +681,10 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `ssh`, `id_`, `pem`, `p12`, `pfx`, `netrc`, `pypirc`, `npmrc`, `yarnrc`, `gnupg`, `aws`) with
   each placeholder standing for any letter; a window with an `OTHER_SCRIPT` placeholder must also
   hold a letter the fold read, so a name wholly in Japanese is copied and `t口ken.sh` is not.
-  `mixed_readings` (an added mark or a separator, `hides_a_rule`): the rules read the name again
+  `names::readings` (an added mark or a separator, `hides_a_rule`): the rules read the name again
   with each run of placeholders (placeholders side by side) in a role of its own, kept, removed,
-  read as `.` or read as `-`, and a run of two or more also kept at every shorter length down to
-  one (`run_roles`; the placeholders that may imitate a Latin letter are kept first), every
+  read as `.` or read as `-`, and a run of two or more also kept at shorter lengths down to one
+  (`run_roles`; the placeholders that may imitate a Latin letter are kept first), every
   combination of roles across the runs; a reading with a kept run also goes through
   `could_hide_watched_word` (`se\u{0483}crets.yml`, `\u{A4F8}env`, `prod\u{2219}secret.exs`, and
   since #1004 two characters in different roles: `prod\u{2219}se\u{0483}crets.exs`, a separator
@@ -692,12 +692,48 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   one run of two read as one character). Up to `MAX_PLACEHOLDER_RUNS` (6) runs and
   `MAX_READINGS` (16,384) readings are read every way (six runs of up to two characters each
   always fit); a name with more runs, or with runs long enough to need more readings, cannot be
-  read every way and fails closed as `UnsureLookAlike`. **Qualifier and environment words
+  read every way and fails closed as `UnsureLookAlike`. **What the readings cost (#1064).**
+  `names::readings` makes the readings one at a time (`Readings`, an iterator; the reading with
+  every run kept whole first), and `hides_a_rule` stops at the first that hides a rule, so a name
+  left out makes no more readings (a name with six runs whose first reading spells `t?ken` makes
+  one, not 12,500). A run is kept at shortened lengths 1 to `MAX_SHORTENED_RUN` only:
+  `LONGEST_COMPLETING_WORD` plus one, 12 since `development` (11 letters) became a word a
+  placeholder may complete (the issue's 8 predates that). Past it a shortened run reads the same:
+  every check is a window no longer than the longest word or a rule that sees a run only as there
+  or not there, a shortened run holds at most two `UNREAD` placeholders before its `OTHER_SCRIPT`
+  ones (three side by side always spell `key`, which its length-3 reading still reads), and once
+  it is that long no window reaches across it and the windows at its ends see the same
+  characters at every longer length. The cap still counts every length as before, so which names
+  fail closed at it did not change. A reading that holds no watched word as it is skips the rules
+  (`names::holds_watched_word`, `LookAlikePath::meets`): every rule needs one, which is also what
+  makes `could_hide_watched_word` enough for a swapped letter, and
+  `every_rule_needs_a_watched_word` holds the rules to it on every name in the copy tests. No
+  refusal is lost: `copy_reading_cost_tests.rs` keeps the path as it was (`EVERY_WAY`: every
+  reading built first by `names::mixed_readings_every_way`, test builds only, every length read,
+  the rules asked about every reading) and asserts it gives the same answer as the copy's
+  (`LookAlikePath::PRUNED`) for `exclusion_rule` and `folder_rule` on every name in the copy
+  tests' string literals that is not plain ASCII and on generated names with runs of 2 to 20
+  characters beside the letters of watched, qualifier and environment words. A per-thread count
+  of readings made (test builds only) proves the first-match stop and the bound; a loose
+  watchdog (120 s, about 2 s in a debug build) runs 432 multi-word names in Chinese, Japanese,
+  Korean, Cyrillic and Greek. In a release build the worst copied name (six runs of two CJK
+  characters, 15,625 readings) went from about 150 ms to about 75 ms. A window with an
+  `OTHER_SCRIPT` placeholder needs a letter or digit the fold read (`window_fits`): a separator
+  does not count, so `说明_文档.md` (two CJK characters before `_` once spelled `id_`) is copied,
+  while `i口_rsa` and `口d_rsa` still count. **Qualifier and environment words
   (review round 2 on PR 1015, #1026, #1063).** `names::completes_a_word` reads a kept run as the
   letters of a watched word, a `KEY_QUALIFIERS` word or an `ENVIRONMENT_WORDS` name
   (`completing_words`) wherever it fits a window of that word, and asks the rules about the name
   so read: `secrets-pr\u{13A4}d.js`, `token-pr\u{13A4}d.js`, `secrets-stagi\u{13C1}g.js` and
-  `secrets-\u{13A2}a.js` are `UnsureLookAlike`. Only a completion a rule meets counts, so a short
+  `secrets-\u{13A2}a.js` are `UnsureLookAlike`. The placeholders left beside a completed word in
+  its run are read kept, removed, as `.` and as `-` (`completion_meets_rule`, #1063): a separator
+  look-alike right before a swapped letter is one run with it, which no whole-run role reads as a
+  separator and a letter, so `key\u{2219}\u{13C2}rod.js` (read `key-prod.js`),
+  `my\u{2219}\u{13C2}pikey.py` (read `my-apikey.py`) and the folder `secrets\u{2219}\u{13C2}rod/` are
+  `UnsureLookAlike`, while `my\u{2219}\u{13C2}pi.py` and `report\u{2219}\u{13C2}rod.js` are copied
+  (a qualifier or environment word alone meets no rule). A sweep in `copy_neighbour_tests.rs`
+  swaps each letter of every qualifier and environment word (alone, with a mark, with a separator
+  look-alike on either side) beside a key, token or secret word. Only a completion a rule meets counts, so a short
   Cyrillic name whose unreadable letter could spell `qa` and `token_s\u{13AC}ssion.py` (a word
   after the key word) are copied. A folder whose rules give only a weaker rule, or none, is
   `UnsureLookAlike` when a reading or such a completion makes it a strong-rule folder
@@ -799,8 +835,12 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   last and bounded, so the 16 KiB diagnostics cap (`CheckOutcome::push_diagnostics` keeps the
   tail) never cuts the "likely broke" sentence, the opt-in or the phase's own output, however many
   files the folder rule left out (review round 1 on PR 1015). On the rerun `opted_in` lists every
-  file let back in. Lockfiles are not on the list, and a manifest below a strong `SecretFolder`
-  (`crates/secrets/Cargo.toml`) gets no note. **A left-out source file (#1026).** Each qualifier
+  file let back in. Since #1064 a lockfile left out the same way counts too
+  (`copy::is_lockfile`: `PACKAGE_LOCKFILES`, such as `Cargo.lock`, `package-lock.json`,
+  `yarn.lock`, `go.sum`, `poetry.lock`), since a locked build breaks on it: the note names the
+  manifests, then the lockfiles ("left out a lockfile: crates/secret-store/Cargo.lock" when the
+  manifest was opted in and the lockfile was not, "a package manifest and a lockfile" with
+  both). A manifest below a strong `SecretFolder` (`crates/secrets/Cargo.toml`) gets no note. **A left-out source file (#1026).** Each qualifier
   word adds false refusals (`client` and `session` most of all: `session_token.py` is often
   ordinary code), which the product owner accepted only with the same remedy: when a phase fails
   and the copy left out any file with a source code extension (`copy::is_source_file`, by any

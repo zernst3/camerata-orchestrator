@@ -438,6 +438,39 @@ pub const PACKAGE_MANIFESTS: &[&str] = &[
 pub const PACKAGE_MANIFEST_EXTENSIONS: &[&str] =
     &["csproj", "fsproj", "vbproj", "gemspec", "cabal"];
 
+/// The file names of lockfiles (#1064, from the PR 1015 follow-up list): a build run with
+/// `--locked` (or `npm ci`, `go mod verify` and the like) breaks when one is missing, so when the
+/// weaker folder rule leaves one out the run names it beside the manifests
+/// ([`super::record::ContainerRunRecord::manifest_break_note`]). Read without letter case.
+pub const PACKAGE_LOCKFILES: &[&str] = &[
+    "cargo.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "bun.lock",
+    "bun.lockb",
+    "deno.lock",
+    "go.sum",
+    "go.work.sum",
+    "poetry.lock",
+    "pipfile.lock",
+    "uv.lock",
+    "pdm.lock",
+    "gemfile.lock",
+    "composer.lock",
+    "pubspec.lock",
+    "gradle.lockfile",
+    "packages.lock.json",
+];
+
+/// Whether the file at `path` (from the worktree root, `/` between parts) is a lockfile
+/// ([`PACKAGE_LOCKFILES`]).
+pub fn is_lockfile(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    PACKAGE_LOCKFILES.contains(&name.as_str())
+}
+
 /// Whether the file at `path` (from the worktree root, `/` between parts) is a package manifest
 /// ([`PACKAGE_MANIFESTS`], [`PACKAGE_MANIFEST_EXTENSIONS`]).
 pub fn is_package_manifest(path: &str) -> bool {
@@ -616,6 +649,48 @@ fn is_joined_qualified_word(word: &str) -> bool {
 /// with a character the rules cannot read that could hide one of
 /// these names is [`ExclusionRule::UnsureLookAlike`], which leaves out every file below.
 pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
+    folder_rule_in(name, LookAlikePath::PRUNED)
+}
+
+/// Where the look-alike check gets the readings of a folded name (see [`names::readings`]), or
+/// `None` when the name cannot be read every way.
+type ReadingsOf = fn(&str) -> Option<Box<dyn Iterator<Item = String>>>;
+
+/// How the look-alike check reads a name (#1064). The copy uses [`LookAlikePath::PRUNED`]; the
+/// tests also run the path as it was before #1064 (every reading built first, every shortened
+/// length read, the rules asked about every reading) and prove both give the same answers.
+#[derive(Clone, Copy)]
+struct LookAlikePath {
+    /// The readings of a folded name.
+    readings: ReadingsOf,
+    /// Whether a reading that holds no watched word skips the rules
+    /// ([`names::holds_watched_word`]): it can meet none of them.
+    skip_without_watched_word: bool,
+}
+
+impl LookAlikePath {
+    /// Readings made one at a time, so the check stops at the first a rule meets, shortened runs
+    /// read only up to [`names::MAX_SHORTENED_RUN`], and the rules skipped for a reading that
+    /// holds no watched word (#1064).
+    const PRUNED: LookAlikePath = LookAlikePath {
+        readings: pruned_readings,
+        skip_without_watched_word: true,
+    };
+
+    /// `meets_rule`, skipped for a reading that can meet no rule when this path skips those.
+    fn meets(self, reading: &str, meets_rule: &impl Fn(&str) -> bool) -> bool {
+        (!self.skip_without_watched_word || names::holds_watched_word(reading))
+            && meets_rule(reading)
+    }
+}
+
+/// [`names::readings`], boxed for [`ReadingsOf`].
+fn pruned_readings(folded: &str) -> Option<Box<dyn Iterator<Item = String>>> {
+    names::readings(folded).map(|readings| Box::new(readings) as Box<dyn Iterator<Item = String>>)
+}
+
+/// [`folder_rule`] with the readings from `readings_of`.
+fn folder_rule_in(name: &str, path: LookAlikePath) -> Option<ExclusionRule> {
     let readings = folded_readings(name);
     // The stronger rule wins when the readings differ: `prodSecrets` holds "secret" as it is,
     // but split it ends in the word and is a secret folder.
@@ -630,7 +705,7 @@ pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
     // secret folder (`secrets-pr?d` may be `secrets-prod`; review round 2 on PR 1015).
     if readings
         .iter()
-        .any(|folded| hides_a_strong_folder_rule(folded))
+        .any(|folded| hides_a_strong_folder_rule(folded, path))
     {
         return Some(ExclusionRule::UnsureLookAlike);
     }
@@ -639,7 +714,7 @@ pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
     }
     let hidden = readings
         .iter()
-        .any(|folded| hides_a_rule(folded, |r| folder_rule_for_folded(r).is_some()));
+        .any(|folded| hides_a_rule(folded, |r| folder_rule_for_folded(r).is_some(), path));
     hidden.then_some(ExclusionRule::UnsureLookAlike)
 }
 
@@ -656,31 +731,34 @@ fn folded_readings(name: &str) -> Vec<String> {
 
 /// Whether the folded folder name has a character the fold could not read that may make it a
 /// folder with a strong rule (not [`ExclusionRule::is_weak_folder_rule`]): some reading of
-/// [`names::mixed_readings`] meets one as it is, or once a placeholder completes a word the rules
+/// [`names::readings`] meets one as it is, or once a placeholder completes a word the rules
 /// read ([`names::completes_a_word`]). A name with more runs than are read every way fails
 /// closed.
-fn hides_a_strong_folder_rule(folded: &str) -> bool {
+fn hides_a_strong_folder_rule(folded: &str, path: LookAlikePath) -> bool {
     if !names::has_placeholder(folded) {
         return false;
     }
-    let strong =
-        |r: &str| folder_rule_for_folded(r).is_some_and(|rule| !rule.is_weak_folder_rule());
-    match names::mixed_readings(folded) {
+    let strong = |r: &str| {
+        path.meets(r, &|r: &str| {
+            folder_rule_for_folded(r).is_some_and(|rule| !rule.is_weak_folder_rule())
+        })
+    };
+    let words = completing_words();
+    match (path.readings)(folded) {
         None => true,
-        Some(readings) => readings
-            .iter()
-            .any(|r| strong(r) || names::completes_a_word(r, &completing_words(), strong)),
+        Some(mut readings) => {
+            readings.any(|r| strong(&r) || names::completes_a_word(&r, &words, strong))
+        }
     }
 }
 
 /// The words a placeholder may complete for [`names::completes_a_word`]: the watched words, the
-/// key or token qualifiers and the environment names (review round 2 on PR 1015).
+/// key or token qualifiers and the environment names (review round 2 on PR 1015;
+/// [`names::COMPLETING_LISTS`]).
 fn completing_words() -> Vec<&'static str> {
-    WATCHED_WORDS
+    names::COMPLETING_LISTS
         .iter()
-        .chain(KEY_QUALIFIERS)
-        .chain(ENVIRONMENT_WORDS)
-        .copied()
+        .flat_map(|list| list.iter().copied())
         .collect()
 }
 
@@ -764,6 +842,11 @@ fn is_dotted_env_name(base: &str) -> bool {
 /// wider list for model prompts (`is_secret_file` in `crates/server/src/grounding.rs`), where a
 /// source file does not need to build. A job's opt-in is applied by the copy, not here.
 pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
+    exclusion_rule_in(name, LookAlikePath::PRUNED)
+}
+
+/// [`exclusion_rule`] with the readings from `readings_of`.
+fn exclusion_rule_in(name: &str, path: LookAlikePath) -> Option<ExclusionRule> {
     // The name as it is, then split at its camelCase word boundaries (#1004).
     let readings = folded_readings(name);
     if let Some(rule) = readings.iter().find_map(|r| rule_for_folded(r)) {
@@ -775,27 +858,29 @@ pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
     // #1004).
     let hidden = readings
         .iter()
-        .any(|base| hides_a_rule(base, |r| rule_for_folded(r).is_some()));
+        .any(|base| hides_a_rule(base, |r| rule_for_folded(r).is_some(), path));
     hidden.then_some(ExclusionRule::UnsureLookAlike)
 }
 
 /// Whether the folded name has a character the fold could not read that may hide a name the
-/// rules leave out: in some reading of [`names::mixed_readings`] (each run of such characters
+/// rules leave out: in some reading of [`names::readings`] (each run of such characters
 /// kept, removed, or read as `.` or `-`) the rules meet it (`meets_rule`), a kept run could
 /// complete a watched word, or a kept run completes a qualifier or environment word and the
 /// rules then meet it (`names::completes_a_word`: `token-pr?d.js`; review round 2 on PR 1015).
-/// A name with more runs than are read every way fails closed (#1004).
-fn hides_a_rule(folded: &str, meets_rule: impl Fn(&str) -> bool) -> bool {
+/// A name with more runs than are read every way fails closed (#1004). The readings come from
+/// `path` one at a time, and the first that hides a rule ends the check (#1064).
+fn hides_a_rule(folded: &str, meets_rule: impl Fn(&str) -> bool, path: LookAlikePath) -> bool {
     if !names::has_placeholder(folded) {
         return false;
     }
+    let meets = |r: &str| path.meets(r, &meets_rule);
     let words = completing_words();
-    match names::mixed_readings(folded) {
+    match (path.readings)(folded) {
         None => true,
-        Some(readings) => readings.iter().any(|r| {
-            meets_rule(r)
-                || names::could_hide_watched_word(r)
-                || names::completes_a_word(r, &words, &meets_rule)
+        Some(mut readings) => readings.any(|r| {
+            meets(&r)
+                || names::could_hide_watched_word(&r)
+                || names::completes_a_word(&r, &words, meets)
         }),
     }
 }
@@ -1077,3 +1162,11 @@ mod followup_tests;
 #[cfg(test)]
 #[path = "copy_name_gap_tests.rs"]
 mod name_gap_tests;
+
+#[cfg(test)]
+#[path = "copy_neighbour_tests.rs"]
+mod neighbour_tests;
+
+#[cfg(test)]
+#[path = "copy_reading_cost_tests.rs"]
+mod reading_cost_tests;
