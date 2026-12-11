@@ -1,0 +1,7 @@
+# A Supabase edge function that binds the SDK through a pinned esm.sh build (/v135/). The call map
+# must list the call with its model id.
+id = "edge-function-esm-pinned-import"
+issue = 723
+file = "supabase/functions/esm-classify/index.ts"
+marker = "planted: edge-function-esm-pinned-import"
+expect = "entry"

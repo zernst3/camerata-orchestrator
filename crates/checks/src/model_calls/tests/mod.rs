@@ -2,11 +2,14 @@
 //! point, [`model_call_inventory`], with the domain armed unless it is testing the gate.
 
 mod acceptance;
+mod deno_imports;
 mod ecma_sdks;
 mod edges;
 mod endpoint_kinds;
 mod mutation_kills;
 mod mutation_kills_round2;
+mod plain_http;
+mod plain_http_shapes;
 mod python_sdks;
 mod returned_clients;
 mod review_clients;

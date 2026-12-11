@@ -1,0 +1,9 @@
+# A Supabase edge function that hands a model API URL to a helper from another file. The call map
+# does not follow the helper, so recall first: the call is listed at the helper's call with the
+# provider the host names, and its kind and model are not determined with the reason.
+id = "edge-function-provider-url-unread-request"
+issue = 723
+file = "supabase/functions/relay/index.ts"
+marker = "planted: edge-function-provider-url-unread-request"
+expect = "not determined"
+reason = "postJson"

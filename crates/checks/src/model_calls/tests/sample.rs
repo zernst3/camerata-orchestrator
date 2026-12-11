@@ -20,6 +20,9 @@ struct Planted {
     #[serde(default)]
     #[allow(dead_code)]
     rule_id: Option<String>,
+    /// For a case that expects "not determined": words the reason must contain.
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 fn fixtures() -> PathBuf {
@@ -77,6 +80,10 @@ fn inventory_of(app: &str) -> Option<ModelCallInventory> {
 }
 
 fn planted_458() -> Vec<Planted> {
+    planted_of(458)
+}
+
+fn planted_of(issue: u32) -> Vec<Planted> {
     let dir = fixtures().join("acme-ai-sample/planted");
     let mut cases: Vec<Planted> = std::fs::read_dir(&dir)
         .unwrap()
@@ -84,7 +91,7 @@ fn planted_458() -> Vec<Planted> {
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "toml"))
         .map(|p| toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap())
-        .filter(|c: &Planted| c.issue == 458)
+        .filter(|c: &Planted| c.issue == issue)
         .collect();
     cases.sort_by(|a, b| a.id.cmp(&b.id));
     cases
@@ -137,6 +144,7 @@ fn the_planted_cases_carry_the_documented_facts() {
             marker: format!("planted: {marker}"),
             expect: String::new(),
             rule_id: None,
+            reason: None,
         };
         let line = marker_line(&case);
         inv.map
@@ -233,10 +241,8 @@ fn an_app_with_no_ai_library_has_no_inventory() {
 /// Keys in the sample app that expect an entry this extractor does not give yet, each with the
 /// story that owns it. A key is never filtered out silently: the test below fails when a gap
 /// closes (so the entry leaves this list) or when the key changes.
-const KNOWN_GAPS: &[(&str, &str)] = &[(
-    "edge-function-provider-fetch",
-    "a plain HTTP call to a model API with no SDK; #723 owns mapping it",
-)];
+/// Empty since #723 mapped plain HTTP calls (`edge-function-provider-fetch` was the last gap).
+const KNOWN_GAPS: &[(&str, &str)] = &[];
 
 #[test]
 fn the_keys_this_extractor_does_not_map_yet_are_named_known_gaps() {
@@ -258,5 +264,61 @@ fn the_keys_this_extractor_does_not_map_yet_are_named_known_gaps() {
             at, 0,
             "{id} now has an entry: the gap ({why}) is closed, so take it off KNOWN_GAPS"
         );
+    }
+}
+
+/// Every #723 case in the key holds (plain HTTP calls and Deno imports): one entry at the planted
+/// line; an `entry` case names its provider and its model id, a `not determined` case leaves the
+/// kind and the model id not determined with a reason holding the key's words.
+#[test]
+fn every_planted_723_case_holds_in_the_sample_app() {
+    let inv = inventory_of("acme-ai-sample").expect("the sample app arms ai-app");
+    let cases = planted_of(723);
+    assert_eq!(cases.len(), 5, "{cases:#?}");
+    for case in &cases {
+        let line = marker_line(case);
+        let at: Vec<&CallSite> = inv
+            .map
+            .call_sites()
+            .iter()
+            .filter(|s| s.location().file.as_str() == case.file && s.location().line == line)
+            .collect();
+        assert_eq!(at.len(), 1, "{}: entries at {}:{line}", case.id, case.file);
+        let site = at[0];
+        match case.expect.as_str() {
+            "entry" => {
+                assert!(
+                    site.provider.is_determined(),
+                    "{}: {:?}",
+                    case.id,
+                    site.provider
+                );
+                assert!(
+                    site.model.value().is_some(),
+                    "{}: {:?}",
+                    case.id,
+                    site.model
+                );
+            }
+            "not determined" => {
+                let words = case
+                    .reason
+                    .as_deref()
+                    .expect("a not determined case names words");
+                let reason = site.operation.reason().map(|r| r.as_str().to_string());
+                assert!(
+                    reason.as_deref().is_some_and(|r| r.contains(words)),
+                    "{}: {reason:?}",
+                    case.id
+                );
+                assert!(
+                    site.model.value().is_none(),
+                    "{}: {:?}",
+                    case.id,
+                    site.model
+                );
+            }
+            other => panic!("{}: a #723 case expects an entry, not {other}", case.id),
+        }
     }
 }

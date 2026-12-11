@@ -79,41 +79,11 @@ fn worth_parsing(source: &str) -> bool {
         .any(|hint| source.contains(hint))
 }
 
-/// The SDK module of an import specifier: `npm:` and `jsr:` prefixes, CDN hosts and versions
-/// dropped (`npm:openai@4` and `https://esm.sh/openai@4.20.0` are both `openai`).
+/// The SDK module of an import specifier: `npm:` and `jsr:` prefixes, CDN hosts, builds and
+/// versions dropped (`npm:openai@4`, `jsr:@openai/openai` and `https://esm.sh/v135/openai@4.20.0`
+/// are all `openai`). The forms are in [`super::specifier`] (#723).
 pub(super) fn normalize_specifier(specifier: &str) -> String {
-    let mut s = specifier.trim();
-    for prefix in ["npm:", "jsr:"] {
-        if let Some(rest) = s.strip_prefix(prefix) {
-            s = rest;
-        }
-    }
-    if let Some(rest) = s
-        .strip_prefix("https://")
-        .or_else(|| s.strip_prefix("http://"))
-    {
-        s = rest.split_once('/').map_or("", |(_, path)| path);
-        s = s.strip_prefix("npm/").unwrap_or(s);
-    }
-    let s = s.trim_start_matches('/');
-    let mut parts = s.split('/');
-    let mut package = Vec::new();
-    if let Some(first) = parts.next() {
-        if first.starts_with('@') {
-            package.push(first.to_string());
-            if let Some(second) = parts.next() {
-                package.push(strip_version(second).to_string());
-            }
-        } else {
-            package.push(strip_version(first).to_string());
-        }
-    }
-    package.extend(parts.map(str::to_string));
-    package.join("/")
-}
-
-fn strip_version(segment: &str) -> &str {
-    segment.split('@').next().unwrap_or(segment)
+    super::specifier::module_of(specifier)
 }
 
 /// The file's imports by local name: the module and the export path (`["default"]` for a default
@@ -785,4 +755,28 @@ fn function_declares(function: Node<'_>, name: &str, source: &str) -> bool {
         || function
             .child_by_field_name("body")
             .is_some_and(|body| walk(body, name, source))
+}
+
+impl Imports {
+    /// The imports of a parsed file, read the way [`calls`] reads them: named, default and
+    /// namespace imports and `require` or `import()` bindings. The plain HTTP reader (#723) uses
+    /// it to tell an SDK construction and an HTTP client import.
+    pub(super) fn of_tree(tree: &tree_sitter::Tree, source: &str) -> Self {
+        let mut imports = Imports::default();
+        for (local, binding) in import_bindings(tree, source) {
+            let module = normalize_specifier(&binding.specifier);
+            imports.0.insert(local, (module, vec![binding.origin]));
+        }
+        for (local, specifier) in namespace_imports(tree, source) {
+            imports
+                .0
+                .insert(local, (normalize_specifier(&specifier), Vec::new()));
+        }
+        for node in descendants(tree.root_node()) {
+            if node.kind() == "variable_declarator" {
+                imports.add_require(node, source);
+            }
+        }
+        imports
+    }
 }
