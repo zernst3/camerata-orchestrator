@@ -23,6 +23,9 @@
 //! 6. The PDF's Tasks section: its sentence is the one rebuilt from the counts, it lists the
 //!    critical and high Tasks (each a ticket, at the severity and the order its Fixes give) and
 //!    its roll-up counts the medium and low Tasks, all of them.
+//! 7. The lead lines of each ticket (#742): a ticket opens with one "Needs a decision" line for
+//!    each of its Fixes that waits for a decision (the gate's own reading of the Fix's places)
+//!    and has none for a Fix that does not. A ticket of several Fixes names the Fix in each.
 
 use camerata_api_types::package_paths::{
     ALL_FINDINGS_JSON, DEPENDENCIES_JSON, INSPECTION_JSON, TICKETS_CSV,
@@ -95,6 +98,105 @@ fn tickets_of(bytes: &[u8]) -> Result<Listed, String> {
         ));
     }
     Ok(out)
+}
+
+/// The Description of each ticket, in the file's order.
+fn ticket_descriptions(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
+    let headers = reader.headers().map_err(|e| e.to_string())?.clone();
+    let col = headers
+        .iter()
+        .position(|h| h == "Description")
+        .ok_or_else(|| "the tickets file has no \"Description\" column".to_string())?;
+    reader
+        .records()
+        .map(|r| {
+            r.map(|r| r.get(col).unwrap_or("").to_string())
+                .map_err(|e| e.to_string())
+        })
+        .collect()
+}
+
+/// Check 7 for one ticket: its lead lines are exactly those of its Fixes that wait for a decision
+/// (rank 3 in `ranks`, the gate's own reading of their places), at the top of its Description.
+fn lead_line_problems(
+    id: &str,
+    fixes: &[String],
+    description: &str,
+    ranks: &BTreeMap<String, usize>,
+) -> Vec<Problem> {
+    let lead = v::NEEDS_A_DECISION_LEAD;
+    let words = lead.trim();
+    let at = format!("ticket {id}");
+    let mut out = Vec::new();
+    let waiting: Vec<&String> = fixes.iter().filter(|f| ranks.get(*f) == Some(&3)).collect();
+    let paragraphs: Vec<&str> = description.split("\n\n").collect();
+    let leads: Vec<&str> = paragraphs
+        .iter()
+        .take_while(|p| p.starts_with(lead))
+        .copied()
+        .collect();
+    if paragraphs
+        .iter()
+        .skip(leads.len())
+        .any(|p| p.contains(words))
+    {
+        out.push(problem(
+            TICKETS_CSV,
+            &at,
+            format!("a line \"{words}\" is below the top of the ticket, where its lead lines are"),
+        ));
+    }
+    if let [fix] = fixes {
+        let want = usize::from(!waiting.is_empty());
+        if leads.len() != want {
+            let state = if want == 1 {
+                "waits for a decision"
+            } else {
+                "does not wait for a decision"
+            };
+            out.push(problem(
+                TICKETS_CSV,
+                &at,
+                format!(
+                    "the ticket opens with {} lead lines \"{words}\" and its Fix {fix} {state}",
+                    leads.len()
+                ),
+            ));
+        }
+        return out;
+    }
+    // A ticket of several Fixes names the Fix in each lead line.
+    let named = |line: &str, fix: &str| line.contains(&format!("({fix}): "));
+    for fix in &waiting {
+        let n = leads.iter().filter(|l| named(l, fix)).count();
+        if n != 1 {
+            out.push(problem(
+                TICKETS_CSV,
+                &at,
+                format!(
+                    "the Fix {fix} waits for a decision and {n} lead lines \"{words}\" name it; it needs one"
+                ),
+            ));
+        }
+    }
+    for line in &leads {
+        let of_ticket: Vec<&String> = fixes.iter().filter(|f| named(line, f)).collect();
+        match of_ticket.as_slice() {
+            [fix] if waiting.contains(fix) => {}
+            [fix] => out.push(problem(
+                TICKETS_CSV,
+                &at,
+                format!("a lead line \"{words}\" names the Fix {fix}, which does not wait for a decision"),
+            )),
+            _ => out.push(problem(
+                TICKETS_CSV,
+                &at,
+                format!("a lead line \"{words}\" names no one Fix of the ticket"),
+            )),
+        }
+    }
+    out
 }
 
 /// The rows of a sheet as `(first column's cell, second column's cell)`, for the rows whose first
@@ -669,6 +771,16 @@ pub(super) fn problems(
                 section.rollup_intro
             ),
         ));
+    }
+
+    // 7. The lead lines of each ticket.
+    match ticket_descriptions(csv) {
+        Ok(descriptions) => {
+            for ((id, fixes), description) in tickets.iter().zip(&descriptions) {
+                out.extend(lead_line_problems(id, fixes, description, &ranks));
+            }
+        }
+        Err(e) => out.push(problem(TICKETS_CSV, "rows", e)),
     }
     out
 }

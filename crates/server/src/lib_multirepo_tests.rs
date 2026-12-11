@@ -255,10 +255,24 @@ mod refusal_routes {
         assert_is_a_refusal(&json);
     }
 
+    /// The app's scan job (its only audit route since #829) fails at once with the same refusal,
+    /// which the desktop shows as the job's failure; no report is made.
     #[tokio::test]
-    async fn an_audit_of_a_repo_with_no_local_folder_is_a_refusal() {
-        let json = post("/api/onboard/audit", r#"{"repos":["me/api"]}"#).await;
-        assert_is_a_refusal(&json);
+    async fn an_audit_job_of_a_repo_with_no_local_folder_is_a_refusal() {
+        let state = AppState::new(std::sync::Arc::new(InMemoryStoryStore::new()));
+        let p = state
+            .projects
+            .create("Acme", vec!["me/api".to_string()])
+            .unwrap();
+        state.projects.set_client_engagement(&p.id, false, false);
+        let req: AuditReq = serde_json::from_str(r#"{"repos":["me/api"]}"#).unwrap();
+        let id = crate::start_audit_job(&state, req, crate::AuditJobOptions::default()).await;
+        let job = state.jobs.get(&id).expect("the job exists");
+        assert_eq!(job.status, "failed", "{:?}", job.message);
+        let reason = job.message.clone().expect("a reason");
+        assert!(reason.contains("1 of 1 repositories"), "{reason}");
+        assert!(reason.contains("me/api"), "{reason}");
+        assert!(job.report.is_none(), "no report was made");
     }
 }
 
