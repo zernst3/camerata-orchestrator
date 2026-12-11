@@ -88,7 +88,15 @@ pub struct ImportedLimits {
     /// travelling limit whose value changed, a row sent back to its default included.
     #[serde(default)]
     pub overwrite: bool,
+    /// Whether the file carried effort settings (an export made before #993). They are never
+    /// read: this machine's effort settings apply, and the summary says so.
+    #[serde(default)]
+    pub effort_left_out: bool,
 }
+
+/// The import summary's line for a file that carried effort settings (#993, PO ruling).
+pub const EFFORT_NOT_IMPORTED: &str =
+    "Effort settings were not brought in: this machine's effort settings apply.";
 
 impl ImportedLimits {
     /// The sentences the import summary shows about limits.
@@ -115,6 +123,10 @@ impl ImportedLimits {
                 " Not imported, each machine sets its own: {}.",
                 self.left_out.join(", ")
             ));
+        }
+        if self.effort_left_out {
+            summary.push(' ');
+            summary.push_str(EFFORT_NOT_IMPORTED);
         }
         summary
     }
@@ -226,16 +238,34 @@ impl CheckedImport {
             brought_in,
             left_out: self.summary.left_out.clone(),
             overwrite: true,
+            effort_left_out: self.summary.effort_left_out,
         }
     }
 }
 
 impl SavedLimits {
-    /// These limits as an export carries them: without the rows that stay on each machine.
+    /// These limits as an export carries them: without the rows that stay on each machine and
+    /// without the effort settings, which no import reads (#993, PO ruling).
     pub fn for_export(&self) -> SavedLimits {
-        let mut exported = self.clone();
-        exported.run.retain(|id, _| travels(id));
-        exported
+        SavedLimits {
+            run: self
+                .run
+                .iter()
+                .filter(|(id, _)| travels(id))
+                .map(|(id, v)| (id.clone(), v.clone()))
+                .collect(),
+            automatic_effort: None,
+            tier_effort: BTreeMap::new(),
+            stage_effort: BTreeMap::new(),
+        }
+    }
+
+    /// Whether these limits, read from an import file, carry any effort setting (an export made
+    /// before #993). The import never reads them; its summary says so.
+    pub fn carries_effort(&self) -> bool {
+        self.automatic_effort.is_some()
+            || !self.tier_effort.is_empty()
+            || !self.stage_effort.is_empty()
     }
 
     /// These limits after an import: this machine's own values for the rows that stay and the

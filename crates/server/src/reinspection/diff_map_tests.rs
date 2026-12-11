@@ -551,7 +551,7 @@ fn line_zero_is_not_a_line() {
     assert_eq!(m.map_line("src/acme.rs", 0), Err(LineError::NotALine));
 }
 
-// ---- place_changed: the "code did not change" guard of #429 ----
+// ---- place_changed: the "code did not change" guard (first called by #394) ----
 
 #[test]
 fn a_place_is_changed_when_a_line_within_the_radius_was_deleted() {

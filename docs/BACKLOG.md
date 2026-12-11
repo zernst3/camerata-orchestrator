@@ -342,7 +342,8 @@ These are the parts the ADR `two_domain_audit_and_two_phase_flow` explicitly lef
 
 - **Per-row selection drives the audit.** Phase 2 currently parameterizes the AI with ALL
   proposed rules' directives, not the per-row picked subset. Lift the rules-table /
-  modal selection into the `/api/onboard/audit` call.
+  modal selection into the audit job's start (`/api/onboard/audit/start`; the synchronous
+  `/api/onboard/audit` was removed in #829).
 - **Advisory AI in the DEVELOPMENT path.** The two-domain split (deterministic enforces /
   AI advises, non-blocking) should also run during a governed dev run: after the fleet
   produces a diff, run `ai_audit` over it as advisory warnings, never blocking the build.
@@ -358,7 +359,8 @@ These are the parts the ADR `two_domain_audit_and_two_phase_flow` explicitly lef
 ## Two-phase audit workflow — BUILT 2026-06-16
 
 Detect (Phase 1, `/api/onboard/scan`) → pick rules → audit against selected (Phase 2,
-`/api/onboard/audit`, AI parameterized). See the per-row-selection staged item above for
+`/api/onboard/audit` then, the job route `/api/onboard/audit/start` since #829, AI
+parameterized). See the per-row-selection staged item above for
 the one remaining gap.
 
 ## Local checkout used in place of cloning (deferred 2026-06-16)
