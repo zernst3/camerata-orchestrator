@@ -4,9 +4,9 @@
 //! ([`super::RunRecord::inspection_started_at`]). A run resumed on a later day prints the same
 //! date. The report version date (when a version was sealed) is separate and may differ.
 //!
-//! Every caller that finishes a scan (`camerata inspect`, the cockpit's scan job and the
-//! synchronous audit route) stamps the report with [`stamp_inspection_date`], next to the build
-//! it was scanned with. A recheck reads the saved report, which keeps the stamp.
+//! Every caller that finishes a scan (`camerata inspect` and the cockpit's scan job) stamps the
+//! report with [`stamp_inspection_date`], next to the build it was scanned with. A recheck reads
+//! the saved report, which keeps the stamp.
 //!
 //! A run saved before the date was recorded gets one the first time it is opened again
 //! ([`fill_for_old_run`], from [`super::RunStore::open`], which a resume, a rerun and a recheck
@@ -29,8 +29,9 @@ use super::{RunRecord, RunStoreError};
 /// * a saved run record that still has none (read back, never opened again): nothing. The report
 ///   keeps the date it always stated (its own finish time, else its start time), so a package
 ///   sealed before #780 is exported again with the same date;
-/// * no saved run (an internal `camerata inspect` whose run folder could not be created, the
-///   synchronous route): this scan's own start. A scan that saves no run cannot be resumed.
+/// * no saved run (an internal `camerata inspect` whose run folder could not be created, or an
+///   app job on the API backend whose run could not be saved): this scan's own start. A scan
+///   that saves no run cannot be resumed.
 pub fn stamp_inspection_date(report: &mut ScanReport, record: Option<&RunRecord>) {
     report.provenance.inspection_started_at = match record {
         Some(record) => record.inspection_started_at.clone(),
