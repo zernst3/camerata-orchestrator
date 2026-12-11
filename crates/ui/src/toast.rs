@@ -99,11 +99,18 @@ fn trim_to_visible(toasts: &mut Vec<Toast>) {
 }
 
 /// Renders the toast stack. Reads the app-wide `Signal<Vec<Toast>>` from context.
+///
+/// The host is always mounted and is a polite live region that announces only added cards, so a
+/// screen reader reads each new toast once, after what it is saying. It is not `role="status"`:
+/// that role's implicit `aria-atomic` would re-read the whole stack on every change.
 #[component]
 pub fn ToastHost() -> Element {
     let list = use_context::<Signal<Vec<Toast>>>();
     rsx! {
-        div { class: "toast-host",
+        div {
+            class: "toast-host",
+            "aria-live": "polite",
+            "aria-relevant": "additions",
             for t in list.read().iter().cloned() {
                 ToastCard { key: "{t.id}", toast: t }
             }
@@ -151,7 +158,10 @@ pub(crate) fn live_host_holding(html: &str, text: &str) -> Result<(), String> {
     if html[open_end..at].contains(text) {
         Ok(())
     } else {
-        Err(format!("{text:?} is not inside the toast host: {}", &html[start..at]))
+        Err(format!(
+            "{text:?} is not inside the toast host: {}",
+            &html[start..at]
+        ))
     }
 }
 

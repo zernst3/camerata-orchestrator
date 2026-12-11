@@ -1550,6 +1550,9 @@ it, and only its dismiss control closes it. That control is a `<button type="but
 in the tab order and Enter or Space presses it. When more than six toasts are up, the oldest
 `Timed` toast is dropped first; an `UntilDismissed` one goes only when every toast up waits for a
 dismiss. Use it for a toast that carries a list a person must read, not for a status line.
+The host (`ToastHost`, always mounted) is a polite live region, `aria-live="polite"` with
+`aria-relevant="additions"`, so a screen reader announces each new card once; it is not
+`role="status"`, whose implicit `aria-atomic` would re-read the whole stack on every change.
 
 **Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
 keeps the value. A setting saved while a run is going applies from the next run start.

@@ -5137,8 +5137,9 @@ every limit whose value changed, with the value it had before, after the number 
 for example "Imported. Limits changed (2): Agents at once 3 runs (was 1), Usage line 90 percent
 (was 50). Resolve the repo paths in the Rules view." This toast stays on screen until you close it
 with its **Dismiss** button (the **×** at its right; Tab to it and press Enter or Space from the
-keyboard), so a long list does not close before you have read it. Every other toast still closes on
-its own after ten seconds. With nothing changed it says "No limits changed." and closes on its own
+keyboard), so a long list does not close before you have read it. A screen reader announces each
+new toast, this one included, once it has finished what it is saying. Every other toast still
+closes on its own after ten seconds. With nothing changed it says "No limits changed." and closes on its own
 like any other toast. Check the list before you start a run: a limit you tightened on purpose and
 that now shows its default is one to set again in Settings.
 
