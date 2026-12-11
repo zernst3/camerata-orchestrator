@@ -68,7 +68,11 @@ fn a_queue_decision_on_a_moved_row_says_it_replaces_an_earlier_decision() {
             js_str(MOVED_FILE)
         ),
     );
-    stack.click_in("tr.chorale-group-header", MOVED_FILE, ".chorale-group-toggle");
+    stack.click_in(
+        "tr.chorale-group-header",
+        MOVED_FILE,
+        ".chorale-group-toggle",
+    );
     stack.wait_for(
         "the moved row",
         &format!(
