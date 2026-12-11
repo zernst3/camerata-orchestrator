@@ -105,8 +105,25 @@ status=$?
 [ "$(ran "$T/odd" test-stdin.sh)" -eq 1 ] || fail "a test that reads stdin did not run"
 grep -qxF "read []" "$T/odd/ran" 2>/dev/null || fail "a test read the runner's stdin (want it closed)"
 
+# 7. A test that hangs is stopped at the time limit with every process it started, reported as
+#    timed out with the processes it left running, and the tests after it still run.
+mkdir -p "$T/hang"
+printf '#!/usr/bin/env bash\necho "ran test-a-hang.sh" >> "%s/ran"\nsleep 300 &\necho "$!" > "%s/child"\nwait\n' \
+  "$T/hang" "$T/hang" > "$T/hang/test-a-hang.sh"
+stand "$T/hang" test-b-after.sh 0
+run hang "$T/hang" GITHUB_ACTIONS=true CI_SCRIPT_TEST_TIMEOUT_SECS=2
+[ "$status" -ne 0 ] || fail "exit 0 although test-a-hang.sh hung"
+grep -q "FAIL test-a-hang.sh (timed out after 2s)" "$T/out" || fail "the hung test is not reported as timed out"
+grep -q "sleep 300" "$T/out" || fail "the processes the hung test left running are not listed"
+grep -q "^::error title=Script test failed::test-a-hang.sh" "$T/out" || fail "no error annotation for the hung test"
+[ "$(ran "$T/hang" test-b-after.sh)" -eq 1 ] || fail "the test after the hung one did not run"
+if [ -s "$T/hang/child" ] && kill -0 "$(cat "$T/hang/child")" 2>/dev/null; then
+  fail "the hung test's child process is still running"
+  kill "$(cat "$T/hang/child")" 2>/dev/null
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures failure(s)" >&2
   exit 1
 fi
-echo "ok: 6 scenarios"
+echo "ok: 7 scenarios"

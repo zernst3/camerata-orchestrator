@@ -10,7 +10,10 @@
 # that finds none fails: an empty run must never read as green. Every test runs, even after one
 # fails, so a red run names every failure at once. Each test starts with bash (a test file
 # without the executable bit still runs) and with stdin closed (a test that reads a terminal
-# fails instead of hanging). The runner downloads nothing; what a test needs, it stubs.
+# fails instead of hanging). A test still running after CI_SCRIPT_TEST_TIMEOUT_SECS (default 300;
+# each test takes seconds) is a hang: the runner lists the processes it left running, stops its
+# whole process group, reports it as timed out and goes on, so a hang names its test instead of
+# running into the job's limit. The runner downloads nothing; what a test needs, it stubs.
 #
 # Tested by scripts/test-ci-script-tests.sh. Kept to bash 3.2, the bash macOS ships.
 
@@ -21,6 +24,18 @@ if [ ! -d "$dir" ]; then
   echo "ci-script-tests: $dir is not a folder, so no script tests were run" >&2
   exit 1
 fi
+
+limit="${CI_SCRIPT_TEST_TIMEOUT_SECS:-300}"
+case "$limit" in
+  '' | *[!0-9]*)
+    echo "ci-script-tests: CI_SCRIPT_TEST_TIMEOUT_SECS must be a whole number of seconds, not '$limit'" >&2
+    exit 1
+    ;;
+esac
+
+# Job control: each test runs in a process group of its own, so a hung test is stopped together
+# with every process it started (a leftover child would hold the job's log pipe open).
+set -m
 
 on_actions=0
 [ "${GITHUB_ACTIONS:-}" = "true" ] && on_actions=1
@@ -41,10 +56,33 @@ for t in "${tests[@]}"; do
   name="$(basename "$t")"
   [ "$on_actions" -eq 1 ] && echo "::group::$name"
   echo "==> $name"
-  bash "$t" < /dev/null
+  bash "$t" < /dev/null &
+  pid=$!
+  elapsed=0
+  timed_out=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$elapsed" -ge "$limit" ]; then
+      timed_out=1
+      break
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+  done
+  if [ "$timed_out" -eq 1 ]; then
+    echo "ci-script-tests: $name is still running after ${limit}s; the processes it left running:"
+    ps -axo pid=,ppid=,pgid=,etime=,command= | awk -v g="$pid" '$3 == g'
+    kill -TERM -- "-$pid" 2>/dev/null
+    sleep 2
+    kill -KILL -- "-$pid" 2>/dev/null
+  fi
+  wait "$pid" 2>/dev/null
   status=$?
   [ "$on_actions" -eq 1 ] && echo "::endgroup::"
-  if [ "$status" -eq 0 ]; then
+  if [ "$timed_out" -eq 1 ]; then
+    failed=$((failed + 1))
+    summary+=("FAIL $name (timed out after ${limit}s)")
+    [ "$on_actions" -eq 1 ] && echo "::error title=Script test failed::$name timed out after ${limit}s"
+  elif [ "$status" -eq 0 ]; then
     passed=$((passed + 1))
     summary+=("PASS $name")
   else
