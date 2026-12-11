@@ -1484,9 +1484,9 @@ inspection spend limit stay; every other row travels, the Loop guard included.
 
 **Toast life (#1010).** `crate::toast::Toast` carries a `ToastLife`. `push_toast` pushes a
 `Timed` toast, which closes on the shared timer (`CAMERATA_UI_TOAST_SECS`, default 10 seconds) or
-on dismiss, as every toast did before. `push_toast_until_dismissed` (or `push_toast_with` and a
-life) pushes an `UntilDismissed` one: `ToastCard` starts no timer for it, and only its dismiss
-control closes it. That control is a `<button type="button">` with `aria-label="Dismiss"`, so it is
+on dismiss, as every toast did before. `push_toast_with(list, kind, message,
+ToastLife::UntilDismissed)` pushes one that waits for a dismiss: `ToastCard` starts no timer for
+it, and only its dismiss control closes it. That control is a `<button type="button">` with `aria-label="Dismiss"`, so it is
 in the tab order and Enter or Space presses it. When more than six toasts are up, the oldest
 `Timed` toast is dropped first; an `UntilDismissed` one goes only when every toast up waits for a
 dismiss. Use it for a toast that carries a list a person must read, not for a status line.

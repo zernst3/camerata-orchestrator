@@ -54,7 +54,11 @@ fn the_changed_limits_toast_outlives_an_ordinary_toast_and_closes_from_the_keybo
     stack.wait_for_screen(&INSPECTION);
 
     // A later, ordinary toast: a copy under a new name brings its limits in.
-    stack.open_screen(&PROJECTS_HOME);
+    // Back to the Projects home with the nav's back control ("← Projects").
+    let before = stack.mark();
+    stack.click(".cockpit-nav-tab.back", "Projects");
+    stack.wait_for_screen(&PROJECTS_HOME);
+    stack.settle(before, PROJECTS_HOME.boot_reads);
     doc["name"] = json!("Acme Portal copy");
     let copy = dir.path().join("camerata-project-acme-portal-copy.json");
     std::fs::write(&copy, doc.to_string()).expect("the copy file");

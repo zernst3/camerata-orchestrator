@@ -3,7 +3,7 @@
 //! A single `Signal<Vec<Toast>>` is provided at the app root; any component pushes
 //! to it via [`push_toast`], and [`ToastHost`] renders the stack (top-right).
 //! Every toast closes on the shared timer ([`ToastLife::Timed`]) unless it was pushed
-//! with [`push_toast_until_dismissed`] ([`ToastLife::UntilDismissed`]): a toast that
+//! with [`push_toast_with`] and [`ToastLife::UntilDismissed`]: a toast that
 //! carries a list the person must read (the Run limits an import overwrite changed,
 //! #1010) stays until its dismiss control is pressed.
 //!
@@ -67,16 +67,6 @@ const MAX_VISIBLE: usize = 6;
 /// Push a toast onto the app-wide stack. It closes on the shared timer.
 pub fn push_toast(list: Signal<Vec<Toast>>, kind: ToastKind, message: impl Into<String>) {
     push_toast_with(list, kind, message, ToastLife::Timed);
-}
-
-/// Push a toast that stays until the person dismisses it: no timer (#1010). For a toast that
-/// carries a list a person must read, not for a status line.
-pub fn push_toast_until_dismissed(
-    list: Signal<Vec<Toast>>,
-    kind: ToastKind,
-    message: impl Into<String>,
-) {
-    push_toast_with(list, kind, message, ToastLife::UntilDismissed);
 }
 
 /// Push a toast with the given life onto the app-wide stack.
@@ -630,7 +620,12 @@ mod tests {
         LIST.with(|l| *l.borrow_mut() = Some(list));
         use_hook(move || {
             push_toast(list, ToastKind::Info, "an ordinary toast");
-            push_toast_until_dismissed(list, ToastKind::Info, "a list to read");
+            push_toast_with(
+                list,
+                ToastKind::Info,
+                "a list to read",
+                ToastLife::UntilDismissed,
+            );
         });
         rsx! { ToastHost {} }
     }
