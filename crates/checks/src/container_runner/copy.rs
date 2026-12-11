@@ -623,11 +623,18 @@ pub fn folder_rule(name: &str) -> Option<ExclusionRule> {
         .iter()
         .filter_map(|r| folder_rule_for_folded(r))
         .collect();
-    if let Some(rule) = rules
+    if let Some(rule) = rules.iter().find(|rule| !rule.is_weak_folder_rule()) {
+        return Some(*rule);
+    }
+    // A weaker rule, or none, holds only when no unreadable character could make the folder a
+    // secret folder (`secrets-pr?d` may be `secrets-prod`; review round 2 on PR 1015).
+    if readings
         .iter()
-        .find(|rule| !rule.is_weak_folder_rule())
-        .or(rules.first())
+        .any(|folded| hides_a_strong_folder_rule(folded))
     {
+        return Some(ExclusionRule::UnsureLookAlike);
+    }
+    if let Some(rule) = rules.first() {
         return Some(*rule);
     }
     let hidden = readings
@@ -645,6 +652,36 @@ fn folded_readings(name: &str) -> Vec<String> {
         readings.push(names::fold(&split));
     }
     readings
+}
+
+/// Whether the folded folder name has a character the fold could not read that may make it a
+/// folder with a strong rule (not [`ExclusionRule::is_weak_folder_rule`]): some reading of
+/// [`names::mixed_readings`] meets one as it is, or once a placeholder completes a word the rules
+/// read ([`names::completes_a_word`]). A name with more runs than are read every way fails
+/// closed.
+fn hides_a_strong_folder_rule(folded: &str) -> bool {
+    if !names::has_placeholder(folded) {
+        return false;
+    }
+    let strong =
+        |r: &str| folder_rule_for_folded(r).is_some_and(|rule| !rule.is_weak_folder_rule());
+    match names::mixed_readings(folded) {
+        None => true,
+        Some(readings) => readings
+            .iter()
+            .any(|r| strong(r) || names::completes_a_word(r, &completing_words(), strong)),
+    }
+}
+
+/// The words a placeholder may complete for [`names::completes_a_word`]: the watched words, the
+/// key or token qualifiers and the environment names (review round 2 on PR 1015).
+fn completing_words() -> Vec<&'static str> {
+    WATCHED_WORDS
+        .iter()
+        .chain(KEY_QUALIFIERS)
+        .chain(ENVIRONMENT_WORDS)
+        .copied()
+        .collect()
 }
 
 /// [`folder_rule`] on a name already folded, without the look-alike check.
@@ -744,17 +781,22 @@ pub fn exclusion_rule(name: &str) -> Option<ExclusionRule> {
 
 /// Whether the folded name has a character the fold could not read that may hide a name the
 /// rules leave out: in some reading of [`names::mixed_readings`] (each run of such characters
-/// kept, removed, or read as `.` or `-`) the rules meet it (`meets_rule`) or a kept run could
-/// complete a watched word. A name with more runs than are read every way fails closed (#1004).
+/// kept, removed, or read as `.` or `-`) the rules meet it (`meets_rule`), a kept run could
+/// complete a watched word, or a kept run completes a qualifier or environment word and the
+/// rules then meet it (`names::completes_a_word`: `token-pr?d.js`; review round 2 on PR 1015).
+/// A name with more runs than are read every way fails closed (#1004).
 fn hides_a_rule(folded: &str, meets_rule: impl Fn(&str) -> bool) -> bool {
     if !names::has_placeholder(folded) {
         return false;
     }
+    let words = completing_words();
     match names::mixed_readings(folded) {
         None => true,
-        Some(readings) => readings
-            .iter()
-            .any(|r| meets_rule(r) || names::could_hide_watched_word(r)),
+        Some(readings) => readings.iter().any(|r| {
+            meets_rule(r)
+                || names::could_hide_watched_word(r)
+                || names::completes_a_word(r, &words, &meets_rule)
+        }),
     }
 }
 

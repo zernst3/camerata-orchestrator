@@ -266,3 +266,87 @@ fn a_left_out_file_with_a_source_extension_is_known_as_source_code() {
     assert!(!is_source_file("config/api_key2.txt"));
     assert!(!is_source_file("deploy/prod.env.bak"));
 }
+
+// ---- A look-alike letter inside a qualifier or environment word (PR 1015 round 2 review) ----
+
+// U+13A4 (Cherokee `Ꭴ`), U+13C1 (`Ꮑ`), U+13A2 (`Ꭲ`), U+13AC (`Ꭼ`) and U+13C2 (`Ꮒ`) are letters
+// the fold cannot read; Cyrillic `д` (U+0434) is one too, and `а` (U+0430) reads `a`.
+
+#[test]
+fn an_unreadable_letter_inside_an_environment_word_leaves_the_name_out() {
+    assert_rule(
+        &[
+            // `prod`, `staging` and `qa` beside a secret word or a key or token word.
+            "secrets-pr\u{13A4}d.js",
+            "token-pr\u{13A4}d.js",
+            "secrets-stagi\u{13C1}g.js",
+            "secrets-\u{13A2}a.js",
+        ],
+        ExclusionRule::UnsureLookAlike,
+    );
+}
+
+#[test]
+fn an_unreadable_letter_inside_a_qualifier_leaves_the_name_out() {
+    // Already out before the review addition (the separator reading makes `_token` a dotted
+    // part); pinned so the qualifier words keep it out.
+    assert_rule(
+        &[
+            "aut\u{13C2}_token.js",
+            "a\u{13A4}th_token.js",
+            "sess\u{13A5}on_token.py",
+            "cli\u{13AC}nt_token.js",
+        ],
+        ExclusionRule::UnsureLookAlike,
+    );
+}
+
+#[test]
+fn an_unreadable_letter_that_completes_no_rule_word_where_it_counts_is_still_copied() {
+    assert_copied(&[
+        // A qualifier after the word is not one, whatever its letters.
+        "token_s\u{13AC}ssion.py",
+        // `pr?dx` cannot be `prod`.
+        "secrets-pr\u{13A4}dx.js",
+        // A short Cyrillic name: `?a` could spell `qa`, but no secret word is beside it.
+        "\u{0434}\u{0430}.md",
+        "\u{0434}\u{0430}-\u{0434}\u{0430}.txt",
+    ]);
+}
+
+#[test]
+fn a_folder_whose_unreadable_letter_may_complete_an_environment_word_gets_the_strong_rule() {
+    assert_eq!(
+        folder_rule("secrets-pr\u{13A4}d"),
+        Some(ExclusionRule::UnsureLookAlike)
+    );
+    // A weaker-rule folder whose letter cannot make it a secret folder keeps the weaker rule.
+    assert_eq!(
+        folder_rule("secret-st\u{13A4}re"),
+        Some(ExclusionRule::FileInSecretNamedFolder)
+    );
+}
+
+#[test]
+fn source_files_below_such_a_folder_are_left_out_of_a_real_copy() {
+    let src = tempfile::tempdir().unwrap();
+    write(
+        src.path(),
+        "secrets-pr\u{13A4}d/config.rs",
+        "pub const K: &str = \"made-up\";",
+    );
+    write(
+        src.path(),
+        "secret-st\u{13A4}re/lib.rs",
+        "pub fn rotate() {}",
+    );
+    let copy = copy_worktree(src.path()).unwrap();
+    assert_eq!(
+        left_out(&copy),
+        vec![(
+            "secrets-pr\u{13A4}d/config.rs".to_string(),
+            ExclusionRule::UnsureLookAlike
+        )]
+    );
+    assert!(copy.path().join("secret-st\u{13A4}re/lib.rs").is_file());
+}

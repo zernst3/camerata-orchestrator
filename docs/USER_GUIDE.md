@@ -272,7 +272,10 @@ The other forms a secret takes stay out as well:
   character, each group of them side by side is read in each role on its own, and a group of two
   or more is also read as fewer letters (a look-alike letter carrying a mark), so a separator
   look-alike and an added mark in the same name (`prod∙se҃crets.exs`) and a look-alike letter
-  with a mark on it (`secᎡ҃ets.yml`) still leave it out. A name written in Chinese, Japanese,
+  with a mark on it (`secᎡ҃ets.yml`) still leave it out. Such a character inside a key or token
+  qualifier or an environment name leaves the file out when the word it could complete would
+  (`secrets-prᎤd.js` may be `secrets-prod.js`, and a folder named so leaves out its source files
+  too); a short Cyrillic name is still copied when no rule would meet it. A name written in Chinese, Japanese,
   Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
   rule, for up to six runs of unreadable characters (characters side by side). Above that the
   name cannot be read every way and is left out as unsure: a long Russian or Greek name, or a

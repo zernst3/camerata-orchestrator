@@ -176,6 +176,53 @@ pub(super) fn could_hide_watched_word(folded: &str) -> bool {
     })
 }
 
+/// Whether a placeholder in `folded` can complete one of `words` in a way the rules then meet: a
+/// window of the name the word's length whose characters are each the word's letter or a
+/// placeholder (holding at least one placeholder, and a letter the rules can read when it holds
+/// an [`OTHER_SCRIPT`] placeholder) is read as the word, and `meets_rule` is asked about the
+/// name so read (review round 2 on PR 1015, #1026). It watches the qualifier and environment
+/// words where they count: `secrets-pr?d.js` may be `secrets-prod.js`, while a short Cyrillic
+/// name whose `?a` could spell `qa` is copied, because no rule meets it as `qa`.
+pub(super) fn completes_a_word(
+    folded: &str,
+    words: &[&str],
+    meets_rule: impl Fn(&str) -> bool,
+) -> bool {
+    let chars: Vec<char> = folded.chars().collect();
+    if !chars.iter().any(|c| *c == UNREAD || *c == OTHER_SCRIPT) {
+        return false;
+    }
+    words.iter().any(|word| {
+        let word: Vec<char> = word.chars().collect();
+        if word.len() > chars.len() {
+            return false;
+        }
+        (0..=chars.len() - word.len()).any(|start| {
+            let window = &chars[start..start + word.len()];
+            let mut placeholder = false;
+            let mut other_script = false;
+            let mut read = false;
+            for (have, want) in window.iter().zip(&word) {
+                match *have {
+                    UNREAD => placeholder = true,
+                    OTHER_SCRIPT => {
+                        placeholder = true;
+                        other_script = true;
+                    }
+                    c if c == *want => read = true,
+                    _ => return false,
+                }
+            }
+            if !placeholder || (other_script && !read) {
+                return false;
+            }
+            let mut completed: Vec<char> = chars.clone();
+            completed[start..start + word.len()].copy_from_slice(&word);
+            meets_rule(&completed.iter().collect::<String>())
+        })
+    })
+}
+
 /// The words of a folded name: its parts between ASCII characters that are not letters or
 /// digits (`.`, `-`, `_`, a space, `~`, `+`, brackets), empty parts dropped. A placeholder is
 /// not ASCII, so it stays inside its word.
