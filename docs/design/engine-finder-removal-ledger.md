@@ -295,6 +295,7 @@ The check does not read these rows. Change is what the file undergoes: edit, del
 | `crates/cli/tests/inspect_clean_container_e2e.rs` | 297 | 1 | edit | Passes `--finder engine` to show a run in a clean container. It runs the Agent finder instead. | #524 |
 | `crates/cli/tests/inspect_kill_resume_e2e.rs` | 639 | 3 | edit | Passes `--finder engine` to kill and resume a run. A killed Agent run resumes the same way; the Engine case goes. | #524 |
 | `crates/cli/tests/inspect_session_list_e2e.rs` | 386 | 1 | edit | Passes `--finder engine` to show a killed and resumed run lists its sessions. It runs the Agent finder instead. | #524 |
+| `crates/cli/tests/offline_binary_fetches_no_vulnerability_feed.rs` | 188 | 1 | edit | Passes `--finder engine` to show an offline run asks no vulnerability feed host (#986, added after the measure). It runs the Agent finder instead. | #524 |
 | `crates/cli/tests/inspect_resume_estimate_e2e.rs` | 615 | 4 | edit | Two tests (lines 375, 435) run the first attempt with `FinderChoice::Engine`, so the run records the Engine pre-flight estimate the resume prices from. They are rewritten on the Agent finder (its pre-flight plan) or deleted with the Engine branch. | #524 |
 | `crates/cli/tests/repeatability_e2e.rs` | 412 | 7 | edit | Runs the repeatability command, which pins the Engine finder. It follows the command onto the Agent finder. | #527 |
 | `crates/cli/tests/inspect_plan_only.rs` | 728 | 9 | edit | The plan names the Engine finder's stages for an Engine run. The Engine plan case goes. | #527 |
