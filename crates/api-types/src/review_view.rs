@@ -526,6 +526,84 @@ pub struct SiteRow {
     /// with neither. Operator only: no client export carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub severity_bounds: Option<SeverityBoundsView>,
+    /// The framework items the row relates to (#762): the `[[frameworks]]` mappings of the rule it
+    /// counts under, read from the rule snapshot the inspection ran with, never the current
+    /// library. The same references, in the same order, as the row's Framework references cell in
+    /// the exported workbook. `None` for a row whose rule maps to nothing, so an unmapped row
+    /// reads exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framework_references: Option<FrameworkReferencesView>,
+}
+
+/// One framework item a finding relates to, as the client package writes it (#488).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameworkReferenceView {
+    /// The registry id, e.g. `eu-ai-act`.
+    pub framework: String,
+    /// The registry's display name, e.g. `EU AI Act`.
+    pub framework_name: String,
+    /// The item as the framework publishes it, e.g. `Article 50`.
+    pub reference: String,
+    /// The item's published title.
+    pub title: String,
+    /// The page of the item's published text.
+    pub url: String,
+    /// `evidence for` or `relates to`.
+    pub relation: String,
+    /// The fixed text form the workbook cell and the CSV print:
+    /// `<framework name>, <reference> (<relation>)`.
+    pub label: String,
+}
+
+/// The references of one finding or one rule, with the fixed disclaimer that goes with them
+/// wherever they appear (#487). Only ever sent with at least one reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameworkReferencesView {
+    /// In the order every surface lists them: framework in registry order, then reference in
+    /// natural order.
+    pub references: Vec<FrameworkReferenceView>,
+    /// The fixed disclaimer, word for word.
+    pub note: String,
+}
+
+/// `GET /api/projects/:id/review/framework-references`: the references the rule snapshot of the
+/// served inspection holds, for the screens that read the scan's own rows (the Queue's detail
+/// pane, its full detail modal and the Rule Hub, #762). Only mapped rules and mapped rows are
+/// listed.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotFrameworkReferences {
+    /// The inspection these are read for.
+    pub run_id: String,
+    /// The fixed disclaimer, word for word.
+    pub note: String,
+    /// Each rule of the snapshot that maps to a framework item, by rule id, with its references.
+    pub rules: std::collections::BTreeMap<String, Vec<FrameworkReferenceView>>,
+    /// Each row of the inspection whose rule maps to an item, by site key, with the id of the rule
+    /// it counts under (the library rule a rule fit moved it to, else its own): a key of `rules`.
+    pub sites: std::collections::BTreeMap<String, String>,
+}
+
+impl SnapshotFrameworkReferences {
+    /// The references of the row `site_key`, with the note; `None` for an unmapped row.
+    pub fn for_site(&self, site_key: &str) -> Option<FrameworkReferencesView> {
+        self.sites
+            .get(site_key)
+            .and_then(|rule_id| self.for_rule(rule_id))
+    }
+
+    /// The references of the rule `rule_id`, with the note; `None` for an unmapped rule.
+    pub fn for_rule(&self, rule_id: &str) -> Option<FrameworkReferencesView> {
+        self.rules
+            .get(rule_id)
+            .filter(|refs| !refs.is_empty())
+            .map(|refs| FrameworkReferencesView {
+                references: refs.clone(),
+                note: self.note.clone(),
+            })
+    }
 }
 
 // ── Section 4: the shell ──────────────────────────────────────────────────────────────────

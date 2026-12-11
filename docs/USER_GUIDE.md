@@ -1077,6 +1077,14 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      confirms. The link names a place; it contains no code. When the code on screen is the working
      tree (the amber banner), there is no commit to link to and `Y` says so instead of copying.
 
+   **Framework references.** Under **Recommended fix**, the detail pane, the **Full detail**
+   window and the Rule Hub show the same Framework references block as the review tree's site
+   detail (see "The site detail" in section 3a): the items the finding (in the Rule Hub, the rule)
+   relates to and the disclaimer once, read from the rules the inspection ran with. An unmapped
+   finding or rule shows no block. When the references cannot be read, the pane says so in one
+   sentence ("The framework references of this inspection could not be read.") rather than
+   showing nothing, so a missing block always means an unmapped finding.
+
    **Code under the evidence.** In the detail pane, the stored snippet under **Evidence** shows at
    once. When the cursor has rested on a finding for about a sixth of a second, the code around it
    fills in beneath the snippet: the finding's line and three lines either side, with the finding's
@@ -1591,6 +1599,17 @@ server refuses a blank reason either way.
    kept; an `edited` chip shows. A **Kind** edit can only move a row to the kind defect: a deviation
    needs the convention numbers the engine measured, so it cannot be set by hand. A severity must be
    critical, high, medium or low.
+
+   **Framework references.** Under **Fix**, a finding whose rule relates to a published framework
+   item shows a **Framework references** block: one line per item, word for word the finding's
+   Framework references cell on the workbook's All problems sheet ("EU AI Act, Article 50
+   (relates to)"), then the disclaimer once ("These references name the published framework items
+   each finding relates to. They are material for your own review and say nothing about whether
+   your product or organization follows any framework."). It is what the client reads under the
+   finding, read from the rules the inspection ran with, never the current library. The block is
+   text only: nothing in it can be edited or followed (hover a line for the item's published
+   title). A finding whose rule maps to nothing shows no block at all, not "none". A long fix
+   text, such as a spend finding's "To keep quality:" sentence, is shown in full.
 5. **The severity line.** After the severity the screen may add two notes. First, when the group
    reviewer disagrees with stage 1 on severity: `stage 1 said high; stage 2 disagrees: medium, "why"`.
    Stage 1's value is never overwritten; the disagreement sits beside it. Second, **the rule's severity

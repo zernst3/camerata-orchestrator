@@ -56,6 +56,8 @@ mod severity_bounds;
 mod tree;
 
 #[cfg(test)]
+mod framework_refs_tests;
+#[cfg(test)]
 mod needs_own_tests;
 #[cfg(test)]
 mod promoted_tests;

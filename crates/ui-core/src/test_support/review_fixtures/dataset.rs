@@ -658,6 +658,7 @@ fn make_row(i: usize, layout: &Layout, rng: &mut Rng, p: &Params) -> SiteRow {
         possible_false_positive: None,
         same_place_as: Vec::new(),
         severity_bounds: None,
+        framework_references: None,
     }
 }
 
@@ -716,6 +717,7 @@ fn make_thrown_row(n: usize, rng: &mut Rng, sites: usize) -> SiteRow {
         possible_false_positive: None,
         same_place_as: Vec::new(),
         severity_bounds: None,
+        framework_references: None,
     }
 }
 

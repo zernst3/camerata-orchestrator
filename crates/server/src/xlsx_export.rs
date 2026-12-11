@@ -724,14 +724,7 @@ fn partition_rows_for(
 
         // #488: the mappings of the rule the row counts under (the library rule a fit moved it
         // to), from the inspection's own rule snapshot.
-        let framework_references = Some(crate::framework_refs::references_of(
-            if fitted_rule_id.is_empty() {
-                &f.rule_id
-            } else {
-                &fitted_rule_id
-            },
-            corpus,
-        ));
+        let framework_references = Some(crate::framework_refs::references_of_finding(f, corpus));
         rows.push(FindingRow {
             severity,
             headline,

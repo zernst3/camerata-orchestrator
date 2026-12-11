@@ -1993,6 +1993,26 @@ registry, and a problem (or a registry that does not read) refuses the package, 
 The gate check `framework reference parity` (check 19 below,
 `crates/server/src/release_gate/framework_refs_check.rs`) holds the copies together.
 
+**Framework references in the app's finding detail (#762).** The app shows the reviewer what the
+client reads, from the same derivation: `framework_refs::references_of_finding` (the rule a
+finding counts under, read from the snapshot) builds both the export's references and the app's.
+The review read model carries them on `SiteRow::framework_references`, a
+`FrameworkReferencesView` (the references and the disclaimer, `FRAMEWORK_REFERENCES_DISCLAIMER`,
+sent by the server so the sentence lives in one place) that is `None` and left out of the JSON for
+an unmapped row, so an unmapped row's wire form and its pane are byte for byte what they were. The
+composer's corpus is the inspection's snapshot (`load_review_corpus`), never the live library. The
+Queue, its full detail modal and the Rule Hub read the scan's own rows, so they read
+`GET /api/projects/:id/review/framework-references` (`SnapshotFrameworkReferences`: the run id,
+the disclaimer, every mapped rule of the snapshot by id with its references and every mapped row
+by site key with the rule it counts under), once per inspection, shared as context by
+`cockpit/framework_refs.rs::use_provide_snapshot_refs`; a run id other than the one on screen
+shows nothing, a project with no inspection shows nothing, and any other refusal shows one
+sentence instead of the block. What the block shows is `camerata_ui_core::framework_refs::block`:
+one line per reference, its label (the exported workbook cell's line), the title as hover text,
+the disclaimer once, nothing when there is no reference. `framework_refs::app_text_problems` holds
+every line the block shows to the wording contract (#487) and the client text style; the
+component tests and the click-through call it.
+
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
 `RuleToml` and the public `Rule` (`crates/rules/src/lib.rs`) carry two rule-level

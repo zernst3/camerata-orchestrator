@@ -610,7 +610,7 @@ pub(super) fn FindingRecommendedFix(rule_id: String) -> Element {
 /// keyed list of one: `key` is honoured only among list children, and a fresh mount is what
 /// brings back "loading…", drops the previous finding's answer and resets "Show full block".
 #[component]
-pub(super) fn FindingDetailSections(
+pub(in crate::cockpit) fn FindingDetailSections(
     finding: FindingView,
     #[props(default)] on_open_viewer: Option<Callback<()>>,
 ) -> Element {
@@ -626,5 +626,6 @@ pub(super) fn FindingDetailSections(
         for k in [fix_key] {
             FindingRecommendedFix { key: "{k}", rule_id: finding.rule_id.clone() }
         }
+        crate::cockpit::framework_refs::SiteFrameworkRefs { site_key: finding.site_key.clone() }
     }
 }

@@ -19,6 +19,9 @@
 
 use std::sync::LazyLock;
 
+use camerata_api_types::review_view::{
+    FrameworkReferenceView, FrameworkReferencesView, SnapshotFrameworkReferences,
+};
 use camerata_rules::{compare_references, FrameworkRegistry, RuleSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -118,6 +121,96 @@ pub fn references_of(rule_id: &str, corpus: Option<&RuleSet>) -> Vec<FrameworkRe
         .collect();
     sort(&mut refs, registry);
     refs
+}
+
+/// The references of the finding `f`: those of the rule it counts under (the library rule a rule
+/// fit moved it to, else its own), read from `corpus`, the inspection's rule snapshot. The one
+/// derivation the export and the app's finding detail share (#762), so the app shows exactly what
+/// the package prints.
+pub fn references_of_finding(
+    f: &crate::onboard::Finding,
+    corpus: Option<&RuleSet>,
+) -> Vec<FrameworkReference> {
+    references_of(crate::rule_fit::grouping_rule_id(f), corpus)
+}
+
+/// The wire form of one reference.
+fn wire(r: &FrameworkReference) -> FrameworkReferenceView {
+    FrameworkReferenceView {
+        framework: r.framework.clone(),
+        framework_name: r.framework_name.clone(),
+        reference: r.reference.clone(),
+        title: r.title.clone(),
+        url: r.url.clone(),
+        relation: r.relation.clone(),
+        label: r.label.clone(),
+    }
+}
+
+/// What the app's finding detail shows for `refs` (#762): the references and the fixed disclaimer,
+/// or `None` when there is none, so an unmapped finding shows no block.
+pub fn view_of(refs: &[FrameworkReference]) -> Option<FrameworkReferencesView> {
+    if refs.is_empty() {
+        return None;
+    }
+    Some(FrameworkReferencesView {
+        references: refs.iter().map(wire).collect(),
+        note: camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.to_string(),
+    })
+}
+
+/// The references the rule snapshot `corpus` holds for the inspection `run_id` whose rows are
+/// `findings` (#762): every mapped rule by id, and every row of a mapped rule by site key with the
+/// rule it counts under. Read by the screens that show the scan's own rows.
+pub fn snapshot_view<'a>(
+    run_id: &str,
+    findings: impl IntoIterator<Item = &'a crate::onboard::Finding>,
+    corpus: Option<&RuleSet>,
+) -> SnapshotFrameworkReferences {
+    let mut view = SnapshotFrameworkReferences {
+        run_id: run_id.to_string(),
+        note: camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.to_string(),
+        ..SnapshotFrameworkReferences::default()
+    };
+    let Some(corpus) = corpus else {
+        return view;
+    };
+    for rule in corpus.iter().filter(|r| !r.frameworks.is_empty()) {
+        let refs = references_of(&rule.id.0, Some(corpus));
+        if !refs.is_empty() {
+            view.rules
+                .insert(rule.id.0.clone(), refs.iter().map(wire).collect());
+        }
+    }
+    for f in findings {
+        let counted = crate::rule_fit::grouping_rule_id(f);
+        if view.rules.contains_key(counted) {
+            view.sites.insert(f.site_key.clone(), counted.to_string());
+        }
+    }
+    view
+}
+
+/// What is wrong with a line the app shows beside framework references (#762), in the words the
+/// release gate would use: each hit of the wording contract (#487) and each character the client
+/// text style refuses ([`crate::client_text::BANNED`]). Empty when the line passes.
+pub fn app_text_problems(text: &str) -> Vec<String> {
+    let mut problems: Vec<String> = text
+        .chars()
+        .filter_map(crate::client_text::banned_name)
+        .map(|name| format!("{text:?} holds an {name}"))
+        .collect();
+    match registry() {
+        Ok(registry) => problems.extend(
+            camerata_rules::framework_claim_hits(text, registry)
+                .iter()
+                .map(|hit| format!("{text:?} holds {}", hit.describe())),
+        ),
+        Err(e) => problems.push(format!(
+            "{text:?} could not be checked: the framework registry does not read ({e})"
+        )),
+    }
+    problems
 }
 
 /// The labels of `refs`, in their order.

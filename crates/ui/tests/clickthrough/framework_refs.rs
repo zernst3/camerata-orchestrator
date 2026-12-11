@@ -14,20 +14,21 @@ use serde_json::Value;
 use super::support::{Seed, Stack};
 use super::{export_zip, workbook_sheet_rows};
 
-const SQL_RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
-const HTML_RULE: &str = "SEC-NO-UNSAFE-HTML-SINK-1";
+pub(crate) const SQL_RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+pub(crate) const HTML_RULE: &str = "SEC-NO-UNSAFE-HTML-SINK-1";
 
 /// The SQL rule's labels, in the package's order: the registry's order of frameworks (EU AI Act
 /// first), then natural order of references (Article 9 before Article 50).
-const SQL_LABELS: [&str; 3] = [
+pub(crate) const SQL_LABELS: [&str; 3] = [
     "EU AI Act, Article 9 (relates to)",
     "EU AI Act, Article 50 (relates to)",
     "Artificial Intelligence Risk Management Framework (AI RMF 1.0), MEASURE 2.7 (relates to)",
 ];
-const HTML_LABEL: &str = "EU AI Act, Article 50 (evidence for)";
+pub(crate) const HTML_LABEL: &str = "EU AI Act, Article 50 (evidence for)";
 
 /// The fixed disclaimer of #487, as the client reads it.
-const DISCLAIMER: &str = "These references name the published framework items each finding \
+pub(crate) const DISCLAIMER: &str =
+    "These references name the published framework items each finding \
                           relates to. They are material for your own review and say nothing \
                           about whether your product or organization follows any framework.";
 

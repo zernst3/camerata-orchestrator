@@ -7,6 +7,8 @@
 //!   `show_below` is a view flag and writes nothing (U5).
 //! - `GET /api/projects/:id/review/engine-check` and `POST .../review/engine-check/:key`.
 //! - `GET /api/projects/:id/review/export-gate`: what the release gate refuses.
+//! - `GET /api/projects/:id/review/framework-references`: the framework references of the
+//!   inspection's rule snapshot, by rule and by row (#762).
 //! - `GET /api/projects/:id/review/settings`.
 //! - `POST /api/projects/:id/escalation-budget/preview`: the line for a proposed rate and floor;
 //!   writes nothing. `POST /api/projects/:id/escalation-budget`: the same, and saves the setting.
@@ -57,6 +59,10 @@ pub(crate) fn review_routes() -> Router<AppState> {
             post(post_engine_check_verdict),
         )
         .route("/api/projects/:id/review/export-gate", get(get_export_gate))
+        .route(
+            "/api/projects/:id/review/framework-references",
+            get(get_framework_references),
+        )
         .route("/api/projects/:id/review/settings", get(get_settings))
         .route(
             "/api/projects/:id/escalation-budget/preview",
@@ -601,6 +607,25 @@ pub(crate) async fn get_export_gate(
             Json(gate).into_response()
         },
     )
+}
+
+/// `GET /api/projects/:id/review/framework-references` (#762): the framework references the rule
+/// snapshot of the served inspection holds, by rule and by row, with the fixed disclaimer. Never
+/// the current library: an inspection whose rules do not read shows none, and its export refuses
+/// with the reason.
+pub(crate) async fn get_framework_references(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<RunQuery>,
+) -> Response {
+    with_composer(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        |c, _| Json(c.framework_references()).into_response(),
+    )
+    .await
 }
 
 /// `GET /api/projects/:id/review/settings`.
