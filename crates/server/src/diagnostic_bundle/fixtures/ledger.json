@@ -74,6 +74,7 @@
       "not_text": 2,
       "excluded_by_agreement": 1,
       "long_line": 0,
+      "too_deeply_nested": 0,
       "excluded_never_read": 0,
       "secret_search_ran": true,
       "secret_searched": 3,
