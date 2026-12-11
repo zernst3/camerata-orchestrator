@@ -670,6 +670,11 @@ async fn the_phase_line_survives_a_flood_of_output() {
 /// A Rust workspace with a member crate whose folder name holds "secret": its `Cargo.toml` and
 /// 24 fixtures (more than the record's left-out lines show) have no source code extension.
 fn worktree_with_a_secret_store_crate() -> tempfile::TempDir {
+    worktree_with_a_secret_store_crate_of(24)
+}
+
+/// [`worktree_with_a_secret_store_crate`] with `fixtures` fixtures.
+fn worktree_with_a_secret_store_crate_of(fixtures: usize) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let write = |rel: &str, body: &str| {
@@ -686,7 +691,7 @@ fn worktree_with_a_secret_store_crate() -> tempfile::TempDir {
         "[package]\nname = \"acme-secret-store\"\n",
     );
     write("crates/secret-store/src/lib.rs", "pub fn rotate() {}");
-    for i in 0..24 {
+    for i in 0..fixtures {
         write(
             &format!("crates/secret-store/fixtures/f{i:02}.toml"),
             "a = 1",
@@ -723,11 +728,16 @@ async fn a_manifest_left_out_by_the_folder_rule_is_named_as_why_the_build_broke(
         ),
         "{said}"
     );
-    // Every file the folder rule left out is named, past the record's 20 shown lines.
-    for i in 0..24 {
+    // The diagnostics name the first 20 files the folder rule left out (the manifest and f00 to
+    // f18) and count the rest.
+    for i in 0..19 {
         let fixture = format!("crates/secret-store/fixtures/f{i:02}.toml");
         assert!(said.contains(&fixture), "{fixture} must be named: {said}");
     }
+    assert!(
+        said.contains("and 5 more, all named in the run record"),
+        "{said}"
+    );
     // The existing per-job opt-in is named, so a rerun is one step.
     assert!(said.contains("opt_in_files"), "{said}");
     assert!(said.contains("and run again"), "{said}");
@@ -736,17 +746,55 @@ async fn a_manifest_left_out_by_the_folder_rule_is_named_as_why_the_build_broke(
         path: "crates/secret-store/Cargo.toml".to_string(),
         rule: ExclusionRule::FileInSecretNamedFolder,
     }));
-    // The record keeps what the run said, every left-out file of the folder rule in it.
+    // The record keeps what the run said, every left-out file of the folder rule in it, past
+    // the 20 the diagnostics show.
     let kept = record
         .manifest_break_note
         .expect("the record keeps the note");
-    assert!(
-        kept.contains("crates/secret-store/fixtures/f23.toml"),
-        "{kept}"
-    );
+    for i in 0..24 {
+        let fixture = format!("crates/secret-store/fixtures/f{i:02}.toml");
+        assert!(kept.contains(&fixture), "{fixture} must be named: {kept}");
+    }
+    assert!(!kept.contains("more, all named"), "{kept}");
     assert!(
         !kept.contains("src/lib.rs"),
         "a copied file is not named: {kept}"
+    );
+}
+
+#[tokio::test]
+async fn a_long_folder_rule_list_never_pushes_the_why_or_the_build_output_out_of_the_diagnostics() {
+    // About 600 files with no source code extension: their paths alone are past the 16 KiB
+    // diagnostics cap (review round 1 on PR 1015).
+    let cli = FakeCli::new(vec![Reply::Exit(
+        101,
+        "error: failed to load manifest for workspace member `crates/secret-store`".to_string(),
+    )]);
+    let runner = ContainerCheckRunner::with_cli(Default::default(), cargo_job(vec![]), cli);
+    let dir = worktree_with_a_secret_store_crate_of(600);
+    let out = check(&runner, dir.path()).await.unwrap();
+    assert_eq!(out.violated, vec![Phase::Build.rule()]);
+    let said = &out.diagnostics;
+    assert!(
+        said.contains(
+            "The build likely broke because the container's copy left out a package manifest: \
+             crates/secret-store/Cargo.toml"
+        ),
+        "the why is kept: {said}"
+    );
+    assert!(said.contains("opt_in_files"), "the opt-in is kept: {said}");
+    assert!(
+        said.contains("failed to load manifest"),
+        "the build output is kept: {said}"
+    );
+    // The record keeps every file, the last one included.
+    let kept = runner
+        .last_record()
+        .and_then(|r| r.manifest_break_note)
+        .expect("the record keeps the note");
+    assert!(
+        kept.contains("crates/secret-store/fixtures/f599.toml"),
+        "every file is in the record"
     );
 }
 

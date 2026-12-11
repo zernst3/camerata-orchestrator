@@ -278,9 +278,9 @@ and the container command with the engine version it reported; when a step fails
 a package manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml` and the like) was left
 out because its folder's name holds "secret", "credential" or "key", the copy still leaves it out,
 but when a step then fails the run says plainly that the step likely broke because of it, names
-every file that folder rule left out and says to add their paths to the job's opt-in files
-(`opt_in_files`) and run again; the run record keeps that message and, on the rerun, lists every
-file let back in. A
+the files that folder rule left out (the first 20, then how many more) and says to add their paths
+to the job's opt-in files (`opt_in_files`) and run again. The run record keeps the message with
+every one of those files named and, on the rerun, lists every file let back in. A
 client test that needs a `.env.test` file must create it itself. Before anything is copied, the
 container command must answer with a container engine's version: a command that only exits
 cleanly (`true`, `echo`) is refused with "not a container engine".

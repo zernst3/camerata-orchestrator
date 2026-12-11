@@ -78,8 +78,22 @@ impl ContainerRunRecord {
     /// naming every manifest, every file that folder rule left out (none held back, unlike
     /// [`ContainerRunRecord::left_out_lines`]) and the job's opt-in that lets them back in, so a
     /// rerun is one step (the product owner's ruling on #1004: keep failing closed, make the
-    /// break easy to fix). `None` when no manifest was left out that way.
+    /// break easy to fix). `None` when no manifest was left out that way. This is the record's
+    /// full form; the diagnostics and the log get [`ContainerRunRecord::manifest_break_summary`].
     pub fn manifest_break_note(&self, failed: Phase) -> Option<String> {
+        self.manifest_break(failed, usize::MAX)
+    }
+
+    /// [`ContainerRunRecord::manifest_break_note`] with at most [`LEFT_OUT_LINES_SHOWN`]
+    /// manifests and [`LEFT_OUT_LINES_SHOWN`] other files named, then how many more, all named
+    /// in the run record. It is bounded so the diagnostics cap never cuts the sentence that says
+    /// why the phase broke, the opt-in or the phase's own output (review round 1 on PR 1015).
+    pub fn manifest_break_summary(&self, failed: Phase) -> Option<String> {
+        self.manifest_break(failed, LEFT_OUT_LINES_SHOWN)
+    }
+
+    /// The manifest note naming at most `shown` paths in each of its two lists.
+    fn manifest_break(&self, failed: Phase, shown: usize) -> Option<String> {
         let by_folder: Vec<&str> = self
             .left_out
             .iter()
@@ -106,8 +120,8 @@ impl ContainerRunRecord {
              them in, add their paths to the job's opt-in files (opt_in_files) and run again; \
              the run record then lists every file let back in.",
             failed.label(),
-            manifests.join(", "),
-            by_folder.join(", "),
+            named(&manifests, shown),
+            named(&by_folder, shown),
         ))
     }
 
@@ -134,4 +148,17 @@ impl ContainerRunRecord {
         }
         lines
     }
+}
+
+/// `paths` joined with `, `, at most `shown` of them, then "and N more, all named in the run
+/// record" (no serial comma).
+fn named(paths: &[&str], shown: usize) -> String {
+    if paths.len() <= shown {
+        return paths.join(", ");
+    }
+    format!(
+        "{} and {} more, all named in the run record",
+        paths[..shown].join(", "),
+        paths.len() - shown
+    )
 }

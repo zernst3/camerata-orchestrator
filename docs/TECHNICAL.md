@@ -763,9 +763,13 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `PACKAGE_MANIFEST_EXTENSIONS`, such as `.csproj`), `ContainerRunRecord::manifest_break_note`
   says "The <phase> likely broke because the container's copy left out a package manifest: ...",
   names every file that folder rule left out (not held to the 20 shown left-out lines) and names
-  the opt-in (`opt_in_files`, "and run again"). `check()` pushes it through the redaction
-  checkpoint into the diagnostics last (so the diagnostics cap keeps it), logs it as a warning
-  and keeps it in `ContainerRunRecord::manifest_break_note`; on the rerun `opted_in` lists every
+  the opt-in (`opt_in_files`, "and run again"). `check()` keeps that full note, redacted, in
+  `ContainerRunRecord::manifest_break_note`. The diagnostics and the warning in the log get
+  `manifest_break_summary`, the same note with at most `LEFT_OUT_LINES_SHOWN` (20) manifests and
+  20 other files named, then "and N more, all named in the run record" (`record::named`): pushed
+  last and bounded, so the 16 KiB diagnostics cap (`CheckOutcome::push_diagnostics` keeps the
+  tail) never cuts the "likely broke" sentence, the opt-in or the phase's own output, however many
+  files the folder rule left out (review round 1 on PR 1015). On the rerun `opted_in` lists every
   file let back in. Lockfiles are not on the list, and a manifest below a strong `SecretFolder`
   (`crates/secrets/Cargo.toml`) gets no note. Grounding keeps its own, wider list out of prompts
   (`grounding.rs`). Links are copied as links and never followed, so a link to a file outside the
