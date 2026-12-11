@@ -389,6 +389,11 @@ async fn one_answer(
     (url, task)
 }
 
+/// A client with short limits, so a broken listener fails the test instead of hanging it.
+fn test_client() -> reqwest::Client {
+    super::super::build_finder_http_client(Duration::from_secs(20), Duration::from_secs(5))
+}
+
 #[tokio::test]
 async fn the_finder_posts_its_turn_as_a_stream_and_reads_the_folded_reply() {
     let (url, task) = one_answer(
@@ -400,7 +405,7 @@ async fn the_finder_posts_its_turn_as_a_stream_and_reads_the_folded_reply() {
     let (progress, told) = counting();
     let body = json!({"model":"claude-fable-5-2","max_tokens":100,"messages":[]});
     let reply = post_anthropic_body_streamed_to(
-        &reqwest::Client::new(),
+        &test_client(),
         &url,
         "sk-test-not-a-real-key",
         &body,
@@ -436,7 +441,7 @@ async fn a_rate_limit_answer_keeps_its_retry_after_as_a_plain_request_does() {
     .await;
     let body = json!({"model":"claude-fable-5-2","max_tokens":100,"messages":[]});
     let err = post_anthropic_body_streamed_to(
-        &reqwest::Client::new(),
+        &test_client(),
         &url,
         "sk-test-not-a-real-key",
         &body,
