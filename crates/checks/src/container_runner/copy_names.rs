@@ -59,10 +59,14 @@ pub(super) const KEY_OR_TOKEN_WORDS: &[&str] =
     &["key", "keys", "token", "tokens", "apikey", "apikeys"];
 
 /// The words that name a kind of key or token when they come right before `key`, `keys`, `token`
-/// or `tokens`, or are joined to it (`api_key`, `access_token`, `privatekey`; #1004).
+/// or `tokens`, or are joined to it (`api_key`, `access_token`, `privatekey`; #1004). The last
+/// six are the product owner's ruling on #1026 (`secret_key.py`, `ssh_key.py`, `jwt_key.ts`,
+/// `client_token.js`, `session_token.py`, `oauth_token.py`). Each word adds false refusals,
+/// `client` and `session` most of all; the run names every file left out, says a failed phase
+/// likely broke because of a left-out source file and names the opt-in that lets it back in.
 pub const KEY_QUALIFIERS: &[&str] = &[
     "api", "access", "auth", "private", "deploy", "signing", "master", "refresh", "bearer",
-    "service", "account",
+    "service", "account", "secret", "ssh", "jwt", "client", "session", "oauth",
 ];
 
 /// The key and token words a qualifier names a kind of (see [`KEY_QUALIFIERS`]).
@@ -193,6 +197,22 @@ pub(super) fn meaningful_words<'a>(words: &[&'a str]) -> Vec<&'a str> {
         words.pop();
     }
     words
+}
+
+/// `word` without the digits joined to its end, so a numbered word is read as the word
+/// (`key2`, `token2`, `secrets2`, `oauth2`; #1026). A word of digits only is kept as it is.
+pub(super) fn base_word(word: &str) -> &str {
+    let base = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    if base.is_empty() {
+        word
+    } else {
+        base
+    }
+}
+
+/// Whether `word`, read without the digits joined to its end ([`base_word`]), is one of `list`.
+pub(super) fn is_one_of(list: &[&str], word: &str) -> bool {
+    list.contains(&base_word(word))
 }
 
 /// Whether the folded name holds a character the fold could not read.

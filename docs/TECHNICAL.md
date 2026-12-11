@@ -704,12 +704,26 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   (`AuthTokenService.ts` is `QualifiedKeyOrTokenName`, `localStorageKeys.ts` is
   `UnsureKeyOrTokenName`), accepted on review round 1 of PR 1015. `names::words` splits on every ASCII character that is not a letter
   or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
-  `orig`, `tmp`, `swp`) and words of digits at the end. On the folded name: `EnvFile` is `.env`
+  `orig`, `tmp`, `swp`) and words of digits at the end. **Digits (#1026).** Every check of a
+  word against `SECRET_WORDS`, `KEY_OR_TOKEN_WORDS`, `KEY_QUALIFIERS`, `QUALIFIED_WORDS` or
+  `KEY_FOLDER_WORDS` goes through `names::is_one_of`, which reads the word without the digits
+  joined to its end (`base_word`; a word of digits only is kept), and a joined qualifier may carry
+  digits before the key word (`is_joined_qualified_word`): `api_key2.txt` and `token2.txt` are
+  `KeyOrTokenNamedFile`, `api_key2.py` and `oauth2_token.py` are `QualifiedKeyOrTokenName`,
+  `prod-secrets2.js` is `SeparatedSecretName`, and the folder `secrets2` is a `SecretFolder`
+  (pinned as the weaker rule before #1026). `key2value.txt`, `monkey2.txt` and `token2.rs` are
+  copied. The exact-name rules (`.env`, `.envrc`, `SSH_KEY_NAMES`) read a joined digit as part of
+  the name, as pinned on PR 949, so `id_rsa2.md`, `.envrc2.md` and `prod.env2` are copied. On the
+  folded name: `EnvFile` is `.env`
   followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:
   `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied), and since #1004 direnv's
   `.envrc` the same way (`.envrc.local`) and any name with the `env` extension (`prod.env`,
-  `app.env`; checked last, so `secret.env` keeps `SecretNamedFile`; a dotted `env` part that is
-  not the extension is not read, so `README.env.md` is copied); `SSH_KEY_NAMES` widens
+  `app.env`; checked last, so `secret.env` keeps `SecretNamedFile`); since #1026
+  `is_dotted_env_name` also reads a part after a dot that is `env` followed only by words of
+  `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` and numbers, after any separator (`prod.env.bak`,
+  `prod.env~`, `app.env.local`, `app.env.production`, `prod.env (1)`, `app.env-staging`), while
+  any other word after it keeps the name copied (`README.env.md`, `app.env.example`,
+  `config.env.ts`); `SSH_KEY_NAMES` widens
   `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
   (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`. `credential` counts as
   `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`
@@ -726,7 +740,9 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
   `cache_key.rs` are copied). **Qualifiers (#1004).** On a source file, a word of `KEY_QUALIFIERS`
   (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service`, `account`) right before `key`, `keys`, `token` or `tokens` within one dotted part of
+  `service`, `account`, and since the product owner's ruling on #1026 `secret`, `ssh`, `jwt`,
+  `client`, `session` and `oauth`: `secret_key.py`, `secretKey.js`, `api_secret_key.py`,
+  `ssh_key.py`, `jwt_key.ts`, `client_token.js`, `session_token.py`, `oauth_token.py`) right before `key`, `keys`, `token` or `tokens` within one dotted part of
   the stem, or joined to it as one word, is `QualifiedKeyOrTokenName`, unsure
   (`qualified_key_or_token_name`: `api_key.py`, `access_token.js`, `private-key.ts`,
   `authtoken.js`, `apiKey.ts`, `api_key.service.ts`). A qualifier after the word or in another
@@ -774,7 +790,18 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   tail) never cuts the "likely broke" sentence, the opt-in or the phase's own output, however many
   files the folder rule left out (review round 1 on PR 1015). On the rerun `opted_in` lists every
   file let back in. Lockfiles are not on the list, and a manifest below a strong `SecretFolder`
-  (`crates/secrets/Cargo.toml`) gets no note. Grounding keeps its own, wider list out of prompts
+  (`crates/secrets/Cargo.toml`) gets no note. **A left-out source file (#1026).** Each qualifier
+  word adds false refusals (`client` and `session` most of all: `session_token.py` is often
+  ordinary code), which the product owner accepted only with the same remedy: when a phase fails
+  and the copy left out any file with a source code extension (`copy::is_source_file`, by any
+  rule, a folder rule included), `ContainerRunRecord::source_break_note` says "The <phase> likely
+  broke because the container's copy left out source code: ..." ("source files" for more than
+  one), names every such file and the opt-in (`opt_in_files`, "and run again"); `check()` keeps
+  the full note, redacted, in `ContainerRunRecord::source_break_note`, and pushes
+  `source_break_summary` (at most 20 files named, then "and N more, all named in the run record")
+  to the diagnostics and the log after the manifest note, bounded the same way. A failure with no
+  source file left out gets no such note (`api_key2.txt` is named in the left-out lines, not
+  blamed). Grounding keeps its own, wider list out of prompts
   (`grounding.rs`). Links are copied as links and never followed, so a link to a file outside the
   worktree copies nothing of it. The copy carries a marker file (`.camerata-copy-check`).
 - **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>

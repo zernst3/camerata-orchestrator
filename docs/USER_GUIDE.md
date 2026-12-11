@@ -234,14 +234,20 @@ The other forms a secret takes stay out as well:
   environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
   `cache_key.rs` are copied. A source file named for a kind of key or token stays out as unsure:
   `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service` or `account` right before `key`, `keys`, `token` or `tokens`, or joined to it
-  (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`). A word after it is not a
-  qualifier, so `token_auth.py` and `token.service.ts` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
+  `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session` or `oauth` right before `key`,
+  `keys`, `token` or `tokens`, or joined to it (`api_key.py`, `access_token.js`, `private-key.ts`,
+  `authtoken.js`, `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`,
+  `oauth_token.py`). A word after it is not a qualifier, so `token_auth.py`, `token_client.js`
+  and `token.service.ts` are copied, and so are `client.js` and `session_store.py`. A digit
+  joined to one of these words does not hide it (`api_key2.txt`, `token2.txt`, `oauth2_token.py`
+  and the folder `secrets2` are read as the word; `token2.rs` is copied). Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
   `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
   `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
   `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`),
-  direnv's `.envrc` (also with a suffix) and any file with the `env` extension (`prod.env`,
-  `app.env`); `.envoy.yml`, `env.ts` and `README.env.md` are copied.
+  direnv's `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`,
+  `app.env`) and a name with a dotted `env` part followed only by environment names, copy
+  markers or numbers (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`);
+  `.envoy.yml`, `env.ts`, `README.env.md` and `app.env.example` are copied.
 - **Separators.** Every character that is not a letter or digit separates words as a dot does
   (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
   ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,
@@ -285,7 +291,11 @@ out because its folder's name holds "secret", "credential" or "key", the copy st
 but when a step then fails the run says plainly that the step likely broke because of it, names
 the files that folder rule left out (the first 20, then how many more) and says to add their paths
 to the job's opt-in files (`opt_in_files`) and run again. The run record keeps the message with
-every one of those files named and, on the rerun, lists every file let back in. A
+every one of those files named and, on the rerun, lists every file let back in. A source file
+left out by any rule (`session_token.py`, `client_token.js`) gets the same message when a step
+fails: the run says the step likely broke because the copy left out source code, names the
+files (the first 20, then how many more) and says to add their paths to `opt_in_files` and run
+again. A
 client test that needs a `.env.test` file must create it itself. Before anything is copied, the
 container command must answer with a container engine's version: a command that only exits
 cleanly (`true`, `echo`) is refused with "not a container engine".
