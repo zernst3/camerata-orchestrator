@@ -174,9 +174,10 @@ fn a_write_whose_lock_cannot_be_taken_is_refused_and_writes_nothing() {
     let err = SessionSink::journaled(&list)
         .try_record(session("a"))
         .expect_err("no lock, no write");
+    let why = err.to_string();
     assert!(
-        err.0.contains("could not be written") && err.0.contains("its lock could not be taken"),
-        "{err}"
+        why.contains("could not be written") && why.contains("its lock could not be taken"),
+        "{why}"
     );
     assert!(!list.exists(), "nothing was written");
 }

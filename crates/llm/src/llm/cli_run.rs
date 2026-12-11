@@ -960,9 +960,11 @@ impl Llm {
             }) {
                 Ok(call) => _in_flight = Some(call),
                 Err(why) => {
+                    // A list being deleted (#1000) needs only a second try once the delete has
+                    // finished; any other cause needs the state folder made writable first.
                     let message = format!(
-                        "This call was not made: {why}. Nothing was sent to the model. Make the \
-                     state folder writable and run it again."
+                        "This call was not made: {why}. Nothing was sent to the model. {}",
+                        why.next_step()
                     );
                     let err = cli_failure(
                         model,

@@ -69,11 +69,45 @@ enum Journal {
 
 /// A session could not be put on the run's list, so the call it belongs to must not be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionListError(pub String);
+pub struct SessionListError {
+    /// Why, in plain words.
+    reason: String,
+    /// The list is being deleted right now (#1000): nothing is wrong with the folder, and the
+    /// call can be made again once the delete has finished.
+    deleting: bool,
+}
+
+impl SessionListError {
+    /// The list could not be written or there is nowhere to keep it.
+    pub fn unwritable(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            deleting: false,
+        }
+    }
+
+    /// The list is being deleted right now (#1000 round 1).
+    pub fn deleting(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            deleting: true,
+        }
+    }
+
+    /// What the user does next, as one sentence: run it again after the delete, or make the
+    /// state folder writable first.
+    pub fn next_step(&self) -> &'static str {
+        if self.deleting {
+            "Run it again once the delete has finished."
+        } else {
+            "Make the state folder writable and run it again."
+        }
+    }
+}
 
 impl std::fmt::Display for SessionListError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.reason)
     }
 }
 
@@ -193,7 +227,9 @@ impl SessionSink {
         let mut in_flight = CallInFlight::none();
         match &self.journal {
             None => {}
-            Some(Journal::Refused(why)) => return Err(SessionListError(why.clone())),
+            Some(Journal::Refused(why)) => {
+                return Err(SessionListError::unwritable(why.clone()));
+            }
             Some(Journal::File {
                 path,
                 create_folder,
@@ -206,7 +242,7 @@ impl SessionSink {
                     ListLock::for_writer_in_existing_folder(path)
                 };
                 let held = held.map_err(|e| {
-                    SessionListError(format!(
+                    SessionListError::unwritable(format!(
                         "the list of Claude Code sessions for this run could not be written to \
                          {} (its lock could not be taken: {e})",
                         path.display()
@@ -216,12 +252,12 @@ impl SessionSink {
                 // the list, and a deletion that waits for the calls waits for this one.
                 let call = held.start_call().map_err(|e| {
                     if e.kind() == std::io::ErrorKind::WouldBlock {
-                        SessionListError(format!(
+                        SessionListError::deleting(format!(
                             "the list of Claude Code sessions at {} is being deleted right now",
                             path.display()
                         ))
                     } else {
-                        SessionListError(format!(
+                        SessionListError::unwritable(format!(
                             "the list of Claude Code sessions for this run could not be written \
                              to {} (its calls could not be marked: {e})",
                             path.display()
@@ -229,7 +265,7 @@ impl SessionSink {
                     }
                 })?;
                 append_synced(path, &session, *create_folder).map_err(|e| {
-                    SessionListError(format!(
+                    SessionListError::unwritable(format!(
                         "the list of Claude Code sessions for this run could not be written to \
                          {} ({e})",
                         path.display()

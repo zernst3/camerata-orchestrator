@@ -9541,7 +9541,10 @@ then the calls file exclusively. When a call is running it lets go of the list's
 calls (`ListPoint::CallsRunning` fires first), then takes the list's lock again, so a writer blocked
 on the list's lock can never hold the thread a running call needs to end. A writer that holds the
 list's lock in that window finds the calls held and is refused at once ("is being deleted right
-now", nothing is listed, no call is made), so neither waits on the other. A call that starts while
+now", nothing is listed, no call is made), so neither waits on the other. That refusal is a
+`SessionListError::deleting`, whose `next_step` ends the message with "Run it again once the delete
+has finished." in place of the advice to make the state folder writable that the other causes
+(`SessionListError::unwritable`) carry. A call that starts while
 the delete waits is listed before it starts, so the re-read sees it. The waited-for call's session
 file exists by the time `list_still_needed` checks, so the list is kept and the item reads failed
 ("a model call on its list was running when this delete started and has ended since; ..."), and

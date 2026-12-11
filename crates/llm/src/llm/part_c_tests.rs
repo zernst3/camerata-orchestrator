@@ -976,3 +976,45 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","total_cost_usd":
         "the one call ended on its list only after its process had run"
     );
 }
+
+/// #1000 round 1: a call refused because its list is being deleted says so, and tells the user
+/// to run it again once the delete has finished. Nothing is wrong with the state folder, so the
+/// message does not send them to make it writable. The deletion's hold on the calls is taken by
+/// hand, as it is between its wait and the list's lock.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_call_refused_while_its_list_is_deleted_says_to_run_it_again_after_the_delete() {
+    let fake = FakeClaude::new(
+        "journal-deleting",
+        r#"#!/bin/sh
+touch "$(dirname "$0")/ran.txt"
+cat > /dev/null
+"#,
+    );
+    let _env = fake_cli_env(&fake.dir, 5);
+    let list = fake.dir.join("list.jsonl");
+    std::fs::write(&list, "").unwrap();
+    let calls = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(crate::session_sink::calls_lock_path(&list))
+        .unwrap();
+    calls.lock().unwrap();
+    let llm = cli_llm().with_session_sink(SessionSink::journaled(&list));
+
+    let err = llm
+        .complete(LlmRequest::new("prompt").with_model("claude-sonnet-5-5"))
+        .await
+        .expect_err("the call must not be made");
+
+    let text = format!("{err:#}");
+    assert!(text.contains("is being deleted right now"), "{text}");
+    assert!(
+        text.contains("Run it again once the delete has finished."),
+        "{text}"
+    );
+    assert!(!text.contains("writable"), "{text}");
+    assert!(!fake.dir.join("ran.txt").exists(), "no call was made");
+}
