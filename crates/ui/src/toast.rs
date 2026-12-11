@@ -2,8 +2,10 @@
 //!
 //! A single `Signal<Vec<Toast>>` is provided at the app root; any component pushes
 //! to it via [`push_toast`], and [`ToastHost`] renders the stack (top-right).
-//! Info/warning toasts auto-dismiss; errors persist until dismissed, since a
-//! failing connection is something the user should act on.
+//! Every toast closes on the shared timer ([`ToastLife::Timed`]) unless it was pushed
+//! with [`push_toast_until_dismissed`] ([`ToastLife::UntilDismissed`]): a toast that
+//! carries a list the person must read (the Run limits an import overwrite changed,
+//! #1010) stays until its dismiss control is pressed.
 //!
 //! [`ConnectionWatcher`] probes `/api/connections` on startup and on a slow
 //! cadence: a WARNING when nothing is configured (running unconnected is a valid
@@ -29,6 +31,19 @@ pub enum ToastKind {
     Error,
 }
 
+/// How long a toast stays on screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ToastLife {
+    /// Closes on the shared timer (`CAMERATA_UI_TOAST_SECS`, default 10s), or earlier on
+    /// dismiss. Every toast unless its caller asks otherwise.
+    #[default]
+    Timed,
+    /// No timer: stays until the person presses its dismiss control. For a toast that carries a
+    /// list a person must read before it goes, such as the Run limits an import overwrite
+    /// changed (#1010).
+    UntilDismissed,
+}
+
 /// One toast.
 #[derive(Clone, PartialEq)]
 pub struct Toast {
@@ -38,6 +53,8 @@ pub struct Toast {
     pub kind: ToastKind,
     /// The message text.
     pub message: String,
+    /// Whether it closes on the shared timer or waits for a dismiss.
+    pub life: ToastLife,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -47,18 +64,47 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// clears the rest.
 const MAX_VISIBLE: usize = 6;
 
-/// Push a toast onto the app-wide stack.
-pub fn push_toast(mut list: Signal<Vec<Toast>>, kind: ToastKind, message: impl Into<String>) {
+/// Push a toast onto the app-wide stack. It closes on the shared timer.
+pub fn push_toast(list: Signal<Vec<Toast>>, kind: ToastKind, message: impl Into<String>) {
+    push_toast_with(list, kind, message, ToastLife::Timed);
+}
+
+/// Push a toast that stays until the person dismisses it: no timer (#1010). For a toast that
+/// carries a list a person must read, not for a status line.
+pub fn push_toast_until_dismissed(
+    list: Signal<Vec<Toast>>,
+    kind: ToastKind,
+    message: impl Into<String>,
+) {
+    push_toast_with(list, kind, message, ToastLife::UntilDismissed);
+}
+
+/// Push a toast with the given life onto the app-wide stack.
+pub fn push_toast_with(
+    mut list: Signal<Vec<Toast>>,
+    kind: ToastKind,
+    message: impl Into<String>,
+    life: ToastLife,
+) {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let mut toasts = list.write();
     toasts.push(Toast {
         id,
         kind,
         message: message.into(),
+        life,
     });
-    if toasts.len() > MAX_VISIBLE {
-        let drop = toasts.len() - MAX_VISIBLE;
-        toasts.drain(0..drop);
+    trim_to_visible(&mut toasts);
+}
+
+/// Keep at most [`MAX_VISIBLE`] toasts. The oldest timed toast goes first: a burst of status
+/// lines must not push out a list the person has not dismissed yet, which is the one thing a
+/// [`ToastLife::UntilDismissed`] toast promises. Only when every toast waits for a dismiss does
+/// the oldest of those go.
+fn trim_to_visible(toasts: &mut Vec<Toast>) {
+    while toasts.len() > MAX_VISIBLE {
+        let oldest_timed = toasts.iter().position(|t| t.life == ToastLife::Timed);
+        toasts.remove(oldest_timed.unwrap_or(0));
     }
 }
 
@@ -75,9 +121,9 @@ pub fn ToastHost() -> Element {
     }
 }
 
-/// How long a toast stays before auto-dismissing, from `CAMERATA_UI_TOAST_SECS`
-/// (default 10s). Applies to ALL toasts so a burst of story updates self-clears
-/// rather than piling up; the close X dismisses early.
+/// How long a timed toast stays before auto-dismissing, from `CAMERATA_UI_TOAST_SECS`
+/// (default 10s). Applies to every [`ToastLife::Timed`] toast so a burst of story
+/// updates self-clears rather than piling up; the close X dismisses early.
 fn toast_secs() -> u64 {
     std::env::var("CAMERATA_UI_TOAST_SECS")
         .ok()
@@ -90,14 +136,20 @@ fn toast_secs() -> u64 {
 fn ToastCard(toast: Toast) -> Element {
     let mut list = use_context::<Signal<Vec<Toast>>>();
     let id = toast.id;
-    // EVERY toast auto-dismisses after the configured timer (default 10s), so the
-    // user is never bombarded by a stream of updates. Spawned once on mount.
+    let life = toast.life;
+    // A variable, so the mark reaches the renderer's edits (a test finds the control by it).
+    let dismiss_mark = "toast-dismiss";
+    // A timed toast auto-dismisses after the configured timer (default 10s), so the
+    // user is never bombarded by a stream of updates. Spawned once on mount. A toast
+    // that waits for a dismiss starts no timer at all.
     use_hook(move || {
-        let secs = toast_secs();
-        spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
-            list.write().retain(|t| t.id != id);
-        });
+        if life == ToastLife::Timed {
+            let secs = toast_secs();
+            spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+                list.write().retain(|t| t.id != id);
+            });
+        }
     });
 
     let (cls, label) = match toast.kind {
@@ -109,9 +161,13 @@ fn ToastCard(toast: Toast) -> Element {
         div { class: "{cls}",
             span { class: "toast-label", "{label}" }
             span { class: "toast-msg", "{toast.message}" }
+            // A real button: in the tab order, and Enter or Space presses it.
             button {
                 class: "toast-close",
+                r#type: "button",
                 title: "Dismiss",
+                "aria-label": "Dismiss",
+                "data-test": dismiss_mark,
                 onclick: move |_| {
                     list.write().retain(|t| t.id != id);
                 },
@@ -458,6 +514,7 @@ mod tests {
                         id: 1,
                         kind: ToastKind::Warning,
                         message: "nothing connected".to_string(),
+                        life: ToastLife::Timed,
                     },
                 }
             }
@@ -492,6 +549,7 @@ mod tests {
                         id: 2,
                         kind: ToastKind::Error,
                         message: "GitHub connection failed".to_string(),
+                        life: ToastLife::Timed,
                     },
                 }
             }
@@ -527,11 +585,13 @@ mod tests {
                         id: 1,
                         kind: ToastKind::Info,
                         message: "first toast".to_string(),
+                        life: ToastLife::Timed,
                     },
                     Toast {
                         id: 2,
                         kind: ToastKind::Error,
                         message: "second toast".to_string(),
+                        life: ToastLife::Timed,
                     },
                 ])
             });
@@ -554,5 +614,99 @@ mod tests {
             html.contains("INFO") && html.contains("ERROR"),
             "each card renders its own severity label; html=\n{html}"
         );
+    }
+
+    // ── #1010: a toast that waits for a dismiss ─────────────────────────────────
+
+    thread_local! {
+        static LIST: std::cell::RefCell<Option<Signal<Vec<Toast>>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// The toast host with one ordinary toast and one that waits for a dismiss, pushed with the
+    /// real push functions.
+    fn host_with_both() -> Element {
+        let list = use_context_provider(|| Signal::new(Vec::<Toast>::new()));
+        LIST.with(|l| *l.borrow_mut() = Some(list));
+        use_hook(move || {
+            push_toast(list, ToastKind::Info, "an ordinary toast");
+            push_toast_until_dismissed(list, ToastKind::Info, "a list to read");
+        });
+        rsx! { ToastHost {} }
+    }
+
+    fn messages() -> Vec<String> {
+        LIST.with(|l| {
+            l.borrow()
+                .as_ref()
+                .map(|s| s.read().iter().map(|t| t.message.clone()).collect())
+                .unwrap_or_default()
+        })
+    }
+
+    async fn settle(vdom: &mut VirtualDom) {
+        for _ in 0..20 {
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_millis(10), vdom.wait_for_work())
+                    .await;
+            vdom.render_immediate(&mut dioxus::dioxus_core::NoOpMutations);
+        }
+    }
+
+    // The clock starts paused and moves only by hand: past the timeout the ordinary toast has
+    // closed on its timer and the one that waits for a dismiss is still drawn, with a named
+    // dismiss button.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    #[serial_test::serial(process_env)]
+    async fn an_ordinary_toast_closes_on_the_timer_and_one_that_waits_for_a_dismiss_stays() {
+        let _secs = camerata_test_env::EnvGuard::set("CAMERATA_UI_TOAST_SECS", "10");
+        let mut vdom = VirtualDom::new(host_with_both);
+        vdom.rebuild_in_place();
+        settle(&mut vdom).await;
+        assert_eq!(messages(), vec!["an ordinary toast", "a list to read"]);
+
+        tokio::time::advance(std::time::Duration::from_secs(9)).await;
+        settle(&mut vdom).await;
+        assert_eq!(
+            messages(),
+            vec!["an ordinary toast", "a list to read"],
+            "before the timeout both are up"
+        );
+
+        tokio::time::advance(std::time::Duration::from_secs(2)).await;
+        settle(&mut vdom).await;
+        assert_eq!(messages(), vec!["a list to read"]);
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("a list to read"), "{html}");
+        assert!(!html.contains("an ordinary toast"), "{html}");
+        assert!(html.contains("aria-label=\"Dismiss\""), "{html}");
+        assert!(html.contains("type=\"button\""), "{html}");
+    }
+
+    fn toast(id: u64, life: ToastLife) -> Toast {
+        Toast {
+            id,
+            kind: ToastKind::Info,
+            message: format!("toast {id}"),
+            life,
+        }
+    }
+
+    // A burst of ordinary toasts never pushes out one that waits for a dismiss: the oldest
+    // timed toast goes first, and only when all wait does the oldest of those go.
+    #[test]
+    fn a_burst_drops_the_oldest_timed_toast_before_one_that_waits_for_a_dismiss() {
+        let mut list = vec![toast(1, ToastLife::UntilDismissed)];
+        list.extend((2..=7).map(|id| toast(id, ToastLife::Timed)));
+        trim_to_visible(&mut list);
+        let ids: Vec<u64> = list.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![1, 3, 4, 5, 6, 7]);
+
+        let mut all_wait: Vec<Toast> = (1..=7)
+            .map(|id| toast(id, ToastLife::UntilDismissed))
+            .collect();
+        trim_to_visible(&mut all_wait);
+        let ids: Vec<u64> = all_wait.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![2, 3, 4, 5, 6, 7]);
     }
 }

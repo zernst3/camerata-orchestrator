@@ -1477,7 +1477,19 @@ inspection spend limit stay; every other row travels, the Loop guard included.
   in: every limit is at its default." for a new project and "Limits changed (1): Agents at once
   3 runs (was 1)." (the count first, then every changed row) or "No limits changed." for an
   overwrite. The Projects page toast is `projects_home::imported_toast`, built from
-  `ImportedLimits::summary()`.
+  `ImportedLimits::summary()`. Its life is `projects_home::imported_toast_life` (#1010): an
+  overwrite whose `brought_in` is not empty is pushed with `ToastLife::UntilDismissed`, so the
+  changed-limits list stays until the operator presses its dismiss control; every other import
+  toast is `ToastLife::Timed`.
+
+**Toast life (#1010).** `crate::toast::Toast` carries a `ToastLife`. `push_toast` pushes a
+`Timed` toast, which closes on the shared timer (`CAMERATA_UI_TOAST_SECS`, default 10 seconds) or
+on dismiss, as every toast did before. `push_toast_until_dismissed` (or `push_toast_with` and a
+life) pushes an `UntilDismissed` one: `ToastCard` starts no timer for it, and only its dismiss
+control closes it. That control is a `<button type="button">` with `aria-label="Dismiss"`, so it is
+in the tab order and Enter or Space presses it. When more than six toasts are up, the oldest
+`Timed` toast is dropped first; an `UntilDismissed` one goes only when every toast up waits for a
+dismiss. Use it for a toast that carries a list a person must read, not for a status line.
 
 **Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
 keeps the value. A setting saved while a run is going applies from the next run start.
