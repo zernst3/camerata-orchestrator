@@ -42,8 +42,8 @@ pub mod severity_bounds;
 
 mod frameworks;
 pub use frameworks::{
-    format_framework_due, framework_claim_hits, framework_claim_hits_about, framework_due_report, frameworks_registry_path,
-    rules_with_framework_claim_words, rules_with_invalid_framework_refs,
+    format_framework_due, framework_claim_hits, framework_claim_hits_about, framework_due_report,
+    frameworks_registry_path, rules_with_framework_claim_words, rules_with_invalid_framework_refs,
     rules_with_stale_framework_refs, AllowedName, ClaimHit, ClaimKind, ClaimWord, FrameworkDue,
     FrameworkDueReport, FrameworkDueSubject, FrameworkEntry, FrameworkNotAged, FrameworkRef,
     FrameworkRegistry, FrameworkRegistryError, ReferenceForm, FRAMEWORK_CLAIM_ALLOWLIST,

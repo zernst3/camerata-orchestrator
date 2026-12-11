@@ -296,6 +296,9 @@ fn the_framework_fixed_sentences_carry_no_serial_comma() {
         camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
         camerata_rules::FRAMEWORK_LIMITS_NOTE,
     ] {
-        assert!(!text.contains(", and ") && !text.contains(", or "), "{text:?}");
+        assert!(
+            !text.contains(", and ") && !text.contains(", or "),
+            "{text:?}"
+        );
     }
 }

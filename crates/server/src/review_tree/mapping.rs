@@ -268,10 +268,7 @@ mod category_label_tests {
     #[test]
     fn the_arch_conformance_category_reads_architecture_and_keeps_its_key() {
         assert_eq!(category_label("arch-conformance"), "Architecture");
-        assert_eq!(
-            category_node_id("arch-conformance"),
-            "cat:arch-conformance"
-        );
+        assert_eq!(category_node_id("arch-conformance"), "cat:arch-conformance");
         assert_eq!(category_label("injection"), "Injection");
     }
 }

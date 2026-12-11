@@ -237,7 +237,10 @@ fn context_around(text: &str, start: usize, end: usize) -> String {
         .char_indices()
         .nth(40)
         .map_or(text.len(), |(i, _)| end + i);
-    text[from..to].split_whitespace().collect::<Vec<_>>().join(" ")
+    text[from..to]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The problems of one member's units: the first [`PER_FILE_CAP`] hits of each contract word,
@@ -396,7 +399,8 @@ pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Proble
             let header_cells: Vec<_> = cells
                 .iter()
                 .filter(|c| {
-                    c.row < HEADER_ROWS && (is_verbatim_code(&c.text) || is_identifier_field(&c.text))
+                    c.row < HEADER_ROWS
+                        && (is_verbatim_code(&c.text) || is_identifier_field(&c.text))
                 })
                 .map(|c| (c.sheet.clone(), c.col, c.row))
                 .collect();

@@ -105,12 +105,7 @@ pub const FRAMEWORK_CLAIM_WORDS: &[ClaimWord] = &[
     },
     ClaimWord {
         word: "conformant",
-        forms: &[
-            "conformant",
-            "nonconformant",
-            "conformance",
-            "conformances",
-        ],
+        forms: &["conformant", "nonconformant", "conformance", "conformances"],
     },
     ClaimWord {
         word: "accredited",
@@ -258,10 +253,7 @@ impl ClaimHit {
     /// `"fulfills" (a form of "fulfills") in a sentence that names EU AI Act`.
     pub fn describe(&self) -> String {
         match &self.kind {
-            ClaimKind::Word => format!(
-                "the word {:?} (a form of {:?})",
-                self.found, self.listed
-            ),
+            ClaimKind::Word => format!("the word {:?} (a form of {:?})", self.found, self.listed),
             ClaimKind::NearFramework { framework } => format!(
                 "{:?} (a form of {:?}) in a sentence that names {framework}",
                 self.found, self.listed
@@ -324,9 +316,11 @@ fn list_hits(
                     continue;
                 };
                 let same = run.iter().zip(&parts).all(|(w, p)| w.lower == *p);
-                let joined_by_space = run
-                    .windows(2)
-                    .all(|pair| text[pair[0].end..pair[1].start].chars().all(char::is_whitespace));
+                let joined_by_space = run.windows(2).all(|pair| {
+                    text[pair[0].end..pair[1].start]
+                        .chars()
+                        .all(char::is_whitespace)
+                });
                 if same && joined_by_space {
                     out.push((run[0].start, run[run.len() - 1].end, claim.word));
                     break 'word;
@@ -346,8 +340,7 @@ fn sentences_of(text: &str) -> Vec<(usize, usize)> {
     for (k, &(at, c)) in chars.iter().enumerate() {
         let next = chars.get(k + 1).map(|&(_, n)| n);
         let after = at + c.len_utf8();
-        let ends_sentence =
-            matches!(c, '.' | '!' | '?') && next.is_none_or(char::is_whitespace);
+        let ends_sentence = matches!(c, '.' | '!' | '?') && next.is_none_or(char::is_whitespace);
         let blank_line = c == '\n'
             && chars[k + 1..]
                 .iter()
@@ -373,7 +366,10 @@ fn holds_phrase(text: &str, phrase: &str) -> bool {
     let lower_text = text.to_ascii_lowercase();
     let lower_phrase = phrase.to_ascii_lowercase();
     lower_text.match_indices(&lower_phrase).any(|(at, m)| {
-        let clean_before = !lower_text[..at].chars().next_back().is_some_and(is_word_char);
+        let clean_before = !lower_text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(is_word_char);
         let clean_after = !lower_text[at + m.len()..]
             .chars()
             .next()
@@ -388,11 +384,14 @@ fn framework_named_in<'r>(
     sentence: &str,
     registry: &'r FrameworkRegistry,
 ) -> Option<&'r FrameworkEntry> {
-    registry.ids().filter_map(|id| registry.get(id)).find(|entry| {
-        holds_phrase(sentence, &entry.id)
-            || holds_phrase(sentence, &entry.name)
-            || entry.forms.iter().any(|form| form.occurs_in(sentence))
-    })
+    registry
+        .ids()
+        .filter_map(|id| registry.get(id))
+        .find(|entry| {
+            holds_phrase(sentence, &entry.id)
+                || holds_phrase(sentence, &entry.name)
+                || entry.forms.iter().any(|form| form.occurs_in(sentence))
+        })
 }
 
 /// The byte ranges of every occurrence of an allowlisted name in `text`.
@@ -437,15 +436,19 @@ fn claim_hits(text: &str, registry: &FrameworkRegistry, about: Option<&str>) -> 
             let Some(framework) = framework else {
                 continue;
             };
-            hits.extend(in_sentence.into_iter().map(|&(start, end, listed)| ClaimHit {
-                start,
-                end,
-                found: text[start..end].to_string(),
-                listed,
-                kind: ClaimKind::NearFramework {
-                    framework: framework.clone(),
-                },
-            }));
+            hits.extend(
+                in_sentence
+                    .into_iter()
+                    .map(|&(start, end, listed)| ClaimHit {
+                        start,
+                        end,
+                        found: text[start..end].to_string(),
+                        listed,
+                        kind: ClaimKind::NearFramework {
+                            framework: framework.clone(),
+                        },
+                    }),
+            );
         }
     }
     let allowed = allowed_ranges(text);

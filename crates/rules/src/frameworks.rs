@@ -39,9 +39,10 @@ pub use due::{
     FrameworkDueSubject, FrameworkNotAged,
 };
 pub use wording::{
-    framework_claim_hits, framework_claim_hits_about, rules_with_framework_claim_words, AllowedName, ClaimHit, ClaimKind,
-    ClaimWord, FRAMEWORK_CLAIM_ALLOWLIST, FRAMEWORK_CLAIM_PHRASES, FRAMEWORK_CLAIM_WORDS,
-    FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER,
+    framework_claim_hits, framework_claim_hits_about, rules_with_framework_claim_words,
+    AllowedName, ClaimHit, ClaimKind, ClaimWord, FRAMEWORK_CLAIM_ALLOWLIST,
+    FRAMEWORK_CLAIM_PHRASES, FRAMEWORK_CLAIM_WORDS, FRAMEWORK_LIMITS_NOTE,
+    FRAMEWORK_REFERENCES_DISCLAIMER,
 };
 
 /// One framework mapping on a rule: a `[[frameworks]]` block.

@@ -70,9 +70,8 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             disclaimer.contains("It is not a certification, warranty"),
             "{name}: {disclaimer}"
         );
-        before[name]["pdf"]["disclaimer"] = Value::String(
-            disclaimer.replace("not a certification,", "not an assurance,"),
-        );
+        before[name]["pdf"]["disclaimer"] =
+            Value::String(disclaimer.replace("not a certification,", "not an assurance,"));
         let was = &before[name];
 
         // The PDF data's cover gains the list; nothing else in the PDF data changes.

@@ -48,7 +48,9 @@ fn a_clean_package_clears_the_framework_wording_check_and_lists_it() {
     );
     let names: Vec<_> = released.report.checks.iter().map(|o| o.check).collect();
     let style = names.iter().position(|c| *c == CheckId::ClientTextStyle);
-    let claims = names.iter().position(|c| *c == CheckId::FrameworkClaimWords);
+    let claims = names
+        .iter()
+        .position(|c| *c == CheckId::FrameworkClaimWords);
     assert_eq!(
         claims,
         style.map(|s| s + 1),
@@ -83,7 +85,9 @@ fn certified_planted_on_each_surface_is_refused_naming_the_file_and_the_word() {
         let hit = problems
             .iter()
             .find(|p| p.file == file && p.location.starts_with(location))
-            .unwrap_or_else(|| panic!("{surface:?}: no problem at {file} {location}: {problems:?}"));
+            .unwrap_or_else(|| {
+                panic!("{surface:?}: no problem at {file} {location}: {problems:?}")
+            });
         assert!(
             hit.message.contains("\"certified\""),
             "the message names the word: {}",
@@ -114,9 +118,9 @@ fn certified_in_a_workbook_cell_is_refused_with_the_sheet_and_cell() {
     let report = audit_zip(&rezip(&entries), None);
     let problems = claim_problems(&report);
     assert!(
-        problems
-            .iter()
-            .any(|p| p.file == WORKBOOK && p.location.starts_with("sheet ") && p.location.contains(" cell ")),
+        problems.iter().any(|p| p.file == WORKBOOK
+            && p.location.starts_with("sheet ")
+            && p.location.contains(" cell ")),
         "{problems:?}"
     );
 }
@@ -125,7 +129,11 @@ fn certified_in_a_workbook_cell_is_refused_with_the_sheet_and_cell() {
 fn certified_in_the_pdf_text_is_refused_naming_the_pdf() {
     let bytes = rezip(&clean_entries());
     let clean = audit_zip(&bytes, Some("A clean page. The Fix was approved."));
-    assert!(claim_problems(&clean).is_empty(), "{:?}", claim_problems(&clean));
+    assert!(
+        claim_problems(&clean).is_empty(),
+        "{:?}",
+        claim_problems(&clean)
+    );
     let report = audit_zip(&bytes, Some("Page one\nThis product is certified.\n"));
     let problems = claim_problems(&report);
     assert!(
@@ -138,10 +146,7 @@ fn certified_in_the_pdf_text_is_refused_naming_the_pdf() {
 
 #[test]
 fn a_csv_cell_and_a_json_field_of_a_dataset_are_refused() {
-    for (member, edit) in [
-        ("csv/tickets.csv", "csv"),
-        ("json/coverage.json", "json"),
-    ] {
+    for (member, edit) in [("csv/tickets.csv", "csv"), ("json/coverage.json", "json")] {
         let mut entries = clean_entries();
         match edit {
             "csv" => entries
@@ -193,7 +198,11 @@ fn a_phrase_word_in_a_sentence_naming_a_framework_is_refused_and_elsewhere_allow
         Err(ReleaseError::Blocked(failure)) => failure.report,
         Err(other) => panic!("{other}"),
     };
-    assert!(claim_problems(&report).is_empty(), "{:?}", claim_problems(&report));
+    assert!(
+        claim_problems(&report).is_empty(),
+        "{:?}",
+        claim_problems(&report)
+    );
 }
 
 #[test]
@@ -223,19 +232,21 @@ fn the_clients_own_names_and_quoted_code_are_not_claims() {
         &rezip(&entries),
         Some("Page 3\nThe handler at src/compliance/\nhandler.ts logs secrets.\n"),
     );
-    assert!(claim_problems(&report).is_empty(), "{:?}", claim_problems(&report));
+    assert!(
+        claim_problems(&report).is_empty(),
+        "{:?}",
+        claim_problems(&report)
+    );
 
     // The same word in our own prose is still refused, even beside an owned name.
-    entries.get_mut("README.txt").expect("readme").extend_from_slice(
-        b"\nThe compliance of src/compliance/handler.ts is shown.\n",
-    );
+    entries
+        .get_mut("README.txt")
+        .expect("readme")
+        .extend_from_slice(b"\nThe compliance of src/compliance/handler.ts is shown.\n");
     let report = audit_zip(&rezip(&entries), None);
     let problems = claim_problems(&report);
     assert_eq!(
-        problems
-            .iter()
-            .filter(|p| p.file == "README.txt")
-            .count(),
+        problems.iter().filter(|p| p.file == "README.txt").count(),
         1,
         "{problems:?}"
     );
@@ -267,11 +278,16 @@ fn the_owned_keys_are_read_at_any_depth_and_nothing_else_is() {
 #[test]
 fn an_allowlisted_published_name_in_a_client_file_passes() {
     let mut entries = clean_entries();
-    entries.get_mut("README.txt").expect("readme").extend_from_slice(
-        b"\nSource: Rust API Guidelines, Casing conforms to RFC 430.\n",
-    );
+    entries
+        .get_mut("README.txt")
+        .expect("readme")
+        .extend_from_slice(b"\nSource: Rust API Guidelines, Casing conforms to RFC 430.\n");
     let report = audit_zip(&rezip(&entries), None);
-    assert!(claim_problems(&report).is_empty(), "{:?}", claim_problems(&report));
+    assert!(
+        claim_problems(&report).is_empty(),
+        "{:?}",
+        claim_problems(&report)
+    );
 }
 
 #[test]
@@ -305,9 +321,17 @@ fn a_member_with_many_hits_reports_the_first_few_and_the_count() {
 #[test]
 fn an_unreadable_registry_refuses_rather_than_passes() {
     let ctx = ClaimContext::with_registry(Err("broken".to_string()), &[]);
-    let problems = super::framework_claims::archive_problems_with(&clean_entries(), None, &BTreeMap::new(), &ctx);
+    let problems = super::framework_claims::archive_problems_with(
+        &clean_entries(),
+        None,
+        &BTreeMap::new(),
+        &ctx,
+    );
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].message.contains("could not be checked"), "{problems:?}");
+    assert!(
+        problems[0].message.contains("could not be checked"),
+        "{problems:?}"
+    );
 }
 
 #[test]
@@ -316,7 +340,10 @@ fn the_shipped_fixed_texts_hold_no_contract_word() {
     // disclaimer, the model stage glossary entry.
     let template = include_str!("../../templates/audit_report.typ");
     let registry = camerata_rules::FrameworkRegistry::bundled().expect("registry");
-    for line in template.lines().filter(|l| l.contains("inspection report (")) {
+    for line in template
+        .lines()
+        .filter(|l| l.contains("inspection report ("))
+    {
         assert_eq!(
             camerata_rules::framework_claim_hits(line, &registry),
             Vec::new(),
@@ -327,7 +354,11 @@ fn the_shipped_fixed_texts_hold_no_contract_word() {
         crate::report_export::AUDIT_REPORT_DISCLAIMER,
         crate::report_export::AUDIT_REPORT_DISCLAIMER_MULTI,
     ] {
-        assert_eq!(camerata_rules::framework_claim_hits(text, &registry), Vec::new(), "{text}");
+        assert_eq!(
+            camerata_rules::framework_claim_hits(text, &registry),
+            Vec::new(),
+            "{text}"
+        );
     }
 }
 
@@ -350,7 +381,11 @@ fn an_identifier_field_is_not_wording_but_the_same_word_in_a_label_is() {
         .expect("tickets")
         .extend_from_slice(b"\"Architecture\"\n");
     let report = audit_zip(&rezip(&entries), None);
-    assert!(claim_problems(&report).is_empty(), "{:?}", claim_problems(&report));
+    assert!(
+        claim_problems(&report).is_empty(),
+        "{:?}",
+        claim_problems(&report)
+    );
 
     doc["tree"]["nodes"][0]["label"] = json!("Arch conformance");
     entries.insert(

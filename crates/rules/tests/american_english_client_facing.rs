@@ -507,6 +507,7 @@ fn the_framework_fixed_sentences_are_american_english() {
         assert_eq!(british_words(text), Vec::<String>::new(), "{text:?}");
     }
     // The disclaimer says "organization"; the British spelling would be caught.
-    let british = camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.replace("organization", "organisation");
+    let british =
+        camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.replace("organization", "organisation");
     assert_eq!(british_words(&british), ["organisation"]);
 }

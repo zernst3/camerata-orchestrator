@@ -7,9 +7,10 @@
 //! package files.
 
 use camerata_rules::{
-    framework_claim_hits, framework_claim_hits_about, load_corpus, rules_with_framework_claim_words,
-    ClaimKind, FrameworkRegistry, RuleSet, FRAMEWORK_CLAIM_ALLOWLIST, FRAMEWORK_CLAIM_PHRASES,
-    FRAMEWORK_CLAIM_WORDS, FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER,
+    framework_claim_hits, framework_claim_hits_about, load_corpus,
+    rules_with_framework_claim_words, ClaimKind, FrameworkRegistry, RuleSet,
+    FRAMEWORK_CLAIM_ALLOWLIST, FRAMEWORK_CLAIM_PHRASES, FRAMEWORK_CLAIM_WORDS,
+    FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER,
 };
 
 fn registry() -> FrameworkRegistry {
@@ -101,14 +102,20 @@ fn every_listed_form_is_refused_on_its_own_and_in_upper_case() {
     for w in FRAMEWORK_CLAIM_WORDS {
         for form in w.forms {
             forms += 1;
-            for text in [format!("x {form} y"), format!("X {} Y", form.to_uppercase())] {
+            for text in [
+                format!("x {form} y"),
+                format!("X {} Y", form.to_uppercase()),
+            ] {
                 let hits = framework_claim_hits(&text, &registry());
                 assert_eq!(hits.len(), 1, "{text:?}: {hits:?}");
                 assert_eq!(hits[0].listed, w.word, "{text:?}");
             }
         }
     }
-    assert!(forms >= 30, "the forms are listed, not left to a guess: {forms}");
+    assert!(
+        forms >= 30,
+        "the forms are listed, not left to a guess: {forms}"
+    );
 }
 
 #[test]
@@ -214,7 +221,10 @@ fn a_phrase_word_with_no_framework_in_its_sentence_stays_allowed() {
 #[test]
 fn a_sentence_wrapped_over_two_lines_is_still_one_sentence() {
     assert_eq!(found("The service meets\nArticle 50 in full."), ["meets"]);
-    assert_eq!(found("The service meets\n\nArticle 50 in full."), Vec::<String>::new());
+    assert_eq!(
+        found("The service meets\n\nArticle 50 in full."),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -237,7 +247,11 @@ fn an_allowlisted_published_name_is_allowed_only_as_its_exact_text() {
         "the corpus cites one published title that holds a contract word"
     );
     for name in FRAMEWORK_CLAIM_ALLOWLIST {
-        assert!(!name.reason.trim().is_empty(), "{:?} has a reason", name.text);
+        assert!(
+            !name.reason.trim().is_empty(),
+            "{:?} has a reason",
+            name.text
+        );
         let words: Vec<String> = name
             .text
             .split(|c: char| !c.is_alphanumeric())
@@ -309,7 +323,11 @@ fn the_fixed_sentences_pass_the_contract_with_no_exemption() {
             Vec::new(),
             "{text:?}"
         );
-        assert_eq!(framework_claim_hits(text, &registry()), Vec::new(), "{text:?}");
+        assert_eq!(
+            framework_claim_hits(text, &registry()),
+            Vec::new(),
+            "{text:?}"
+        );
         for name in FRAMEWORK_CLAIM_ALLOWLIST {
             assert!(!text.contains(name.text), "{text:?} leans on the allowlist");
         }
@@ -323,11 +341,18 @@ fn a_fixed_sentence_with_a_phrase_word_swapped_in_is_refused() {
     let hits = framework_claim_hits_about(&variant, &registry(), "a framework");
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert_eq!(hits[0].found, "fulfills");
-    assert!(hits[0].describe().contains("\"fulfills\""), "{}", hits[0].describe());
+    assert!(
+        hits[0].describe().contains("\"fulfills\""),
+        "{}",
+        hits[0].describe()
+    );
 
     let variant = FRAMEWORK_LIMITS_NOTE.replace("depend on", "are met by");
     let hits = framework_claim_hits_about(&variant, &registry(), "a framework");
-    assert_eq!(hits.iter().map(|h| h.found.as_str()).collect::<Vec<_>>(), ["met"]);
+    assert_eq!(
+        hits.iter().map(|h| h.found.as_str()).collect::<Vec<_>>(),
+        ["met"]
+    );
 
     let variant = FRAMEWORK_LIMITS_NOTE.replace("shows part", "certifies part");
     assert_eq!(found(&variant), ["certifies"]);
@@ -371,8 +396,14 @@ fn rule_with_mapping(field: &str, value: &str) -> String {
     let mut mapping = vec![
         ("framework", "eu-ai-act".to_string()),
         ("reference", "Article 50".to_string()),
-        ("title", "Transparency obligations for providers and deployers".to_string()),
-        ("url", "https://eur-lex.europa.eu/eli/reg/2024/1689/oj".to_string()),
+        (
+            "title",
+            "Transparency obligations for providers and deployers".to_string(),
+        ),
+        (
+            "url",
+            "https://eur-lex.europa.eu/eli/reg/2024/1689/oj".to_string(),
+        ),
         ("relation", "relates to".to_string()),
         ("confirmed", "2026-12-01".to_string()),
     ];
@@ -436,7 +467,14 @@ async fn a_mapping_title_with_a_refused_word_fails_naming_the_rule_and_the_field
 
 #[tokio::test]
 async fn every_text_field_of_a_mapping_is_held_to_the_contract() {
-    for field in ["framework", "reference", "title", "url", "relation", "confirmed"] {
+    for field in [
+        "framework",
+        "reference",
+        "title",
+        "url",
+        "relation",
+        "confirmed",
+    ] {
         let (_dir, set) = corpus_with(rule_with_mapping(field, "compliance")).await;
         let problems = rules_with_framework_claim_words(&set, &registry());
         assert_eq!(problems.len(), 1, "{field}: {problems:?}");
