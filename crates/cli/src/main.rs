@@ -821,7 +821,7 @@ async fn main() -> anyhow::Result<()> {
     // Auto-load the gitignored .env (so the live commands pick up the token).
     let _ = dotenvy::dotenv();
     if let Some(warning) = camerata_server::feature_flags::redaction_disabled_warning() {
-        eprintln!("{warning}");
+        camerata::errln!("{warning}");
     }
     let cli = Cli::parse();
     let bff_url = cli.bff_url;
@@ -1369,6 +1369,7 @@ fn run_integrity_gate_cmd(args: IntegrityGateArgs) -> anyhow::Result<()> {
 /// `repeatability`'s handler: print the comparison in the chosen format, exit
 /// [`camerata::repeatability_cmd::EXIT_INCOMPLETE`] when either run was incomplete, or print the
 /// refusal and exit 1.
+#[deny(clippy::print_stdout, clippy::print_stderr)] // #944: prints through camerata::errln!
 async fn run_repeatability_cmd(
     args: camerata::repeatability_cmd::RepeatabilityArgs,
 ) -> anyhow::Result<()> {
@@ -1377,8 +1378,8 @@ async fn run_repeatability_cmd(
     match run_repeatability(args).await {
         Ok(outcome) => {
             match format {
-                OutputFormat::Text => println!("{}", outcome.render_text()),
-                OutputFormat::Json => println!("{}", outcome.render_json()),
+                OutputFormat::Text => camerata::outln!("{}", outcome.render_text()),
+                OutputFormat::Json => camerata::outln!("{}", outcome.render_json()),
             }
             let code = outcome.exit_code();
             if code != 0 {
@@ -1387,7 +1388,7 @@ async fn run_repeatability_cmd(
             Ok(())
         }
         Err(e) => {
-            eprintln!("camerata repeatability: {e}");
+            camerata::errln!("camerata repeatability: {e}");
             std::process::exit(1);
         }
     }
@@ -1396,23 +1397,26 @@ async fn run_repeatability_cmd(
 /// `inspect`'s handler: run the headless pipeline and print its report, or fail loudly with
 /// a non-zero exit — never a silent partial result (matches every other subcommand's
 /// error-handling shape in this file).
+#[deny(clippy::print_stdout, clippy::print_stderr)] // #944: prints through camerata::errln!
 async fn run_inspect_cmd(args: InspectArgs) -> anyhow::Result<()> {
     report_inspect_result(inspect_cmd::run_inspect(args).await)
 }
 
 /// `inspect --plan-only`'s handler: print the figures and exit 0, or say why a real run would
 /// refuse and exit with that refusal's code. Nothing is run, saved or sent.
+#[deny(clippy::print_stdout, clippy::print_stderr)] // #944: prints through camerata::errln!
 async fn run_plan_only_cmd(args: InspectArgs) -> anyhow::Result<()> {
     match inspect_cmd::plan_only::run_plan_only(args).await {
         Ok(()) => Ok(()),
         Err(e) => {
-            eprintln!("camerata inspect --plan-only: {e}");
+            camerata::errln!("camerata inspect --plan-only: {e}");
             std::process::exit(e.exit_code());
         }
     }
 }
 
 /// `inspect --resume`'s handler: the same report and exit codes as a run.
+#[deny(clippy::print_stdout, clippy::print_stderr)] // #944: prints through camerata::errln!
 async fn run_resume_cmd(
     run: &str,
     repos: &[PathBuf],
@@ -1427,30 +1431,31 @@ async fn run_resume_cmd(
 /// (a test holds the two equal).
 const REASK_DEFAULT_COUNT: &str = "5";
 
+#[deny(clippy::print_stdout, clippy::print_stderr)] // #944: prints through camerata::errln!
 fn report_inspect_result(
     result: Result<inspect_cmd::InspectOutcome, inspect_cmd::InspectError>,
 ) -> anyhow::Result<()> {
     match result {
         Ok(outcome) => {
-            println!("{}", inspect_cmd::format_outcome_report(&outcome));
+            camerata::outln!("{}", inspect_cmd::format_outcome_report(&outcome));
             for line in &outcome.failure_lines {
-                eprintln!("{line}");
+                camerata::errln!("{line}");
             }
             // A run the spend limit cut short wrote an export (marked incomplete) but is not a
             // success: a script must not read it as one.
             if outcome.outage_stopped() {
-                eprintln!("{}", inspect_cmd::outage_stop_line(&outcome));
+                camerata::errln!("{}", inspect_cmd::outage_stop_line(&outcome));
                 std::process::exit(inspect_cmd::EXIT_INCOMPLETE_RUN);
             }
             if outcome.cost_capped() {
-                eprintln!(
+                camerata::errln!(
                     "camerata inspect: STOPPED BY THE SPEND LIMIT; the export is INCOMPLETE (see \
                      the passes listed as NOT RUN above)."
                 );
                 std::process::exit(inspect_cmd::EXIT_COST_CAPPED);
             }
             if !outcome.incomplete_reasons.is_empty() {
-                eprintln!(
+                camerata::errln!(
                     "camerata inspect: THIS RUN DID NOT COMPLETE ({}); the export is INTERNAL \
                      INCOMPLETE and is not for a client.",
                     outcome.incomplete_reasons.join("; ")
@@ -1462,13 +1467,13 @@ fn report_inspect_result(
         Err(e) => {
             // A refused export prints the gate's own block (which never carries a secret value)
             // and exits 3; any other failure exits 1. A run that is already complete says so.
-            eprintln!("camerata inspect: {e}");
+            camerata::errln!("camerata inspect: {e}");
             if let inspect_cmd::InspectError::IncompleteRun(run) = &e {
                 for line in &run.failure_lines {
-                    eprintln!("{line}");
+                    camerata::errln!("{line}");
                 }
                 for note in &run.run_notes {
-                    eprintln!("run note: {note}");
+                    camerata::errln!("run note: {note}");
                 }
             }
             std::process::exit(e.exit_code());

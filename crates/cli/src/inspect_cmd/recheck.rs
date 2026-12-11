@@ -69,7 +69,7 @@ pub async fn run_recheck_saved_with_store(
                 Seams {
                     resume: None,
                     llm: None,
-                    preflight_sink: &|text| print!("{text}"),
+                    preflight_sink: &|text| crate::out!("{text}"),
                     tools: None,
                 },
             )),
@@ -561,7 +561,7 @@ pub async fn recheck_saved_inspect(
                 if let Err(werr) =
                     camerata_server::failure_report::write(&ledger_file, &failure_report)
                 {
-                    eprintln!("camerata inspect: could not write the failure report: {werr}");
+                    crate::errln!("camerata inspect: could not write the failure report: {werr}");
                 }
                 store.keep_changes();
                 // The finish below writes the whole record, the rerun and its note included, so
@@ -631,7 +631,7 @@ pub async fn recheck_saved_inspect(
     }
     save_ledger(&ledger_file, &report.ledger);
     if let Err(e) = camerata_server::failure_report::write(&ledger_file, &failure_report) {
-        eprintln!("camerata inspect: could not write the failure report: {e}");
+        crate::errln!("camerata inspect: could not write the failure report: {e}");
     }
     store.keep_changes();
     // The finish writes the whole record, the rerun and its note included: its failure is the one

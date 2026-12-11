@@ -291,7 +291,7 @@ where
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap_or(false);
     if !ready {
-        eprintln!(
+        crate::errln!(
             "camerata inspect: Ctrl+C could not be set up to stop this run cleanly; it runs on"
         );
     }
@@ -333,7 +333,7 @@ async fn listen<S: SignalSource>(
     // Printed without waiting for it: a pipeline thread blocked while it holds the stderr lock
     // must not keep the listener from hearing the next signal or the window's end.
     drop(tokio::task::spawn_blocking(|| {
-        eprintln!(
+        crate::errln!(
             "camerata inspect: stopping. No further part is sent and the live batches are being \
              canceled. Press Ctrl+C again to exit sooner; the live batches are canceled first."
         );
@@ -454,7 +454,7 @@ async fn forced_exit<S: SignalSource>(
 /// thread blocked while it holds the stderr lock must not hold the process past its window: the
 /// line is then lost, the exit is not.
 async fn say(line: String, by: Instant) {
-    let print = tokio::task::spawn_blocking(move || eprintln!("{line}"));
+    let print = tokio::task::spawn_blocking(move || crate::errln!("{line}"));
     let _ = tokio::time::timeout_at(by, print).await;
 }
 
@@ -464,7 +464,7 @@ fn say_blocking(line: String, wait: Duration) {
     let printed = std::thread::Builder::new()
         .name("camerata-stop-print".to_string())
         .spawn(move || {
-            eprintln!("{line}");
+            crate::errln!("{line}");
             let _ = done_tx.send(());
         });
     if printed.is_ok() {
@@ -515,31 +515,53 @@ struct Signals {
 }
 
 impl Signals {
-    /// Install the handlers; `None` when one cannot be.
+    /// Install the handlers; `None` when Ctrl+C's or SIGTERM's cannot be. A SIGHUP handler that
+    /// cannot be installed leaves those two in place and says hang-up handling is off (#944).
     fn install() -> Option<Self> {
         #[cfg(unix)]
         {
             use tokio::signal::unix::{signal, SignalKind};
-            // Read before any handler is installed: the streams while they are still terminals,
-            // and SIGHUP's disposition before tokio's handler would replace an ignored one.
-            let terminals = super::hangup::TerminalStreams::now();
-            let hangup = if super::hangup::ignored_at_start() {
-                None
-            } else {
-                Some(signal(SignalKind::hangup()).ok()?)
-            };
-            Some(Self {
-                interrupt: signal(SignalKind::interrupt()).ok()?,
-                terminate: signal(SignalKind::terminate()).ok()?,
-                hangup,
-                terminals,
-                quieted: false,
-            })
+            Self::install_with(
+                || signal(SignalKind::hangup()),
+                |line| crate::errln!("{line}"),
+            )
         }
         #[cfg(not(unix))]
         {
             Some(Self {})
         }
+    }
+
+    /// [`Self::install`] with its SIGHUP registration given (a test's own fails on purpose), and
+    /// where the line saying hang-up handling is off goes.
+    #[cfg(unix)]
+    fn install_with(
+        hangup: impl FnOnce() -> std::io::Result<tokio::signal::unix::Signal>,
+        warn: impl FnOnce(String),
+    ) -> Option<Self> {
+        use tokio::signal::unix::{signal, SignalKind};
+        // Read before any handler is installed: the streams while they are still terminals,
+        // and SIGHUP's disposition before tokio's handler would replace an ignored one.
+        let terminals = super::hangup::TerminalStreams::now();
+        let hangup = if super::hangup::ignored_at_start() {
+            None
+        } else {
+            match hangup() {
+                Ok(hangup) => Some(hangup),
+                // Ctrl+C and SIGTERM still stop the run cleanly; only a closed terminal does not.
+                Err(e) => {
+                    warn(super::hangup::off_line(&e));
+                    None
+                }
+            }
+        };
+        Some(Self {
+            interrupt: signal(SignalKind::interrupt()).ok()?,
+            terminate: signal(SignalKind::terminate()).ok()?,
+            hangup,
+            terminals,
+            quieted: false,
+        })
     }
 }
 

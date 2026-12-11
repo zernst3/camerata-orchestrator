@@ -306,8 +306,8 @@ pub async fn run_repeatability(args: RepeatabilityArgs) -> Result<RepeatabilityO
         &store,
         Seams {
             llm: None,
-            preflight_sink: &|text| print!("{text}"),
-            on_run_start: &|run| eprintln!("camerata repeatability: starting run {run} of 2"),
+            preflight_sink: &|text| crate::out!("{text}"),
+            on_run_start: &|run| crate::errln!("camerata repeatability: starting run {run} of 2"),
             tools: None,
         },
     )

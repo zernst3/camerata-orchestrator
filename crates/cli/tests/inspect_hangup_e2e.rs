@@ -8,6 +8,9 @@
 //!   with EIO and `eprintln!` panics on that. On the first SIGHUP each standard stream that was a
 //!   terminal is pointed at `/dev/null`, so a run that keeps printing still cancels its live
 //!   batches, writes its stop note and exits 129.
+//! - The command line prints through `camerata::errln!` (#944), which drops a failed write, so a
+//!   print into the closed terminal before any SIGHUP is heard (or with SIGHUP ignored) never
+//!   panics either. The child prints through it, as the run's progress lines do.
 //!
 //! The child is this test binary, run again with an environment variable naming its role.
 #![cfg(unix)]
@@ -93,7 +96,7 @@ fn hangup_child() {
     rt.block_on(async {
         let stop = spawn_stop_listener();
         let dir = PathBuf::from(std::env::var(DIR).unwrap());
-        eprintln!("the terminal works");
+        camerata::errln!("the terminal works");
         let _ = run_stoppable(stop, |control: Arc<RunControl>| async move {
             control.set_ledger_file(dir.join("run.ledger.json"));
             for id in LIVE {
@@ -104,7 +107,7 @@ fn hangup_child() {
             // The pipeline's thread never yields again; only the forced exit ends the run.
             while !dir.join("never").exists() {
                 if closed.exists() {
-                    eprintln!("camerata inspect: still working");
+                    camerata::errln!("camerata inspect: still working");
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -275,6 +278,11 @@ fn outlives_its_closed_terminal(launch: Launch, print_after_close: bool) {
     if stopped {
         kill_child(&mut c);
     }
+    assert_ne!(
+        after_hup.and_then(|s| s.code()),
+        Some(101),
+        "a print into the closed terminal panicked ({launch:?}, #944)"
+    );
     assert!(
         !stopped,
         "a run started with SIGHUP ignored ({launch:?}) keeps going after its terminal closed: \
@@ -308,15 +316,16 @@ fn a_run_started_under_nohup_outlives_its_closed_terminal() {
     outlives_its_closed_terminal(Launch::Nohup, true);
 }
 
-/// A shell's `trap '' HUP` sets SIGHUP to ignored and leaves stderr on the terminal. The run prints
-/// nothing after the close: with no SIGHUP heard nothing points the dead terminal at `/dev/null`,
-/// so a print there still panics (a separate follow-up, outside PR 918's round 3).
+/// A shell's `trap '' HUP` sets SIGHUP to ignored and leaves stderr on the terminal. With no
+/// SIGHUP heard nothing points the dead terminal at `/dev/null`, so every print after the close
+/// fails with EIO; the run prints on regardless (#944, from PR 918 round 3), keeps going, and on a
+/// later SIGTERM cancels its live batches and writes its stop note, never exiting 101.
 #[test]
 fn a_run_started_under_trap_hup_outlives_its_closed_terminal() {
     if std::env::var_os(CHILD).is_some() {
         return;
     }
-    outlives_its_closed_terminal(Launch::Trap, false);
+    outlives_its_closed_terminal(Launch::Trap, true);
 }
 
 /// Must-fix 2: the run's stderr is a terminal that is then closed (its master side goes away, so

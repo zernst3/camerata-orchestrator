@@ -47,7 +47,7 @@ pub async fn run_plan_only(args: InspectArgs) -> Result<(), InspectError> {
         args.client_engagement,
         &camerata_server::run_store::engine_pin::BuildId::current(),
     )?;
-    run_plan_only_with(args, true, &|text| print!("{text}")).await
+    run_plan_only_with(args, true, &|text| crate::out!("{text}")).await
 }
 
 async fn plan(

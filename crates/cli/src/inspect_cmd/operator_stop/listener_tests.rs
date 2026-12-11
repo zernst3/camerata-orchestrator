@@ -864,3 +864,117 @@ fn a_sighup_is_the_runs_own_stop_when_the_pipeline_yields() {
         "the batch the provider would not cancel is listed by id: {note}"
     );
 }
+
+/// #944: the role of [`sighup_child`], run again as a child process so a real Ctrl+C or SIGTERM
+/// never reaches the other tests of this binary.
+#[cfg(unix)]
+const SIGHUP_CHILD: &str = "CAMERATA_SIGHUP_REGISTRATION_CHILD";
+
+/// #944, the child's half: the real listener, whose SIGHUP registration fails on purpose. It
+/// prints the line saying hang-up handling is off and READY on stdout, then exits with the code
+/// of the first signal the listener hears. Without a listener a SIGTERM kills it instead.
+#[cfg(unix)]
+#[test]
+fn sighup_child() {
+    if std::env::var_os(SIGHUP_CHILD).is_none() {
+        return;
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let stop = spawn_listener(
+            || {
+                Signals::install_with(
+                    || Err(std::io::Error::other("refused by the test")),
+                    |line| crate::outln!("WARN {line}"),
+                )
+            },
+            ExitWindow::PRODUCTION,
+            |code| std::process::exit(code),
+        );
+        crate::outln!("READY");
+        let signal = stop.await;
+        std::process::exit(signal.exit_code());
+    });
+}
+
+/// #944: the child listening with a failed SIGHUP registration, once it is READY, and the lines it
+/// printed before.
+#[cfg(unix)]
+fn sighup_registration_child() -> (std::process::Child, Vec<String>) {
+    use std::io::BufRead;
+    let exe = std::env::current_exe().unwrap();
+    let mut cmd = camerata_test_env::offline_command(&exe);
+    cmd.args([
+        "--exact",
+        "inspect_cmd::operator_stop::listener::tests::sighup_child",
+        "--nocapture",
+        "--test-threads",
+        "1",
+    ])
+    .env(SIGHUP_CHILD, "1")
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null());
+    let mut child = cmd.spawn().unwrap();
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut before = Vec::new();
+    loop {
+        let line = lines
+            .next()
+            .unwrap_or_else(|| panic!("the child said READY; it printed {before:?}"))
+            .unwrap();
+        if line.contains("READY") {
+            break;
+        }
+        before.push(line);
+    }
+    std::thread::spawn(move || lines.for_each(drop));
+    (child, before)
+}
+
+/// #944: a failed SIGHUP registration used to drop the whole listener, so Ctrl+C and SIGTERM killed
+/// the run with no stop. They still stop it now, and the listener says hang-up handling is off.
+#[cfg(unix)]
+fn a_failed_sighup_registration_keeps(signal: &str, code: i32) {
+    let (mut child, before) = sighup_registration_child();
+    let ok = std::process::Command::new("kill")
+        .args([signal, &child.id().to_string()])
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "kill {signal}");
+    let status = child.wait().unwrap();
+    assert_eq!(
+        status.code(),
+        Some(code),
+        "the listener heard {signal} after its SIGHUP registration failed: {status:?}"
+    );
+    let warned = before
+        .iter()
+        .any(|l| l.contains("WARN camerata inspect: hang-up handling is off"));
+    assert!(
+        warned,
+        "the listener said hang-up handling is off: {before:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_sighup_registration_keeps_sigterm() {
+    if std::env::var_os(SIGHUP_CHILD).is_some() {
+        return;
+    }
+    a_failed_sighup_registration_keeps("-TERM", EXIT_TERMINATED);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_sighup_registration_keeps_ctrl_c() {
+    if std::env::var_os(SIGHUP_CHILD).is_some() {
+        return;
+    }
+    a_failed_sighup_registration_keeps("-INT", EXIT_INTERRUPTED);
+}

@@ -7338,12 +7338,31 @@ SIGHUP ended the process with no stop and no record of the live batches. Two edg
 (`operator_stop/hangup.rs`): a process started with SIGHUP ignored (`nohup`, `trap '' HUP`) keeps
 it ignored, so the listener does not install a SIGHUP handler. The setting is read by
 `camerata_sighup_probe::sighup_ignored` (the one unsafe exception, below); when it cannot be read
-the handler is installed as before.
+the handler is installed as before. A SIGHUP handler that cannot be installed (#944) leaves the
+Ctrl+C and SIGTERM handlers in place and prints "hang-up handling is off": closing the terminal
+then ends the run with no stop note, so the line says to keep the terminal open or start the run
+under `nohup` (`Signals::install_with`). Only a Ctrl+C or SIGTERM handler that cannot be installed
+turns the whole listener off ("Ctrl+C could not be set up to stop this run cleanly").
 And on the first SIGHUP each standard stream that was a terminal at start is pointed at
-`/dev/null` (`rustix::stdio::dup2_*`) before the signal is handed on: a write to a hung up
-terminal fails with EIO and `eprintln!` panics on it, which could end the process with 101
-mid-cancel. Which streams are terminals is read at start, because `isatty` on a hung up terminal
-fails. A stream redirected to a file or a pipe is left alone. The first signal calls `RunControl::stop`, the same stop as the app's
+`/dev/null` (`rustix::stdio::dup2_*`) before the signal is handed on. Which streams are terminals
+is read at start, because `isatty` on a hung up terminal fails. A stream redirected to a file or a
+pipe is left alone.
+
+**Prints that never panic** (`crates/cli/src/print.rs`, #944). A write to a hung up terminal fails
+with EIO and a write to a pipe whose reader went away fails with EPIPE; `println!` and `eprintln!`
+panic on either, which ends the process with 101, writes no stop note and leaves the live batches
+running. Moving the streams to `/dev/null` on SIGHUP does not cover a print between the hang-up
+and the listener hearing it, nor a run whose SIGHUP is ignored (`trap '' HUP` leaves stderr on the
+dead terminal, and no SIGHUP ever comes). So every print of the command line goes through
+`camerata::outln!`, `camerata::out!` and `camerata::errln!`, which write the same text and drop a
+failed write; the listener's own lines included. The `camerata` library denies
+`clippy::print_stdout` and `clippy::print_stderr` crate wide, and `main.rs` denies them on the
+inspect, resume, plan-only and repeatability handlers, so a new bare print there fails the clippy
+gate. The deliberate exceptions, each marked with an `allow` in `lib.rs`, are the demo and developer
+commands (`build_demo`, `corpus_cmd`, `corpus_sources_cmd`, `deploy_demo`, `eval_cmd`,
+`live_demo`, `maintenance_demo`, `po_demo`, `projects_live`, `worktracker_demo`,
+`worktracker_live`) and the rest of `main.rs`. Prints made by `camerata-server` during a run
+(the batch progress lines) are outside this rule. The first signal calls `RunControl::stop`, the same stop as the app's
 Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
 at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
 in the failure report and in the run's notes. While the stop cancels, the pipeline is still

@@ -696,7 +696,7 @@ fn clean_legacy_repo_file<T: serde::de::DeserializeOwned>(repo: &Path, basename:
         .and_then(|b| serde_json::from_slice::<T>(&b).ok())
         .is_some();
     if !parses {
-        eprintln!(
+        crate::errln!(
             "camerata inspect: {} exists in the scanned repo but is not a readable Camerata \
              {basename}; leaving it alone rather than deleting a file we cannot identify.",
             legacy.display()
@@ -704,13 +704,13 @@ fn clean_legacy_repo_file<T: serde::de::DeserializeOwned>(repo: &Path, basename:
         return;
     }
     match std::fs::remove_file(&legacy) {
-        Ok(()) => eprintln!(
+        Ok(()) => crate::errln!(
             "camerata inspect: removed {} — Camerata's bookkeeping now lives in {} and is no \
              longer written into the scanned repository.",
             legacy.display(),
             camerata_state_dir().display()
         ),
-        Err(e) => eprintln!(
+        Err(e) => crate::errln!(
             "camerata inspect: could not remove the legacy {} ({e}); it is harmless (the scan \
              excludes it) but can be deleted by hand.",
             legacy.display()
@@ -733,11 +733,11 @@ fn load_prior_manifest(path: &Path) -> Option<ScanManifest> {
         return Some(manifest);
     }
     match std::fs::remove_file(path) {
-        Ok(()) => eprintln!(
+        Ok(()) => crate::errln!(
             "camerata inspect: removed the incremental-scan cache at {} (written by an older              version; the next run does a full scan)",
             path.display()
         ),
-        Err(e) => eprintln!(
+        Err(e) => crate::errln!(
             "camerata inspect: could not remove the outdated incremental-scan cache at {}              ({e}); it will not be used, but delete it by hand",
             path.display()
         ),
@@ -755,7 +755,7 @@ fn save_manifest(path: &Path, manifest: &ScanManifest) {
     // non-fatal (the next run does a full scan instead).
     let _ = std::fs::create_dir_all(camerata_state_dir());
     if let Err(e) = std::fs::write(path, bytes) {
-        eprintln!(
+        crate::errln!(
             "camerata inspect: could not persist the incremental-scan cache at {}: {e} (the \
              next run will do a full scan instead)",
             path.display()
@@ -786,7 +786,7 @@ fn save_ledger(path: &Path, ledger: &camerata_server::scan_ledger::ScanLedger) {
     // Unlike the scan cache, a missing ledger makes `camerata integrity-gate` exit 2 rather
     // than 0, so the directory must exist before the write is attempted.
     if let Err(e) = std::fs::create_dir_all(camerata_state_dir()) {
-        eprintln!(
+        crate::errln!(
             "camerata inspect: could not create {} ({e}); the pipeline-integrity ledger will \
              not be persisted and `camerata integrity-gate` will report itself unavailable.",
             camerata_state_dir().display()
@@ -794,7 +794,7 @@ fn save_ledger(path: &Path, ledger: &camerata_server::scan_ledger::ScanLedger) {
         return;
     }
     if let Err(e) = std::fs::write(path, bytes) {
-        eprintln!(
+        crate::errln!(
             "camerata inspect: could not persist the pipeline-integrity ledger at {}: {e} \
              (`camerata integrity-gate` will report itself unavailable rather than passing)",
             path.display()
@@ -996,7 +996,7 @@ async fn run_inspect_pipeline(
         Seams {
             resume: None,
             llm: None,
-            preflight_sink: &|text| print!("{text}"),
+            preflight_sink: &|text| crate::out!("{text}"),
             tools: None,
         },
         control,
@@ -1603,7 +1603,7 @@ async fn run_inspect_pipeline_as(
                     ) {
                         return Err(InspectError::Failed(format!("{why} ({e})")));
                     }
-                    eprintln!(
+                    crate::errln!(
                         "camerata inspect: this run cannot be saved ({e}); on the API backend it \
                          will run, but it cannot be resumed if it is interrupted or a part fails"
                     );
@@ -1619,7 +1619,7 @@ async fn run_inspect_pipeline_as(
         s.arm_checkpoint(&mut controls);
     }
     controls.checkpoint.sink = camerata_server::cost_checkpoint::CheckpointSink::new(|cp| {
-        println!("{}", cp.operator_text());
+        crate::outln!("{}", cp.operator_text());
     });
     // Delimiter tokens drawn from the run's own seed, so a resumed run asks the model the same
     // questions as the run it resumes and a stored reply still matches its prompt.
@@ -1967,7 +1967,7 @@ async fn run_inspect_pipeline_as(
         match camerata_server::failure_report::write(&ledger_file, &failure_report) {
             Ok(paths) => paths.map(|(json, _md)| json),
             Err(e) => {
-                eprintln!("camerata inspect: could not write the failure report: {e}");
+                crate::errln!("camerata inspect: could not write the failure report: {e}");
                 None
             }
         };
@@ -2049,7 +2049,7 @@ async fn run_inspect_pipeline_as(
             md.display()
         ),
         Err(e) => {
-            eprintln!("camerata inspect: could not write the operator note: {e}");
+            crate::errln!("camerata inspect: could not write the operator note: {e}");
             ledger_summary
         }
     };
@@ -2057,36 +2057,37 @@ async fn run_inspect_pipeline_as(
     // The agent finder's problems, recorded beside the ledger for a later `--compare-with`, and
     // the comparison with the earlier run the operator named. Operator side only: neither is in
     // any file the client reads.
-    let ledger_summary =
-        if controls.finder == camerata_server::ai_audit::agent_finder::FinderChoice::Agent {
-            let mut summary = ledger_summary;
-            if let Err(e) =
-                finder::write_finder_run(&finder::finder_run_path(&ledger_file), &report.findings)
-            {
-                eprintln!("camerata inspect: could not record the run for a later comparison: {e}");
-            }
-            if let Some(folder) = &args.finder.compare_with {
-                match finder::compare_with_earlier_run(folder, &report.findings) {
-                    Ok(note) => {
-                        let path = finder::comparison_note_path(&ledger_file);
-                        match std::fs::write(&path, &note) {
-                            Ok(()) => summary.push_str(&format!(
-                                "\ncomparison with {} (never exported): {}",
-                                folder.display(),
-                                path.display()
-                            )),
-                            Err(e) => eprintln!(
-                                "camerata inspect: could not write the comparison note: {e}"
-                            ),
-                        }
+    let ledger_summary = if controls.finder
+        == camerata_server::ai_audit::agent_finder::FinderChoice::Agent
+    {
+        let mut summary = ledger_summary;
+        if let Err(e) =
+            finder::write_finder_run(&finder::finder_run_path(&ledger_file), &report.findings)
+        {
+            crate::errln!("camerata inspect: could not record the run for a later comparison: {e}");
+        }
+        if let Some(folder) = &args.finder.compare_with {
+            match finder::compare_with_earlier_run(folder, &report.findings) {
+                Ok(note) => {
+                    let path = finder::comparison_note_path(&ledger_file);
+                    match std::fs::write(&path, &note) {
+                        Ok(()) => summary.push_str(&format!(
+                            "\ncomparison with {} (never exported): {}",
+                            folder.display(),
+                            path.display()
+                        )),
+                        Err(e) => crate::errln!(
+                            "camerata inspect: could not write the comparison note: {e}"
+                        ),
                     }
-                    Err(e) => eprintln!("camerata inspect: {e}"),
                 }
+                Err(e) => crate::errln!("camerata inspect: {e}"),
             }
-            summary
-        } else {
-            ledger_summary
-        };
+        }
+        summary
+    } else {
+        ledger_summary
+    };
 
     // ── After the operator's stop, nothing is exported (#583) ───────────────────────────
     // The command line's stop keeps the run polled for up to `STOP_DRAIN` (7 s) so a batch submit
@@ -2227,7 +2228,7 @@ async fn run_inspect_pipeline_as(
                     // The refusal keeps its own exit code; the report that was not saved is said
                     // beside it.
                     if let Some(message) = &not_saved {
-                        eprintln!("camerata inspect: {message}");
+                        crate::errln!("camerata inspect: {message}");
                     }
                     other
                 }
@@ -2255,11 +2256,11 @@ async fn run_inspect_pipeline_as(
             .as_deref(),
     ) {
         match write_triage_log_beside_zip(&report, Some(&rules), &controls.review, &args.export) {
-            Ok(path) => eprintln!(
+            Ok(path) => crate::errln!(
                 "camerata inspect: triage log (internal, not part of the client package): {}",
                 path.display()
             ),
-            Err(e) => eprintln!("camerata inspect: could not write the triage log: {e}"),
+            Err(e) => crate::errln!("camerata inspect: could not write the triage log: {e}"),
         }
     }
 
@@ -2503,7 +2504,7 @@ fn finish_run(
         return Vec::new();
     };
     if let Err(e) = camerata_server::run_store::finish_run(store, report, export_written, refusal) {
-        eprintln!(
+        crate::errln!(
             "camerata inspect: {}",
             record_not_saved_message(&store.run_id(), &e, RunWas::of(&store.record()))
         );
@@ -2533,7 +2534,7 @@ pub async fn run_resume(
             Seams {
                 resume: None,
                 llm: None,
-                preflight_sink: &|text| print!("{text}"),
+                preflight_sink: &|text| crate::out!("{text}"),
                 tools: None,
             },
             control,
@@ -2683,7 +2684,7 @@ pub async fn run_rerun_deterministic(
         Seams {
             resume: None,
             llm: None,
-            preflight_sink: &|text| print!("{text}"),
+            preflight_sink: &|text| crate::out!("{text}"),
             tools: None,
         },
     )
