@@ -378,6 +378,22 @@ fn rule_3_same_rule(g: &FixFacts, plan: &PlanFacts) -> Option<TaskKind> {
     })
 }
 
+/// The title of a Task of one Fix: the title of that Fix's own ticket in `csv/tickets.csv`, the
+/// rule and then the cause the group reviewer gave, or the sub-group's label when it gave none
+/// (#1024). Never the label alone: a group reviewer can label a sub-group that holds every place
+/// "All", which names nothing. The Tasks sheet, the Fix plan's Task column, the PDF and
+/// `json/inspection.json` read this title; the release gate holds each of them to the ticket's
+/// (`release_gate::tasks_check`), so this and the ticket cannot part without the release being
+/// held.
+pub(crate) fn one_fix_title(g: &FixFacts) -> String {
+    let tail = if g.cause.is_empty() {
+        &g.label
+    } else {
+        &g.cause
+    };
+    format!("{}: {tail}", g.rule_title)
+}
+
 /// The rules in the order they are tried. A Fix none of them takes is its own Task (rule 4).
 const RULES: [fn(&FixFacts, &PlanFacts) -> Option<TaskKind>; 3] = [
     rule_1_dependency_upgrades,
@@ -448,7 +464,7 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
                         .map_or("", |l| l.command),
                 ),
             ),
-            TaskKind::OneFix { .. } => (name, g.fix.clone()),
+            TaskKind::OneFix { .. } => (one_fix_title(g), g.fix.clone()),
         };
         made.insert(kind.clone(), out.len());
         out.push(TaskFacts {

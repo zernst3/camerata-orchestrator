@@ -117,7 +117,10 @@ fn a_one_fix_task_is_titled_as_its_ticket_on_every_surface_never_all() {
             .filter(|(at, _)| *at == id)
             .map(|(_, title)| title)
             .collect();
-        assert!(!rows.is_empty(), "anti-vacuity: the {name} sheet names the Task");
+        assert!(
+            !rows.is_empty(),
+            "anti-vacuity: the {name} sheet names the Task"
+        );
         for title in rows {
             assert_eq!(title, ticket, "the {name} sheet");
         }
@@ -162,7 +165,11 @@ fn every_task_of_every_kind_is_titled_as_its_ticket_on_every_surface() {
         assert!(!title.trim().eq_ignore_ascii_case("all"), "{surface}, {id}");
     }
     let kinds = tasks_by_kind(&entries);
-    assert_eq!(kinds.len(), 4, "anti-vacuity: a Task of every kind: {kinds:?}");
+    assert_eq!(
+        kinds.len(),
+        4,
+        "anti-vacuity: a Task of every kind: {kinds:?}"
+    );
 }
 
 // ── The release gate ─────────────────────────────────────────────────────────────────────
@@ -264,31 +271,36 @@ fn the_gate_refuses_a_pdf_task_line_title_that_is_not_its_tickets() {
     );
 }
 
-/// The package of the bug, with the ticket brought into line: every surface, the ticket included,
-/// reads "All". They agree, and the gate still refuses it, because "All" names nothing.
-#[test]
-fn the_gate_refuses_a_task_titled_all_even_when_every_surface_agrees() {
-    let (mut entries, mut report) = released_named_all();
-    let id = one_fix_task(&entries)["id"].as_str().unwrap().to_string();
-    let ticket = ticket_titles(&entries)[&id].clone();
+/// The released package with the SYN-Z-1 Task retitled `title` on every surface: the ticket's
+/// cell is `ticket_cell` (the file neutralizes a formula leader), every other surface `title`.
+/// Returns the Task id and the workbook's name.
+fn retitled_everywhere(
+    entries: &mut BTreeMap<String, Vec<u8>>,
+    report: &mut AuditReportJson,
+    ticket_cell: &str,
+    title: &str,
+) -> (String, String) {
+    let id = one_fix_task(entries)["id"].as_str().unwrap().to_string();
+    let ticket = ticket_titles(entries)[&id].clone();
     edit_ticket(
-        &mut entries,
+        entries,
         |h, r| r[h.iter().position(|x| x == v::H_TASK_ID).unwrap()] == *id,
         "Title",
-        |_| "All".to_string(),
+        |_| ticket_cell.to_string(),
     );
-    edit_json(&mut entries, INSPECTION, |doc| {
+    edit_json(entries, INSPECTION, |doc| {
         let tasks = doc["tasks"].as_array_mut().unwrap();
         let task = tasks.iter_mut().find(|t| t["id"] == id.as_str()).unwrap();
-        task["title"] = Value::String("All".to_string());
+        task["title"] = Value::String(title.to_string());
     });
     let name = xlsx_name();
     let xlsx = rewrite_xlsx_part(&entries[&name], "xl/sharedStrings.xml", |xml| {
         let cell = format!("<t>{ticket}</t>");
         assert!(xml.contains(&cell), "anti-vacuity: {ticket}");
-        xml.replace(&cell, "<t>All</t>")
+        xml.replace(&cell, &format!("<t>{title}</t>"))
     });
     entries.insert(name.clone(), xlsx);
+    let mut lines = 0;
     for line in report
         .tasks
         .groups
@@ -296,8 +308,19 @@ fn the_gate_refuses_a_task_titled_all_even_when_every_surface_agrees() {
         .flat_map(|g| g.lines.iter_mut())
         .filter(|l| l.task_id == id)
     {
-        line.title = "All".to_string();
+        line.title = title.to_string();
+        lines += 1;
     }
+    assert_eq!(lines, 1, "anti-vacuity: the Task is a line of the PDF");
+    (id, name)
+}
+
+/// The package of the bug, with the ticket brought into line: every surface, the ticket included,
+/// reads "All". They agree, and the gate still refuses it, because "All" names nothing.
+#[test]
+fn the_gate_refuses_a_task_titled_all_even_when_every_surface_agrees() {
+    let (mut entries, mut report) = released_named_all();
+    let (id, name) = retitled_everywhere(&mut entries, &mut report, "All", "All");
     let problems = counts_problems(&entries, &report);
     let all: Vec<&Problem> = problems
         .iter()
@@ -310,4 +333,21 @@ fn the_gate_refuses_a_task_titled_all_even_when_every_surface_agrees() {
             messages(&problems)
         );
     }
+}
+
+/// A title that begins with a formula leader is neutralized in the tickets file only (`csv_cell`),
+/// so the ticket's cell is the title with an apostrophe before it. That is the same title, and the
+/// gate clears it.
+#[test]
+fn a_title_the_tickets_file_neutralizes_is_still_the_same_title() {
+    let (mut entries, mut report) = released_named_all();
+    let title = "=Syn z: one shared cause";
+    let cell = crate::csv_cell::neutralize(title).into_owned();
+    assert_ne!(cell, title, "anti-vacuity: the tickets file neutralizes it");
+    let (id, _) = retitled_everywhere(&mut entries, &mut report, &cell, title);
+    let problems: Vec<Problem> = counts_problems(&entries, &report)
+        .into_iter()
+        .filter(|p| is_title_problem(p, &id))
+        .collect();
+    assert!(problems.is_empty(), "{}", messages(&problems));
 }
