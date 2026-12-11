@@ -190,7 +190,10 @@ fn folder_rule_reads_names_like_the_file_rule() {
             "{name}"
         );
     }
-    for name in ["src", "keys", "tokens", "keyboard", ".github", ".config"] {
+    // A plain `keys` folder passes down the weaker rule (the product owner's ruling on #1004);
+    // `tokens` is copied, because design token JSON is a build input.
+    assert_eq!(folder_rule("keys"), Some(ExclusionRule::FileInKeysFolder));
+    for name in ["src", "tokens", "keyboard", ".github", ".config"] {
         assert_eq!(folder_rule(name), None, "{name}");
     }
 }

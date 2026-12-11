@@ -307,5 +307,9 @@ async fn a_remove_that_is_not_a_confirmed_json_request_removes_nothing() {
     assert_eq!(body["error"], "Not removed: the removal was not confirmed.");
 
     assert!(s.entry().exists(), "the entry is still there");
-    assert_eq!(s.launchd.calls().len(), calls, "launchd was not asked");
+    assert_eq!(
+        s.launchd.calls()[calls..].to_vec(),
+        vec![format!("is_loaded {LABEL}")],
+        "launchd was asked nothing but the row's own question (#1002): nothing unregistered"
+    );
 }
