@@ -22,7 +22,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{KeyValueRecord, RunKeyValues};
 use crate::onboard::scope::ScanScope;
+use crate::onboard::secret_only::SecretOnlyClass;
 use crate::onboard::AuditedRef;
+use crate::scan_ledger::{ScanInputFacts, SecretOnlyTotals};
 
 /// The words of the action every refusal for a missing record offers (the UI button and the
 /// sentence of the refusal).
@@ -106,6 +108,86 @@ impl SavedExclusions {
     }
 }
 
+/// How far a walk reached over every repository of an inspection: the files it read for the
+/// inspection, and the files of each class the secret search opens without the inspection reading
+/// them (build output, vendored code, lockfiles). The walk drops a file the exclusion list or
+/// `CAMERATA_SCAN_EXCLUDE_DIRS` leaves out without naming it unless the inspection would have
+/// read it, so a file of these classes left out now is seen only as a count that fell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WalkReach {
+    pub files_read: usize,
+    /// Only each class's `files` and `ran` are compared.
+    pub secret_only: SecretOnlyTotals,
+}
+
+/// What to do when the check reaches fewer files than the inspection did.
+const PUT_BACK: &str = "take the patterns added since the inspection off the project's exclusion \
+                        list, or put CAMERATA_SCAN_EXCLUDE_DIRS back as it was if it changed, and \
+                        try again";
+
+impl WalkReach {
+    /// How far the saved inspection's walk reached, from its ledger: `files_scanned` and the
+    /// secret search's counts by class.
+    pub fn saved(input: &ScanInputFacts) -> Self {
+        Self {
+            files_read: input.files_scanned,
+            secret_only: input.skipped_totals.secret_only,
+        }
+    }
+
+    /// How far one repository's walk reached: the files it read, and each class's named files
+    /// plus those past the list limit (`secret_only_unnamed`), counted as a run's search counts
+    /// them.
+    fn of_walk(extracted: &crate::onboard::files::ExtractedRepo) -> Self {
+        let mut secret_only = extracted.secret_only_unnamed;
+        for file in &extracted.secret_only {
+            match file.class {
+                SecretOnlyClass::Generated => secret_only.generated.files += 1,
+                SecretOnlyClass::Vendored => secret_only.vendored.files += 1,
+                SecretOnlyClass::Lockfile => secret_only.lockfile.files += 1,
+            }
+        }
+        Self {
+            files_read: extracted.files.len(),
+            secret_only,
+        }
+    }
+
+    fn add(&mut self, other: WalkReach) {
+        self.files_read += other.files_read;
+        self.secret_only.add(other.secret_only);
+    }
+
+    /// The refusal when the check's walk (`self`, every repository) reaches fewer files than the
+    /// inspection's (`then`): fewer read, or fewer of a class its secret search met (when that
+    /// search ran). More is never refused: a file read now that was not read then only records
+    /// more.
+    fn refusal(&self, then: &WalkReach) -> Option<BackfillRefusal> {
+        if self.files_read < then.files_read {
+            return Some(BackfillRefusal::whole(format!(
+                "it now reads fewer files than the inspection read ({} then, {} now); {PUT_BACK}",
+                then.files_read, self.files_read
+            )));
+        }
+        if !then.secret_only.ran {
+            return None;
+        }
+        SecretOnlyClass::ALL.into_iter().find_map(|class| {
+            let (was, now) = (
+                class.of(&then.secret_only).files,
+                class.of(&self.secret_only).files,
+            );
+            (now < was).then(|| {
+                BackfillRefusal::whole(format!(
+                    "it now reaches fewer {} than the inspection searched ({was} then, {now} \
+                     now); {PUT_BACK}",
+                    class.label()
+                ))
+            })
+        })
+    }
+}
+
 /// Why the check wrote nothing: the repository (when one is to blame) and the problem, in plain
 /// words. Never a value, never file contents.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,12 +261,16 @@ impl std::error::Error for BackfillRefusal {}
 /// the inspection read them (the byte budgets are spent across repositories in that order, as a
 /// run spends them). `scope` is the project's exclusion list: a file on it is never read, so the
 /// check refuses when it leaves out a file the inspection read (each source's `excluded_then`).
-/// `at` is the time the record says it was made.
+/// `reached_then` is how far the inspection's walk reached ([`WalkReach::saved`]): the check
+/// refuses when its own walk, over every repository, reaches fewer files, since the walk leaves
+/// out build output, vendored code and lockfiles without naming them. `at` is the time the record
+/// says it was made.
 ///
 /// No model is called and no model client is built: this reads files and git data only.
 pub async fn check_saved_inspection(
     sources: Vec<BackfillSource>,
     scope: &ScanScope,
+    reached_then: WalkReach,
     at: String,
 ) -> Result<KeyValueRecord, BackfillRefusal> {
     if sources.is_empty() {
@@ -206,8 +292,9 @@ pub async fn check_saved_inspection(
     let mut run = RunKeyValues::start();
     // The two byte budgets of the run's secret search, spent across repositories in order.
     let mut used = (0u64, 0u64);
+    let mut reached = WalkReach::default();
     for (repo, dir, sha, excluded_then) in &checked {
-        read_repo(&mut run, repo, dir.clone(), scope, excluded_then, &mut used).await?;
+        reached.add(read_repo(&mut run, repo, dir.clone(), scope, excluded_then, &mut used).await?);
         // A checkout that moved while it was read: what was read may be neither commit.
         let (now, _) = crate::onboard::capture_audited_ref(repo, dir).await;
         if now.sha.as_deref() != Some(sha.as_str()) || now.dirty {
@@ -217,6 +304,10 @@ pub async fn check_saved_inspection(
                  commit the inspection read",
             ));
         }
+    }
+    // Counts only, never paths or contents: what the walk dropped is not named.
+    if let Some(refusal) = reached.refusal(&reached_then) {
+        return Err(refusal);
     }
     match run.into_record() {
         KeyValueRecord::Recorded { set, .. } => Ok(KeyValueRecord::Recorded {
@@ -323,7 +414,8 @@ fn state_name(record: &KeyValueRecord) -> &'static str {
 /// and long-line files, then the over-limit, generated, build output, vendored and lockfiles by
 /// the same reader, ceilings and budgets as the run's secret search
 /// ([`super::record_unread_files`]). Refuses, reading nothing into the record, when the
-/// exclusion list now leaves out a file the inspection read (`excluded_then`).
+/// exclusion list now leaves out a file the inspection read (`excluded_then`). Returns how far
+/// the walk reached, for the comparison with the inspection's.
 async fn read_repo(
     run: &mut RunKeyValues,
     repo: &str,
@@ -331,7 +423,7 @@ async fn read_repo(
     scope: &ScanScope,
     excluded_then: &SavedExclusions,
     used: &mut (u64, u64),
-) -> Result<(), BackfillRefusal> {
+) -> Result<WalkReach, BackfillRefusal> {
     let repo_scope = scope.for_repo(repo);
     let excluded_then = excluded_then.clone();
     let part = run.part();
@@ -384,7 +476,7 @@ async fn read_repo(
     run.record_files(repo, &extracted.long_line_contents);
     run.merge(part);
     *used = spent;
-    Ok(())
+    Ok(WalkReach::of_walk(&extracted))
 }
 
 #[cfg(test)]

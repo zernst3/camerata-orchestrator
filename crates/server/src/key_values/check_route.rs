@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
-use super::backfill::{self, BackfillSource, SavedExclusions};
+use super::backfill::{self, BackfillSource, SavedExclusions, WalkReach};
 use super::KeyValueRecord;
 use crate::AppState;
 
@@ -165,7 +165,14 @@ pub(crate) async fn check_key_values(
         .collect();
     let started_at = report.provenance.started_at.clone();
     let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let record = match backfill::check_saved_inspection(sources, &scope, at).await {
+    let record = match backfill::check_saved_inspection(
+        sources,
+        &scope,
+        WalkReach::saved(report.ledger.input()),
+        at,
+    )
+    .await
+    {
         Ok(record) => record,
         Err(refusal) => {
             tracing::info!(

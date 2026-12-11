@@ -1,6 +1,7 @@
-//! The key-value check's guards (#1005 review round 1): a project's exclusion list that now
-//! leaves out a file the inspection read refuses the check, and every refusal the route and the
-//! check make is held by a test that writes nothing. Every value is made up at runtime by
+//! The key-value check's guards (#1005 review rounds 1 and 2): a project's exclusion list (or
+//! `CAMERATA_SCAN_EXCLUDE_DIRS`) that now leaves out a file the inspection read or searched
+//! refuses the check, and every refusal the route and the check make is held by a test that
+//! writes nothing. Every value is made up at runtime by
 //! `camerata_secrets::fixtures`; a failing assertion never prints text that may hold one.
 
 use axum::http::StatusCode;
@@ -371,4 +372,161 @@ async fn an_earlier_inspection_with_no_record_is_refused_without_the_offer() {
         ),
         "the sentence does not say why: {message}"
     );
+}
+
+// ── Round 2: files the walk leaves out without naming them ────────────────────────────────────
+
+/// The saved inspection read `files_read` files and its secret search met `edit`'s counts of
+/// build output, vendored files and lockfiles (and ran).
+fn reached_then(
+    saved: &Saved,
+    files_read: usize,
+    edit: impl FnOnce(&mut crate::scan_ledger::SecretOnlyTotals),
+) {
+    resave(saved, |report| {
+        let mut input = report.ledger.input().clone();
+        input.files_scanned = files_read;
+        input.skipped_totals.secret_only.ran = true;
+        edit(&mut input.skipped_totals.secret_only);
+        report.ledger.record_input(input);
+    });
+}
+
+/// The check refused for the whole inspection (no repository to blame, as the saved counts are
+/// the inspection's): 422, `problem` said, nothing written in memory or on disk, the export
+/// still refused.
+async fn assert_whole_refusal_and_nothing_written(saved: &Saved, problem: &str) {
+    let before = saved_file(saved);
+    let (status, body) = saved.check().await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the check answered: {body}"
+    );
+    let answer: serde_json::Value = serde_json::from_str(&body).expect("json");
+    let message = answer["message"].as_str().expect("a message");
+    assert!(
+        message.contains(problem),
+        "the sentence does not say `{problem}`: {message}"
+    );
+    assert!(
+        saved_file(saved) == before,
+        "the saved inspection file changed"
+    );
+    assert_eq!(
+        state_of(&saved.record()),
+        "saved before recording",
+        "a record was written"
+    );
+    let (status, _) = saved.triage_log().await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the export passed"
+    );
+}
+
+/// What to do when the check reaches fewer files than the inspection did.
+const PUT_BACK: &str = "take the patterns added since the inspection off the project's exclusion \
+                        list, or put CAMERATA_SCAN_EXCLUDE_DIRS back as it was if it changed, and \
+                        try again";
+
+/// A source map holding the key, and nothing else under `dist/`.
+fn a_source_map_with_a_key(seed: u64) -> Vec<(&'static str, String)> {
+    let key = wallet_hex_key(seed);
+    vec![
+        ("package.json", "{\"name\":\"acme-chain-donations\"}\n".to_string()),
+        (
+            "dist/app.js.map",
+            format!(
+                "{{\"version\":3,\"sources\":[\"signer.ts\"],\"sourcesContent\":[\"const signer = \\\"{key}\\\";\"]}}\n"
+            ),
+        ),
+    ]
+}
+
+/// The inspection searched a source map; the folder is put on the exclusion list afterwards.
+/// The walk drops the map without naming it (a source map is neither read nor a type the
+/// inspection lists), so only the class's count can tell.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_source_map_the_inspection_searched_and_the_list_now_leaves_out_refuses() {
+    let saved = Saved::new(&a_source_map_with_a_key(61));
+    reached_then(&saved, 0, |t| t.generated.files = 1);
+    exclude(&saved, &["chain-donations/dist/**"]);
+    assert_whole_refusal_and_nothing_written(
+        &saved,
+        &format!(
+            "The key-value check could not run: it now reaches fewer generated files (by name or folder) than the inspection \
+             searched (1 then, 0 now); {PUT_BACK}"
+        ),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_lockfile_the_inspection_searched_and_the_list_now_leaves_out_refuses() {
+    let key = wallet_hex_key(62);
+    let saved = Saved::new(&[
+        (
+            "package.json",
+            "{\"name\":\"acme-chain-donations\"}\n".to_string(),
+        ),
+        (
+            "yarn.lock",
+            format!("# yarn lockfile v1\n\nsigner-key \"{key}\"\n"),
+        ),
+    ]);
+    reached_then(&saved, 0, |t| t.lockfile.files = 1);
+    exclude(&saved, &["chain-donations/yarn.lock"]);
+    assert_whole_refusal_and_nothing_written(
+        &saved,
+        &format!(
+            "The key-value check could not run: it now reaches fewer lockfiles than the inspection searched (1 then, 0 now); \
+             {PUT_BACK}"
+        ),
+    )
+    .await;
+}
+
+/// The guard twin: the map was left out then (the inspection met none of the class) and is still
+/// left out now. Nothing the inspection searched is missing, so the check goes ahead.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_source_map_left_out_then_and_now_lets_the_check_through() {
+    let saved = Saved::new(&a_source_map_with_a_key(63));
+    reached_then(&saved, 0, |t| t.generated.files = 0);
+    exclude(&saved, &["chain-donations/dist/**"]);
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    assert_eq!(state_of(&saved.record()), "recorded", "no record was made");
+}
+
+/// `CAMERATA_SCAN_EXCLUDE_DIRS` read at walk time: naming the key file's folder now makes every
+/// file under it noise, so the walk reads fewer files than the inspection read.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_folder_named_by_the_scan_exclude_env_now_refuses() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(64)));
+    let _clear = camerata_test_env::EnvGuard::remove("CAMERATA_SCAN_EXCLUDE_DIRS");
+    let scope = crate::onboard::scope::ScanScope::none().for_repo(REPO);
+    let read_then = crate::onboard::files::read_local_repo_files(&saved.checkout, &scope)
+        .expect("the walk")
+        .files
+        .len();
+    assert!(read_then >= 1, "the inspection read the key file");
+    reached_then(&saved, read_then, |_| {});
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_SCAN_EXCLUDE_DIRS", "payout");
+    assert_whole_refusal_and_nothing_written(
+        &saved,
+        &format!(
+            "The key-value check could not run: it now reads fewer files than the inspection read ({read_then} then, {} now); \
+             {PUT_BACK}",
+            read_then - 1
+        ),
+    )
+    .await;
 }
