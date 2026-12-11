@@ -167,6 +167,24 @@ impl ReviewApi {
     }
 }
 
+impl ReviewApi {
+    /// The reads of the Queue's rows (#936): of the inspection `inspection_id` when the scan
+    /// answer names one (`inspection=`), so a newer inspection of the same run never answers for
+    /// these rows; else pinned to the saved run `run_id` ([`Self::http_for_run`]), for a report
+    /// saved before the scan answer carried its inspection; else the latest's.
+    pub fn http_for_rows(
+        base: &str,
+        project_id: String,
+        inspection_id: Option<&str>,
+        run_id: Option<&str>,
+    ) -> Self {
+        match inspection_id.filter(|i| !i.is_empty()) {
+            Some(inspection) => Self::http_for(base, project_id, Some(inspection)),
+            None => Self::http_for_run(base, project_id, run_id),
+        }
+    }
+}
+
 impl PartialEq for ReviewApi {
     /// Two handles are equal when they share the same source, so a context value does not
     /// re-render its readers on every parent render.

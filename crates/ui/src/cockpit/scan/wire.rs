@@ -551,6 +551,11 @@ pub(in crate::cockpit) struct ScanReportView {
     /// not be saved.
     #[serde(default)]
     pub run_id: Option<String>,
+    /// The inspection this report was recorded as (`insp-...`, #936). One saved run can be
+    /// recorded more than once ("Run what remains"), so the Queue reads its Tasks by this, not by
+    /// `run_id`. `None` for a scan that was not recorded and for a report saved before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_id: Option<String>,
     #[serde(default)]
     pub repos: Vec<String>,
     #[serde(default)]

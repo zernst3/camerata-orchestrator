@@ -234,6 +234,10 @@ mod order_preset_followup_tests;
 #[cfg(test)]
 mod task_view_tests;
 
+/// #936: the results screen's Queue reads the Tasks of its own inspection, again on a new report.
+#[cfg(test)]
+mod queue_tasks_screen_tests;
+
 /// "Run what remains" after a scan run from the screen: every scan is a saved job, the saved id
 /// enables the button and a click fetches the plan.
 #[cfg(test)]

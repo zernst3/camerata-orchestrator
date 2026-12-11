@@ -608,8 +608,16 @@ pub(crate) async fn get_export_gate(
 
 /// `GET /api/projects/:id/review/tasks` (#936): the Tasks the client package draws and the Task
 /// each row is in. The corpus is read as the export gate reads it, so a rule's severity bound
-/// agrees with the package. `run_id` may name the inspection or the run its report came from
-/// (`ScanReport::run_id`), the one id the results screen's Queue holds.
+/// agrees with the package.
+///
+/// The results screen names its rows' inspection with `inspection=<id>` (the scan answer's
+/// `inspection_id`), so it reads that inspection's own Tasks even after a newer one landed from
+/// another window or the command line. `run_id` pins the read as on every review route; for a
+/// report saved before the scan answer carried its inspection id, it may also name the saved run
+/// the report came from (`ScanReport::run_id`), which stands for the inspection served only when
+/// that is the one inspection recorded for the run. A run recorded more than once ("Run what
+/// remains", a second import) does not say which, so the read is refused (`run_changed`) rather
+/// than answered with the newer inspection's Tasks.
 pub(crate) async fn get_tasks(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -620,11 +628,10 @@ pub(crate) async fn get_tasks(
         // An unknown id is refused below, before anything is composed.
         _ => (None, None),
     };
-    // The Queue on the results screen knows its rows' run by the run id its report carries, not
-    // by the inspection's id: either names the inspection served, so the read is pinned to the
-    // rows' run and a newer run is refused (`run_changed`) rather than answered with its Tasks.
     let wanted = match (q.run_id.as_deref(), &shown_id, &shown_run) {
-        (Some(w), Some(inspection), Some(run)) if !w.is_empty() && w == run => {
+        (Some(w), Some(inspection), Some(run))
+            if !w.is_empty() && w == run && recorded_once(&state, &id, run) =>
+        {
             Some(inspection.as_str())
         }
         (w, _, _) => w,
@@ -638,6 +645,12 @@ pub(crate) async fn get_tasks(
         corpus.as_ref(),
         |c, _| Json(&*c.tasks()).into_response(),
     )
+}
+
+/// Whether exactly one inspection of the project was recorded from the saved run `run_id`, so
+/// the run's id names that inspection and no other (#936).
+fn recorded_once(state: &AppState, project_id: &str, run_id: &str) -> bool {
+    state.inspections.count_run(project_id, run_id) == 1
 }
 
 /// `GET /api/projects/:id/review/settings`.

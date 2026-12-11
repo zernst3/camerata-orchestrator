@@ -63,6 +63,49 @@ async fn the_queue_reads_its_tasks_pinned_to_the_run_on_screen() {
     assert!(read.is_ok(), "the read names the run: {read:?}");
 }
 
+/// #936: the Queue's rows name their inspection (the scan answer's `inspection_id`), so the read
+/// is of that inspection (`inspection=`), not of its run, which a newer inspection of the same
+/// run answers for. Without an inspection id (a report saved before it) the read is pinned to
+/// the run.
+#[tokio::test]
+async fn the_queue_reads_the_tasks_of_its_inspection_by_its_id() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review/tasks"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(camerata_api_types::review_view::ReviewTasksView::default()),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    let own = ReviewApi::http_for_rows(
+        &server.uri(),
+        "p1".to_string(),
+        Some("insp-1"),
+        Some("run-1"),
+    );
+    assert!(own.reads.tasks().await.is_ok());
+    let legacy = ReviewApi::http_for_rows(&server.uri(), "p1".to_string(), Some(""), Some("run-1"));
+    assert!(legacy.reads.tasks().await.is_ok());
+    let asked: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.url.query().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(
+        asked[0], "inspection=insp-1",
+        "by the inspection only: {asked:?}"
+    );
+    assert_eq!(
+        asked[1], "run_id=run-1",
+        "a report with no inspection id: {asked:?}"
+    );
+}
+
 /// No run, or a blank one, pins nothing: the read is the latest's, as before.
 #[tokio::test]
 async fn a_queue_with_no_run_reads_the_latest_tasks() {

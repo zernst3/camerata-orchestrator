@@ -146,6 +146,21 @@ struct TaskSource {
     fail: bool,
     /// Reads refused before the first answer, when `fail` is not set.
     refusals: std::cell::Cell<usize>,
+    /// Every answer after the first is [`later_tasks_view`], as when the report was replaced.
+    grows: bool,
+}
+
+/// The Tasks after the report on screen was replaced: the row in no Task before (`CONV-1`) is
+/// now in a Task of its own.
+fn later_tasks_view() -> ReviewTasksView {
+    let mut view = tasks_view();
+    view.tasks.push(ReviewTask {
+        id: "t-conv".to_string(),
+        title: "Name the conventions".to_string(),
+        severity: "medium".to_string(),
+        rows: vec![finding_key(&rows()[4])],
+    });
+    view
 }
 
 /// The reason the failing source gives.
@@ -184,12 +199,18 @@ impl ReviewSource for TaskSource {
         self.inner.settings()
     }
     fn tasks(&self) -> SourceFuture<'_, ReviewTasksView> {
+        let asked = ASKED.with(|a| {
+            a.set(a.get() + 1);
+            a.get()
+        });
         let refuse = self.fail || self.refusals.get() > 0;
         self.refusals.set(self.refusals.get().saturating_sub(1));
         Box::pin(std::future::ready(if refuse {
             Err(ReviewSourceError {
                 message: REFUSAL.to_string(),
             })
+        } else if self.grows && asked > 1 {
+            Ok(later_tasks_view())
         } else {
             Ok(tasks_view())
         }))
@@ -198,6 +219,10 @@ impl ReviewSource for TaskSource {
 
 thread_local! {
     static PRESET: RefCell<Option<Signal<OrderPreset>>> = const { RefCell::new(None) };
+    /// The generation of the report the mounted table is given.
+    static EPOCH: RefCell<Option<Signal<u64>>> = const { RefCell::new(None) };
+    /// How many times the mounted table asked for the Tasks.
+    static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn app() -> Element {
@@ -214,7 +239,16 @@ fn failing_twice_app() -> Element {
     table(false, 2)
 }
 
+/// A table on the saved run `run-1` whose report is replaced while it is mounted.
+fn replaced_report_app() -> Element {
+    table_with(false, 0, true)
+}
+
 fn table(fail: bool, refusals: usize) -> Element {
+    table_with(fail, refusals, false)
+}
+
+fn table_with(fail: bool, refusals: usize, grows: bool) -> Element {
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<FindingView>));
     let request = use_signal(|| Option::<String>::None);
@@ -224,12 +258,15 @@ fn table(fail: bool, refusals: usize) -> Element {
             inner: FixtureReviewSource::base(),
             fail,
             refusals: std::cell::Cell::new(refusals),
+            grows,
         }),
         writes: Rc::new(RecordingWrites::default()),
     });
     let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
     let preset = use_signal(|| OrderPreset::Curated);
     PRESET.with(|p| *p.borrow_mut() = Some(preset));
+    let epoch = use_signal(|| 0_u64);
+    EPOCH.with(|e| *e.borrow_mut() = Some(epoch));
     rsx! {
         FindingsTable {
             findings: rows(),
@@ -239,6 +276,8 @@ fn table(fail: bool, refusals: usize) -> Element {
             dispositions,
             order_preset: preset,
             project_id: "acme-portal".to_string(),
+            run_id: grows.then(|| "run-1".to_string()),
+            rows_epoch: epoch(),
         }
     }
 }
@@ -455,4 +494,40 @@ async fn trying_again_after_a_failed_read_shows_the_tasks() {
     assert_eq!(h.len(), 3, "the Tasks after the second read: {h:?}");
     assert!(h[0].contains("Remove the hardcoded key"), "{h:?}");
     assert!(h.iter().all(|x| !x.contains("could not be read")), "{h:?}");
+}
+
+/// The report on screen is replaced while the table is mounted, on the same saved run (the
+/// alternatives rescan amends the inspection in place): the table reads the Tasks again, and a
+/// row the new answer places in a Task shows it, not "No Task".
+#[tokio::test(flavor = "current_thread")]
+async fn a_replaced_report_on_the_same_run_reads_the_tasks_again() {
+    ASKED.with(|a| a.set(0));
+    let mut vdom = VirtualDom::new(replaced_report_app);
+    vdom.rebuild_in_place();
+    pump(&mut vdom, 300).await;
+    set_preset(&vdom, OrderPreset::CriticalFirst);
+    pump(&mut vdom, 300).await;
+    assert_eq!(ASKED.with(std::cell::Cell::get), 1, "asked once on mount");
+    let cells = task_cells(&dioxus_ssr::render(&vdom));
+    assert!(
+        !cells.iter().any(|c| c == "Name the conventions"),
+        "{cells:?}"
+    );
+
+    // The next generation of the report, on the same run.
+    vdom.in_runtime(|| {
+        let mut e = EPOCH.with(|e| e.borrow().expect("mounted"));
+        e += 1;
+    });
+    pump(&mut vdom, 300).await;
+    assert_eq!(
+        ASKED.with(std::cell::Cell::get),
+        2,
+        "asked again for the replaced report"
+    );
+    let cells = task_cells(&dioxus_ssr::render(&vdom));
+    assert!(
+        cells.iter().any(|c| c == "Name the conventions"),
+        "the row the new answer places shows its Task: {cells:?}"
+    );
 }

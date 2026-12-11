@@ -98,8 +98,8 @@ fn by_task_groups_the_queue_under_the_servers_tasks_and_switches_back() {
     assert!(stack.js_bool(
         "document.querySelector('.queue-by-task').getAttribute('aria-pressed') === 'true'"
     ));
-    // The Queue reads its Tasks pinned to the run its rows are from, so a newer run's Tasks are
-    // refused (`run_changed`) and never applied to these rows.
+    // The Queue reads the Tasks of the inspection its rows are, named by the id the scan answer
+    // carries (`inspection_id`), so a newer inspection of the same run never answers for them.
     let reads: Vec<String> = stack
         .requests()
         .into_iter()
@@ -108,8 +108,8 @@ fn by_task_groups_the_queue_under_the_servers_tasks_and_switches_back() {
         .collect();
     assert!(!reads.is_empty(), "anti-vacuity: the app read the Tasks");
     assert!(
-        reads.iter().all(|t| t.contains("run_id=")),
-        "every Tasks read names its run: {reads:?}"
+        reads.iter().all(|t| t.contains("inspection=insp-")),
+        "every Tasks read names its inspection: {reads:?}"
     );
     assert!(
         stack.js_bool("T.count('.queue-split-table .queue-hdr-rule') === 0"),

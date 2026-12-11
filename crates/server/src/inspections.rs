@@ -124,6 +124,8 @@ impl InspectionEntry {
     /// (it needs the existing list to stay unique); this leaves it empty.
     pub fn from_report(project_id: &str, mut report: ScanReport, kind: InspectionKind) -> Self {
         report.normalize_loaded();
+        // The entry's id names it; the sealed report never carries one (#936).
+        report.inspection_id = None;
         let p = &report.provenance;
         Self {
             id: String::new(),
@@ -326,6 +328,16 @@ impl InspectionStore {
             .cloned()
     }
 
+    /// How many of the project's entries were recorded from the saved run `run_id`, counted
+    /// under the lock without copying a report (#936: the Tasks route reads it on every read).
+    pub fn count_run(&self, project_id: &str, run_id: &str) -> usize {
+        self.lock().get(project_id).map_or(0, |list| {
+            list.iter()
+                .filter(|e| e.report.run_id.as_deref() == Some(run_id))
+                .count()
+        })
+    }
+
     /// Replace the report of the entry `entry_id` in place, keeping its id and its place in the
     /// list, and refresh the fields copied from the report. How an import of a rechecked run
     /// replaces the earlier import of the same run. `Ok(false)` when no entry has that id.
@@ -335,6 +347,7 @@ impl InspectionStore {
         mut report: ScanReport,
     ) -> Result<bool, std::io::Error> {
         report.normalize_loaded();
+        report.inspection_id = None;
         let mut guard = self.lock();
         for (project_id, list) in guard.iter_mut() {
             let Some(entry) = list.iter_mut().find(|e| e.id == entry_id) else {
@@ -440,6 +453,7 @@ impl InspectionStore {
         mut report: ScanReport,
     ) -> Result<bool, std::io::Error> {
         report.normalize_loaded();
+        report.inspection_id = None;
         self.update_latest(project_id, |e| {
             e.report = report;
             e.amended = true;

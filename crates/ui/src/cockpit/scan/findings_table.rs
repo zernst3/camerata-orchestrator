@@ -727,6 +727,17 @@ pub(in crate::cockpit) fn FindingsTable(
     /// rows. `None` reads the latest's.
     #[props(default)]
     run_id: Option<String>,
+    /// The inspection these rows are from (the scan answer's `inspection_id`, #936). When set,
+    /// the Tasks are read by it (`inspection=`), so a newer inspection of the same run, landed
+    /// from another window or the command line, never answers for these rows. `None` (a report
+    /// saved before the field) falls back to `run_id`.
+    #[props(default)]
+    inspection_id: Option<String>,
+    /// The generation of the report on screen (#936): the results view counts each time its
+    /// report is replaced. A new generation reads the Tasks again even when the inspection did
+    /// not change (the alternatives rescan amends it in place, so its Tasks can change).
+    #[props(default)]
+    rows_epoch: u64,
     /// The tally over every Queue row (`TriageModel::counts`), taken once by the results view
     /// (which already needs it for the sub-tabs and the Process gate) and drawn as the progress
     /// strip above the table. `None` draws no strip.
@@ -1198,33 +1209,39 @@ pub(in crate::cockpit) fn FindingsTable(
     // no longer be the run's (a refusal of an earlier run reads `run_changed`). The next good read
     // clears it.
     // A table under a review shell reads through the shell's handle; one on its own builds a
-    // handle pinned to the run its rows are from, again when that run or the project changes.
+    // handle for the inspection its rows are from (by its id, else pinned to their saved run),
+    // again when that inspection, run or project changes. Each comes with the report's
+    // generation, so a replaced report on screen asks again whatever handle it reads through.
     let shared_api = try_use_context::<camerata_ui::review_io::ReviewApi>();
     let task_api = use_memo(use_reactive(
-        (&run_id, &project_id),
-        move |(run_id, project_id)| {
-            shared_api.clone().or_else(|| {
+        (&inspection_id, &run_id, &project_id, &rows_epoch),
+        move |(inspection_id, run_id, project_id, rows_epoch)| {
+            let api = shared_api.clone().or_else(|| {
                 (!project_id.is_empty()).then(|| {
-                    camerata_ui::review_io::ReviewApi::http_for_run(
+                    camerata_ui::review_io::ReviewApi::http_for_rows(
                         &crate::bff_base(),
                         project_id,
+                        inspection_id.as_deref(),
                         run_id.as_deref(),
                     )
                 })
-            })
+            });
+            (api, rows_epoch)
         },
     ));
     let mut tasks_read = use_signal(|| Option::<TaskIndex>::None);
-    // The handle the Tasks were last asked of: a new one (a new run) asks again whatever the cut.
-    let mut tasks_asked = use_signal(|| Option::<Option<camerata_ui::review_io::ReviewApi>>::None);
+    // The handle and generation the Tasks were last asked for: a new one (a new inspection, or
+    // a replaced report) asks again whatever the cut.
+    let mut tasks_asked =
+        use_signal(|| Option::<(Option<camerata_ui::review_io::ReviewApi>, u64)>::None);
     use_effect(move || {
         let preset = order_preset();
-        let api = task_api();
-        if tasks_asked.peek().as_ref() == Some(&api) && preset != OrderPreset::ByTask {
+        let asked = task_api();
+        if tasks_asked.peek().as_ref() == Some(&asked) && preset != OrderPreset::ByTask {
             return;
         }
-        tasks_asked.set(Some(api.clone()));
-        let Some(api) = api else { return };
+        tasks_asked.set(Some(asked.clone()));
+        let (Some(api), _) = asked else { return };
         spawn(async move {
             let index = match api.reads.tasks().await {
                 Ok(view) => TaskIndex::of(view),

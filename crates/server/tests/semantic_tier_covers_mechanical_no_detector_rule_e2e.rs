@@ -158,6 +158,7 @@ fn minimal_report(
 ) -> ScanReport {
     ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),

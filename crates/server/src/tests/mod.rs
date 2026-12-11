@@ -57,6 +57,7 @@ fn arm_rule(id: &str, scope: &str, repos: &[&str]) -> crate::arm::ArmRule {
 fn make_scan_report(rule_id: &str) -> crate::onboard::ScanReport {
     crate::onboard::ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),

@@ -1228,6 +1228,14 @@ pub struct ScanReport {
     /// be saved, and for a report written before runs were saved.
     #[serde(default)]
     pub run_id: Option<String>,
+    /// The inspection this report was recorded as (`InspectionEntry::id`, `insp-...`), on the
+    /// copy the screen is given (#936): the job's answer, the last scan and the draft adopted
+    /// from it. One saved run can be recorded as several inspections ("Run what remains" records
+    /// each attempt), so the screen names its rows by this, not by [`Self::run_id`]. `None` for
+    /// a scan that was not recorded (a gated or blocked one) and for a report saved before this
+    /// field. Never stored inside the sealed report: the entry's own id is the record of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection_id: Option<String>,
     /// The review tree: category, rule, sub-group, then the sites ([`crate::review_tree`]). Built
     /// from the rows wherever a report becomes final ([`Self::assign_site_keys`]), so it is
     /// sealed with them and stored in the inspection entry. `None` only on a report that never
@@ -1508,6 +1516,7 @@ impl ScanReport {
         Self {
             run_id: None,
             tree: None,
+            inspection_id: None,
             repos: repos.to_vec(),
             stacks: Vec::new(),
             files_scanned: 0,
@@ -1554,6 +1563,7 @@ impl ScanReport {
         Self {
             run_id: None,
             tree: None,
+            inspection_id: None,
             repos: repos.to_vec(),
             stacks: Vec::new(),
             files_scanned: 0,

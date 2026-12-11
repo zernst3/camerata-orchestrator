@@ -1249,10 +1249,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    header, and every decision stays on the rows, with the same keys and buttons as in any other
    cut. A row confirmed or saved as tech debt is still in its Task, so a Task's count in the
    Unresolved tab can be smaller than its ticket's place count. The Tasks are read from the app's
-   server when the table opens and each time **By Task** is chosen, so they follow the decisions
-   made since. Until they are read the column says **Not read yet** and the view shows one group,
-   **Tasks not read yet**, rather than guess. If the server cannot answer (for example because a
-   newer inspection replaced the one on screen), the column says **Could not read** and the view
+   server when the table opens, each time **By Task** is chosen and each time the results on
+   screen are replaced (after **Run what remains**, say), so they follow the decisions made since.
+   They are the Tasks of the inspection on screen, even when a newer inspection of the same run was
+   made in another window or from the command line. Until they are read the column says **Not read
+   yet** and the view shows one group, **Tasks not read yet**, rather than guess. If the server
+   cannot answer (for example because the inspection on screen was saved by an older version and a
+   newer inspection of its run came after it), the column says **Could not read** and the view
    shows one group that says why: **Tasks could not be read:** the reason, then **Press By Task to
    try again.** A press of **By Task** then reads the Tasks again and stays in the view; once they
    are read the Task groups come back.
