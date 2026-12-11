@@ -93,6 +93,10 @@ mod coverage_note_repos;
 #[path = "clickthrough/anchor.rs"]
 mod anchor;
 
+/// #488: framework references on each finding, read from the package the Export button saves.
+#[path = "clickthrough/framework_refs.rs"]
+mod framework_refs;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

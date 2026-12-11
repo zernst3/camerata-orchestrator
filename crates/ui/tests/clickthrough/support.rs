@@ -393,6 +393,9 @@ fn pump_requests(
 pub struct Seed {
     variant: &'static str,
     setup: Option<fn(&SeededProject)>,
+    /// Writes the rule library the seed loads into the folder it is given, in place of the
+    /// bundled one (`CAMERATA_CORPUS_PATH`). The inspection's rule snapshot is that library.
+    rules: Option<fn(&Path)>,
 }
 
 // The seeds are named like the variants they were before a story could add its own.
@@ -412,14 +415,25 @@ impl Seed {
         Self {
             variant: name,
             setup: None,
+            rules: None,
         }
     }
 
     /// The same, with `setup` run once the server is up and before the page opens.
     pub const fn then(self, setup: fn(&SeededProject)) -> Self {
         Self {
-            variant: self.variant,
             setup: Some(setup),
+            ..self
+        }
+    }
+
+    /// The same, seeded from the rule library `rules` writes into the folder it is given (#488):
+    /// the seeded inspection's rule snapshot holds those rules.
+    #[allow(dead_code)]
+    pub const fn with_rules(self, rules: fn(&Path)) -> Self {
+        Self {
+            rules: Some(rules),
+            ..self
         }
     }
 }
@@ -721,7 +735,13 @@ impl Stack {
         let data_dir = data.path().join("seed");
         let state_dir = data.path().join("state");
 
-        let seeded = Command::new(camerata)
+        let mut seed_command = Command::new(camerata);
+        if let Some(write) = seed.rules {
+            let rules = work.path().join("rules");
+            write(&rules);
+            seed_command.env("CAMERATA_CORPUS_PATH", &rules);
+        }
+        let seeded = seed_command
             // No test downloads (#587): every Camerata binary a test starts runs offline.
             .env("CAMERATA_OFFLINE", "1")
             .args(["seed-review"])
