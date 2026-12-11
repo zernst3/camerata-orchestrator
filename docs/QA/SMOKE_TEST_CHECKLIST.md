@@ -73,25 +73,35 @@ is not empty is refused: "... is not empty. Seed into a new folder, or pass --fo
 | `clean` | Acme Portal | The base with every held row released: the release gate refuses nothing. |
 | `pack` | Acme (`acme/agent-pack-sample`) | The agent pack's client project, on a client engagement, with one sealed and released inspection. |
 
-**S-3. Start the server on one seed.** It listens on `127.0.0.1:8787`, where the app looks. Run it
-with no provider key in its environment and the keychain off, so no paid call can happen by
-accident:
+**S-3. Start the server on one seed.** It listens on `127.0.0.1:8787`, where the app looks. The
+server and the app must share the data folder and the state folder, or the app refuses to attach
+("This app and the server on its address use different data folders"), so set both for the whole
+shell. Leave every provider key out and the keychain off, so no paid call can happen by accident:
 
 ```bash
-env -u ANTHROPIC_API_KEY -u OPENROUTER_API_KEY -u OPENAI_API_KEY CAMERATA_NO_KEYCHAIN=1 CAMERATA_DATA_DIR="$SMOKE/base" target/debug/camerata-server
+export CAMERATA_DATA_DIR="$SMOKE/base" CAMERATA_STATE_DIR="$SMOKE/base/state" CAMERATA_NO_KEYCHAIN=1
 ```
 
-To switch seeds, stop the server and start it again with another `CAMERATA_DATA_DIR`.
+```bash
+env -u ANTHROPIC_API_KEY -u OPENROUTER_API_KEY -u OPENAI_API_KEY target/debug/camerata-server
+```
+
+To switch seeds, stop the server and the app, export the two folders of another seed and start
+both again.
 
 **S-4. Open the app.**
 
-- **Agent (Chrome):** `target/debug/camerata-ui liveview --app --port 8790` prints
+- **Agent (Chrome), the whole app:** in the same shell,
+  `target/debug/camerata-ui liveview --app --port 8790` prints
   `liveview listening on http://127.0.0.1:8790`; open that address. File dialogs and the clipboard
   go through the recording platform: script a folder pick with `POST /__platform/script` and read
-  what the app asked with `GET /__platform/calls` (`crates/ui/src/liveview.rs`). For the review
-  lanes alone, `liveview --project <project id> --port 8791` serves them, and its page takes
-  `?inspection=<id>`.
-- **Owner (desktop):** `CAMERATA_DATA_DIR="$SMOKE/base" cargo run -p camerata-ui`.
+  what the app asked with `GET /__platform/calls` (`crates/ui/src/liveview.rs`).
+- **Agent (Chrome), the review mount:** `target/debug/camerata-ui liveview --project proj-1 --port 8791`
+  serves the seed's review lanes and export panel at `http://127.0.0.1:8791/`; its page takes
+  `?inspection=<id>`. Use it for the seed items of Review and Export: on 2026-12-11 (`5b2c0667`)
+  the whole app's Inspection screen did not list a seed's inspection (the project card reads "NOT
+  YET ONBOARDED"), so the seeded review is reached here.
+- **Owner (desktop):** `cargo run -p camerata-ui` in the same shell.
 
 **S-5. Copy a sample out of the checkout before you browse to it.** A folder inside the
 camerata-orchestrator checkout is part of that repository, so Inspection refuses it (#788, item
@@ -123,8 +133,9 @@ recorded judgments instead; by hand, deterministic only is the zero-token path.
 - **Steps:** Open the app. On the Projects home open **Acme Portal**. Click each nav tab in turn:
   **Inspection**, **Governed Development**, **Rules**, **Routines**, **Repository Workspace**,
   **Design Canvas**, **Docs**, **Settings**, then **← Projects**.
-- **You should see:** the Projects home lists Acme Portal; every tab draws its screen with no error
-  toast and no endless "Loading..."; the usage meter sits at the right of the nav row.
+- **You should see:** the Projects home lists Acme Portal ("1 repo(s)", "NOT YET ONBOARDED") with
+  **Open**; every tab draws its screen with no error toast and no endless "Loading..."; the usage
+  meter sits at the right of the nav row.
 - [ ] Pass
 - Problem: ______
 
@@ -312,14 +323,15 @@ recorded judgments instead; by hand, deterministic only is the zero-token path.
 
 ## 2. Review
 
-The lanes are **Tree**, **Escalations**, **Engine Check**, **Flat view** and **Settings**. The new
-AI lane (#759) has not landed: see [Cannot be smoked yet](#cannot-be-smoked-yet).
+The lanes are **Tree**, **Escalations**, **Engine Check**, **Flat view** and **Settings**. Items on a
+seed open in the review mount (S-4). The new AI lane (#759) has not landed: see
+[Cannot be smoked yet](#cannot-be-smoked-yet).
 
 ### R-1. The progress strip counts Tasks (#703, bug cluster D)
 - **Seed:** `base`. **Tags:** Zero-token.
-- **Steps:** Open Acme Portal, **Inspection**, **Review**. Click each lane tab.
-- **You should see:** the progress strip says "N Tasks to do: ..., covering M Fixes" on every tab,
-  never "Fixes to do".
+- **Steps:** Open the review mount (S-4). Click each lane tab.
+- **You should see:** the progress strip says "4 Tasks to do: 2 critical and 2 high, covering 4
+  Fixes" on every tab, never "Fixes to do".
 - [ ] Pass
 - Problem: ______
 
@@ -363,7 +375,8 @@ AI lane (#759) has not landed: see [Cannot be smoked yet](#cannot-be-smoked-yet)
 - Problem: ______
 
 ### R-5. Queue group headers on chorale 0.3.0 (#800)
-- **Seed:** `base`. **Tags:** Zero-token.
+- **Seed:** the project of PI-5 after its zero-token inspection (the Queue is on the whole app's
+  results screen, which a seed does not reach). **Tags:** Zero-token.
 - **Steps:** Open the results, **Queue** tab. (1) Read each rule's header. (2) Switch the order to
   **By file**, open a file group, put the cursor on a row and press `G`, then `Esc`. (3) Click
   **Option**, press `Esc`; reopen it and click outside; scroll a header to the bottom of the window
@@ -410,8 +423,8 @@ AI lane (#759) has not landed: see [Cannot be smoked yet](#cannot-be-smoked-yet)
 
 ### E-1. Export product and the Key terms diagram (#743, #752, #780)
 - **Seed:** `clean`. **Tags:** Zero-token (needs Typst on the path for the PDF).
-- **Steps:** Open Acme Portal, **Inspection**, the results. Click **Export product (ZIP: PDF +
-  Excel + JSON)** and save. Open the ZIP: the PDF's Key terms page, its cover, the workbook's
+- **Steps:** Open the review mount (S-4). Click **Export product (ZIP: PDF + Excel + JSON)** and
+  save. Open the ZIP: the PDF's Key terms page, its cover, the workbook's
   Glossary sheet and any sheet footer.
 - **You should see:** "Product export saved."; the Key terms page has the small diagram (a Task
   holding its Fixes, each Fix its problems, each problem at one place) with the report's own counts
@@ -423,9 +436,10 @@ AI lane (#759) has not landed: see [Cannot be smoked yet](#cannot-be-smoked-yet)
 
 ### E-2. Export blocked lists held work (base seed)
 - **Seed:** `base`. **Tags:** Zero-token.
-- **Steps:** Open the results and look at the export panel. Click **Show them**.
-- **You should see:** "Export blocked: N held rows need a decision" and the held work listed by
-  Fix, in one tree; the export does not run.
+- **Steps:** Open the review mount (S-4) and look at the export panel under the lanes. Click
+  **Show them**.
+- **You should see:** "Export blocked: 7 held rows need a decision (all are in Review)." and the
+  held work listed by Fix, in one tree; the export does not run.
 - [ ] Pass
 - Problem: ______
 
@@ -558,8 +572,9 @@ screen, **Governed Development**, and the client engagement refusals around it.
 
 ## 6. Limits
 
-**Settings**, **This project**, **Limits**: four buttons, **Run limits**, **Effort**, **Context per
-role** and **Review table** (USER_GUIDE section 17, Limits).
+**Settings**, **This project**, **Limits** (USER_GUIDE section 17): open a project and click
+**Settings**; the project's sections follow the cross-project ones on the same page, and Limits
+has four buttons, **Run limits**, **Effort**, **Context per role** and **Review table**.
 
 ### L-1. Save, reload and check a limit (#673)
 - **Seed:** `base`. **Tags:** Zero-token.
@@ -722,15 +737,21 @@ shell with `CAMERATA_DATA_DIR` pointed at a seed or an empty folder under `$SMOK
 - Problem: ______
 
 ### CL-7. The browser AI call rule (#371, #810, #945, #839, #1001)
-- **Fixture:** `$SMOKE/acme-ai-sample` (S-5). **Tags:** Zero-token.
-- **Steps:** `target/debug/camerata-check "$SMOKE/acme-ai-sample" --rule-id AI-APP-NO-BROWSER-PROVIDER-CALLS-1`
-  (build it with `cargo build -p camerata-check`). Then on `$SMOKE/acme-ai-sample/vite-app` with
-  `--format json`; then delete that folder's `index.html` and run it again.
-- **You should see:** the planted browser calls in `web/src/components/` (`ChatBox.tsx:7`,
-  `DemoChat.tsx:8` with the pointer to the public env rule, `QuickAsk.tsx:7`) and the Gemini
-  client of `GeminiHelper.tsx`, and nothing from the route handlers, the twins or the edge
-  functions; the Vite app reports its browser call and exits 1; without `index.html` it reports one
-  Not assessed row and exits 0.
+- **Fixture:** `$SMOKE/acme-ai-sample` (S-5) plus a made-up Vite folder `$SMOKE/vite-ask`
+  (Fixture missing). Its `package.json` holds `{"name":"acme-ask","devDependencies":{"vite":"^6.0.0"}}`;
+  its `index.html` has a script tag that loads `/src/lib/ask.ts`; the second line of
+  `src/lib/ask.ts` fetches `https://api.openai.com/v1/chat/completions` with an `Authorization`
+  header.
+  **Tags:** Zero-token.
+- **Steps:** `cargo build -p camerata-check`, then
+  `target/debug/camerata-check "$SMOKE/acme-ai-sample" --rule-id AI-APP-NO-BROWSER-PROVIDER-CALLS-1`.
+  Then the same on `$SMOKE/vite-ask`; then delete its `index.html` and run it again.
+- **You should see:** on the sample, exit 1 with "4 violation(s)": `web/src/components/ChatBox.tsx:7`,
+  `DemoChat.tsx:8` (with the pointer to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`),
+  `GeminiHelper.tsx:7` (the Gemini client) and `QuickAsk.tsx:7`. Nothing comes from the route
+  handlers or the edge functions; one Not assessed row names `web/src/lib/acmeGemini.ts:5`. On the Vite
+  folder, exit 1 with one violation at `src/lib/ask.ts:2`; without `index.html`, one Not assessed
+  row at the same line and exit 0.
 - [ ] Pass
 - Problem: ______
 
@@ -905,6 +926,7 @@ run in the catch-up week as they are; the paid runs need the owner's yes.
 | E-6 | An npm sample with a via-parent advisory and an override | Commit a small `package.json` and `package-lock.json` pair; zero-token, but the advisory feed needs the network. |
 | R-7 | A run with a model-found convention departure | Paid run on `acme-ai-sample` or `e2e_report_repo`; then add the row to the review-demo fixture so `seed-review` carries it. |
 | R-8, E-5, PI-10, CL-8 | Seeds that only the click-through harness makes (`coverage_note_repos`, `moved-clean`, a run outside every project) | Add `moved-clean` to `seed-review --variant` (the server already has it) and expose the other two as variants. |
+| CL-7 | A Vite app whose browser code calls a model API | Add the CL-7 folder as a planted case of `acme-ai-sample` (its `vite-app` holds the runtime cases only). Zero-token. |
 | E-7 | A deep report holding a recorded fixture key | A seed variant that writes one, from the `key_values` tests. |
 | AI lane (#759) | `--variant ai` and `--variant no-ai` | Land with PR 1057. |
 | AI rules calibration | The #754 fixture run on `acme-ai-sample` and the no-AI sample | Paid; owner's yes (already queued on #648). |
