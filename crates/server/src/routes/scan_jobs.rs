@@ -835,7 +835,7 @@ pub(crate) fn staged_for_scan(
 /// no corpus loaded.
 ///
 /// `pub`: also called directly by `camerata inspect` (the headless CLI), so the SAME
-/// preview-linter pass the interactive `onboard_audit` handler runs also runs headlessly —
+/// preview-linter pass the app's scan job (`start_audit_job`) runs also runs headlessly:
 /// see `crates/cli/src/inspect_cmd.rs`.
 #[allow(clippy::too_many_arguments)] // one preview pass's inputs, in the order the pass uses them
 pub async fn merge_scan_preview(
@@ -844,8 +844,8 @@ pub async fn merge_scan_preview(
     preview_rules: &[crate::onboard::SelectedRule],
     corpus: Option<&camerata_rules::RuleSet>,
     // The async job to report per-tool deterministic progress into (`(store, id)`), or `None`
-    // on the synchronous path. When set, each preview tool registers + streams running → done
-    // with its findings count, mirroring the floor's progress.
+    // with no job (the command line). When set, each preview tool registers + streams
+    // running → done with its findings count, mirroring the floor's progress.
     job: Option<(&crate::jobs::JobStore, &str)>,
     // Whether a preview tool that executes the repository's code (`cargo clippy`) may run: the
     // engagement's client-tooling decision (see `crate::client_lock`).
@@ -959,8 +959,8 @@ pub async fn merge_scan_preview(
                 .await;
                 // A tool that could not be provisioned mid-run stops the run (#587, #582): the
                 // mirror is removed, nothing more is merged and the caller ends the run. The
-                // ledger is reconciled first (#910): the synchronous app route still returns this
-                // report, and the CI-tier loop's "ran, 0 findings" placeholders must not survive
+                // ledger is reconciled first (#910): a caller may still hand this report on, and
+                // the CI-tier loop's "ran, 0 findings" placeholders must not survive
                 // for a tool that never ran. This repo is not in `tools_attempted` (none of its
                 // results were merged, whatever it started), so its rules read "did not run", as
                 // do those of every repo after it.
@@ -1509,29 +1509,6 @@ pub(crate) fn scan_mode_for_run(
     choice.mode
 }
 
-/// The note a synchronous scan carries when it ran in real time although the resolved mode was
-/// Message Batch.
-pub const SYNCHRONOUS_SCAN_REALTIME_NOTICE: &str = "This scan ran in real time (parallel), not \
-     as a Message Batch: a batch can run for hours, and this request has no job to record its \
-     batch id on, so a dropped connection would leave a running, billed batch nobody can find. \
-     Start the scan as a background job to use batches.";
-
-/// The mode the SYNCHRONOUS desktop endpoint (`onboard_audit`, no job) actually runs. A Message
-/// Batch there would have no persisted batch id, so a resolved `Batch` runs in real time instead
-/// and says so once in the report notes; every other mode is unchanged. Batch runs only on the
-/// job path ([`start_audit_job`]), where the batch id is recorded on the job.
-pub(crate) fn synchronous_scan_mode(
-    mode: crate::ai_audit::ScanMode,
-    notes: &mut Vec<String>,
-) -> crate::ai_audit::ScanMode {
-    if mode != crate::ai_audit::ScanMode::Batch {
-        return mode;
-    }
-    eprintln!("[camerata-server] {SYNCHRONOUS_SCAN_REALTIME_NOTICE}");
-    notes.push(SYNCHRONOUS_SCAN_REALTIME_NOTICE.to_string());
-    crate::ai_audit::ScanMode::Parallel
-}
-
 /// Mode 3 — START an async audit JOB. Spawns the same audit in the background and returns a
 /// job id IMMEDIATELY, so the request never blocks for the (possibly many-minute) run. The
 /// UI polls `GET /api/onboard/audit/job/:id` for progress + incremental findings, then the
@@ -2043,16 +2020,18 @@ impl AuditReq {
         }
     }
 
-    /// [`Self::run_controls`] for the app's active project: its fix step model (unset unless the
-    /// operator picked one) is what the run's fix stage is told. The one place the project's
-    /// fix setting becomes run controls; both audit entry points come through it.
+    /// [`Self::run_controls_for_project`] for the app's active project. Test support only: the
+    /// synchronous route that read the active project here is gone (#829) and the job names its
+    /// own project.
+    #[cfg(test)]
     pub(crate) fn run_controls_for(&self, state: &AppState) -> crate::cost_cap::RunControls {
         self.run_controls_for_project(state.projects.active().as_ref())
     }
 
     /// [`Self::run_controls`] for `project` (the job's own project, which is not always the
-    /// active one): its fix model, its clone judge (its setting, else its fast band) and its
-    /// review settings (group review, duplicate check, finder and finder model).
+    /// active one): its fix model (unset unless the operator picked one), its clone judge (its
+    /// setting, else its fast band) and its review settings (group review, duplicate check,
+    /// finder and finder model). The one place the project's settings become run controls.
     pub(crate) fn run_controls_for_project(
         &self,
         project: Option<&crate::project::Project>,

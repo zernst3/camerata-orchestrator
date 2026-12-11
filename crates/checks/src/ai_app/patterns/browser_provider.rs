@@ -17,9 +17,11 @@
 //!    arms on) and whose arguments hold an auth header: an `Authorization` key, or a string
 //!    `Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`. The destination is the first
 //!    argument (unless it is an options object) or a `url` or `baseURL` key at the top level of
-//!    one of the call's options objects ([`options_objects`], #839), so a provider URL in the
+//!    one of the call's options objects ([`option_parts`], #839), so a provider URL in the
 //!    body of a call to the app's own endpoint is not a host, nor is a key of the same name
-//!    nested in that body. An identifier among the arguments is followed one step to its
+//!    nested in that body. An options argument is read through parentheses, casts, fallbacks,
+//!    ternaries and `Object.assign` ([`shapes`], #1001); one with a part the file does not show
+//!    is a `NotAssessed` row at the call when no shown part names a host. An identifier among the arguments is followed one step to its
 //!    same-file `const`, `let` or `var` initializer, so `fetch(URL, { headers })` with both
 //!    bound above counts. The finding is at the host
 //!    literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`,
@@ -176,9 +178,11 @@ impl ArchChecker for BrowserProviderChecker {
                 Some(Runtime::Browser) => out.extend(call_findings(&view)),
                 Some(_) => {}
                 None => {
-                    out.extend(call_hits(&view).into_iter().map(|(line, host)| {
+                    let hits = call_hits(&view);
+                    out.extend(hits.hosts.into_iter().map(|(line, host)| {
                         not_assessed(path, line, undetermined_message(&host, reason))
                     }));
+                    out.extend(unshown_rows(&view, hits.unshown));
                 }
             }
             out.extend(gemini::rows(&view, runtime.copied(), reason));
@@ -352,19 +356,32 @@ fn switch_message(public_key: bool) -> String {
 // ── Case 2: a direct call to a model host ───────────────────────────────────────────────────
 
 fn call_findings(view: &CodeView<'_>) -> Vec<ArchViolation> {
-    call_hits(view)
+    let hits = call_hits(view);
+    hits.hosts
         .into_iter()
         .map(|(line, host)| violation(view.path, line, call_message(&host)))
+        .chain(unshown_rows(view, hits.unshown))
         .collect()
 }
 
-/// Each model host line a fetch or axios call with an auth header names, once per line, with
-/// the host. The host is read only where the request goes ([`destinations`]); the auth header
-/// anywhere in the call or a binding it names. A call inside a `pages/` file's server data
-/// function is server code and skipped.
-fn call_hits(view: &CodeView<'_>) -> Vec<(usize, String)> {
+/// What the fetch and axios calls of a file show.
+struct CallHits {
+    /// Each model host line a call with an auth header names, once per line, with the host.
+    hosts: Vec<(usize, String)>,
+    /// Each call line (once per line, none with a host hit) whose call carries an auth header
+    /// and names no model host, but takes options through a fallback, a ternary or a merge with
+    /// a part this file does not show (#1001), with that shape.
+    unshown: Vec<(usize, shapes::Shape)>,
+}
+
+/// The model host lines a fetch or axios call with an auth header names, and the calls whose
+/// options this file does not show in full ([`CallHits`]). The host is read only where the
+/// request goes ([`destinations`]); the auth header anywhere in the call or a binding it names.
+/// A call inside a `pages/` file's server data function is server code and skipped.
+fn call_hits(view: &CodeView<'_>) -> CallHits {
     let server_bodies = server_data_bodies(view);
     let mut hits: BTreeSet<(usize, String)> = BTreeSet::new();
+    let mut unshown: BTreeSet<(usize, shapes::Shape)> = BTreeSet::new();
     for args in call_arguments(view) {
         if server_bodies.iter().any(|body| body.contains(&args.start)) {
             continue;
@@ -373,17 +390,41 @@ fn call_hits(view: &CodeView<'_>) -> Vec<(usize, String)> {
         if !scopes.iter().any(|r| carries_auth_header(view, r.clone())) {
             continue;
         }
-        let host = destinations(view, args).into_iter().find_map(|r| {
-            view.strings_in(r)
-                .find_map(|s| provider_host_in(&s.text).map(|h| (view.line_of(s.range.start), h)))
-        });
-        if let Some(hit) = host {
-            hits.insert(hit);
+        let parts = option_parts(view, args.clone());
+        let host = destinations(view, args.clone(), &parts.objects)
+            .into_iter()
+            .find_map(|r| {
+                view.strings_in(r).find_map(|s| {
+                    provider_host_in(&s.text).map(|h| (view.line_of(s.range.start), h))
+                })
+            });
+        match (host, parts.unshown) {
+            (Some(hit), _) => {
+                hits.insert(hit);
+            }
+            (None, Some(shape)) => {
+                unshown.insert((view.line_of(args.start), shape));
+            }
+            (None, None) => {}
         }
     }
     let mut lines = BTreeSet::new();
-    hits.into_iter()
+    let hosts: Vec<(usize, String)> = hits
+        .into_iter()
         .filter(|(line, _)| lines.insert(*line))
+        .collect();
+    let unshown = unshown
+        .into_iter()
+        .filter(|(line, _)| lines.insert(*line))
+        .collect();
+    CallHits { hosts, unshown }
+}
+
+/// One Not assessed row per call whose options this file does not show in full (#1001).
+fn unshown_rows(view: &CodeView<'_>, unshown: Vec<(usize, shapes::Shape)>) -> Vec<ArchViolation> {
+    unshown
+        .into_iter()
+        .map(|(line, shape)| not_assessed(view.path, line, unshown_message(shape)))
         .collect()
 }
 
@@ -392,7 +433,11 @@ fn call_hits(view: &CodeView<'_>) -> Vec<(usize, String)> {
 /// `baseURL` key at the top level of one of the call's options objects ([`options_objects`]),
 /// with the binding that value names, one step. A provider URL anywhere else (a request body, a
 /// key of the same name nested in it) is data, not the destination (#839).
-fn destinations(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
+fn destinations(
+    view: &CodeView<'_>,
+    args: Range<usize>,
+    options: &[Range<usize>],
+) -> Vec<Range<usize>> {
     let code = view.code.as_str();
     let is_object = |r: &Range<usize>| code[r.clone()].trim_start().starts_with('{');
     let mut out = Vec::new();
@@ -406,7 +451,7 @@ fn destinations(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
         );
         out.insert(0, first);
     }
-    for object in options_objects(view, args) {
+    for object in options.iter().cloned() {
         for value in top_level_values(view, object, &["url", "baseURL"]) {
             out.extend(
                 view.identifiers_in(value.clone())
@@ -420,34 +465,65 @@ fn destinations(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
 }
 
 /// The options objects of the call whose argument range (parentheses included) is `args`, each
-/// as the range of its braces. An options object is an argument that is an object literal or
-/// that names a same-file binding whose initializer is one (one step, the name bare or cast:
-/// [`bound_name`]); the object of each binding spread at the top level of one of those
+/// as the range of its braces ([`option_parts`]).
+#[cfg(test)]
+fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
+    option_parts(view, args).objects
+}
+
+/// The options objects of the call whose argument range (parentheses included) is `args`, each
+/// as the range of its braces, and whether a part of them is not shown in this file. An options
+/// object is an argument that is an object literal or that names a same-file binding whose
+/// initializer is one (one step, the name bare or cast: [`bound_name`]), read through
+/// parentheses, an angle-bracket cast, a fallback, a ternary and an `Object.assign` merge
+/// ([`shapes`], #1001); the object of each binding spread at the top level of one of those
 /// (`{ ...defaults, headers }`, one step) is one too. An object inside an argument (a body built
 /// with `JSON.stringify({ .. })`, a helper's own options) is not the call's.
-fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
-    let mut direct = Vec::new();
-    for arg in arguments(view, args) {
-        let text = view.code[arg.clone()].trim();
-        if text.starts_with('{') {
-            direct.extend(object_at(
-                view,
-                arg.start + view.code[arg].find('{').unwrap_or(0),
-            ));
-        } else if let Some(name) = bound_name(text) {
-            direct.extend(
-                view.initializer_of(name)
-                    .and_then(|init| object_of(view, init)),
-            );
+///
+/// Only an axios argument where the call takes its destination options ([`options_positions`])
+/// can leave them unshown: a request body, a URL or a `fetch` init built from a value the file
+/// does not show says nothing about where the request goes.
+fn option_parts(view: &CodeView<'_>, args: Range<usize>) -> shapes::OptionParts {
+    let positions = options_positions(view, args.start);
+    let mut parts = shapes::OptionParts::default();
+    for (index, arg) in arguments(view, args).into_iter().enumerate() {
+        let mut own = shapes::OptionParts::default();
+        shapes::read(view, arg, &mut own);
+        parts.objects.extend(own.objects);
+        if positions.contains(&index) && parts.unshown.is_none() {
+            parts.unshown = own.unshown;
         }
     }
-    let spread: Vec<Range<usize>> = direct
+    let spread: Vec<Range<usize>> = parts
+        .objects
         .iter()
         .flat_map(|object| top_level_spreads(view, object.clone()))
         .filter_map(|name| view.initializer_of(name))
         .filter_map(|init| object_of(view, init))
         .collect();
-    direct.into_iter().chain(spread).collect()
+    parts.objects.extend(spread);
+    parts
+}
+
+/// The arguments where the call whose `(` is at `open` may take its destination from options
+/// (a `url` or `baseURL` key), by the documented signatures: `axios(config)` or
+/// `axios(url, config)`, `axios.get|delete|head|options(url, config)`,
+/// `axios.post|put|patch(url, data, config)` and `axios.request|create(config)`. None for
+/// `fetch(input, init)`: `init` never carries the destination, only headers and a body, so an
+/// `init` the file does not show cannot hide where the request goes (round 1 review of PR 1020).
+fn options_positions(view: &CodeView<'_>, open: usize) -> &'static [usize] {
+    let before = view.code[..open].trim_end();
+    let name_start = before
+        .rfind(|c: char| !is_ident_char(c))
+        .map_or(0, |i| i + 1);
+    match &before[name_start..] {
+        "fetch" => &[],
+        "axios" => &[0, 1],
+        "get" | "delete" | "head" | "options" => &[1],
+        "post" | "put" | "patch" => &[2],
+        "request" | "create" => &[0],
+        _ => &[],
+    }
 }
 
 /// The binding an argument names: the argument is a bare identifier, or an identifier followed
@@ -714,6 +790,17 @@ fn undetermined_message(host: &str, reason: &str) -> String {
     )
 }
 
+fn unshown_message(shape: shapes::Shape) -> String {
+    format!(
+        "Not assessed: this request carries an auth header, but its options come through {}, \
+         and a part of them is a value this file does not show, so whether the request goes to \
+         a model API is not known. If it does and this code runs in the browser, move the call \
+         behind the app's own server endpoint, rotate any key that shipped and re-run the \
+         inspection.",
+        shape.phrase()
+    )
+}
+
 fn unreadable_message(why: &Unread) -> String {
     format!(
         "Not assessed: this file could not be read within the highlighter's limits on time, line \
@@ -753,6 +840,7 @@ fn violation(path: &str, line: usize, message: String) -> ArchViolation {
 }
 
 mod gemini;
+mod shapes;
 
 #[cfg(test)]
 mod budget_tests;

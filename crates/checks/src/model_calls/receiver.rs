@@ -36,6 +36,11 @@ pub(crate) enum Held {
     Unlisted(UnlistedClass),
     /// An imported class that is not an SDK's: its methods are known not to be model calls.
     Other,
+    /// Python: what an imported function (a lowercase name) returns, which the file does not
+    /// show (the EM ruling on #998's design note). Alone it tells nothing, so the call is left
+    /// to the shape rule; beside an SDK client it leaves the provider open, as [`Held::Other`]
+    /// does.
+    Unknown,
 }
 
 impl Held {
@@ -44,7 +49,7 @@ impl Held {
         match self {
             Held::Client(b) => Some(b.sdk.modules[0]),
             Held::Unlisted(u) => Some(&u.module),
-            Held::Other => None,
+            Held::Other | Held::Unknown => None,
         }
     }
 }
@@ -62,11 +67,15 @@ pub(crate) struct MethodCall {
     pub(crate) operation: Fact<Operation>,
 }
 
-/// Whether every object the receiver may hold is an unlisted class of a listed SDK. When none
-/// of their rows has the method, the receiver tells nothing and the call is left to the shape
-/// rule, as it was before those classes were stored (round 1 review of PR 961).
+/// Whether every object the receiver may hold is an unlisted class of a listed SDK or a value
+/// the file does not show ([`Held::Unknown`]). When none of their rows has the method, the
+/// receiver tells nothing and the call is left to the shape rule, as it was before those classes
+/// were stored (round 1 review of PR 961).
 pub(crate) fn only_unlisted(held: &[Held]) -> bool {
-    !held.is_empty() && held.iter().all(|h| matches!(h, Held::Unlisted(_)))
+    !held.is_empty()
+        && held
+            .iter()
+            .all(|h| matches!(h, Held::Unlisted(_) | Held::Unknown))
 }
 
 /// The call of the method `path` on a receiver that may hold any of `held` at the call: several
@@ -97,7 +106,7 @@ pub(crate) fn method_on(held: &[Held], path: &str) -> Option<MethodCall> {
                 .flat_map(|sdk| sdk.methods.iter().map(move |m| (*sdk, m)))
                 .filter(|(_, m)| m.name == path)
                 .collect(),
-            Held::Other => Vec::new(),
+            Held::Other | Held::Unknown => Vec::new(),
         };
         if !found.is_empty() {
             libraries.extend(h.library());
@@ -115,6 +124,56 @@ pub(crate) fn method_on(held: &[Held], path: &str) -> Option<MethodCall> {
         _ => None,
     });
     let (sdk, shape) = listed_first.or_else(|| shapes.first().copied())?;
+    libraries.sort_unstable();
+    libraries.dedup();
+    let shape_refs: Vec<&Shape> = shapes.iter().map(|(_, s)| *s).collect();
+    Some(MethodCall {
+        sdk,
+        shape,
+        library: libraries.join(" or "),
+        provider: provider_of(held),
+        operation: resolve::shared_operation(&shape_refs),
+    })
+}
+
+/// A call of a method the table does not list, as [`unlisted_method`] reads it.
+pub(crate) struct UnlistedCall {
+    /// The first SDK the receiver may hold; its own provider applies when nothing else does.
+    pub(crate) sdk: &'static Sdk,
+    /// Every library the receiver may hold, sorted (`anthropic or openai`).
+    pub(crate) library: String,
+    pub(crate) provider: Option<Fact<String>>,
+    pub(crate) operation: Fact<Operation>,
+}
+
+/// A method the table does not list, called with a `model` key on a receiver that may hold an
+/// SDK client (#998): the next endpoint an SDK adds, or one the table left out. It is listed
+/// with the operation not determined, never dropped, as long as the receiver may hold an object
+/// of a listed SDK. The caller checks the `model` key. `None` when the receiver may hold no
+/// object of a listed SDK, or when `path` is empty (the receiver itself is called).
+pub(crate) fn unlisted_method(held: &[Held], path: &str) -> Option<UnlistedCall> {
+    if path.is_empty() {
+        return None;
+    }
+    let sdk = held.iter().find_map(|h| match h {
+        Held::Client(b) => Some(b.sdk),
+        Held::Unlisted(u) => u.rows.first().copied(),
+        Held::Other | Held::Unknown => None,
+    })?;
+    let mut libraries: Vec<&str> = held.iter().filter_map(Held::library).collect();
+    libraries.sort_unstable();
+    libraries.dedup();
+    Some(UnlistedCall {
+        sdk,
+        library: libraries.join(" or "),
+        provider: provider_of(held),
+        operation: resolve::unlisted_method(path),
+    })
+}
+
+/// Why the provider of a call on a receiver that may hold any of `held` is not the SDK's own,
+/// or `None` when it is.
+fn provider_of(held: &[Held]) -> Option<Fact<String>> {
     let mut held_libraries: Vec<&str> = held.iter().filter_map(Held::library).collect();
     held_libraries.sort_unstable();
     held_libraries.dedup();
@@ -128,9 +187,12 @@ pub(crate) fn method_on(held: &[Held], path: &str) -> Option<MethodCall> {
             _ => None,
         })
     };
-    let provider = if held_libraries.len() > 1 {
+    if held_libraries.len() > 1 {
         Some(resolve::several_sdks())
-    } else if held.iter().any(|h| matches!(h, Held::Other)) {
+    } else if held
+        .iter()
+        .any(|h| matches!(h, Held::Other | Held::Unknown))
+    {
         Some(resolve::client_or_other_object())
     } else if let Some(u) = unlisted {
         Some(resolve::unlisted_class(&u.class, &u.module))
@@ -140,15 +202,5 @@ pub(crate) fn method_on(held: &[Held], path: &str) -> Option<MethodCall> {
         Some(resolve::own_base_url())
     } else {
         None
-    };
-    libraries.sort_unstable();
-    libraries.dedup();
-    let shape_refs: Vec<&Shape> = shapes.iter().map(|(_, s)| *s).collect();
-    Some(MethodCall {
-        sdk,
-        shape,
-        library: libraries.join(" or "),
-        provider,
-        operation: resolve::shared_operation(&shape_refs),
-    })
+    }
 }
