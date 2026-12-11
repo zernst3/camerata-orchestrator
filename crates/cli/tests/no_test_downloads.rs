@@ -163,6 +163,7 @@ fn the_shared_helper_sets_the_offline_switch() {
     let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
     // Never started, but held to the state-folder guard like every spawn of a built binary.
     cmd.env("CAMERATA_STATE_DIR", state.path());
+    cmd.env("CAMERATA_DATA_DIR", state.path().join("data"));
     assert!(
         cmd.get_envs()
             .any(|(k, v)| k == OFFLINE && v == Some(std::ffi::OsStr::new("1"))),

@@ -265,7 +265,10 @@ fn the_data_folder_scan_reads_its_own_variable_and_marker() {
         "fn two() {{\n    let a = {new}({env})\n        .env(\"{DATA}\", dir)\n        \
          .output();\n}}\n"
     );
-    assert_eq!(unguarded_spawns_of(&data, &DATA_FOLDER), Vec::<usize>::new());
+    assert_eq!(
+        unguarded_spawns_of(&data, &DATA_FOLDER),
+        Vec::<usize>::new()
+    );
     let by_constant = format!(
         "fn three() {{\n    let a = {new}({env})\n        .env(app_dirs::DATA_DIR_ENV, dir)\n        \
          .output();\n}}\n"
@@ -285,9 +288,13 @@ fn the_data_folder_scan_reads_its_own_variable_and_marker() {
         "fn five() {{\n    // {DATA_UNSET_ON_PURPOSE}\n    let a = {new}({env})\n        \
          .env_remove(\"{DATA}\")\n        .output();\n}}\n"
     );
-    assert_eq!(unguarded_spawns_of(&marked, &DATA_FOLDER), Vec::<usize>::new());
-    let marked_bare =
-        format!("fn six() {{\n    // {DATA_UNSET_ON_PURPOSE}\n    let a = {new}({env}).output();\n}}\n");
+    assert_eq!(
+        unguarded_spawns_of(&marked, &DATA_FOLDER),
+        Vec::<usize>::new()
+    );
+    let marked_bare = format!(
+        "fn six() {{\n    // {DATA_UNSET_ON_PURPOSE}\n    let a = {new}({env}).output();\n}}\n"
+    );
     assert_eq!(unguarded_spawns_of(&marked_bare, &DATA_FOLDER), vec![3]);
 }
 
@@ -559,6 +566,8 @@ fn a_binary_started_by_the_test_harness_never_moves_a_home_folder_outside_temp()
             .env_remove("XDG_CACHE_HOME")
             .env_remove(other)
             .env_remove(TEST_SPAWN)
+            // The app data folder is not what these tests are about: a temp one of its own (#985).
+            .env("CAMERATA_DATA_DIR", fx.root.path().join("data"))
             .env("HOME", &fx.home)
             .env("TMPDIR", &fx.tmp)
             .env(harness_var, "1")
@@ -585,6 +594,8 @@ fn a_binary_started_through_the_offline_helper_without_a_state_folder_refuses() 
         // No harness variable: only the helper's mark says a test started it.
         .env_remove("NEXTEST_RUN_ID")
         .env_remove("CARGO_TARGET_TMPDIR")
+        // The app data folder is not what these tests are about: a temp one of its own (#985).
+        .env("CAMERATA_DATA_DIR", fx.root.path().join("data"))
         .env("HOME", &fx.home)
         .env("TMPDIR", &fx.tmp);
     let output = cmd.output().unwrap();
@@ -603,6 +614,8 @@ fn a_binary_started_by_a_test_with_a_state_folder_runs_on_it() {
         .arg(fx.root.path().join("out"))
         .env("CAMERATA_STATE_DIR", &state)
         .env("NEXTEST_RUN_ID", "1")
+        // The app data folder is not what these tests are about: a temp one of its own (#985).
+        .env("CAMERATA_DATA_DIR", fx.root.path().join("data"))
         .env("HOME", &fx.home)
         .env("TMPDIR", &fx.tmp)
         .output()
@@ -647,6 +660,8 @@ fn a_binary_a_test_started_refuses_one_real_folder_serving_as_both_defaults() {
         .env_remove(TEST_SPAWN)
         .env("XDG_DATA_HOME", &same)
         .env("XDG_CACHE_HOME", &same)
+        // The app data folder is not what these tests are about: a temp one of its own (#985).
+        .env("CAMERATA_DATA_DIR", fx.root.path().join("data"))
         .env("HOME", &fx.home)
         .env("TMPDIR", &fx.tmp)
         .env("NEXTEST_RUN_ID", "1")

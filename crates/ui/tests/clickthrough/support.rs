@@ -734,6 +734,7 @@ impl Stack {
             // Every spawned binary gets a temp state folder: it never resolves (or moves) the
             // real state folders of the machine running the tests (issue 342).
             .env("CAMERATA_STATE_DIR", &state_dir)
+            .env("CAMERATA_DATA_DIR", &data_dir)
             .output()
             .expect("the seed command runs");
         let stdout = String::from_utf8_lossy(&seeded.stdout).into_owned();
@@ -823,6 +824,7 @@ impl Stack {
             .env("CAMERATA_NO_KEYCHAIN", "1")
             // The same state folder as the server, so the app's folder check agrees with it.
             .env("CAMERATA_STATE_DIR", &state_dir)
+            .env("CAMERATA_DATA_DIR", &data_dir)
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("OPENROUTER_API_KEY")
             .env_remove("OPENAI_API_KEY")

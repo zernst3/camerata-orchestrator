@@ -196,7 +196,11 @@ fn a_binary_started_by_a_test_with_a_data_folder_runs_on_it() {
         stdout.starts_with("Schedule history for acme-shop, newest first:"),
         "{stdout}"
     );
-    assert_eq!(listing(&fx.real), before, "the real app data folder changed");
+    assert_eq!(
+        listing(&fx.real),
+        before,
+        "the real app data folder changed"
+    );
 }
 
 /// A home whose app data folder is inside the temp folder (a sandbox's home) is not a real

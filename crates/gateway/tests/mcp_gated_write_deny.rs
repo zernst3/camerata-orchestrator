@@ -102,6 +102,7 @@ fn mcp_transport_denies_a_forbidden_gated_write_with_no_file_created() {
         .env("CAMERATA_WORKTREE_ROOT", &jail)
         // A temp state folder: the real ones are never resolved by a test (issue 342).
         .env("CAMERATA_STATE_DIR", jail.join("state"))
+        .env("CAMERATA_DATA_DIR", jail.join("data"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -120,6 +121,7 @@ fn mcp_transport_denies_a_forbidden_gated_write_with_no_file_created() {
         .env("CAMERATA_OFFLINE", "1")
         .env("CAMERATA_WORKTREE_ROOT", &jail)
         .env("CAMERATA_STATE_DIR", jail.join("state"))
+        .env("CAMERATA_DATA_DIR", jail.join("data"))
         .env_remove("CAMERATA_RULES_FILE")
         .env_remove("CAMERATA_GATE_EVENTS_FILE")
         .stdin(Stdio::piped())
