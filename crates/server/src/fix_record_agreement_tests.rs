@@ -646,6 +646,14 @@ fn shared_fixes_that_do_not_hold_together_refuse_the_check() {
             format!("The fix record cannot be written: the Fixes listed for finding {up} do not include the Fix it is counted under at its state."),
         ),
         (
+            // The counted Fix is listed, but at a state other than the one it is counted at.
+            vec![shared(
+                "upload",
+                &[("fx05", WorkState::Merged), ("fx03", WorkState::Merged)],
+            )],
+            format!("The fix record cannot be written: the Fixes listed for finding {up} do not include the Fix it is counted under at its state."),
+        ),
+        (
             vec![shared(
                 "upload",
                 &[("fx05", WorkState::Delivered), ("fx01", WorkState::Delivered)],
