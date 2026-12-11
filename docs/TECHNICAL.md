@@ -7179,8 +7179,9 @@ earlier decision was retired silently. The server now writes the link on every d
 on a row with a stale decision waiting:
 
 - `decide` in `crates/server/src/decisions/routes.rs` works out the pending stale decisions of the
-  latest run (`pending_stale`: `apply_to` over the tree with the moved links, key to the stale
-  record's id) before it records. A site decision stores `replaces: <stale id>`
+  latest run (`pending_stale` in `crates/server/src/decisions/stale.rs`: `apply_to` over the
+  reviewed report's tree and records with the moved links, key to the stale record's id) before
+  it records. A site decision stores `replaces: <stale id>`
   (`DecisionStore::record_site` refuses an id that names no live record). A group or Fix decision
   stores it on each per-site record it writes (`record_node_replacing`). The reply's `replaced`
   counts the records that replace one (0 or 1 for a site, up to `inherited_count` for a group).
@@ -7200,6 +7201,17 @@ on a row with a stale decision waiting:
 - The merge route (`post_merge` in `crates/server/src/edits/routes.rs`) writes a Merged-into
   decision with the same link from `pending_stale`, so no route that writes a site decision
   retires a stale one silently.
+- One stale list (#1012). The review screens (the row's `stale_decision` and the shell's counts),
+  the standings of `GET /decisions` and `pending_stale` all read it from
+  `crates/server/src/decisions/stale.rs`: the links from `moved_sites` (the runs of the live
+  decisions and the live edits; `with_composer_using` in `review_routes.rs` passes the same links
+  to the composer), the tree and records from the reviewed report (`review_of`), and `apply_to`
+  over them (`standings`). The routes used to build their links from the decisions' runs alone, so
+  a run history where the two differed (a decision with no run of its own and an edit on a run
+  that links the move) showed a stale decision on the screen that the route did not know: every
+  press sent it as `replaces` and was refused as `replaces_changed`, and the row could never be
+  decided. Test: `a_stale_decision_the_screen_shows_is_the_one_a_press_on_the_row_replaces` in
+  `replaces_tests.rs`.
 - The earlier record stays in the file with its reason; the stale chip goes as before.
 - `GET /review/sites` fills `DecisionView.replaces` (`ReplacedDecisionView`: id, state, reason,
   `decided_at`) from the live record the decision names (`decision_of` in
@@ -7210,6 +7222,14 @@ on a row with a stale decision waiting:
   decision buttons ("Replaces the earlier Confirmed of 11-05: <reason>." or "no reason given.").
   The stacked view's checked cards are posted one by one (`post_rulings` in `site_detail.rs`,
   through the bridge's `decide_rows`) and say the count once at the end.
+- The Queue table (#1007) writes its decisions through the write-through bridge one site at a
+  time: `DecisionTransport::post` returns `Stored { id, replaced }` from the reply's `replaced`,
+  `sync_decisions` lists each stored key with it in `SyncOutcome.posted`, and the results screen
+  keeps the keys whose record replaced one (`ReplacedKeys` in `crates/ui/src/cockpit/scan/wire.rs`).
+  The table's undo bar (`with_replaced_note` in `findings_table.rs`) counts the rows its entry
+  decided that are among them and adds `undo_bar_note`: the group sentence ("Confirmed 3 findings.
+  2 of them replace an earlier decision.") or, for one row, "It replaces an earlier decision." (the
+  table holds no stale decision's state and date). The note shows once the store has answered.
 - **Reapply** posts through the same route, so its record carries the link too. **Discard** revokes
   the stale record as before and writes nothing new.
 
@@ -7217,8 +7237,11 @@ on a row with a stale decision waiting:
 migration. The wire format is unchanged. Tests: `crates/server/src/decisions/replaces_tests.rs`
 (store, the decisions route and the merge route), `crates/ui/src/cockpit/tree/replaces_tests.rs`
 (the real tree lane: press Confirmed, the request names the stale id, the bar and the detail say
-what was replaced; a `replaces_changed` refusal reads the lane again and another refusal does not;
-Confirm all on a sub-group says how many rows replaced one),
+what was replaced; a `replaces_changed` refusal reads the lane again and another refusal does not,
+for the Confirmed button and for the detail's Reapply of a stale decision; Confirm all on a
+sub-group says how many rows replaced one),
+`crates/ui/src/cockpit/scan/replaced_note_tests.rs` (the real results screen over a stub store:
+Confirm all 3 on a rule header, two rows replace one, the undo bar says so),
 `a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar` in
 `crates/ui/src/cockpit/queue/ruling_tests.rs` (the Escalations lane's place ruling) and the
 click-through `a_fresh_decision_on_a_moved_row_names_the_one_it_replaces_and_moves_nothing`.
