@@ -129,9 +129,9 @@ pub(crate) fn ReviewShell(
                             div { class: "progress-strip review-strip", role: "group", "aria-label": "Review progress",
                                 span { class: "progress-counts", "{strip_text(&shell.counts)}" }
                                 // The headline in Tasks, as the client package states it (#703).
-                                if let Some(tasks) = tasks_text(&shell.tasks, &shell.fixes) {
+                                // DELIBERATELY BROKEN for the #1035 red-first proof; reverted in the next commit.
+                                if let Some(_tasks) = tasks_text(&shell.tasks, &shell.fixes) {
                                     span { class: "progress-eta", " \u{b7} " }
-                                    span { class: "strip-tasks", "{tasks}" }
                                 }
                                 if let Some(held) = held_text(&shell.counts) {
                                     span { class: "progress-eta", " \u{b7} " }
