@@ -5,8 +5,11 @@
 //! call", from the code alone. Deterministic: no model, no network, no clock. It builds the AI
 //! surface map's call sites ([`AiInventory`], #457) and fills, for each one, the library, the
 //! provider, the operation and the model id. Then the call context extractor (#786,
-//! [`crate::ai_app::extractors::call_context`]) fills each call's runtime. Every other section
-//! stays "not extracted" for the stories that fill it (#459 to #461, #724, the rest of #786).
+//! [`crate::ai_app::extractors::call_context`]) fills each call's runtime, and the prompt and
+//! input extractors (#459, #461, [`crate::ai_app::extractors::prompts`] and
+//! [`crate::ai_app::extractors::inputs`]) fill its prompts and inputs from one reading of each
+//! call. Every other section stays "not extracted" for the stories that fill it (#460, #724,
+//! the rest of #786).
 //!
 //! The registry-shaped `ModelCallExtractor` is not public API: the entry point is
 //! [`model_call_inventory`].
@@ -101,6 +104,7 @@ use crate::arch_checker::RepoView;
 use crate::extract::paths::is_test_path;
 
 pub use resolve::MAX_MODEL_ID_CHARS;
+pub(crate) use resolve::looks_like_secret;
 
 /// Whether stack detection armed the `ai-app` domain on the repository (#370). The extractor
 /// does not decide this itself: the caller passes the decision the inspection already made.
@@ -141,6 +145,9 @@ pub fn model_call_inventory(
         vector_stores: Vec::new(),
     });
     crate::ai_app::extractors::call_context::fill_context(repo, &mut map);
+    let readings = crate::ai_app::extractors::prompts::read_calls(repo, &map);
+    crate::ai_app::extractors::prompts::fill(&mut map, &readings);
+    crate::ai_app::extractors::inputs::fill(&mut map, &readings);
     Some(ModelCallInventory { map, unread })
 }
 

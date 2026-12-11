@@ -329,7 +329,11 @@ fastest way to predict what changing it does.
     lands. When the domain is armed, the model call-site extractor (#458) lists each call to a model
     SDK in JavaScript, TypeScript and Python with its model id, or "not determined" with the
     reason (TECHNICAL.md, "Model call sites and model ids"); a repo the domain is not armed on
-    has no AI inventory at all. Not wired into the inspection yet.
+    has no AI inventory at all. The prompt and input extractors (#459, #461) add where each
+    call's prompt is written, its kind, size class and whether input reaches it, and which data
+    reaches the call and from where, or "not determined" with the reason; prompt text and data
+    values are never copied (TECHNICAL.md, "Prompts and inputs"). Not wired into the inspection
+    yet.
   - The `ai-app` spend rules (epic #385) read the capability band of a call's model
     (`strongest`, `balanced` or `fast`) from the reviewed table `crates/rules/MODEL_BANDS.toml`
     (#469; TECHNICAL.md, "Capability bands of client models"). The table, not the rule, says

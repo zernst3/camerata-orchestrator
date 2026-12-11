@@ -1,0 +1,6 @@
+# #459: the map holds the prompt at this line: kind loaded at runtime.
+id = "prompt-loaded-at-runtime"
+issue = 459
+file = "py-service/app/runtime_prompt.py"
+marker = "planted: prompt-loaded-at-runtime"
+expect = "entry"

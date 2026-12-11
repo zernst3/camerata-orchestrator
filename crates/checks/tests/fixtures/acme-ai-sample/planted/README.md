@@ -28,3 +28,12 @@ A case with `issue = 786` holds a call site's runtime. It adds one field:
   the map's call site at the line has that runtime.
 - `reason = "app router"` with `expect = "not determined"`: the runtime is not determined and
   its reason contains those words.
+
+## Prompt and input cases (#459, #461)
+
+A case with `issue = 459` holds a prompt of the call whose line carries the marker (the marker
+sits on the prompt's own line, inside the call); a case with `issue = 461` holds the inputs of
+the call that line belongs to. Both use `expect = "entry"`, and the exact facts each case must
+show (the prompt kind, the template path, the input names, source kinds and hints) are pinned in
+`ai_app/extractors/prompts/tests/sample.rs` and `ai_app/extractors/inputs/tests/sample.rs`, by
+case id, so the key format stays the same for every story.
