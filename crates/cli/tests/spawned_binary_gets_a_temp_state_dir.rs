@@ -33,7 +33,7 @@ const DATA: &str = "CAMERATA_DATA_DIR";
 const DATA_UNSET_ON_PURPOSE: &str = "deliberately unsets the data folder";
 
 /// A folder variable the scan requires on every spawn of a built binary: its name, the name of
-/// the Rust constant that holds it, and the comment that marks a spawn leaving it unset on
+/// the Rust constant that holds it and the comment that marks a spawn leaving it unset on
 /// purpose.
 struct Folder {
     var: &'static str,

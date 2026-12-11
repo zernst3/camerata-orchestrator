@@ -17,7 +17,7 @@ use std::process::Output;
 
 const PROJECT: &str = "acme-shop";
 
-/// The variable that moves the app data folder, the mark the shared spawn helper sets, and the
+/// The variable that moves the app data folder, the mark the shared spawn helper sets and the
 /// refusal exit code, spelled out here so a rename on one side alone fails
 /// [`the_names_and_the_exit_code_are_the_ones_the_resolver_uses`].
 const DATA: &str = "CAMERATA_DATA_DIR";
@@ -91,7 +91,7 @@ impl FakeHome {
     }
 
     /// The binary refused at once: the refusal exit code, one line that names the variable to
-    /// set and the real folder, no history printed, and nothing added to the real folder.
+    /// set and the real folder, no history printed and nothing added to the real folder.
     fn refused(&self, what: &str, output: &Output, before: &[PathBuf]) {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);

@@ -17,7 +17,7 @@
 //! # Tests
 //!
 //! A Camerata binary a test started (the same marks as the state folder guard:
-//! nextest's `NEXTEST_RUN_ID`, `CARGO_TARGET_TMPDIR` from a runner that passes it on, or
+//! nextest's `NEXTEST_RUN_ID`, `CARGO_TARGET_TMPDIR` from a runner that passes it on or
 //! `state_dir::TEST_SPAWN_ENV`, which `camerata_test_env::offline_command` sets) refuses this
 //! machine's real app data folder (#985). With no `CAMERATA_DATA_DIR` and a platform folder
 //! outside the temp dir, [`data_dir`] prints one line naming the variable to set and the real
@@ -59,7 +59,7 @@ pub fn data_dir() -> Option<PathBuf> {
 }
 
 /// The pure rule behind the test guard of [`data_dir`]: refuse when a test started this binary
-/// (it is not a cargo test binary itself), no override names the folder, and the platform
+/// (it is not a cargo test binary itself), no override names the folder and the platform
 /// folder is outside `temp`. No platform folder at all is nothing to refuse.
 fn refuse_in_test(
     overridden: bool,

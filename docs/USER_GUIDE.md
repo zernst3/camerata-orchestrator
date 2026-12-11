@@ -786,7 +786,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    - **Another folder, or no downloads at all:** `CAMERATA_TOOLING_DIR=<folder>` puts the tooling folder
      somewhere else. `CAMERATA_OFFLINE=1` makes Camerata download nothing: a tool that is not already in the
      folder is a refusal ("ruff is not installed in ... and Camerata is offline (CAMERATA_OFFLINE=1), so
-     nothing was downloaded"). Every Camerata test runs this way; no test downloads anything.
+     nothing was downloaded"). It also keeps the inspection off the network for vulnerability data: the
+     CISA, FIRST.org, endoflife.date and NVD feeds are not asked (each is listed as not checked unless a
+     recent copy is cached), and osv-scanner, which asks OSV.dev, is not started, so the dependency audit
+     is listed as not run. Every Camerata test runs this way; no test downloads anything.
    - **Isolated installs:** eslint installs with `npm ci --ignore-scripts` from the lockfile built into
      Camerata, with npm's own config files and cache in the tooling folder (your `~/.npmrc` and
      `npm_config_*` variables are ignored). semgrep installs with pip reading no configuration file and none

@@ -373,7 +373,7 @@ fn under_test_outside_temp(new: &Path, old: &Path) -> bool {
 }
 
 /// True when this process carries a mark that a test started it: nextest's `NEXTEST_RUN_ID`,
-/// cargo's `CARGO_TARGET_TMPDIR` from a runner that passes it on, or [`TEST_SPAWN_ENV`] from the
+/// cargo's `CARGO_TARGET_TMPDIR` from a runner that passes it on or [`TEST_SPAWN_ENV`] from the
 /// shared spawn helper. The data folder guard (`data_dir`) reads the same marks.
 pub(crate) fn started_by_test() -> bool {
     HARNESS_ENV
