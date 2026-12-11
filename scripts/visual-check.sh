@@ -13,7 +13,9 @@
 #
 # Each worker drives one headless Chrome over the DevTools protocol and photographs a page only once
 # it is ready (loaded, fonts loaded, the viewport at the size asked for, every running animation
-# and transition settled, a frame drawn with the layout still and nothing moving); a failure names the state, the step and Chrome's own words (#608).
+# and transition settled, a frame drawn with the layout still and nothing moving), each shot in a
+# browser context of its own that is disposed of after it, so no page sees what an earlier one
+# left in the browser; a failure names the state, the step and Chrome's own words (#608).
 # CAMERATA_VISUAL_CPU_SLOWDOWN=<N> runs every page N times slower than the machine can, to show
 # the capture holds on a loaded machine (try 20); the pixels must not change. A watchdog kills each
 # worker's Chrome once the test process is gone, so stopping this script (Ctrl-C, kill) leaves no

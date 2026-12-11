@@ -360,7 +360,9 @@ liveview build, Chrome) is killed by the stack's drop, which also runs on a pani
 its own process group kills them if the test process itself is killed before its drop can run (a
 stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its test (#775). The visual
 gate's screenshot Chromes (`scripts/visual-check.sh`, one per worker for its whole share) are watched
-by the same watchdog (`crates/ui/tests/common/watchdog.rs`).
+by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their screenshots runs in a
+browser context of its own, disposed of after it even when the shot fails, so no page sees the
+storage, history or cache an earlier one left (`crates/ui/tests/visual/capture.rs`).
 
 ---
 

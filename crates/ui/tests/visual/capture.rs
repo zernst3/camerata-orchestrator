@@ -30,6 +30,10 @@ use headless_chrome::{Browser, Tab};
 mod watchdog;
 use watchdog::{watchdog, Killed};
 
+#[path = "browser_link.rs"]
+mod browser_link;
+use browser_link::BrowserLink;
+
 /// The watchdog shell's name in a process listing.
 const WATCHDOG: &str = "visual-capture-watchdog";
 
@@ -134,6 +138,8 @@ pub fn cpu_slowdown_from_env() -> Option<f64> {
 /// DevTools client goes away, so without one a stopped run would leave it up for good (#775).
 pub struct Chrome {
     browser: Browser,
+    /// The browser-level connection that makes and disposes of each shot's browser context.
+    link: BrowserLink,
     child: Child,
     /// Chrome's own error output, kept for the failure messages.
     log: PathBuf,
@@ -189,11 +195,13 @@ impl Chrome {
         // Killed on every early return from here on (before the watchdog, which drops after it).
         let mut guard = ChildGuard(Some(child));
         let url = wait_for_devtools(log, patience, guard.0.as_mut())?;
-        let browser = Browser::connect_with_timeout(url, patience * 4)
+        let browser = Browser::connect_with_timeout(url.clone(), patience * 4)
             .map_err(|e| format!("could not connect to Chrome's DevTools: {e}"))?;
+        let link = BrowserLink::open(&url, patience)?;
         let child = guard.0.take().ok_or("Chrome was lost")?;
         Ok(Self {
             browser,
+            link,
             child,
             log: log.to_path_buf(),
             slowdown,
@@ -202,22 +210,59 @@ impl Chrome {
         })
     }
 
-    /// Photograph `page` at `width` by `height` into `out` (a PNG), in a new tab, once it is ready
-    /// ([`READY_JS`]). The tab is closed after. A failure says which step failed and why, in
-    /// Chrome's words where Chrome gave any.
+    /// Photograph `page` at `width` by `height` into `out` (a PNG), in a new tab of a browser
+    /// context of its own, once it is ready ([`READY_JS`]). The tab is closed and the context
+    /// disposed of after, on every path. A failure says which step failed and why, in Chrome's
+    /// words where Chrome gave any.
     pub fn shoot(&self, page: &Path, width: u32, height: u32, out: &Path) -> Result<(), String> {
         self.shoot_telling(page, width, height, out).map(|_| ())
     }
 
-    /// [`Self::shoot`], and what the page answered each time it was not yet ready, in order (the
-    /// last answer, not listed, was ready).
+    /// [`Self::shoot`], and what the shot was: its context, the one its tab was in, and what the
+    /// page answered each time it was not yet ready.
+    ///
+    /// Each shot gets a fresh browser context (`Target.createBrowserContext`): nothing an earlier
+    /// page left in the browser reaches it (storage, history and so `:visited` links, cache),
+    /// as with the old capture's fresh Chrome per screenshot, while one Chrome serves the whole
+    /// share of its worker.
     pub fn shoot_telling(
         &self,
         page: &Path,
         width: u32,
         height: u32,
         out: &Path,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<Shot, String> {
+        let context = ShotContext::make(&self.link)
+            .map_err(|e| self.said("making the shot's browser context", &e))?;
+        let shot = self.shoot_in_context(&context.id, page, width, height);
+        let id = context.id.clone();
+        let disposed = context
+            .dispose()
+            .map_err(|e| self.said("disposing of the shot's browser context", &e));
+        let taken = shot?;
+        disposed?;
+        std::fs::write(out, taken.png)
+            .map_err(|e| format!("could not write {}: {e}", out.display()))?;
+        Ok(Shot {
+            answers: taken.answers,
+            context: id,
+            tab_context: taken.tab_context,
+        })
+    }
+
+    /// The browser contexts open in this Chrome now, apart from the default one.
+    pub fn open_contexts(&self) -> Result<Vec<String>, String> {
+        self.link.contexts()
+    }
+
+    /// A tab in `context`, the page photographed in it, the tab closed.
+    fn shoot_in_context(
+        &self,
+        context: &str,
+        page: &Path,
+        width: u32,
+        height: u32,
+    ) -> Result<Taken, String> {
         let tab = self
             .browser
             .new_tab_with_options(Target::CreateTarget {
@@ -227,7 +272,7 @@ impl Chrome {
                 width: Some(width),
                 height: Some(height),
                 window_state: None,
-                browser_context_id: None,
+                browser_context_id: Some(context.to_string()),
                 enable_begin_frame_control: None,
                 new_window: Some(true),
                 background: None,
@@ -235,11 +280,15 @@ impl Chrome {
                 hidden: None,
             })
             .map_err(|e| self.said("opening a tab", &e.to_string()))?;
+        let tab_context = tab.get_browser_context_id().ok().flatten();
         let shot = self.shoot_in(&tab, page, width, height);
         let _ = tab.close_target();
         let (png, answers) = shot?;
-        std::fs::write(out, png).map_err(|e| format!("could not write {}: {e}", out.display()))?;
-        Ok(answers)
+        Ok(Taken {
+            png,
+            answers,
+            tab_context,
+        })
     }
 
     fn shoot_in(
@@ -345,6 +394,57 @@ impl Drop for Chrome {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// What one shot was ([`Chrome::shoot_telling`]).
+pub struct Shot {
+    /// What the page answered each time it was not yet ready, in order (the last answer, not
+    /// listed, was ready).
+    pub answers: Vec<String>,
+    /// The browser context made for the shot (disposed of by now).
+    pub context: String,
+    /// The browser context the shot's tab reported being in.
+    pub tab_context: Option<String>,
+}
+
+/// A photograph taken in a tab: the PNG, the readiness answers and the context the tab reported
+/// being in.
+struct Taken {
+    png: Vec<u8>,
+    answers: Vec<String>,
+    tab_context: Option<String>,
+}
+
+/// A shot's browser context, disposed of when it drops if [`Self::dispose`] did not: on every
+/// path, a panic included, so no context outlives its shot.
+struct ShotContext<'a> {
+    link: &'a BrowserLink,
+    id: String,
+    disposed: bool,
+}
+
+impl<'a> ShotContext<'a> {
+    fn make(link: &'a BrowserLink) -> Result<Self, String> {
+        Ok(Self {
+            link,
+            id: link.create_context()?,
+            disposed: false,
+        })
+    }
+
+    /// Dispose of it now, saying whether that worked.
+    fn dispose(mut self) -> Result<(), String> {
+        self.disposed = true;
+        self.link.dispose_context(&self.id)
+    }
+}
+
+impl Drop for ShotContext<'_> {
+    fn drop(&mut self) {
+        if !self.disposed {
+            let _ = self.link.dispose_context(&self.id);
+        }
     }
 }
 

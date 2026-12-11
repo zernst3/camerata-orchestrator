@@ -35,6 +35,11 @@
 //! (Chrome's CPU throttling) to show the capture holds on a loaded machine. A page is photographed
 //! only once the tab shows it, so the gate can never photograph `about:blank`.
 //!
+//! Each screenshot runs in a browser context of its own (`Target.createBrowserContext`), disposed
+//! of once its tab is closed, on every path, a failed shot included. Nothing one page leaves in
+//! the browser (storage, history and so `:visited` links, cache) reaches the next, as with the
+//! old fresh Chrome per screenshot, while each worker keeps its one Chrome.
+//!
 //! A worker's Chrome stays up across screenshots, and Chrome does not exit when its DevTools
 //! client goes away, so each is watched as the click-through's are (#775,
 //! `common/watchdog.rs`): killed on drop, and by a watchdog shell in its own process group (with
@@ -609,7 +614,7 @@ fn a_page_still_animating_is_photographed_settled_and_says_so_first() {
                 &dir.join(format!("{name}.png")),
             )
             .unwrap_or_else(|why| panic!("Chrome could not screenshot the {name} page: {why}"));
-        answers.push(told);
+        answers.push(told.answers);
     }
     assert!(
         answers[0].first().is_some_and(|a| a.contains("spin")),
@@ -623,6 +628,95 @@ fn a_page_still_animating_is_photographed_settled_and_says_so_first() {
          compare {} with {}",
         dir.join("moving.png").display(),
         dir.join("still.png").display()
+    );
+}
+
+/// A page that shows whether an earlier page left state behind in its browser: it writes a mark
+/// to `localStorage` and draws its square red if a mark was already there, green if not.
+const MARKING_PAGE: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>body { \
+    margin: 0; background: #ffffff; } #mark { width: 200px; height: 200px; background: \
+    #00ff00; } #mark.seen { background: #ff0000; }</style></head><body><div id=\"mark\"></div>\
+    <script>if (localStorage.getItem('camerata-visual-mark')) { \
+    document.getElementById('mark').className = 'seen'; } \
+    localStorage.setItem('camerata-visual-mark', 'set');</script></body></html>";
+
+/// Each shot runs in a browser context of its own, disposed of after it, also when the shot
+/// fails: nothing one page leaves behind in the browser (storage, history and `:visited` links,
+/// cache) reaches the next. The same page photographed twice by one Chrome is the same pixels
+/// (the second shot does not find the first one's mark); each shot's tab was in the context made
+/// for it, a different one each time; and no context is left open after a shot, whether it was
+/// taken or failed.
+#[test]
+fn each_shot_runs_in_a_browser_context_of_its_own_disposed_of_even_when_it_fails() {
+    let (chrome, _) = installed_chrome();
+    let dir = target_dir().join("visual-run").join("contexts");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::create_dir_all(&dir).unwrap();
+    let photographer = Chrome::launch(
+        &chrome,
+        &dir.join(".chrome-profile-contexts"),
+        &dir.join(".chrome-contexts.log"),
+        cpu_slowdown_from_env(),
+        CHROME_TIMEOUT,
+    )
+    .unwrap_or_else(|why| panic!("Chrome did not start: {why}"));
+    let page = dir.join("marking.html");
+    std::fs::write(&page, MARKING_PAGE).unwrap();
+    let left_open = || {
+        photographer
+            .open_contexts()
+            .unwrap_or_else(|why| panic!("Chrome did not list its browser contexts: {why}"))
+    };
+    let mut contexts = Vec::new();
+    for name in ["first", "second"] {
+        let shot = photographer
+            .shoot_telling(
+                &page,
+                1000,
+                CAPTURE_HEIGHT,
+                &dir.join(format!("{name}.png")),
+            )
+            .unwrap_or_else(|why| panic!("Chrome could not screenshot the {name} shot: {why}"));
+        assert_eq!(
+            shot.tab_context.as_deref(),
+            Some(shot.context.as_str()),
+            "the {name} shot's tab was not in the browser context made for it"
+        );
+        assert_eq!(
+            left_open(),
+            Vec::<String>::new(),
+            "the {name} shot left its browser context open"
+        );
+        contexts.push(shot.context);
+    }
+    assert_ne!(
+        contexts[0], contexts[1],
+        "the two shots ran in the same browser context"
+    );
+    let failed = photographer.shoot_telling(
+        &dir.join("no-such-page.html"),
+        1000,
+        CAPTURE_HEIGHT,
+        &dir.join("failed.png"),
+    );
+    let why = failed.err().expect("a missing page cannot be photographed");
+    assert!(
+        why.contains("loading the page"),
+        "the shot should fail inside its tab, after its context was made: {why}"
+    );
+    assert_eq!(
+        left_open(),
+        Vec::<String>::new(),
+        "the failed shot left its browser context open ({why})"
+    );
+    assert!(
+        pixels(&dir.join("first.png")) == pixels(&dir.join("second.png")),
+        "the second shot of the same page found what the first one left in the browser (its square \
+         is red): compare {} with {}",
+        dir.join("first.png").display(),
+        dir.join("second.png").display()
     );
 }
 
