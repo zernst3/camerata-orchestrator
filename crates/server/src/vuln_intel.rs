@@ -1,8 +1,8 @@
 //! Vulnerability intelligence for dependency findings: CISA KEV ("known exploited") and FIRST.org
 //! EPSS (exploit probability), plus the provenance stamp that says how current each feed was.
 //!
-//! This is the ONE implementation of the enrichment. `onboard_audit`, `onboard_audit_start` (the
-//! desktop app's scan paths) and `camerata inspect` (the CLI) each run the osv-scanner pass and
+//! This is the ONE implementation of the enrichment. `start_audit_job` (the desktop app's scan
+//! job) and `camerata inspect` (the CLI) each run the osv-scanner pass and
 //! then call [`enrich_dependency_findings`] once over the rows that pass added.
 //!
 //! # What it does

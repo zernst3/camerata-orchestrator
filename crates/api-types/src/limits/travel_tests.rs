@@ -181,13 +181,16 @@ fn the_summary_names_each_limit_brought_in_and_each_left_out() {
 }
 
 #[test]
-fn an_export_carries_no_staying_row_and_keeps_every_other_saved_value() {
+fn an_export_carries_no_staying_row_and_no_effort_and_keeps_every_travelling_row() {
     let mut saved = SavedLimits::default();
     for key in LimitKey::ALL {
         saved.run.insert(key.id().to_string(), json!(5));
     }
     saved.automatic_effort = Some(json!(false));
     saved.tier_effort.insert("opus".to_string(), json!("max"));
+    saved
+        .stage_effort
+        .insert("scan_pass".to_string(), json!("low"));
     let exported = saved.for_export();
     for key in LimitKey::ALL {
         assert_eq!(
@@ -197,8 +200,25 @@ fn an_export_carries_no_staying_row_and_keeps_every_other_saved_value() {
             key.spec().label
         );
     }
-    assert_eq!(exported.automatic_effort, saved.automatic_effort);
-    assert_eq!(exported.tier_effort, saved.tier_effort);
+    for key in LimitKey::ALL {
+        if key.travel() == Travel::WithProject {
+            assert_eq!(exported.run[key.id()], json!(5), "{}", key.spec().label);
+        }
+    }
+    // #993 (PO ruling): no import reads effort, so an export does not write it.
+    assert_eq!(exported.automatic_effort, None);
+    assert!(
+        exported.tier_effort.is_empty(),
+        "{:?}",
+        exported.tier_effort
+    );
+    assert!(
+        exported.stage_effort.is_empty(),
+        "{:?}",
+        exported.stage_effort
+    );
+    assert!(!exported.carries_effort());
+    assert!(saved.carries_effort(), "the saved set still has its effort");
 }
 
 #[test]

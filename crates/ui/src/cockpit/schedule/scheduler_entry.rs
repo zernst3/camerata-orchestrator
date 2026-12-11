@@ -22,6 +22,7 @@ const MARK_ROW: &str = "scheduler-entry-row";
 const MARK_STATUS: &str = "scheduler-entry-status";
 const MARK_SENTENCE: &str = "scheduler-entry-sentence";
 const MARK_CANNOT_BUILD: &str = "scheduler-entry-cannot-build";
+const MARK_LAUNCHD_ERROR: &str = "scheduler-entry-launchd-error";
 const MARK_LOAD_ERROR: &str = "scheduler-entry-load-error";
 const MARK_RETRY: &str = "scheduler-entry-retry";
 const MARK_DIALOG: &str = "scheduler-entry-dialog";
@@ -241,6 +242,9 @@ pub(crate) fn SchedulerEntryRow() -> Element {
             if current.state != EntryState::NotMac {
                 p { class: "repo-health-path", "data-control": MARK_CANNOT_BUILD, "{why}" }
             }
+        }
+        if let Some(why) = current.launchd_error.clone() {
+            p { class: "repo-health-path", "data-control": MARK_LAUNCHD_ERROR, "{why}" }
         }
         match dialog() {
             Some(Dialog::Install { text }) => rsx! {
