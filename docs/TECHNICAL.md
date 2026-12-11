@@ -10551,17 +10551,78 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   graph is the checks' own (`camerata_checks::extract::resolver::build_import_graph`) plus
   `resolver::module_name_edges`, the edges whose imported name is itself a module file (Rust
   `use crate::billing;`, `use super::{tax, Total};`; Python `from shop import money`), which the
-  graph leaves out and which no checker sees. An importer is a file that did not change, is in the
+  graph leaves out and which no checker sees, plus `resolver::workspace_name_edges` (#1003, below).
+  An importer is a file that did not change, is in the
   current tree and has an edge to a changed path. A removed file is still a target: it is given to
   the resolver with an empty body, so a file that still imports it resolves. One step only: a file
   that imports an importer is not read. Covered: Rust (`crate::`, `self::`, `super::`),
   TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases;
   named, default, namespace, side-effect and type-only imports, re-exports, `import()` and
   `require()`), Python (relative imports and dotted absolute imports that exactly one file
-  matches). An external package or an ambiguous specifier adds nothing. Not followed, so the
-  search can miss a real importer: an import through another crate's or package's name (a Cargo
-  workspace crate's `[package] name`, a monorepo package name; #1003), a Rust 2018 unprefixed
-  in-scope path, a `tsconfig.json` `extends` and a Python module more than one file could be. A changed file in another
+  matches). An external package or an ambiguous specifier adds nothing.
+- **Through a crate or package name** (#1003, `resolver::workspace_name_edges` in
+  `crates/checks/src/extract/resolver/`, read by the importer search only, so no checker sees a
+  new edge). Each edge is added only when the name leads to exactly one file the inspection reads.
+  - *Rust* (`cargo_crates.rs`). The names a file can use come from its crate's `Cargo.toml`
+    dependency tables (`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` and their
+    `[target.…]` forms), not from the workspace `members` list: `members` says which crates exist
+    but not which ones the importing crate depends on, and a member that shares a registry crate's
+    name would otherwise be guessed. A dependency is a crate of the repository when its `path`
+    (or, with `workspace = true`, the `path` in the nearest workspace's `[workspace.dependencies]`) leads to a
+    `Cargo.toml` with a `[package]` the inspection reads. Its name in code is its `[lib] name`
+    (default: the package name with `-` written `_`), or the dependency's key when `package`
+    renames it (a `package` that is not the target's name is not followed). A registry or git
+    dependency resolves to nothing and hides a repository crate of the same name; a name two
+    dependencies claim differently is not followed. A file under `tests/`, `benches/`,
+    `examples/`, `src/bin/` or `src/main.rs` also names its own library. `use money::rates::rate`
+    reads `src/rates.rs` (or `src/rates/mod.rs`) beside the library's root file; `use
+    money::rates;` and `use money::{rates, Invoice}` read the module by its name; an item of the
+    crate root (`use money::Invoice`), `use money::*`, `use money;` and `extern crate money;`
+    read the library's root file. A path that leads to no module file adds nothing.
+  - *npm, pnpm and yarn* (`npm_packages.rs`). A workspace is a folder whose `pnpm-workspace.yaml`
+    lists `packages:` (block or flow list; anything else reads as no list) or whose
+    `package.json` lists `workspaces` (an array or yarn's `{ "packages": [...] }`); pnpm's list
+    wins when a folder has both. Its packages are the `package.json` files below it whose folder
+    matches a pattern (`*` within a folder name, `**` across folders) and no `!` pattern, by
+    `name`; two packages with one name are not followed. A file inside the workspace (the nearest
+    one) reaches them by name. `@acme/money` resolves through `exports` when the package has it
+    (every target of the subpath across all conditions, exact paths, `*` patterns; a subpath
+    `exports` does not list is not followed, as Node refuses it), else through `module` and
+    `main` with the usual extensions and `index` (the folder's `index` when neither is set);
+    `@acme/money/rates` without `exports` is a path in the package. It resolves only when those
+    are exactly one file of the repository, so an entry that is a built file (`dist/`) adds
+    nothing and a `module` and `main` that are two files are not guessed between. A specifier the
+    graph already resolves (a relative path, the nearest `tsconfig.json`'s own alias) is not
+    resolved again, so a nearer alias wins over a package of the same name.
+  - *`tsconfig.json` `extends`* (`ts_extends.rs`). The nearest `tsconfig.json`'s `extends` (a
+    string or a list, later over earlier, the config's own options over all) is followed to a
+    file of the repository (`./base` also reads `./base.json`), with `baseUrl` relative to the
+    config that sets it and `paths` relative to `baseUrl`, or to the config that sets `paths`.
+    An `extends` that names a registry package, a missing file or a file that does not parse
+    makes the chain unknown and nothing resolves through it. The checks' own graph still does not
+    follow `extends`.
+  - *Manifests the search cannot read* (round 1 of #1003). `workspace_name_edges` returns
+    `WorkspaceEdges { edges, unread }`; `unread` lists, sorted by path with one reason each
+    (`resolver::UnreadManifest`), every `Cargo.toml` and `package.json` that does not parse,
+    every `pnpm-workspace.yaml` with a `packages` key whose list is not a block list or a one line
+    flow list (a flow list over several lines, a quoted or indented key, a scalar: "packages list
+    not read"; a file without the key or with an empty list is read), every `tsconfig.json` that
+    does not parse and every config an `extends` chain reaches from a parsed `tsconfig.json` that
+    does not parse. A JSON file that would parse without its `//` and `/* */` comments and
+    trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
+    only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
+    checks' graph and reading it there would change findings; a follow-up); anything else is
+    "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
+    "1 file that defines names imports use could not be read, so imports through its names were
+    not followed: crates/money/Cargo.toml (does not parse)." (or "N files ... those names ...",
+    five paths and then "and N more") before `NOT_FOLLOWED`. A registry or missing `extends` and
+    a manifest outside the project's scope are not listed: they are not files the inspection
+    reads, and `NOT_FOLLOWED` covers them.
+- **Not followed**, so the search can miss a real importer: a crate or package name that leads
+  outside the repository, to a manifest or entry file the inspection does not read (a built
+  file, a workspace root left out of the project's scope) or to more than one file; a name
+  defined in a manifest the search cannot parse (named in the note, above); a Rust 2018 unprefixed in-scope path, a Rust path written in
+  code without `use` and a Python module more than one file could be. A changed file in another
   language that `onboard::propose::lang_for_ext` knows (Go, Java and the rest) is counted as
   `uncovered_changed` and the note says its importers were not looked for.
 - **Read set.** Ticked, each repository whose changes could be listed reads `changed ∪
@@ -10584,8 +10645,14 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   read.", plus the uncovered sentence when it applies, and every ticked note ends with
   `importers::NOT_FOLLOWED`: "The search follows imports inside one crate or package: Rust
   crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and tsconfig.json
-  aliases; Python imports that exactly one file matches. An import through another crate's or
-  package's name is not followed." The zero case says what the search found, never that no such
+  aliases, extends included; Python imports that exactly one file matches. It follows an import
+  through another crate's or package's name when the name leads to one file the inspection
+  reads: a Rust crate that the importing crate's Cargo.toml lists with a path, or an npm, pnpm or
+  yarn workspace package. An import through a name that leads outside the repository, to a built
+  file or to more than one file is not followed, and neither is a Python import more than one
+  file could match. An import through a name defined in a manifest the inspection does not read
+  or cannot parse is not followed either." Before it, when the search could not read a manifest,
+  the note names it (see *Manifests the search cannot read*). The zero case says what the search found, never that no such
   file exists, because the search drops what it cannot resolve. The note gives a count and a line
   total per repository, not paths: the per-file list with its reason is in the response only, and
   the Pre-flight's "Show files" list is #421's. The job's `DeltaRetest` carries the count, and before the run
@@ -10601,6 +10668,16 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
 
 **Tests.** `reinspection/importers_tests.rs` (each import form of each language, the one-step
 rule, a removed file, uncovered languages, the limit, the note and the read set);
+`reinspection/importers_workspace_tests.rs` (#1003: a path dependency, a workspace dependency, a
+rename and a `[lib] name`, the crate root, an integration test naming its own crate, each Rust
+name that is not followed; an npm package by `main`, by `exports` conditions, subpaths and
+patterns, by `module` and by path; pnpm and yarn lists; each package name that is not followed;
+a file outside the workspace; an alias through `extends`; a nearer alias over a package; each
+kind of manifest the search cannot read named in the note, and manifests that parse never named);
+`reinspection/importers_tests.rs` `the_note_names_the_manifests_the_search_could_not_read_a_few_by_path`;
+`extract::resolver::workspace` (a JSONC file told apart from a broken one);
+`extract::resolver::npm_packages` (workspace globs, package name splitting, pnpm lists, a list
+in a form not read told apart from no list);
 `extract::resolver` `module_name_edges_resolve_a_module_imported_by_name_and_nothing_else`;
 `client_source/rescan_importers_tests.rs` (off reads the changed file only; ticked reads the
 importer and not an unrelated file, names it, finds its problem once and states it on the cover;
