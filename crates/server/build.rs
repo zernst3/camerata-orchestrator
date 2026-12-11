@@ -56,6 +56,7 @@ pub const SERVER_CRATES: &[&str] = &[
     "llm",
     "orchestrator",
     "persistence",
+    "process-tree",
     "rules",
     "scaffold",
     "secrets",
