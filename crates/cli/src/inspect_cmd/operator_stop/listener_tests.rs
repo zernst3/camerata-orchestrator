@@ -894,7 +894,14 @@ fn sighup_child() {
             ExitWindow::PRODUCTION,
             |code| std::process::exit(code),
         );
-        crate::outln!("READY");
+        // Not through the print helpers, so a helper that writes nothing fails the test (the
+        // WARN line is missing) instead of leaving it waiting for READY.
+        {
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            writeln!(out, "READY").unwrap();
+            out.flush().unwrap();
+        }
         let signal = stop.await;
         std::process::exit(signal.exit_code());
     });

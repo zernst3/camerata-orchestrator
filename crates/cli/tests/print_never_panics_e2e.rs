@@ -25,8 +25,19 @@ fn print_child() {
         return;
     }
     let dir = PathBuf::from(std::env::var(DIR).unwrap());
-    camerata::outln!("READY");
-    camerata::errln!("READY");
+    // The handshake does not go through the helpers under test, so a helper that writes nothing
+    // fails these tests instead of leaving the parent waiting.
+    let mut out = std::io::stdout();
+    writeln!(out, "READY").unwrap();
+    out.flush().unwrap();
+    if std::env::var(CHILD).unwrap() == "text" {
+        camerata::outln!("line {} on stdout", 1);
+        camerata::out!("part {} ", 2);
+        camerata::outln!();
+        camerata::errln!("line {} on stderr", 3);
+        camerata::errln!();
+        std::process::exit(0);
+    }
     let mut go = String::new();
     std::io::stdin().read_line(&mut go).unwrap();
     for n in 0..20 {
@@ -42,6 +53,11 @@ fn print_child() {
 
 /// This test binary run again as the print child, with `stdout` and `stderr`.
 fn child(dir: &Path, stdout: Stdio, stderr: Stdio) -> Child {
+    child_as("1", dir, stdout, stderr)
+}
+
+/// This test binary run again as the print child in `role`, with `stdout` and `stderr`.
+fn child_as(role: &str, dir: &Path, stdout: Stdio, stderr: Stdio) -> Child {
     let exe = std::env::current_exe().unwrap();
     let mut cmd = camerata_test_env::offline_command(&exe);
     cmd.args([
@@ -51,7 +67,7 @@ fn child(dir: &Path, stdout: Stdio, stderr: Stdio) -> Child {
         "--test-threads",
         "1",
     ])
-    .env(CHILD, "1")
+    .env(CHILD, role)
     .env(DIR, dir)
     .stdin(Stdio::piped())
     .stdout(stdout)
@@ -172,5 +188,41 @@ fn a_print_to_a_closed_pipe_does_not_panic() {
     assert!(
         dir.path().join("printed").exists(),
         "the child got past every print"
+    );
+}
+
+/// The helpers write exactly the text `println!`, `print!` and `eprintln!` would, on the stream
+/// each names.
+#[test]
+fn the_helpers_write_their_text_on_their_stream() {
+    if std::env::var_os(CHILD).is_some() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = child_as("text", dir.path(), Stdio::piped(), Stdio::piped());
+    // The text child never reads its stdin; closed, it cannot wait on it either.
+    drop(c.stdin.take());
+    let mut stdout = String::new();
+    c.stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut stdout)
+        .unwrap();
+    let mut stderr = String::new();
+    c.stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    let status = c.wait().unwrap();
+    assert_eq!(status.code(), Some(0), "{status:?}");
+    let after_ready = stdout.split_once("READY\n").map_or("", |(_, rest)| rest);
+    assert_eq!(
+        after_ready, "line 1 on stdout\npart 2 \n",
+        "stdout: {stdout:?}"
+    );
+    assert!(
+        stderr.ends_with("line 3 on stderr\n\n"),
+        "stderr: {stderr:?}"
     );
 }
