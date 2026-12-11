@@ -194,3 +194,71 @@ def go():\n    \
 AcmeFuture(model=\"acme-class\")\n";
     none("app/go.py", src);
 }
+
+// ── Review round 1 of PR 1034 ───────────────────────────────────────────────────────────────
+
+/// A plain dotted import with the fully dotted call (`import google.genai`, then
+/// `google.genai.f(...)`) is decided by the whole path: one function after the listed module is
+/// an entry, as the same form of a listed function is a call.
+#[test]
+fn an_unlisted_python_function_called_through_a_plain_dotted_import_is_an_entry() {
+    let src = "import google.genai\n\
+def go():\n    \
+google.genai.acme_future(model=\"acme-dotted\")\n";
+    let site = unlisted_function("app/go.py", src, "acme_future", "google.genai");
+    assert_eq!(site.library, "google.genai");
+    assert_eq!(site.model, literal("acme-dotted"));
+    let twin = "import google.genai\n\
+def go():\n    \
+google.genai.acme_future(prompt=\"x\")\n";
+    none("app/twin.py", twin);
+}
+
+/// A submodule imported whole (`import mistralai.acme`) is a module, so a function of it called
+/// through its full path is an entry, as through an alias. A method of something a listed
+/// module exports (`mistralai.chat.complete`) stays no call.
+#[test]
+fn an_unlisted_python_function_of_a_submodule_imported_whole_is_an_entry() {
+    let src = "import mistralai.acme\n\
+def go():\n    \
+mistralai.acme.run_future(model=\"acme-sub\")\n";
+    let site = unlisted_function("app/go.py", src, "run_future", "mistralai.acme");
+    assert_eq!(site.library, "mistralai");
+    let method = "import mistralai\n\
+import mistralai.acme\n\
+def go():\n    \
+mistralai.chat.complete(model=\"acme-small-1\", messages=[])\n    \
+mistralai.acme.chat.complete(model=\"acme-small-1\", messages=[])\n";
+    none("app/method.py", method);
+}
+
+/// A name the row lists as a function, imported from a subpath of its module, is not found by
+/// the table (which matches the module exactly), so it is an entry with the operation not
+/// determined, never dropped.
+#[test]
+fn a_listed_function_name_from_a_subpath_is_an_entry_not_dropped() {
+    let src = "import { generateText } from \"ai/acme\";\n\
+import { openai } from \"@ai-sdk/openai\";\n\
+export const go = () => generateText({ model: openai(\"acme-sub\") });\n";
+    let site = unlisted_function("src/go.ts", src, "generateText", "ai/acme");
+    assert_eq!(site.library, "ai");
+    assert_eq!(provider(&site), Some("openai"));
+    assert_eq!(site.model, literal("acme-sub"));
+}
+
+/// One function after a module a row lists is decided by the table, whatever the file imports
+/// to reach it; and `import a.b.c` imports `a.b` whole too, so a function of `a.b` named in full
+/// is an entry.
+#[test]
+fn the_listed_module_and_the_modules_above_a_whole_import_are_modules() {
+    let listed = "import google\n\
+def go():\n    \
+google.genai.acme_future(model=\"acme-listed\")\n";
+    let site = unlisted_function("app/a.py", listed, "acme_future", "google.genai");
+    assert_eq!(site.model, literal("acme-listed"));
+    let above = "import mistralai.acme.deep\n\
+def go():\n    \
+mistralai.acme.run_future(model=\"acme-above\")\n";
+    let site = unlisted_function("app/b.py", above, "run_future", "mistralai.acme");
+    assert_eq!(site.model, literal("acme-above"));
+}

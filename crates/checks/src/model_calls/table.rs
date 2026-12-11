@@ -1177,15 +1177,14 @@ pub fn methods_named(lang: SdkLang, path: &str) -> Vec<(&'static Sdk, &'static S
         .collect()
 }
 
-/// Whether `sdk`'s row lists `name` in any role: a client, a constructor, a function, a provider
-/// function or a provider factory. A call of such a name is never an unlisted function (#1025).
+/// Whether `sdk`'s row lists `name` as something other than a function: a client, a
+/// constructor, a provider function or a provider factory. A call of such a name is never an
+/// unlisted function (#1025). A listed function's name is not counted: from the module itself
+/// it is found before this is asked, and from a subpath the table does not match it, so there it
+/// is an unlisted function, never dropped (review round 1 of PR 1034).
 pub fn lists_name(sdk: &Sdk, name: &str) -> bool {
     sdk.clients.iter().any(|c| c.name == name)
-        || sdk
-            .constructors
-            .iter()
-            .chain(sdk.functions)
-            .any(|s| s.name == name)
+        || sdk.constructors.iter().any(|s| s.name == name)
         || sdk.provider_functions.contains(&name)
         || sdk.provider_factories.contains(&name)
 }
