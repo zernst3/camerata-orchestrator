@@ -597,6 +597,21 @@ fn a_held_finding_several_fixes_hold_names_each_fix_and_how_far_it_got() {
     let report = check_agreement(&upload_held_by_fix_3_and_fix_5(), &rows, &settled).unwrap();
     assert!(report.held().is_empty());
 
+    // A verified Fix among the holders reads Verified (Fix 6, never delivered, is after Fix 5
+    // in the hand-over).
+    let mut h = hand_over();
+    h.shared = vec![shared(
+        "upload",
+        &[
+            ("fx06", WorkState::Verified),
+            ("fx05", WorkState::Delivered),
+        ],
+    )];
+    assert_eq!(
+        check_agreement(&h, &rows, &[]).unwrap().held()[0].held.as_deref(),
+        Some("The fix record says \"Fix 5: Delivered; Fix 6: Verified\" but the re-inspection says \"Fixed\".")
+    );
+
     // A shared finding that agrees is not held.
     let report = check_agreement(&upload_held_by_fix_3_and_fix_5(), &agreeing_rows(), &[]).unwrap();
     assert!(report.held().is_empty());
