@@ -23,6 +23,7 @@ pub(super) fn run(f: &[(String, String)]) -> Vec<ArchViolation> {
     DeadCodeChecker.check(&RepoView {
         spec: "test/repo",
         files: f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

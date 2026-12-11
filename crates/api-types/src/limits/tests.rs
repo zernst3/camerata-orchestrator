@@ -133,6 +133,55 @@ fn the_importer_files_limit_says_what_it_bounds_and_is_read_by_the_rescan() {
     assert_eq!(req.resolve().unwrap().importer_files(), 7);
 }
 
+/// #1023 (PO ruling): batch inspections get their own highlight budget, a setting with a
+/// default of 5 seconds, read when an inspection starts; the code viewer keeps 250 ms.
+#[test]
+fn the_batch_highlight_budget_is_a_setting_of_five_seconds_read_at_the_inspection_start() {
+    let key = LimitKey::from_id("batch_highlight_budget_seconds").expect("a registered limit");
+    let s = key.spec();
+    assert_eq!(s.label, "Batch highlight budget per file");
+    assert_eq!(s.unit, "seconds");
+    assert_eq!(s.default, Some(5));
+    assert_eq!((s.min, s.max), (1, 600));
+    assert_eq!(
+        s.help,
+        "How long a batch inspection may spend reading one file's code. A file that takes longer \
+         is listed as Not assessed in Coverage with this budget named, never skipped silently. \
+         The code viewer keeps its own quarter second."
+    );
+    assert_eq!(
+        s.read_by,
+        ReadBy::Code(&["crates/server/src/routes/scan_jobs.rs"])
+    );
+    let budget = registry_limits().batch_highlight_budget();
+    assert_eq!(budget.seconds(), 5);
+    assert_eq!(budget.per_file(), std::time::Duration::from_secs(5));
+    assert_eq!(BatchHighlightBudget::default(), budget);
+    // A saved value is what the run reads, and it is shown on the Limits screen.
+    let mut req = SaveLimitsReq::defaults();
+    req.run.insert(key, Some(12));
+    let saved = req.to_saved();
+    assert_eq!(
+        saved.run.get("batch_highlight_budget_seconds"),
+        Some(&serde_json::json!(12))
+    );
+    let limits = saved.resolve().unwrap();
+    assert_eq!(limits.batch_highlight_budget().seconds(), 12);
+    let row = limits
+        .view()
+        .rows
+        .into_iter()
+        .find(|r| r.key == key)
+        .expect("a row on the Limits screen");
+    assert_eq!(row.value, Some(12));
+    assert_eq!(row.default, Some(5));
+    assert_eq!(row.takes_effect, None, "read at the next inspection start");
+    // It needs a number: blank and zero are refused.
+    assert!(s.check_typed("").is_err());
+    assert!(s.check_typed("0").is_err());
+    assert!(s.check_typed("601").is_err());
+}
+
 #[test]
 fn the_settings_rows_follow_the_po_flow_order() {
     let labels: Vec<&str> = LimitKey::ALL.iter().map(|k| k.spec().label).collect();
@@ -158,6 +207,7 @@ fn the_settings_rows_follow_the_po_flow_order() {
             "Usage line",
             "Rename limit",
             "Importer files",
+            "Batch highlight budget per file",
         ]
     );
 }

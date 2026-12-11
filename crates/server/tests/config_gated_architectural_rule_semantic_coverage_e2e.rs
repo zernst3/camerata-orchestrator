@@ -212,13 +212,19 @@ async fn config_gated_rule_with_no_architecture_config_gets_an_accurate_note_and
     let repo_view = RepoView {
         spec: "acme/api",
         files: &files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
     };
 
     // ═══ STEP 1: the real deterministic architectural pass, over a repo with NO ═══
     // `.camerata/architecture.toml` — the checker must genuinely abstain (zero findings), and
     // the per-repo ledger-credit set must NOT include this id.
     let armed: std::collections::HashSet<&str> = [RULE_CONFIG_GATED].into_iter().collect();
-    let arch_findings = audit_architectural("acme/api", &files, &armed);
+    let arch_findings = audit_architectural(
+        "acme/api",
+        &files,
+        &armed,
+        camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
+    );
     assert!(
         arch_findings.is_empty(),
         "the config-gated checker must abstain entirely without architecture config: \

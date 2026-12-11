@@ -32,6 +32,9 @@ path = "src/main.rs"
 [dependencies]
 camerata-checks = { path = "../checks" }
 camerata-rules = { path = "../rules" }
+# The Batch highlight budget per file's default (#1023): the one registry of limits, so this
+# binary reads a file within the same 5 seconds a batch inspection with no project does.
+camerata-api-types = { path = "../api-types" }
 anyhow.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -51,6 +51,7 @@ fn findings() -> Vec<ArchViolation> {
     let repo = RepoView {
         spec: "acme/acme-ai-sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let selected: Vec<String> = planted_cases()
         .into_iter()

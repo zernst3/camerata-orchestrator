@@ -336,6 +336,8 @@ impl InspectArgs {
             finder_model: self.finder.model.clone(),
             finder_force_pieces: self.finder.force_pieces,
             checkpoint: camerata_server::cost_checkpoint::CheckpointSettings::default(),
+            // No project on the command line: the setting's default (#1023).
+            batch_highlight_budget: Default::default(),
         })
     }
 }

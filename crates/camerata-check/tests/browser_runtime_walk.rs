@@ -71,6 +71,7 @@ fn scan_rows(root: &Path) -> Vec<(ViolationGrade, String, usize)> {
     let view = RepoView {
         spec: "acme/acme-kiosk",
         files: &files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     all_checkers()
         .into_iter()

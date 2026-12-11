@@ -16,6 +16,7 @@ fn tests_rows(f: &[(String, String)]) -> Vec<ArchViolation> {
     FirebaseRulesTestsChecker.check(&RepoView {
         spec: "t/r",
         files: f,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

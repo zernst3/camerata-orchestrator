@@ -30,6 +30,7 @@ pub mod ecma;
 pub(crate) mod ecma_walk;
 pub mod enclosing;
 pub mod highlight;
+pub mod highlight_budget;
 pub mod nesting;
 pub mod paths;
 pub mod python;

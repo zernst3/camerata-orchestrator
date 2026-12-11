@@ -257,10 +257,12 @@ async fn checker_rule_ids_for_repo_is_config_aware_per_repo_not_a_static_set() {
     let configured_view = RepoView {
         spec: "e2e/configured",
         files: &configured_files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let unconfigured_view = RepoView {
         spec: "e2e/unconfigured",
         files: &unconfigured_files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
     };
 
     let configured_ids = camerata_checks::arch_checker::checker_rule_ids_for_repo(&configured_view);

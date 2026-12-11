@@ -96,6 +96,7 @@ fn meter(efficiency: EfficiencyConfig, cap: Option<f64>) -> UsageMeter {
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     })
 }
 
@@ -404,6 +405,7 @@ fn with_cap(cap: f64, hint: Option<f64>) -> UsageMeter {
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     })
 }
 
@@ -528,6 +530,7 @@ async fn a_batch_the_cap_refuses_is_never_submitted_and_every_pair_is_not_run() 
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let files = vec![("a.rs".to_string(), "fn a() {}".to_string())];
     let chunks: Vec<&[(String, String)]> = vec![files.as_slice()];

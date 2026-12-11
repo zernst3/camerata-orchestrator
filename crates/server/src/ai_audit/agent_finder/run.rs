@@ -1109,6 +1109,7 @@ pub async fn find_repo(
         &HashSet::from([
             camerata_checks::ai_reviewer_injection_checker::RULE_AI_REVIEWER_INSTRUCTIONS,
         ]),
+        controls.highlight_budget(),
     );
     for row in planted {
         let already = rows.iter().any(|f| {

@@ -937,6 +937,7 @@ mod tests {
         RepoView {
             spec: "test/repo",
             files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         }
     }
 

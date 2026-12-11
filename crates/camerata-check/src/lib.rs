@@ -303,6 +303,8 @@ pub fn run(opts: &Options) -> anyhow::Result<RunReport> {
     let view = RepoView {
         spec: &repo_label,
         files: &files,
+        // A client's CI has no project: the Batch highlight budget per file's default (#1023).
+        highlight_budget: ci_highlight_budget(),
     };
 
     let mut projected: Vec<Projected> = Vec::new();
@@ -600,6 +602,15 @@ pub fn render_json(report: &RunReport) -> anyhow::Result<String> {
     Ok(serde_json::to_string_pretty(report)?)
 }
 
+/// The highlight budget this binary's checkers read each file within: the Batch highlight budget
+/// per file at its default (#1023). A client's CI has no project and no Settings, so the default
+/// is the setting; a file past it is a Not assessed row naming the budget.
+pub fn ci_highlight_budget() -> camerata_checks::extract::highlight_budget::HighlightBudget {
+    camerata_checks::extract::highlight_budget::HighlightBudget::batch(
+        camerata_api_types::limits::BatchHighlightBudget::default().per_file(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,6 +618,18 @@ mod tests {
 
     fn tmpdir() -> tempfile::TempDir {
         tempfile::tempdir().expect("failed to create tempdir")
+    }
+
+    /// #1023: a client's CI is a batch run with no project, so it reads each file within the
+    /// Batch highlight budget per file's default, never the code viewer's 250 ms.
+    #[test]
+    fn ci_reads_within_the_batch_highlight_budget_default() {
+        let budget = ci_highlight_budget();
+        assert_eq!(budget.per_file(), std::time::Duration::from_secs(5));
+        assert_eq!(
+            budget.describe(),
+            "the Batch highlight budget per file (5 seconds)"
+        );
     }
 
     fn write_migration(dir: &Path, name: &str, sql: &str) {

@@ -2081,6 +2081,13 @@ impl AuditReq {
         // checkout goes through it (a list that cannot be used excludes everything, and the
         // start paths refuse first with the reason: `scope::start_refusal`).
         controls.scope = crate::onboard::scope::ScanScope::of_project_or_nothing(project);
+        // The project's Batch highlight budget per file (#1023), read at the inspection start.
+        // Saved limits that cannot be read refuse the start with the sentence naming them before
+        // anything is read (`inspection_stage_efforts`), so the default here is only ever read by
+        // a run with no project.
+        if let Some(Ok(limits)) = project.map(crate::project::Project::limits) {
+            controls.batch_highlight_budget = limits.batch_highlight_budget();
+        }
         controls
     }
 }

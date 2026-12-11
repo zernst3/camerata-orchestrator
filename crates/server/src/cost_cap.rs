@@ -135,9 +135,21 @@ pub struct RunControls {
     /// they are not billed either ([`crate::onboard::scope`]). The caller builds it from the
     /// open project; the default excludes nothing.
     pub scope: crate::onboard::scope::ScanScope,
+    /// The project's Batch highlight budget per file (#1023), read at the inspection start: how
+    /// long the deterministic checkers may spend highlighting one file. The default is the
+    /// registry's, what a run with no project reads within.
+    pub batch_highlight_budget: camerata_api_types::limits::BatchHighlightBudget,
 }
 
 impl RunControls {
+    /// The highlight budget the deterministic checkers read each file within: this run's Batch
+    /// highlight budget per file. A file past it is a Not assessed row naming it.
+    pub fn highlight_budget(&self) -> camerata_checks::extract::highlight_budget::HighlightBudget {
+        camerata_checks::extract::highlight_budget::HighlightBudget::batch(
+            self.batch_highlight_budget.per_file(),
+        )
+    }
+
     /// Defaults plus the environment's efficiency switches; no cap.
     pub fn from_env() -> Self {
         Self {

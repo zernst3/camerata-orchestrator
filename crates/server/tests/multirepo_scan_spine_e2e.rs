@@ -135,6 +135,7 @@ fn controls(cap: Option<f64>) -> RunControls {
         fix_model: None,
         clone_judge_model: None,
         consensus: false,
+        batch_highlight_budget: Default::default(),
     }
 }
 

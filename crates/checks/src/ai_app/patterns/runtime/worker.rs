@@ -11,18 +11,22 @@
 //! calls such a file server code.
 
 use crate::ai_app::patterns::code::{word_boundary, CodeView};
+use crate::extract::highlight_budget::HighlightBudget;
 
-/// Whether a JavaScript or TypeScript file starts a BullMQ queue worker. A file the highlighter
-/// cannot read gives no signal: the path rules then decide, never a guess.
-pub(super) fn starts_js_queue_worker(path: &str, content: &str) -> bool {
+/// Whether a JavaScript or TypeScript file starts a BullMQ queue worker, read within `budget`.
+/// `None` when it names both but the highlighter cannot read it (#1023): the caller then lets
+/// only a server path decide, never a guess.
+pub(super) fn starts_js_queue_worker(
+    path: &str,
+    content: &str,
+    budget: &HighlightBudget,
+) -> Option<bool> {
     if !content.contains("bullmq") || !content.contains("Worker") {
-        return false;
+        return Some(false);
     }
-    let Some(view) = CodeView::new(path, content) else {
-        return false;
-    };
+    let view = CodeView::read(path, content, budget).ok()?;
     let imports_bullmq = view.strings.iter().any(|s| s.text == "bullmq");
-    imports_bullmq && constructs(&view.code, "Worker")
+    Some(imports_bullmq && constructs(&view.code, "Worker"))
 }
 
 /// Whether `code` holds `new <class>(` or `new <class><...>(`, as code.
@@ -58,7 +62,11 @@ pub(super) struct PythonSignals {
 
 /// The signals of a Python file. `None` when the file may hold one but the highlighter cannot
 /// read it within its limits.
-pub(super) fn python_signals(path: &str, content: &str) -> Option<PythonSignals> {
+pub(super) fn python_signals(
+    path: &str,
+    content: &str,
+    budget: &HighlightBudget,
+) -> Option<PythonSignals> {
     const HINTS: &[&str] = &[
         "celery",
         "shared_task",
@@ -72,7 +80,7 @@ pub(super) fn python_signals(path: &str, content: &str) -> Option<PythonSignals>
     if !HINTS.iter().any(|h| content.contains(h)) {
         return Some(PythonSignals::default());
     }
-    let view = CodeView::new(path, content)?;
+    let view = CodeView::read(path, content, budget).ok()?;
     let statements: Vec<&str> = view.code.lines().map(str::trim).collect();
     let imports = |module: &str| statements.iter().any(|s| imports_module(s, module));
     let decorated = |name: &str| statements.iter().any(|s| decorator_is(s, name));
