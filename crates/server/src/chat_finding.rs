@@ -287,6 +287,9 @@ pub(crate) fn focused_context(
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct FindingQuery {
     pub key: String,
+    /// The inspection the row is read from; none is the latest (#790).
+    #[serde(default)]
+    pub inspection: Option<String>,
 }
 
 /// What the route answers.
@@ -299,8 +302,9 @@ pub(crate) struct FocusedFinding {
     pub code_read: bool,
 }
 
-/// `GET /api/projects/:id/chat/finding?key=<site key>`: the focused context of one row of the
-/// project's latest inspection. Reads only the project's own clone, redacted.
+/// `GET /api/projects/:id/chat/finding?key=<site key>[&inspection=<id>]`: the focused context of
+/// one row of the project's latest inspection, or of the inspection named. Reads only the
+/// project's own clone, redacted.
 pub(crate) async fn finding_route(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     axum::extract::Path(id): axum::extract::Path<String>,
@@ -322,12 +326,16 @@ pub(crate) async fn finding_route(
             "There is no such project.",
         );
     };
-    let Some(latest) = state.inspections.latest(&id) else {
-        return refuse(
-            StatusCode::NOT_FOUND,
-            "no_inspection",
-            "The project has no inspection yet.",
-        );
+    let latest = match crate::served_inspection::served(&state, &id, q.inspection.as_deref()) {
+        Ok(Some(shown)) => shown.entry,
+        Ok(None) => {
+            return refuse(
+                StatusCode::NOT_FOUND,
+                "no_inspection",
+                "The project has no inspection yet.",
+            )
+        }
+        Err(r) => return r,
     };
     let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &latest);
     let Some(f) = reviewed

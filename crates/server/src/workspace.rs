@@ -703,15 +703,42 @@ impl std::fmt::Display for OriginError {
 pub async fn detect_origin(path: &Path) -> Result<String, OriginError> {
     // Read in process through gitoxide, so no system git is needed (#587).
     let dir = path.to_path_buf();
-    let url =
-        tokio::task::spawn_blocking(move || crate::client_source::git::origin_url_blocking(&dir))
-            .await
-            .map_err(|e| OriginError::Git(format!("the origin read stopped: {e}")))?
-            .map_err(OriginError::Git)?
-            .ok_or(OriginError::NoRemote)?;
+    tokio::task::spawn_blocking(move || detect_origin_blocking(&dir))
+        .await
+        .map_err(|e| OriginError::Git(format!("the origin read stopped: {e}")))?
+}
+
+/// [`detect_origin`] on the calling thread, for a caller that is not async.
+pub fn detect_origin_blocking(path: &Path) -> Result<String, OriginError> {
+    let url = crate::client_source::git::origin_url_blocking(path)
+        .map_err(OriginError::Git)?
+        .ok_or(OriginError::NoRemote)?;
     parse_owner_repo(&url).ok_or_else(|| OriginError::NotGithub {
         url: url.trim().to_string(),
     })
+}
+
+/// Whether the repository whose root is `root` is `repo` by its origin (#834): for a GitHub repo
+/// the origin names it, for a `non_github/...` repo the origin is absent or on another host. `Err`
+/// says why not, in the words repo health has always used: "that folder is a different repo
+/// (origin: X)", or why the origin could not be read. A folder inside a different repository is
+/// then named as that, never offered that repository's root as the fix.
+pub fn root_is_repo_blocking(root: &Path, repo: &str) -> Result<(), String> {
+    let origin = detect_origin_blocking(root);
+    if is_non_github_repo(repo) {
+        return match origin {
+            Ok(found) => Err(format!(
+                "that folder's origin is the GitHub repo {found}, so it is not a repo outside GitHub"
+            )),
+            Err(OriginError::NoRemote | OriginError::NotGithub { .. }) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        };
+    }
+    match origin {
+        Ok(found) if found.eq_ignore_ascii_case(repo.trim()) => Ok(()),
+        Ok(found) => Err(format!("that folder is a different repo (origin: {found})")),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Whether a git remote URL's `origin` refers to the same GitHub repo as `owner/repo`.
@@ -860,6 +887,13 @@ pub struct RepoResolution {
     /// RFC3339 time of that deletion, when `source_deleted`.
     #[serde(default)]
     pub deleted_at: Option<String>,
+    /// Why the repo needs attention, when it has a code: `not_repo_root`
+    /// ([`crate::repo_path_rule::NOT_REPO_ROOT`]) for a saved folder inside its repository (#834).
+    #[serde(default)]
+    pub code: Option<String>,
+    /// The repository's own folder, when the saved folder `path` is inside it and not its root.
+    #[serde(default)]
+    pub root: Option<String>,
 }
 
 impl RepoResolution {
@@ -872,6 +906,22 @@ impl RepoResolution {
             reason,
             source_deleted: false,
             deleted_at: None,
+            code: None,
+            root: None,
+        }
+    }
+
+    /// A saved folder `path` that is inside the repository at `root`, not its root (#834): it
+    /// needs attention, naming the root.
+    fn not_root(repo: &str, path: String, root: &Path) -> Self {
+        let reason = format!(
+            "the saved folder {}.",
+            crate::repo_path_rule::not_root_reason(Path::new(&path), root)
+        );
+        Self {
+            code: Some(crate::repo_path_rule::NOT_REPO_ROOT.to_string()),
+            root: Some(root.to_string_lossy().into_owned()),
+            ..Self::on_disk(repo, Some(path), false, reason)
         }
     }
 }
@@ -892,6 +942,28 @@ pub async fn repo_resolution(
         );
     };
     let path_str = dir.to_string_lossy().into_owned();
+    // #834: a saved folder inside its repository (saved before #788 refused one) reads through git
+    // as the whole repository, so it would pass the origin check below. It needs attention,
+    // naming the root; a check that cannot run leaves it unresolved with the reason.
+    let saved = override_path.is_some_and(|p| !p.trim().is_empty());
+    if saved && dir.is_dir() {
+        match crate::repo_path_rule::enclosing_root(&dir).await {
+            Ok(None) => {}
+            Ok(Some(root)) => {
+                // Only a root that is this repository is offered as the fix; a folder inside a
+                // different repository keeps the different-repo reason.
+                let (at, name) = (root.clone(), repo.to_string());
+                let same = tokio::task::spawn_blocking(move || root_is_repo_blocking(&at, &name))
+                    .await
+                    .unwrap_or_else(|e| Err(format!("the origin read stopped: {e}")));
+                return match same {
+                    Ok(()) => RepoResolution::not_root(repo, path_str, &root),
+                    Err(why) => RepoResolution::on_disk(repo, Some(path_str), false, why),
+                };
+            }
+            Err(why) => return RepoResolution::on_disk(repo, Some(path_str), false, why),
+        }
+    }
     // A repo outside GitHub has no GitHub identity to compare: its folder resolves when it is a
     // git repository whose origin is absent or on another host.
     if is_non_github_repo(repo) {

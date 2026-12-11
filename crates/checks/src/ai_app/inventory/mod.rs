@@ -73,7 +73,9 @@ use std::collections::BTreeMap;
 /// default is added or an enum gains a value: an older reader cannot read those.
 ///
 /// Version 2 (#786): [`Runtime`] gained `worker`.
-pub const SCHEMA_VERSION: u32 = 2;
+/// Version 3 (#836): [`Operation`] gained `image`, `speech`, `transcription`, `translation` and
+/// `moderation`.
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// The language of the file a call site is in. The extractors cover these three (#458).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -98,6 +100,21 @@ pub enum Operation {
     /// Run an agent loop that may call tools several times.
     #[serde(rename = "agent run")]
     AgentRun,
+    /// Make, edit or transform an image (#836).
+    #[serde(rename = "image")]
+    Image,
+    /// Turn text into spoken audio (#836).
+    #[serde(rename = "speech")]
+    Speech,
+    /// Turn spoken audio into text in its own language (#836).
+    #[serde(rename = "transcription")]
+    Transcription,
+    /// Turn spoken audio into English text (#836).
+    #[serde(rename = "translation")]
+    Translation,
+    /// Classify content against a provider's safety categories (#836).
+    #[serde(rename = "moderation")]
+    Moderation,
 }
 
 /// One model call site and every fact the code shows about it.

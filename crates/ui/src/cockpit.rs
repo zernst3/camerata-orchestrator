@@ -56,6 +56,7 @@ pub mod live_run;
 #[cfg(feature = "liveview-review")]
 #[path = "liveview.rs"]
 pub(crate) mod liveview;
+mod outside_runs;
 mod palette;
 mod pane_context;
 mod place_viewer;

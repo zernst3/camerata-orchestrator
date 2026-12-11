@@ -26,6 +26,7 @@ pub mod files;
 pub mod finding_context;
 pub mod finding_context_batch;
 pub mod greenfield;
+mod not_reviewed_rows;
 pub mod patterns_matrix;
 pub mod placeholder_paths;
 pub mod propose;
@@ -39,6 +40,8 @@ pub mod source_file;
 pub mod symbol_refs;
 mod symbol_search;
 
+#[cfg(test)]
+mod binary_types_tests;
 #[cfg(test)]
 mod git_reads_tests;
 
@@ -1792,6 +1795,9 @@ impl ScanReport {
         // that ship. A mark is recomputed here, so a carried row never keeps a stale one.
         let content = crate::junk_finding::mark_rows(&mut self.findings);
         self.ledger.record_content_check(content);
+        // #937: the Not reviewed rows about findings from another check are written again from
+        // the rows that ship, after every engine stage that adds, merges or fits a row.
+        self.restate_not_reviewed_rows(&|_| true);
         SealedReport(self)
     }
 }
@@ -2607,6 +2613,12 @@ pub async fn audit_repos_with_llm_controlled(
     // `ledger: Option<Arc<UsageLedger>>` parameter above, which is a completely different
     // thing (cumulative token-usage accounting, not pipeline row/rule integrity).
     let mut pipeline_ledger = crate::scan_ledger::ScanLedger::new();
+    // #924: the keyed digests of every key value the secret search finds, from every file this
+    // run reads or searches, in every mode; every export is checked against them.
+    let mut key_values = crate::key_values::RunKeyValues::start();
+    // What the AI-only value search has opened, by its two byte budgets ([`key_values::
+    // record_unread_files`]).
+    let mut key_values_unread_used = (0u64, 0u64);
     // Which repos each selected rule is bound to, so the patterns matrix can tell a rule that is
     // not bound to a repo (not applicable there) from one that should have run and did not.
     for rule in selected {
@@ -2800,6 +2812,11 @@ pub async fn audit_repos_with_llm_controlled(
                 noise_lines,
                 ai_manifests,
             )) => {
+                // #924: every file read for the inspection, the reference files and the long-line
+                // files: what a model can be shown.
+                key_values.record_files(spec, &files);
+                key_values.record_files(spec, &reference_files);
+                key_values.record_files(spec, &long_line_contents);
                 if let Some(why) = git_read_failure {
                     git_read_notes.push((
                         spec.to_string(),
@@ -2850,17 +2867,39 @@ pub async fn audit_repos_with_llm_controlled(
                     for rel in &to_search {
                         let (root, path) = (repo_root_for_history.clone(), rel.clone());
                         let repo_name = spec.to_string();
+                        let mut part = key_values.part();
                         let read =
                             tokio::task::spawn_blocking(
                                 move || match files::read_for_secret_search(&root, &path) {
                                     files::SecretRead::Text(text) => {
-                                        Ok(audit::secret_findings_in(&repo_name, &path, &text))
+                                        if let Some(part) = part.as_mut() {
+                                            part.record_file(
+                                                &path,
+                                                &text,
+                                                &format!("{repo_name}: {path}"),
+                                            );
+                                        }
+                                        Ok((
+                                            audit::secret_findings_in(&repo_name, &path, &text),
+                                            part,
+                                        ))
                                     }
                                     other => Err(other),
                                 },
                             )
                             .await
-                            .unwrap_or(Err(files::SecretRead::NotText));
+                            .unwrap_or_else(|_| {
+                                // #924: the file's values are unknown, so no export may pass.
+                                key_values.fail(format!(
+                                    "the secret search of an over-limit file in {spec} stopped \
+                                     before it finished"
+                                ));
+                                Err(files::SecretRead::NotText)
+                            });
+                        let read = read.map(|(found, part)| {
+                            key_values.merge(part);
+                            found
+                        });
                         match read {
                             Ok(mut found) => {
                                 audit::enrich_secret_context(&mut found, &files);
@@ -2884,18 +2923,36 @@ pub async fn audit_repos_with_llm_controlled(
                     let (root, repo_name) = (repo_root_for_history.clone(), spec.to_string());
                     let spent_before = secret_only_bytes_used;
                     let mut used = spent_before;
+                    let part = key_values.part();
                     let joined = tokio::task::spawn_blocking(move || {
-                        let r = secret_only::search(
+                        let mut part = part;
+                        let r = secret_only::search_recording(
                             &root,
                             &repo_name,
                             &secret_only,
                             &secret_only_unnamed,
                             &mut used,
                             secret_only::MAX_SECRET_ONLY_TOTAL_BYTES,
+                            part.as_mut(),
                         );
-                        (r, used)
+                        ((r, part), used)
                     })
                     .await;
+                    // #924: a search that stopped before it finished left values unknown; the
+                    // record is then unreadable, so every export refuses.
+                    let joined = match joined {
+                        Ok(((r, part), used)) => {
+                            key_values.merge(part);
+                            Ok((r, used))
+                        }
+                        Err(e) => {
+                            key_values.fail(format!(
+                                "the secret search over build output, vendored code and \
+                                 lockfiles in {spec} stopped before it finished"
+                            ));
+                            Err(e)
+                        }
+                    };
                     let (mut result, used, failure) =
                         secret_only::settle_join(joined, spent_before);
                     secret_only_bytes_used = used;
@@ -2905,6 +2962,45 @@ pub async fn audit_repos_with_llm_controlled(
                         audit::enrich_secret_context(&mut result.findings, &files);
                         oversize_secret_findings.extend(result.findings);
                         secret_only_totals.push(result.totals);
+                    }
+                } else {
+                    // #924: an AI-only run makes no secret rows, but a model's file tools can open
+                    // the files the inspection does not read, so their key values are recorded
+                    // by the same reader, ceilings and budgets, and nothing else is.
+                    let candidates: Vec<String> = secret_searchable
+                        .iter()
+                        .chain(&generated)
+                        .cloned()
+                        .collect();
+                    let (root, repo_name) = (repo_root_for_history.clone(), spec.to_string());
+                    let sizes = skipped_sizes.clone();
+                    let mut used = key_values_unread_used;
+                    let part = key_values.part();
+                    match tokio::task::spawn_blocking(move || {
+                        let mut part = part;
+                        if let Some(p) = part.as_mut() {
+                            crate::key_values::record_unread_files(
+                                p,
+                                &root,
+                                &repo_name,
+                                &candidates,
+                                &sizes,
+                                &secret_only,
+                                &mut used,
+                            );
+                        }
+                        (part, used)
+                    })
+                    .await
+                    {
+                        Ok((part, used)) => {
+                            key_values.merge(part);
+                            key_values_unread_used = used;
+                        }
+                        Err(_) => key_values.fail(format!(
+                            "the key value search of the files {spec} does not read stopped \
+                             before it finished"
+                        )),
                     }
                 }
                 let unread_paths: Vec<String> = skipped_oversize
@@ -4258,6 +4354,7 @@ pub async fn audit_repos_with_llm_controlled(
             all_failed_passes.push(fp);
         }
     }
+    pipeline_ledger.record_key_values(key_values.into_record());
     report.ledger = pipeline_ledger;
     report.ledger.record_conventions(conventions_block);
     if let Some(carry) = incremental_carry.finish() {

@@ -7088,7 +7088,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
    Chips sit beside `.kind-chip` and take its sizing. Each class is one row of the spec's chip
    table; the markers column draws at most two and folds the rest into a "+N". */
 .mark-esc, .mark-cand, .mark-over, .mark-outlier, .mark-new, .mark-stale, .mark-moved,
-.mark-held, .mark-dup, .mark-qc, .mark-edited, .mark-also, .mark-carried, .mark-fp {
+.mark-held, .mark-dup, .mark-qc, .mark-edited, .mark-also, .mark-carried, .mark-fp, .mark-kept {
   display: inline-block; font-size: 10px; font-weight: 800; letter-spacing: .03em;
   border-radius: 999px; padding: 1px 8px; white-space: nowrap; border: 1px solid transparent;
 }
@@ -7161,6 +7161,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 
 .tree-undo-dock { position: sticky; top: 0; z-index: 5; background: var(--paper); }
 .tree-undo-dock .pane-undo { margin: 0 0 8px; }
+/* One row, one bar high, always (#799): the offer a group decision leaves sits beside the bar. */
+.tree-undo-dock { display: flex; gap: 8px; }
+.tree-undo-dock > .pane-undo { flex: 1 1 0; min-width: 0; }
 .tree-lane { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
 .tree-left { flex: 0 0 55%; min-width: 0; box-sizing: border-box; }
 .tree-right {
@@ -7485,7 +7488,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
   font-size: 11px; color: var(--ink-faint); overflow-wrap: anywhere;
 }
 .site-detail-level { color: var(--ink-soft); }
-.site-detail-held {
+.site-detail-held, .site-detail-held-kept {
   margin: 4px 0; padding: 4px 8px; border: 1px solid var(--danger-color); border-radius: 4px;
   background: rgba(220, 38, 38, 0.08); color: var(--danger-color); font-weight: 700;
 }
@@ -7495,6 +7498,22 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .site-detail-notice.warn { border-left-color: var(--warning-color); color: var(--warning-color); font-weight: 600; }
 .site-detail-undo { margin: 4px 0; }
+/* #799: the undo bar's slot is always in the pane, one bar high, so the bar's arrival and its
+   leaving after a round trip move nothing under the pointer. Long words are cut, never wrapped. */
+.site-detail-undo-slot { flex: none; margin: 4px 0; }
+.site-detail-undo-slot > .pane-undo { margin: 0; }
+.site-detail-undo-slot .pane-undo-msg, .tree-undo-dock .pane-undo-msg {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.site-detail-undo-slot .pane-undo button, .tree-undo-dock .pane-undo button { flex: none; white-space: nowrap; }
+/* A line that left on a reload keeps its room, unseen and unpressable, until the pane moves to
+   another site (#799). Its words are drawn from an attribute so no reader and no copy finds them. */
+.pane-kept { visibility: hidden; pointer-events: none; }
+.pane-kept[data-label]::before, .pane-kept [data-label]::before { content: attr(data-label); }
+.site-detail-decision-cell { display: grid; flex: 1 1 12em; min-width: 0; }
+.site-detail-decision-now {
+  grid-area: 1 / 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0;
+}
 .site-detail-line {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 2px 0;
 }
@@ -7510,7 +7529,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-item .site-detail-label { width: auto; flex: none; }
 .site-detail-item .site-detail-value { flex: 0 1 auto; }
 .site-detail-item .site-detail-edit { margin-left: 0; }
-.site-detail-stale {
+.site-detail-stale, .site-detail-stale-kept {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 4px 112px;
   padding-left: 8px; border-left: 3px solid var(--line); color: var(--ink-soft);
 }

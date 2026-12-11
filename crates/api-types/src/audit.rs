@@ -541,6 +541,14 @@ pub const SMART_CONTRACT_IN_A_LIST: &str = "of smart contract code (outside this
 pub const UNRECOGNIZED_TYPE_LABEL: &str = "File type not recognized";
 /// [`UNRECOGNIZED_TYPE_LABEL`] after a count in a list ("3 of a file type not recognized").
 pub const UNRECOGNIZED_TYPE_IN_A_LIST: &str = "of a file type not recognized";
+/// The reason an image, a font or another binary file is not read (#861), as Coverage, `camerata
+/// count` and the pre-start check state it. Its own group, so "File type not recognized" is left
+/// for types nobody has listed. Each type is named with its count ("Images, fonts and other binary
+/// files (not code) (.png, 2 files)").
+pub const BINARY_FILE_LABEL: &str = "Images, fonts and other binary files (not code)";
+/// [`BINARY_FILE_LABEL`] after a count in a list ("2 of images, fonts and other binary files (not
+/// code)").
+pub const BINARY_FILE_IN_A_LIST: &str = "of images, fonts and other binary files (not code)";
 
 #[cfg(test)]
 mod tests {

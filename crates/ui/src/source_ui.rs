@@ -20,7 +20,8 @@
 
 use camerata_ui_core::readiness::{scan_block_text, ScanBlock};
 use camerata_ui_core::source::{
-    confirm_enabled, delta_header, refetch_options, RefetchChoice, SourceView,
+    confirm_enabled, delta_header_with_importers, refetch_options, RefetchChoice, SourceView,
+    READ_IMPORTERS_HELP, READ_IMPORTERS_LABEL,
 };
 use dioxus::prelude::*;
 use serde::Deserialize;
@@ -326,12 +327,40 @@ pub const CTRL_RESCAN_CHANGES: &str = "rescan-changes";
 /// The `code` a refusal on a rule library that did not load in full carries (#816).
 pub const RULE_LIBRARY_REFUSAL_CODE: &str = "rule_library_not_loaded";
 
-/// Start the delta retest of everything that changed since the inspection.
+/// The `data-control` mark of the **Also read files that import a changed file** check box beside
+/// **Rescan changes** on the Workspace card (#791).
+pub const CTRL_READ_IMPORTERS: &str = "read-importers";
+
+/// Start the delta retest of everything that changed since the inspection, reading the changed
+/// files only. A Fix verification (the unit's retest) calls this: it never widens its scope.
 pub async fn rescan_changes(project_id: &str, repo: &str) -> Result<RescanStarted, ApiError> {
+    rescan_request(project_id, repo, serde_json::json!({})).await
+}
+
+/// The Workspace card's **Rescan changes**, with its **Also read files that import a changed
+/// file** setting (#791).
+pub async fn rescan_changes_with(
+    project_id: &str,
+    repo: &str,
+    read_importers: bool,
+) -> Result<RescanStarted, ApiError> {
+    rescan_request(
+        project_id,
+        repo,
+        serde_json::json!({ "read_importers": read_importers }),
+    )
+    .await
+}
+
+async fn rescan_request(
+    project_id: &str,
+    repo: &str,
+    request: serde_json::Value,
+) -> Result<RescanStarted, ApiError> {
     let body = call(
         reqwest::Client::new()
             .post(repo_url(project_id, repo, "rescan-changes"))
-            .json(&serde_json::json!({})),
+            .json(&request),
     )
     .await?;
     if !is_ok(&body) {
@@ -350,12 +379,24 @@ pub async fn rescan_changes(project_id: &str, repo: &str) -> Result<RescanStarte
         .ok_or_else(ApiError::unreadable)?
         .to_string();
     let from = body.get("from_sha").and_then(|s| s.as_str()).unwrap_or("");
-    let header = delta_header(
+    // #791: a ticked rescan names what it also read; the counts are the server's.
+    let importers = body
+        .get("importers")
+        .filter(|i| !i.is_null())
+        .map(|i| {
+            let count = |key: &str| i.get(key).and_then(|n| n.as_u64());
+            count("files")
+                .zip(count("lines"))
+                .ok_or_else(ApiError::unreadable)
+        })
+        .transpose()?;
+    let header = delta_header_with_importers(
         from,
         body.get("commits_newer").and_then(|c| c.as_u64()),
         body.get("changed_files")
             .and_then(|c| c.as_u64())
             .unwrap_or(0),
+        importers,
     );
     Ok(RescanStarted::Job { job_id, header })
 }
@@ -1034,13 +1075,15 @@ pub fn DeletionRecordLink(project_id: String, record_id: String) -> Element {
 
 /// The primary action of a card whose source is newer than the inspection: retest only what
 /// changed. On start the job is handed to the Onboard review (the same poller every audit job
-/// uses) and the cockpit switches there.
+/// uses) and the cockpit switches there. Beside it, **Also read files that import a changed file**
+/// (#791), off on every mount: ticked, the request asks the server to read those files too.
 #[component]
 pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     let toasts = use_toasts();
     let nav = try_consume_context::<Signal<CockpitView>>();
     let job = try_consume_context::<Signal<Option<String>>>();
     let mut busy = use_signal(|| false);
+    let mut read_importers = use_signal(|| false);
     // The refusal of the last press when the rule library did not load in full (#816): the same
     // sentence and the same Show as the pre-flight, inline (a toast cannot hold a link).
     let mut refused = use_signal(|| Option::<ApiError>::None);
@@ -1058,7 +1101,7 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                     // The rescan starts an audit job (model work): hold the Bombe while it starts.
                     // The job itself is polled by the scan screen, which holds its own guard.
                     let _guard = crate::loading::LoadingGuard::new();
-                    match rescan_changes(&pid, &rp).await {
+                    match rescan_changes_with(&pid, &rp, read_importers()).await {
                         Ok(RescanStarted::NothingChanged) => push_toast(
                             toasts,
                             ToastKind::Info,
@@ -1078,6 +1121,17 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                 });
             },
             if busy() { "Starting\u{2026}" } else { "Rescan changes" }
+        }
+        label { class: "audit-thorough-toggle rescan-read-importers", title: READ_IMPORTERS_HELP,
+            input {
+                r#type: "checkbox",
+                "data-control": CTRL_READ_IMPORTERS,
+                checked: read_importers(),
+                disabled: busy(),
+                "aria-description": READ_IMPORTERS_HELP,
+                onclick: move |_| read_importers.toggle(),
+            }
+            span { "{READ_IMPORTERS_LABEL}" }
         }
         if let Some(e) = refused() {
             crate::cockpit::RuleLibraryRefusalNote {

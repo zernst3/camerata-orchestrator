@@ -136,6 +136,7 @@ async fn an_export_of_a_project_whose_draft_carries_the_log_names_none_of_it() {
     let resp = crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(project.id.clone()),
+        axum::extract::Query(Default::default()),
         axum::Json(crate::AuditReportReq {
             dispositions: std::collections::HashMap::new(),
             options: ReportOptions::default(),

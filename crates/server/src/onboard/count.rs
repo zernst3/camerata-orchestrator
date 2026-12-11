@@ -270,6 +270,7 @@ fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup>
     use crate::scan_ledger::SkipReason;
     let (plain, versions, smart_contract) =
         super::files::split_not_inspected(&extracted.not_inspected);
+    let (binary, unrecognized) = super::files::split_unrecognized(&extracted.unrecognized);
     [
         (
             SkipReason::ExcludedByAgreement,
@@ -285,7 +286,8 @@ fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup>
         (SkipReason::SmartContract, &smart_contract),
         (SkipReason::Symlink, &extracted.symlinks),
         (SkipReason::NameNotText, &extracted.names_not_text),
-        (SkipReason::UnrecognizedType, &extracted.unrecognized),
+        (SkipReason::BinaryFile, &binary),
+        (SkipReason::UnrecognizedType, &unrecognized),
     ]
     .into_iter()
     .filter(|(_, paths)| !paths.is_empty())
@@ -366,11 +368,13 @@ impl RepoCount {
         for p in &self.not_for_this_repo {
             out.push_str(&format!("not for this repo: {p}\n"));
         }
-        // The listed types (#338), smart contract code and the types nothing reads (#855).
+        // The listed types (#338), smart contract code, binary files (#861) and the types nothing
+        // reads (#855).
         let not_inspected = [
             crate::onboard::files::not_inspected_label(),
             crate::onboard::files::not_inspected_versions_label(),
             crate::onboard::files::smart_contract_label(),
+            crate::onboard::files::binary_label(),
             crate::onboard::files::unrecognized_type_label(),
         ];
         for group in &self.not_read {
