@@ -457,3 +457,93 @@ async fn a_plan_names_a_dot_repo_for_its_folder_as_the_run_does() {
         Ok(()) => panic!("expected the start refusal, the plan accepted \"repo/src/**\""),
     }
 }
+
+/// Red first for #897: `--repo` names a link to the clone folder, and the link is moved to a
+/// second clone of the same commit between start and resume. The run records the folder the link
+/// led to when it started (the release gate keeps it as an operator root whatever the link does
+/// later), and the resume is refused in a plain sentence naming the link and both folders: the
+/// tree check alone passed the second clone, which the run never read.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repo_link_moved_between_start_and_resume_is_refused_and_its_first_folder_is_kept() {
+    if delegated_to_child(
+        "a_repo_link_moved_between_start_and_resume_is_refused_and_its_first_folder_is_kept",
+    ) {
+        return;
+    }
+    let _env = env().await;
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first").join("acme-repo");
+    let second = root.path().join("second").join("acme-repo");
+    stage_fixture(&first);
+    stage_fixture(&second);
+    let (first, second) = (
+        first.canonicalize().unwrap(),
+        second.canonicalize().unwrap(),
+    );
+    let link = root.path().join("acme-repo");
+    std::os::unix::fs::symlink(&first, &link).unwrap();
+    std::fs::create_dir_all(root.path().join("out")).unwrap();
+    let export = root.path().join("out").join("inspect.zip");
+    let llm = Unreachable;
+    let sink = Mutex::new(Vec::new());
+
+    let started = run_inspect_pipeline_with(
+        args(&link, &export),
+        true,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        seams(&llm, &sink),
+    )
+    .await;
+    let run_id = the_run_id(started);
+    let first_text = first.to_string_lossy().into_owned();
+    let mut problems = Vec::new();
+
+    // The run's record holds the folder the link led to at the start.
+    let file = camerata_server::run_store::runs_dir()
+        .join(&run_id)
+        .join("run.json");
+    let record: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let repo = &record["repos"][0];
+    let holds_first = repo
+        .as_object()
+        .is_some_and(|fields| fields.values().any(|v| v.as_str() == Some(&first_text)));
+    if !holds_first {
+        problems.push(format!(
+            "the run does not record the folder its --repo led to at the start ({first_text}): \
+             {repo}"
+        ));
+    }
+
+    // The link moves to the second clone, at the same commit with the same tree.
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&second, &link).unwrap();
+    let resumed = resume_inspect(
+        &run_id,
+        &[],
+        None,
+        None,
+        true,
+        &camerata_server::credentials::MemoryCredentialStore::new(),
+        seams(&llm, &sink),
+    )
+    .await;
+    match resumed {
+        Err(InspectError::Failed(why)) => {
+            let names = |p: &Path| why.contains(&p.display().to_string());
+            if !(names(&link) && names(&first) && names(&second)) {
+                problems.push(format!(
+                    "the refusal does not name the link and both folders: {why}"
+                ));
+            }
+        }
+        Err(other) => problems.push(format!(
+            "the resume was refused for another reason: {other}"
+        )),
+        Ok(outcome) => problems.push(format!(
+            "the resume went ahead on the folder the link leads to now (run {:?})",
+            outcome.run_id
+        )),
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

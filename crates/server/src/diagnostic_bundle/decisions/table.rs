@@ -89,6 +89,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("commit", Drop),
             ("tree_at_start", Drop),
             ("tree_at_end", Drop),
+            // #897: the folder the repo's path led to at the start, a path of this machine.
+            ("resolved", Drop),
             ("clean", Bool),
         ],
     );

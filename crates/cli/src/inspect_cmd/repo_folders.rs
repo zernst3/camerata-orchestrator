@@ -11,6 +11,11 @@
 //! Fail closed: a resume, a rerun or a recheck (`--recheck-saved`) whose saved folder is relative
 //! (a run saved before this rule) or no longer there is refused in a plain sentence that names the
 //! folder.
+//!
+//! A saved folder may be reached through a link (#897). The run also records the folder each one
+//! led to when it started (`RepoRecord::resolved`), so the release gate keeps both forms as
+//! operator roots ([`operator_roots`]). The tree check refuses a resume, a rerun or a recheck whose
+//! folder leads somewhere else now (`run_store::check_repo_trees`).
 
 use std::path::{Path, PathBuf};
 
@@ -66,6 +71,56 @@ fn absolute_in(start: &Path, dir: &Path) -> PathBuf {
     } else {
         start.join(dir)
     }
+}
+
+/// The folders the release gate keeps out of the client files for a run (#557, #592, #897): each
+/// repo folder as the run saved it, then each folder in `resolved` (the folders those led to,
+/// every link followed) that is not already listed. Pass the folders read when this attempt
+/// started ([`resolved_folders`]) and the ones the run recorded at its first start
+/// ([`recorded_folders`]): a link moved later, even during the run, leaves the folder the run read
+/// covered. The gate adds each folder as it resolves at export time as well
+/// (`release_gate::operator_paths::roots`).
+pub fn operator_roots(args: &InspectArgs, resolved: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots = args.repo_dirs();
+    for folder in resolved {
+        if !roots.contains(folder) {
+            roots.push(folder.clone());
+        }
+    }
+    roots
+}
+
+/// The folder each repo folder of `args` leads to now, every link followed. A folder that leads
+/// nowhere is left out: the run reads no such folder, and its saved form stays a root.
+pub fn resolved_folders(args: &InspectArgs) -> Vec<PathBuf> {
+    args.repo_dirs()
+        .iter()
+        .filter_map(|dir| dir.canonicalize().ok())
+        .collect()
+}
+
+/// The folders a saved run's `repos` recorded their repo folders leading to when it started
+/// (`RepoRecord::resolved`, #897). A run saved before #897 recorded none, and its resume, rerun
+/// or recheck is refused by the tree check (`run_store::check_repo_trees`).
+pub fn recorded_folders(repos: &[camerata_server::run_store::RepoRecord]) -> Vec<PathBuf> {
+    repos
+        .iter()
+        .filter_map(|repo| repo.resolved.as_deref().map(PathBuf::from))
+        .collect()
+}
+
+/// The folders a run's repo folders led to (#897): those read as this attempt started
+/// (`at_start`, from [`resolved_folders`]), then those the saved run `store` recorded at its first
+/// start.
+pub(super) fn resolved_folders_of_run(
+    at_start: &[PathBuf],
+    store: Option<&std::sync::Arc<camerata_server::run_store::RunStore>>,
+) -> Vec<PathBuf> {
+    let mut folders = at_start.to_vec();
+    if let Some(store) = store {
+        folders.extend(recorded_folders(&store.record().repos));
+    }
+    folders
 }
 
 /// Refuse, by name, a saved run that is a pass of `camerata repeatability` (#939). Such a run

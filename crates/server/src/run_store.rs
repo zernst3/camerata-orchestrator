@@ -261,6 +261,12 @@ pub struct RepoRecord {
     /// behind, so a resume accepts either.
     #[serde(default)]
     pub tree_at_end: Option<String>,
+    /// The folder `dir` led to at the start, every link followed (#897). The release gate keeps it
+    /// as an operator root beside `dir`, and a resume, a rerun or a recheck is refused when `dir`
+    /// leads to another folder now. `None` in a run saved before #897: such a run is refused there,
+    /// because the folder it read cannot be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<String>,
 }
 
 /// The models and mode a run used.
@@ -1484,6 +1490,7 @@ impl RunStore {
                     clean: t.clean,
                     tree_at_start: t.digest,
                     tree_at_end: None,
+                    resolved: t.resolved,
                 }
             })
             .collect();
@@ -2793,6 +2800,7 @@ pub fn check_repo_trees(
                 saved.name, record.run_id
             ));
         }
+        check_repo_folder(record, saved, now)?;
         if now.commit != saved.commit {
             return refuse(format!(
                 "repository {} is at commit {} now; run {} was made at commit {}. Check out \
@@ -2810,6 +2818,14 @@ pub fn check_repo_trees(
             .collect();
         if compared.contains(&tree_state::Compared::Same) {
             continue;
+        }
+        if compared.contains(&tree_state::Compared::EarlierFormUntracked) {
+            return refuse(format!(
+                "repository {} has untracked files (not yet added to git), and run {} was made by \
+                 an earlier version of Camerata that recorded untracked files by name only, so \
+                 whether one was edited since cannot be told; start a new run",
+                saved.name, record.run_id
+            ));
         }
         if compared.contains(&tree_state::Compared::EarlierFormWithChanges) {
             return refuse(format!(
@@ -2831,6 +2847,39 @@ pub fn check_repo_trees(
         ));
     }
     Ok(())
+}
+
+/// Refuse when the folder of the repo `saved` leads somewhere other than the folder run `record`
+/// read (#897): a link in its path was moved, or the run was saved before the folder was recorded
+/// (so it cannot be told). A resume over another folder would mix findings from code the run never
+/// read, and the release gate would not know the folder the stored replies came from.
+fn check_repo_folder(
+    record: &RunRecord,
+    saved: &RepoRecord,
+    now: &TreeState,
+) -> Result<(), RunStoreError> {
+    let refuse = |why: String| Err(RunStoreError::Refused(why));
+    let Some(then) = &saved.resolved else {
+        return refuse(format!(
+            "run {} was saved before Camerata recorded the folder each repository path leads to, \
+             so it cannot tell whether {} still leads to the folder the run read; start a new run",
+            record.run_id, saved.dir
+        ));
+    };
+    match &now.resolved {
+        Some(folder) if folder == then => Ok(()),
+        Some(folder) => refuse(format!(
+            "repository {} was read in the folder {then} when run {} was made (its path was {}), \
+             and it would be read in {folder} now: a link in its path was moved, or the \
+             repository moved. Point it back at {then}, or start a new run",
+            saved.name, record.run_id, saved.dir
+        )),
+        None => refuse(format!(
+            "repository {} was read in the folder {then} when run {} was made (its path was {}), \
+             and that path leads to no folder now. Put the folder back, or start a new run",
+            saved.name, record.run_id, saved.dir
+        )),
+    }
 }
 
 fn short(commit: &str) -> String {
@@ -3304,6 +3353,9 @@ pub fn prune_runs_in_with(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "run_store/tree_moves_tests.rs"]
+mod tree_moves_tests;
 #[cfg(test)]
 #[path = "run_store/tree_state_tests.rs"]
 mod tree_state_tests;

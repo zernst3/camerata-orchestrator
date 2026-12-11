@@ -834,7 +834,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    The code view of a finding at the inspected commit, the references to a symbol beside a
    finding and the check that a resumed run is on the same tree need no git either. A run saved
    by an earlier version of Camerata on a clean tree still resumes; one saved while the tree had
-   uncommitted changes is refused with a message saying so (start it again instead).
+   uncommitted changes is refused with a message saying so (start it again instead). A run saved
+   by a development build that recorded untracked files by name only resumes when the tree has
+   no untracked file; with one it is refused, because whether it was edited cannot be told.
 
    Other parts of the app still use the git on this computer when it is there: deleting a
    repository's source from disk and the connected repository's branches, commits and pushes.
@@ -4189,7 +4191,9 @@ the stored spend cannot be worked out, and a resume under a spend limit is refus
 Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
-another commit; a file was edited or added; the models or the rules differ; or this is another
+another commit; a file was edited or added (an untracked file, one not yet added to git, counts by
+its content too, so editing it between attempts refuses the resume, though git itself shows no
+change); the repository's folder leads to another folder than the one the run read (a link moved); the models or the rules differ; or this is another
 build of Camerata (the build that starts an inspection must finish it: a different commit, a build
 with uncommitted changes where the run began clean, or changed prompts or rule library all refuse). It also refuses while another process works on the same run. A run that is
 already complete says so and does nothing.
@@ -4206,6 +4210,12 @@ pattern is refused with the pattern and the name to write instead.
 name it.
 The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
 package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
+
+When `--repo` is, or goes through, a symbolic link, the run also records the folder the link led to
+when it started. That folder stays one the client files may not name, whatever the link does later.
+If the link is moved to another folder before a resume, a rerun or a recheck, it is refused, naming
+the link and both folders: point the link back, or start a new run. A run saved by an older build
+did not record that folder and is refused the same way (start a new run).
 
 A client export is written only when every part is complete. While a part has failed or has not
 run, the export is refused (nothing is written) and the run stays resumable. `--internal` still
