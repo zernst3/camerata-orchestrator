@@ -15,6 +15,7 @@
 //! check, naming the repository and the problem. Nothing is written unless every repository was
 //! read: the record is all of them or none, and the export stays refused.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -44,12 +45,65 @@ pub struct BackfillCommit {
     pub sha: String,
 }
 
-/// One repository of the saved inspection: what the inspection saved about it and the folder it
-/// resolves to on this machine (`None` when none is set).
+/// One repository of the saved inspection: what the inspection saved about it, the files it left
+/// out by the project's exclusion list, and the folder it resolves to on this machine (`None`
+/// when none is set).
 #[derive(Debug, Clone)]
 pub struct BackfillSource {
     pub saved: AuditedRef,
+    pub excluded_then: SavedExclusions,
     pub dir: Option<PathBuf>,
+}
+
+/// The files of one repository the saved inspection left out by the project's exclusion list,
+/// as its ledger names them (`SkipReason::ExcludedByAgreement`). The check reads with the list as
+/// it is now; a file the list leaves out now that the inspection did not leave out was read by
+/// the inspection, and the check would record nothing for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SavedExclusions {
+    /// Repo-relative, forward-slashed paths.
+    pub paths: BTreeSet<String>,
+    /// False when the inspection's list of excluded files was cut at its limit
+    /// ([`crate::scan_ledger::SKIPPED_FILES_LISTED_PER_REASON`] names, over every repository), so
+    /// a file it left out may be missing from `paths`.
+    pub complete: bool,
+}
+
+impl SavedExclusions {
+    /// The files `repo` had left out by agreement, as the saved inspection's ledger names them.
+    pub fn of(input: &crate::scan_ledger::ScanInputFacts, repo: &str) -> Self {
+        use crate::scan_ledger::SkipReason;
+        let excluded = input
+            .skipped_files
+            .iter()
+            .filter(|f| f.reason == SkipReason::ExcludedByAgreement);
+        let named = excluded.clone().count();
+        Self {
+            paths: excluded
+                .filter(|f| f.repo.trim() == repo.trim())
+                .map(|f| f.path.clone())
+                .collect(),
+            complete: named >= input.skipped_totals.excluded_by_agreement,
+        }
+    }
+
+    /// The refusal for the walk of today leaving out `now`: `None` when every file it leaves out
+    /// was left out by the inspection too (a file left out then and read now only records more).
+    fn refusal(&self, now: &[String]) -> Option<String> {
+        let first = now.iter().find(|path| !self.paths.contains(*path))?;
+        Some(if self.complete {
+            format!(
+                "the project's exclusion list now leaves out files the inspection read (first: \
+                 {first}); put the list back as it was for the inspection and try again"
+            )
+        } else {
+            format!(
+                "the project's exclusion list now leaves out {first}, and the inspection named \
+                 only part of the files it left out, so the check cannot tell whether the \
+                 inspection read it; put the list back as it was for the inspection and try again"
+            )
+        })
+    }
 }
 
 /// Why the check wrote nothing: the repository (when one is to blame) and the problem, in plain
@@ -94,7 +148,8 @@ impl std::error::Error for BackfillRefusal {}
 
 /// Make the key-value record of a saved inspection from `sources`, its repositories in the order
 /// the inspection read them (the byte budgets are spent across repositories in that order, as a
-/// run spends them). `scope` is the project's exclusion list: a file on it is never read.
+/// run spends them). `scope` is the project's exclusion list: a file on it is never read, so the
+/// check refuses when it leaves out a file the inspection read (each source's `excluded_then`).
 /// `at` is the time the record says it was made.
 ///
 /// No model is called and no model client is built: this reads files and git data only.
@@ -109,16 +164,21 @@ pub async fn check_saved_inspection(
         ));
     }
     // Every repository is the code the inspection read, or nothing is read at all.
-    let mut checked: Vec<(String, PathBuf, String)> = Vec::new();
+    let mut checked: Vec<(String, PathBuf, String, SavedExclusions)> = Vec::new();
     for source in &sources {
         let (dir, sha) = verify(source).await?;
-        checked.push((source.saved.repo.trim().to_string(), dir, sha));
+        checked.push((
+            source.saved.repo.trim().to_string(),
+            dir,
+            sha,
+            source.excluded_then.clone(),
+        ));
     }
     let mut run = RunKeyValues::start();
     // The two byte budgets of the run's secret search, spent across repositories in order.
     let mut used = (0u64, 0u64);
-    for (repo, dir, sha) in &checked {
-        read_repo(&mut run, repo, dir.clone(), scope, &mut used).await?;
+    for (repo, dir, sha, excluded_then) in &checked {
+        read_repo(&mut run, repo, dir.clone(), scope, excluded_then, &mut used).await?;
         // A checkout that moved while it was read: what was read may be neither commit.
         let (now, _) = crate::onboard::capture_audited_ref(repo, dir).await;
         if now.sha.as_deref() != Some(sha.as_str()) || now.dirty {
@@ -136,7 +196,7 @@ pub async fn check_saved_inspection(
                 at,
                 commits: checked
                     .into_iter()
-                    .map(|(repo, _, sha)| BackfillCommit { repo, sha })
+                    .map(|(repo, _, sha, _)| BackfillCommit { repo, sha })
                     .collect(),
             }),
         }),
@@ -235,15 +295,18 @@ fn state_name(record: &KeyValueRecord) -> &'static str {
 /// with ([`crate::onboard::files::read_local_repo_files`]), every file it reads, its reference
 /// and long-line files, then the over-limit, generated, build output, vendored and lockfiles by
 /// the same reader, ceilings and budgets as the run's secret search
-/// ([`super::record_unread_files`]).
+/// ([`super::record_unread_files`]). Refuses, reading nothing into the record, when the
+/// exclusion list now leaves out a file the inspection read (`excluded_then`).
 async fn read_repo(
     run: &mut RunKeyValues,
     repo: &str,
     dir: PathBuf,
     scope: &ScanScope,
+    excluded_then: &SavedExclusions,
     used: &mut (u64, u64),
 ) -> Result<(), BackfillRefusal> {
     let repo_scope = scope.for_repo(repo);
+    let excluded_then = excluded_then.clone();
     let part = run.part();
     let (repo_name, mut spent) = (repo.to_string(), *used);
     let joined = tokio::task::spawn_blocking(move || {
@@ -253,6 +316,10 @@ async fn read_repo(
             return Err(format!(
                 "the list of its committed files could not be read ({why})"
             ));
+        }
+        // Paths only, never contents: the file the list now leaves out is named, not opened.
+        if let Some(why) = excluded_then.refusal(&extracted.excluded_by_agreement) {
+            return Err(why);
         }
         let mut part = part;
         if let Some(p) = part.as_mut() {
@@ -296,3 +363,7 @@ async fn read_repo(
 #[cfg(test)]
 #[path = "backfill_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "backfill_guard_tests.rs"]
+mod guard_tests;

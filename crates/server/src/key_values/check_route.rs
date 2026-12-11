@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
-use super::backfill::{self, BackfillSource};
+use super::backfill::{self, BackfillSource, SavedExclusions};
 use super::KeyValueRecord;
 use crate::AppState;
 
@@ -124,6 +124,7 @@ pub(crate) async fn check_key_values(
         .audited_refs
         .iter()
         .map(|saved| BackfillSource {
+            excluded_then: SavedExclusions::of(report.ledger.input(), &saved.repo),
             dir: crate::workspace::resolve_repo_dir(
                 state.settings.repo_path(&saved.repo).as_deref(),
                 workspace_root.as_deref(),

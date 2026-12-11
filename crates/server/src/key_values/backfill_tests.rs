@@ -367,8 +367,8 @@ async fn the_check_builds_no_model_client_and_makes_no_model_call() {
 // check, naming the repository and the problem; nothing is written; the export stays refused. ──
 
 /// The check refused: 422, the repository and `problem` named, nothing written, and the export
-/// still refused.
-async fn assert_refused_and_nothing_written(saved: &Saved, problem: &str) {
+/// still refused. Returns the sentence.
+pub(super) async fn assert_refused_and_nothing_written(saved: &Saved, problem: &str) -> String {
     let (status, body) = saved.check().await;
     assert_eq!(
         status,
@@ -399,12 +399,14 @@ async fn assert_refused_and_nothing_written(saved: &Saved, problem: &str) {
         "saved before recording",
         "a record was saved to the file"
     );
+    let message = message.to_string();
     let (status, _) = saved.triage_log().await;
     assert_eq!(
         status,
         StatusCode::UNPROCESSABLE_ENTITY,
         "the export passed"
     );
+    message
 }
 
 #[tokio::test]
