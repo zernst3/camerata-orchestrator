@@ -351,3 +351,30 @@ fn a_title_the_tickets_file_neutralizes_is_still_the_same_title() {
         .collect();
     assert!(problems.is_empty(), "{}", messages(&problems));
 }
+
+/// A workbook whose Task column cannot be found cannot have its titles checked: it is refused,
+/// never passed.
+#[test]
+fn the_gate_refuses_a_workbook_whose_task_titles_cannot_be_read() {
+    let (entries, report) = released_named_all();
+    let name = xlsx_name();
+    let mut headless = entries.clone();
+    headless.insert(
+        name.clone(),
+        rewrite_xlsx_part(&entries[&name], "xl/sharedStrings.xml", |xml| {
+            let header = format!("<t>{}</t>", v::H_TASK);
+            assert!(xml.contains(&header), "anti-vacuity");
+            xml.replace(&header, "<t>Job</t>")
+        }),
+    );
+    let problems = counts_problems(&headless, &report);
+    for sheet in [v::TASKS, v::FIX_PLAN] {
+        assert!(
+            problems.iter().any(|p| p.file == name
+                && p.location == format!("sheet \"{sheet}\"")
+                && p.message.contains("title")),
+            "{sheet}: {}",
+            messages(&problems)
+        );
+    }
+}
