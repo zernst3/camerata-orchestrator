@@ -422,7 +422,9 @@ impl<'s, 't> File<'s, 't> {
             unlisted_only.get_or_insert((bindings, path));
         }
         if let Some(path) = self.imports.get(&receiver).filter(|p| is_sdk_path(p)) {
-            return self.module_unlisted_method(call, path, &segments);
+            return self
+                .module_unlisted_method(call, path, &segments)
+                .or_else(|| self.unlisted_function(call, path, &segments));
         }
         self.by_shape(call, &segments).or_else(|| {
             let (held, path) = unlisted_only?;
@@ -462,6 +464,40 @@ impl<'s, 't> File<'s, 't> {
         }
         let mut site = self.bound(call, sdk, &table::UNLISTED_PYTHON, None);
         site.operation = resolve::unlisted_method(&segments.join("."));
+        Some(site)
+    }
+
+    /// A function the table does not list, imported from a listed SDK module or a module inside
+    /// it (`from google.genai import x`, `genai.x(...)`), when the call passes the keyword
+    /// `model` (#1025). It is an entry with the operation not determined, as an unlisted method
+    /// on a client is (#998). Only the function itself counts, not a method of something the
+    /// module exports. A name that starts with a capital is a class of the module, read as #872
+    /// says, not a function.
+    fn unlisted_function(
+        &self,
+        call: Node<'t>,
+        import: &str,
+        segments: &[String],
+    ) -> Option<Recognized> {
+        // The function itself (`f(...)`, `module.f(...)`), not a method of something the module
+        // exports (`mistralai.chat.complete(...)`).
+        if segments.len() > 1 {
+            return None;
+        }
+        let mut path = import.to_string();
+        for segment in segments {
+            path.push('.');
+            path.push_str(segment);
+        }
+        let (module, name) = path.rsplit_once('.')?;
+        if name.starts_with(|c: char| c.is_ascii_uppercase())
+            || !values::has_keyword(call, "model", self.source)
+        {
+            return None;
+        }
+        let sdk = sdk_rows(module).into_iter().next()?;
+        let mut site = self.bound(call, sdk, &table::UNLISTED_PYTHON, None);
+        site.operation = resolve::unlisted_function(name, module);
         Some(site)
     }
 
