@@ -675,9 +675,13 @@ fn decision_why(why: &str) -> &str {
     }
 }
 
+/// The words that open the lead line of a ticket for each Fix that waits for a decision. The
+/// release gate finds the lead lines by them.
+pub const NEEDS_A_DECISION_LEAD: &str = "Needs a decision before work starts: ";
+
 /// The first line of the ticket of a Fix that waits for a decision.
 pub fn needs_a_decision_line(why: &str) -> String {
-    format!("Needs a decision before work starts: {}", decision_why(why))
+    format!("{NEEDS_A_DECISION_LEAD}{}", decision_why(why))
 }
 
 /// The lead line of a Fix that waits for a decision, on the ticket of a Task of several Fixes: the

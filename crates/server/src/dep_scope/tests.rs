@@ -1056,7 +1056,7 @@ fn a_row_lowered_by_an_earlier_read_goes_back_when_the_files_no_longer_prove_it(
 #[test]
 fn a_scan_and_a_recheck_both_settle_scopes_before_they_group_the_fixes() {
     for (name, text) in [
-        // Both app engine paths settle through `ScanReport::settle_for_the_app` (#937), which
+        // The app's engine path settles through `ScanReport::settle_for_the_app` (#937), which
         // `tests/other_check_row_text_final.rs` holds them to.
         (
             "onboard/not_reviewed_rows.rs",

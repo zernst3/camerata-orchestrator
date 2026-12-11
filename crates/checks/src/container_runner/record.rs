@@ -5,11 +5,12 @@
 //! out with the rule that matched, lists every file the job opted back in, names the engine
 //! command and the version it reported, keeps the output tail of a phase that was stopped (its
 //! timeout, the copy size cap) and any warning from cleaning up (a copy that could not be fully
-//! deleted). The tail is never quoted in client text. Everything in it has passed the redaction
+//! deleted), and what the run said when a package manifest the weaker folder rule left out
+//! likely broke a phase (#1004). The tail is never quoted in client text. Everything in it has passed the redaction
 //! checkpoint.
 
 use super::command::Phase;
-use super::copy::LeftOutFile;
+use super::copy::{is_package_manifest, LeftOutFile};
 
 /// How many left-out files the record's lines name one by one; the rest are counted.
 pub const LEFT_OUT_LINES_SHOWN: usize = 20;
@@ -36,6 +37,10 @@ pub struct ContainerRunRecord {
     pub stopped_phase: Option<Phase>,
     /// The redacted tail of that phase's output so far. Operator-facing only.
     pub stopped_phase_tail: Option<String>,
+    /// What the run said when a phase failed after the weaker folder rule left out a package
+    /// manifest ([`ContainerRunRecord::manifest_break_note`], #1004): the manifests, every file
+    /// that folder rule left out and the opt-in that lets them back in.
+    pub manifest_break_note: Option<String>,
 }
 
 impl ContainerRunRecord {
@@ -67,6 +72,59 @@ impl ContainerRunRecord {
             .collect()
     }
 
+    /// When the weaker folder rule (a folder whose name holds "secret", "credential" or "key",
+    /// see [`super::copy::ExclusionRule::is_weak_folder_rule`]) left out a package manifest and
+    /// the `failed` phase failed: a plain sentence that the phase likely broke because of it,
+    /// naming every manifest, every file that folder rule left out (none held back, unlike
+    /// [`ContainerRunRecord::left_out_lines`]) and the job's opt-in that lets them back in, so a
+    /// rerun is one step (the product owner's ruling on #1004: keep failing closed, make the
+    /// break easy to fix). `None` when no manifest was left out that way. This is the record's
+    /// full form; the diagnostics and the log get [`ContainerRunRecord::manifest_break_summary`].
+    pub fn manifest_break_note(&self, failed: Phase) -> Option<String> {
+        self.manifest_break(failed, usize::MAX)
+    }
+
+    /// [`ContainerRunRecord::manifest_break_note`] with at most [`LEFT_OUT_LINES_SHOWN`]
+    /// manifests and [`LEFT_OUT_LINES_SHOWN`] other files named, then how many more, all named
+    /// in the run record. It is bounded so the diagnostics cap never cuts the sentence that says
+    /// why the phase broke, the opt-in or the phase's own output (review round 1 on PR 1015).
+    pub fn manifest_break_summary(&self, failed: Phase) -> Option<String> {
+        self.manifest_break(failed, LEFT_OUT_LINES_SHOWN)
+    }
+
+    /// The manifest note naming at most `shown` paths in each of its two lists.
+    fn manifest_break(&self, failed: Phase, shown: usize) -> Option<String> {
+        let by_folder: Vec<&str> = self
+            .left_out
+            .iter()
+            .filter(|f| f.rule.is_weak_folder_rule())
+            .map(|f| f.path.as_str())
+            .collect();
+        let manifests: Vec<&str> = by_folder
+            .iter()
+            .copied()
+            .filter(|path| is_package_manifest(path))
+            .collect();
+        if manifests.is_empty() {
+            return None;
+        }
+        let what = if manifests.len() == 1 {
+            "a package manifest"
+        } else {
+            "package manifests"
+        };
+        Some(format!(
+            "The {} likely broke because the container's copy left out {what}: {}. A file with no \
+             source code extension inside a folder whose name holds \"secret\", \"credential\" \
+             or \"key\" is left out to be safe. Every file that folder rule left out: {}. To copy \
+             them in, add their paths to the job's opt-in files (opt_in_files) and run again; \
+             the run record then lists every file let back in.",
+            failed.label(),
+            named(&manifests, shown),
+            named(&by_folder, shown),
+        ))
+    }
+
     /// One line per file left out, with the rule that matched: the first
     /// [`LEFT_OUT_LINES_SHOWN`], then how many more.
     pub fn left_out_lines(&self) -> Vec<String> {
@@ -90,4 +148,17 @@ impl ContainerRunRecord {
         }
         lines
     }
+}
+
+/// `paths` joined with `, `, at most `shown` of them, then "and N more, all named in the run
+/// record" (no serial comma).
+fn named(paths: &[&str], shown: usize) -> String {
+    if paths.len() <= shown {
+        return paths.join(", ");
+    }
+    format!(
+        "{} and {} more, all named in the run record",
+        paths[..shown].join(", "),
+        paths.len() - shown
+    )
 }

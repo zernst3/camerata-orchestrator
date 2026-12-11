@@ -1393,8 +1393,8 @@ type StartedHook<'a> = &'a (dyn Fn(&AppState, &str) + Sync);
 
 /// The app of a rig before any scan: the fake `claude` on PATH, the fixture repository, one
 /// internal project on the command line backend, and the outage `mode` names (see
-/// [`interrupted_scan_with`] and [`scan_rig_hooked`]). The synchronous route's tests drive it
-/// (`audit_endpoint_seam_tests`).
+/// [`interrupted_scan_with`] and [`scan_rig_hooked`]). The brief network drop test of
+/// `audit_endpoint_seam_tests` drives it too.
 pub(crate) struct AppRig {
     pub(crate) root: tempfile::TempDir,
     pub(crate) guards: Vec<camerata_test_env::EnvGuard>,
@@ -2230,13 +2230,14 @@ async fn a_server_scan_on_an_agent_project_runs_the_agent_finder() {
 }
 
 /// Outside review Part 1 item 4, route level: an agent finder scan, started from the app, stops
-/// before any call or run spend when a rule file did not load, on both audit routes (the job and
-/// the synchronous one), with the #816 start refusal naming the file. This rig is an internal project; the command line test
+/// before any call or run spend when a rule file did not load, with the #816 start refusal naming
+/// the file. The app's scan job is its only start route since #829 removed the synchronous one.
+/// This rig is an internal project; the command line test
 /// (`a_corrupt_rule_file_stops_every_agent_run_before_any_spend`) covers both kinds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
-async fn an_agent_scan_stops_on_both_audit_routes_when_a_rule_file_did_not_load() {
-    if !camerata_test_env::python3_on_path_for("an_agent_scan_stops_on_both_audit_routes") {
+async fn an_agent_scan_stops_on_the_audit_job_when_a_rule_file_did_not_load() {
+    if !camerata_test_env::python3_on_path_for("an_agent_scan_stops_on_the_audit_job") {
         return;
     }
     let corpus = tempfile::tempdir().unwrap();
@@ -2263,19 +2264,6 @@ async fn an_agent_scan_stops_on_both_audit_routes_when_a_rule_file_did_not_load(
         message.starts_with(crate::RULE_LIBRARY_REFUSAL_PREFIX)
             && message.contains("sec-corrupt-1.toml"),
         "{message}"
-    );
-    assert!(
-        stage_calls(&rig.log).is_empty(),
-        "no model call: {:?}",
-        stage_calls(&rig.log)
-    );
-    let axum::Json(report) =
-        onboard_audit(State(rig.state.clone()), axum::Json(audit_request())).await;
-    let err = report.ai_blocked_reason.clone().unwrap_or_default();
-    assert!(report.blocked, "{err}");
-    assert!(
-        err.starts_with(crate::RULE_LIBRARY_REFUSAL_PREFIX) && err.contains("sec-corrupt-1.toml"),
-        "{err}"
     );
     assert!(
         stage_calls(&rig.log).is_empty(),
@@ -2362,7 +2350,7 @@ fn a_limit_that_is_not_a_positive_number_is_the_smallest_limit_never_no_limit() 
 
 // ---- Agent activity rows of the stages after the scan ----
 
-/// The group review shows in Agent activity on the saved background job path: its row is there
+/// The group review shows in Agent activity on the app's scan job: its row is there
 /// (blocked, with the reason, because the fake model is down for it) and nothing is left running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
@@ -2377,28 +2365,6 @@ async fn a_job_scan_shows_its_group_review_row_in_agent_activity() {
         .find(|r| r.role.starts_with("Group review ("))
         .unwrap_or_else(|| panic!("no group review row: {rows:#?}"));
     assert_eq!(review.status, "blocked", "{review:#?}");
-    assert!(
-        rows.iter().all(|r| r.status != "running"),
-        "no row is left running when the scan ends: {rows:#?}"
-    );
-}
-
-/// The same on the plain request path (`POST /api/onboard/audit`).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
-async fn a_plain_request_scan_shows_its_group_review_row_in_agent_activity() {
-    if !camerata_test_env::python3_on_path_for("a_plain_request_scan_shows_its_group_review_row") {
-        return;
-    }
-    let rig = interrupted_scan().await;
-    // Start clean, so a row found afterwards is this request's own.
-    rig.state.transcripts.clear(crate::SCAN_AUDIT_KEY);
-    let _ = onboard_audit(State(rig.state.clone()), Json(audit_request())).await;
-    let rows = rig.state.transcripts.get(crate::SCAN_AUDIT_KEY);
-    assert!(
-        rows.iter().any(|r| r.role.starts_with("Group review (")),
-        "no group review row: {rows:#?}"
-    );
     assert!(
         rows.iter().all(|r| r.status != "running"),
         "no row is left running when the scan ends: {rows:#?}"
@@ -2734,46 +2700,6 @@ async fn a_cockpit_resume_keeps_the_clone_judge_the_inspection_started_on() {
     );
 }
 
-/// The synchronous scan route refuses a client inspection on a dirty build, like the job route.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
-async fn the_synchronous_scan_route_refuses_a_client_inspection_on_a_dirty_build() {
-    use crate::run_store::engine_pin::{test_build, BuildId};
-    struct RestoreBuild;
-    impl Drop for RestoreBuild {
-        fn drop(&mut self) {
-            test_build::set(None);
-        }
-    }
-    let _restore = RestoreBuild;
-    let state_dir = tempfile::tempdir().unwrap();
-    let _g = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state_dir.path());
-    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
-    let project = state
-        .projects
-        .create("Sync", vec!["acme/one".to_string()])
-        .unwrap();
-    state
-        .projects
-        .set_backend(&project.id, crate::project::ProjectBackend::Api)
-        .unwrap();
-    state
-        .projects
-        .set_client_engagement(&project.id, true, false)
-        .unwrap();
-    test_build::set(Some(BuildId {
-        dirty: true,
-        ..BuildId::clean_test_build()
-    }));
-    let Json(report) = onboard_audit(State(state), Json(audit_request())).await;
-    let why = report.message.clone().unwrap_or_default();
-    assert!(report.blocked, "{why}");
-    assert!(
-        why.contains("cannot start an inspection for a client"),
-        "{why}"
-    );
-}
-
 // ---- #582: the app job stops on a long outage and starts no later stage --------------------
 
 /// The app's job path, end to end: the fix stage's connections drop for good. Every call waits the
@@ -2819,6 +2745,51 @@ async fn an_app_scan_stopped_by_an_outage_starts_no_group_review_and_a_resume_ru
         crate::run_store::RunStatus::Complete
     );
     assert!(group_reviews(&calls(&rig.log)) > 0, "{}", calls(&rig.log));
+}
+
+/// #889: when the run's list of Claude Code sessions cannot be written, no model call is made: the
+/// stand-in `claude` is never called and the run says why in plain words. The list's path in the
+/// run folder is a folder here, so no line can be appended to it (whoever runs the test, root
+/// included), and **Run what remains** asks the group review again. Until #829 this was proven
+/// on the synchronous audit route's list; the app's scan job keeps its list in the run folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial(process_env)]
+async fn an_app_job_whose_session_list_cannot_be_written_makes_no_model_call() {
+    if !camerata_test_env::python3_on_path_for("an_app_job_whose_session_list_cannot_be_written") {
+        return;
+    }
+    let rig = interrupted_scan().await;
+    let list = crate::session_lists::run_list_path(&crate::run_store::runs_dir().join(&rig.run_id));
+    if list.exists() {
+        std::fs::remove_file(&list).unwrap();
+    }
+    std::fs::create_dir_all(&list).unwrap();
+    // The group review would answer now: only the list stands in the way.
+    std::fs::remove_file(&rig.group_review_down).unwrap();
+    std::fs::write(&rig.log, "").unwrap();
+
+    let job = resume_job(&rig).await;
+
+    assert!(
+        stage_calls(&rig.log).is_empty(),
+        "the stand-in claude was never called: {:?}",
+        stage_calls(&rig.log)
+    );
+    let why = format!(
+        "{:?} {:?} {:?}",
+        job.message,
+        job.report.as_ref().map(|r| &r.ai_error),
+        job.report.as_ref().map(|r| &r.failed_passes)
+    );
+    assert!(
+        why.contains("could not be written") && why.contains("Nothing was sent to the model"),
+        "the run says why in plain words: {why}"
+    );
+    assert_ne!(
+        crate::run_store::read_record(&rig.run_id).unwrap().status,
+        crate::run_store::RunStatus::Complete,
+        "a part whose call was not made leaves the run incomplete"
+    );
 }
 
 /// A step only the long network wait sleeps (one minute), for a test sleeper to key on (#830).

@@ -1,19 +1,18 @@
-//! The deterministic stages are boxed the same way on the command line, in the app's scan job
-//! (#738) and in the app's synchronous inspection route, `onboard_audit` (#991).
+//! The deterministic stages are boxed the same way on the command line and in the app's scan job
+//! (#738).
 //!
-//! All three paths run the preview pass, the runtime audit, the dependency audit and its KEV / EPSS
+//! Both paths run the preview pass, the runtime audit, the dependency audit and its KEV / EPSS
 //! enrichment after the AI audit, inside one long async function. A stage future awaited by value
 //! makes that function's own future as large as the stage's, and in a debug build every poll frame
 //! that holds the function's future by value keeps a slot of that size. Boxed, each stage costs
 //! the function a pointer. When one path boxed a stage and the other did not, the two paths spent
 //! their stack differently, so an input deep enough for one could overflow the other. This test
 //! holds every call site of the four stages, on both paths, to `Box::pin(`. The stack itself is
-//! pinned by the 2 MiB tests: `saved_report::the_reload_and_render_fit_the_default_thread_stack`
-//! (command line) and `app_job_stack_tests` (the app's job and its synchronous route).
+//! pinned by the two 2 MiB tests: `saved_report::the_reload_and_render_fit_the_default_thread_stack`
+//! (command line) and `app_job_stack_tests` (app).
 
-/// The four stages, by the name each path calls. The app (its job and its synchronous route)
-/// bounds its dependency audit with a timeout (`run_dep_audit_bounded`); the command line calls
-/// the unbounded one.
+/// The four stages, by the name each path calls. The app bounds its dependency audit with a
+/// timeout (`run_dep_audit_bounded`); the command line calls the unbounded one.
 const CLI_STAGES: [&str; 4] = [
     "merge_scan_preview(",
     "run_runtime_audit(",
@@ -27,26 +26,15 @@ const APP_STAGES: [&str; 4] = [
     "enrich_dependency_findings(",
 ];
 
-/// The text of the function `signature` opens in `lib`, up to the end of its body.
-fn function<'a>(lib: &'a str, signature: &str) -> &'a str {
-    let start = lib
-        .find(signature)
-        .unwrap_or_else(|| panic!("lib.rs defines `{signature}`"));
-    let len = lib[start..]
-        .find("\n}\n")
-        .unwrap_or_else(|| panic!("the body of `{signature}` ends"));
-    &lib[start..start + len]
-}
-
 /// The text of the app's scan job: `start_audit_job` up to the end of its body.
 fn start_audit_job(lib: &str) -> &str {
-    function(lib, "pub(crate) async fn start_audit_job(")
-}
-
-/// The text of the app's synchronous inspection route: the body `onboard_audit` runs inside the
-/// inspection's stage efforts.
-fn onboard_audit_in_run(lib: &str) -> &str {
-    function(lib, "async fn onboard_audit_in_run(")
+    let start = lib
+        .find("pub(crate) async fn start_audit_job(")
+        .expect("lib.rs defines start_audit_job");
+    let len = lib[start..]
+        .find("\n}\n")
+        .expect("start_audit_job's body ends");
+    &lib[start..start + len]
 }
 
 /// Every call of `stage` in `source` outside comments, each with whether it is the argument of
@@ -113,15 +101,6 @@ fn the_app_scan_job_boxes_every_deterministic_stage() {
     assert_every_stage_boxed(
         "server/src/lib.rs (start_audit_job)",
         start_audit_job(include_str!("../src/lib.rs")),
-        &APP_STAGES,
-    );
-}
-
-#[test]
-fn the_app_synchronous_route_boxes_every_deterministic_stage() {
-    assert_every_stage_boxed(
-        "server/src/lib.rs (onboard_audit_in_run)",
-        onboard_audit_in_run(include_str!("../src/lib.rs")),
         &APP_STAGES,
     );
 }
