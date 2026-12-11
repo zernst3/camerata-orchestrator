@@ -489,7 +489,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    draws the same line, with **Resolve…** in place of **Select existing clone...**. Picking the root
    follows the rules above, so it asks first when another project has the repository, and the
    project is no longer paused once it is saved. Until it is resolved an inspection of that
-   repository is refused with a sentence that names the root; with **allow partial** the report
+   repository is refused with a sentence that names the root (`camerata inspect --repo` on a
+   subfolder refuses the same way, naming the root); with **allow partial** the report
    lists the repository as not inspected, for the same reason. A saved folder inside a different
    repository is not offered that repository's root: it says the folder is a different repo and
    names that repository's origin.
@@ -4234,6 +4235,19 @@ name it.
 The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
 package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
 
+**`--repo` must be the repository's own folder, never a folder inside it.** git reads a subfolder
+(`src/api` inside a clone of `acme/widgets`, say) as the whole repository, so an inspection of it
+would read files outside the folder you named. `camerata inspect --repo /work/acme-widgets/src/api`
+therefore refuses before anything is sent to a model, exits nonzero and names the root: "--repo
+/work/acme-widgets/src/api is inside the repository at /work/acme-widgets, not its root. Run again
+with --repo /work/acme-widgets". It is checked before your API key is looked up, so the refusal
+names the root even with no key saved. `--plan-only`, a resume, a rerun and a recheck refuse the
+same way, and so do `camerata repeatability --repo` and `camerata count` ("Run again with camerata
+count /work/acme-widgets").
+The app agrees: a project whose saved folder is a subfolder is paused until it is linked to the
+root (see the repository folder rules). Inspecting one package of a larger repository on its own is
+not offered yet.
+
 A client export is written only when every part is complete. While a part has failed or has not
 run, the export is refused (nothing is written) and the run stays resumable. `--internal` still
 writes an export, marked INTERNAL INCOMPLETE, unless the run stopped for an outage: then nothing
@@ -5092,8 +5106,11 @@ one that is not a whole number, refuses the whole import with the field, the val
 for example "The Agents at once in this import is 40, which is outside 1 to 32. Nothing was
 imported. Fix the value in the file and import again." Nothing is created or overwritten, and the
 value is never clamped. A file that names a limit this version of Camerata does not know is
-refused the same way. The effort settings do not travel: a project an import creates starts with
-them at their defaults, and an overwrite keeps its own.
+refused the same way. The effort settings do not travel: an export does not write them, and an
+older export that still carries them imports normally with them ignored. A project an import
+creates starts with them at their defaults, and an overwrite keeps its own. When the file carried
+effort settings the toast after the import says so in one line: "Effort settings were not brought
+in: this machine's effort settings apply."
 
 The toast after an import that creates a project lists the limits it brought in, each with its
 value, for example "Imported. Limits brought in: Agents at once 2 runs, Loop guard 4 passes.
