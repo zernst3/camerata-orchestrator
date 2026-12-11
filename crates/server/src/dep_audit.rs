@@ -1419,8 +1419,8 @@ pub async fn run_dep_audit_listed(
 
 /// The repositories the dependency audit runs over: all of `sources`, or none once the run's
 /// outage stop fired (#582: nothing after the stop runs; a resume audits every repository). The
-/// skipped audit is noted once for the operator. The command line, the app's job and the
-/// synchronous endpoint all loop over this.
+/// skipped audit is noted once for the operator. The command line and the app's job both loop
+/// over this.
 pub fn sources_to_audit<'a>(
     report: &mut crate::onboard::ScanReport,
     sources: &'a [(String, std::path::PathBuf)],

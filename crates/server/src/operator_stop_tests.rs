@@ -259,6 +259,48 @@ async fn a_stop_cancels_the_live_batches_before_the_run_is_dropped() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_stop_with_no_submit_on_its_way_does_not_wait_out_the_drain() {
+    // #994: the command line's stop e2e test lost its 5 s bound, which was what caught a stop
+    // that waits out the drain. On a paused clock time moves only when every task sleeps, so a
+    // stop that waited for the drain would end exactly `STOP_DRAIN` after the signal; with no
+    // submit on its way it must not wait at all. A count of virtual time, not a wall time.
+    let provider = Arc::new(Provider::default());
+    let control = Arc::new(RunControl::new());
+    let seam = seam(provider.clone(), &control);
+    let api = api_of(seam.as_ref());
+    let (go, stop) = tokio::sync::oneshot::channel::<()>();
+    let run = async {
+        api.submit(Vec::new()).await.unwrap();
+        let _ = go.send(());
+        // The run waits on its batch for ever, so it never finishes on its own.
+        std::future::pending::<()>().await;
+    };
+    let signalled = std::cell::Cell::new(None);
+    let ended = run_until_stopped(&control, run, async {
+        let _ = stop.await;
+        assert_eq!(
+            control.submits_in_flight(),
+            0,
+            "the submit already answered"
+        );
+        signalled.set(Some(tokio::time::Instant::now()));
+    })
+    .await;
+    let waited = signalled.get().expect("the stop fired").elapsed();
+    assert!(
+        waited < STOP_DRAIN,
+        "the stop waited {waited:?}, the whole drain of {STOP_DRAIN:?}"
+    );
+    match ended {
+        Ended::Stopped(report) => {
+            assert_eq!(report.canceled, vec!["msgbatch_acme_0".to_string()]);
+            assert!(report.not_canceled.is_empty(), "{:?}", report.not_canceled);
+        }
+        Ended::Finished(()) => panic!("the run cannot finish"),
+    }
+}
+
 /// A provider whose submit is held until the test lets it answer.
 struct HeldSubmit {
     inner: Provider,

@@ -27,7 +27,7 @@ use crate::xlsx_export::vocabulary as v;
 const INSPECTION: &str = camerata_api_types::package_paths::INSPECTION_JSON;
 const TICKETS: &str = camerata_api_types::package_paths::TICKETS_CSV;
 
-fn row(repo: &str, rule: &str, path: &str, line: usize, severity: &str) -> Finding {
+pub(super) fn row(repo: &str, rule: &str, path: &str, line: usize, severity: &str) -> Finding {
     Finding {
         repo: repo.to_string(),
         path: path.to_string(),
@@ -96,7 +96,7 @@ fn released() -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     entries_of(package_for(every_rule_report()))
 }
 
-fn inspection(entries: &BTreeMap<String, Vec<u8>>) -> Value {
+pub(super) fn inspection(entries: &BTreeMap<String, Vec<u8>>) -> Value {
     serde_json::from_slice(&entries[INSPECTION]).unwrap()
 }
 
@@ -111,7 +111,7 @@ fn tasks_by_kind(entries: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<Va
     out
 }
 
-fn fix_ids(task: &Value) -> Vec<String> {
+pub(super) fn fix_ids(task: &Value) -> Vec<String> {
     task["fix_ids"]
         .as_array()
         .unwrap()
@@ -120,7 +120,7 @@ fn fix_ids(task: &Value) -> Vec<String> {
         .collect()
 }
 
-fn tickets(entries: &BTreeMap<String, Vec<u8>>) -> Vec<BTreeMap<String, String>> {
+pub(super) fn tickets(entries: &BTreeMap<String, Vec<u8>>) -> Vec<BTreeMap<String, String>> {
     let mut reader = csv::Reader::from_reader(entries[TICKETS].as_slice());
     let headers = reader.headers().unwrap().clone();
     reader
@@ -843,7 +843,9 @@ fn the_gate_refuses_a_pdf_roll_up_that_drops_a_task() {
 /// The entries of a package whose rows wait for a decision. The release gate refuses an unsure row
 /// nobody has decided, so these packages are zipped without it: the checks under test are the
 /// counts check's.
-fn ungated_entries_of(package: &ProductPackage) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
+pub(super) fn ungated_entries_of(
+    package: &ProductPackage,
+) -> (BTreeMap<String, Vec<u8>>, AuditReportJson) {
     let report = package.report_json.clone();
     let bytes = super::zip_package(package, b"%PDF-1.7 stand-in for the gate tests").unwrap();
     (read_zip_entries(&bytes).unwrap(), report)

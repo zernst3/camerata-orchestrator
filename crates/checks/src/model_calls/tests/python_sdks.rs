@@ -212,14 +212,16 @@ with Mistral(api_key="x") as mistral:
 }
 
 #[test]
-fn mistral_twin_a_method_outside_the_table_is_not_a_call_site() {
-    none(
+fn mistral_twin_a_method_outside_the_table_has_no_kind() {
+    // Before #998 this had no entry; a `model` keyword on a listed client now fails closed.
+    unlisted_only(
         "app/mistral_chat.py",
         r#"from mistralai import Mistral
 
 with Mistral(api_key="x") as mistral:
     res = mistral.files.upload(file="acme.jsonl", model="acme-small-1")
 "#,
+        1,
     );
 }
 
