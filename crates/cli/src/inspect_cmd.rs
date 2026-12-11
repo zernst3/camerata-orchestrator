@@ -8,8 +8,8 @@
 //! functions —
 //! - [`camerata_server::onboard::scan_repos`] (stack detection + rule proposal),
 //! - [`camerata_server::split_scannable_rules`] / [`camerata_server::merge_scan_preview`] (the
-//!   same rule-tiering + scan-time mechanical-preview pass `onboard_audit`'s HTTP handler
-//!   runs),
+//!   same rule-tiering + scan-time mechanical-preview pass the app's scan job
+//!   (`start_audit_job`) runs),
 //! - [`camerata_server::onboard::audit_repos`] (the two-tier scan: the deterministic floor +
 //!   the AI review, calibration, and per-rule alternative recommendation whenever a corpus is
 //!   supplied — see that function's own doc comment on `corpus`/`chosen_options`),
@@ -194,6 +194,43 @@ pub fn source_name(dir: &std::path::Path, repo_name: Option<&str>) -> Result<Str
     }
 }
 
+/// #995 (PO ruling): a `--repo` folder inside a repository whose root is elsewhere is refused,
+/// naming the root, so the person can run again on it. git reads such a folder as the whole
+/// repository, so a run of it would read and bill files outside the folder named. The app pauses a
+/// project whose saved folder is a subfolder (#834); this is the same check
+/// ([`camerata_server::repo_path_rule::enclosing_root_blocking`]), so the two agree. A folder the
+/// check cannot read is refused with the reason (fail closed). Nothing lets a subfolder through:
+/// inspecting one package of a larger repository on purpose is a separate future story.
+fn refuse_subfolder(dir: &Path) -> Result<(), String> {
+    refuse_subfolder_named(dir, "--repo ", "--repo")
+}
+
+/// [`refuse_subfolder`] for every folder in `dirs` that exists (one that does not is refused by
+/// [`InspectArgs::resolve_sources`] with its own sentence). The entries call it before the key
+/// lookup (EM ruling, review round 1 of #995), so a refused command never reads the Keychain:
+/// `camerata inspect`, its resume and `camerata repeatability`.
+pub fn refuse_subfolders(dirs: &[PathBuf]) -> Result<(), String> {
+    dirs.iter()
+        .filter(|dir| dir.is_dir())
+        .try_for_each(|dir| refuse_subfolder(dir))
+}
+
+/// The refusal for a folder inside a repository, as each command words it: `named` goes before the
+/// folder (`"--repo "` for a flag, empty for a plain path) and `rerun` before the root in the fix
+/// (`"--repo"`, or `"camerata count"`). `Ok` for a repository's root and a folder in no repository.
+pub fn refuse_subfolder_named(dir: &Path, named: &str, rerun: &str) -> Result<(), String> {
+    match camerata_server::repo_path_rule::enclosing_root_blocking(dir) {
+        Ok(None) => Ok(()),
+        Ok(Some(root)) => Err(format!(
+            "{named}{} is inside the repository at {}, not its root. Run again with {rerun} {}",
+            dir.display(),
+            root.display(),
+            root.display()
+        )),
+        Err(why) => Err(format!("{named}{} cannot be checked: {why}", dir.display())),
+    }
+}
+
 impl InspectArgs {
     /// Every repo folder of the run, in the order given.
     pub fn repo_dirs(&self) -> Vec<PathBuf> {
@@ -217,6 +254,7 @@ impl InspectArgs {
                     dir.display()
                 ));
             }
+            refuse_subfolder(dir)?;
         }
         if !self.repo_names.is_empty() && self.repo_names.len() != dirs.len() {
             return Err(format!(
@@ -1545,7 +1583,7 @@ async fn run_inspect_pipeline_as(
     // ── Phase 3: the two-tier scan (deterministic floor + AI review), calibration, and
     // per-rule alternative recommendation (when the corpus resolves a rule's alternatives —
     // the "investigation" of which option actually applies) — ALL inside `audit_repos`, the
-    // exact function `onboard_audit`'s HTTP handler calls. `chosen_options` stays empty: no
+    // function the app's scan job (`start_audit_job`) calls. `chosen_options` stays empty: no
     // project-level override exists headlessly, so the model recommends fully automatically —
     // the curation-default state. ──
     // The run is saved from here on: every model reply is stored as it returns, so an
@@ -1749,7 +1787,7 @@ async fn run_inspect_pipeline_as(
     };
     report.excluded_mechanical_rules = excluded_mechanical;
 
-    // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes `onboard_audit` runs ──
+    // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes the app's scan job runs
     // A tool that could not be provisioned mid-run stops the run (#587, the run-integrity rule
     // of #582): no report is written, and the stop is never a coverage note.
     // Each deterministic stage below is boxed, as in the app's scan job (#738): awaited by value,
@@ -1768,7 +1806,7 @@ async fn run_inspect_pipeline_as(
     .await
     .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
     // Pass-1 W1 seal fix: one ledger stage entry for this loop's net additions — mirrors
-    // `onboard_audit`'s synchronous path in `camerata_server::lib` exactly (see
+    // the app's scan job (`start_audit_job` in `camerata_server::lib`) exactly (see
     // `camerata_server::scan_ledger::record_addition_stage`'s doc comment).
     // Runtime and framework end of life and known runtime vulnerabilities, before the dependency
     // pass so that the KEV / EPSS enrichment below covers these rows too.
@@ -1804,7 +1842,7 @@ async fn run_inspect_pipeline_as(
         }
     }
     // KEV / EPSS enrichment and the "vulnerability data as of" stamp: the SAME single
-    // implementation `onboard_audit` calls, once per run over the rows the loop above added.
+    // implementation the app's scan job calls, once per run over the rows the loop above added.
     // ORDER: before `apply_scan_severity_bounds` below, never after (see `vuln_intel::apply`).
     Box::pin(camerata_server::vuln_intel::enrich_dependency_findings(
         &mut report,
@@ -1821,13 +1859,13 @@ async fn run_inspect_pipeline_as(
     );
 
     // ── Pass-1 W1 seal fix: evidence-of-violation gate — LAST row-adding pass ──────────
-    // Mirrors `onboard_audit`/`onboard_audit_start`'s own call site in `camerata_server::lib`
+    // Mirrors the call site in `start_audit_job` (`camerata_server::lib`)
     // exactly — see `camerata_server::report_export::apply_evidence_gate`'s doc comment. Must
     // run before the ledger summary below (so a fired gate's stage shows up in it) and before
     // `report` is sealed.
     camerata_server::report_export::apply_evidence_gate(&mut report);
     // Corpus severity bounds over the FINAL row set (preview, dep-audit and evidence-gate rows
-    // are appended after `audit_repos`' own bounding) — mirrors `onboard_audit`'s call site.
+    // are appended after `audit_repos`' own bounding), as the app's scan job does.
     camerata_server::severity_bounds::apply_scan_severity_bounds(
         &mut report.findings,
         corpus.as_ref(),
@@ -2520,7 +2558,8 @@ pub async fn run_resume(
     max_cost_usd: Option<f64>,
 ) -> Result<InspectOutcome, InspectError> {
     let store = &camerata_server::credentials::KeyringCredentialStore;
-    let has_api_key = api_key_present(store);
+    // Looked up only once the resume's folders pass the root check (#995).
+    let has_api_key = || api_key_present(store);
     // Ctrl+C and SIGTERM stop the resume as they stop a run (#583).
     operator_stop::run_stoppable(operator_stop::spawn_stop_listener(), |control| {
         resume_inspect_controlled(
@@ -2528,7 +2567,7 @@ pub async fn run_resume(
             repos,
             export,
             max_cost_usd,
-            has_api_key,
+            &has_api_key,
             store,
             Seams {
                 resume: None,
@@ -2559,7 +2598,7 @@ pub async fn resume_inspect(
         repos,
         export,
         max_cost_usd,
-        has_api_key,
+        &|| has_api_key,
         creds,
         seams,
         Arc::new(camerata_server::operator_stop::RunControl::new()),
@@ -2568,18 +2607,22 @@ pub async fn resume_inspect(
 }
 
 /// [`resume_inspect`] on the run control `control` (see [`run_inspect_pipeline_controlled`]).
+/// `has_api_key` is asked only after the folders typed and the run's saved folders pass the root
+/// check (#995), so a resume of a subfolder never looks the key up.
 #[allow(clippy::too_many_arguments)]
 pub async fn resume_inspect_controlled(
     run: &str,
     repos: &[PathBuf],
     export: Option<PathBuf>,
     max_cost_usd: Option<f64>,
-    has_api_key: bool,
+    has_api_key: &(dyn Fn() -> bool + Sync),
     creds: &dyn camerata_server::credentials::CredentialStore,
     seams: Seams<'_>,
     control: Arc<camerata_server::operator_stop::RunControl>,
 ) -> Result<InspectOutcome, InspectError> {
     use camerata_server::run_store as rs;
+    // #995: a subfolder typed with `--resume` is refused before anything is looked up.
+    refuse_subfolders(repos)?;
     let project_key = match repos {
         [] => None,
         [one] => Some(camerata_server::scan_cache::state_dir::repo_state_key(one)),
@@ -2601,6 +2644,9 @@ pub async fn resume_inspect_controlled(
     }
     repo_folders::refuse_repeatability_pass(&run_id, record.origin, "--resume")?;
     let mut args = repo_folders::saved_args(&run_id, &record.args)?;
+    // #995: a run saved on a subfolder (before the rule) is refused, naming the root, before the
+    // key lookup below.
+    refuse_subfolders(&args.repo_dirs())?;
     if let Some(export) = export {
         args.export = export;
     }
@@ -2612,6 +2658,7 @@ pub async fn resume_inspect_controlled(
     if let Some(why) = camerata_server::run_clock::client_refusal(args.client_engagement) {
         return Err(InspectError::Failed(why));
     }
+    let has_api_key = has_api_key();
     if seams.llm.is_none() {
         require_api_key_for_client_inspection(args.backend, has_api_key)?;
     }
@@ -3081,6 +3128,9 @@ async fn run_inspect_with_store_controlled(
     if let Some(why) = camerata_server::run_clock::client_refusal(args.client_engagement) {
         return Err(InspectError::Failed(why));
     }
+    // #995: a subfolder is refused before the key lookup, so the refusal names the root and a
+    // refused command never reads the Keychain.
+    refuse_subfolders(&args.repo_dirs())?;
     let has_api_key = api_key_present(store);
     require_api_key_for_client_inspection(args.backend, has_api_key)?;
     refuse_unfit_build_for_client(

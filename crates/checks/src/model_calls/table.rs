@@ -12,10 +12,12 @@
 //! # Not in the table
 //!
 //! - Endpoints that are not one of the map's operations (generation, embedding, agent run, image,
-//!   speech, transcription, translation, moderation; #836 added the last five): video
-//!   generation (Google's `generateVideos`, the Vercel AI SDK's `experimental_generateVideo`),
-//!   Mistral's custom `classifiers.classify` and its OCR, OpenAI's realtime sessions. The
-//!   Anthropic SDK has no image, audio, embedding or moderation endpoint at all.
+//!   speech, transcription, translation, moderation, video, OCR; #836 added image to
+//!   moderation, #998 added video and OCR): Mistral's custom `classifiers.classify`, OpenAI's
+//!   realtime sessions. The Anthropic SDK has no image, audio, embedding or moderation endpoint
+//!   at all. A method a row does not list, called with a `model` key on a client the file
+//!   constructs, is still an entry with the operation not determined (#998), so the next
+//!   endpoint an SDK adds is never silently dropped.
 //! - Anthropic's `messages.batches.create`: the model sits in each request's `params`, which no
 //!   [`ModelArg`] position can express yet.
 //! - OpenAI's older `beta.chat.completions.runTools`: the current helpers page names only
@@ -72,6 +74,27 @@ const LANGCHAIN_PY: ModelArg = ModelArg {
     position: None,
 };
 
+/// The model position of a method the table does not list (#998), read like a listed method's:
+/// the `model` key of the options object at each index (JavaScript), or the `model` keyword
+/// (Python). Its operation is never read: the caller says it is not determined.
+pub(crate) const UNLISTED_ECMA: [Shape; 3] = [unlisted_at(0), unlisted_at(1), unlisted_at(2)];
+pub(crate) const UNLISTED_PYTHON: Shape = Shape {
+    name: "",
+    operation: None,
+    model: MODEL_KW,
+};
+
+const fn unlisted_at(position: usize) -> Shape {
+    Shape {
+        name: "",
+        operation: None,
+        model: ModelArg {
+            keys: &["model"],
+            position: Some(position),
+        },
+    }
+}
+
 /// A call that names a model: a method path on a client, or the name of a constructor or
 /// function exported by the SDK's module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +148,14 @@ const fn translation(name: &'static str, model: ModelArg) -> Shape {
 
 const fn moderation(name: &'static str, model: ModelArg) -> Shape {
     kind(name, Operation::Moderation, model)
+}
+
+const fn video(name: &'static str, model: ModelArg) -> Shape {
+    kind(name, Operation::Video, model)
+}
+
+const fn ocr(name: &'static str, model: ModelArg) -> Shape {
+    kind(name, Operation::Ocr, model)
 }
 
 const fn agent_run(name: &'static str, model: ModelArg) -> Shape {
@@ -303,6 +334,8 @@ const OPENAI_JS_METHODS: &[Shape] = &[
     transcription("audio.transcriptions.create", MODEL_KEY),
     translation("audio.translations.create", MODEL_KEY),
     moderation("moderations.create", MODEL_KEY),
+    // The Videos section of `api.md` (#998): only `create` takes a model.
+    video("videos.create", MODEL_KEY),
 ];
 
 const OPENAI_PY_METHODS: &[Shape] = &[
@@ -324,6 +357,9 @@ const OPENAI_PY_METHODS: &[Shape] = &[
     transcription("audio.transcriptions.create", MODEL_KW),
     translation("audio.translations.create", MODEL_KW),
     moderation("moderations.create", MODEL_KW),
+    // The Videos section of `api.md` (#998): `create` and its polling helper take a model.
+    video("videos.create", MODEL_KW),
+    video("videos.create_and_poll", MODEL_KW),
 ];
 
 // ── Anthropic ───────────────────────────────────────────────────────────────────────────────
@@ -398,6 +434,8 @@ const GOOGLE_GENAI_JS_METHODS: &[Shape] = &[
     image("models.upscaleImage", MODEL_KEY),
     image("models.recontextImage", MODEL_KEY),
     image("models.segmentImage", MODEL_KEY),
+    // `generateVideos` of `Models` in `src/models.ts` (#998).
+    video("models.generateVideos", MODEL_KEY),
 ];
 
 const GOOGLE_GENAI_PY_METHODS: &[Shape] = &[
@@ -421,6 +459,9 @@ const GOOGLE_GENAI_PY_METHODS: &[Shape] = &[
     image("aio.models.upscale_image", MODEL_KW),
     image("aio.models.recontext_image", MODEL_KW),
     image("aio.models.segment_image", MODEL_KW),
+    // `generate_videos` of `Models` and `AsyncModels` in `google/genai/models.py` (#998).
+    video("models.generate_videos", MODEL_KW),
+    video("aio.models.generate_videos", MODEL_KW),
 ];
 
 /// The older JavaScript SDK makes a model object; the operation is the method called on it.
@@ -444,6 +485,8 @@ const MISTRAL_JS_METHODS: &[Shape] = &[
     transcription("audio.transcriptions.stream", MODEL_KEY),
     moderation("classifiers.moderate", MODEL_KEY),
     moderation("classifiers.moderateChat", MODEL_KEY),
+    // The Ocr page of the SDK's docs (#998).
+    ocr("ocr.process", MODEL_KEY),
 ];
 
 const MISTRAL_PY_METHODS: &[Shape] = &[
@@ -469,6 +512,9 @@ const MISTRAL_PY_METHODS: &[Shape] = &[
     moderation("classifiers.moderate_async", MODEL_KW),
     moderation("classifiers.moderate_chat", MODEL_KW),
     moderation("classifiers.moderate_chat_async", MODEL_KW),
+    // The Ocr page of the SDK's docs and its `_async` twin in the source (#998).
+    ocr("ocr.process", MODEL_KW),
+    ocr("ocr.process_async", MODEL_KW),
 ];
 
 /// Every SDK the extractor recognizes. Read through [`sdks`].
@@ -481,6 +527,7 @@ const SDKS: &[Sdk] = &[
         also: &[
             refetched("https://github.com/openai/openai-node/blob/master/docs/helpers.md"),
             checked_again("https://github.com/openai/openai-node/blob/master/api.md"),
+            checked_again("https://github.com/openai/openai-node/blob/master/src/resources/videos.ts"),
         ],
         ..sdk(
             SdkLang::Ecma,
@@ -722,6 +769,7 @@ const SDKS: &[Sdk] = &[
             checked_again(
                 "https://github.com/mistralai/client-ts/blob/main/docs/sdks/classifiers/README.md",
             ),
+            checked_again("https://github.com/mistralai/client-ts/blob/main/docs/sdks/ocr/README.md"),
         ],
         ..sdk(
             SdkLang::Ecma,
@@ -746,6 +794,12 @@ const SDKS: &[Sdk] = &[
             ),
             checked_again(
                 "https://github.com/mistralai/client-python/blob/main/src/mistralai/client/classifiers.py",
+            ),
+            checked_again(
+                "https://github.com/mistralai/client-python/blob/main/docs/sdks/ocr/README.md",
+            ),
+            checked_again(
+                "https://github.com/mistralai/client-python/blob/main/src/mistralai/client/ocr.py",
             ),
         ],
         ..sdk(
@@ -775,6 +829,10 @@ const SDKS: &[Sdk] = &[
             transcription("experimental_transcribe", MODEL_KEY),
             transcription("streamTranscription", MODEL_KEY),
             transcription("experimental_streamTranscribe", MODEL_KEY),
+            // Video (#998): `generate-video/index.ts` exports only the `experimental_` names.
+            // `experimental_getVideoStatus` polls a job the start call made, so it is not one.
+            video("experimental_generateVideo", MODEL_KEY),
+            video("experimental_startVideo", MODEL_KEY),
         ],
         also: &[
             checked_again(
@@ -785,6 +843,9 @@ const SDKS: &[Sdk] = &[
             ),
             checked_again(
                 "https://github.com/vercel/ai/blob/main/packages/ai/src/transcribe/index.ts",
+            ),
+            checked_again(
+                "https://github.com/vercel/ai/blob/main/packages/ai/src/generate-video/index.ts",
             ),
         ],
         ..sdk(

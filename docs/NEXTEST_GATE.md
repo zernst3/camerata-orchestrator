@@ -87,6 +87,19 @@ every job out to the same path). Reading `CARGO_BIN_EXE_*` at run time instead
 (`std::env::var`, which nextest sets) would remove the constraint; that is a test change and
 has not been made.
 
+## System packages on the runner: the apt retry (#989)
+
+Every job that compiles installs the build's system packages with `scripts/ci-apt-deps.sh`.
+On one runner `apt-get update` fetched only the packages.microsoft.com list, and the install
+then could not locate any Ubuntu package (exit 100), which cost a rerun of the whole gate. The
+script now checks after each update that the Ubuntu archive is listed (`apt-cache policy
+libgtk-3-dev` shows a candidate). When it is not, it updates again, up to three more times
+10 seconds apart, and then fails with a message that names the runner fault. A failed install
+gets one more try after a fresh update. Nothing is skipped: the install always runs, and the
+job fails when it cannot. `scripts/test-ci-apt-deps.sh` tests each path with `sudo`, `apt-get`
+and `apt-cache` stubbed on `PATH` (no network, nothing installed); it is a local test, not a
+CI step.
+
 ## Measured (Linux, 4 cores, same commit, binaries already built)
 
 | | `cargo test --workspace` | nextest |

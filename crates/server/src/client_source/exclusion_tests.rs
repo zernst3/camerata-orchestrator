@@ -248,16 +248,6 @@ async fn start_job(fx: &Fx) -> crate::jobs::JobState {
     fx.state.jobs.get(&id).expect("the job")
 }
 
-async fn start_sync(fx: &Fx) -> serde_json::Value {
-    post(
-        fx,
-        "/api/onboard/audit",
-        serde_json::json!({ "repos": ["acme/app"], "rules": [] }),
-    )
-    .await
-    .1
-}
-
 #[tokio::test]
 async fn a_job_start_with_a_file_over_the_limit_is_not_refused() {
     let fx = fixture();
@@ -289,44 +279,6 @@ async fn a_job_start_with_a_pattern_that_matches_nothing_fails_the_job_naming_it
     assert!(
         why.contains("app/sedes/**") && why.contains("matches no file"),
         "{why}"
-    );
-}
-
-#[tokio::test]
-async fn the_synchronous_start_refuses_an_unusable_list_and_a_void_pattern_but_not_a_big_file() {
-    let fx = fixture();
-    plant_big_file(&fx);
-    let refused = |report: &serde_json::Value| {
-        assert_eq!(report["blocked"], true, "{report}");
-        assert!(
-            report["message"]
-                .as_str()
-                .unwrap_or_default()
-                .starts_with("Cannot start"),
-            "{report}"
-        );
-    };
-    let report = start_sync(&fx).await;
-    assert_ne!(
-        report["blocked"], true,
-        "a file over the limit never refuses: {report}"
-    );
-    let text = report.to_string();
-    assert!(
-        text.contains("will not be read for the inspection") && text.contains("app/seeds/big.js"),
-        "the warning is in the report notes: {text}"
-    );
-    set_list(&fx, &["app/[broken"]);
-    let report = start_sync(&fx).await;
-    refused(&report);
-    assert!(report.to_string().contains("app/[broken"));
-    set_list(&fx, &["app/seeds/big.js", "app/sedes/**"]);
-    let report = start_sync(&fx).await;
-    refused(&report);
-    let text = report.to_string();
-    assert!(
-        text.contains("app/sedes/**") && text.contains("matches no file"),
-        "{text}"
     );
 }
 
