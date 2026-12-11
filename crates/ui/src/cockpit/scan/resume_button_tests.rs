@@ -578,6 +578,7 @@ fn poll_harness() -> Element {
     let idle = use_signal(|| Option::<u128>::None);
     let failed = use_signal(|| Option::<String>::None);
     let failed_file = use_signal(|| Option::<RuleFileProblemView>::None);
+    let stopping = use_signal(|| false);
     POLL_SIGNALS.with(|p| {
         *p.borrow_mut() = Some(PollSignals {
             active,
@@ -597,6 +598,7 @@ fn poll_harness() -> Element {
             idle,
             failed,
             failed_file,
+            stopping,
             count,
         )
         .await;
@@ -777,4 +779,145 @@ async fn a_partial_run_refusal_shows_the_servers_text_and_no_backend_setup_hint(
         !html.contains("Check your project"),
         "no setup hint for a partial run: {html}"
     );
+}
+
+// ── #947: Run what remains waits while the scan reads "stopping" ────────────────────
+
+/// The banner as the scan screen renders it for a saved run, stopping or not.
+fn banner_html(stopping: bool) -> String {
+    #[derive(Clone, PartialEq, Props)]
+    struct P {
+        stopping: bool,
+    }
+    #[allow(non_snake_case)]
+    fn Harness(p: P) -> Element {
+        rsx! {
+            IncompletePassesBanner {
+                failed_passes: vec![FailedPassView {
+                    repo: "me/api".to_string(),
+                    pass: "fix-specific generation".to_string(),
+                    ..FailedPassView::default()
+                }],
+                compact: false,
+                run_id: Some("run-77".to_string()),
+                stopping: p.stopping,
+            }
+        }
+    }
+    let mut vdom = VirtualDom::new_with_props(Harness, P { stopping });
+    vdom.rebuild_in_place();
+    dioxus_ssr::render(&vdom)
+}
+
+#[test]
+fn the_banner_keeps_run_what_remains_off_with_a_note_while_the_scan_is_stopping() {
+    let html = banner_html(true);
+    let button = button_html(&html);
+    assert!(button.contains("disabled"), "{button}");
+    assert!(button.contains(STOPPING_NOTE), "{button}");
+    assert!(html.contains("scan-resume-stopping"), "{html}");
+    assert!(html.contains(STOPPING_NOTE), "{html}");
+    assert!(
+        !STOPPING_NOTE.contains('\u{2014}') && !STOPPING_NOTE.contains(", and"),
+        "{STOPPING_NOTE}"
+    );
+
+    // Once the stop is over the button is live again and the note is gone.
+    let html = banner_html(false);
+    let button = button_html(&html);
+    assert!(!button.contains("disabled"), "{button}");
+    assert!(!html.contains(STOPPING_NOTE), "{html}");
+}
+
+/// What the stub server's job route answers: the test switches it from "stopping" to
+/// "cancelled" when the run's stop is over.
+#[derive(Clone)]
+struct JobStatus(std::sync::Arc<std::sync::Mutex<&'static str>>);
+
+impl wiremock::Respond for JobStatus {
+    fn respond(&self, _request: &wiremock::Request) -> ResponseTemplate {
+        let status = *self.0.lock().unwrap();
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "job": { "status": status, "done": 1, "total": 2, "findings": [] },
+            "idle_ms": 0,
+            "cancel_requested": true,
+        }))
+    }
+}
+
+/// The results screen with job `job-9` in flight, as it is after Stop on a resume of a saved run.
+fn results_with_a_job() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    use_context_provider(|| Signal::new(None::<ScanReportView>));
+    use_context_provider(|| Signal::new(CockpitView::Stories));
+    use_context_provider(|| Signal::new(Some("job-9".to_string())));
+    use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+    let report: ScanReportView = serde_json::from_value(serde_json::json!({
+        "repos": ["me/api"], "files_scanned": 1, "findings": [],
+        "proposed_rules": [], "gated": false
+    }))
+    .expect("the scan the draft belongs to");
+    rsx! { ScanResults { report } }
+}
+
+/// Render `vdom` until `ready` holds for its page; the page. The deadline only turns a screen
+/// that never gets there into a failure that shows it.
+async fn pump_until(vdom: &mut VirtualDom, what: &str, ready: impl Fn(&str) -> bool) -> String {
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        pump(vdom, 100).await;
+        let html = dioxus_ssr::render(vdom);
+        if ready(&html) {
+            return html;
+        }
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the screen never showed {what}: {html}"
+        );
+    }
+}
+
+/// The real results screen while the job reads "stopping": it says "Stopping", offers no second
+/// Stop, and keeps "Run what remains" off with the note. When the job reads "cancelled" the
+/// button comes back on and the note goes.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_screen_keeps_run_what_remains_off_while_the_job_reads_stopping() {
+    let server = MockServer::start().await;
+    stub_screen(&server, incomplete_scan(Some("20261118T101500Z-ab12cd"))).await;
+    let status = JobStatus(std::sync::Arc::new(std::sync::Mutex::new("stopping")));
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/audit/job/job-9"))
+        .respond_with(status.clone())
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut vdom = VirtualDom::new(results_with_a_job);
+    vdom.rebuild_in_place();
+
+    let html = pump_until(&mut vdom, "the stopping note", |h| {
+        h.contains("Stopping\u{2026}") && h.contains("scan-resume-stopping")
+    })
+    .await;
+    let button = button_html(&html);
+    assert!(button.contains("disabled"), "{button}");
+    assert!(button.contains(STOPPING_NOTE), "{button}");
+    assert!(
+        !html.contains("Stop scan"),
+        "a stopping scan offers no second Stop: {html}"
+    );
+    assert!(
+        !html.contains("Camerata is inspecting your code"),
+        "the screen does not say the scan is still at work: {html}"
+    );
+
+    // The run's lock is free: the job reads cancelled.
+    *status.0.lock().unwrap() = "cancelled";
+    let html = pump_until(&mut vdom, "the end of the stop", |h| {
+        !h.contains("scan-resume-stopping") && !h.contains("Stopping\u{2026}")
+    })
+    .await;
+    let button = button_html(&html);
+    assert!(!button.contains("disabled"), "{button}");
+    assert!(!html.contains(STOPPING_NOTE), "{html}");
 }

@@ -1225,6 +1225,9 @@ pub(in crate::cockpit) async fn poll_job(
     // The rule file a refused start names (#816), set beside the message on `failed` (and
     // cleared on every other end), for the banner's Show.
     mut job_failed_rule_file: Signal<Option<RuleFileProblemView>>,
+    // True while the job reads `stopping` (#947): Stop was clicked and the run still holds its
+    // lock while it cancels its live batches, so "Run what remains" waits. Cleared on every end.
+    mut job_stopping: Signal<bool>,
     // Captured by the CALLER in its component render scope (never resolved from context in
     // here) — see the BOMBE-SILENT-MISS note above.
     loading_count: crate::loading::LoadingCount,
@@ -1246,6 +1249,7 @@ pub(in crate::cockpit) async fn poll_job(
                 job_progress.set(None);
                 det_progress.set(None);
                 active_audit_job.set(None);
+                job_stopping.set(false);
                 break;
             }
             PollAnswer::Status(js) => {
@@ -1272,6 +1276,7 @@ pub(in crate::cockpit) async fn poll_job(
                         job_progress.set(None);
                         det_progress.set(None);
                         active_audit_job.set(None);
+                        job_stopping.set(false);
                         break;
                     }
                     "failed" => {
@@ -1283,6 +1288,7 @@ pub(in crate::cockpit) async fn poll_job(
                         job_progress.set(None);
                         det_progress.set(None);
                         active_audit_job.set(None);
+                        job_stopping.set(false);
                         break;
                     }
                     "cancelled" => {
@@ -1290,8 +1296,11 @@ pub(in crate::cockpit) async fn poll_job(
                         job_progress.set(None);
                         det_progress.set(None);
                         active_audit_job.set(None);
+                        job_stopping.set(false);
                         break;
                     }
+                    // Not an end: the run still holds its lock until its stop is over (#947).
+                    JOB_STOPPING if !*job_stopping.peek() => job_stopping.set(true),
                     _ => {}
                 }
             }
@@ -1307,12 +1316,26 @@ pub(in crate::cockpit) async fn poll_job(
                     auditing.set(false);
                     job_progress.set(None);
                     det_progress.set(None);
+                    job_stopping.set(false);
                     break;
                 }
             }
         }
     }
 }
+
+/// The status a scan job reads from the cockpit's Stop until its run's lock is free (#947).
+pub(in crate::cockpit) const JOB_STOPPING: &str = "stopping";
+
+/// Whether a scan job with `status` may still hold its run's lock: it is running, or it was
+/// stopped and its stop is not over yet (#947). Anything else is an end.
+pub(in crate::cockpit) fn job_is_live(status: &str) -> bool {
+    status == "running" || status == JOB_STOPPING
+}
+
+/// What the scan screen says while a stopped scan's stop is not over (#947), beside the disabled
+/// "Run what remains".
+pub(in crate::cockpit) const STOPPING_NOTE: &str = "Stopping: the run is still canceling its work at the model provider. Run what remains turns on once it has stopped.";
 
 /// What the screen says when the server answers that it does not know the scan's job: it was
 /// restarted, so the job is certainly dead. The scan itself is saved.

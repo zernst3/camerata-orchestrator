@@ -50,8 +50,8 @@ fn state_folder_block(folder: &StateFolder) -> Element {
     }
 }
 
-/// Wait until the audit job `job_id` is no longer running (done, failed or cancelled), or until it
-/// has vanished (the server restarted). `status` asks the server for the job's status, `None` when
+/// Wait until the audit job `job_id` is no longer running or stopping (done, failed or
+/// cancelled), or until it has vanished (the server restarted). `status` asks the server for the job's status, `None` when
 /// the job is unknown; `pause` waits between asks. The Bombe is held by the caller.
 pub(super) async fn wait_until_job_ends<S, SF, P, PF>(mut status: S, mut pause: P)
 where
@@ -66,7 +66,8 @@ where
         match status().await {
             Some(state) => {
                 misses = 0;
-                if state != "running" {
+                // A stopped job reads `stopping` until its run's lock is free (#947).
+                if !super::scan::job_is_live(&state) {
                     return;
                 }
             }

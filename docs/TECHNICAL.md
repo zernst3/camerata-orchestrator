@@ -1579,7 +1579,8 @@ Two endpoints cancel a run or scan job, both idempotent, both returning `204 No 
 - `POST /api/runs/:id/cancel` — cancels a dev run; the run transitions to terminal
   `Cancelled` state and the streamed child process is killed.
 - `POST /api/onboard/audit/job/:id/cancel` — cancels an onboarding scan; the scan
-  aborts between detection passes.
+  aborts between detection passes. The job reads `stopping` until its body has let go of the
+  run's lock, then `cancelled` (#947, see "Stop reads stopping until the lock is free").
 
 `RunStatus` has two terminal variants beyond `Done`:
 - `Failed { reason: String }` — the run ended because of an error, including an
@@ -12942,9 +12943,35 @@ body's future has ended, and the run control lets go of the store when the body 
 plan of "Run what remains" made the instant the job reads its end is therefore never refused as
 busy, and the `run.json` it reads already holds the segment's end. This holds for a panic too: the
 panic guard's own `fail` is held the same way. The synchronous route (`onboard_audit_in_run`) saves
-no run, so it holds no lock. The cockpit's Stop is the one exception: `JobStore::cancel` marks the
-job cancelled at the click, while the body is still on its way out, so a resume asked in that
-moment can still be refused as busy and goes ahead when asked again.
+no run, so it holds no lock.
+
+*Stop reads stopping until the lock is free (#947).* The cockpit's Stop
+(`POST /api/onboard/audit/job/:id/cancel`, `JobStore::cancel`) sets the job's cancel flag. While the
+job's body runs (its end is held), the job reads `stopping`, not `cancelled`: the body still holds
+the run's lock while the run control's stop and the batch stage cancel each live batch at the
+provider, each with its own timeout, so the run has not stopped yet and a resume would be refused
+as busy. `JobStore::release_end` switches `stopping` to `cancelled` once the body's future has ended
+and let go of the lock, and the job reads its end there (the test hook `on_end_for_tests` sees it),
+so a plan of "Run what remains" made the instant the job reads `cancelled` is never refused as
+busy. The held flag is read and the status written under the job metadata lock, the lock
+`release_end` clears the flag under, so a Stop that lands as the body lets go reads `cancelled` at
+once and never leaves a job reading `stopping` for good. A late `finish` or `fail` from the body
+never changes a `stopping` job (no report, no failure message). A job with no body running reads
+`cancelled` at the click, as before. A stopping job still counts as running for its project
+(`has_running_for_project`, so deleting the source is refused) and is not dropped as finished
+(`remove_finished_for_project`). In the cockpit, `poll_job` treats `stopping` as not an end: the
+Bombe stays on, the run block reads "Stopping..." with the note `STOPPING_NOTE` and no second Stop,
+the stall warning is not shown, and `IncompletePassesBanner` keeps **Run what remains** off with
+the same note (its `stopping` prop). The saved inspections panel's wait (`wait_until_job_ends`)
+waits through `stopping` the same way. Covered by
+`cockpit_stopping_tests::a_stopped_app_inspection_reads_stopping_until_its_run_lock_is_free` (a
+fake batch API holds the provider's cancel open), the `jobs::end_hold` unit tests, the cockpit's
+`resume_button_tests` and the click-through
+`stop_scan_reads_stopping_until_the_run_lets_go_then_run_what_remains_plans`
+(`crates/ui/tests/clickthrough/stopping.rs`), whose batch API (put in front of the rehearsal's by
+`BATCH_FRONT` in `app_server.rs`) holds the cancel open until the test lets it answer. The results
+screen picks up a job still in flight when it mounts; it now reads the job id before it polls,
+since a borrow held across the poll made the poll's own clearing of the id panic at the job's end.
 
 **Resume rules** (`run_store::check_resume`, the one function behind both the command line and the
 cockpit; each refusal is a plain sentence naming what differs). In the order the code checks them:

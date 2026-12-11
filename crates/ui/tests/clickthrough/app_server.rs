@@ -40,7 +40,7 @@ use camerata_server::ai_audit::agent_finder::run::{
     with_agent_factory_override, AgentFactoryOverride,
 };
 use camerata_server::ai_audit::agent_finder::PieceAgent;
-use camerata_server::ai_audit::BatchSeam;
+use camerata_server::ai_audit::{BatchApi, BatchSeam};
 use camerata_server::llm::LlmPort;
 use camerata_server::network_wait::with_app_run_model;
 use camerata_server::pinned_tools::fixtures::FakeTools;
@@ -61,6 +61,13 @@ const NO_FAULTS: Scale = Scale {
     finder_hiccups: 0,
     ..APP_SMALL
 };
+
+/// What a lane puts in front of the rehearsal's batch API, set before its stack opens (#947 holds
+/// the provider's cancel open). `None`, as every other lane leaves it, serves the rehearsal's own.
+pub static BATCH_FRONT: Mutex<Option<BatchFront>> = Mutex::new(None);
+
+/// Puts a lane's own batch API in front of the rehearsal's.
+pub type BatchFront = fn(Arc<Batches>) -> Arc<dyn BatchApi>;
 
 /// The environment variable a lane sets to give the server a Claude Code session folder (#889).
 pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
@@ -303,7 +310,10 @@ impl AppServer {
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
         let judgments = Judgments {
-            model: Arc::new(BatchSeam::new(batches.clone())),
+            model: Arc::new(BatchSeam::new(match *lock(&BATCH_FRONT) {
+                Some(front) => front(batches.clone()),
+                None => batches.clone() as Arc<dyn BatchApi>,
+            })),
             finder: {
                 let shared = finder.clone();
                 Arc::new(move |meter| {

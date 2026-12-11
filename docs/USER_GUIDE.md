@@ -1266,7 +1266,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **Stop button and stall warning during the scan.** A **Stop** button is always visible while the
    scan is running; the operator does not have to wait for a stall to stop it. Clicking Stop ends the scan in a
-   **Cancelled** state. Separately, if the scan makes no progress for approximately 2 minutes, an
+   **Cancelled** state, after a few seconds of **Stopping...** while the run cancels its work at the
+   model provider (see §3c, step 6). Separately, if the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
 
@@ -2256,7 +2257,12 @@ limit of at least $318.20." Two buttons:
 - **Stop here.** "The run stays paused. It can be resumed later." with a **Back** button.
 
 **6. During the run.** "Camerata is auditing your code..." with a **■ Stop scan** button (it ends the
-scan as Cancelled). A job shows a progress bar and `done/total passes · N finding(s) so far` (with
+scan as Cancelled). Right after the click the scan reads **Stopping...**: the run is still canceling
+its work at the model provider (each live batch is canceled there) and still holds the saved run, so
+**Run what remains** stays off, with the note "Stopping: the run is still canceling its work at the
+model provider. Run what remains turns on once it has stopped." This takes a few seconds on the batch
+path; once the run has let go, the scan reads Cancelled and **Run what remains** turns on. A job
+shows a progress bar and `done/total passes · N finding(s) so far` (with
 `· M NOT RUN (spend limit)` when the limit stopped some). A multi-repo run lists the repos in scope,
 scanned one at a time. The **Deterministic scan** box shows per-tool progress. After about two
 minutes with no progress an amber warning reads "No progress for 2m ... scan may be stalled" with its
@@ -5487,6 +5493,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | Message or symptom | What it means | What to do |
 |---|---|---|
 | "No progress for 2m ... scan may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop scan**. |
+| "Stopping..." with **Run what remains** off | **■ Stop scan** was pressed and the run is still canceling its work at the model provider. | Wait a few seconds: the scan reads Cancelled and **Run what remains** turns on. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
 | "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it). | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. |

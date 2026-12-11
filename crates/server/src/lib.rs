@@ -6351,6 +6351,10 @@ mod cockpit_resume_tests;
 #[cfg(test)]
 mod cockpit_stop_resume_tests;
 
+/// #947: the cockpit's Stop reads "stopping" until the run's lock is free.
+#[cfg(test)]
+mod cockpit_stopping_tests;
+
 #[cfg(test)]
 mod app_preflight_plan_tests;
 

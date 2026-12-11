@@ -46,6 +46,30 @@ pub struct JobMeta {
 
 mod end_hold;
 
+/// A job's status, as the UI polls it (`JobState::status`).
+pub mod job_status {
+    /// The job's body is at work.
+    pub const RUNNING: &str = "running";
+    /// The cockpit's Stop was clicked and the body is on its way out: it still holds the run's
+    /// lock while it cancels each live batch at the provider. The job reads `cancelled` once the
+    /// lock is free (#947), so "Run what remains" waits for that.
+    pub const STOPPING: &str = "stopping";
+    /// The stop is over: the run's lock is free.
+    pub const CANCELLED: &str = "cancelled";
+
+    /// Running or stopping: the job's body may still hold the run's lock and its checkout.
+    #[must_use]
+    pub fn is_live(status: &str) -> bool {
+        status == RUNNING || status == STOPPING
+    }
+
+    /// Stopping or cancelled: a late `finish` or `fail` from the body never changes it.
+    #[must_use]
+    pub fn is_stopped(status: &str) -> bool {
+        status == STOPPING || status == CANCELLED
+    }
+}
+
 /// The lifecycle status of one deterministic scan tool, mirroring how the AI passes stream
 /// `running` → `done` into the transcript. Stable wire strings so the UI can style each state.
 pub mod det_status {
@@ -103,7 +127,7 @@ pub struct StageProgress {
 /// A live audit job's state, as the UI polls it.
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct JobState {
-    /// `running` | `done` | `failed`.
+    /// `running` | `stopping` | `done` | `failed` | `cancelled` (see [`job_status`]).
     pub status: String,
     /// Passes completed so far.
     pub done: usize,
@@ -513,19 +537,54 @@ impl JobStore {
             .map(|m| u128::from(m.tracker.idle_ms(now_ms.try_into().unwrap_or(u64::MAX))))
     }
 
-    /// Cancel a job: set the cancel flag and update the job status to `"cancelled"`.
+    /// Cancel a job (the cockpit's Stop): set the cancel flag and update the job's status.
+    ///
+    /// A job whose body is still running (its end is held, #942) reads `"stopping"`: the body
+    /// still holds the run's lock while it cancels each live batch at the provider, so the run
+    /// has not stopped yet and "Run what remains" would be refused as busy. The job switches to
+    /// `"cancelled"` in [`Self::release_end`], once the body has let go of the lock (#947). A job
+    /// with no body running reads `"cancelled"` at once.
     pub fn cancel(&self, id: &str) {
         self.request_cancel(id);
+        // The held flag is read and the status written under the metadata lock, so the body's
+        // `release_end` (which clears the flag under the same lock) is either wholly before this
+        // (the job reads cancelled now) or wholly after it (it switches stopping to cancelled).
+        let meta = self
+            .job_meta
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let held = meta.get(id).is_some_and(|m| m.end_held);
         self.with(id, |job| {
-            job.status = "cancelled".to_string();
+            if !held {
+                job.status = job_status::CANCELLED.to_string();
+            } else if job.status == job_status::RUNNING {
+                job.status = job_status::STOPPING.to_string();
+            }
         });
-        self.release_preview_corpus(id);
+        drop(meta);
+        if !held {
+            self.release_preview_corpus(id);
+        }
+    }
+
+    /// The stop of job `id` is over (its body has ended and let go of the run's lock): a job that
+    /// reads `"stopping"` now reads `"cancelled"`. True when it switched.
+    fn stopping_to_cancelled(&self, id: &str) -> bool {
+        let mut switched = false;
+        self.with(id, |job| {
+            if job.status == job_status::STOPPING {
+                job.status = job_status::CANCELLED.to_string();
+                switched = true;
+            }
+        });
+        switched
     }
 
     /// Finish the job with the authoritative report.
     ///
-    /// No-op if the job was already `cancelled`: cancellation is terminal, so a late completion
-    /// from a worker that hadn't yet observed the cancel flag must not resurrect it to `done`.
+    /// No-op if the job was already `cancelled` or is `stopping`: cancellation is terminal, so a
+    /// late completion from a worker that hadn't yet observed the cancel flag must not resurrect
+    /// it to `done`.
     pub fn finish(&self, id: &str, report: ScanReport) {
         let Some(end_hold::HeldEnd::Finish(report)) =
             self.keep_if_held(id, end_hold::HeldEnd::Finish(Box::new(report)))
@@ -534,10 +593,12 @@ impl JobStore {
         };
         let report = *report;
         let now_ms = now_epoch_ms();
+        let mut applied = false;
         self.with(id, |j| {
-            if j.status == "cancelled" {
+            if job_status::is_stopped(&j.status) {
                 return;
             }
+            applied = true;
             j.status = "done".to_string();
             j.report = Some(report);
             j.batch_id = None; // batch completed — id no longer informative
@@ -546,29 +607,36 @@ impl JobStore {
             // deep report within a project deterministically (not by HashMap order).
             j.completed_at_ms = Some(now_ms);
         });
-        self.release_preview_corpus(id);
-        self.ended(id);
+        // A stopped job reads its end when its stop is over, not here (#947).
+        if applied {
+            self.release_preview_corpus(id);
+            self.ended(id);
+        }
     }
 
     /// Fail the job with a reason.
     ///
-    /// No-op if the job was already `cancelled` (see [`Self::finish`]): a cancelled job stays
-    /// cancelled even if the worker later reports an error on its way out.
+    /// No-op if the job was already `cancelled` or is `stopping` (see [`Self::finish`]): a
+    /// cancelled job stays cancelled even if the worker later reports an error on its way out.
     pub fn fail(&self, id: &str, message: impl Into<String>) {
         let Some(end_hold::HeldEnd::Fail(message)) =
             self.keep_if_held(id, end_hold::HeldEnd::Fail(message.into()))
         else {
             return;
         };
+        let mut applied = false;
         self.with(id, |j| {
-            if j.status == "cancelled" {
+            if job_status::is_stopped(&j.status) {
                 return;
             }
+            applied = true;
             j.status = "failed".to_string();
             j.message = Some(message);
         });
-        self.release_preview_corpus(id);
-        self.ended(id);
+        if applied {
+            self.release_preview_corpus(id);
+            self.ended(id);
+        }
     }
 
     /// Fail the job because its start was refused on a rule library that did not load in full
@@ -632,7 +700,8 @@ impl JobStore {
             .map(|(_, found)| found)
     }
 
-    /// Whether a scan job that could be touching `project_id`'s repos is still `running`. A job
+    /// Whether a scan job that could be touching `project_id`'s repos is still `running` (or
+    /// `stopping`: its body still holds the checkout until the stop is over, #947). A job
     /// created with no active project (`project_id == None`) might be scanning ANY repo, so it
     /// counts for every project: source deletion errs toward refusing, never toward removing a
     /// checkout out from under a live scan.
@@ -640,7 +709,7 @@ impl JobStore {
     pub fn has_running_for_project(&self, project_id: &str) -> bool {
         self.inner.lock().is_ok_and(|g| {
             g.values().any(|j| {
-                j.status == "running"
+                job_status::is_live(&j.status)
                     && j.project_id
                         .as_deref()
                         .is_none_or(|owner| owner == project_id)
@@ -650,14 +719,16 @@ impl JobStore {
 
     /// Drop every FINISHED (`done`, `failed` or `cancelled`) job of `project_id`, with its
     /// bookkeeping; returns how many were dropped. A finished job holds its report and streamed
-    /// findings in memory, i.e. client code excerpts; running jobs are left alone.
+    /// findings in memory, i.e. client code excerpts; running and stopping jobs are left alone.
     pub fn remove_finished_for_project(&self, project_id: &str) -> usize {
         let Ok(mut jobs) = self.inner.lock() else {
             return 0;
         };
         let doomed: Vec<String> = jobs
             .iter()
-            .filter(|(_, j)| j.status != "running" && j.project_id.as_deref() == Some(project_id))
+            .filter(|(_, j)| {
+                !job_status::is_live(&j.status) && j.project_id.as_deref() == Some(project_id)
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in &doomed {
