@@ -4,7 +4,7 @@
 //! #937 wrote "Not reviewed: <pass> did not run." for a rule whose tool did not run and that has
 //! no finding left under its id in the final rows. The run ledger now saves the reason the pass did
 //! not run, as the engine's own plain reason (a setting turned it off, its tool failed, its tool
-//! could not run on the repository, it was not started, the inspection stopped first), never the
+//! could not run, it was not started, the inspection stopped first), never the
 //! tool's own words, a path or a value, because the text reaches the client package. The text then
 //! reads "Not reviewed: <pass> did not run because <reason>.". The field is additive: a ledger
 //! saved before it loads, and its text stays "Not reviewed: <pass> did not run.".
@@ -86,6 +86,16 @@ fn note(cause: Cause) -> Option<crate::onboard::CoverageNote> {
 /// The tool rule recorded as "ran, 0 findings" before the preview pass, with `findings` rows under
 /// its id from another check, reconciled with the tool not run for `cause`.
 fn at_the_preview_pass(findings: usize, cause: Cause) -> crate::onboard::ScanReport {
+    at_the_preview_pass_after(findings, cause, |_| {})
+}
+
+/// [`at_the_preview_pass`], with `before` done to the report before the reconciliation (an
+/// outage stop recorded, for one).
+fn at_the_preview_pass_after(
+    findings: usize,
+    cause: Cause,
+    before: impl FnOnce(&mut crate::onboard::ScanReport),
+) -> crate::onboard::ScanReport {
     let mut report = crate::onboard::ScanReport::gated(&[REPO.to_string()]);
     report
         .ledger
@@ -94,6 +104,7 @@ fn at_the_preview_pass(findings: usize, cause: Cause) -> crate::onboard::ScanRep
         report.findings.push(finding(line));
     }
     report.coverage_notes.extend(note(cause));
+    before(&mut report);
     let nothing_invoked: std::collections::HashSet<&str> = std::collections::HashSet::new();
     crate::reconcile_external_tool_ledger(&mut report, &nothing_invoked, None);
     report
@@ -191,16 +202,10 @@ fn assert_every_surface_reads(s: &Surfaces, text: &str, case: &str) {
 #[test]
 fn a_rule_with_no_finding_left_says_why_its_pass_did_not_run() {
     for (cause, because) in [
-        (
-            Cause::NotStarted,
-            "its tool was not started for this repository",
-        ),
+        (Cause::NotStarted, "its tool was not started"),
         (Cause::SettingOff, "a setting turned it off"),
         (Cause::Failed, "its tool failed"),
-        (
-            Cause::CouldNotRun,
-            "its tool could not run on this repository",
-        ),
+        (Cause::CouldNotRun, "its tool could not run"),
     ] {
         let mut report = at_the_preview_pass(1, cause);
         report.findings.clear();
@@ -312,5 +317,183 @@ fn a_rule_with_no_finding_at_any_point_keeps_its_row() {
     assert!(
         !camerata_api_types::not_checked::is_not_reviewed_row(&before),
         "{before}"
+    );
+}
+
+/// PR 1029 round 1, must-fix 3: the outage trigger of "the inspection stopped before it ran". An
+/// attempt an outage stopped reconciles the tool rows with nothing attempted (as
+/// `merge_scan_preview` does after the stop); the rule's pass did not run because the inspection
+/// stopped, not because its tool was never started.
+#[test]
+fn an_outage_stop_says_the_inspection_stopped_before_the_pass_ran() {
+    let mut report = at_the_preview_pass_after(1, Cause::NotStarted, |report| {
+        report
+            .ledger
+            .record_outage(crate::run_health::OutageRecord {
+                trigger: crate::run_health::OutageTrigger {
+                    class: crate::cost_cap::FailureClass::Transport,
+                    detail: "3 model calls in a row could not reach the provider".to_string(),
+                    at: "2026-12-11T10:00:00Z".to_string(),
+                },
+                not_run_passes: Vec::new(),
+                not_run_stages: Vec::new(),
+                repos_not_finished: Vec::new(),
+            });
+    });
+    report.findings.clear();
+    assert_every_surface_reads(
+        &surfaces(report),
+        &format!("Not reviewed: {PASS} did not run because the inspection stopped before it ran."),
+        "an outage stop",
+    );
+}
+
+/// PR 1029 round 1, must-fix 3: a saved reason survives a save and a load. The report is
+/// written as the run store keeps it, read back untouched, and only then do its findings go;
+/// every surface still says why.
+#[test]
+fn a_saved_reason_survives_a_save_and_a_load() {
+    for (cause, because) in [
+        (Cause::NotStarted, "its tool was not started"),
+        (Cause::SettingOff, "a setting turned it off"),
+        (Cause::Failed, "its tool failed"),
+        (Cause::CouldNotRun, "its tool could not run"),
+    ] {
+        let report = at_the_preview_pass(1, cause);
+        let saved = serde_json::to_string(&report).expect("the report serializes");
+        let mut loaded: crate::onboard::ScanReport =
+            serde_json::from_str(&saved).expect("the saved report loads");
+        loaded.findings.clear();
+        assert_every_surface_reads(
+            &surfaces(loaded),
+            &format!("Not reviewed: {PASS} did not run because {because}."),
+            &format!("{cause:?} after a save and a load"),
+        );
+    }
+}
+
+/// A ruff-backed mechanical rule, for the provisioning stop: the repository is Python, so ruff
+/// is the tool the run tries and fails to install.
+const RUFF_RULE: &str = "PY-SQL-1";
+const RUFF_PASS: &str = "the ruff preview pass";
+
+fn ruff_corpus() -> camerata_rules::RuleSet {
+    tool_corpus(RUFF_RULE, "Ruff: S608")
+}
+
+/// A corpus of one mechanical rule driven by the tool `linter` names.
+fn tool_corpus(rule_id: &str, linter: &str) -> camerata_rules::RuleSet {
+    let mut rule = camerata_rules::bare_rule(rule_id, "universal");
+    rule.enforcement = camerata_rules::EnforcementKind::Mechanical;
+    rule.verification = camerata_rules::Verification::Grounded;
+    rule.sources = vec![camerata_rules::RuleSource {
+        url: "https://example.com".to_string(),
+        title: "src".to_string(),
+        linter: Some(linter.to_string()),
+        relevance: None,
+    }];
+    let mut set = camerata_rules::RuleSet::default();
+    set.push(rule);
+    set
+}
+
+/// PR 1029 round 1, must-fix 3: the provisioning stop trigger of "the inspection stopped before
+/// it ran". Ruff cannot be installed, so the run stops on the repository; the rule had one finding
+/// from another check there, and with none left its row says the inspection stopped first, on
+/// every surface.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_provisioning_stop_says_the_inspection_stopped_before_the_pass_ran() {
+    let corpus = ruff_corpus();
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("app.py"),
+        "import os\nq = \"SELECT * FROM t WHERE id = \" + os.environ[\"ID\"]\n",
+    )
+    .expect("write");
+    let sources = [(REPO.to_string(), dir.path().to_path_buf())];
+    let tools = crate::pinned_tools::fixtures::FakeTools::new();
+    tools
+        .source
+        .fail_everything("network unreachable (fixture)");
+    let preview_rules = [crate::onboard::SelectedRule {
+        id: RUFF_RULE.to_string(),
+        directive: "never build SQL by concatenation".to_string(),
+        repos: Vec::new(),
+    }];
+    let mut report = crate::onboard::ScanReport::gated(&[REPO.to_string()]);
+    report
+        .ledger
+        .record_rule(REPO, RUFF_RULE, RuleTier::ExternalTool, true, None, 1, 0);
+    let mut from_another_check = finding(1);
+    from_another_check.rule_id = RUFF_RULE.to_string();
+    report.findings.push(from_another_check);
+
+    let stop = crate::merge_scan_preview(
+        &mut report,
+        &sources,
+        &preview_rules,
+        Some(&corpus),
+        None,
+        crate::client_lock::ClientTooling::INTERNAL,
+        &crate::onboard::scope::ScanScope::none(),
+        &tools.env,
+    )
+    .await
+    .expect_err("ruff cannot be provisioned, so the run stops");
+    assert_eq!(stop.tool, "ruff");
+    assert_eq!(stop.repo, REPO);
+
+    report.findings.retain(|f| f.rule_id != RUFF_RULE);
+    let text = format!(
+        "Not reviewed: {RUFF_PASS} did not run because the inspection stopped before it ran."
+    );
+    let sealed = report.seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let opts = crate::report_export::ReportOptions::default();
+    let json = crate::report_export::build_report_json(&reviewed, None, &opts);
+    assert_eq!(
+        sealed
+            .ledger
+            .excluded_rules()
+            .iter()
+            .find(|(id, _)| *id == RUFF_RULE)
+            .map(|(_, reason)| reason.to_string()),
+        Some(text.clone()),
+        "the Not checked list"
+    );
+    assert_eq!(
+        json.rules_not_run
+            .iter()
+            .find(|r| r.rule_id == RUFF_RULE)
+            .map(|r| r.reason.clone()),
+        Some(text.clone()),
+        "json/inspection.json"
+    );
+    let lines: Vec<&String> = json
+        .methodology
+        .failed_passes
+        .iter()
+        .filter(|l| l.contains(RUFF_RULE))
+        .collect();
+    assert!(
+        !lines.is_empty() && lines.iter().all(|l| l.ends_with(&format!(": {text}"))),
+        "the PDF: {:?}",
+        json.methodology.failed_passes
+    );
+    let bytes = crate::xlsx_export::build_workbook(&reviewed, None, &opts).expect("the workbook");
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a workbook is a zip");
+    let mut workbook = String::new();
+    std::io::Read::read_to_string(
+        &mut archive
+            .by_name("xl/sharedStrings.xml")
+            .expect("shared strings"),
+        &mut workbook,
+    )
+    .expect("text");
+    assert!(
+        workbook.contains(&format!(">{text}<")),
+        "the workbook carries {text:?}"
     );
 }

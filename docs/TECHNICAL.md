@@ -5725,18 +5725,27 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   and `inspection_stopped` (a provisioning stop or an outage ended the attempt first). With no
   finding left the row then reads "Not reviewed: <pass> did not run because <reason>."
   (`not_reviewed_row_for_final_rows_because`, `PassNotRunWhy::phrase`: "a setting turned it
-  off", "its tool failed", "its tool could not run on this repository", "its tool was not started
-  for this repository", "the inspection stopped before it ran"), read back by
-  `pass_of_not_reviewed_row` only for one of those phrases. A merged row names a reason only when
-  every repository it joins saved the same one (`scan_ledger::shared_why`). The field is additive
+  off", "its tool failed", "its tool could not run", "its tool was not started", "the inspection
+  stopped before it ran"), read back by `pass_of_not_reviewed_row` only for one of those phrases.
+  No phrase names a repository: the merged row and a line of no single repository cover several
+  (PR 1029 round 1). A merged row names a reason only when every repository it joins saved the
+  same one, decided by each entry's saved `pass_not_run` and never by the form of its row's text
+  (`scan_ledger::shared_why`), so a row that kept "<pass> did not run: <reason>" because it had
+  no finding at the preview pass still counts. The merged entry's own `pass_not_run` and the
+  reason a disclosure joined over several repositories reads (`ScanLedger::pass_not_run`) follow
+  the same rule (`shared_pass_not_run`); each repository's own line keeps its own reason. The
+  field is additive
   (`serde(default)`, left out of the JSON when absent): a ledger saved before #999 loads and its
   row keeps "Not reviewed: <pass> did not run.". The mirror case: a rule with no finding at the
   preview pass keeps its "<pass> did not run: <reason>" row, and when a finding is later filed
   under it (a rule fit row) the restate moves the row and its disclosure to the #911 text, adding
   the disclosure line for a tool that failed (which had only its failed part). Held by
   `tests/pass_not_run_reason.rs` (every reason on the Not checked list, the PDF, `rules_not_run`
-  and the workbook with no tool words, an older ledger, the mirror case at the seal and in the
-  report the app saves). A resume builds its report afresh from the run's stored replies,
+  and the workbook with no tool words, both triggers of `inspection_stopped`, a save and a load
+  with the reason kept, an older ledger, the mirror case at the seal and in the report the app
+  saves) and `tests/pass_not_run_reason_repos.rs` (two repositories: one row with the reason and
+  no "this repository", a row of no single repository, the same reason, two reasons, the mixed
+  case, the merged entry and a joined disclosure). A resume builds its report afresh from the run's stored replies,
   so no saved disclosure is carried into a run that writes it again; were one carried with an
   earlier count, the restate makes it the same as the new line, and it drops the copy so the
   banner and the PDF list it once. The stderr stop line (`inspect_cmd::outage_stop_line`)

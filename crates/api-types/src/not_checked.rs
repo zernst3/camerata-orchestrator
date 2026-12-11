@@ -58,8 +58,8 @@ impl PassNotRunWhy {
         match self {
             PassNotRunWhy::TurnedOffBySetting => "a setting turned it off",
             PassNotRunWhy::ToolFailed => "its tool failed",
-            PassNotRunWhy::ToolCouldNotRun => "its tool could not run on this repository",
-            PassNotRunWhy::NotStarted => "its tool was not started for this repository",
+            PassNotRunWhy::ToolCouldNotRun => "its tool could not run",
+            PassNotRunWhy::NotStarted => "its tool was not started",
             PassNotRunWhy::InspectionStopped => "the inspection stopped before it ran",
         }
     }

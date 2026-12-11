@@ -238,24 +238,28 @@ pub struct PassNotRun {
     pub why: camerata_api_types::not_checked::PassNotRunWhy,
 }
 
-/// The reason the entries naming `pass` share (#999), or `None` when one has none or two differ:
-/// a row that joins several repositories names a reason only when it is true of all of them.
+/// The reason every one of `entries` saved for `pass` (#999), or `None` when one saved none, one
+/// saved another pass or two differ: a row, an entry or a line that joins several repositories
+/// names a reason only when it is true of all of them (PR 1029 round 1). Decided by the saved
+/// [`PassNotRun`] of every entry passed in, never by the form of its row's text: an entry that
+/// had no finding at the preview pass keeps "<pass> did not run: <reason>" and is still joined.
 fn shared_why(
     entries: &[&RuleLedgerEntry],
     pass: &str,
 ) -> Option<camerata_api_types::not_checked::PassNotRunWhy> {
-    use camerata_api_types::not_checked as nc;
-    let mut whys = entries
-        .iter()
-        .filter(|e| {
-            e.skip_reason
-                .as_deref()
-                .and_then(nc::pass_of_not_reviewed_row)
-                == Some(pass)
-        })
-        .map(|e| e.pass_not_run.as_ref().map(|p| p.why));
-    let first = whys.next()??;
-    whys.all(|w| w == Some(first)).then_some(first)
+    shared_pass_not_run(entries.iter().copied())
+        .filter(|saved| saved.pass == pass)
+        .map(|saved| saved.why)
+}
+
+/// The [`PassNotRun`] every one of `entries` saved, the same pass and the same reason, or `None`
+/// when there is no entry, one saved none or two differ.
+fn shared_pass_not_run<'a>(
+    entries: impl IntoIterator<Item = &'a RuleLedgerEntry>,
+) -> Option<&'a PassNotRun> {
+    let mut saved = entries.into_iter().map(|e| e.pass_not_run.as_ref());
+    let first = saved.next()??;
+    saved.all(|s| s == Some(first)).then_some(first)
 }
 
 /// The files a scoped rule was checked against, over every repo of the scan.
@@ -3170,17 +3174,21 @@ impl ScanLedger {
         }
     }
 
-    /// The saved pass and reason (#999) of `rule_id` on `repo`, or of the rule on any repo when
-    /// `repo` names no single entry (a disclosure that names several repos).
+    /// The saved pass and reason (#999) of `rule_id` on `repo`, or, when `repo` names no single
+    /// entry (a disclosure that names several repos), the one every repo the rule did not run on
+    /// saved alike, `None` when they differ.
     pub(crate) fn pass_not_run(&self, rule_id: &str, repo: &str) -> Option<&PassNotRun> {
         self.rules
             .get(&(rule_id.to_string(), repo.to_string()))
             .and_then(|e| e.pass_not_run.as_ref())
             .or_else(|| {
-                self.rules
-                    .values()
-                    .filter(|e| e.rule_id == rule_id)
-                    .find_map(|e| e.pass_not_run.as_ref())
+                // Joined over several repositories: only a reason true of every repository the
+                // rule did not run on (PR 1029 round 1).
+                shared_pass_not_run(
+                    self.rules
+                        .values()
+                        .filter(|e| e.rule_id == rule_id && !e.ran),
+                )
             })
     }
 
@@ -3884,7 +3892,9 @@ fn merge_rule_entries(
         scope_coverage,
         // A merged entry is read by rule id, never for a cell.
         repo_level: entries.iter().all(|e| e.repo_level),
-        pass_not_run: entries.iter().find_map(|e| e.pass_not_run.clone()),
+        // The reason every repo the rule did not run on saved alike, none when they differ (PR
+        // 1029 round 1): the merged entry speaks for all of them.
+        pass_not_run: shared_pass_not_run(entries.iter().copied().filter(|e| !e.ran)).cloned(),
     }
 }
 
