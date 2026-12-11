@@ -34,7 +34,7 @@ fn problem(file: &str, location: &str, message: impl AsRef<str>) -> Problem {
     Problem::new(file, location, message, None)
 }
 
-fn text(row: &Value, key: &str) -> String {
+pub(super) fn text(row: &Value, key: &str) -> String {
     match row.get(key) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
@@ -45,7 +45,7 @@ fn text(row: &Value, key: &str) -> String {
 
 /// One finding's references as its JSON row holds them: `None` when the row has no field, an
 /// error when the field is not a list of well formed references.
-fn row_refs(row: &Value) -> Option<Result<Vec<FrameworkReference>, String>> {
+pub(super) fn row_refs(row: &Value) -> Option<Result<Vec<FrameworkReference>, String>> {
     let value = row.get(FIELD)?;
     Some(
         serde_json::from_value::<Vec<FrameworkReference>>(value.clone())
@@ -54,7 +54,7 @@ fn row_refs(row: &Value) -> Option<Result<Vec<FrameworkReference>, String>> {
 }
 
 /// The rows of a JSON array file, or of `json/inspection.json`'s `findings`.
-fn json_rows(bytes: &[u8], findings_key: bool) -> Option<Vec<Value>> {
+pub(super) fn json_rows(bytes: &[u8], findings_key: bool) -> Option<Vec<Value>> {
     let value: Value = serde_json::from_slice(bytes).ok()?;
     let rows = if findings_key {
         value.get("findings")?.as_array()?.clone()
@@ -434,4 +434,4 @@ fn workbook_problems(
 
 #[cfg(test)]
 #[path = "framework_refs_check_tests.rs"]
-mod tests;
+pub(super) mod tests;

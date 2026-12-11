@@ -14,8 +14,8 @@ use serde_json::Value;
 use super::support::{Seed, Stack};
 use super::{export_zip, workbook_sheet_rows};
 
-const SQL_RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
-const HTML_RULE: &str = "SEC-NO-UNSAFE-HTML-SINK-1";
+pub const SQL_RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+pub const HTML_RULE: &str = "SEC-NO-UNSAFE-HTML-SINK-1";
 
 /// The SQL rule's labels, in the package's order: the registry's order of frameworks (EU AI Act
 /// first), then natural order of references (Article 9 before Article 50).
@@ -27,7 +27,7 @@ const SQL_LABELS: [&str; 3] = [
 const HTML_LABEL: &str = "EU AI Act, Article 50 (evidence for)";
 
 /// The fixed disclaimer of #487, as the client reads it.
-const DISCLAIMER: &str = "These references name the published framework items each finding \
+pub const DISCLAIMER: &str = "These references name the published framework items each finding \
                           relates to. They are material for your own review and say nothing \
                           about whether your product or organization follows any framework.";
 
@@ -106,7 +106,7 @@ pub fn mapped_rules(to: &Path) {
 }
 
 /// A JSON file of the export zip.
-fn zip_json(zip_bytes: &[u8], name: &str) -> Value {
+pub fn zip_json(zip_bytes: &[u8], name: &str) -> Value {
     use std::io::Read;
     let mut outer = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).unwrap();
     let mut data = String::new();

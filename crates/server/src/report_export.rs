@@ -2220,6 +2220,12 @@ pub fn build_report_json_with_counts(
     let tasks = tasks_section_of(task_lines, counts);
 
     AuditReportJson {
+        framework_items: FrameworkItemsPdfJson::of(&crate::xlsx_export::framework_items(
+            reviewed,
+            corpus,
+            &opts.chosen_options,
+            opts.internal,
+        )),
         counts: counts.clone(),
         internal: opts.internal,
         site_total,

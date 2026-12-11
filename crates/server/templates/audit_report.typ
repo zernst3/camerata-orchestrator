@@ -472,6 +472,18 @@
   ]
 ]
 
+// #490: the package by framework item, after the findings summary (#489 not built): one
+// sentence per framework with an item a problem relates to, then the disclaimer once. Absent
+// with no item: never a sentence about a framework or an item with no finding.
+#if "framework_items" in d [
+  #block(above: 10pt, below: 4pt)[
+    #for sentence in d.framework_items.sentences [
+      #par(sentence)
+    ]
+    #text(size: 8.5pt, fill: ink_soft)[#d.framework_items.disclaimer]
+  ]
+]
+
 // ── Key terms ────────────────────────────────────────────────────────────────────────────
 // One page, right after the executive summary: the few words to know first, in plain language.
 // The terms and their wording come from the vocabulary the workbook's Glossary sheet prints.

@@ -2036,7 +2036,11 @@ pub(crate) fn key_terms_diagram_rows(
     rows
 }
 
-pub(super) fn glossary_table(internal: bool, counts: &crate::report_export::ReportCounts) -> Table {
+pub(super) fn glossary_table(
+    internal: bool,
+    framework_references: bool,
+    counts: &crate::report_export::ReportCounts,
+) -> Table {
     let mut table = Table::new(
         v::GLOSSARY,
         vec![
@@ -2057,7 +2061,17 @@ pub(super) fn glossary_table(internal: bool, counts: &crate::report_export::Repo
     for row in key_term_rows() {
         table.rows.push(row.into_iter().map(Cell::wrap).collect());
     }
-    for e in v::GLOSSARY_ENTRIES.iter().chain(internal_entries) {
+    // The framework surfaces' rows only where the package shows them (#488, #490).
+    let framework_entries: &[v::GlossaryEntry] = if framework_references {
+        v::FRAMEWORK_GLOSSARY_ENTRIES
+    } else {
+        &[]
+    };
+    for e in v::GLOSSARY_ENTRIES
+        .iter()
+        .chain(framework_entries)
+        .chain(internal_entries)
+    {
         table.rows.push(vec![
             Cell::wrap(e.term),
             Cell::wrap(e.meaning),

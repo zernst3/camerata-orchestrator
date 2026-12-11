@@ -45,6 +45,7 @@ mod counts_check;
 pub mod engine_check;
 pub mod evidence;
 mod framework_claims;
+mod framework_items_check;
 mod framework_refs_check;
 mod grid_places;
 pub mod held;
@@ -426,7 +427,10 @@ pub(crate) fn assemble_package(
             camerata_api_types::package_paths::DECISIONS_JSON
         );
         if let Some(at) = readme.find(&anchor) {
-            readme.insert_str(at + 2, &crate::framework_refs::readme_paragraph());
+            readme.insert_str(
+                at + 2,
+                &crate::framework_refs::readme_paragraph(findings_export.framework_items.is_some()),
+            );
         }
     }
 
@@ -652,6 +656,11 @@ fn audit_zip_with_home(
     report.record(
         CheckId::FrameworkReferenceParity,
         framework_refs_check::archive_problems(&entries),
+    );
+    // #490: the package by framework item, recomputed from the same files.
+    report.record(
+        CheckId::FrameworkReferenceParity,
+        framework_items_check::archive_problems(&entries, pdf_text, &pdf_pages),
     );
     report.record(
         CheckId::Content,
@@ -1025,6 +1034,11 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         report.record(
             CheckId::Secrets,
             key_values::package_problems(&package.key_values, &entries, &package.data_json),
+        );
+        // #490: the PDF's framework items paragraph, before the PDF is compiled.
+        report.record(
+            CheckId::FrameworkReferenceParity,
+            framework_items_check::pdf_data_problems(&entries, &package.data_json),
         );
         report.record(
             CheckId::Counts,

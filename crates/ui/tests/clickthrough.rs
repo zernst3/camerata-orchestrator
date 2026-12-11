@@ -93,6 +93,8 @@ mod coverage_note_repos;
 #[path = "clickthrough/anchor.rs"]
 mod anchor;
 
+#[path = "clickthrough/framework_items.rs"]
+mod framework_items;
 /// #488: framework references on each finding, read from the package the Export button saves.
 #[path = "clickthrough/framework_refs.rs"]
 mod framework_refs;

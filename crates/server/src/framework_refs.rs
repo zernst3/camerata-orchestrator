@@ -171,21 +171,37 @@ pub fn csv_cell(value: &Value) -> Option<String> {
 }
 
 /// The README paragraph of a package that shows framework references: where they are, then the
-/// disclaimer. Wrapped like the README's other paragraphs.
-pub fn readme_paragraph() -> String {
+/// disclaimer. With `items` (#490: a problem relates to a framework item) it also names the
+/// Framework items sheet and list, and ends with the limits note. Wrapped like the README's other
+/// paragraphs.
+pub fn readme_paragraph(items: bool) -> String {
     use crate::xlsx_export::vocabulary as v;
     use camerata_api_types::package_paths::INSPECTION_JSON;
-    let text = format!(
+    let mut text = format!(
         "When the rule of a problem relates to a published framework item (an article of the EU \
          AI Act or a subcategory of the NIST AI RMF, for example), the problem names the item: a \
          {FIELD} list on each row of {INSPECTION_JSON} and of the all-findings files, a {FIELD} \
-         column in the all-findings CSV and a {refs} column on the {problems} and {plan} sheets. \
-         {disclaimer}",
+         column in the all-findings CSV and a {refs} column on the {problems} and {plan} sheets.",
         refs = v::H_FRAMEWORK_REFERENCES,
         problems = v::ALL_PROBLEMS,
         plan = v::FIX_PLAN,
-        disclaimer = camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
     );
+    // #490: the package by framework item, when a problem relates to one.
+    if items {
+        text.push_str(&format!(
+            " The {sheet} sheet and the {list} list of {INSPECTION_JSON} turn this around: one \
+             entry for each framework item a problem relates to, with the number of problems and \
+             their Row ids. An item no problem relates to is not listed.",
+            sheet = v::FRAMEWORK_ITEMS,
+            list = crate::framework_items::FIELD,
+        ));
+    }
+    text.push(' ');
+    text.push_str(camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER);
+    if items {
+        text.push(' ');
+        text.push_str(camerata_rules::FRAMEWORK_LIMITS_NOTE);
+    }
     let mut out = format!("{}\n", v::H_FRAMEWORK_REFERENCES);
     let mut line = String::new();
     for word in text.split(' ') {

@@ -79,6 +79,7 @@ pub mod finding_status;
 pub mod fix;
 pub mod fix_work_counts;
 pub mod follow_reviewers;
+pub mod framework_items;
 pub mod framework_refs;
 pub mod github_issues;
 mod governed_push;

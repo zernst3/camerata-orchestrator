@@ -1340,6 +1340,25 @@ impl PdfWordsJson {
 
 /// The serializer's single output type — mirrors the §4 anatomy sections in
 /// `docs/design/2026-07-23_brownfield-audit-report.md` in order.
+/// #490: the PDF's paragraph about the package's framework items.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FrameworkItemsPdfJson {
+    /// "Findings in this inspection relate to 4 items of the EU AI Act.", one per framework.
+    pub sentences: Vec<String>,
+    /// [`camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER`], printed once after them.
+    pub disclaimer: String,
+}
+
+impl FrameworkItemsPdfJson {
+    /// The paragraph of `items`, or `None` when there is none: no paragraph, no field.
+    pub fn of(items: &[crate::framework_items::FrameworkItem]) -> Option<Self> {
+        (!items.is_empty()).then(|| Self {
+            sentences: crate::framework_items::pdf_sentences(items),
+            disclaimer: camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.to_string(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AuditReportJson {
     /// Every count of the package, worked out once (`report_counts`). Beside the old fields,
@@ -1385,6 +1404,10 @@ pub struct AuditReportJson {
     /// footer ([`confidentiality_marking`] is the one producer).
     pub confidentiality: ConfidentialityJson,
     pub executive_summary: ExecutiveSummaryJson,
+    /// #490: the paragraph after the Summary, one sentence per framework with an item a problem
+    /// relates to, then the disclaimer once. Absent when the package has no framework item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub framework_items: Option<FrameworkItemsPdfJson>,
     pub three_things: ThreeThingsJson,
     pub scorecard: ScorecardJson,
     pub matrix: MatrixJson,

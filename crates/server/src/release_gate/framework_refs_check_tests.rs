@@ -17,15 +17,16 @@ use crate::xlsx_export::vocabulary as v;
 use camerata_api_types::package_paths::{ALL_FINDINGS_CSV, ALL_FINDINGS_JSON, INSPECTION_JSON};
 use camerata_rules::{FrameworkRef, RuleSet, FRAMEWORK_REFERENCES_DISCLAIMER};
 
-const STEM: &str = "acme-inspection";
+pub(in crate::release_gate) const STEM: &str = "acme-inspection";
 
-const SQL_RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
-const FIT_TARGET: &str = "ARCH-CURSOR-PAGINATION-1";
-const UNMAPPED_RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
-const FITTED_ID: &str = "AI-PAGINATION-ABSENT";
-const FINDER_NAMED_ID: &str = "AI-TENANT-LEAK";
+pub(in crate::release_gate) const SQL_RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
+pub(in crate::release_gate) const FIT_TARGET: &str = "ARCH-CURSOR-PAGINATION-1";
+pub(in crate::release_gate) const UNMAPPED_RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
+pub(in crate::release_gate) const FITTED_ID: &str = "AI-PAGINATION-ABSENT";
+pub(in crate::release_gate) const FINDER_NAMED_ID: &str = "AI-TENANT-LEAK";
 
-const NIST: &str = "Artificial Intelligence Risk Management Framework (AI RMF 1.0)";
+pub(in crate::release_gate) const NIST: &str =
+    "Artificial Intelligence Risk Management Framework (AI RMF 1.0)";
 
 /// The SQL rule's labels, in the order every surface lists them: the EU AI Act before NIST (the
 /// registry's order), Article 9 before Article 50 (natural order). The fixture writes them in
@@ -68,7 +69,7 @@ async fn bundled() -> &'static RuleSet {
 
 /// The fixture snapshot: the rules the fixture names plus the unmapped rule, each as the corpus
 /// has it, with the fixture's mappings when `mapped`.
-async fn snapshot(mapped: bool) -> RuleSet {
+pub(in crate::release_gate) async fn snapshot(mapped: bool) -> RuleSet {
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/framework_refs/mappings.toml"
@@ -96,7 +97,12 @@ async fn snapshot(mapped: bool) -> RuleSet {
     set
 }
 
-fn row(rule_id: &str, path: &str, line: usize, severity: &str) -> Finding {
+pub(in crate::release_gate) fn row(
+    rule_id: &str,
+    path: &str,
+    line: usize,
+    severity: &str,
+) -> Finding {
     Finding {
         repo: "acme/portal".to_string(),
         path: path.to_string(),
@@ -113,7 +119,11 @@ fn row(rule_id: &str, path: &str, line: usize, severity: &str) -> Finding {
     }
 }
 
-fn decision(id: &str, outcome: FitOutcome, rule: &str) -> RuleFitDecision {
+pub(in crate::release_gate) fn decision(
+    id: &str,
+    outcome: FitOutcome,
+    rule: &str,
+) -> RuleFitDecision {
     RuleFitDecision {
         invented_id: id.to_string(),
         outcome,
@@ -174,7 +184,7 @@ async fn released(mapped: bool) -> BTreeMap<String, Vec<u8>> {
     read_zip_entries(&zip.bytes).expect("the zip reads")
 }
 
-fn workbook(entries: &BTreeMap<String, Vec<u8>>) -> &[u8] {
+pub(in crate::release_gate) fn workbook(entries: &BTreeMap<String, Vec<u8>>) -> &[u8] {
     entries
         .iter()
         .find(|(name, _)| name.ends_with(".xlsx"))
@@ -182,7 +192,7 @@ fn workbook(entries: &BTreeMap<String, Vec<u8>>) -> &[u8] {
         .expect("the package has a workbook")
 }
 
-fn inspection(entries: &BTreeMap<String, Vec<u8>>) -> Value {
+pub(in crate::release_gate) fn inspection(entries: &BTreeMap<String, Vec<u8>>) -> Value {
     serde_json::from_slice(&entries[INSPECTION_JSON]).expect("inspection.json is JSON")
 }
 
@@ -358,7 +368,7 @@ async fn the_disclaimer_is_above_all_problems_and_in_the_json_once_each() {
     let readme = String::from_utf8_lossy(&entries[camerata_api_types::package_paths::README_TXT])
         .to_string();
     assert!(
-        readme.contains(&crate::framework_refs::readme_paragraph()),
+        readme.contains(&crate::framework_refs::readme_paragraph(true)),
         "{readme}"
     );
     let base = released(false).await;
@@ -369,7 +379,7 @@ async fn the_disclaimer_is_above_all_problems_and_in_the_json_once_each() {
         "{base_readme}"
     );
     assert_eq!(
-        readme.replace(&crate::framework_refs::readme_paragraph(), ""),
+        readme.replace(&crate::framework_refs::readme_paragraph(true), ""),
         base_readme,
         "the paragraph is all the README adds"
     );
@@ -471,6 +481,10 @@ async fn an_unmapped_finding_has_an_empty_list_and_an_empty_cell_and_every_other
         doc.as_object_mut()
             .expect("an object")
             .remove("framework_references_note");
+        // #490: the package by framework item rides with the references.
+        doc.as_object_mut()
+            .expect("an object")
+            .remove("framework_items");
         for row in doc["findings"].as_array_mut().expect("findings") {
             row.as_object_mut()
                 .expect("a row")
@@ -689,7 +703,11 @@ async fn a_dropped_reference_in_all_findings_json_is_refused() {
 }
 
 /// Rewrite one shared string of the workbook.
-fn edit_shared_string(entries: &mut BTreeMap<String, Vec<u8>>, from: &str, to: &str) {
+pub(in crate::release_gate) fn edit_shared_string(
+    entries: &mut BTreeMap<String, Vec<u8>>,
+    from: &str,
+    to: &str,
+) {
     let name = entries
         .keys()
         .find(|n| n.ends_with(".xlsx"))

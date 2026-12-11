@@ -1932,6 +1932,28 @@ registry, and a problem (or a registry that does not read) refuses the package, 
 The gate check `framework reference parity` (check 19 below,
 `crates/server/src/release_gate/framework_refs_check.rs`) holds the copies together.
 
+**Framework items, the reverse view (#490).** `crates/server/src/framework_items.rs` turns the
+references around: `items_of_places` takes each All problems place (a problem, its Row id) with
+the references of its rows and gives one `FrameworkItem` for each framework item a problem
+relates to (`framework`, `reference`, `title`, `relation` and `finding_ids`, the Row ids of the
+problems that relate to it, in All problems order). A problem counts once for an item however
+many of its rows carry it; when one problem relates to an item and another is evidence for it,
+the item reads `evidence for`. Items are ordered as the references are (framework in file order,
+then reference in natural order). Only open problems count: a ruled-out row is not on All
+problems and adds to no item, and an item no problem relates to is not listed, so the view never
+reads as a clean bill for the rest of a framework. `xlsx_export::framework_items` builds the
+list from the same Layout as the workbook, and it is held three ways when the package switch is
+on: the Framework items sheet (a What we checked tab after Rules checked: Framework, Reference,
+Title, Relation, Problems, Row ids, with the disclaimer and the limits note in rows above the
+header), the `framework_items` list of `json/inspection.json`, and one sentence for each
+framework in the PDF after the Summary (`pdf_sentence`: "Findings in this inspection relate to N
+item(s) of the <framework name>.", with the disclaimer under them; the template reads
+`framework_items` from the data). The Glossary defines Framework references and Framework items
+only in a package that carries them. A package with no reference carries none of it. The gate
+check `framework reference parity` (`release_gate/framework_items_check.rs`) rebuilds the items
+from `json/inspection.json` and the All problems Row ids and holds the sheet, the JSON list, the
+PDF data and the PDF text to them.
+
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
 `RuleToml` and the public `Rule` (`crates/rules/src/lib.rs`) carry two rule-level
@@ -5143,7 +5165,7 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 16 | unsynced reviewer changes | the review screen holds no change the decision store has not accepted (an undo whose revoke has not landed would export the decision the reviewer took back) |
 | 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. |
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
-| 19 | framework reference parity | the framework references of every finding agree across `json/inspection.json`, `json/all-findings.json`, `json/false-positives.json`, `csv/all-findings.csv` and the workbook's All problems (each place's cell is every reference of its rows) and Fix plan (every reference of the Fix's rows) sheets, in the same order; each JSON label is the fixed form of its own fields; the field, the columns, the disclaimer row above All problems and `framework_references_note` are all present when a finding has a reference and all absent when none has (#488, `release_gate/framework_refs_check.rs`). Names the file and the Row id or Fix id. Held for every package. |
+| 19 | framework reference parity | the framework references of every finding agree across `json/inspection.json`, `json/all-findings.json`, `json/false-positives.json`, `csv/all-findings.csv` and the workbook's All problems (each place's cell is every reference of its rows) and Fix plan (every reference of the Fix's rows) sheets, in the same order; each JSON label is the fixed form of its own fields; the field, the columns, the disclaimer row above All problems and `framework_references_note` are all present when a finding has a reference and all absent when none has (#488, `release_gate/framework_refs_check.rs`). The framework items of the open problems agree with the Framework items sheet (its two notes above the header, each row and no other), the `framework_items` list of `json/inspection.json`, the PDF data and the PDF text (each sentence once, no other, the disclaimer with them), and all are absent when no problem has a reference (#490, `release_gate/framework_items_check.rs`). Names the file and the Row id or Fix id. Held for every package. |
 | 20 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
 | 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`) and id fields. A registry that does not parse refuses. Skipped for an internal package. |
 | 22 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |

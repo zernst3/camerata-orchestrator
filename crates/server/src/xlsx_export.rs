@@ -2645,9 +2645,12 @@ pub fn build_workbook_with_counts(
             .or_insert((v::DEPENDENCIES.to_string(), i as u32 + 1));
     }
 
+    // #490: the package by framework item, from All problems' own places.
+    let framework_items = framework_items_sheet::items_of_layout(&lay);
+
     // Every table, in reading order.
     let mut tables: Vec<tables::Table> = vec![
-        sheets::glossary_table(opts.internal, report_counts),
+        sheets::glossary_table(opts.internal, lay.framework_references, report_counts),
         sheets::tasks_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::fix_plan_table(&lay, subgroups::no_tree_note(reviewed)),
         sheets::all_problems_table(&lay),
@@ -2669,6 +2672,11 @@ pub fn build_workbook_with_counts(
             corpus,
         ),
     ];
+    if !framework_items.is_empty() {
+        tables.push(framework_items_sheet::framework_items_table(
+            &framework_items,
+        ));
+    }
     if let Some(patterns) = &patterns_json {
         tables.push(sheets::patterns_table(patterns));
     }
@@ -2741,6 +2749,11 @@ pub fn build_workbook_with_counts(
             sheets::key_terms_diagram_rows(report_counts).len()
                 + sheets::key_term_rows().len()
                 + v::GLOSSARY_ENTRIES.len()
+                + if lay.framework_references {
+                    v::FRAMEWORK_GLOSSARY_ENTRIES.len()
+                } else {
+                    0
+                }
                 + if opts.internal {
                     v::INTERNAL_GLOSSARY_ENTRIES.len()
                 } else {
@@ -2877,6 +2890,10 @@ pub struct FindingsExport {
     /// a framework reference.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub framework_references_note: Option<String>,
+    /// #490: one entry per framework item a problem of All problems relates to, the rows of the
+    /// workbook's Framework items sheet. Absent (not empty) when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub framework_items: Option<Vec<crate::framework_items::FrameworkItem>>,
     pub findings: Vec<FindingRow>,
     /// H4: what the scan did not review (failed AI passes, files skipped for size or past the
     /// file cap), by path. Reused verbatim from `report_json.coverage_gaps`, like `provenance`.
@@ -3070,6 +3087,24 @@ pub struct TreeJson {
 /// `pub` (not `pub(crate)`): needed both by `lib.rs`'s product-export route and by the
 /// integration test `tests/generate_sample_report.rs`, which links `camerata-server` as an
 /// external crate.
+/// #490: the package's framework items, from All problems' own places in its own order: the
+/// one list the workbook's Framework items sheet, `json/inspection.json` and the PDF print.
+pub fn framework_items(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: &HashMap<String, String>,
+    internal: bool,
+) -> Vec<crate::framework_items::FrameworkItem> {
+    let (rows, dep_rows) = partition_rows_for(reviewed, corpus, chosen_options, internal);
+    let plan_rows = subgroups::in_plan_order(subgroups::fix_facts(
+        reviewed, &rows, &dep_rows, corpus, false,
+    ));
+    let sorted_deps = sheets::sorted_deps(&dep_rows);
+    let multi_repo = reviewed.report().repos.len() > 1;
+    let lay = sheets::Layout::new(&rows, &plan_rows, &sorted_deps, internal, multi_repo);
+    framework_items_sheet::items_of_layout(&lay)
+}
+
 pub fn build_findings_export(
     reviewed: &ReviewedReport,
     corpus: Option<&camerata_rules::RuleSet>,
@@ -3084,12 +3119,20 @@ pub fn build_findings_export(
         let plan: Vec<&subgroups::FixFacts> = plan.iter().collect();
         tasks::tasks_json(&plan, &tasks::tasks_of(&plan))
     };
+    let framework_items = Some(framework_items(
+        reviewed,
+        corpus,
+        chosen_options,
+        report_json.internal,
+    ))
+    .filter(|items| !items.is_empty());
     let findings: Vec<FindingRow> = rows.into_iter().filter(|r| !r.is_fp).collect();
     let framework_references_note =
         shows_framework_references(&findings.iter().collect::<Vec<_>>())
             .then(|| camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER.to_string());
     FindingsExport {
         framework_references_note,
+        framework_items,
         tasks,
         open_beside_ruled_out,
         provenance: report_json.cover.clone(),
@@ -3281,6 +3324,7 @@ pub fn build_csv_exports(
     Ok(csv)
 }
 
+mod framework_items_sheet;
 pub mod review_sheets;
 mod sheets;
 mod subgroups;
