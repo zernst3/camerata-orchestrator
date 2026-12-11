@@ -786,6 +786,16 @@ specifically "a human decides."
 7. **Tests:** a gated rule needs a detector test; an escalation rule's option-scoping is covered by the
    generic `selected_escalation` test, but add a rule-specific one if it has a backstop.
 
+7b. **An AI rule (`ai-app` domain, an `AI-APP-` id or a registered AI map check) joins the
+   calibration run (#754).** Plant at least one finding and one negative twin in the keyed sample
+   app (`crates/checks/tests/fixtures/acme-ai-sample/`, one source file and one key file under
+   `planted/` each), then write the pinned result with
+   `CAMERATA_WRITE_AI_CALIBRATION=1 cargo test -p camerata-checks --test ai_rules_calibration`.
+   Without an entry in `crates/checks/tests/fixtures/ai-calibration/expected.json` the run fails,
+   naming the rule. Writing refuses while any planted finding is missed, any twin fires or any
+   finding's severity is outside the rule's `min_severity` to `max_severity`, so a miss or a false
+   alarm can never be pinned: fix the rule or file it.
+
 8. **Lock:** run `camerata corpus lock` and commit `crates/rules/CORPUS_LOCK.toml` with the
    rule. Without it the lock gate fails (a new rule is not in the lock; an edited one has a
    stale entry).
@@ -799,6 +809,7 @@ specifically "a human decides."
 | Rule struct / loader / `selected_escalation` | `crates/rules/src/lib.rs` |
 | Layer-1 gate (deny) detectors | `crates/gateway/src/` |
 | Layer-2 checks | `crates/checks/` (`runner_for_worktree`) |
+| AI rules calibration run (#754) | `crates/checks/tests/ai_rules_calibration.rs`, `crates/checks/tests/ai_calibration/`, `crates/checks/tests/fixtures/ai-calibration/expected.json` |
 | `raise_escalation` tool (agent-driven) | `crates/gateway/src/main.rs`, `crates/agent/src/lib.rs` |
 | Escalation grounding + sink read + handler | `crates/server/src/dev_implement_run.rs` |
 | Test-tamper backstop (the one detector-backed escalation) | `crates/server/src/test_tamper.rs` |
