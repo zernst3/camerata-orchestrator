@@ -2199,7 +2199,7 @@ would be refused, with the reason shown in the panel:
 Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
 pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
 **Back** closes it without sending anything. The server makes the same two checks when a start reaches
-it (`POST /api/onboard/audit/start`, and the synchronous `POST /api/onboard/audit`), so a start from
+it (`POST /api/onboard/audit/start`, the only scan start), so a start from
 any client is refused the same way. The pre-flight itself is `POST /api/onboard/plan`, with the same
 body as a start.
 

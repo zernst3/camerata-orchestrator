@@ -274,10 +274,9 @@ mod tests {
     #[test]
     fn error_or_early_return_still_clears_the_guard_no_stuck_animation() {
         // A guard held across a fallible operation that returns early on failure (the shape
-        // every `Option<T>`-returning call site in this codebase uses, e.g. `audit_against`
-        // returning `None` on a bad response) must still decrement via Drop — proving the
-        // call site's SUCCESS path is not what clears the Bombe, so a request error can never
-        // leave the animation stuck on.
+        // every `Option<T>`-returning call site in this codebase uses, e.g. a scan request
+        // returning `None` on a bad response) must still decrement via Drop, proving the call site's SUCCESS path is not what clears the Bombe, so a request
+        // error can never leave the animation stuck on.
         fn maybe_fails(count: LoadingCount, fail: bool) -> Option<()> {
             let _guard = LoadingGuard::new();
             assert_eq!(
@@ -309,24 +308,26 @@ mod tests {
     }
 
     /// Auditable proof for the reported miss (owner: the Bombe did not animate for "Audit code
-    /// against selected rules"). `cockpit::scan::audit_against` (`crates/ui/src/cockpit/scan.rs`)
-    /// declares `let _guard = LoadingGuard::new();` as its FIRST statement, before doing any
-    /// network work, and lets normal Rust scope-exit drop it after the work resolves (success or
-    /// failure) — the exact shape this test drives. `cockpit::scan::poll_job` follows the SAME
+    /// against selected rules"). The AI call sites of `cockpit::scan` (`audit_against` until #829
+    /// removed it with the synchronous route, and the scan's other request helpers) declare
+    /// `let _guard = LoadingGuard::new();` as their FIRST statement, before doing any network
+    /// work, and let normal Rust scope-exit drop it after the work resolves (success or failure):
+    /// the exact shape this test drives. `cockpit::scan::poll_job` follows the SAME
     /// "declared first, held through return" shape but now takes its guard via
     /// `LoadingGuard::from_count(loading_count)`, with `loading_count` captured by its caller in
-    /// render scope rather than resolved via `new()`'s own context lookup — see
+    /// render scope rather than resolved via `new()`'s own context lookup; see
     /// `spawned_task_guard_via_from_count_moves_the_real_bombe_count` below for the regression
     /// test that shape actually needed (this one only drives the guard SYNCHRONOUSLY in-scope,
     /// which never exercises the detached-task context-resolution gap `from_count` fixes).
-    /// Re-running this test after any future edit to `audit_against`'s guard placement is the
+    /// Re-running this test after any future edit to such a call site's guard placement is the
     /// regression check for IT: moving the guard to only wrap part of the call, or dropping it
     /// early, would no longer match this "declared first, held through return" shape.
     #[test]
-    fn guard_declared_first_covers_the_whole_call_like_audit_against_and_poll_job() {
-        fn simulated_audit_against(count: LoadingCount) -> &'static str {
-            // Mirrors scan.rs's `audit_against` / `poll_job`: guard first, "network round trip"
-            // (here, a stand-in synchronous check) second, guard dropped on return either way.
+    fn guard_declared_first_covers_the_whole_call_like_a_scan_request_and_poll_job() {
+        fn simulated_ai_call(count: LoadingCount) -> &'static str {
+            // Mirrors the scan's request helpers and `poll_job`: guard first, "network round
+            // trip" (here, a stand-in synchronous check) second, guard dropped on return either
+            // way.
             let _guard = LoadingGuard::new();
             assert_eq!(
                 *count.read(),
@@ -339,13 +340,9 @@ mod tests {
             provide_loading_context();
             let count = use_context::<LoadingCount>();
             assert_eq!(*count.read(), 0, "idle before the audit starts");
-            let report = simulated_audit_against(count);
+            let report = simulated_ai_call(count);
             assert_eq!(report, "report");
-            assert_eq!(
-                *count.read(),
-                0,
-                "guard dropped when audit_against returned"
-            );
+            assert_eq!(*count.read(), 0, "guard dropped when the call returned");
             rsx! { div {} }
         }
         let mut vdom = VirtualDom::new(harness);

@@ -8,8 +8,8 @@
 //! functions —
 //! - [`camerata_server::onboard::scan_repos`] (stack detection + rule proposal),
 //! - [`camerata_server::split_scannable_rules`] / [`camerata_server::merge_scan_preview`] (the
-//!   same rule-tiering + scan-time mechanical-preview pass `onboard_audit`'s HTTP handler
-//!   runs),
+//!   same rule-tiering + scan-time mechanical-preview pass the app's scan job
+//!   (`start_audit_job`) runs),
 //! - [`camerata_server::onboard::audit_repos`] (the two-tier scan: the deterministic floor +
 //!   the AI review, calibration, and per-rule alternative recommendation whenever a corpus is
 //!   supplied — see that function's own doc comment on `corpus`/`chosen_options`),
@@ -1545,7 +1545,7 @@ async fn run_inspect_pipeline_as(
     // ── Phase 3: the two-tier scan (deterministic floor + AI review), calibration, and
     // per-rule alternative recommendation (when the corpus resolves a rule's alternatives —
     // the "investigation" of which option actually applies) — ALL inside `audit_repos`, the
-    // exact function `onboard_audit`'s HTTP handler calls. `chosen_options` stays empty: no
+    // function the app's scan job (`start_audit_job`) calls. `chosen_options` stays empty: no
     // project-level override exists headlessly, so the model recommends fully automatically —
     // the curation-default state. ──
     // The run is saved from here on: every model reply is stored as it returns, so an
@@ -1749,7 +1749,7 @@ async fn run_inspect_pipeline_as(
     };
     report.excluded_mechanical_rules = excluded_mechanical;
 
-    // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes `onboard_audit` runs ──
+    // ── Phase 4: the SAME scan-time preview-linter + dep-audit passes the app's scan job runs
     // A tool that could not be provisioned mid-run stops the run (#587, the run-integrity rule
     // of #582): no report is written, and the stop is never a coverage note.
     // Each deterministic stage below is boxed, as in the app's scan job (#738): awaited by value,
@@ -1768,7 +1768,7 @@ async fn run_inspect_pipeline_as(
     .await
     .map_err(|stop| InspectError::Failed(format!("{stop}. No report was written.")))?;
     // Pass-1 W1 seal fix: one ledger stage entry for this loop's net additions — mirrors
-    // `onboard_audit`'s synchronous path in `camerata_server::lib` exactly (see
+    // the app's scan job (`start_audit_job` in `camerata_server::lib`) exactly (see
     // `camerata_server::scan_ledger::record_addition_stage`'s doc comment).
     // Runtime and framework end of life and known runtime vulnerabilities, before the dependency
     // pass so that the KEV / EPSS enrichment below covers these rows too.
@@ -1804,7 +1804,7 @@ async fn run_inspect_pipeline_as(
         }
     }
     // KEV / EPSS enrichment and the "vulnerability data as of" stamp: the SAME single
-    // implementation `onboard_audit` calls, once per run over the rows the loop above added.
+    // implementation the app's scan job calls, once per run over the rows the loop above added.
     // ORDER: before `apply_scan_severity_bounds` below, never after (see `vuln_intel::apply`).
     Box::pin(camerata_server::vuln_intel::enrich_dependency_findings(
         &mut report,
@@ -1821,13 +1821,13 @@ async fn run_inspect_pipeline_as(
     );
 
     // ── Pass-1 W1 seal fix: evidence-of-violation gate — LAST row-adding pass ──────────
-    // Mirrors `onboard_audit`/`onboard_audit_start`'s own call site in `camerata_server::lib`
+    // Mirrors the call site in `start_audit_job` (`camerata_server::lib`)
     // exactly — see `camerata_server::report_export::apply_evidence_gate`'s doc comment. Must
     // run before the ledger summary below (so a fired gate's stage shows up in it) and before
     // `report` is sealed.
     camerata_server::report_export::apply_evidence_gate(&mut report);
     // Corpus severity bounds over the FINAL row set (preview, dep-audit and evidence-gate rows
-    // are appended after `audit_repos`' own bounding) — mirrors `onboard_audit`'s call site.
+    // are appended after `audit_repos`' own bounding), as the app's scan job does.
     camerata_server::severity_bounds::apply_scan_severity_bounds(
         &mut report.findings,
         corpus.as_ref(),

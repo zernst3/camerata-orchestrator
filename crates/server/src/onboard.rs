@@ -1405,7 +1405,7 @@ impl ScanReport {
     /// may. After an outage stop nothing later runs (#582 lists "the merges"): a merge would add
     /// rows to an inspection that is exported to nobody, and the dependency audit and the runtime
     /// pass reach out to the network. A resume runs them over the whole inspection. Every caller
-    /// (the command line, the app's job, the synchronous endpoint) asks this one function.
+    /// (the command line and the app's job) asks this one function.
     pub fn scan_merges_refusal(&self, what: &str) -> Option<String> {
         let outage = self.ledger.outage()?;
         Some(format!(
@@ -1759,7 +1759,7 @@ impl ScanReport {
     /// merges (all inside [`audit_repos`]), the scan-time external-tool preview pass
     /// (`crate::merge_scan_preview`), the dependency audit, and the evidence-of-violation gate
     /// (`crate::report_export::apply_evidence_gate`) — see each of those call sites in
-    /// `lib.rs`'s `onboard_audit`/`onboard_audit_start` and `camerata-cli`'s
+    /// `lib.rs`'s `start_audit_job` and `camerata-cli`'s
     /// `run_inspect_with_key_presence` for the exact order.
     ///
     /// This is a type-level guarantee, not a convention: [`crate::report_export::
@@ -4503,8 +4503,8 @@ pub async fn audit_repos_with_llm_controlled(
         // Filled by [`audit_repos`], the one place that builds a real CLI `Llm`; an injected
         // [`crate::llm::LlmPort`] has no Claude Code sessions to report.
         model_sessions: Vec::new(),
-        // Filled by the caller from the run's pin (the cockpit job, the synchronous route and
-        // `camerata inspect`), which knows the build and the rule library the run started on.
+        // Filled by the caller from the run's pin (the cockpit job and `camerata inspect`),
+        // which knows the build and the rule library the run started on.
         scanned_with: None,
         // Filled by the same callers from the saved run (#780), which knows when it started.
         inspection_started_at: None,
