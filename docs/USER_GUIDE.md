@@ -4213,7 +4213,10 @@ package relative to the folder it runs in, so give `--export` as a full path or 
 would read files outside the folder you named. `camerata inspect --repo /work/acme-widgets/src/api`
 therefore refuses before anything is sent to a model, exits nonzero and names the root: "--repo
 /work/acme-widgets/src/api is inside the repository at /work/acme-widgets, not its root. Run again
-with --repo /work/acme-widgets". `--plan-only`, a resume, a rerun and a recheck refuse the same way.
+with --repo /work/acme-widgets". It is checked before your API key is looked up, so the refusal
+names the root even with no key saved. `--plan-only`, a resume, a rerun and a recheck refuse the
+same way, and so do `camerata repeatability --repo` and `camerata count` ("Run again with camerata
+count /work/acme-widgets").
 The app agrees: a project whose saved folder is a subfolder is paused until it is linked to the
 root (see the repository folder rules). Inspecting one package of a larger repository on its own is
 not offered yet.

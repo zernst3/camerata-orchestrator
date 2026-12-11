@@ -309,3 +309,138 @@ fn copy_dir(src: &Path, dest: &Path) {
         }
     }
 }
+
+/// Round 1 (EM ruling): the root check comes before the key lookup, so a client inspection of a
+/// subfolder with no key saved anywhere names the root, not the missing key. A refused command
+/// then never reads the Keychain.
+#[test]
+fn a_client_inspection_of_a_subfolder_with_no_key_names_the_root_not_the_key() {
+    let repo = acme_widgets();
+    let root = root_of(&repo);
+    let state = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("inspect.zip");
+    let (listener, proxy) = trap();
+
+    let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
+    cmd.args(["inspect", "--backend", "api", "--realtime", "--full"])
+        .args(["--client", "Example Client Ltd"])
+        .args(["--repo-name", "acme/widgets", "--repo"])
+        .arg(repo.path().join("src/api"))
+        .arg("--export")
+        .arg(&export)
+        .env("CAMERATA_STATE_DIR", state.path())
+        .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
+        .env_remove("ANTHROPIC_API_KEY");
+    for var in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+        cmd.env(var, &proxy);
+    }
+    let output = cmd.output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "refused: {stderr}");
+    assert!(
+        stderr.contains(&format!("Run again with --repo {}", root.display())),
+        "the refusal names the root, before any key lookup: {stderr}"
+    );
+    assert!(
+        !stderr.contains("no API key is configured"),
+        "the key was not looked up first: {stderr}"
+    );
+    assert!(nothing_connected(&listener));
+    assert!(!export.exists(), "no package was written");
+    assert_eq!(saved_runs(state.path()), 0, "no run was saved");
+}
+
+/// The resume entry too: a saved client run whose folder is a subfolder (a run saved before
+/// #995), resumed by the binary with no key, is refused naming the root before any key lookup.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_resume_of_a_run_saved_on_a_subfolder_with_no_key_names_the_root() {
+    use camerata_server::run_store::{ModelsRecord, NewRun, RunOrigin, RunStore};
+    let repo = acme_widgets();
+    let root = root_of(&repo);
+    let sub = repo.path().join("src/api");
+    let state = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let export = out.path().join("inspect.zip");
+    let run_id = {
+        let _state = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", state.path());
+        let saved = camerata::inspect_cmd::InspectArgs {
+            repo: sub.clone(),
+            also_repos: Vec::new(),
+            repo_names: vec!["acme/widgets".to_string()],
+            export: export.clone(),
+            backend: camerata_server::llm::ProjectBackend::Api,
+            batch: false,
+            realtime: true,
+            model: None,
+            calibration_model: None,
+            fix_model: None,
+            clone_judge_model: None,
+            group_review_model: None,
+            dup_check_model: None,
+            rule_fit_model: None,
+            escalation_rate: None,
+            escalation_floor: None,
+            full: true,
+            verbose: false,
+            max_cost_usd: None,
+            efficiency: Vec::new(),
+            client: "Example Client Ltd".to_string(),
+            client_engagement: true,
+            run_client_tooling: false,
+            consensus: false,
+            finder: Default::default(),
+            exclude: Vec::new(),
+        };
+        RunStore::create(NewRun {
+            pin: camerata_server::run_store::engine_pin::EnginePin::for_run(
+                None,
+                &Default::default(),
+            ),
+            rules: None,
+            project_key: camerata_server::scan_cache::state_dir::repo_state_key(&sub),
+            repos: vec![("acme/widgets".to_string(), sub.clone())],
+            models: ModelsRecord {
+                audit: "claude-a".to_string(),
+                calibration: "claude-a".to_string(),
+                fix: "claude-a".to_string(),
+                backend: "api".to_string(),
+                mode: "parallel".to_string(),
+                resolved: true,
+                group_review: String::new(),
+                finder: String::new(),
+                finder_model: String::new(),
+                scan_exclusions: Vec::new(),
+                finder_rule_index: false,
+            },
+            ai_scan_key: Default::default(),
+            args: serde_json::to_value(&saved).unwrap(),
+            estimate_usd: None,
+            include_alternatives: false,
+            origin: RunOrigin::Cli,
+            restarted_from: None,
+            project_id: None,
+        })
+        .expect("the run is saved")
+        .run_id()
+    };
+    let (listener, proxy) = trap();
+    let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
+    cmd.args(["inspect", "--resume", &run_id])
+        .env("CAMERATA_STATE_DIR", state.path())
+        .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
+        .env_remove("ANTHROPIC_API_KEY");
+    for var in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+        cmd.env(var, &proxy);
+    }
+    let output = cmd.output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "refused: {stderr}");
+    assert!(
+        stderr.contains(&format!("Run again with --repo {}", root.display())),
+        "the resume names the root, before any key lookup: {stderr}"
+    );
+    assert!(nothing_connected(&listener));
+    assert!(!export.exists(), "no package was written");
+}
