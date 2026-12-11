@@ -237,13 +237,15 @@ export const run = () => mistral.chat.complete({ model: "acme-small-1", messages
 }
 
 #[test]
-fn mistral_twin_a_method_outside_the_table_is_not_a_call_site() {
-    none(
+fn mistral_twin_a_method_outside_the_table_has_no_kind() {
+    // Before #998 this had no entry; a `model` key on a listed client now fails closed.
+    unlisted_only(
         "src/mistral.ts",
         r#"import { Mistral } from "@mistralai/mistralai";
 const mistral = new Mistral({ apiKey: process.env.ACME_KEY });
 export const run = () => mistral.files.upload({ file: "acme.jsonl", model: "acme-small-1" });
 "#,
+        1,
     );
 }
 
