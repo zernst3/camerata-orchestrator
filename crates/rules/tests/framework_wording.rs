@@ -393,7 +393,7 @@ async fn no_mapping_in_the_bundled_corpus_breaks_the_contract() {
 
 /// A rule with one `[[frameworks]]` mapping whose `field` is `value`.
 fn rule_with_mapping(field: &str, value: &str) -> String {
-    let mut mapping = vec![
+    let mut mapping = [
         ("framework", "eu-ai-act".to_string()),
         ("reference", "Article 50".to_string()),
         (
