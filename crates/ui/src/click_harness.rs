@@ -115,6 +115,36 @@ impl Mounted {
             .runtime()
             .handle_event("click", dioxus::dioxus_core::Event::new(data, true), id);
     }
+
+    /// Press `key` (a single character, no modifier) on the most recently drawn element marked
+    /// `data-control=<mark>` that listens for key presses.
+    pub(crate) fn press(&self, mark: &str, key: &str) {
+        use dioxus::html::{Code, Key, Location, Modifiers, SerializedKeyboardData};
+        let marks = self.marks.borrow();
+        let id = self
+            .listeners
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(name, id)| name == "keydown" && marks.get(id).is_some_and(|m| m == mark))
+            .map(|(_, id)| *id)
+            .unwrap_or_else(|| panic!("nothing marked {mark} listens for keys: {marks:?}"));
+        let pressed = SerializedKeyboardData::new(
+            Key::Character(key.to_string()),
+            Code::Unidentified,
+            Location::Standard,
+            false,
+            Modifiers::empty(),
+            false,
+        );
+        let data: Rc<dyn std::any::Any> =
+            Rc::new(dioxus::html::PlatformEventData::new(Box::new(pressed)));
+        self.vdom.runtime().handle_event(
+            "keydown",
+            dioxus::dioxus_core::Event::new(data, true),
+            id,
+        );
+    }
 }
 
 #[cfg(test)]

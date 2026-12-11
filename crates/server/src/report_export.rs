@@ -2261,6 +2261,7 @@ pub fn build_report_json_with_counts(
         curated_findings,
         held_for_review_findings,
         patterns_across_services: patterns_across_services_json(report, corpus, dispositions),
+        ai_inventory: crate::ai_inventory::section(reviewed, corpus).map(|s| s.for_client()),
         whats_healthy: WhatsHealthyJson {
             rules: healthy_rules,
             further_clean_count,

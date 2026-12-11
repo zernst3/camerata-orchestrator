@@ -37,6 +37,7 @@
 #![forbid(unsafe_code)]
 
 pub mod ai_audit;
+pub mod ai_inventory;
 pub mod api_agent_driver;
 pub mod app_dirs;
 pub mod arm;
@@ -6054,6 +6055,11 @@ fn manifest_file_facts(path: &str) -> (String, Option<String>) {
             camerata_api_types::pkg_inspection_json!(),
             ", as one flat JSON list for tools."
         )
+    } else if path == package_paths::csv_path(package_paths::DS_AI_INVENTORY)
+        || path == package_paths::json_path(package_paths::DS_AI_INVENTORY)
+    {
+        "Every place the app calls a model, one row each: the provider, the model, the prompts \
+         (never their text), the inputs, the tools, the stores and the findings there, for tools."
     } else if path.starts_with(CSV_DIR) {
         "One table of the workbook as a CSV file, for tools that do not read Excel."
     } else if path.starts_with(JSON_DIR) {
@@ -6071,9 +6077,10 @@ fn manifest_file_facts(path: &str) -> (String, Option<String>) {
         let dataset = base.trim_end_matches(".csv").trim_end_matches(".json");
         // #690: the inspection file gained the `tasks` list and `counts.tasks` (an addition,
         // 1.1), and the tickets file is one row for each Task with Task id and Fix ids columns
-        // where it had Fix id (a breaking column change, 2.0).
+        // where it had Fix id (a breaking column change, 2.0). #463: the inspection file gained
+        // the `ai_inventory` section (an addition, 1.2).
         let version = if path == INSPECTION_JSON {
-            "1.1"
+            "1.2"
         } else if path == TICKETS_CSV {
             "2.0"
         } else {

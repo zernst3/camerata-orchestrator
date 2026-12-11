@@ -1,4 +1,4 @@
-//! `camerata seed-review <fixture dir> --data-dir <dir> [--variant moved|clean|moved-clean|pack]
+//! `camerata seed-review <fixture dir> --data-dir <dir> [--variant moved|clean|moved-clean|pack|ai|no-ai]
 //! [--force]`:
 //! write a demo review project into a data directory, so the liveview build and the desktop smoke
 //! checklist (review UI spec sections 13 and 14) open a realistic project without a paid scan.
@@ -28,6 +28,11 @@ pub enum VariantArg {
     /// The Agent Pack's project: a made-up client's sample repository, its clone holding the
     /// files a coding tool reads and one released inspection of it, on a client engagement.
     Pack,
+    /// The clean project whose clone holds a made-up browser package that calls a model: the
+    /// inspection recorded an AI map and the review screen has the AI lane.
+    Ai,
+    /// The clean project with its stack detected and no AI library found: no AI lane.
+    NoAi,
 }
 
 impl From<VariantArg> for Variant {
@@ -38,6 +43,8 @@ impl From<VariantArg> for Variant {
             VariantArg::Clean => Variant::Clean,
             VariantArg::MovedClean => Variant::MovedClean,
             VariantArg::Pack => Variant::Pack,
+            VariantArg::Ai => Variant::Ai,
+            VariantArg::NoAi => Variant::NoAi,
         }
     }
 }

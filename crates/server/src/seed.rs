@@ -389,6 +389,12 @@ pub enum Variant {
     /// The Agent Pack's project: the clean inspection of a made-up client's sample repository,
     /// whose clone also holds the files a coding tool reads (see [`pack`]).
     Pack,
+    /// The clean project whose clone also holds a made-up browser package that calls a model, so
+    /// the inspection recorded an AI map and the review screen has the AI lane (see [`ai`]).
+    Ai,
+    /// The clean project with its stack detected and no AI library found: no AI map, no AI lane
+    /// (see [`ai`]).
+    NoAi,
 }
 
 /// What the caller asked for besides the two paths.
@@ -478,6 +484,9 @@ pub async fn seed_review(
     if options.variant == Variant::Pack {
         pack::adopt(&mut fixture);
     }
+    if options.variant == Variant::Ai {
+        ai::adopt(&mut fixture);
+    }
     check_destination(data_dir, options.force)?;
     let dir = store_dir(data_dir);
     std::fs::create_dir_all(&dir)
@@ -525,6 +534,18 @@ struct Seeding {
     rules: camerata_rules::RuleSet,
     /// Whether the clone also holds the pack's sample files ([`pack::SAMPLE_FILES`]).
     sample: bool,
+    /// The AI lane's seeds ([`ai`]): whether the inspection detects the stack and records the AI
+    /// map, and whether the clone holds the browser package that calls a model.
+    stack: StackSeed,
+}
+
+/// What a seed records about the stack and the AI map ([`ai`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StackSeed {
+    /// Nothing, as the seeds before the AI lane.
+    None,
+    /// The stack, detected over the clone's files, and the AI map when the domain is armed.
+    Detected { ai_files: bool },
 }
 
 impl Seeding {
@@ -538,6 +559,7 @@ impl Seeding {
             project_id: String::new(),
             rules: camerata_rules::RuleSet::default(),
             sample: false,
+            stack: StackSeed::None,
         }
     }
 
@@ -552,6 +574,11 @@ impl Seeding {
         }
         self.rules = rules;
         self.sample = variant == Variant::Pack;
+        self.stack = match variant {
+            Variant::Ai => StackSeed::Detected { ai_files: true },
+            Variant::NoAi => StackSeed::Detected { ai_files: false },
+            _ => StackSeed::None,
+        };
         let project = self
             .state
             .projects()
@@ -602,6 +629,10 @@ impl Seeding {
             Variant::Pack => {
                 self.apply_clean(&first.keys).await?;
                 self.make_client_engagement().await?;
+                first.keys
+            }
+            Variant::Ai | Variant::NoAi => {
+                self.apply_clean(&first.keys).await?;
                 first.keys
             }
             Variant::Moved => {
@@ -663,6 +694,7 @@ impl Seeding {
         for site in &sites {
             report.findings.push(finding_of(&run.project.repos, site));
         }
+        self.record_stack(&mut report, &all_sites);
         for site in &thrown {
             let mut f = finding_of(&run.project.repos, site);
             crate::engine_discard::mark(&mut f, site.reason.as_deref().unwrap_or_default());
@@ -737,12 +769,7 @@ impl Seeding {
             git(&["init", "-q", "-b", "main"])?;
             git(&["remote", "add", "origin", &origin])?;
         }
-        let mut files = clone_files(sites);
-        if self.sample {
-            for (path, text) in pack::SAMPLE_FILES {
-                files.insert((*path).to_string(), (*text).to_string());
-            }
-        }
+        let files = self.clone_text(sites);
         for (path, text) in files {
             let full = dir.join(&path);
             if let Some(parent) = full.parent() {
@@ -774,6 +801,47 @@ impl Seeding {
             origin_url: Some(origin),
             ..Default::default()
         }])
+    }
+
+    /// The files the clone holds for `sites`: the sites' files, then the pack's or the AI seed's
+    /// own files over them.
+    fn clone_text(&self, sites: &[&SiteSpec]) -> std::collections::BTreeMap<String, String> {
+        let mut files = clone_files(sites);
+        if self.sample {
+            for (path, text) in pack::SAMPLE_FILES {
+                files.insert((*path).to_string(), (*text).to_string());
+            }
+        }
+        if self.stack == (StackSeed::Detected { ai_files: true }) {
+            files.extend(ai::ai_files());
+        }
+        files
+    }
+
+    /// The AI lane's seeds: detect the stack over the clone's files with the inspection's own
+    /// detector and record the AI map with the inspection's own entry point, as a scan of the same
+    /// files does. Nothing for the other seeds.
+    fn record_stack(&self, report: &mut ScanReport, sites: &[&SiteSpec]) {
+        if self.stack == StackSeed::None {
+            return;
+        }
+        let Some(repo) = self.fixture.run.project.repos.first() else {
+            return;
+        };
+        let files: Vec<(String, String)> = self.clone_text(sites).into_iter().collect();
+        let stack = crate::onboard::propose::detect_stack_with_ai_manifests(repo, &files, &[]);
+        if let Some(map) = crate::ai_inventory::repo_map(
+            &stack,
+            &files,
+            crate::ai_inventory::MapRead {
+                deterministic: true,
+                stopped_at_limit: false,
+                repo,
+            },
+        ) {
+            report.ledger.record_ai_map(map);
+        }
+        report.stacks.push(stack);
     }
 
     /// Where the demo repo is: `<data dir>/clones/<owner>-<name>`.
@@ -1141,7 +1209,9 @@ impl Seeding {
             Variant::Base => &self.fixture.overlays.expected_held.base,
             Variant::Moved => &self.fixture.overlays.expected_held.moved,
             Variant::MovedClean => &self.fixture.overlays.expected_held.moved_clean,
-            Variant::Clean | Variant::Pack => &self.fixture.overlays.expected_held.clean,
+            Variant::Clean | Variant::Pack | Variant::Ai | Variant::NoAi => {
+                &self.fixture.overlays.expected_held.clean
+            }
         };
         let mut want: Vec<(String, String)> = Vec::new();
         for h in expected {
@@ -1408,6 +1478,7 @@ fn link_rows(
     Ok(())
 }
 
+pub mod ai;
 pub mod pack;
 
 #[cfg(test)]
@@ -1415,3 +1486,6 @@ mod tests;
 
 #[cfg(test)]
 mod pack_tests;
+
+#[cfg(test)]
+mod ai_tests;

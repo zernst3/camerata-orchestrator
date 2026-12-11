@@ -11,6 +11,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
+use camerata_api_types::ai_inventory::AiLaneView;
 use camerata_api_types::decisions::{Decision, DecisionRecorded, NewDecisionReq, RevokeResp};
 use camerata_api_types::edits::{
     AddFindingReq, ClientAckRecorded, ClientAckReq, EditDiscarded, EditRecorded, FindingAdded,
@@ -70,6 +71,13 @@ pub trait ReviewSource {
     fn export_gate(&self) -> SourceFuture<'_, ExportGateView>;
     /// The review settings (spec section 9).
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView>;
+    /// The AI lane (#759): the run's AI section and the AI rules' findings, as the package is
+    /// built from them. The server refuses a run with no AI use; the default cannot read it.
+    fn ai_inventory(&self) -> SourceFuture<'_, AiLaneView> {
+        Box::pin(std::future::ready(Err(ReviewSourceError {
+            message: "This version of the app cannot read the AI inventory here.".to_string(),
+        })))
+    }
     /// The source around one line of a file, as it was inspected, for the add form's read-only
     /// snippet (spec section 8). The default cannot read source.
     fn source_window<'a>(
@@ -103,6 +111,9 @@ pub struct FixtureReviewSource {
     calls: RefCell<Vec<String>>,
     /// The decision and edit writes, recorded.
     pub recorded: RecordingWrites,
+    /// The AI lane's data, for a run with AI use ([`Self::with_ai`]). `None` reads as the server's
+    /// refusal of a run with no AI use.
+    ai: Option<AiLaneView>,
 }
 
 impl FixtureReviewSource {
@@ -113,7 +124,15 @@ impl FixtureReviewSource {
             failure: None,
             calls: RefCell::new(Vec::new()),
             recorded: RecordingWrites::default(),
+            ai: None,
         }
+    }
+
+    /// The same source for a run with AI use: the AI lane reads `view`.
+    #[must_use]
+    pub fn with_ai(mut self, view: AiLaneView) -> Self {
+        self.ai = Some(view);
+        self
     }
 
     /// Every call made so far, by name (`apply_budget`, `settings`, `set_stage_model:fix`).
@@ -202,7 +221,21 @@ impl ReviewSource for FixtureReviewSource {
 
     fn shell(&self) -> SourceFuture<'_, ReviewShellView> {
         self.log("shell");
-        self.read(|d| Ok(d.shell.clone()))
+        let ai = self.ai.is_some();
+        self.read(move |d| {
+            let mut shell = d.shell.clone();
+            shell.lanes.ai = ai;
+            Ok(shell)
+        })
+    }
+
+    fn ai_inventory(&self) -> SourceFuture<'_, AiLaneView> {
+        self.log("ai_inventory");
+        self.read(|_| {
+            self.ai.clone().ok_or_else(|| ReviewSourceError {
+                message: camerata_api_types::ai_inventory::NO_AI_USE.to_string(),
+            })
+        })
     }
 
     fn tree(&self) -> SourceFuture<'_, TreeView> {

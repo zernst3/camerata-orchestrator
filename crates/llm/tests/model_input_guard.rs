@@ -350,6 +350,24 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/server/src/seed/ai.rs",
+        "the AI lane's seed (#759): a made-up browser package that imports a model SDK, written \
+         into the seeded clone as text; the seed reads it with the inspection's own code and \
+         calls no model",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/server/src/ai_inventory/tests.rs",
+        "the AI map's tests (#463): client-source fixture files that call model SDKs, read as \
+         text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/server/src/ai_inventory/assemble_tests.rs",
+        "the AI section's tests (#463): client-source fixtures that call model SDKs, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/ai_app/patterns/browser_provider/gemini.rs",
         "the browser rule's Gemini case (#810): names the Gemini SDK packages and client classes \
          as data, to find them in client source; the checks crate has no HTTP dependency",

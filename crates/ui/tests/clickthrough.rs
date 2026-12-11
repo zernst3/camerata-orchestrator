@@ -93,6 +93,11 @@ mod coverage_note_repos;
 #[path = "clickthrough/anchor.rs"]
 mod anchor;
 
+/// #759: the AI lane (its tab and key, the Call sites view, the detail and its controls); no tab
+/// on a run with no AI use.
+#[path = "clickthrough/ai_lane.rs"]
+mod ai_lane;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

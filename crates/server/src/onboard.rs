@@ -3140,6 +3140,19 @@ pub async fn audit_repos_with_llm_controlled(
                 // below (P7) can read `repo_stack.frameworks` for THIS repo specifically.
                 let repo_stack = detect_stack_with_ai_manifests(spec, &files, &ai_manifests);
                 stacks.push(repo_stack.clone());
+                // The AI call map of a repo whose stack armed the `ai-app` domain (#463), built
+                // from the files read here under the deterministic pass and kept on the run.
+                if let Some(ai_map) = crate::ai_inventory::repo_map(
+                    &repo_stack,
+                    &files,
+                    crate::ai_inventory::MapRead {
+                        deterministic: run_deterministic,
+                        stopped_at_limit: scan_incomplete,
+                        repo: spec,
+                    },
+                ) {
+                    pipeline_ledger.record_ai_map(ai_map);
+                }
                 // Deterministic security floor (always-on, every repo): ENFORCED findings.
                 // This is the non-deselectable critical floor, so it is NOT repo-scoped —
                 // hardcoded secrets / raw-SQL concat are unsafe in any code repo. It is

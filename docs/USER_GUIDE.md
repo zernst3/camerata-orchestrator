@@ -28,7 +28,7 @@ assistant that describes a feature that doesn't exist undercuts the whole point.
 | 1, 2 | Projects, the nav and its pages |
 | 2a | The guided inspection (walkthrough) |
 | 3 | The Inspection screen (onboarding a repo): stack, rules, the scan, triage, apply, CI wiring |
-| 3a | The review screen: Tree, Escalations, Engine Check, Flat view, Settings |
+| 3a | The review screen: Tree, Escalations, Engine Check, Flat view, Settings, AI |
 | 3b | The finder: agent or engine, and how to run Opus 5.5 as finder and group reviewer |
 | 3c | Running a scan: estimate, spend limit, live cost, approve and continue, run to completion |
 | 3d | Review a command line inspection in the app (`camerata run import`) |
@@ -920,7 +920,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **The review stage: lanes, the group reviewer and the escalation queue.** The review screen has
    five lanes, switched by their tabs or by the keys `1` to `5`: **Tree**, **Escalations**, **Engine
-   Check**, **Flat view** and **Settings**. The Queue described in this section (the three tables,
+   Check**, **Flat view** and **Settings**. A run with AI use has a sixth, **AI** (key `6`; §3a,
+   "The AI lane"). The Queue described in this section (the three tables,
    the Order select, the progress strip) is the **Flat view**.
 
    - **The group reviewer (stage 2).** After the per-place review (stage 1, the calibration model),
@@ -1425,7 +1426,10 @@ do). The screen shows both, side by side, and never lets one overwrite the other
 **The lane tabs.** Five tabs sit at the top: **Tree** (with "N undecided"), **Escalations** (with a
 count), **Engine Check** (with a count; it reads "Engine Check off" when the sample size is 0) and
 **Flat view** and **Settings**. Hovering a tab says "Press 3 to switch to Engine Check" and so on.
-The keys `1` to `5` switch lanes from the tab row or an armed lane region, but not while the operator is typing in a field (so not inside the Settings fields) and not with Ctrl,
+A run with AI use has a sixth tab after Settings, **AI**, with the hover text "What the inspection
+found about the AI in this app." (see "The AI lane" below); a run with no AI use or one saved before
+the AI inventory existed has no AI tab, and its key `6` does nothing.
+The keys `1` to `5` (and `6` for **AI**) switch lanes from the tab row or an armed lane region, but not while the operator is typing in a field (so not inside the Settings fields) and not with Ctrl,
 Alt or Cmd held.
 
 **The progress strip.** Under the tabs one line says where the review stands, for example
@@ -1862,6 +1866,46 @@ banner with the server's reason and the field keeps what was typed.
 - **Engine Check, Sample size per run.** A whole number; **0 turns the lane off**; the hint reads "0
   turns the lane off; suggested N for early engagements. Enter saves, Esc reverts." A changed value
   shows "Not saved yet. Press Enter to save."
+
+### The AI lane
+
+The **AI** lane lists every place the client's app calls a model, as the inspection found it from the
+code alone. It is there only for a run with AI use (the inspection found an AI library in the stack).
+Open it with its tab, the key `6` or the command palette line **Go to AI**. It has nothing to decide:
+it is not in the progress strip, in any decision count or in the export gate.
+
+**The views.** Above the table sit the view buttons **Findings**, **Call sites**, **Tools**, **Vector
+stores**, **Framework items** and **Coverage**. The lane opens on **Call sites**. **Tools**, **Vector
+stores**, **Framework items** and **Coverage** are not built yet: their buttons are greyed out and say
+so on hover. **Findings** lists the AI rules' findings in the same table, each with the call it sits
+at; clicking a row opens that finding in the Tree lane.
+
+**Call sites.** A line over the table says how many, for example "2 call sites, 1 with the model not
+determined. Same rows as the ai-inventory files in the client package." The table is the same one the
+Flat view uses, with the columns **Provider**, **Model**, **File:line**, **Function**, **Prompt**,
+**Tools**, **Stores** and **Findings**, in file then position order (the package's order). Header sort
+and filter work as in the other tables. A model the code does not settle reads "not determined", and
+hovering it gives the reason.
+
+**The detail.** Clicking a row (or moving with `J` and `K` and pressing `Enter`) opens the detail
+beside the table: the entry id, the provider and library, the model and how it was found (a literal, a
+constant, the default of an environment variable or not determined and why), the prompt, inputs,
+outputs, the identity the call runs with, tools and stores (each with a plain note where this
+inspection did not extract it) and **Findings at this call (N)**, each finding with its rule, severity
+and decision and an **Open** button that switches to the Tree lane with that finding open. With none
+the list says "No finding at this call." `Esc` closes the detail. Its buttons:
+
+- **Open in viewer** opens the code viewer at the call's line, at the commit that was inspected.
+- **Copy entry** copies the entry id and the facts as plain text and shows "Copied".
+
+**What it never shows.** No prompt text, endpoint or key: the lane shows where a prompt is, never what
+it says.
+
+**The other states.** While it loads it says "Loading the AI inventory"; a failed load shows the reason
+and **Retry**. An AI library with no call to a model replaces the table with "The inspection found an
+AI library but no call to a model." A filter that hides every row says "No call site matches the
+filter." with **Clear filters**. A run whose AI passes did not finish shows the banner "The AI passes
+did not finish. What was not read:" over the table, with each file or reason listed.
 
 ---
 
@@ -5225,6 +5269,8 @@ Rules that hold everywhere:
 | Where | Key | What it does |
 |---|---|---|
 | Review screen | `1` `2` `3` `4` `5` | Switch to Tree, Escalations, Engine Check, Flat view, Settings (not while typing) |
+| Review screen | `6` | Switch to AI, on a run with AI use (not while typing) |
+| AI lane, Call sites | `J` `K`, `Enter`, `Esc` | Move the row cursor, open its detail, close the detail |
 | Results screen | `Ctrl+K` / `Cmd+K` | Open (or close) the command palette |
 | Command palette | `Up` `Down`, `Enter`, `Esc` | Move, run the highlighted line, close and give the keyboard back |
 | Command palette | `Tab` `Shift+Tab` | Stay inside the palette |

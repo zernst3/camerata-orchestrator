@@ -7,6 +7,8 @@
 //! on it without pulling in transport/framework code.
 //!
 //! Modules mirror their source of origin:
+//! - [`ai_inventory`]: the AI section of an inspection (#463, #759): the model call sites, as the
+//!   client package and the review screen's AI lane both read them.
 //! - [`audit`] — NEW here (not relocated): the five-kind finding taxonomy
 //!   (`FindingKind`, Pass-1 W3 / requirement A5.6) shared by the scan pipeline
 //!   (`camerata_server::onboard::Finding`) and every export artifact, defined at the
@@ -66,6 +68,7 @@
 /// (`camerata_server::xlsx_export::vocabulary::RULED_OUT` is this constant).
 pub const RULED_OUT_SHEET: &str = "Ruled out";
 
+pub mod ai_inventory;
 pub mod audit;
 pub mod claude_cli;
 pub mod cost_checkpoint;

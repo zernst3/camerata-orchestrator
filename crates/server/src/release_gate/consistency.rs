@@ -39,9 +39,30 @@ pub fn package_stem(entries: &Entries) -> Option<String> {
 
 // ---- dataset set (gate 4) -----------------------------------------------------------------
 
+/// Whether the package says its inspection armed the `ai-app` domain: `json/inspection.json` carries
+/// the AI section (its `ai_inventory` key, #463). Read from the package itself, so a zip checked on
+/// its own (`camerata release-gate`) is held to the same set as one checked while it is built.
+pub fn package_has_ai_section(entries: &Entries) -> bool {
+    entries
+        .get(INSPECTION_JSON)
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .is_some_and(|doc| doc.get("ai_inventory").is_some_and(|v| !v.is_null()))
+}
+
+/// The datasets this package must carry, as `csv/{name}.csv` and `json/{name}.json`: the eight of
+/// every package, and the AI datasets exactly when [`package_has_ai_section`].
+pub fn datasets_of(entries: &Entries) -> Vec<&'static str> {
+    let mut datasets = DATASETS.to_vec();
+    if package_has_ai_section(entries) {
+        datasets.extend(camerata_api_types::package_paths::AI_DATASETS);
+    }
+    datasets
+}
+
 /// Exactly the promised files and datasets: the PDF (starts `%PDF-`), the workbook (a zip with a
 /// shared-strings table), `json/inspection.json`, `README.txt`, `manifest.json`, and exactly the eight
-/// `csv/*.csv` and `json/*.json` datasets. Nothing missing, nothing extra.
+/// `csv/*.csv` and `json/*.json` datasets, with the `ai-inventory` pair when the inspection armed
+/// the `ai-app` domain and never otherwise ([`datasets_of`]). Nothing missing, nothing extra.
 pub fn dataset_set_problems(entries: &Entries) -> Vec<Problem> {
     let mut problems = Vec::new();
     let Some(stem) = package_stem(entries) else {
@@ -60,7 +81,8 @@ pub fn dataset_set_problems(entries: &Entries) -> Vec<Problem> {
     for fixed in [INSPECTION_JSON, DECISIONS_JSON, README_TXT, MANIFEST_JSON] {
         expected.insert(fixed.to_string());
     }
-    for dataset in DATASETS {
+    let datasets = datasets_of(entries);
+    for dataset in &datasets {
         expected.insert(csv_path(dataset));
         expected.insert(json_path(dataset));
     }
@@ -117,7 +139,7 @@ pub fn dataset_set_problems(entries: &Entries) -> Vec<Problem> {
             problems.push(problem(fixed, DATASET_SET, "the file is empty"));
         }
     }
-    for dataset in DATASETS {
+    for dataset in &datasets {
         let json = json_path(dataset);
         if entries.get(&json).is_some_and(Vec::is_empty) {
             problems.push(problem(&json, DATASET_SET, "the file is empty"));
@@ -271,7 +293,7 @@ pub fn csv_formula_problems(entries: &Entries) -> Vec<Problem> {
 /// to report, not this one's.
 pub fn dataset_parity_problems(entries: &Entries) -> Vec<Problem> {
     let mut problems = Vec::new();
-    for dataset in DATASETS {
+    for dataset in datasets_of(entries) {
         let (Some(csv), Some(json)) = (
             entries.get(&csv_path(dataset)),
             entries.get(&json_path(dataset)),
