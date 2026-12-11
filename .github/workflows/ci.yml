@@ -189,7 +189,7 @@ jobs:
           CI_SCOPE_EVENT: ${{ github.event_name }}
           CI_SCOPE_REF: ${{ github.ref }}
           CI_SCOPE_MESSAGE: ${{ github.event.head_commit.message }}
-          CI_SCOPE_BASE: origin/feat/audit-report-export
+          CI_SCOPE_BASE: origin/ci-proof/1047-base
         run: ./scripts/ci-scope.sh "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The light set's tests (#1047): the crates `scope` listed, built and tested in one job with
