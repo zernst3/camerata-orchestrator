@@ -936,6 +936,47 @@ Not performed in this engagement:
     #note.repo, #note.text \
   ]
 ]
+// #725: the AI coverage statement of each repo (`report_export::ai_coverage`, the same data the
+// workbook's Rules checked and Not checked sheets and json/inspection.json carry). A repo with no
+// AI use has its one line; a repo with AI use has the call site figures (when the map was built),
+// the AI rules applied with their sources, what is not covered and the read-only line.
+#for s in gaps.at("ai_coverage", default: ()) [
+  #v(0.2cm)
+  AI coverage, #s.repo: #s.headline \
+  #if "found_in" in s [
+    #s.found_in \
+  ]
+  #for f in s.at("fields", default: ()) [
+    - #f.text
+    #for r in f.at("reasons", default: ()) [
+      - #f.field not determined: #r.text
+    ]
+  ]
+  #if s.at("rules_applied", default: ()).len() > 0 [
+    AI rules applied: \
+    #for rule in s.at("rules_applied", default: ()) [
+      - #(rule.title + ".") Sources: #rule.sources.map(src => link(src.url, src.title)).join("; ")#[.]
+    ]
+  ]
+  #if "rules_applied_note" in s [
+    #s.rules_applied_note \
+  ]
+  #if s.at("files_not_read", default: ()).len() > 0 or s.at("rules_not_run", default: ()).len() > 0 or s.at("not_covered", default: ()).len() > 0 [
+    Not covered: \
+    #for file in s.at("files_not_read", default: ()) [
+      - #file.text
+    ]
+    #for rule in s.at("rules_not_run", default: ()) [
+      - #rule.text
+    ]
+    #for line in s.at("not_covered", default: ()) [
+      - #line
+    ]
+  ]
+  #if "read_only" in s [
+    #s.read_only
+  ]
+]
 #if gaps.failed_ai_passes.len() > 0 or gaps.dependency_gaps.len() > 0 or gaps.skipped_files.len() > 0 or gaps.skipped_beyond_cap_total > 0 or gaps.file_limit_notes.len() > 0 or "skipped_summary" in gaps or "evidence_note" in gaps or "scope_limited_note" in gaps or gaps.at("general_rules_only", default: ()).len() > 0 or gaps.at("unrecognized_types", default: ()).len() > 0 [
   #v(0.2cm)
   #card[

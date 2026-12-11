@@ -799,6 +799,19 @@ pub struct RepoStack {
     /// has no `Blockchain client`; left out of the JSON then, so older stacks read the same.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chain_libraries: Vec<String>,
+    /// The kinds of AI signal stack detection looked for in this repo
+    /// ([`AiSignalKind::CHECKED`]), recorded with the run so the AI coverage statement (#725)
+    /// names the signals that were checked from the run's own record. Empty for a stack saved
+    /// before it was recorded: the statement then says it is not stated, never "No AI use found".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_signals_checked: Vec<AiSignalKind>,
+    /// The map of the repo's model call sites and the files it could not read
+    /// ([`camerata_checks::model_calls::model_call_inventory`]), when the inspection built it.
+    /// The AI coverage statement (#725) takes every figure from it. `None` when it was not built
+    /// (no AI use, or the map is not part of the inspection yet): the statement says so and
+    /// states no figure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_map: Option<camerata_checks::model_calls::ModelCallInventory>,
 }
 
 /// One piece of evidence that a repo builds on a model API, and its kind (#370, #723). Defined in
@@ -5739,6 +5752,8 @@ mod tests {
             frameworks: vec!["sqlx".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
         };
         let d = domains_for_stack(&sqlx);
         assert!(
@@ -5761,6 +5776,8 @@ mod tests {
             frameworks: vec!["SeaORM".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
         };
         assert!(domains_for_stack(&seaorm).contains(&"rust:seaorm".to_string()));
     }
@@ -5774,6 +5791,8 @@ mod tests {
             frameworks: vec!["Next.js".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
         };
         let domains = domains_for_stack(&s);
         assert!(domains.contains(&"javascript:next".to_string()));
@@ -5794,6 +5813,8 @@ mod tests {
             frameworks: vec!["React".into(), "Express".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
         };
         let domains = domains_for_stack(&s);
         for want in [
@@ -5845,6 +5866,8 @@ mod tests {
             frameworks: vec!["FastAPI".into(), "SQLAlchemy".into()],
             ai_signals: Vec::new(),
             chain_libraries: Vec::new(),
+            ai_signals_checked: Vec::new(),
+            ai_map: None,
         };
         let domains = domains_for_stack(&s);
         for want in ["python", "python:fastapi", "api-layer", "sql"] {

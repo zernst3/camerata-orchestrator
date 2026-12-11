@@ -93,6 +93,10 @@ mod coverage_note_repos;
 #[path = "clickthrough/anchor.rs"]
 mod anchor;
 
+/// #725: the exported package states the AI coverage from the run record.
+#[path = "clickthrough/ai_coverage.rs"]
+mod ai_coverage;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

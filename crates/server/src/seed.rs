@@ -40,6 +40,10 @@
 //! inspection's release gate refuses nothing and its page shows the Export button (#790: the
 //! click-through presses it there and the server refuses it, read only).
 //!
+//! The `ai-coverage` variant is the `clean` project whose inspection also records the AI layer of
+//! its repo (#725): the stack with its AI signals and the map of model call sites, built by the
+//! real stack detection and the real extractor over made-up files (see [`ai_coverage`]).
+//!
 //! No model is called and nothing leaves the machine. Nothing is ever deleted: a data directory
 //! with anything in it is refused unless `force` is set, and then the project is added beside
 //! what is there.
@@ -386,6 +390,9 @@ pub enum Variant {
     /// The clean project, then the second inspection after the code moved: the earlier inspection
     /// has nothing held.
     MovedClean,
+    /// The clean project whose inspection records the AI layer of its repo: the stack with its AI
+    /// signals and the map of model call sites (#725, see [`ai_coverage`]).
+    AiCoverage,
     /// The Agent Pack's project: the clean inspection of a made-up client's sample repository,
     /// whose clone also holds the files a coding tool reads (see [`pack`]).
     Pack,
@@ -525,6 +532,8 @@ struct Seeding {
     rules: camerata_rules::RuleSet,
     /// Whether the clone also holds the pack's sample files ([`pack::SAMPLE_FILES`]).
     sample: bool,
+    /// Whether the inspection records the AI layer of its repo ([`Variant::AiCoverage`]).
+    ai_layer: bool,
 }
 
 impl Seeding {
@@ -538,6 +547,7 @@ impl Seeding {
             project_id: String::new(),
             rules: camerata_rules::RuleSet::default(),
             sample: false,
+            ai_layer: false,
         }
     }
 
@@ -552,6 +562,7 @@ impl Seeding {
         }
         self.rules = rules;
         self.sample = variant == Variant::Pack;
+        self.ai_layer = variant == Variant::AiCoverage;
         let project = self
             .state
             .projects()
@@ -595,7 +606,7 @@ impl Seeding {
 
         let last_keys = match variant {
             Variant::Base => first.keys,
-            Variant::Clean => {
+            Variant::Clean | Variant::AiCoverage => {
                 self.apply_clean(&first.keys).await?;
                 first.keys
             }
@@ -667,6 +678,9 @@ impl Seeding {
             let mut f = finding_of(&run.project.repos, site);
             crate::engine_discard::mark(&mut f, site.reason.as_deref().unwrap_or_default());
             report.discarded.push(f);
+        }
+        if self.ai_layer {
+            ai_coverage::record_ai_layer(&mut report);
         }
         let mut entry =
             InspectionEntry::from_report(&self.project_id, report, InspectionKind::Full);
@@ -1141,7 +1155,9 @@ impl Seeding {
             Variant::Base => &self.fixture.overlays.expected_held.base,
             Variant::Moved => &self.fixture.overlays.expected_held.moved,
             Variant::MovedClean => &self.fixture.overlays.expected_held.moved_clean,
-            Variant::Clean | Variant::Pack => &self.fixture.overlays.expected_held.clean,
+            Variant::Clean | Variant::AiCoverage | Variant::Pack => {
+                &self.fixture.overlays.expected_held.clean
+            }
         };
         let mut want: Vec<(String, String)> = Vec::new();
         for h in expected {
@@ -1408,6 +1424,7 @@ fn link_rows(
     Ok(())
 }
 
+mod ai_coverage;
 pub mod pack;
 
 #[cfg(test)]

@@ -2568,6 +2568,7 @@ pub fn build_workbook_with_counts(
         .collect();
     let gaps = crate::report_export::coverage_gaps::CoverageGapsJson {
         rules_applied: crate::report_export::coverage_gaps::rules_applied(report, corpus),
+        ai_coverage: crate::report_export::ai_coverage::ai_coverage(report, corpus),
         ..crate::report_export::coverage_gaps::coverage_gaps(report)
     };
     let patterns_json = crate::report_export::patterns_across_services_json(
@@ -2624,6 +2625,7 @@ pub fn build_workbook_with_counts(
             &coverage_rows,
             &rules_applied_rows,
             &gaps.rules_applied,
+            &gaps.ai_coverage,
             &lay,
             corpus,
         ),

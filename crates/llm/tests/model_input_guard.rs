@@ -260,6 +260,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
          calls (`.post(` appears only inside fixture strings; the crate has no HTTP dependency)",
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
+    (
+        "crates/ai-detect/src/tests/checked.rs",
+        "AI-app detection tests (#725): client-source fixtures that name model API hosts, to hold \
+         the list of what the signals do not detect true; read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
     // The model call-site extractor (#458): names model SDKs, their client classes and their
     // methods as DATA, to recognize calls in a client's code. It reads syntax trees and opens no
     // connection or process.
@@ -328,6 +334,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "crates/checks/src/model_calls/tests/endpoint_kinds.rs",
         "the model call-site extractor's tests (#836): read client-source fixture files that call \
          model SDKs' image, audio, embedding and moderation endpoints, as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/not_followed.rs",
+        "the model call-site extractor's tests (#725): client-source fixtures that call a model \
+         API with plain HTTP, to hold the list of what the map does not follow true; read as text",
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (

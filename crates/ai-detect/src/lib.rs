@@ -73,6 +73,40 @@ pub enum AiSignalKind {
     ProviderHost,
 }
 
+impl AiSignalKind {
+    /// Every kind of signal this build's detection looks for, in the order signals are listed.
+    /// Stack detection records it with each repo (`RepoStack::ai_signals_checked` in the server),
+    /// so the AI coverage statement (#725) names the signals that were checked from the run's own
+    /// record, and a run saved by a build that checked fewer says fewer.
+    pub const CHECKED: [AiSignalKind; 4] = [
+        AiSignalKind::Dependency,
+        AiSignalKind::DevDependency,
+        AiSignalKind::DenoImport,
+        AiSignalKind::ProviderHost,
+    ];
+
+    /// What detection looks for under this kind, in plain words for the AI coverage statement
+    /// (#725): "AI libraries named in dependency files".
+    pub fn checked_text(self) -> &'static str {
+        match self {
+            AiSignalKind::Dependency => "AI libraries named in dependency files",
+            AiSignalKind::DevDependency => "AI libraries named as dev dependencies",
+            AiSignalKind::DenoImport => "model SDK imports in Deno code",
+            AiSignalKind::ProviderHost => "calls to known model provider hosts",
+        }
+    }
+}
+
+/// What the signals above do not detect, in plain words for the AI coverage statement (#725): a
+/// repo whose AI use is only of these kinds reads "No AI use found", so the statement names them
+/// beside the signals checked. `tests/checked.rs` proves each line against [`ai_signals`].
+pub const NOT_DETECTED: &[&str] = &[
+    "a model reached through a host the provider table does not list",
+    "an AI library imported in source with no dependency file entry",
+    "an AI library named only in a Gradle version catalog",
+    "a provider host named only in a shell script, notebook, YAML or .env file",
+];
+
 /// One library (or specifier or host) found in a file, with its kind.
 type Found = (String, AiSignalKind);
 
