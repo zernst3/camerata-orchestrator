@@ -99,8 +99,8 @@ libgtk-3-dev` shows a candidate). When it is not, it updates again, up to three 
 10 seconds apart, and then fails with a message that names the runner fault. A failed install
 gets one more try after a fresh update. Nothing is skipped: the install always runs, and the
 job fails when it cannot. `scripts/test-ci-apt-deps.sh` tests each path with `sudo`, `apt-get`
-and `apt-cache` stubbed on `PATH` (no network, nothing installed); it is a local test, not a
-CI step.
+and `apt-cache` stubbed on `PATH` (no network, nothing installed); the "Script tests" job
+runs it with the other script tests.
 
 ## Measured (Linux, 4 cores, same commit, binaries already built)
 
