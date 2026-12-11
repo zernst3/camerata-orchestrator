@@ -1004,6 +1004,21 @@ mod tests {
         .await;
         assert_eq!(asks.get(), 3, "kept asking while it ran");
 
+        // A stopped job reads `stopping` while its run still holds the lock (#947): the wait goes
+        // on through it and ends at `cancelled`.
+        let asks = Cell::new(0u32);
+        wait_until_job_ends(
+            || {
+                asks.set(asks.get() + 1);
+                let state = ["running", "stopping", "stopping", "cancelled"]
+                    [(asks.get() as usize - 1).min(3)];
+                async move { Some(state.to_string()) }
+            },
+            || async {},
+        )
+        .await;
+        assert_eq!(asks.get(), 4, "kept asking while the job was stopping");
+
         let asks = Cell::new(0u32);
         wait_until_job_ends(
             || {
