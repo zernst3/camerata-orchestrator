@@ -1,6 +1,7 @@
 //! The projects home: project gate, home nav, project list, and export/import/delete.
 
 use super::*;
+use camerata_api_types::limits::ImportedLimits;
 
 /// Which surface the projects-home navbar is showing. The home screen exposes only the
 /// project-INDEPENDENT surfaces (Docs + global Settings) alongside the project list, so docs and
@@ -66,8 +67,9 @@ async fn export_project_json(id: &str, name: &str) -> ExportOutcome {
 #[derive(Clone, PartialEq)]
 pub(super) enum ImportResult {
     /// The project was created or silently overwritten; the returned project is active.
-    /// Boxed: `ProjectView` is far larger than every other variant.
-    Imported(Box<ProjectView>),
+    /// Boxed: `ProjectView` is far larger than every other variant. Carries what the import did
+    /// with the Run limits in the file (#877), when the server said.
+    Imported(Box<ProjectView>, Option<ImportedLimits>),
     /// A project with the same name already exists; the user must confirm before we overwrite.
     /// Holds the name for display and the raw JSON body to re-POST with `overwrite: true`.
     Conflict { name: String, payload: String },
@@ -78,6 +80,18 @@ pub(super) enum ImportResult {
     Failed,
     /// The user dismissed the file picker; no error, nothing to report.
     Cancelled,
+}
+
+/// The toast after an import: that it is done, the Run limits it brought in and the ones each
+/// machine keeps (#877), and what to do next.
+pub(super) fn imported_toast(limits: Option<&ImportedLimits>) -> String {
+    match limits {
+        Some(limits) => format!(
+            "Imported. {} Resolve the repo paths in the Rules view.",
+            limits.summary()
+        ),
+        None => "Imported. Resolve the repo paths in the Rules view.".to_string(),
+    }
 }
 
 /// Remove a project from the list by id. This does not delete its data: the server refuses
@@ -170,7 +184,12 @@ pub(super) async fn import_project_payload(payload: &str, overwrite: bool) -> Im
         }
     } else if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
         match serde_json::from_value::<ProjectView>(v.get("project").cloned().unwrap_or_default()) {
-            Ok(p) => ImportResult::Imported(Box::new(p)),
+            Ok(p) => ImportResult::Imported(
+                Box::new(p),
+                v.get("limits")
+                    .cloned()
+                    .and_then(|l| serde_json::from_value::<ImportedLimits>(l).ok()),
+            ),
             Err(_) => ImportResult::Failed,
         }
     } else {
@@ -262,6 +281,7 @@ pub(super) fn ProjectsHome() -> Element {
     let mut pending_import_overwrite = use_signal(|| Option::<(String, String)>::None);
     // A variable, not a literal, so the attribute is set at run time (tests find it).
     let import_mark = "import-project";
+    let overwrite_mark = "import-overwrite";
     // True when the just-opened project has an in-progress onboarding draft: show the
     // "continue or start over" prompt before entering (the project is already active on
     // the server, so the draft endpoints are scoped to it).
@@ -302,16 +322,17 @@ pub(super) fn ProjectsHome() -> Element {
                                 }
                                 button {
                                     class: "btn-edit-sm pg-btn-danger",
+                                    "data-test": overwrite_mark,
                                     onclick: move |_| {
                                         pending_import_overwrite.set(None);
                                         let payload = conflict_payload.clone();
                                         spawn(async move {
                                             match import_project_payload(&payload, true).await {
-                                                ImportResult::Imported(p) => {
+                                                ImportResult::Imported(p, limits) => {
                                                     // Set the imported project active so the
                                                     // cockpit and chat ground on it.
                                                     let _ = set_active_project(&p.id).await;
-                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Imported. Resolve the repo paths in the Rules view.");
+                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, imported_toast(limits.as_ref()));
                                                     refresh += 1;
                                                     screen.set(CockpitScreen::InProject);
                                                 }
@@ -566,11 +587,11 @@ pub(super) fn ProjectsHome() -> Element {
                         onclick: move |_| {
                             spawn(async move {
                                 match import_project_json().await {
-                                    ImportResult::Imported(p) => {
+                                    ImportResult::Imported(p, limits) => {
                                         // Set the imported project active so the cockpit and
                                         // chat ground on it (mirrors the "Open" button path).
                                         let _ = set_active_project(&p.id).await;
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Imported. Resolve the repo paths in the Rules view.");
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, imported_toast(limits.as_ref()));
                                         refresh += 1;
                                         screen.set(CockpitScreen::InProject);
                                     }
@@ -589,6 +610,11 @@ pub(super) fn ProjectsHome() -> Element {
                         },
                         "Import project (JSON)…"
                     }
+                }
+
+                // Saved command line runs no project lists (#906), with their Delete source.
+                super::outside_runs::OutsideRunsPanel {
+                    projects: list.iter().map(|p| (p.id.clone(), p.name.clone())).collect::<Vec<_>>(),
                 }
             }
         }

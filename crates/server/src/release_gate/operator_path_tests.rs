@@ -261,6 +261,7 @@ async fn the_product_export_route_refuses_a_report_that_names_the_workspace_fold
     let response = crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(project.id.clone()),
+        axum::extract::Query(Default::default()),
         axum::Json(crate::AuditReportReq {
             dispositions: HashMap::new(),
             options: ReportOptions::default(),

@@ -16,7 +16,9 @@
 //!
 //! Request and response types are in `camerata_api_types::review_view`, shared with the UI. Every
 //! view is composed from the reviewed report by [`crate::review_view::ReviewComposer`]; a handler
-//! only loads the inputs. A `run_id` query that is not the latest inspection answers 409
+//! only loads the inputs. Every route takes an `inspection` query (#790): without it the latest
+//! inspection is served, with it the inspection it names; an earlier one is read only
+//! ([`crate::served_inspection`]). A `run_id` query that is not the inspection served answers 409
 //! `run_changed`, so a screen never mixes two runs.
 
 use std::collections::HashMap;
@@ -38,6 +40,7 @@ use serde::Deserialize;
 use crate::inspections::InspectionEntry;
 use crate::review_tree::KeyLink;
 use crate::review_view::{decode_cursor, ReviewComposer, ReviewInputs};
+use crate::served_inspection::{served, writable, InspectionQuery};
 use crate::AppState;
 
 /// The review routes, for the router to merge in.
@@ -170,30 +173,36 @@ fn moved_sites(
     (links, moved)
 }
 
-/// Load what the views are composed from and run `compose` on it. Refuses with the route's
-/// answer when the project, a store or the inspection is not there, or `run_id` is not the latest.
+/// Load what the views are composed from and run `compose` on it, with whether the inspection
+/// served is an earlier one. Refuses with the route's answer when the project, a store or the
+/// inspection is not there, or `run_id` is not the inspection served.
 async fn with_composer(
     state: &AppState,
     id: &str,
     run_id: Option<&str>,
-    compose: impl FnOnce(&ReviewComposer<'_>) -> Response,
+    inspection: Option<&str>,
+    compose: impl FnOnce(&ReviewComposer<'_>, bool) -> Response,
 ) -> Response {
-    let corpus = load_review_corpus(state, id).await;
-    with_composer_using(state, id, run_id, corpus.as_ref(), compose)
+    // The rules the served inspection ran with; an unknown id is refused below.
+    let corpus = match served(state, id, inspection) {
+        Ok(Some(s)) => load_review_corpus(state, id, &s.entry),
+        _ => None,
+    };
+    with_composer_using(state, id, run_id, inspection, corpus.as_ref(), compose)
 }
 
-/// The rules the review screens, the decision routes and the release gate read for project
-/// `id`'s current inspection: the rules it ran with (its run's snapshot, #560), never the live
-/// library. The rule's bounds ride on each row, and an inspection without verified rules shows
-/// none (its export refuses with the reason). One loader, so the screens, the routes and the
-/// release gate agree on which rows are critical at export (#611).
-pub(crate) async fn load_review_corpus(
+/// The rules the review screens, the decision routes and the release gate read for the
+/// inspection `shown` of project `id` (the current one, or an earlier one opened by its id,
+/// #790): the rules it ran with (its run's snapshot, #560), never the live library. The rule's
+/// bounds ride on each row, and an inspection without verified rules shows none (its export
+/// refuses with the reason). One loader, so the screens, the routes and the release gate agree on
+/// which rows are critical at export (#611).
+pub(crate) fn load_review_corpus(
     state: &AppState,
     id: &str,
+    shown: &InspectionEntry,
 ) -> Option<camerata_rules::RuleSet> {
-    state.inspections.latest(id).and_then(|latest| {
-        crate::export_rules::rules_for_review(state, id, latest.report.run_id.as_deref())
-    })
+    crate::export_rules::rules_for_review(state, id, shown.report.run_id.as_deref())
 }
 
 /// What is wrong with the rules an inspection ran with, in plain words for the reviewer.
@@ -293,37 +302,47 @@ fn with_composer_using(
     state: &AppState,
     id: &str,
     run_id: Option<&str>,
+    inspection: Option<&str>,
     corpus: Option<&camerata_rules::RuleSet>,
-    compose: impl FnOnce(&ReviewComposer<'_>) -> Response,
+    compose: impl FnOnce(&ReviewComposer<'_>, bool) -> Response,
 ) -> Response {
     let project = match guard(state, id) {
         Ok(p) => p,
         Err(r) => return r,
     };
-    let Some(latest) = state.inspections.latest(id) else {
-        return no_inspection();
+    let shown = match served(state, id, inspection) {
+        Ok(Some(s)) => s,
+        Ok(None) => return no_inspection(),
+        Err(r) => return r,
     };
+    let earlier = shown.earlier;
+    let shown = shown.entry;
     if let Some(wanted) = run_id.filter(|r| !r.is_empty()) {
-        if wanted != latest.id {
-            return refusal(
-                StatusCode::CONFLICT,
-                "run_changed",
+        if wanted != shown.id {
+            let message = if earlier {
+                format!(
+                    "This screen is showing inspection {wanted}, and this request is for {}. \
+                     Reload.",
+                    shown.id
+                )
+            } else {
                 format!(
                     "This screen is showing inspection {wanted}, and the latest is {}. Reload.",
-                    latest.id
-                ),
-            );
+                    shown.id
+                )
+            };
+            return refusal(StatusCode::CONFLICT, "run_changed", message);
         }
     }
-    let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
+    let (_, reviewed) = crate::edits::routes::review_of(state, id, &shown);
     let edits = state.edits.active(id);
     // The verdicts in force for this run: its own, and an earlier run's No that nothing here has
     // answered (marked `carried_from`), so the lane shows the card as the No it still is.
-    let verdicts = state.engine_check.verdicts_in_force(id, &latest.id);
-    let (links, moved) = moved_sites(state, id, &latest);
-    let second_look = state.engine_check.second_look(id, &latest.id);
+    let verdicts = state.engine_check.verdicts_in_force(id, &shown.id);
+    let (links, moved) = moved_sites(state, id, &shown);
+    let second_look = state.engine_check.second_look(id, &shown.id);
     let inputs = ReviewInputs {
-        run_id: &latest.id,
+        run_id: &shown.id,
         engine_version: env!("CARGO_PKG_VERSION"),
         reviewed: &reviewed,
         edits: &edits,
@@ -338,11 +357,16 @@ fn with_composer_using(
         corpus,
     };
     let composer = ReviewComposer::new(&inputs);
-    let response = compose(&composer);
-    // Rows the second look drew now are recorded, so they stay drawn.
-    let added = composer.second_look_added();
+    let response = compose(&composer, earlier);
+    // Rows the second look drew now are recorded, so they stay drawn. Never on an earlier
+    // inspection: it is read only, and reading it writes nothing (#790).
+    let added = if earlier {
+        Vec::new()
+    } else {
+        composer.second_look_added()
+    };
     if !added.is_empty() {
-        if let Err(e) = state.engine_check.add_second_look(id, &latest.id, &added) {
+        if let Err(e) = state.engine_check.add_second_look(id, &shown.id, &added) {
             tracing::warn!(error = %e, "could not record the second look's draw");
         }
     }
@@ -353,6 +377,9 @@ fn with_composer_using(
 pub(crate) struct RunQuery {
     #[serde(default)]
     run_id: Option<String>,
+    /// The inspection to serve; none is the latest (#790).
+    #[serde(default)]
+    inspection: Option<String>,
 }
 
 /// `GET /api/projects/:id/review`.
@@ -362,9 +389,17 @@ pub(crate) async fn get_shell(
     Query(q): Query<RunQuery>,
 ) -> Response {
     // The held counts read the rows a rule raises to critical at export, so the corpus is loaded.
-    with_composer(&state, &id, q.run_id.as_deref(), |c| {
-        Json(c.shell()).into_response()
-    })
+    with_composer(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        |c, earlier| {
+            let mut shell = c.shell();
+            shell.read_only = earlier;
+            Json(shell).into_response()
+        },
+    )
     .await
 }
 
@@ -374,9 +409,13 @@ pub(crate) async fn get_tree(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer(&state, &id, q.run_id.as_deref(), |c| {
-        Json(c.tree()).into_response()
-    })
+    with_composer(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        |c, _| Json(c.tree()).into_response(),
+    )
     .await
 }
 
@@ -384,6 +423,8 @@ pub(crate) async fn get_tree(
 pub(crate) struct SitesQuery {
     #[serde(default)]
     run_id: Option<String>,
+    #[serde(default)]
+    inspection: Option<String>,
     node: String,
     #[serde(default)]
     cursor: Option<String>,
@@ -407,8 +448,12 @@ pub(crate) async fn get_sites(
             "The cursor is not one this server returned. Start again from the first page.",
         );
     }
-    with_composer(&state, &id, q.run_id.as_deref(), |c| {
-        match c.sites_page(
+    with_composer(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        |c, _| match c.sites_page(
             &q.node,
             q.cursor.as_deref(),
             q.limit.unwrap_or(SITES_PAGE_SIZE),
@@ -419,8 +464,8 @@ pub(crate) async fn get_sites(
                 "unknown_node",
                 format!("The tree has no node {}.", q.node),
             ),
-        }
-    })
+        },
+    )
     .await
 }
 
@@ -428,6 +473,8 @@ pub(crate) async fn get_sites(
 pub(crate) struct QueueQuery {
     #[serde(default)]
     run_id: Option<String>,
+    #[serde(default)]
+    inspection: Option<String>,
     /// A view flag: list the candidates below the line. Writes nothing.
     #[serde(default)]
     show_below: bool,
@@ -443,14 +490,20 @@ pub(crate) async fn get_queue(
     Path(id): Path<String>,
     Query(q): Query<QueueQuery>,
 ) -> Response {
-    with_composer(&state, &id, q.run_id.as_deref(), |c| {
-        Json(c.queue(
-            q.show_below,
-            q.below_offset,
-            q.below_limit.unwrap_or(QUEUE_BELOW_PAGE_SIZE),
-        ))
-        .into_response()
-    })
+    with_composer(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        |c, _| {
+            Json(c.queue(
+                q.show_below,
+                q.below_offset,
+                q.below_limit.unwrap_or(QUEUE_BELOW_PAGE_SIZE),
+            ))
+            .into_response()
+        },
+    )
     .await
 }
 
@@ -460,9 +513,13 @@ pub(crate) async fn get_engine_check(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer(&state, &id, q.run_id.as_deref(), |c| {
-        Json(c.engine_check()).into_response()
-    })
+    with_composer(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        |c, _| Json(c.engine_check()).into_response(),
+    )
     .await
 }
 
@@ -470,16 +527,20 @@ pub(crate) async fn get_engine_check(
 pub(crate) async fn post_engine_check_verdict(
     State(state): State<AppState>,
     Path((id, key)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<EngineCheckVerdictReq>,
 ) -> Response {
     if let Err(r) = guard(&state, &id) {
+        return r;
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
         return r;
     }
     let Some(latest) = state.inspections.latest(&id) else {
         return no_inspection();
     };
     // Only a row of the sample can be judged, and with an answer its card takes.
-    let lane_has_it = with_composer_using(&state, &id, Some(&latest.id), None, |c| {
+    let lane_has_it = with_composer_using(&state, &id, Some(&latest.id), None, None, |c, _| {
         let lane = c.engine_check();
         let Some(card) = lane.cards.iter().find(|card| card.site.site_key == key) else {
             return refusal(
@@ -525,16 +586,24 @@ pub(crate) async fn get_export_gate(
     // The panel lists the rows the gate holds, including rows a rule raises to critical at export.
     // A screen's group action reads this list to leave those rows alone, so a corpus that did not
     // read in full is reported on the gate itself and the screen waits.
-    let latest_run = state
-        .inspections
-        .latest(&id)
-        .and_then(|latest| latest.report.run_id);
-    let (corpus, problem) = load_review_corpus_checked(&state, &id, latest_run.as_deref()).await;
-    with_composer_using(&state, &id, q.run_id.as_deref(), corpus.as_ref(), |c| {
-        let mut gate = c.export_gate();
-        gate.corpus_problem = problem;
-        Json(gate).into_response()
-    })
+    let shown_run = match served(&state, &id, q.inspection.as_deref()) {
+        Ok(Some(shown)) => shown.entry.report.run_id,
+        // An unknown id is refused below, before anything is composed.
+        _ => None,
+    };
+    let (corpus, problem) = load_review_corpus_checked(&state, &id, shown_run.as_deref()).await;
+    with_composer_using(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        corpus.as_ref(),
+        |c, _| {
+            let mut gate = c.export_gate();
+            gate.corpus_problem = problem;
+            Json(gate).into_response()
+        },
+    )
 }
 
 /// `GET /api/projects/:id/review/tasks` (#936): the Tasks the client package draws and the Task
@@ -561,9 +630,14 @@ pub(crate) async fn get_settings(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer_using(&state, &id, q.run_id.as_deref(), None, |c| {
-        Json(c.settings()).into_response()
-    })
+    with_composer_using(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        None,
+        |c, _| Json(c.settings()).into_response(),
+    )
 }
 
 fn invalid_setting(message: impl Into<String>) -> Response {
@@ -600,20 +674,25 @@ fn check_budget_req(req: &EscalationBudgetReq) -> Result<(), Response> {
     Ok(())
 }
 
-/// The line before and after `req`, from the latest inspection when there is one, and from the
-/// settings alone (no candidates) when there is not.
+/// The line before and after `req`, from the inspection served (the latest without an id) when
+/// there is one, and from the settings alone (no candidates) when there is not.
 fn budget_outcome_for(
     state: &AppState,
     id: &str,
+    inspection: Option<&str>,
     project: &crate::project::Project,
     req: &EscalationBudgetReq,
     applied: bool,
 ) -> Response {
-    if state.inspections.latest(id).is_some() {
-        // The line has nothing to say about a rule's severity, so it reads no corpus.
-        return with_composer_using(state, id, None, None, |c| {
-            Json(c.budget_outcome(req, applied)).into_response()
-        });
+    match served(state, id, inspection) {
+        Err(r) => return r,
+        Ok(Some(_)) => {
+            // The line has nothing to say about a rule's severity, so it reads no corpus.
+            return with_composer_using(state, id, None, inspection, None, |c, _| {
+                Json(c.budget_outcome(req, applied)).into_response()
+            });
+        }
+        Ok(None) => {}
     }
     let before = EscalationBudget::compute(
         project.review.escalation_rate_per_kloc,
@@ -636,6 +715,7 @@ fn budget_outcome_for(
 pub(crate) async fn preview_escalation_budget(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<EscalationBudgetReq>,
 ) -> Response {
     let project = match guard(&state, &id) {
@@ -645,7 +725,7 @@ pub(crate) async fn preview_escalation_budget(
     if let Err(r) = check_budget_req(&req) {
         return r;
     }
-    budget_outcome_for(&state, &id, &project, &req, false)
+    budget_outcome_for(&state, &id, q.id(), &project, &req, false)
 }
 
 /// `POST /api/projects/:id/escalation-budget`: save the rate, floor and over-budget reasons. The
@@ -653,17 +733,22 @@ pub(crate) async fn preview_escalation_budget(
 pub(crate) async fn set_escalation_budget(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<EscalationBudgetReq>,
 ) -> Response {
     let project = match guard(&state, &id) {
         Ok(p) => p,
         Err(r) => return r,
     };
+    // The line re-marks every inspection's review, so a screen on an earlier one changes nothing.
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
+    }
     if let Err(r) = check_budget_req(&req) {
         return r;
     }
     // The outcome is worked out against the settings as they stand BEFORE the write.
-    let outcome = budget_outcome_for(&state, &id, &project, &req, true);
+    let outcome = budget_outcome_for(&state, &id, None, &project, &req, true);
     let settings = ReviewSettings {
         escalation_rate_per_kloc: req.rate_per_kloc,
         escalation_floor: req.floor,
@@ -681,12 +766,16 @@ pub(crate) async fn set_escalation_budget(
 pub(crate) async fn set_sample_size(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<SampleSizeReq>,
 ) -> Response {
     let project = match guard(&state, &id) {
         Ok(p) => p,
         Err(r) => return r,
     };
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
+    }
     if req.sample_size_per_run > SAMPLE_SIZE_MAX {
         return invalid_setting(format!(
             "The sample size must be between 0 and {SAMPLE_SIZE_MAX}."

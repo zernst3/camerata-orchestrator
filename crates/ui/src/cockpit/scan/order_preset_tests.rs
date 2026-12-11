@@ -356,6 +356,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
         .mount(&server)
         .await;
     let recorded = |key: &str| DecisionRecorded {
+        replaced: 0,
         decision: Decision {
             ruling_scope: None,
             id: format!("dec-{key}"),
@@ -444,6 +445,7 @@ async fn the_decision_transport_maps_refusals_and_failures_and_stamps_the_run() 
     // A server error is not a refusal: the store is unreachable and the change stays queued.
     let boom = transport
         .post(&camerata_api_types::decisions::NewDecisionReq {
+            replaces: None,
             ruling_scope: None,
             scope: Scope::Site,
             key: "k3".to_string(),
@@ -488,7 +490,7 @@ async fn the_product_export_request_carries_no_review_log() {
         prepared_by: "Me".to_string(),
         ..Default::default()
     };
-    export_product_zip("p1", &dispositions, &options)
+    export_product_zip("p1", None, &dispositions, &options)
         .await
         .expect("the export answers");
     let requests = server.received_requests().await.expect("recorded");

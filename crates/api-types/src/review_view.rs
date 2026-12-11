@@ -47,6 +47,10 @@ pub const SMALL_CATEGORY_DRAWN: usize = 10;
 /// A2). The lane says so when this floor puts the sample above the setting.
 pub const SAMPLE_CATEGORY_FLOOR: usize = 3;
 
+/// What the review says of an earlier inspection opened by its id (#790), and the refusal the
+/// server gives a write to one. The server and the screen share the one sentence.
+pub const EARLIER_INSPECTION_READ_ONLY: &str = "This is an earlier inspection. It is read only.";
+
 // ── Shared pieces ─────────────────────────────────────────────────────────────────────────
 
 /// A chip on a site row (spec section 2). A row lists every marker it has, in the precedence the
@@ -216,6 +220,22 @@ pub struct DecisionView {
     pub needed_me: Option<bool>,
     /// The client's acknowledgement of an Ignored row, once delivered.
     pub confirmed_by_client: Option<ClientAck>,
+    /// The earlier decision this one replaced (#798): a stale decision that was waiting on the
+    /// moved row, or the row's own decision a group decision was applied over. The detail reads
+    /// "Replaces the earlier ...". `None` when it replaced nothing.
+    #[serde(default)]
+    pub replaces: Option<ReplacedDecisionView>,
+}
+
+/// An earlier decision another one replaced, as the detail names it: its state, when, and the
+/// reason in full (blank when none was given).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplacedDecisionView {
+    pub id: String,
+    pub state: DecisionState,
+    pub reason: String,
+    pub decided_at: String,
 }
 
 /// An edit as a screen shows it (spec section 8: edited fields, stale edits).
@@ -639,6 +659,10 @@ pub struct ReviewShellView {
     /// view read the files at these commits and say which one the reviewer is judging.
     #[serde(default)]
     pub audited_shas: std::collections::BTreeMap<String, String>,
+    /// True when this is an earlier inspection of the project, opened by its id (#790): the
+    /// screen shows [`EARLIER_INSPECTION_READ_ONLY`] and the server refuses every write to it.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 // ── Section 5: the tree and its sites ─────────────────────────────────────────────────────

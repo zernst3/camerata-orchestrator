@@ -12,7 +12,7 @@
 use camerata_llm::session_sink::{ModelSession, SessionSink};
 
 use super::guard::{guard, Intent};
-use super::purge::{execute, plan};
+use super::purge::{execute, plan, saved_runs, HeldRuns};
 use super::records::PurgedKind;
 use super::session_list_round2_tests::{session_file, S1, S2};
 use super::test_support::{fixture, REPO};
@@ -52,7 +52,8 @@ async fn a_session_listed_after_the_plan_keeps_the_projects_list_until_it_is_rem
     // on the list before its call, and the call leaves a session file.
     record_on(&list, S2);
     let late = session_file(&fx, "late", S2);
-    let items = execute(&fx.state, &target, purge_plan).await;
+    let mut held = HeldRuns::take(saved_runs(&purge_plan)).expect("no saved run is live");
+    let items = execute(&fx.state, &target, purge_plan, &mut held).await;
 
     assert!(!planned.exists(), "the planned session is removed");
     assert!(late.exists(), "the late session was not planned");

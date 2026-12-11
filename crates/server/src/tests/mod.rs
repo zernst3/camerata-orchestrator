@@ -29,6 +29,7 @@ mod exports_context;
 mod lint_merge_severity;
 mod old_project_defaults;
 mod other_check_row_text;
+mod other_check_row_text_final;
 mod other_check_row_text_repos;
 mod outage_tool_rows;
 mod provisioning_stop_tool_rows;

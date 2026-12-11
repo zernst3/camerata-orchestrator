@@ -181,6 +181,7 @@ fn client_options() -> camerata_server::report_export::ReportOptions {
 /// A group decision on the rule group `group`.
 fn group_decision(group: &str) -> serde_json::Value {
     serde_json::to_value(NewDecisionReq {
+        replaces: None,
         ruling_scope: None,
         scope: Scope::Node(group.to_string()),
         key: String::new(),

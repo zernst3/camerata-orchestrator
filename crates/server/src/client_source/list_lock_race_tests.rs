@@ -368,6 +368,49 @@ async fn a_write_under_way_when_a_runs_delete_reaches_its_list_keeps_it() {
     );
 }
 
+/// The project delete removes each of the project's saved run folders under the run's own lock
+/// (#815) and its session list's lock (#940): a write under way when it reaches a run's list keeps
+/// the list and the run, and deleting again finishes once the late session is removed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_under_way_when_the_project_delete_reaches_a_saved_runs_list_keeps_the_run() {
+    let fx = fixture();
+    let run = put_run(&fx, "run-mmmmmmmmmmmm", Some(&fx.project_id));
+    let planned = session_file(&fx, "planned", S1);
+    let run_dir = list_sessions(&run, &[S1]);
+    let list = crate::session_lists::run_list_path(&run_dir);
+    let req = DeleteAllRequest {
+        confirm: "Acme".to_string(),
+    };
+
+    let write = WriteUnderWay::start(&list, S2);
+    let first = delete_all(&fx.state, &fx.project_id, &req)
+        .await
+        .unwrap_or_else(|r| panic!("the project delete ran: {r:?}"));
+    write.finish().expect("the late write was made");
+
+    assert!(first.partial, "{:?}", first.record.items);
+    assert!(!planned.exists());
+    assert_eq!(
+        listed(&list),
+        [S1, S2],
+        "the run's list is kept, no id lost"
+    );
+    assert!(run.exists(), "the run's record is kept with its list");
+    assert!(
+        first.record.items.iter().any(|i| matches!(&i.outcome,
+            super::PurgeOutcome::Failed { error }
+                if error.contains("started after this delete was planned"))),
+        "{:?}",
+        first.record.items
+    );
+
+    let late = session_file(&fx, "late", S2);
+    let second = delete_all(&fx.state, &fx.project_id, &req).await.unwrap();
+    assert!(!second.partial, "{:?}", second.record.items);
+    assert!(!late.exists(), "the late session's file is removed");
+    assert!(!run_dir.exists(), "and then the run's folder with its list");
+}
+
 /// Fail closed: a delete that cannot take the list's lock keeps the list, and its item reads failed.
 #[tokio::test]
 async fn a_list_whose_lock_cannot_be_taken_is_kept_and_reads_failed() {
