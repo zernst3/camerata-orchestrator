@@ -29,6 +29,21 @@ pub const PROGRAM_GONE_SENTENCE: &str =
     "The entry points at a Camerata program that is no longer there.";
 /// The entry's text is not the text Camerata would install now.
 pub const DIFFERS_SENTENCE: &str = "The entry differs from what Camerata installs.";
+/// The file is what Camerata installs, but launchd does not list the job (#1002): it was booted
+/// out, launchd refused it at login, or the file was copied in by hand.
+pub const NOT_LOADED_SENTENCE: &str = "The entry file is there but launchd is not running it, so \
+     scheduled inspections run only while Camerata is open.";
+/// The file is what Camerata installs, but asking launchd whether it runs the job failed.
+pub const LAUNCHD_UNANSWERED_SENTENCE: &str =
+    "Camerata could not ask launchd whether it is running the entry.";
+
+/// The detail under the row when launchd could not be asked: `launchd did not answer: <why>.`
+pub fn launchd_did_not_answer(reason: &str) -> String {
+    format!(
+        "launchd did not answer: {}.",
+        reason.trim().trim_end_matches('.')
+    )
+}
 
 /// The install dialog's first line.
 pub const DIALOG_INTRO: &str =
@@ -89,6 +104,11 @@ pub enum EntryState {
     ProgramGone,
     /// The file's text is not what Camerata installs now.
     Differs,
+    /// The file is what Camerata installs but launchd does not list the job (#1002).
+    NotLoaded,
+    /// The file is what Camerata installs but launchd could not be asked whether it lists the
+    /// job; [`SchedulerEntryView::launchd_error`] says why.
+    LaunchdUnanswered,
 }
 
 /// The row's status.
@@ -140,7 +160,10 @@ impl EntryState {
             EntryState::NotMac => RowStatus::NotAvailable,
             EntryState::NotInstalled => RowStatus::Warning,
             EntryState::Installed => RowStatus::Pass,
-            EntryState::ProgramGone | EntryState::Differs => RowStatus::Blocked,
+            EntryState::ProgramGone
+            | EntryState::Differs
+            | EntryState::NotLoaded
+            | EntryState::LaunchdUnanswered => RowStatus::Blocked,
         }
     }
 
@@ -152,6 +175,8 @@ impl EntryState {
             EntryState::Installed => installed_sentence(check_interval_minutes),
             EntryState::ProgramGone => PROGRAM_GONE_SENTENCE.to_string(),
             EntryState::Differs => DIFFERS_SENTENCE.to_string(),
+            EntryState::NotLoaded => NOT_LOADED_SENTENCE.to_string(),
+            EntryState::LaunchdUnanswered => LAUNCHD_UNANSWERED_SENTENCE.to_string(),
         }
     }
 
@@ -161,7 +186,10 @@ impl EntryState {
             EntryState::NotMac => &[],
             EntryState::NotInstalled => &[RowButton::Install],
             EntryState::Installed => &[RowButton::Show, RowButton::Remove],
-            EntryState::ProgramGone | EntryState::Differs => {
+            EntryState::ProgramGone
+            | EntryState::Differs
+            | EntryState::NotLoaded
+            | EntryState::LaunchdUnanswered => {
                 &[RowButton::Show, RowButton::Reinstall, RowButton::Remove]
             }
         }
@@ -188,6 +216,10 @@ pub struct SchedulerEntryView {
     pub on_disk_text: Option<String>,
     /// Why the file on disk could not be read, as a sentence.
     pub read_error: Option<String>,
+    /// Why launchd could not be asked whether it runs the entry, as a sentence
+    /// ([`launchd_did_not_answer`]). Set only with [`EntryState::LaunchdUnanswered`].
+    #[serde(default)]
+    pub launchd_error: Option<String>,
     /// The check interval the entry runs at.
     pub check_interval_minutes: u32,
     /// The log file the entry's output goes to.

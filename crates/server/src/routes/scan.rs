@@ -174,7 +174,7 @@ pub(crate) async fn onboard_scan(
         return Json(client_lock_blocked_report(&repos, why));
     }
     // Local-first: scan reads the repos' local working trees, not GitHub. No token needed.
-    // While it reads them, deleting that source is refused rather than raced (see `onboard_audit`).
+    // While it reads them, deleting that source is refused rather than raced (as for a job).
     let _scan_claim = state
         .projects
         .active()
@@ -211,8 +211,8 @@ pub(crate) async fn onboard_scan(
         report.note_repo_not_inspected(spec, why, &[], None);
     }
     // Populate the per-project last-scan store so the chat assistant sees deterministic
-    // results immediately. The async audit path (`onboard_audit_start`) and the sync audit
-    // (`onboard_audit`) already do this; without it here, a floor-only `/api/onboard/scan`
+    // results immediately. The async audit path (`onboard_audit_start`) already does
+    // this; without it here, a floor-only `/api/onboard/scan`
     // leaves `last_scan` empty and the chat shows "no scan results yet". Fail-soft, keyed by
     // the active project (the same id `active_project_context` reads).
     if let Some(id) = state.projects.active().map(|p| p.id) {
@@ -358,8 +358,8 @@ pub(crate) const SCAN_AUDIT_KEY: &str = "scan-audit";
 /// non-empty list, before any model call and before a run record exists. A plan passes it to the
 /// same check, so it says the run would not start.
 ///
-/// `pub`: also called directly by `camerata inspect` (the headless CLI, mirroring
-/// `onboard_audit`'s own pipeline so the two never drift — see
+/// `pub`: also called directly by `camerata inspect` (the headless CLI, mirroring the app's
+/// scan job (`start_audit_job`) so the two never drift; see
 /// `crates/cli/src/inspect_cmd.rs`).
 pub async fn split_scannable_rules(
     selected: Vec<crate::onboard::SelectedRule>,
@@ -547,9 +547,9 @@ pub const RULE_LIBRARY_REFUSAL_PREFIX: &str =
 
 /// #816: an inspection run that was not started because its rule library did not load in full.
 ///
-/// Every start path (the app's synchronous and job routes, the job route also serving the resume,
-/// restart and rescan; the command line's `inspect`, `--recheck-saved` and `repeatability`)
-/// asks [`refuse_short_rule_library`] right after it loads the library with
+/// Every start path (the app's job route, also serving the resume, restart and rescan; the
+/// command line's `inspect`, `--recheck-saved` and `repeatability`) asks
+/// [`refuse_short_rule_library`] right after it loads the library with
 /// [`load_corpus_for_scan`], before any model call and before a run record exists. A run on a
 /// short library could never be exported (#628), so it would only spend time and money.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

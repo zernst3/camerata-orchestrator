@@ -18,11 +18,12 @@
 //! [`Expected::direct`] is the scripted answer to the direct question about an original critical or
 //! high problem (#424).
 //!
-//! **The expected statuses are a draft.** They apply the definitions in #429's design (Fixed,
+//! **The expected statuses are a draft.** They apply the definitions #429 drafted (Fixed,
 //! Still open, Moved, New, Returned, Not re-inspected, plus the holds that need the owner) and the
 //! scope rule of #264 (a re-inspection reads the changed files and the files that hold an original
-//! critical or high problem). #428 and #429 own those rules; when one of them settles a case
-//! differently, it corrects the manifest here in the same change.
+//! critical or high problem). #428 and #429 closed as not planned, so #394, the first caller of
+//! the diff map, owns those rules now; when it settles a case differently, it corrects the
+//! manifest here in the same change.
 //!
 //! Every git command runs with the ambient variables that redirect git removed and no system or
 //! global git configuration read, so a developer's own settings (`diff.renames`, `core.autocrlf`,
@@ -186,8 +187,8 @@ pub struct Place {
     pub code: &'static str,
 }
 
-/// A status a re-inspection gives a problem, in #429's vocabulary ("Returned" is the PO's word for
-/// #429's "regressed").
+/// A status a re-inspection gives a problem, in the vocabulary #429 drafted and #394 now owns
+/// ("Returned" is the PO's word for "regressed").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpectedStatus {
     Fixed,

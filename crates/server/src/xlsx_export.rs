@@ -253,6 +253,12 @@ pub struct FindingRow {
     /// loses a location. Serialized into `json/inspection.json` and listed in the workbook's "Also found
     /// at" column when the source cited another line.
     flagged_by: Vec<crate::review_tree::FlaggedBy>,
+    /// The library rule each made-up id merged into this row (an absorbed site, a collapsed
+    /// source or a demoted match) was fitted to, by made-up id (#742). Such a place counts under
+    /// the library rule, as the made-up id's own rows do. Not exported: `json/inspection.json`
+    /// keeps the ids as they were flagged.
+    #[serde(skip)]
+    absorbed_fits: std::collections::BTreeMap<String, String>,
     /// The row's own place from the RAW finding (the `snippet` above is capped for the
     /// workbook, which would tell a line-0 row apart from its own absorbed member wrongly).
     /// Not exported.
@@ -517,6 +523,9 @@ fn partition_rows_for(
             report.ledger.duplicate_checks(),
         )
     });
+    // The run's rule fits, so a made-up id merged into another row counts under its library
+    // rule (#742).
+    let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
     let mut rows = Vec::new();
     let mut dep_rows = Vec::new();
     // The repos that flag a credential under the same name, for the display-only note on each
@@ -800,6 +809,7 @@ fn partition_rows_for(
             held: held_reasons(f),
             also_locations: f.also_locations.clone(),
             flagged_by: f.flagged_by.clone(),
+            absorbed_fits: crate::rule_fit::absorbed_fits(f, &fits),
             place: f.place(),
             site_count: f.distinct_site_count(),
             kind: camerata_api_types::audit::KindOnWire(f.kind.clone()),
@@ -1352,6 +1362,24 @@ impl FindingRow {
     pub(crate) fn fitted_from(&self) -> Option<&str> {
         (!self.fitted_rule_id.is_empty()).then_some(self.rule_id.as_str())
     }
+
+    /// The rule `id`, one of the ids of this row (its own or one merged into it), counts under:
+    /// the library rule a made-up id was fitted to (#696, #742), else `id` itself.
+    pub(crate) fn counted_id_of<'a>(&'a self, id: &'a str) -> &'a str {
+        if id == self.rule_id {
+            return self.counted_rule_id();
+        }
+        self.absorbed_fits.get(id).map_or(id, String::as_str)
+    }
+
+    /// `id` as a Rule ids cell writes it: a made-up id fitted to a library rule is listed under
+    /// that rule, with the made-up id as detail ("LIB (filed by the finder as AI-X)").
+    pub(crate) fn rule_ids_entry(&self, id: &str) -> String {
+        match self.counted_id_of(id) {
+            counted if counted != id => vocabulary::fitted_rule_ids(counted, id),
+            _ => id.to_string(),
+        }
+    }
 }
 
 impl crate::review_tree::PlaceRow for FindingRow {
@@ -1476,10 +1504,21 @@ pub(crate) fn counting_view(
 ) -> CountingView {
     let (all_rows, dep_rows) = partition_rows_for(reviewed, corpus, chosen_options, internal);
     // The Fixes of the plan: those with a place still to change (not ruled out, not accepted),
-    // including those that wait for a decision. The Fix plan sheet and the ticket file are this
-    // same list. One fold of the Fixes serves the plan's set, its severities and the Fixes with
-    // nothing left to do.
+    // including those that wait for a decision. ONE fold of the Fixes, the one list the Fix plan,
+    // the tickets, the Tasks sheet and inspection.json print ([`subgroups::plan_facts`]), serves
+    // the Fixes to do, Fixes by severity and the Tasks (#742): a second fold that keeps the
+    // accepted Fixes could give a Fix another severity or another main rule than the plan prints.
     let to_do = sheets::fixes_with_problems(&all_rows, &dep_rows);
+    let plan_list = subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus);
+    let fix_ids_to_do: std::collections::HashSet<String> =
+        plan_list.iter().map(|g| g.id.clone()).collect();
+    let fix_severities_to_do: Vec<usize> = plan_list
+        .iter()
+        .map(|g| crate::report_export::counts::tier_rank(&g.severity.to_ascii_lowercase()))
+        .collect();
+    // The Fixes with problems and nothing left to do, without folding them: the Fixes of the
+    // review tree with a problem row or an advisory and none still to change. This is the gate's
+    // own reading (`release_gate::counts_check`), over the same Fix list inspection.json carries.
     let has_problem: std::collections::HashSet<String> = all_rows
         .iter()
         .filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings)
@@ -1487,26 +1526,14 @@ pub(crate) fn counting_view(
         .chain(dep_rows.iter().map(|d| d.facts.fix_id.clone()))
         .filter(|id| !id.is_empty())
         .collect();
-    let mut fix_severities_to_do: Vec<usize> = Vec::new();
-    let mut fix_ids_to_do: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut fixes_accepted = 0;
-    let all_fixes = subgroups::fix_facts(reviewed, &all_rows, &dep_rows, corpus, true);
-    for g in &all_fixes {
-        if to_do.contains(&g.id) {
-            fix_severities_to_do.push(crate::report_export::counts::tier_rank(
-                &g.severity.to_ascii_lowercase(),
-            ));
-            fix_ids_to_do.insert(g.id.clone());
-        } else if has_problem.contains(&g.id) {
-            fixes_accepted += 1;
-        }
-    }
+    let report = reviewed.report();
+    let fixes_accepted = crate::review_tree::FixIndex::new(report.tree.as_ref(), &report.findings)
+        .fixes()
+        .iter()
+        .filter(|n| has_problem.contains(&n.id) && !to_do.contains(&n.id))
+        .count();
     // The Tasks of the plan: the one rule ([`tasks::tasks_of`]) over the Fixes to do. Which Fixes
     // share a Task does not depend on their order.
-    // It reads the one list of Fixes of the plan ([`subgroups::plan_facts`]) the tickets, the
-    // Tasks sheet and inspection.json read, so every surface draws the same Tasks: a Fix whose
-    // worst rule group is fully accepted has another main rule in the other list.
-    let plan_list = subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus);
     let plan: Vec<&subgroups::FixFacts> = plan_list.iter().collect();
     let task_facts: Vec<(usize, usize)> = tasks::tasks_of(&plan)
         .iter()
@@ -1622,6 +1649,35 @@ pub(crate) fn review_tasks(
             })
             .collect(),
     }
+}
+
+/// Set this thread's count of folds of the Fixes to zero (tests only).
+#[cfg(test)]
+pub(crate) fn reset_fix_folds() {
+    subgroups::FIX_FOLDS.with(|n| n.set(0));
+}
+
+/// How many times this thread folded the Fixes since [`reset_fix_folds`] (tests only).
+#[cfg(test)]
+pub(crate) fn fix_folds() -> usize {
+    subgroups::FIX_FOLDS.with(std::cell::Cell::get)
+}
+
+/// The severity rank (0 critical to 3 low) of each Fix of the plan, by Fix id, as the Fix plan
+/// prints it (tests only).
+#[cfg(test)]
+pub(crate) fn plan_severity_ranks(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> std::collections::BTreeMap<String, usize> {
+    let (rows, deps) = partition_rows_for(reviewed, corpus, &HashMap::new(), false);
+    subgroups::plan_facts(reviewed, &rows, &deps, corpus)
+        .into_iter()
+        .map(|g| {
+            let rank = crate::report_export::counts::tier_rank(&g.severity.to_ascii_lowercase());
+            (g.id, rank)
+        })
+        .collect()
 }
 
 /// The ONE kind→sheet decision, so no sheet writer re-derives it and two of them can never
