@@ -130,6 +130,14 @@ pub(super) const INVENTORY: &[Entry] = &[
         ),
     },
     Entry {
+        file: "crates/app-core/src/launchd_drift.rs",
+        name: "ESCAPES",
+        class: Class::NotConsoleLimit(
+            "The five XML entities the drift check unescapes when it reads the program path out \
+             of the scheduler entry; a lookup table, not a limit (the name holds CAP).",
+        ),
+    },
+    Entry {
         file: "crates/app-core/src/schedule_history.rs",
         name: "MAX_LEN",
         class: Class::NotConsoleLimit(

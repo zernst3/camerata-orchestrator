@@ -188,9 +188,10 @@ pub fn collect_interest_files(worktree: &Path, globs: &[&str]) -> Vec<(String, S
 
 /// Read the files `checkers` ask for beyond their globs ([`ArchChecker::extra_interest_paths`])
 /// and append those not already in `files`. A path that is absolute, climbs out with `..`, or is
-/// not a plain file inside `worktree` (a symlink, a directory) is skipped: the request comes from
-/// file content, so it is never followed outside the tree. One round: a named file does not name
-/// further files.
+/// not a plain file reached through real folders inside `worktree` ([`reached_without_links`]:
+/// a symlink anywhere on the way, a directory) is skipped: the request comes from file content,
+/// so it is never followed outside the tree, and it reads only what the walk itself could reach.
+/// One round: a named file does not name further files.
 pub fn add_named_files(
     worktree: &Path,
     checkers: &[&dyn ArchChecker],
@@ -202,22 +203,47 @@ pub fn add_named_files(
         .collect();
     wanted.sort_unstable();
     wanted.dedup();
+    let have: std::collections::HashSet<String> = files.iter().map(|(p, _)| p.clone()).collect();
     for rel in wanted {
         let path = Path::new(&rel);
         let plain = path
             .components()
             .all(|c| matches!(c, std::path::Component::Normal(_)));
-        if !plain || rel.is_empty() || files.iter().any(|(p, _)| *p == rel) {
+        if !plain || rel.is_empty() || have.contains(&rel) {
             continue;
         }
-        let full = worktree.join(path);
-        if !std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file()) {
+        if !reached_without_links(worktree, path) {
             continue;
         }
-        if let Ok(bytes) = std::fs::read(&full) {
+        if let Ok(bytes) = std::fs::read(worktree.join(path)) {
             files.push((rel, String::from_utf8_lossy(&bytes).into_owned()));
         }
     }
+}
+
+/// Whether `rel` (plain components only) is a regular file under `worktree` reached through
+/// real folders: each folder on the way is a directory and the last component a file, every one
+/// read with `symlink_metadata`, so no link is followed. With no `..`, no absolute part and no
+/// link on the way, the path cannot resolve outside `worktree`. This is what
+/// [`collect_interest_files`] can reach, so the walk and a request agree.
+fn reached_without_links(worktree: &Path, rel: &Path) -> bool {
+    let mut at = worktree.to_path_buf();
+    let mut parts = rel.components().peekable();
+    while let Some(part) = parts.next() {
+        at.push(part);
+        let Ok(meta) = std::fs::symlink_metadata(&at) else {
+            return false;
+        };
+        let real = if parts.peek().is_some() {
+            meta.is_dir()
+        } else {
+            meta.is_file()
+        };
+        if !real {
+            return false;
+        }
+    }
+    true
 }
 
 fn walk_collect(root: &Path, dir: &Path, globs: &[&str], out: &mut Vec<(String, String)>) {
@@ -776,6 +802,74 @@ mod tests {
         let mut files = Vec::new();
         add_named_files(&root, &[&Greedy], &mut files);
         assert!(files.is_empty(), "{files:?}");
+    }
+
+    /// A path the walk already collected is not read or added a second time.
+    #[test]
+    fn a_named_file_the_walk_already_holds_is_not_added_twice() {
+        let dir = tmpdir();
+        fs::write(dir.path().join("package.json"), "on disk").unwrap();
+        struct Again;
+        impl ArchChecker for Again {
+            fn rule_ids(&self) -> &'static [&'static str] {
+                &["X-1"]
+            }
+            fn interest_globs(&self) -> &'static [&'static str] {
+                &[]
+            }
+            fn check(&self, _: &RepoView<'_>) -> Vec<ArchViolation> {
+                Vec::new()
+            }
+            fn extra_interest_paths(&self, _: &[(String, String)]) -> Vec<String> {
+                vec!["package.json".to_string()]
+            }
+        }
+        let mut files = vec![("package.json".to_string(), "walked".to_string())];
+        add_named_files(dir.path(), &[&Again], &mut files);
+        assert_eq!(files, [("package.json".to_string(), "walked".to_string())]);
+    }
+
+    /// Every folder on the way to a named file is checked, not only the last component: a
+    /// symlinked folder, pointing outside the worktree or inside it, is never read through.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_file_behind_a_symlinked_folder_is_never_read() {
+        let outer = tmpdir();
+        let root = outer.path().join("repo");
+        fs::create_dir_all(root.join("app/real")).unwrap();
+        fs::write(root.join("app/real/index.html"), "inside").unwrap();
+        fs::write(root.join("app/plain.txt"), "plain").unwrap();
+        fs::create_dir_all(outer.path().join("elsewhere")).unwrap();
+        fs::write(outer.path().join("elsewhere/index.html"), "outside").unwrap();
+        std::os::unix::fs::symlink(outer.path().join("elsewhere"), root.join("app/public"))
+            .unwrap();
+        std::os::unix::fs::symlink(root.join("app/real"), root.join("app/alias")).unwrap();
+        std::os::unix::fs::symlink(root.join("app"), root.join("linked")).unwrap();
+        struct Named;
+        impl ArchChecker for Named {
+            fn rule_ids(&self) -> &'static [&'static str] {
+                &["X-1"]
+            }
+            fn interest_globs(&self) -> &'static [&'static str] {
+                &[]
+            }
+            fn check(&self, _: &RepoView<'_>) -> Vec<ArchViolation> {
+                Vec::new()
+            }
+            fn extra_interest_paths(&self, _: &[(String, String)]) -> Vec<String> {
+                vec![
+                    "app/public/index.html".to_string(),
+                    "app/alias/index.html".to_string(),
+                    "linked/plain.txt".to_string(),
+                    "app/plain.txt".to_string(),
+                    "app/real/index.html".to_string(),
+                ]
+            }
+        }
+        let mut files = Vec::new();
+        add_named_files(&root, &[&Named], &mut files);
+        let got: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(got, ["app/plain.txt", "app/real/index.html"]);
     }
 
     #[test]

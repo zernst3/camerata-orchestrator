@@ -1,0 +1,342 @@
+//! #798: a fresh decision on a moved row never retires the stale decision waiting on it
+//! silently. The new record names the one it replaces, the earlier record stays in the file with
+//! its reason, and the detail reads it back.
+
+use axum::http::StatusCode;
+
+use super::tests::{
+    app_with_project, call, ctx, entry_of, node_req, row, rule_node, site_req, to_json,
+};
+use super::*;
+use crate::inspections::InspectionEntry;
+use crate::AppState;
+
+const EARLIER_REASON: &str = "behind the gateway";
+
+// ── the store ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_fresh_decision_names_the_stale_one_it_replaces_and_the_earlier_reason_stays_in_the_file() {
+    let store = DecisionStore::new();
+    let earlier = store
+        .record_site(
+            "p",
+            &site_req("old-key", DecisionState::FalsePositive, EARLIER_REASON),
+            ctx("run-1"),
+        )
+        .unwrap();
+
+    // Confirmed with no reason, as designed, over the stale False positive.
+    let fresh = store
+        .record_site(
+            "p",
+            &NewDecisionReq {
+                replaces: Some(earlier.id.clone()),
+                ..site_req("new-key", DecisionState::Confirmed, "")
+            },
+            ctx("run-2"),
+        )
+        .unwrap();
+    assert_eq!(fresh.replaces.as_deref(), Some(earlier.id.as_str()));
+    assert_eq!(
+        fresh.reason, "",
+        "an empty reason on Confirmed stays allowed"
+    );
+
+    // Nothing drops out: the earlier record is still there, live, with its reason.
+    let all = store.list("p");
+    let kept = all
+        .iter()
+        .find(|d| d.id == earlier.id)
+        .expect("still in the file");
+    assert_eq!(kept.reason, EARLIER_REASON);
+    assert_eq!(kept.state, DecisionState::FalsePositive);
+    assert!(kept.revoked_at.is_none(), "replacing is not revoking");
+}
+
+#[test]
+fn a_link_to_a_record_that_is_not_there_is_refused_and_nothing_is_written() {
+    let store = DecisionStore::new();
+    let refused = store.record_site(
+        "p",
+        &NewDecisionReq {
+            replaces: Some("d-000404".to_string()),
+            ..site_req("new-key", DecisionState::Confirmed, "")
+        },
+        ctx("run-2"),
+    );
+    assert!(
+        matches!(refused, Err(DecisionStoreError::NotFound(_))),
+        "{refused:?}"
+    );
+    assert!(store.list("p").is_empty());
+}
+
+// ── the route ─────────────────────────────────────────────────────────────────────────────
+
+/// A first run with three SEC-1 rows, a decision on the first one, and a rerun where that row
+/// moved a line (new key). Returns the old key, the new key and the earlier decision's id.
+async fn moved_after_a_decision(
+    state: &AppState,
+    app: &axum::Router,
+    pid: &str,
+) -> (String, String, String, InspectionEntry) {
+    let first = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            state,
+            entry_of(
+                pid,
+                vec![
+                    row("SEC-1", "src/a.rs", 10, "let a = secret_a();"),
+                    row("SEC-1", "src/b.rs", 20, "let b = secret_b();"),
+                ],
+                "2026-11-02T10:00:00Z",
+            ),
+        ))
+        .unwrap();
+    let old_key = first
+        .report
+        .findings
+        .iter()
+        .find(|f| f.path == "src/a.rs")
+        .unwrap()
+        .site_key
+        .clone();
+    let (status, body) = call(
+        app,
+        "POST",
+        &format!("/api/projects/{pid}/decisions"),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
+            &old_key,
+            DecisionState::FalsePositive,
+            EARLIER_REASON,
+        ))))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let earlier: DecisionRecorded = serde_json::from_value(body).unwrap();
+
+    let second = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            state,
+            entry_of(
+                pid,
+                vec![
+                    row("SEC-1", "src/a.rs", 11, "let a = secret_a(true);"),
+                    row("SEC-1", "src/b.rs", 20, "let b = secret_b();"),
+                ],
+                "2026-11-03T10:00:00Z",
+            ),
+        ))
+        .unwrap();
+    let new_key = second
+        .report
+        .findings
+        .iter()
+        .find(|f| f.path == "src/a.rs")
+        .unwrap()
+        .site_key
+        .clone();
+    assert_ne!(old_key, new_key, "the row moved");
+    (old_key, new_key, earlier.decision.id, second)
+}
+
+async fn standings(app: &axum::Router, pid: &str) -> DecisionsResp {
+    let (_, body) = call(app, "GET", &format!("/api/projects/{pid}/decisions"), None).await;
+    serde_json::from_value(body).unwrap()
+}
+
+#[tokio::test]
+async fn a_decision_on_a_moved_row_records_what_it_replaces_even_when_the_request_does_not_say() {
+    let (state, app, pid) = app_with_project();
+    let (_, new_key, earlier_id, second) = moved_after_a_decision(&state, &app, &pid).await;
+    let before = standings(&app, &pid).await;
+    let waiting = before.standings.iter().find(|s| s.key == new_key).unwrap();
+    assert_eq!(
+        waiting.stale.as_ref().map(|s| s.decision_id.as_str()),
+        Some(earlier_id.as_str()),
+        "the earlier decision waits on the moved row as a stale one"
+    );
+
+    // An old screen, or any caller that does not name it: the server links it all the same.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/decisions"),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
+            &new_key,
+            DecisionState::Confirmed,
+            "",
+        ))))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let done: DecisionRecorded = serde_json::from_value(body).unwrap();
+    assert_eq!(done.decision.replaces.as_deref(), Some(earlier_id.as_str()));
+    assert_eq!(done.replaced, 1);
+
+    // The earlier record and its reason stay; the stale one no longer shows.
+    let after = standings(&app, &pid).await;
+    let kept = after.decisions.iter().find(|d| d.id == earlier_id).unwrap();
+    assert_eq!(kept.reason, EARLIER_REASON);
+    assert!(kept.revoked_at.is_none());
+    let s = after.standings.iter().find(|s| s.key == new_key).unwrap();
+    assert!(s.stale.is_none() && s.decision.is_some());
+
+    // The detail reads the replaced decision back, its reason in full.
+    let sub = second
+        .report
+        .findings
+        .iter()
+        .find(|f| f.site_key == new_key)
+        .unwrap()
+        .group_path
+        .last()
+        .unwrap()
+        .clone();
+    let (status, body) = call(
+        &app,
+        "GET",
+        &format!("/api/projects/{pid}/review/sites?node={sub}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page: camerata_api_types::review_view::SitesPage = serde_json::from_value(body).unwrap();
+    let r = page.rows.iter().find(|r| r.site_key == new_key).unwrap();
+    let replaced = r
+        .decision
+        .as_ref()
+        .and_then(|d| d.replaces.as_ref())
+        .expect("the row's decision names what it replaced");
+    assert_eq!(replaced.id, earlier_id);
+    assert_eq!(replaced.state, DecisionState::FalsePositive);
+    assert_eq!(replaced.reason, EARLIER_REASON);
+    assert!(r.stale_decision.is_none());
+}
+
+#[tokio::test]
+async fn a_request_that_names_another_stale_decision_is_refused_and_nothing_is_written() {
+    let (state, app, pid) = app_with_project();
+    let (_, new_key, _, _) = moved_after_a_decision(&state, &app, &pid).await;
+    let count = standings(&app, &pid).await.decisions.len();
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/decisions"),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(
+            NewDecisionReq {
+                replaces: Some("d-999999".to_string()),
+                ..site_req(&new_key, DecisionState::Confirmed, "")
+            },
+        )))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "replaces_changed", "{body}");
+    assert_eq!(standings(&app, &pid).await.decisions.len(), count);
+}
+
+#[tokio::test]
+async fn a_request_that_names_the_stale_decision_it_saw_is_recorded_with_it() {
+    let (state, app, pid) = app_with_project();
+    let (_, new_key, earlier_id, _) = moved_after_a_decision(&state, &app, &pid).await;
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/decisions"),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(
+            NewDecisionReq {
+                replaces: Some(earlier_id.clone()),
+                ..site_req(&new_key, DecisionState::TechDebtLater, "")
+            },
+        )))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let done: DecisionRecorded = serde_json::from_value(body).unwrap();
+    assert_eq!(done.decision.replaces, Some(earlier_id));
+}
+
+#[tokio::test]
+async fn a_group_decision_links_each_row_it_writes_over_a_stale_decision() {
+    let (state, app, pid) = app_with_project();
+    let (_, new_key, earlier_id, second) = moved_after_a_decision(&state, &app, &pid).await;
+    let tree = second.report.tree.clone().unwrap();
+    let node = rule_node(&tree, "SEC-1");
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/decisions"),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
+            &node,
+            DecisionState::Confirmed,
+            "both reach the secret store",
+        ))))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let done: DecisionRecorded = serde_json::from_value(body).unwrap();
+    assert_eq!(done.inherited_count, 2);
+    assert_eq!(done.replaced, 1, "one of the two rows had a stale decision");
+
+    let after = standings(&app, &pid).await;
+    let per_site: Vec<&Decision> = after
+        .decisions
+        .iter()
+        .filter(|d| d.inherited_from.as_deref() == Some(done.decision.id.as_str()))
+        .collect();
+    let moved = per_site.iter().find(|d| d.key == new_key).unwrap();
+    assert_eq!(moved.replaces.as_deref(), Some(earlier_id.as_str()));
+    assert!(
+        per_site
+            .iter()
+            .filter(|d| d.key != new_key)
+            .all(|d| d.replaces.is_none()),
+        "a row with nothing waiting replaces nothing"
+    );
+}
+
+/// The merge route writes a Merged-into decision too: on a moved row with a stale decision
+/// waiting it names the one it replaces, as `/decisions` does, and never retires it silently.
+#[tokio::test]
+async fn a_merge_on_a_moved_row_records_the_stale_decision_it_replaces() {
+    let (state, app, pid) = app_with_project();
+    let (_, new_key, earlier_id, second) = moved_after_a_decision(&state, &app, &pid).await;
+    let target = second
+        .report
+        .findings
+        .iter()
+        .find(|f| f.path == "src/b.rs")
+        .unwrap()
+        .site_key
+        .clone();
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/merge"),
+        Some(serde_json::json!({
+            "key": new_key,
+            "target": target,
+            "reason": "the same secret read twice",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let merged: Decision = serde_json::from_value(body).unwrap();
+    assert_eq!(merged.state, DecisionState::MergedInto(target));
+    assert_eq!(
+        merged.replaces.as_deref(),
+        Some(earlier_id.as_str()),
+        "the merge names the stale decision it replaces"
+    );
+
+    // The earlier record and its reason stay in the file; the stale one no longer shows.
+    let after = standings(&app, &pid).await;
+    let kept = after.decisions.iter().find(|d| d.id == earlier_id).unwrap();
+    assert_eq!(kept.reason, EARLIER_REASON);
+    let s = after.standings.iter().find(|s| s.key == new_key).unwrap();
+    assert!(s.stale.is_none(), "{s:?}");
+}

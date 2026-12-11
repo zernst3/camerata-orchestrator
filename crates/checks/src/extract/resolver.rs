@@ -138,6 +138,62 @@ pub fn reachable_from_all<'s>(
     visited
 }
 
+/// The edges [`build_import_graph`] leaves out because the imported NAME is itself a module
+/// file: Rust `use crate::billing;` or `use super::{billing, tax};` (the specifier is the
+/// prefix, `billing` is a name) and Python `from app import money` or `from .pkg import money`
+/// (the specifier is the package, `money` is a name). Each name is joined to its specifier and
+/// resolved by the same per-language rules the graph uses; a name that is not a module file (an
+/// item such as `Invoice`, a function such as `money_total`) resolves to nothing and adds no
+/// edge. The graph itself is left as it is, so the checkers built on it see no new edge.
+/// Read by the re-inspection's importer search (#791), which unions the two.
+pub fn module_name_edges(files: &[(String, String)]) -> Vec<ResolvedImport> {
+    let path_set: HashSet<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    let mut out = Vec::new();
+    for (path, content) in files {
+        let Some(lang) = super::lang_for_path(path) else {
+            continue;
+        };
+        if !matches!(lang, SourceLang::Rust | SourceLang::Python) {
+            continue;
+        }
+        for imp in super::imports(lang, content) {
+            if imp.kind != ImportKind::Named {
+                continue;
+            }
+            for name in &imp.names {
+                let resolved = match lang {
+                    SourceLang::Rust => {
+                        resolve_rust(path, &format!("{}::{name}", imp.specifier), &path_set)
+                    }
+                    // `from . import x` is already the graph's own edge (its specifier is dots
+                    // alone); every other form joins the name to the package.
+                    _ if imp.specifier.chars().all(|c| c == '.') => None,
+                    _ => {
+                        let joined = Import {
+                            specifier: format!("{}.{name}", imp.specifier),
+                            ..imp.clone()
+                        };
+                        resolve_python(path, &joined, &path_set)
+                    }
+                };
+                if let Some(to_file) = resolved {
+                    if to_file == *path {
+                        continue;
+                    }
+                    out.push(ResolvedImport {
+                        from_file: path.clone(),
+                        to_file,
+                        specifier: imp.specifier.clone(),
+                        kind: imp.kind,
+                        line: imp.line,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
 // ─── shared path helpers ────────────────────────────────────────────────────────────────
 
 pub(crate) fn directory_of(path: &str) -> &str {
@@ -532,6 +588,44 @@ mod tests {
             .into_iter()
             .map(|(p, c)| (p.to_string(), c.to_string()))
             .collect()
+    }
+
+    // ── module_name_edges: a module imported by name (#791) ───────────────────
+
+    #[test]
+    fn module_name_edges_resolve_a_module_imported_by_name_and_nothing_else() {
+        let f = files(vec![
+            ("src/billing.rs", "pub struct Invoice;\n"),
+            ("src/billing/tax.rs", "pub fn rate() {}\n"),
+            (
+                "src/report.rs",
+                "use crate::billing;\nuse crate::billing::Invoice;\n",
+            ),
+            ("src/billing/credit.rs", "use super::{tax, Total};\n"),
+            ("shop/__init__.py", ""),
+            ("shop/money.py", "def total(): pass\n"),
+            ("jobs/monthly.py", "from shop import money, total\n"),
+        ]);
+        let mut edges: Vec<(String, String)> = module_name_edges(&f)
+            .into_iter()
+            .map(|e| (e.from_file, e.to_file))
+            .collect();
+        edges.sort();
+        assert_eq!(
+            edges,
+            [
+                ("jobs/monthly.py".to_string(), "shop/money.py".to_string()),
+                (
+                    "src/billing/credit.rs".to_string(),
+                    "src/billing/tax.rs".to_string()
+                ),
+                ("src/report.rs".to_string(), "src/billing.rs".to_string()),
+            ]
+        );
+        // The graph itself is unchanged: `use crate::billing;` is still not one of its edges.
+        assert!(!build_import_graph(&f)
+            .iter()
+            .any(|e| e.from_file == "src/report.rs" && e.specifier == "crate"));
     }
 
     // ── EcmaResolver: the public single-specifier entry point ──────────────────

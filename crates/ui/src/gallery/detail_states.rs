@@ -90,7 +90,12 @@ fn panel_of(id: &str, mode: DetailMode, row: &SiteRow) -> DetailPanel {
             &camerata_ui_core::edits::AddedOutcome::Verified,
         ),
     });
-    DetailPanel { mode, undo, notice }
+    DetailPanel {
+        mode,
+        undo,
+        notice,
+        room: None,
+    }
 }
 
 #[component]

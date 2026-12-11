@@ -160,6 +160,7 @@ async fn product(fx: &Fx) -> Response {
     crate::export_product(
         State(fx.state.clone()),
         Path(fx.project_id.clone()),
+        axum::extract::Query(Default::default()),
         request(),
     )
     .await
@@ -169,13 +170,19 @@ async fn pdf_only(fx: &Fx) -> Response {
     crate::export_audit_report(
         State(fx.state.clone()),
         Path(fx.project_id.clone()),
+        axum::extract::Query(Default::default()),
         request(),
     )
     .await
 }
 
 async fn triage_log(fx: &Fx) -> Response {
-    crate::export_triage_log(State(fx.state.clone()), Path(fx.project_id.clone())).await
+    crate::export_triage_log(
+        State(fx.state.clone()),
+        Path(fx.project_id.clone()),
+        axum::extract::Query(Default::default()),
+    )
+    .await
 }
 
 async fn bytes_of(resp: Response) -> (axum::http::StatusCode, Vec<u8>) {

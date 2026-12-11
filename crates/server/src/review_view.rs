@@ -65,6 +65,8 @@ mod severity_bounds_tests;
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod work_meter;
 
 pub use tree::{decode_cursor, encode_cursor, severity_rank};
 
@@ -428,6 +430,8 @@ impl<'a> ReviewComposer<'a> {
             stale,
             group_reviewed: self.group_reviewed(),
             audited_shas: self.audited_shas(),
+            // The route marks an earlier inspection; the composer cannot tell (#790).
+            read_only: false,
         }
     }
 

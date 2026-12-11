@@ -151,8 +151,10 @@ async fn the_download_calls_the_triage_log_route() {
         .mount(&server)
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let csv = super::fetch_triage_log("p1").await.expect("the CSV");
+    let csv = super::fetch_triage_log("p1", None).await.expect("the CSV");
     assert!(csv.starts_with("INTERNAL operator file."), "{csv}");
-    let refused = super::fetch_triage_log("p2").await.expect_err("a refusal");
+    let refused = super::fetch_triage_log("p2", None)
+        .await
+        .expect_err("a refusal");
     assert_eq!(refused, "No scan results.");
 }

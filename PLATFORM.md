@@ -65,7 +65,7 @@ The fastest way to see it: `cargo run -p camerata-ui` (the Enterprise Cockpit, a
     ▸ CONSOLIDATED SETTINGS: one Settings nav item covering cross-project
       credentials (keychain-backed, masked) + Bombe animation controls, and
       per-project model configuration. The Rules page is rules-only.
-    ▸ 32-member Rust workspace (31 crates and one maintainer tool) · 12,000+
+    ▸ 33-member Rust workspace (32 crates and one maintainer tool) · 12,000+
       tests · governs its OWN source in CI.
     ▸ ADAPTER LADDER: a typed `camerata-client`, a first `camerata-mcp` server (stdio)
       and `camerata` (the CLI) as a real HTTP adapter all drive the same BFF surface
@@ -222,7 +222,7 @@ A compiling, tested, all-Rust workspace, not a design folder.
 
 **Verified at runtime (reproducible from this repository):**
 
-- A **32-member workspace** (31 crates and one maintainer tool, `tools/corpus-verifier`) with **12,000+ automated tests**, `clippy -D warnings` + `unsafe`-forbidden + fmt enforced in CI, governing its OWN source ([`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md)). A named **self-measurement gate** (`./scripts/self-measurement.sh`) runs ahead of the full suite; see [`docs/TECHNICAL.md`](docs/TECHNICAL.md) §6b.
+- A **33-member workspace** (32 crates and one maintainer tool, `tools/corpus-verifier`) with **12,000+ automated tests**, `clippy -D warnings` + `unsafe`-forbidden (outside one pinned, read-only call) + fmt enforced in CI, governing its OWN source ([`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md)). A named **self-measurement gate** (`./scripts/self-measurement.sh`) runs ahead of the full suite; see [`docs/TECHNICAL.md`](docs/TECHNICAL.md) §6b.
 - **The Codebase Inspection, end to end on fixture repositories:** per-repo detection and rule proposal, the agent finder and the engine finder's two-tier audit with calibration and dedup, multi-repo projects, saved runs and resume (a fixed parser reuses saved replies instead of re-paying them), the group reviewer and the person's review with its decision record, plus the client package (PDF, workbook, `json/inspection.json`, `json/decisions.json`, CSV and JSON datasets, import-ready tickets) behind a release gate that refuses a deliverable carrying a secret, a held row without a decision or datasets that disagree (and an export that is refused while any part is unfinished).
 - **Brownfield onboarding, end to end** on fixture repos: the triage tables, Process emitting baseline waivers and GitHub issues and Apply writing the governance branch.
 - **The gate denies a real agent (standalone)** via `camerata live-demo`, with the gateway's verdict and jail tests covered by `cargo test`.
@@ -287,7 +287,7 @@ The inspection commands are under [Run an inspection headless](#run-an-inspectio
 
 ## The crate dependency graph
 
-The real `[dependencies]` graph between the workspace members: 31 crates and one maintainer tool, a strict DAG the compiler enforces (a cycle between crates does not compile). Read it from the bottom up: `camerata-core`, `camerata-api-types` and the other leaf crates depend on nothing in the workspace; checks, agents and the model stack build on them; `camerata-server` is the composition root; `camerata-ui`, `camerata` (the CLI) and `camerata-mcp` are thin binaries on top. The README carries a compact version of this graph.
+The real `[dependencies]` graph between the workspace members: 32 crates and one maintainer tool, a strict DAG the compiler enforces (a cycle between crates does not compile). Read it from the bottom up: `camerata-core`, `camerata-api-types` and the other leaf crates depend on nothing in the workspace; checks, agents and the model stack build on them; `camerata-server` is the composition root; `camerata-ui`, `camerata` (the CLI) and `camerata-mcp` are thin binaries on top. The README carries a compact version of this graph.
 
 The diagram is generated from `cargo metadata`, with one arrow per direct normal dependency, and a test (`crates/rules/tests/docs_crate_graph.rs`) fails when it disagrees with the manifests. Dev-dependencies are not drawn.
 
@@ -322,6 +322,7 @@ graph TD
     scaffold["camerata-scaffold<br/>app skeleton scaffolder"]
     secrets["camerata-secrets<br/>secret detector and redactor"]
     server["camerata-server<br/>Axum server, composition root"]
+    sighup_probe["camerata-sighup-probe<br/>reads SIGHUP's setting, the one unsafe block"]
     source_check["camerata-source-check<br/>rule source freshness"]
     test_env["camerata-test-env<br/>test support only"]
     ui["camerata-ui<br/>Dioxus desktop cockpit"]
@@ -359,6 +360,7 @@ graph TD
     cli --> maintenance
     cli --> rules
     cli --> server
+    cli --> sighup_probe
     cli --> source_check
     cli --> ui_core
     cli --> worktracker
@@ -419,8 +421,9 @@ Notes on reading it:
 - `camerata-ui` does not depend on `camerata-server`: it spawns the `camerata-server` binary as a subprocess.
 - `camerata-check` is the standalone binary that carries the architectural checkers into a client's own CI, with no server in it.
 - `camerata-test-env` is test support only. It is a dev-dependency of the crates that change environment variables in their tests, so it has no arrow here.
+- `camerata-sighup-probe` holds the workspace's one unsafe block: a read-only `sigaction` call the CLI's stop listener uses to see whether SIGHUP was ignored at start. Its own test fails if `unsafe` appears anywhere else.
 - `corpus-verifier` is the maintainer tool that promotes rules from grounded to verified. No app crate depends on it.
-- `camerata-linter-registry`, `camerata-preview`, `camerata-deploy`, `camerata-maintenance` and `camerata-key-reader` have no workspace dependencies. The CLI links `camerata-deploy` and `camerata-maintenance` for the demos.
+- `camerata-linter-registry`, `camerata-preview`, `camerata-deploy`, `camerata-maintenance`, `camerata-key-reader` and `camerata-sighup-probe` have no workspace dependencies. The CLI links `camerata-deploy` and `camerata-maintenance` for the demos.
 
 The crate map and the runtime model are in [`docs/TECHNICAL.md`](docs/TECHNICAL.md) §1.
 

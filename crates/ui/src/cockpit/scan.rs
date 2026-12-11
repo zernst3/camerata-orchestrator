@@ -138,6 +138,8 @@ pub(super) use wire::*;
 #[cfg(test)]
 mod export_dialog_triage_log_box;
 
+#[cfg(test)]
+mod export_panel_inspection_tests;
 /// Held rows live in the triage table; the export panel keeps one line (work order E).
 #[cfg(test)]
 mod held_rows_tests;
@@ -173,6 +175,8 @@ mod pane_render_tests;
 
 #[cfg(test)]
 mod convention_click_tests;
+#[cfg(test)]
+mod deep_report_refusal_tests;
 #[cfg(test)]
 mod delivery_triage_click_tests;
 #[cfg(test)]

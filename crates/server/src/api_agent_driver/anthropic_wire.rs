@@ -289,7 +289,9 @@ async fn call_openrouter_with_tools(
     );
 
     let mut builder = agent_http_client()
-        .post("https://openrouter.ai/api/v1/chat/completions")
+        .post(camerata_llm::api_base::openrouter_url(
+            "/api/v1/chat/completions",
+        ))
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Content-Type", "application/json")
         .header("HTTP-Referer", "https://camerata.ai")

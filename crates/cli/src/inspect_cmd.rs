@@ -2587,7 +2587,7 @@ pub async fn resume_inspect_controlled(
             many,
         )),
     };
-    let run_id = rs::resolve_run(run, project_key.as_deref(), rs::RunOrigin::Cli)
+    let run_id = rs::resolve_run_to_resume(run, project_key.as_deref(), rs::RunOrigin::Cli)
         .map_err(|e| InspectError::Failed(e.to_string()))?;
     let record = rs::read_record(&run_id).map_err(|e| InspectError::Failed(e.to_string()))?;
     // A run the cockpit started saved the cockpit's scan request, not these flags, and it needs
@@ -2599,6 +2599,7 @@ pub async fn resume_inspect_controlled(
              resumes runs started from the command line"
         )));
     }
+    repo_folders::refuse_repeatability_pass(&run_id, record.origin, "--resume")?;
     let mut args = repo_folders::saved_args(&run_id, &record.args)?;
     if let Some(export) = export {
         args.export = export;
@@ -2706,7 +2707,7 @@ pub async fn rerun_deterministic_inspect(
             many,
         )),
     };
-    let run_id = rs::resolve_run(run, project_key.as_deref(), rs::RunOrigin::Cli)
+    let run_id = rs::resolve_run_to_resume(run, project_key.as_deref(), rs::RunOrigin::Cli)
         .map_err(|e| InspectError::Failed(e.to_string()))?;
     let record = rs::read_record(&run_id).map_err(|e| InspectError::Failed(e.to_string()))?;
     if record.origin == rs::RunOrigin::Cockpit {
@@ -2715,6 +2716,7 @@ pub async fn rerun_deterministic_inspect(
              reruns runs started from the command line"
         )));
     }
+    repo_folders::refuse_repeatability_pass(&run_id, record.origin, "--rerun-deterministic")?;
     let mut args = repo_folders::saved_args(&run_id, &record.args)?;
     if let Some(export) = export {
         args.export = export;

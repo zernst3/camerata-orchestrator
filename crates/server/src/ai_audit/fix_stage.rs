@@ -114,6 +114,9 @@ Rules, every fix:
   address what's actually still missing or broken, not redo what's already there.
 - NEVER repeat a credential value in a fix, not even partly. Name the variable and the line
   ("move the key on line 3 of `.env` into your secrets manager"), not the key itself.
+- When a finding's block says it also covers rows of other rules ("Also covers rule ... at
+  ..."), the one fix you write for it must address each of those rows too, at its own place,
+  not only the finding's own rule.
 - If you cannot write a grounded, non-contradictory fix for a finding from the evidence given,
   omit it from your response entirely rather than guessing.
 
@@ -170,10 +173,78 @@ pub(super) fn fix_evidence_blob(f: &Finding, files: &[(String, String)]) -> Stri
         .map(|(_, v)| v.clone())
         .collect::<Vec<_>>()
         .join(" ");
+    let merged = merged_rule_evidence(f, files);
     format!(
-        "{} {} {} {} {}",
+        "{} {} {} {} {}{merged}",
         f.path, f.snippet, f.detail, captures, context
     )
+}
+
+/// The rows of ANOTHER rule the collapse folded into `f` (#595), in `flagged_by` order, once each
+/// by rule and place. A source of the row's own rule is not another rule to cover, and an external
+/// tool's row is covered by the rule it enforces, which is the row's own (as the export's merged
+/// rule text reads them, `report_export::merged_rule_fix_parts`).
+pub(super) fn merged_rule_sources(f: &Finding) -> Vec<&crate::review_tree::FlaggedBy> {
+    let mut out: Vec<&crate::review_tree::FlaggedBy> = Vec::new();
+    for b in &f.flagged_by {
+        if b.tool.is_some() || b.rule_id.eq_ignore_ascii_case(&f.rule_id) {
+            continue;
+        }
+        let seen = out.iter().any(|o| {
+            o.rule_id.eq_ignore_ascii_case(&b.rule_id) && o.path == b.path && o.line == b.line
+        });
+        if !seen {
+            out.push(b);
+        }
+    }
+    out
+}
+
+/// The rule ids of [`merged_rule_sources`], once each, in order.
+pub(super) fn merged_rule_ids(f: &Finding) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for b in merged_rule_sources(f) {
+        if !out.iter().any(|r| r.eq_ignore_ascii_case(&b.rule_id)) {
+            out.push(b.rule_id.clone());
+        }
+    }
+    out
+}
+
+/// The evidence lines of the rows of another rule folded into `f`, as the prompt prints them
+/// inside the finding's frame: "Also covers rule R at path:line", and the code around that line
+/// when the finding's own context window (or an earlier merged row's) does not already show it.
+/// Shared by [`build_fix_specific_block`] and [`fix_evidence_blob`], so a name the model reads
+/// there is a name the grounding check finds.
+pub(super) fn merged_rule_evidence(f: &Finding, files: &[(String, String)]) -> String {
+    const RADIUS: usize = 8;
+    let mut shown: Vec<(&str, usize)> = Vec::new();
+    if f.line != 0 {
+        shown.push((f.path.as_str(), f.line));
+    }
+    let mut out = String::new();
+    for b in merged_rule_sources(f) {
+        out.push_str(&format!(
+            "Also covers rule {} at {}:{}\n",
+            b.rule_id, b.path, b.line
+        ));
+        let covered = b.line == 0
+            || shown
+                .iter()
+                .any(|(path, line)| *path == b.path && line.abs_diff(b.line) <= RADIUS);
+        if covered {
+            continue;
+        }
+        let context = fix_context_window(files, &b.path, b.line, RADIUS);
+        if !context.is_empty() {
+            out.push_str(&format!(
+                "Surrounding code at {}:{}:\n{context}",
+                b.path, b.line
+            ));
+            shown.push((b.path.as_str(), b.line));
+        }
+    }
+    out
 }
 
 /// The most names a finding's `Names you may use:` line lists.
@@ -229,6 +300,27 @@ pub(super) fn captured_objects_line(f: &Finding) -> String {
     format!("Captured objects: {caps}\n")
 }
 
+/// The generic remediation of merged rule `rule_id` for this project (#595): the option the
+/// project chose for it in `chosen` (keyed by uppercased rule id, as `project_chosen_options`
+/// builds it), or the rule's default option when it chose none. That is the option the export's
+/// "Also flagged as" text reads, so the prompt never steers against the project's convention.
+/// `None` when the option is not known (the choice names an option the rule does not have) or
+/// has no remediation text.
+fn merged_rule_remediation<'c>(
+    corpus: &'c camerata_rules::RuleSet,
+    rule_id: &str,
+    chosen: &std::collections::HashMap<String, String>,
+) -> Option<&'c str> {
+    let rule = corpus.get_by_id(rule_id)?;
+    let choice = chosen
+        .get(&rule_id.trim().to_ascii_uppercase())
+        .map(String::as_str);
+    rule.resolved_option(choice)?
+        .remediation
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+}
+
 /// Build the per-finding prompt body for a fix-generation round. `findings` are the
 /// findings THIS round is asking about (batch-local order) and `ids` their opaque ids, parallel
 /// to it (the reply addresses a fix by id, never by position); `feedback`, when present for a
@@ -239,6 +331,7 @@ pub(super) fn build_fix_specific_block(
     ids: &[String],
     files: &[(String, String)],
     corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: Option<&std::collections::HashMap<String, String>>,
     feedback: &std::collections::HashMap<usize, String>,
     nonce: &crate::prompt_frame::FrameNonce,
 ) -> String {
@@ -302,6 +395,8 @@ pub(super) fn build_fix_specific_block(
         if !context.is_empty() {
             evidence.push_str(&format!("Surrounding code:\n{context}"));
         }
+        // #595: the rows of other rules the collapse folded into this one, with their own code.
+        evidence.push_str(&merged_rule_evidence(f, files));
         // The names the grounding check will find, printed so the model is told what is checked.
         let names =
             fix_names_available(&camerata_secrets::redact_str(&fix_evidence_blob(f, files)));
@@ -331,6 +426,30 @@ pub(super) fn build_fix_specific_block(
                     "This rule's generic remediation (inspiration only — your fix must be \
                      SPECIFIC to this finding, not a restatement of this): {rem}\n"
                 ));
+            }
+        }
+        // #595: the fix covers every rule of the finding, not only the survivor's.
+        let merged = merged_rule_ids(f);
+        if !merged.is_empty() {
+            let rules = match merged.as_slice() {
+                [one] => format!("rule {one}"),
+                [rest @ .., last] => format!("rules {} and {last}", rest.join(", ")),
+                [] => String::new(),
+            };
+            out.push_str(&format!(
+                "This finding also covers the rows of {rules} listed in its evidence. Your fix \
+                 must address each of them too.\n"
+            ));
+            for rule_id in &merged {
+                let rem = corpus
+                    .zip(chosen_options)
+                    .and_then(|(corpus, chosen)| merged_rule_remediation(corpus, rule_id, chosen));
+                if let Some(rem) = rem {
+                    out.push_str(&format!(
+                        "Rule {rule_id}'s generic remediation (inspiration only, for its rows in \
+                         this finding): {rem}\n"
+                    ));
+                }
             }
         }
         if let Some(reason) = feedback.get(&i) {
@@ -1484,6 +1603,7 @@ pub(super) async fn run_fix_specifics_round(
     fix_model: Option<&str>,
     meter: Option<&UsageMeter>,
     corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: Option<&std::collections::HashMap<String, String>>,
     files: &[(String, String)],
     repo_names: &RepoNames<'_>,
     findings: &mut [Finding],
@@ -1527,7 +1647,15 @@ pub(super) async fn run_fix_specifics_round(
                 .collect();
             format!(
                 "Repository: {repo}\n\nWrite a concrete fix for each finding below:\n\n{}",
-                build_fix_specific_block(&refs, &ids, files, corpus, &local_feedback, nonce)
+                build_fix_specific_block(
+                    &refs,
+                    &ids,
+                    files,
+                    corpus,
+                    chosen_options,
+                    &local_feedback,
+                    nonce,
+                )
             )
         };
         let req = with_stage_effort(
@@ -1755,6 +1883,7 @@ pub async fn generate_fix_specifics(
         fix_model,
         meter,
         corpus,
+        None,
         stage_batch::StageRoute::default(),
     )
     .await
@@ -1771,6 +1900,11 @@ pub async fn generate_fix_specifics_in(
     fix_model: Option<&str>,
     meter: Option<&UsageMeter>,
     corpus: Option<&camerata_rules::RuleSet>,
+    // The project's chosen option per rule, keyed by uppercased rule id (as
+    // `project_chosen_options` builds it). It picks the remediation shown for a merged rule's
+    // rows (#595). `None` when the caller does not know the project's choices: no merged rule's
+    // remediation is then shown, rather than one that may steer against the project's option.
+    chosen_options: Option<&std::collections::HashMap<String, String>>,
     route: stage_batch::StageRoute<'_>,
 ) -> (Vec<Finding>, Vec<FailedPass>) {
     // A finding that already carries its codebase-specific fix keeps it: the only findings that
@@ -1877,6 +2011,7 @@ pub async fn generate_fix_specifics_in(
             fix_model,
             meter,
             corpus,
+            chosen_options,
             files,
             &repo_names,
             &mut findings,
@@ -1907,6 +2042,7 @@ pub async fn generate_fix_specifics_in(
             fix_model,
             meter,
             corpus,
+            chosen_options,
             files,
             &repo_names,
             &mut findings,
@@ -1954,6 +2090,7 @@ pub async fn generate_fix_specifics_in(
             fix_model,
             meter,
             corpus,
+            chosen_options,
             files,
             &repo_names,
             &mut findings,
@@ -2092,3 +2229,7 @@ pub async fn generate_fix_specifics_in(
 #[cfg(test)]
 #[path = "fix_stage_miss_tests.rs"]
 mod miss_tests;
+
+#[cfg(test)]
+#[path = "fix_stage_merged_tests.rs"]
+mod merged_tests;

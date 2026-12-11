@@ -846,6 +846,20 @@ fn every_enum_list_names_real_serde_variants() {
     }
     use super::decisions::enums;
     check::<RunStatus>(enums::RUN_STATUS);
+    check::<camerata_secrets::ValueForm>(enums::KEY_VALUE_FORM);
+    // The record's tag: each state loads as itself (a damaged one would load as `unreadable`).
+    let set = serde_json::to_value(camerata_secrets::KeyValueSet::from_key([0; 32])).unwrap();
+    for state in enums::KEY_VALUES_STATE {
+        let record: crate::key_values::KeyValueRecord = serde_json::from_value(
+            json!({ "state": state, "set": set.clone(), "reason": "a reason" }),
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&record).unwrap()["state"],
+            json!(state),
+            "`{state}` is not a key value record state"
+        );
+    }
     check::<RunOrigin>(enums::RUN_ORIGIN);
     check::<PartKind>(enums::PART_KIND);
     check::<PartStatus>(enums::PART_STATUS);

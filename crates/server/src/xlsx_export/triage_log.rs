@@ -274,5 +274,12 @@ pub fn operator_csv(
     );
     let mut out = first.into_bytes();
     out.extend(triage_log_csv(&log)?);
+    // The value-aware seal sweep (#924): no file is written that holds a key value the run's
+    // secret search found, this internal one included.
+    crate::key_values::refuse_text(
+        reviewed.report().ledger.key_values(),
+        INTERNAL_FILE_NAME,
+        &String::from_utf8_lossy(&out),
+    )?;
     Ok(out)
 }

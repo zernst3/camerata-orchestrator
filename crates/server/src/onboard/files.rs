@@ -670,6 +670,10 @@ pub(crate) const NOT_INSPECTED_TYPES: &[&str] = &[
     ".handlebars",
     ".phtml",
     ".cmd",
+    // The Go module file (#862): read for stack detection only (`propose::
+    // READ_FOR_FRAMEWORK_DETECTION`) and by the runtime audit for its `go` directive, so it is
+    // listed with the versions-only reason, never as a file type not recognized.
+    "go.mod",
     // Ruby and iOS build files.
     ".rake",
     ".gemspec",
@@ -721,14 +725,85 @@ pub fn unrecognized_type_in_a_list() -> String {
     camerata_api_types::audit::UNRECOGNIZED_TYPE_IN_A_LIST.to_string()
 }
 
-/// One type of file nothing reads or lists, as Coverage and the pre-start check name it:
-/// "File type not recognized (.zzz, 2 files)".
-pub fn unrecognized_type_line(extension: &str, files: usize) -> String {
+/// Images, fonts, media, archives, office documents and binary data (#861): file types that are
+/// not code, named under their own Not read group ([`binary_label`]) so "File type not
+/// recognized" is left for types nobody has listed. Compiled code and packaged builds (`.exe`,
+/// `.dll`, `.so`, `.dylib`, `.class`, `.pyc`, `.wasm`, `.bin`, `.jar`, `.war`, `.ear`) are code,
+/// so they are not here: they stay under File type not recognized, which fails closed, until they
+/// get a group of their own (#996). Extensions with a dot, matched without case
+/// on the file's [`type_key`]. Consulted only for a file nothing else claims: the exclusion list,
+/// the noise filter, every admission list and [`NOT_INSPECTED_TYPES`] win, and none of them holds
+/// one of these (`no_binary_type_is_admitted_listed_or_noise`), so a binary key store (`.p12`,
+/// `.jks`) stays admitted for the secret search. A text format that only looks like an asset
+/// (`.svg`, which can carry script) is deliberately not here: it stays a type not recognized.
+pub(crate) const BINARY_TYPES: &[&str] = &[
+    // Images.
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".icns", ".webp", ".tif", ".tiff", ".psd",
+    ".heic", ".heif", ".avif", // Fonts.
+    ".woff", ".woff2", ".ttf", ".otf", ".eot", // Audio and video.
+    ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".mp4", ".webm", ".mov", ".avi", ".mkv",
+    // Archives.
+    ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", // Office documents.
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp",
+    // Binary data.
+    ".sqlite", ".sqlite3",
+];
+
+/// Whether a file of type `type_key` (as [`type_key`] gives it) is one of [`BINARY_TYPES`].
+pub(crate) fn is_binary_type_key(type_key: &str) -> bool {
+    BINARY_TYPES.contains(&type_key)
+}
+
+/// Whether `path` is an image, a font or another binary file ([`BINARY_TYPES`]).
+pub(crate) fn is_binary_type(path: &str) -> bool {
+    is_binary_type_key(&type_key(path))
+}
+
+/// The reason an image, a font or another binary file is not read (#861), as Coverage, `camerata
+/// count` and the pre-start check state it.
+pub fn binary_label() -> String {
+    camerata_api_types::audit::BINARY_FILE_LABEL.to_string()
+}
+
+/// [`binary_label`] worded for a count in a list ("2 of images, fonts and other binary files (not
+/// code)").
+pub fn binary_in_a_list() -> String {
+    camerata_api_types::audit::BINARY_FILE_IN_A_LIST.to_string()
+}
+
+/// `paths` (all files nothing reads or admits, `ExtractedRepo::unrecognized`) split by the group
+/// each is listed under (#861): images, fonts and other binary files ([`BINARY_TYPES`]), then the
+/// types nobody has listed. Each in the order given. The one split every surface uses, as
+/// [`split_not_inspected`] is for the listed types.
+pub(crate) fn split_unrecognized(paths: &[String]) -> (Vec<String>, Vec<String>) {
+    paths.iter().cloned().partition(|p| is_binary_type(p))
+}
+
+/// One type of file nothing reads, as Coverage and the pre-start check name it, under its group:
+/// "Images, fonts and other binary files (not code) (.png, 2 files)" for a [`BINARY_TYPES`] entry
+/// (#861), else "File type not recognized (.zzz, 2 files)".
+pub fn not_read_type_line(extension: &str, files: usize) -> String {
+    type_line_in_group(is_binary_type_key(extension), extension, files)
+}
+
+/// [`not_read_type_line`] for a type whose group was recorded (`binary`), as a saved ledger holds
+/// it (`scan_ledger::UnrecognizedTypeCount::binary`).
+pub fn type_line_in_group(binary: bool, extension: &str, files: usize) -> String {
+    let label = if binary {
+        binary_label()
+    } else {
+        unrecognized_type_label()
+    };
     format!(
-        "{} ({extension}, {files} {})",
-        unrecognized_type_label(),
+        "{label} ({extension}, {files} {})",
         if files == 1 { "file" } else { "files" }
     )
+}
+
+/// `types` (type and count, as the walk tallies them) with every binary type first, each group
+/// keeping the order given (#861): the lines of one group are never split by the other's.
+pub(crate) fn binary_types_first<T>(types: &mut [T], type_of: impl Fn(&T) -> &str) {
+    types.sort_by_key(|t| !is_binary_type_key(type_of(t)));
 }
 
 /// Whether `path` is a hand-written file of a type the inspection does not read yet
@@ -3664,7 +3739,7 @@ mod tests {
         assert_eq!(totals.smart_contract, 1);
         assert_eq!(totals.unrecognized_type, 1);
         assert_eq!(
-            unrecognized_type_line(".zzz", 1),
+            not_read_type_line(".zzz", 1),
             "File type not recognized (.zzz, 1 file)"
         );
     }
@@ -3680,6 +3755,7 @@ mod tests {
             "Directory.Build.props",
             "Gemfile",
             "Pipfile",
+            "svc/go.mod",
             "mix.exs",
         ] {
             assert!(is_not_inspected_type(opened), "{opened} is listed");
@@ -3715,7 +3791,7 @@ mod tests {
             .collect();
         assert_eq!(
             opened,
-            [".csproj", ".vbproj", ".fsproj", "Gemfile", "Pipfile"]
+            [".csproj", ".vbproj", ".fsproj", "go.mod", "Gemfile", "Pipfile"]
         );
         let (plain, versions, smart) = split_not_inspected(&[
             "a/Index.cshtml".to_string(),

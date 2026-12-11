@@ -68,6 +68,29 @@ fn absolute_in(start: &Path, dir: &Path) -> PathBuf {
     }
 }
 
+/// Refuse, by name, a saved run that is a pass of `camerata repeatability` (#939). Such a run
+/// (`RunOrigin::Repeatability`, #907) is a measurement with no report and saved no inspection
+/// arguments, so `flag` (`--resume`, `--rerun-deterministic` or `--recheck-saved`) has nothing to
+/// carry on. The sentence says what it is and what to run instead, before the saved arguments are
+/// read: without it the user read only that the run "did not save the arguments it was started
+/// with". Called beside the cockpit origin check of each of the three.
+pub(super) fn refuse_repeatability_pass(
+    run_id: &str,
+    origin: camerata_server::run_store::RunOrigin,
+    flag: &str,
+) -> Result<(), InspectError> {
+    if origin != camerata_server::run_store::RunOrigin::Repeatability {
+        return Ok(());
+    }
+    Err(InspectError::Failed(format!(
+        "run {run_id} is a pass of `camerata repeatability`: it measures how much the findings \
+         drift between passes and writes no report, so `camerata inspect {flag}` has nothing to \
+         carry on. To measure again, run `camerata repeatability` again; for a report, start an \
+         inspection with `camerata inspect`. `camerata run delete-source --run {run_id}` removes \
+         the pass's Claude Code sessions"
+    )))
+}
+
 /// The arguments the saved run `run_id` started with (`saved` is its record's `args`), for a
 /// resume, a rerun or a recheck, with every repo folder checked: it was saved absolute and it is a
 /// folder now. THE one place a resume, a rerun and a recheck restore a run's arguments.

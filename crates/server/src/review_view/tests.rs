@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use camerata_api_types::decisions::{Decision, DecisionState, Scope};
 use camerata_api_types::review::{
     EscalationBudget, EscalationCandidate, EscalationReason, OutlierReason,
@@ -459,54 +457,46 @@ fn thirty_thousand() -> crate::onboard::SealedReport {
     })
 }
 
+/// The speed budget of composing the 30,000 site tree view, in reference units of the work
+/// meter (`work_meter.rs`). Quiet, a compose costs about 315 units on a 4 core Linux machine,
+/// where it takes about 0.83 s of wall time; the budget keeps the old 2 s bound's headroom over
+/// that (2.4 times). Measured against work the same machine does over the same window, it
+/// does not move with the machine's load the way wall time does (#629).
+const TREE_VIEW_BUDGET_UNITS: u64 = 750;
+
 #[test]
-fn a_thirty_thousand_site_tree_view_is_under_2_mb_and_builds_in_under_2_s() {
+fn a_thirty_thousand_site_tree_view_is_under_2_mb_and_builds_within_its_budget() {
     let sealed = thirty_thousand();
     assert_eq!(sealed.findings.len(), 30_000);
-    let t = Instant::now();
     let reviewed = apply_overlay(&sealed, &[], &[], &[]);
-    let overlay_time = t.elapsed();
 
-    // Compose three times and hold the FASTEST to the bound. A single compose under a loaded
-    // machine can pass 2 s on scheduling alone (one run took 20 s wall with the box saturated);
-    // the requirement is what the composer costs, and the fastest of three is that cost with the
-    // noise taken out. The bound is the same 2 s, and a composer that is slow fails all three.
-    let mut fastest: Option<(
-        std::time::Duration,
-        std::time::Duration,
-        std::time::Duration,
-    )> = None;
+    // Compose three times and hold the CHEAPEST to the budget, the cost of the composer with
+    // the noise of one run taken out. A composer that is slow costs too much in all three.
+    let mut cheapest: Option<(u64, std::time::Duration)> = None;
     let mut view = None;
     for _ in 0..3 {
-        let t = Instant::now();
-        let (v, index_time, tree_time) = compose(&reviewed, &Stores::default(), |c| {
-            let index = t.elapsed();
-            let t2 = Instant::now();
-            let view = c.tree();
-            (view, index, t2.elapsed())
-        });
-        let total = t.elapsed();
-        if fastest.is_none_or(|(best, _, _)| total < best) {
-            fastest = Some((total, index_time, tree_time));
+        let run =
+            super::work_meter::metered(|| compose(&reviewed, &Stores::default(), |c| c.tree()));
+        if cheapest.is_none_or(|(best, _)| run.units < best) {
+            cheapest = Some((run.units, run.elapsed));
         }
-        view = Some(v);
+        view = Some(run.value);
     }
-    let (build_time, index_time, tree_time) = fastest.expect("three composes ran");
+    let (units, wall) = cheapest.expect("three composes ran");
     let view = view.expect("three composes ran");
-    let t = Instant::now();
     let bytes = serde_json::to_vec(&view).unwrap();
-    let serialize_time = t.elapsed();
     eprintln!(
-        "30,000 sites: {} nodes, TreeView {} bytes; overlay {overlay_time:?}, index {index_time:?}, \
-         tree {tree_time:?}, compose total (fastest of three) {build_time:?}, serialize {serialize_time:?}",
+        "30,000 sites: {} nodes, TreeView {} bytes; compose (cheapest of three) {units} reference \
+         units of a budget of {TREE_VIEW_BUDGET_UNITS} ({wall:?} wall, not asserted)",
         view.nodes.len(),
         bytes.len()
     );
     assert!(view.nodes.len() > 2_000, "{} nodes", view.nodes.len());
     assert!(bytes.len() < 2 * 1024 * 1024, "{} bytes", bytes.len());
     assert!(
-        build_time.as_secs_f64() < 2.0,
-        "the fastest of three composes took {build_time:?}"
+        units <= TREE_VIEW_BUDGET_UNITS,
+        "the cheapest of three composes cost {units} reference units, over the budget of \
+         {TREE_VIEW_BUDGET_UNITS} ({wall:?} wall)"
     );
     // Every site is counted once under its category.
     let total: usize = view
@@ -1984,24 +1974,36 @@ fn the_cache_key_changes_with_the_engine_version_the_corpus_free_inputs_and_the_
     assert_ne!(key(&a, "1"), key(&severity, "1"), "a row's severity");
 }
 
+/// The speed budget of the first review shell with the Fix counts on 30,000 sites, in reference
+/// units of the work meter (`work_meter.rs`). Quiet, the first shell costs about 10,300 units on
+/// a 4 core Linux machine (about 27 s of wall time in a debug build); the budget keeps the old
+/// 60 s bound's headroom over that (2.2 times). Measured against work the same machine does over
+/// the same window, it does not move with the machine's load the way wall time does (#629: the
+/// 60 s bound failed at 60.85 s on a busy CI runner).
+const FIX_SHELL_BUDGET_UNITS: u64 = 23_000;
+
 #[test]
 fn the_fix_counts_of_a_thirty_thousand_site_review_shell_are_worked_out_once() {
     let sealed = thirty_thousand();
     let reviewed = apply_overlay(&sealed, &[], &[], &[]);
     let cache = super::FixCountsCache::new();
-    let t = Instant::now();
-    let first = shell_fixes_with(&reviewed, &cache);
-    let first_shell = t.elapsed();
+    let first = super::work_meter::metered(|| shell_fixes_with(&reviewed, &cache));
     for _ in 0..2 {
-        assert_eq!(shell_fixes_with(&reviewed, &cache), first);
+        assert_eq!(shell_fixes_with(&reviewed, &cache), first.value);
     }
-    eprintln!("30,000 sites: first shell with the Fix counts {first_shell:?}, {first:?}");
-    assert!(first.to_do > 0, "{first:?}");
+    eprintln!(
+        "30,000 sites: first shell with the Fix counts {} reference units of a budget of \
+         {FIX_SHELL_BUDGET_UNITS} ({:?} wall, not asserted), {:?}",
+        first.units, first.elapsed, first.value
+    );
+    assert!(first.value.to_do > 0, "{:?}", first.value);
     assert_eq!(cache.walks(), 1, "three shells, one walk of the report");
-    // One loose bound for the whole first read (a debug build on a busy machine).
     assert!(
-        first_shell.as_secs_f64() < 60.0,
-        "the first shell with the Fix counts took {first_shell:?}"
+        first.units <= FIX_SHELL_BUDGET_UNITS,
+        "the first shell with the Fix counts cost {} reference units, over the budget of \
+         {FIX_SHELL_BUDGET_UNITS} ({:?} wall)",
+        first.units,
+        first.elapsed
     );
 }
 
