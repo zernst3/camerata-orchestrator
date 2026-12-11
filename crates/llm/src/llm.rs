@@ -622,6 +622,9 @@ pub struct Llm {
     /// The Messages endpoint to post to; `None` = the production endpoint. A test points it at
     /// a local mock server so the whole streamed path runs without a network.
     messages_url: Option<String>,
+    /// Told while a turn streams, each time a content event arrives (#984); `None` = nobody
+    /// watches. See [`crate::turn_progress`].
+    turn_progress: Option<crate::turn_progress::TurnProgress>,
 }
 
 impl std::fmt::Debug for Llm {
@@ -660,6 +663,7 @@ impl Llm {
             sessions: None,
             sleeper: None,
             messages_url: None,
+            turn_progress: None,
         }
     }
 
@@ -726,6 +730,19 @@ impl Llm {
     pub fn with_session_sink(mut self, sink: SessionSink) -> Self {
         self.sessions = Some(sink);
         self
+    }
+
+    /// Tell `progress` while each call of this instance (and every clone of it) streams, every
+    /// time a content event of the turn arrives, on both legs (#984). Keepalives never count.
+    #[must_use]
+    pub fn with_turn_progress(mut self, progress: crate::turn_progress::TurnProgress) -> Self {
+        self.turn_progress = Some(progress);
+        self
+    }
+
+    /// The watcher [`Self::with_turn_progress`] attached, if any.
+    pub fn turn_progress(&self) -> Option<&crate::turn_progress::TurnProgress> {
+        self.turn_progress.as_ref()
     }
 
     /// Fold one completed response into the ledger (the model id the response carries; every
@@ -1124,6 +1141,9 @@ mod stream_tests;
 // A billed refusal reaches the usage ledger through complete and complete_streaming.
 #[cfg(test)]
 mod refusal_ledger_tests;
+// A turn that streams tells its watcher while it runs, on both legs (#984).
+#[cfg(test)]
+mod turn_progress_tests;
 
 #[cfg(test)]
 mod part_a_tests;

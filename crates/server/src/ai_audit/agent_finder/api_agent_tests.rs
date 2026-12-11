@@ -1854,7 +1854,8 @@ async fn the_finders_own_client_reads_a_reply_that_comes_after_the_old_limit() {
 #[test]
 fn only_the_finder_uses_the_thirty_minute_client_and_the_agent_driver_keeps_its_own() {
     let source = include_str!("../../api_agent_driver/anthropic_wire.rs");
-    let body_of = |start: &str| -> String {
+    let finder_source = include_str!("../../api_agent_driver/anthropic_wire/finder_stream.rs");
+    let body_in = |source: &str, start: &str| -> String {
         source
             .split(start)
             .nth(1)
@@ -1864,14 +1865,14 @@ fn only_the_finder_uses_the_thirty_minute_client_and_the_agent_driver_keeps_its_
             .expect("its body")
             .to_string()
     };
-    let finder = body_of("pub(crate) async fn post_anthropic_body(");
+    let finder = body_in(finder_source, "pub(crate) async fn post_anthropic_body_streamed(");
     assert!(finder.contains("finder_http_client()"), "{finder}");
     assert!(!finder.contains("agent_http_client()"), "{finder}");
-    let driver = body_of("async fn call_anthropic_with_tools(");
+    let driver = body_in(source, "async fn call_anthropic_with_tools(");
     assert!(driver.contains("agent_http_client()"), "{driver}");
     assert!(!driver.contains("finder_http_client()"), "{driver}");
     assert!(
-        !driver.contains("post_anthropic_body("),
+        !driver.contains("post_anthropic_body_streamed("),
         "the agent driver must not go through the finder's post function: {driver}"
     );
 }
@@ -2393,7 +2394,7 @@ fn the_command_line_transport_does_not_serve_client_text_and_says_why() {
 // ─── a call that timed out may have been billed ──────────────────────────────────────────────
 
 /// A request that was sent and whose reply timed out: what the driver gives for a time-out past
-/// connecting (`post_anthropic_body`), the one kind that may have been billed. (A connect
+/// connecting (`post_anthropic_body_streamed`), the one kind that may have been billed. (A connect
 /// time-out is `Network` and never reached the model.)
 fn reply_timeout() -> Reply {
     Err(AnthropicPostError::ReplyTimeout(

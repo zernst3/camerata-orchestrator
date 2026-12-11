@@ -50,6 +50,8 @@ pub(crate) mod sse;
 // Claude Code session bookkeeping for the CLI backend: the id each `claude -p` spawn is tagged
 // with and the sink that remembers them, so source deletion can remove exactly those files.
 pub mod session_sink;
+// A model turn's progress, told while the turn streams (#984): the scan job's activity clock.
+pub mod turn_progress;
 pub mod usage_ledger;
 
 // Flat crate-root re-exports for the most-referenced types, so cross-crate callers can
@@ -64,4 +66,5 @@ pub use llm::{
 pub use model_registry::ModelRegistry;
 pub use provider_policy::{provider_constraint_for_request, ProviderPolicy, SafeProviders};
 pub use rate_limit::ProviderRateLimiter;
+pub use turn_progress::TurnProgress;
 pub use usage_ledger::UsageLedger;

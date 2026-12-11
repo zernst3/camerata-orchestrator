@@ -1,5 +1,9 @@
 use super::*;
 
+// The agent finder's turn, streamed (#984).
+mod finder_stream;
+pub(crate) use finder_stream::*;
+
 /// Sends one provider request and reads the whole body. Both phases keep the typed `reqwest`
 /// error in the chain (the `Display` of a `reqwest::Error` omits its source, so flattening it to
 /// text loses the "timed out"), which is what `is_timeout_error` walks; a body that fails to read
@@ -526,7 +530,7 @@ async fn call_anthropic_with_tools(
 ) -> anyhow::Result<LlmResponse> {
     let (body, use_caching) = build_anthropic_request_body(model, system, messages, tool_schemas);
     // The agent driver keeps its own client and its 600 s bound; only the finder has the 30
-    // minute one ([`post_anthropic_body`]).
+    // minute one ([`post_anthropic_body_streamed`]).
     post_anthropic_body_to(
         agent_http_client(),
         &anthropic_messages_url(),
@@ -557,8 +561,13 @@ pub(crate) enum AnthropicPostError {
     ReplyTimeout(String),
     /// HTTP 200 with `stop_reason: "refusal"`: the whole reply, usage included.
     Refusal(Value),
-    /// A success status with a body that is not JSON.
+    /// A success status with a body that is not JSON, or a stream that does not fold into a
+    /// message.
     BadReply(String),
+    /// A streamed reply broke after the provider started answering (#984): the body broke or
+    /// ended before the message did, or the provider sent an `error` event mid-stream. Past the
+    /// start the call may have been billed, so it is counted like [`Self::ReplyTimeout`].
+    StreamBroken(String),
 }
 
 impl AnthropicPostError {
@@ -568,7 +577,7 @@ impl AnthropicPostError {
             Self::Http { status, body, .. } => {
                 anyhow::anyhow!("Anthropic API HTTP {}: {body}", status_text(status))
             }
-            Self::Network(e) | Self::ReplyTimeout(e) => {
+            Self::Network(e) | Self::ReplyTimeout(e) | Self::StreamBroken(e) => {
                 anyhow::anyhow!("Anthropic API request failed: {e}")
             }
             Self::Refusal(v) => crate::llm::refusal_error(&v)
@@ -589,25 +598,10 @@ fn anthropic_messages_url() -> String {
     camerata_llm::api_base::anthropic_url("/v1/messages")
 }
 
-/// POST an already built Messages `body` and read the reply: the second half of
-/// [`call_anthropic_with_tools`], reachable on its own so a caller that builds the body itself
-/// (the finder loop) sees the typed failure.
-pub(crate) async fn post_anthropic_body(
-    api_key: &str,
-    body: &Value,
-    use_caching: bool,
-) -> Result<LlmResponse, AnthropicPostError> {
-    post_anthropic_body_to(
-        finder_http_client(),
-        &anthropic_messages_url(),
-        api_key,
-        body,
-        use_caching,
-    )
-    .await
-}
-
-/// [`post_anthropic_body`] through a given client and URL (a test points it at a local listener).
+/// POST an already built Messages `body` through `client` to `url` and read the reply: the
+/// second half of [`call_anthropic_with_tools`], reachable on its own so a caller that builds the
+/// body itself sees the typed failure (a test points it at a local listener). The agent finder
+/// streams its turns instead ([`post_anthropic_body_streamed`], #984).
 pub(crate) async fn post_anthropic_body_to(
     client: &reqwest::Client,
     url: &str,
@@ -656,6 +650,17 @@ pub(crate) async fn post_anthropic_body_to(
 
     let v: Value =
         serde_json::from_str(&text).map_err(|e| AnthropicPostError::BadReply(e.to_string()))?;
+    reply_from_message(v, &model, started)
+}
+
+/// The reply of one finder or agent turn from the whole Messages response `v` (a non-streamed
+/// body, or the message a stream folds into): a refusal is its own failure, and the response is
+/// passed through whole as the reply's text with its usage read out.
+pub(crate) fn reply_from_message(
+    v: Value,
+    model: &str,
+    started: std::time::Instant,
+) -> Result<LlmResponse, AnthropicPostError> {
     // `stop_reason: "refusal"` arrives with HTTP 200 and no usable content. Parsed as a
     // normal turn it would be an empty final answer; fail the turn instead.
     if v["stop_reason"].as_str() == Some("refusal") {
@@ -671,7 +676,7 @@ pub(crate) async fn post_anthropic_body_to(
     let cache_creation = v["usage"]["cache_creation_input_tokens"]
         .as_u64()
         .unwrap_or(0);
-    let model_returned = v["model"].as_str().unwrap_or(&model).to_string();
+    let model_returned = v["model"].as_str().unwrap_or(model).to_string();
 
     Ok(LlmResponse {
         reported_model: None,

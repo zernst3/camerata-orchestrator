@@ -99,3 +99,83 @@ async fn a_silent_call_or_one_that_prints_only_keepalives_still_ages_the_job() {
         );
     }
 }
+
+/// A content event of the turn's own stream (`--include-partial-messages`): what the command line
+/// prints while the model writes, before the turn's `assistant` record.
+const STREAMING: &str = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"still writing"}}}"#;
+
+/// A stand-in whose one turn is held open by the test: it prints the start of a streamed message,
+/// waits for a line on the `go` pipe, prints a content delta, then waits for a line on the `done`
+/// pipe before its result. The turn never ends on its own, so no clock time passes.
+fn held_program(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    for pipe in ["go", "done"] {
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.join(pipe))
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success(), "mkfifo {pipe}");
+    }
+    let start = r#"{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-fable-5-2","usage":{"input_tokens":10,"output_tokens":1}}}}"#;
+    let go = dir.join("go");
+    let done = dir.join("done");
+    let script = format!(
+        "#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' '{start}'\nread x < '{}'\nprintf '%s\\n' '{STREAMING}'\nread y < '{}'\nprintf '%s\\n' '{RESULT}'\n",
+        go.display(),
+        done.display()
+    );
+    let bin = dir.join("claude");
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+/// Write one line to a named pipe (blocks until the stand-in opens it to read).
+async fn release(pipe: PathBuf) {
+    tokio::task::spawn_blocking(move || std::fs::write(pipe, "go\n"))
+        .await
+        .expect("the writer ran")
+        .expect("the pipe takes the line");
+}
+
+/// #984 on the command line backend: one turn whose model is still writing keeps the job
+/// active. The job is aged as if the turn had run for a long time, the stand-in streams a content
+/// delta of the same turn, and before the turn ends the job is active again. Before the fix only
+/// whole `assistant` and `user` records counted, and a turn that streams for minutes prints
+/// neither until it ends.
+#[tokio::test]
+async fn a_single_turn_that_streams_keeps_the_job_active_before_it_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = JobStore::new();
+    let id = jobs.create("scan", None);
+    let meter = Arc::new(UsageMeter::default());
+    meter.follow_job(&jobs, &id);
+    let agent = CliPieceAgent::new(MODEL, dir.path().join("work"), EngagementKind::Internal)
+        .with_program(held_program(dir.path()))
+        .with_meter(meter);
+    let room = room();
+    let limits = PieceLimits::for_piece(2, 1.0);
+    let watch = async {
+        // The turn has been going a long time and nothing else happened on the job.
+        jobs.age_activity_for_test(&id);
+        release(dir.path().join("go")).await;
+        // The delta is read as soon as it is printed; ten seconds is a bound for a red run only.
+        let bound = std::time::Instant::now() + Duration::from_secs(10);
+        let idle = loop {
+            let idle = jobs.idle_ms(&id, now_ms()).unwrap();
+            if idle < 120_000 || std::time::Instant::now() > bound {
+                break idle;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        release(dir.path().join("done")).await;
+        idle
+    };
+    let (run, idle) = tokio::join!(agent.run(&room, "THE BRIEF", &limits), watch);
+    run.expect("the call ran");
+    assert!(
+        idle < 120_000,
+        "the turn streamed a content delta and was still open, but the job had been idle for \
+         {idle} ms: the live view would warn of a stall over a model that is writing"
+    );
+}

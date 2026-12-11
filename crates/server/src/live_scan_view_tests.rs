@@ -253,3 +253,33 @@ fn the_job_reads_done_only_once_its_run_has_let_go_of_the_folder() {
         );
     });
 }
+
+/// #984: the scan job's model client (`start_audit_job` builds it through
+/// `JobStore::watch_turns`) tells the job while a turn streams, so the stages after the finder (a
+/// group review, a judge) that write for minutes in one turn never read as a stall. The client's
+/// legs call the watcher on each content event (`camerata_llm` `turn_progress_tests`); here, the
+/// watcher the job hands out moves that job's activity clock and no other.
+#[test]
+fn the_scan_jobs_model_client_moves_the_jobs_activity_clock_as_a_turn_streams() {
+    let jobs = crate::jobs::JobStore::new();
+    let id = jobs.create("scan", None);
+    let other = jobs.create("scan", None);
+    let llm = jobs.watch_turns(
+        &id,
+        crate::llm::Llm::for_backend(crate::llm::Backend::Api, Some("sk-test".into())),
+    );
+    jobs.age_activity_for_test(&id);
+    jobs.age_activity_for_test(&other);
+    llm.turn_progress()
+        .expect("the scan job's client has a watcher")
+        .note();
+    let idle = jobs.idle_ms(&id, now_ms()).expect("known");
+    assert!(
+        idle < STALL_WARNING_MS,
+        "a content event of the job's turn left the job idle for {idle} ms"
+    );
+    assert!(
+        jobs.idle_ms(&other, now_ms()).expect("known") >= STALL_WARNING_MS,
+        "another job was touched"
+    );
+}

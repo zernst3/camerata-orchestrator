@@ -516,6 +516,16 @@ impl JobStore {
         }
     }
 
+    /// `llm`, telling this job while each of its turns streams (#984): every content event moves
+    /// the job's activity clock, so a single long turn never reads as a stall. Keepalives do not
+    /// ([`camerata_llm::turn_progress`]).
+    pub(crate) fn watch_turns(&self, id: &str, llm: crate::llm::Llm) -> crate::llm::Llm {
+        let (jobs, id) = (self.clone(), id.to_string());
+        llm.with_turn_progress(camerata_llm::TurnProgress::new(move || {
+            jobs.touch_activity(&id);
+        }))
+    }
+
     /// The label the job's liveness tracker last recorded (`calibration: 6 of 6 ended`), which
     /// outlives the stage's progress line.
     #[cfg(test)]
