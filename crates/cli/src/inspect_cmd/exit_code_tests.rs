@@ -1,6 +1,7 @@
 //! The process exit codes of `camerata inspect`: 3 (release gate), 4 (spend limit), 6 (incomplete,
-//! resume me: a failed part or an outage stop, the reason in run.json) and 130 or 143 (the operator
-//! stopped it with Ctrl+C or SIGTERM) are all different, so a script can tell them apart.
+//! resume me: a failed part or an outage stop, the reason in run.json) and 130, 143 or 129 (the
+//! operator stopped it with Ctrl+C, SIGTERM or SIGHUP) are all different, so a script can tell them
+//! apart.
 
 use super::*;
 
@@ -48,6 +49,7 @@ fn the_incomplete_run_exit_codes_are_all_different_and_nonzero() {
         EXIT_INCOMPLETE_RUN,
         EXIT_INTERRUPTED,
         EXIT_TERMINATED,
+        operator_stop::EXIT_HANGUP,
     ];
     for (i, a) in codes.iter().enumerate() {
         assert_ne!(*a, 0);
@@ -59,6 +61,7 @@ fn the_incomplete_run_exit_codes_are_all_different_and_nonzero() {
     assert_eq!(EXIT_INCOMPLETE_RUN, 6);
     assert_eq!(EXIT_INTERRUPTED, 130);
     assert_eq!(EXIT_TERMINATED, 143);
+    assert_eq!(operator_stop::EXIT_HANGUP, 129);
 }
 
 #[test]
@@ -159,6 +162,22 @@ fn a_sigterm_stop_exits_143() {
     assert_eq!(
         InspectError::StoppedByOperator(Box::new(s)).exit_code(),
         143
+    );
+}
+
+/// SIGHUP (the terminal was closed, #851) is the same stop and exits 129, the shell's code for
+/// SIGHUP; the stop names it.
+#[test]
+fn a_sighup_stop_exits_129_and_names_the_signal() {
+    let mut s = stopped();
+    s.signal = StopSignal::Hangup;
+    assert!(
+        s.to_string().contains("STOPPED BY THE OPERATOR (SIGHUP)"),
+        "{s}"
+    );
+    assert_eq!(
+        InspectError::StoppedByOperator(Box::new(s)).exit_code(),
+        129
     );
 }
 

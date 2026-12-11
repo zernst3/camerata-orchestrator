@@ -4,6 +4,7 @@
 mod acceptance;
 mod ecma_sdks;
 mod edges;
+mod endpoint_kinds;
 mod mutation_kills;
 mod mutation_kills_round2;
 mod python_sdks;
@@ -11,6 +12,7 @@ mod review_clients;
 mod review_round3;
 mod review_values;
 mod sample;
+mod silent_drops;
 
 use super::*;
 use crate::ai_app::inventory::{CallSite, ModelId, Operation};

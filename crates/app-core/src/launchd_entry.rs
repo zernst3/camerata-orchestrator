@@ -6,8 +6,9 @@
 //! byte-for-byte text that gets written.
 //!
 //! This module only builds text. It reads no file, writes no file, spawns no process and never
-//! calls `launchctl`; writing, registering, reading back and removing the entry are later parts
-//! of #794, and the command line never installs it (ruling D1, #499).
+//! calls `launchctl`. Writing, registering, reading back and removing the entry is the server's
+//! `scheduler_entry` module, on the owner's click in the app; drift detection is
+//! [`crate::launchd_drift`]. The command line never installs it (ruling D1, #499).
 //!
 //! The entry holds exactly the keys in [`ALLOWED_KEYS`]: no environment value, no user or root
 //! key (it runs as the logged-in owner), no API key and no client data. Models and rules come
@@ -18,9 +19,11 @@ use std::path::{Component, Path, PathBuf};
 
 /// The entry's launchd label, which also names its file (`<label>.plist`).
 ///
-/// Changing it after the install part of #794 ships strands every entry already installed under
-/// the old label, so it is a public constant that the install, drift and remove code all read.
-pub const LABEL: &str = "dev.camerata.schedule-run-due";
+/// PO ruling 1 on #794 (2026-12-07): reverse DNS of the owned domain. `dev.camerata.*` is the
+/// developer tooling namespace on the same Mac. Changing the label after the install part ships
+/// strands every entry already installed under the old one, so it is a public constant that the
+/// install, drift and remove code all read.
+pub const LABEL: &str = "com.cantusworks.camerata.scheduler";
 
 /// The check interval when the owner has not chosen one. The setting itself is #499's.
 pub const DEFAULT_CHECK_INTERVAL_MINUTES: u32 = 60;
@@ -250,6 +253,12 @@ pub fn build_launchd_entry(inputs: &EntryInputs<'_>) -> Result<LaunchdEntry, Ent
 /// `<home>/Library/LaunchAgents/<LABEL>.plist`.
 fn entry_path(home: &Path) -> PathBuf {
     home.join(LAUNCH_AGENTS_DIR).join(format!("{LABEL}.plist"))
+}
+
+/// The entry file of `home`: where [`build_launchd_entry`] places it. Removing and reading the
+/// entry need only this, not a buildable entry.
+pub fn entry_file(home: &Path) -> PathBuf {
+    entry_path(home)
 }
 
 /// Refuses a path that is not absolute, holds a `.` or `..` part, is only `/`, is not UTF-8 or

@@ -1,4 +1,5 @@
-//! `camerata seed-review <fixture dir> --data-dir <dir> [--variant moved|clean|pack|clean-before-key-values] [--force]`:
+//! `camerata seed-review <fixture dir> --data-dir <dir>
+//! [--variant moved|clean|moved-clean|pack|clean-before-key-values] [--force]`:
 //! write a demo review project into a data directory, so the liveview build and the desktop smoke
 //! checklist (review UI spec sections 13 and 14) open a realistic project without a paid scan.
 //!
@@ -21,6 +22,9 @@ pub enum VariantArg {
     Moved,
     /// The base project with every held row released: the release gate refuses nothing.
     Clean,
+    /// The clean project, then the second inspection after the code moved: the earlier
+    /// inspection has nothing held.
+    MovedClean,
     /// The Agent Pack's project: a made-up client's sample repository, its clone holding the
     /// files a coding tool reads and one released inspection of it, on a client engagement.
     Pack,
@@ -35,6 +39,7 @@ impl From<VariantArg> for Variant {
             VariantArg::Base => Variant::Base,
             VariantArg::Moved => Variant::Moved,
             VariantArg::Clean => Variant::Clean,
+            VariantArg::MovedClean => Variant::MovedClean,
             VariantArg::Pack => Variant::Pack,
             VariantArg::CleanBeforeKeyValues => Variant::CleanBeforeKeyValues,
         }

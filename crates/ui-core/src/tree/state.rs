@@ -156,6 +156,11 @@ pub struct LoadedSites {
     pub load: Load,
     /// The first page has arrived at least once.
     pub first_page_in: bool,
+    /// The first page is being read again after a write. The rows already loaded stay on screen
+    /// until it lands (#799): emptied, the table and the detail of the row under the cursor left
+    /// and came back, the page grew short for a moment and the browser clamped its scroll, so
+    /// everything under the pointer moved.
+    pub refreshing: bool,
 }
 
 impl LoadedSites {
@@ -391,6 +396,7 @@ impl TreeState {
         entry.total = page.total;
         entry.next_cursor.clone_from(&page.next_cursor);
         entry.load = Load::Idle;
+        entry.refreshing = false;
         entry.first_page_in = true;
         if self.enter_when_loaded.as_deref() == Some(page.node.as_str()) {
             self.enter_when_loaded = None;
@@ -407,6 +413,7 @@ impl TreeState {
     pub fn apply_failure(&mut self, node: &str, message: &str) {
         let entry = self.loaded.entry(node.to_string()).or_default();
         entry.load = Load::Failed(message.to_string());
+        entry.refreshing = false;
         if self.enter_when_loaded.as_deref() == Some(node) {
             self.enter_when_loaded = None;
         }
@@ -417,14 +424,14 @@ impl TreeState {
     pub fn reload_under(&mut self, index: &TreeIndex, id: &str) -> Vec<SitesRequest> {
         let mut requests = Vec::new();
         for sub in index.subgroups_under(id) {
-            if self.loaded.remove(&sub).is_some() && self.open.contains(&sub) {
-                self.loaded.insert(
-                    sub.clone(),
-                    LoadedSites {
-                        load: Load::Loading,
-                        ..LoadedSites::default()
-                    },
-                );
+            let Some(mut kept) = self.loaded.remove(&sub) else {
+                continue;
+            };
+            if self.open.contains(&sub) {
+                // The rows stay until the first page replaces them (`apply_page`).
+                kept.load = Load::Loading;
+                kept.refreshing = true;
+                self.loaded.insert(sub.clone(), kept);
                 requests.push(SitesRequest {
                     node: sub,
                     cursor: None,
@@ -878,6 +885,46 @@ mod tests {
             "a closed rule group asks for nothing"
         );
         assert!(!st2.loaded.contains_key(&sub), "and forgets its stale rows");
+    }
+
+    /// #799: a reload after a write keeps the loaded rows on screen until the new first page
+    /// replaces them, so neither the table nor the detail of the row under the cursor leaves and
+    /// comes back under the pointer.
+    #[test]
+    fn a_reload_keeps_the_rows_on_screen_until_the_new_page_lands() {
+        let idx = index();
+        let sub = first_subgroup();
+        let rule = idx.parent_of(&sub).unwrap().to_string();
+        let mut st = TreeState::default();
+        let reqs = st.open_path(&idx, &sub);
+        fulfil(&mut st, &reqs[0]);
+        let before = st.loaded[&sub].rows.clone();
+        assert!(!before.is_empty());
+
+        let again = st.reload_under(&idx, &rule);
+        let during = &st.loaded[&sub];
+        assert_eq!(
+            during.rows, before,
+            "the rows stay while the page is read again"
+        );
+        assert_eq!(during.load, Load::Loading);
+        assert!(during.refreshing);
+
+        fulfil(&mut st, &again[0]);
+        let after = &st.loaded[&sub];
+        assert!(!after.refreshing);
+        assert_eq!(after.load, Load::Idle);
+        assert_eq!(
+            after.rows.len(),
+            before.len(),
+            "the new page replaced the rows, once"
+        );
+
+        // A failed reload keeps the rows and stops refreshing.
+        let _ = st.reload_under(&idx, &rule);
+        st.apply_failure(&sub, "the server did not answer");
+        assert_eq!(st.loaded[&sub].rows.len(), before.len());
+        assert!(!st.loaded[&sub].refreshing);
     }
 
     #[test]

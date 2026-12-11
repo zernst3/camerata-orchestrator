@@ -17,7 +17,8 @@ use super::super::{
     send_again, AgentRun, AgentStop, PieceAgent, PieceLimits, Room, ScriptStep, ScriptedAgent,
     ToolEvent,
 };
-use super::{parse_session, CliPieceAgent, EngagementKind};
+use super::{parse_session, CallDeadline, CliPieceAgent, EngagementKind};
+use crate::llm::SessionSink;
 
 const MODEL: &str = "claude-fable-5-2";
 
@@ -184,7 +185,8 @@ impl Rig {
         self
     }
 
-    /// Call number `n` sleeps `secs` seconds after its trace, printing no result.
+    /// Call number `n` sleeps `secs` seconds after its trace, printing no result. If the sleep
+    /// runs out (the call was not stopped), it leaves `log/woke-<n>` before it exits.
     fn sleep(self, n: usize, secs: u64) -> Self {
         std::fs::write(self.path().join(format!("sleep-{n}")), secs.to_string()).unwrap();
         self
@@ -217,7 +219,11 @@ fi
 if [ -f "{d}/replay-$n.jsonl" ]; then
   sed "s#@ROOM@#$(pwd -P)#g" "{d}/replay-$n.jsonl"
 fi
-if [ -f "{d}/sleep-$n" ]; then exec sleep "$(cat "{d}/sleep-$n")"; fi
+if [ -f "{d}/sleep-$n" ]; then
+  sleep "$(cat "{d}/sleep-$n")" </dev/null >/dev/null 2>&1
+  : > "$LOG/woke-$n"
+  exit 0
+fi
 if [ -f "{d}/exit-$n" ]; then exit "$(cat "{d}/exit-$n")"; fi
 cat "{d}/result-$n.json"
 exit 0
@@ -1152,22 +1158,55 @@ async fn the_transport_works_with_no_session_file_anywhere() {
     assert!(!run.trace.is_empty());
 }
 
+/// A deadline that passes once the call has read `records` stream records, and never before.
+/// The bound passing is then ordered after the stand-in printed its trace and after the engine
+/// read it, whatever the load: a slow start of the stand-in or a slow reader only delays it
+/// (#704: a real two second timer raced the stand-in's start and won on a busy machine, so the
+/// trace was empty). The poll interval is only how often it looks, never a bound.
+fn after_the_records(records: usize) -> CallDeadline {
+    CallDeadline(std::sync::Arc::new(move |_bound, sink: SessionSink| {
+        Box::pin(async move {
+            loop {
+                let kept: usize = sink
+                    .snapshot()
+                    .iter()
+                    .filter_map(|s| sink.stream_lines(&s.session_id))
+                    .map(|lines| lines.len())
+                    .sum();
+                if kept >= records {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+    }))
+}
+
+/// A call still running when its bound passes is stopped there, fails with the bound named, and
+/// keeps the work it did (the trace, and the usage read from it). The stand-in prints its trace
+/// and then sleeps 30 seconds; the bound passes once the engine has read the whole trace.
 #[tokio::test]
 async fn a_call_that_passes_the_wall_clock_bound_fails_inside_it_with_the_trace_usage() {
+    let replay = full_replay();
     let rig = Rig::new()
-        .call(1, Some(full_replay()), &[], OK_RESULT)
+        .call(1, Some(replay.clone()), &[], OK_RESULT)
         .sleep(1, 30);
     let room = room_for(&["src/a.rs"], &repo());
-    let started = std::time::Instant::now();
     let run = rig
         .agent()
         .with_wall_clock(std::time::Duration::from_secs(2))
+        .with_deadline(after_the_records(replay.lines().count()))
         .run(&room, "b", &limits())
         .await
         .expect("a failed run, not an error");
-    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    // Stopped inside its sleep, not waited out: had the run waited for the stand-in, the
+    // stand-in would have left its mark before its output closed and the run returned.
+    assert!(
+        !rig.path().join("log/woke-1").exists(),
+        "the call was waited out, not stopped at its bound"
+    );
     match &run.stop {
-        AgentStop::Failed(why) => assert!(why.contains("wall-clock"), "{why}"),
+        AgentStop::Failed(why) => assert!(why.contains("wall-clock bound of 2 seconds"), "{why}"),
         other => panic!("expected Failed, got {other:?}"),
     }
     assert!(!run.trace.is_empty(), "the work done is kept");
@@ -1176,6 +1215,32 @@ async fn a_call_that_passes_the_wall_clock_bound_fails_inside_it_with_the_trace_
         "usage comes from the trace: {:?}",
         run.usage
     );
+}
+
+/// The production bound is the timer: with no test deadline, a call that never answers is
+/// stopped when its bound passes on the clock. The clock is paused, so the bound passes in
+/// virtual time as soon as the runtime has nothing else to do (no real wait, no race with load);
+/// the stand-in sleeps 30 seconds of real time, so only the timer can end the call here.
+#[tokio::test(start_paused = true)]
+async fn with_no_test_deadline_the_timer_of_the_bound_stops_the_call() {
+    let rig = Rig::new()
+        .call(1, Some(full_replay()), &[], OK_RESULT)
+        .sleep(1, 30);
+    let room = room_for(&["src/a.rs"], &repo());
+    let started = tokio::time::Instant::now();
+    let run = rig
+        .agent()
+        .with_wall_clock(std::time::Duration::from_secs(7))
+        .run(&room, "b", &limits())
+        .await
+        .expect("a failed run, not an error");
+    match &run.stop {
+        AgentStop::Failed(why) => assert!(why.contains("wall-clock bound of 7 seconds"), "{why}"),
+        other => panic!("expected Failed, got {other:?}"),
+    }
+    assert!(!rig.path().join("log/woke-1").exists());
+    // The timer, not some other limit, ended it: exactly the bound passed on the paused clock.
+    assert_eq!(started.elapsed(), std::time::Duration::from_secs(7));
 }
 
 #[test]

@@ -411,9 +411,12 @@ async fn the_deep_report_is_refused_when_it_holds_a_found_value() {
     });
     let job = state.jobs.create("audit", Some(project.id.clone()));
     state.jobs.finish(&job, report);
-    let resp =
-        crate::export_deep_report(axum::extract::State(state), axum::extract::Path(project.id))
-            .await;
+    let resp = crate::export_deep_report(
+        axum::extract::State(state),
+        axum::extract::Path(project.id),
+        axum::extract::Query(Default::default()),
+    )
+    .await;
     assert_eq!(resp.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
     let bytes = resp.into_body().collect().await.expect("body").to_bytes();
     let body = String::from_utf8(bytes.to_vec()).unwrap();

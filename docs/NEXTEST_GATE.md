@@ -23,7 +23,8 @@ or filtered out. Only the runner and the scheduling change.
   very long tests, one runner each (the partitions exclude them by exact name, so every test runs exactly
   once). The `verify-tests` job proves it: `scripts/compare-test-lists.sh` checks the JUnit files
   of every shard against the names a plain `cargo test -- --list` prints, minus `#[ignore]`d
-  tests, and fails on any difference. The `govern` job ("Camerata
+  tests, and fails on any difference. A `rehearsal` job runs the command line's full size
+  rehearsal, which is `#[ignore]`d for wall time, on its own runner (#631). The `govern` job ("Camerata
   governs its own code") is green only when every blocking gate is, so a check required under
   that name means what it meant before. It also prints the 30 slowest tests into the job summary.
 - **Timings.** `scripts/nextest-slowest.sh` ranks the tests in one or more JUnit files. Download
@@ -36,19 +37,26 @@ The full test suite runs on GitHub, not on the laptop. The pre-push gate keeps o
 cannot do (macOS signing, the visual and click checks, deny) plus fmt, and, on the crates changed
 since the last push, clippy, nextest and `cargo test --doc`. Every change is pushed to a
 throwaway branch first, and the gate pushes the real branch only when CI is green for that exact
-commit. The full size rehearsal (an `#[ignore]`d wall time harness) stays in the local gate: run on a
-GitHub runner from the test archive it failed (its spend limit assertion, #631), so it is not a CI
-job yet. There are two full size rehearsals, the command line's (`scan_rehearsal_e2e`) and the
-app's routes (`app_rehearsal_e2e`, which also checks its export against the command line's); each
-runs alone.
+commit. There are two full size rehearsals (`#[ignore]`d wall time harnesses), the command
+line's (`scan_rehearsal_e2e`) and the app's routes (`app_rehearsal_e2e`, which also checks its
+export against the command line's); each runs alone. The command line's runs in CI too, as the
+`rehearsal` job ("Full size rehearsal") on its own runner from the test archive, with
+`--run-ignored only`; its JUnit file is named `rehearsal-junit`, outside `junit-*`, because the
+count proof compares only tests that are not ignored. It once failed there (#631): its spend
+figures then depended on the lint tools on the machine's `PATH`, which the Mac had and the runner
+did not. Since #587 and #719 they come from the rig's own fixture tools, so every machine gets the
+same figures (see TECHNICAL.md, "Where the full size runs"). The app's full size rehearsal runs only
+in the local gate.
 
 Every wall time ignore is run by a named step of the local gate, and the step's commands are the
 `gate step` lines of [`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):
-`full-size-rehearsal` (the two rehearsals), `30000-row-export` (the 30,000-row workbook and PDF
-export, which stays local for its several GB of memory) and `compiled-pdf-key-check` (a key
-printed only in a compiled PDF is refused). The compiled-PDF test is not slow: it needs the PDF
-compiler on the path and moves to CI by being un-ignored under #832; until then it is a
-local step. The gate runs each command as a plain word list with no shell and with
+`full-size-rehearsal` (the two rehearsals) and `30000-row-export` (the 30,000-row workbook and
+PDF export, which stays local for its several GB of memory). The compiled-PDF key check (a key
+printed only in a compiled report PDF is refused, `release_gate::evasion_tests`) is not ignored
+and has no step: it takes about two seconds, every CI test job installs the pinned typst
+(`scripts/ci-install-typst.sh`) and it runs in the partitions with the rest of the suite (#832).
+Where typst is missing it fails with a sentence naming typst, in CI or not; it never skips. The
+gate runs each command as a plain word list with no shell and with
 `RUSTFLAGS="-D warnings"` as it runs its other cargo steps; it requires `1 passed` in its
 result line (a test compiled out by a `cfg` would make cargo report 0 tests and pass). The
 allowlist check (`cargo test -p camerata-test-env --test ignore_allowlist`, also the CI job

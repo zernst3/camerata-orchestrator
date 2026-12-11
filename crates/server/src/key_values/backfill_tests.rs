@@ -146,6 +146,7 @@ impl Saved {
         let resp = crate::export_triage_log(
             axum::extract::State(self.state.clone()),
             axum::extract::Path(self.project_id.clone()),
+            axum::extract::Query(Default::default()),
         )
         .await;
         body_of(resp).await
@@ -586,6 +587,7 @@ async fn every_export_refused_for_a_missing_record_offers_the_check() {
             crate::export_product(
                 axum::extract::State(saved.state.clone()),
                 axum::extract::Path(saved.project_id.clone()),
+                axum::extract::Query(Default::default()),
                 axum::Json(req),
             )
             .await
@@ -593,6 +595,7 @@ async fn every_export_refused_for_a_missing_record_offers_the_check() {
             crate::export_audit_report(
                 axum::extract::State(saved.state.clone()),
                 axum::extract::Path(saved.project_id.clone()),
+                axum::extract::Query(Default::default()),
                 axum::Json(req),
             )
             .await
@@ -620,6 +623,7 @@ async fn every_export_refused_for_a_missing_record_offers_the_check() {
     let resp = crate::export_deep_report(
         axum::extract::State(saved.state.clone()),
         axum::extract::Path(saved.project_id.clone()),
+        axum::extract::Query(Default::default()),
     )
     .await;
     let (status, body) = body_of(resp).await;
@@ -636,6 +640,7 @@ async fn every_export_refused_for_a_missing_record_offers_the_check() {
     let resp = crate::export_deep_report(
         axum::extract::State(saved.state.clone()),
         axum::extract::Path(saved.project_id.clone()),
+        axum::extract::Query(Default::default()),
     )
     .await;
     assert_eq!(

@@ -242,7 +242,8 @@ pub fn version_line(number: u32, dated: &str) -> String {
     format!("Report version {number}, dated {dated}")
 }
 
-/// H11: the cover sentence for an incremental run. Plain words; each count is the ledger's.
+/// H11: the cover sentence for an incremental run. Plain words; each count is the ledger's. A
+/// re-inspection that also read the files importing a changed file says how many (#791).
 pub fn incremental_cover_note(carry: &crate::scan_ledger::IncrementalCarry) -> String {
     let files = |n: usize| {
         if n == 1 {
@@ -263,8 +264,17 @@ pub fn incremental_cover_note(carry: &crate::scan_ledger::IncrementalCarry) -> S
         }
         _ => "an earlier inspection".to_string(),
     };
+    // #791: the files read because they import a changed file, when the setting was ticked.
+    let importers = match carry.importers_read {
+        0 => String::new(),
+        1 => " 1 file of them did not change and was read because it imports a changed file."
+            .to_string(),
+        n => format!(
+            " {n} files of them did not change and were read because they import a changed file."
+        ),
+    };
     format!(
-        "{} re-audited this run. {} not re-audited; {} carried from {source}.",
+        "{} re-audited this run.{importers} {} not re-audited; {} carried from {source}.",
         files(carry.changed),
         files(carry.carried_files),
         findings
@@ -301,9 +311,6 @@ pub struct ExecutiveSummaryJson {
     pub do_next: usize,
     pub plan: usize,
     pub accepted: usize,
-    /// Rows with no ruling or a Confirmed one, less the held rows: a legacy row tally no client
-    /// sentence prints, neither the open nor the to do of `review_tree/places.rs`.
-    pub open: usize,
     /// W6: one explicit sentence per audit pass that FAILED or timed out this run (e.g. the
     /// alternative-recommendation pass hitting the CLI hang timeout) — see
     /// `failed_pass_disclosures`'s doc comment. Empty on the happy path. Rendered in the

@@ -115,7 +115,8 @@ fn direct_and_transitive_advisories_make_one_fix_per_upgrade_action() {
     let mut report = report_of(npm_rows());
     let before = fix_count(&report);
     settle_dependency_upgrades(&mut report, &sources(dir.path()));
-    // qs comes in through web (one Fix); lodash is direct (one Fix).
+    // qs comes in through web, whose range allows both fixed versions (one Fix, a lockfile
+    // refresh, #827); lodash is direct (one Fix).
     assert_eq!(fix_count(&report), 2, "was {before} before the stage");
     let tree = report.tree.as_ref().unwrap();
     let labels: Vec<&str> = tree
@@ -129,7 +130,7 @@ fn direct_and_transitive_advisories_make_one_fix_per_upgrade_action() {
         "{labels:?}"
     );
     assert!(
-        labels.iter().any(|l| l.starts_with("Upgrade web ")),
+        labels.contains(&"Update the lockfile to pull in qs 6.2.0 or later"),
         "{labels:?}"
     );
     // every advisory row is in exactly one sub-group
@@ -299,34 +300,90 @@ fn a_transitive_package_no_direct_dependency_reaches_gets_an_override() {
 
 #[test]
 fn a_classic_yarn_lock_is_read_for_its_tree() {
+    // web asks for qs at `range`: the tree says web brings qs in, and the range says whether a
+    // lockfile refresh reaches the fixed version (#827).
+    for (range, label) in [
+        ("^6.0.0", "Update the lockfile to pull in qs 6.0.4 or later"),
+        ("~6.0.0", "Update the lockfile to pull in qs 6.0.4 or later"),
+        ("6.0.1", "Upgrade web to pull in qs 6.0.4 or later"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "package.json",
+            r#"{"dependencies":{"web":"^1.0.0"}}"#,
+        );
+        write(
+            dir.path(),
+            "yarn.lock",
+            &format!(
+                "# yarn lockfile v1\n\n\nqs@{range}:\n  version \"6.0.1\"\n\nweb@^1.0.0:\n  \
+                 version \"1.0.0\"\n  dependencies:\n    qs \"{range}\"\n"
+            ),
+        );
+        let rows = vec![advisory(
+            "acme/app",
+            "yarn.lock",
+            "qs@6.0.1",
+            Some("6.0.4"),
+            "high",
+            "G1",
+        )];
+        let mut report = report_of(rows);
+        settle_dependency_upgrades(&mut report, &sources(dir.path()));
+        let tree = report.tree.as_ref().unwrap();
+        let node = tree
+            .nodes
+            .iter()
+            .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
+            .unwrap();
+        assert_eq!(node.label, label, "{range}");
+    }
+}
+
+#[test]
+fn advisories_a_refresh_fixes_and_ones_that_need_the_parent_are_two_fixes() {
+    // web asks for qs ~6.0.0: the advisory fixed in 6.0.4 is fixed by a lockfile refresh, the one
+    // fixed in 6.2.0 needs a web upgrade. They are two actions, so two Fixes, and each row says
+    // its own (#827).
     let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "package.json", PKG_JSON);
     write(
         dir.path(),
-        "package.json",
-        r#"{"dependencies":{"web":"^1.0.0"}}"#,
+        "package-lock.json",
+        &NPM_LOCK.replace(r#""qs":"^6.0.0""#, r#""qs":"~6.0.0""#),
     );
-    write(
-        dir.path(),
-        "yarn.lock",
-        "# yarn lockfile v1\n\n\nqs@^6.0.0:\n  version \"6.0.1\"\n\nweb@^1.0.0:\n  version \"1.0.0\"\n  dependencies:\n    qs \"^6.0.0\"\n",
-    );
-    let rows = vec![advisory(
-        "acme/app",
-        "yarn.lock",
-        "qs@6.0.1",
-        Some("6.0.4"),
-        "high",
-        "G1",
-    )];
-    let mut report = report_of(rows);
+    let mut report = report_of(npm_rows());
     settle_dependency_upgrades(&mut report, &sources(dir.path()));
     let tree = report.tree.as_ref().unwrap();
-    let node = tree
+    let labels: Vec<&str> = tree
         .nodes
         .iter()
-        .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
-        .unwrap();
-    assert!(node.label.starts_with("Upgrade web "), "{}", node.label);
+        .filter(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
+        .map(|n| n.label.as_str())
+        .collect();
+    assert!(
+        labels.contains(&"Update the lockfile to pull in qs 6.0.4 or later"),
+        "{labels:?}"
+    );
+    assert!(
+        labels.contains(&"Upgrade web to pull in qs 6.2.0 or later"),
+        "{labels:?}"
+    );
+    assert_eq!(fix_count(&report), 3, "{labels:?}");
+    let chain_of = |id: &str| -> Option<String> {
+        report
+            .findings
+            .iter()
+            .find(|f| f.captures.get("advisory").map(String::as_str) == Some(id))
+            .and_then(|f| {
+                f.captures
+                    .get(crate::dep_upgrade_groups::CHAIN_CAPTURE)
+                    .cloned()
+            })
+    };
+    assert_eq!(chain_of("GHSA-1").as_deref(), Some("refresh"));
+    assert_eq!(chain_of("GHSA-2").as_deref(), Some("upgrade:web"));
 }
 
 #[test]

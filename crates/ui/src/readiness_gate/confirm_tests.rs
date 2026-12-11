@@ -31,6 +31,7 @@ fn Harness() -> Element {
                     reason: "the folder is not there".to_string(),
                     source_deleted: false,
                     deleted_at: None,
+                    root: None,
                 }],
             },
             on_resolved: move |_| linked += 1,

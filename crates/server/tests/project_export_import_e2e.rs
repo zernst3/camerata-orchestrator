@@ -131,6 +131,12 @@ fn import_via_handler_path(
             }
             _ => default_max_iterations(),
         },
+        // The travelling Run limits, checked the way the handler checks them (#877).
+        run_limits: camerata_api_types::limits::check_import(
+            &field_or_default::<camerata_api_types::limits::SavedLimits>(export, "limits").run,
+        )
+        .expect("an export's own limits import")
+        .run,
         tier_map: field_or_default(export, "tier_map"),
         process_rule_config: field_or_default(export, "process_rule_config"),
         step_models: field_or_default(export, "step_models"),

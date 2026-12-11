@@ -87,6 +87,7 @@
       "name_not_text": 0,
       "smart_contract": 0,
       "unrecognized_type": 0,
+      "binary_file": 0,
       "secret_over_budget": 1,
       "secret_only": {
         "ran": true,
@@ -97,7 +98,10 @@
       }
     },
     "file_cap_hits": [{"repo": "acme-web", "not_scanned": 0, "limit": 2000}],
-    "unrecognized_types": [{"repo": "acme-web", "extension": ".zzz", "files": 2}]
+    "unrecognized_types": [
+      {"repo": "acme-web", "extension": ".png", "files": 1, "binary": true},
+      {"repo": "acme-web", "extension": ".zzz", "files": 2}
+    ]
   },
   "path_hygiene": {
     "rows_total": 30,
@@ -330,7 +334,7 @@
     "client_tooling_opt_in": false,
     "client_tooling_allowed": false
   },
-  "incremental": {"changed": 3, "carried_files": 100, "carried_findings": 7, "prior_sha": "0a1b2c3d4e5f"},
+  "incremental": {"changed": 3, "carried_files": 100, "carried_findings": 7, "prior_sha": "0a1b2c3d4e5f", "importers_read": 2},
   "client_suppressions_found": 2,
   "rule_scopes": {"RUST-DOMAIN-2": ["acme-web"], "ACME-BILLING-7": []},
   "runner_notes": ["batch msgbatch_acme01 is no longer held by the provider"],

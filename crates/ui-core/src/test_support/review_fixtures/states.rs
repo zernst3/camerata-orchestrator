@@ -895,6 +895,7 @@ pub fn fixture(id: &str) -> Option<StateFixture> {
             let card = &mut ds.engine.cards[0];
             card.stratum = SampleStratum::RuledOutFlagged;
             card.site.decision = Some(camerata_api_types::review_view::DecisionView {
+                replaces: None,
                 id: "dec-second-look".to_string(),
                 state: camerata_api_types::decisions::DecisionState::FalsePositive,
                 reason: "Test code, not production.".to_string(),

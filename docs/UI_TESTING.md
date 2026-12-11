@@ -140,6 +140,13 @@ to the stub and what the screen then shows. The pattern is the `Mounted` helper 
 button, each empty, loading, error and refusal state. It is fast and runs everywhere, but the server
 is a stub and the page is not a browser.
 
+A test that answers a folder or file dialog scripts it through `click_harness::dialog()` (or
+`pick_next`), never through `camerata_ui::platform::install`. The platform is installed once per
+process, and plain `cargo test` runs the whole crate in one process, so a second install panics in
+whichever test comes second (#922; nextest runs each test in its own process and hides it). The
+guard `click_harness::tests::only_the_harness_and_liveview_install_a_platform` fails on any other
+file under `crates/ui/src` that calls `platform::install`.
+
 ---
 
 ## Tier 4: the click-through harness (whole flows)
@@ -167,10 +174,11 @@ Two mounts:
   judgments of the zero-token rehearsal (#568, the shared kit in `crates/cli/tests/rehearsal`). The
   finder's turns go to the real API transport over the rehearsal's scripted wire, every other pass
   to its scripted model behind a fake Message Batches API. The scripted replies never reach the
-  usage meter, and the developer's provider keys are taken out of the environment. Every provider
-  client is pointed at the harness's own proxy (`Refusals`), which refuses each connection and keeps
-  what it asked for: a call that went around the seams never succeeds, so the meter alone could not
-  show it. In a whole-app stack `assert_no_model_calls` therefore also fails when a model provider
+  usage meter, and the developer's provider keys are taken out of the environment. Every
+  Anthropic, OpenRouter and OpenAI URL goes to the test rig's dead local address (#887, #914) and
+  every other provider client to the harness's own proxy (`Refusals`); each refuses every request
+  and keeps what it asked for: a call that went around the seams never succeeds, so the meter alone
+  could not show it. In a whole-app stack `assert_no_model_calls` therefore also fails when a model provider
   (Anthropic, OpenRouter, OpenAI) was asked anything after the stack opened (saving a provider key
   in the seed makes the app read that provider's model list, which is listed but allowed).
   `full_app.rs` is the smoke test: open Projects, open the seeded project, click every nav tab,
@@ -281,6 +289,57 @@ mount, and its route is the real nav tab once the cockpit has it (#765).
   let checked = sample.advance(&[("CODEOWNERS", None)], "The client removes CODEOWNERS");
   assert_eq!(checked.sha, sample.head());
   ```
+
+**A lane with its own test binary: the Fix tier (#789).** The whole Fix tier owner flow is one
+test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`), files under
+`crates/ui/tests/clickthrough/fix_tier/`. The Fix stories add their steps there and never edit
+`clickthrough.rs`.
+
+- **The sample** (`shop_planted.rs`) is `acme-shop-planted`: the made-up client project
+  **Acme Shop**, two repositories (`acme/shop-web`, `acme/shop-api`) with one planted problem per
+  severity tier, and the client's Fix package of seven Fixes. Fix 7 is the one the client does not
+  want and Fix 5 needs the owner's decision. Fix 2's builder edits an existing test. Fix 3 and
+  Fix 4 are the conflicting pair: the planner predicts them apart, but both change `src/money.ts`.
+- **The stub script builder** (`script.rs`) is all the stubs answer, built from the sample alone:
+  the Families from the real planner (#668), each Family's files as its scripted builder writes
+  them, the conflicts and the baselines. It also gives the delivered Families after the pair is
+  joined, with their pull requests and how each ends on **Refresh pull requests**. Its unit tests
+  (`crates/ui/tests/fix_tier_script.rs`) need no browser, so CI runs them; the merge checks build
+  each Family's branch in a real git repository and merge the branches in both orders.
+- **The seed** (`seed.rs`, `Seed::ShopPlanted`) is the base seed plus the shop project, made
+  through the server's own routes: a client engagement on the API backend, both clones linked, one
+  inspection of both with the deterministic checks only (no model can be asked), each row the
+  release gate holds decided and the results saved as the project's onboarding draft, so
+  **Continue where you left off** opens them. The seed fails unless the inspection finds every
+  planted problem those checks can find (`Fix::found_by`; today only Fix 1's, the critical one)
+  and the release gate holds the critical one. A client inspection refuses an uncommitted build, so
+  commit before running it.
+- **The walk** (`flow.rs`) is steps 1 to 11 of section 2 of the Fix tier flow on #247, with a
+  restart after Approve and, after Close, a refused Run and a record that lists every finding once.
+  A step that is not built yet fails closed: `Walk::gate` waits for the flow's text and, when it
+  never comes, stops the walk with "The Fix tier walk stopped at step N (name): ... That step is
+  not clickable yet: it is built by #...". A double the harness does not have yet stops it the same
+  way (`require`, with the `HARNESS` flags: #971 code host, #972 container runner, #973
+  scripted Fix runs); each issue sets its flag when it lands. Three checks are functions that stop
+  the walk until their issue writes the body, so no flag can pass them: `restart_app` (#974),
+  `pushed_pull_requests_merge_either_order` (#971) and `the_fix_package_is_the_samples` (#399,
+  how a sealed inspection becomes the client's Fix package). It never skips, and no step is a
+  comment. Controls are found by the flow's labels matched exactly (a count in brackets may
+  follow), so **Confirm** never presses **Confirm scope**; a Family's state is checked in its own
+  row.
+- **A ratchet, never a red gate.** The walk is `#[should_panic(expected = "The Fix tier walk
+  stopped at step 1 (Start): ...")]`: the step it stops at today. The Mac gate's click-through step
+  stays green and every lane after it still runs. The walk fails when it stops earlier (a
+  regression or a broken seed: the panic differs) and when it gets further (no panic, or another
+  step's). Each Fix story that makes a step clickable moves the expected step forward in the same
+  change; the story that makes the last step clickable removes the attribute.
+
+  ```bash
+  scripts/clickthrough.sh the_owner_clicks_the_fix_tier_from_a_sealed_inspection_to_a_closed_engagement
+  ```
+
+  On Linux, point `CAMERATA_CHROME` at the Chrome binary first (`/usr/bin/google-chrome`); on a Mac
+  the script finds Chrome in `/Applications`.
 
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in

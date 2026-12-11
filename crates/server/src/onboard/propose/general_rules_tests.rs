@@ -292,3 +292,34 @@ fn an_ai_app_gets_no_general_rules_line_once_it_has_a_rule() {
     );
     assert!(!super::DOMAINS_AWAITING_FIRST_RULE.contains(&"ai-app"));
 }
+
+/// #862: a `go.mod` opened for detection only arms the Go frameworks it names, as an admitted
+/// manifest would, and never a language; any other file opened for detection only (a `Pipfile`)
+/// still adds AI and blockchain client labels alone, so its stack is unchanged.
+#[test]
+fn a_go_mod_read_for_detection_arms_the_go_frameworks_and_no_language() {
+    let go_mod = "module acme/api\n\ngo 1.22\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.9.1\n\tgorm.io/gorm v1.25.0\n)\n";
+    let s = detect_stack_with_ai_manifests(
+        "acme/api",
+        &[],
+        &[("svc/go.mod".to_string(), go_mod.to_string())],
+    );
+    assert_eq!(s.frameworks, ["GORM", "Gin", "Go modules"], "{s:?}");
+    assert!(s.languages.is_empty(), "{s:?}");
+    assert_eq!(
+        s,
+        detect_stack(
+            "acme/api",
+            &[("svc/go.mod".to_string(), go_mod.to_string())]
+        ),
+        "the same stack as an admitted go.mod gives"
+    );
+
+    let pipfile = "[packages]\ndjango = \"*\"\n";
+    let p = detect_stack_with_ai_manifests(
+        "acme/web",
+        &[],
+        &[("Pipfile".to_string(), pipfile.to_string())],
+    );
+    assert!(p.frameworks.is_empty(), "{p:?}");
+}

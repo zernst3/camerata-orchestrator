@@ -35,6 +35,11 @@
 //! written, so some become stale and one site is new since a group decision, exactly as after a
 //! real rerun.
 //!
+//! The `moved-clean` variant is the `clean` project and then the same second inspection: every
+//! held row of the first inspection was released before the code moved, so the earlier
+//! inspection's release gate refuses nothing and its page shows the Export button (#790: the
+//! click-through presses it there and the server refuses it, read only).
+//!
 //! No model is called and nothing leaves the machine. Nothing is ever deleted: a data directory
 //! with anything in it is refused unless `force` is set, and then the project is added beside
 //! what is there.
@@ -284,6 +289,8 @@ pub struct ExpectedHeld {
     pub base: Vec<HeldSpec>,
     pub moved: Vec<HeldSpec>,
     pub clean: Vec<HeldSpec>,
+    /// What the latest inspection of the `moved-clean` variant holds.
+    pub moved_clean: Vec<HeldSpec>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -376,6 +383,9 @@ pub enum Variant {
     Moved,
     /// The base project with every held row released, so the release gate refuses nothing.
     Clean,
+    /// The clean project, then the second inspection after the code moved: the earlier inspection
+    /// has nothing held.
+    MovedClean,
     /// The Agent Pack's project: the clean inspection of a made-up client's sample repository,
     /// whose clone also holds the files a coding tool reads (see [`pack`]).
     Pack,
@@ -636,6 +646,12 @@ impl Seeding {
                 first.keys
             }
             Variant::Moved => {
+                let second = self.append_run(Some(&self.fixture.moved.clone()))?;
+                run_ids.push(second.run_id);
+                second.keys
+            }
+            Variant::MovedClean => {
+                self.apply_clean(&first.keys).await?;
                 let second = self.append_run(Some(&self.fixture.moved.clone()))?;
                 run_ids.push(second.run_id);
                 second.keys
@@ -1081,6 +1097,7 @@ impl Seeding {
             }
         };
         let req = NewDecisionReq {
+            replaces: None,
             ruling_scope: None,
             scope,
             key,
@@ -1164,6 +1181,7 @@ impl Seeding {
         let expected = match variant {
             Variant::Base => &self.fixture.overlays.expected_held.base,
             Variant::Moved => &self.fixture.overlays.expected_held.moved,
+            Variant::MovedClean => &self.fixture.overlays.expected_held.moved_clean,
             Variant::Clean | Variant::Pack | Variant::CleanBeforeKeyValues => {
                 &self.fixture.overlays.expected_held.clean
             }

@@ -213,6 +213,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("name_not_text", Number),
             ("smart_contract", Number),
             ("unrecognized_type", Number),
+            ("binary_file", Number),
             ("secret_over_budget", Number),
             ("secret_search_ran", Bool),
             ("secret_searched", Number),
@@ -237,7 +238,12 @@ pub(super) fn build_standard() -> DecisionTable {
     );
     t.leaves(
         "ledger.input.unrecognized_types[]",
-        &[("repo", Repo), ("extension", Text), ("files", Number)],
+        &[
+            ("repo", Repo),
+            ("extension", Text),
+            ("files", Number),
+            ("binary", Bool),
+        ],
     );
     t.leaves(
         "ledger.path_hygiene",
@@ -409,6 +415,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("carried_files", Number),
             ("carried_findings", Number),
             ("prior_sha", Drop),
+            ("importers_read", Number),
         ],
     );
     t.insert("ledger.client_suppressions_found", Node::Leaf(Number));

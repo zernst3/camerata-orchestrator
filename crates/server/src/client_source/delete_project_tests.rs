@@ -131,6 +131,7 @@ fn seed(
         .record_site(
             pid,
             &NewDecisionReq {
+                replaces: None,
                 ruling_scope: None,
                 scope: Scope::Site,
                 key: format!("key-{tag}"),

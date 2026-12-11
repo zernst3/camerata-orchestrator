@@ -133,7 +133,7 @@ pub(in crate::cockpit) fn ProposedRulesTable(
     // cover all domains (paginated select-all only grabbed the first page — that's why
     // whole domains like api-layer were missing from the audit), and PRE-SELECT the
     // suggested rules. Once, on mount. The grouping + collapse-by-default is owned by
-    // `CamerataTable` (via `group_by`); it applies the same load-all-then-collapse order.
+    // `CamerataTable` (via `group_by`); it loads every row into one view, then collapses.
     use_hook(move || {
         handle.set_pagination_mode(PaginationMode::InfiniteScroll);
         let _ = handle.set_page_size(5000);
@@ -476,7 +476,7 @@ pub(in crate::cockpit) fn ProposedRulesTable(
             }
         }
         // Per-domain "select all" is now native: the table is grouped by domain and
-        // chorale 0.2.3 renders a tri-state select-all checkbox in each group header
+        // chorale renders a tri-state select-all checkbox in each group header
         // (selection_enabled + grouping), so the old custom "Select rules by domain"
         // dropdown is gone.
         CamerataTable {
@@ -487,7 +487,7 @@ pub(in crate::cockpit) fn ProposedRulesTable(
             row_cell_renderers: rule_type_renderers,
             // Grouped by domain; the wrapper collapses every group on mount.
             group_by: vec![ColumnId("domain")],
-            // 0.2.3: expand-all / collapse-all control in the grouped header. The table is
+            // chorale: expand-all / collapse-all control in the grouped header. The table is
             // grouped by domain and mounts collapsed, so this lets the architect open every
             // domain's rules (and re-collapse them) in one click.
             group_expand_toggle: true,

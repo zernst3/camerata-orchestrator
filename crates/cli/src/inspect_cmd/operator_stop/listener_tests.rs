@@ -15,7 +15,7 @@ use camerata_server::llm::{
 };
 use camerata_server::operator_stop::RunControl;
 
-use super::super::{run_stoppable, EXIT_INTERRUPTED, EXIT_TERMINATED};
+use super::super::{run_stoppable, EXIT_HANGUP, EXIT_INTERRUPTED, EXIT_TERMINATED};
 use super::*;
 use crate::inspect_cmd::InspectError;
 
@@ -729,7 +729,10 @@ fn a_stop_that_finished_on_its_own_waits_out_the_window_and_keeps_its_record() {
 }
 
 /// Review of #697: a listener that panics after it took the stop over still exits the process
-/// with the stop's code; the run waiting on its record is never left running for good.
+/// with the stop's code; the run waiting on its record is never left running for good. (Since
+/// #851 a cancel's own panic is caught per cancel, so this exit is the listener's last line of
+/// defence; [`a_forced_exit_whose_cancel_panics_still_lists_the_batch_in_its_note`] checks the
+/// note it now writes.)
 #[test]
 fn a_forced_exit_that_panics_still_exits_with_the_stop_code() {
     let (stop, signals, exited) = listener(LONG);
@@ -755,4 +758,109 @@ fn a_forced_exit_that_panics_still_exits_with_the_stop_code() {
     } = run;
     drop(release);
     drop(thread);
+}
+
+/// #851: a cancel that panics (a broken provider implementation) does not cost the forced exit its
+/// note: the batch it was canceling is listed by id as not canceled, and the other batch is
+/// canceled as usual. Before #851 the panic took the listener down with it and no note was
+/// written, so the batch was listed nowhere.
+#[test]
+fn a_forced_exit_whose_cancel_panics_still_lists_the_batch_in_its_note() {
+    let (stop, signals, exited) = listener(LONG);
+    let provider = Provider::new(&[("msgbatch_broken_0", Cancel::Panics)]);
+    let run = blocked_run(
+        stop,
+        provider.clone(),
+        &["msgbatch_broken_0", "msgbatch_ok_0"],
+        Pipeline::Blocked,
+    );
+
+    signals.send(StopSignal::Interrupt).unwrap();
+    signals.send(StopSignal::Interrupt).unwrap();
+    let code = exited
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the second Ctrl+C ended the process");
+    assert_eq!(code, EXIT_INTERRUPTED);
+    let note = run.stop_note();
+    assert_eq!(ids(&note["canceled"]), vec!["msgbatch_ok_0".to_string()]);
+    assert_eq!(
+        ids(&note["not_canceled"]),
+        vec!["msgbatch_broken_0".to_string()],
+        "the batch whose cancel panicked is listed by id: {note}"
+    );
+    run.release_as_forced_stop();
+}
+
+/// #851: closing the terminal sends SIGHUP, the same stop as SIGTERM. While the pipeline's thread
+/// is blocked, its forced exit at the window's end cancels each live batch it can reach, lists
+/// every batch by id in the stop note (canceled or not) under the signal's name and exits with
+/// 129.
+#[test]
+fn a_sighup_forced_exit_cancels_and_lists_each_batch_and_exits_129() {
+    let (stop, signals, exited) = listener(SHORT);
+    let provider = Provider::new(&[("msgbatch_refused_0", Cancel::Refused)]);
+    let run = blocked_run(
+        stop,
+        provider.clone(),
+        &["msgbatch_ok_0", "msgbatch_refused_0"],
+        Pipeline::Blocked,
+    );
+
+    signals.send(StopSignal::Hangup).unwrap();
+    let code = exited
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the window ended the process");
+    assert_eq!(code, EXIT_HANGUP, "SIGHUP exits with 129");
+    assert_eq!(
+        provider.asked(),
+        vec![
+            "msgbatch_ok_0".to_string(),
+            "msgbatch_refused_0".to_string()
+        ]
+    );
+    let note = run.stop_note();
+    assert_eq!(ids(&note["canceled"]), vec!["msgbatch_ok_0".to_string()]);
+    assert_eq!(
+        ids(&note["not_canceled"]),
+        vec!["msgbatch_refused_0".to_string()]
+    );
+    assert_eq!(note["forced_exit"]["signal"], "SIGHUP", "{note}");
+    run.release_as_forced_stop();
+}
+
+/// #851: a SIGHUP while the pipeline yields is the run's own stop, as SIGTERM's is: every live
+/// batch is canceled, the failure report lists each by id and the run ends stopped by SIGHUP.
+#[test]
+fn a_sighup_is_the_runs_own_stop_when_the_pipeline_yields() {
+    let (stop, signals, _exited) = listener(LONG);
+    let provider = Provider::new(&[("msgbatch_refused_0", Cancel::Refused)]);
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = dir.path().join("run.ledger.json");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let run_ledger = ledger.clone();
+    let run_provider = provider.clone();
+    let result = rt.block_on(run_stoppable(stop, |control: Arc<RunControl>| async move {
+        control.set_ledger_file(run_ledger);
+        control.note_batch_submitted("msgbatch_ok_0", run_provider.clone());
+        control.note_batch_submitted("msgbatch_refused_0", run_provider);
+        signals.send(StopSignal::Hangup).unwrap();
+        std::future::pending::<Result<crate::inspect_cmd::InspectOutcome, InspectError>>().await
+    }));
+    let Err(InspectError::StoppedByOperator(stopped)) = result else {
+        panic!("the run's own stop ended it: {result:?}");
+    };
+    assert_eq!(stopped.signal, StopSignal::Hangup);
+    assert_eq!(stopped.signal.exit_code(), EXIT_HANGUP);
+    assert_eq!(stopped.report.canceled, vec!["msgbatch_ok_0".to_string()]);
+    assert!(stopped.report.forced_exit.is_none(), "{:?}", stopped.report);
+    let (json, _md) = camerata_server::failure_report::paths_next_to(&ledger);
+    let note: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    assert_eq!(
+        ids(&note["operator_stop"]["not_canceled"]),
+        vec!["msgbatch_refused_0".to_string()],
+        "the batch the provider would not cancel is listed by id: {note}"
+    );
 }

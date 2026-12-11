@@ -1292,7 +1292,7 @@ async fn import_project_payload_imported() {
     let res = super::super::import_project_payload(r#"{"name":"Imp"}"#, true).await;
 
     match res {
-        ImportResult::Imported(p) => assert_eq!(p.id, "p-imp"),
+        ImportResult::Imported(p, _) => assert_eq!(p.id, "p-imp"),
         _ => panic!("expected Imported"),
     }
 }

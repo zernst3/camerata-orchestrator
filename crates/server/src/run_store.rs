@@ -46,10 +46,11 @@
 //!   same path and locks that one while the first still holds the old one. Removed after the
 //!   unlock, a second taker can lock the old file in between, and a third then creates a new file
 //!   and locks it too: two holders of one run. A kept file is one file, so one lock. The file
-//!   goes only with the delete of a whole run: the cleanup's, made under the run's lock with
-//!   `run.json` removed first, so the run is no longer one anything can open; and a project
-//!   delete or a checkout purge, which delete the run folders they cover without taking the lock
-//!   (moving them to the lock is #815).
+//!   goes only with the delete of a whole run, always made under the run's lock with `run.json`
+//!   removed first, so the run is no longer one anything can open: the cleanup's, and a project
+//!   delete's or a checkout purge's (#815). Those two take the lock of every run folder they
+//!   cover ([`lock_for_delete`]) before they remove anything, refuse the whole delete when any of
+//!   those runs is live, and hold the locks until each folder is gone.
 //! * **The cleanup locks only what it may delete.** The listed record rules a run out (not
 //!   complete with no newer complete run of the same commits, or a client engagement's) without
 //!   its lock; only a run the listing allows is locked, and then decided again on the record read
@@ -76,10 +77,13 @@ pub mod inspection_date;
 pub mod journal;
 pub mod recheck;
 mod resume_cost;
+mod resume_latest;
 pub mod rule_snapshot;
 pub mod store_only;
+mod tree_state;
 
 pub use inspection_date::stamp_inspection_date;
+pub use resume_latest::resolve_run_to_resume;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -1255,66 +1259,7 @@ impl std::error::Error for RunStoreError {}
 
 // ── The repo state ───────────────────────────────────────────────────────────────────────────
 
-/// The state of a repo's working tree that decides whether stored replies still apply.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeState {
-    pub commit: Option<String>,
-    pub clean: bool,
-    /// A digest of the status and the diff against HEAD.
-    pub digest: String,
-    /// The paths git reports as changed or new, in path order. Named in the refusal of a resume,
-    /// an operator-only message; never stored, never put in a package.
-    pub changed: Vec<String>,
-}
-
-/// Read the commit and the tree state of `dir` with git. A folder that is not a git checkout has
-/// no commit and a digest of nothing, so it can never be resumed against a different tree.
-pub fn tree_state(dir: &Path) -> TreeState {
-    use sha2::{Digest, Sha256};
-    let git = |args: &[&str]| -> Option<Vec<u8>> {
-        let out = std::process::Command::new("git")
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .ok()?;
-        out.status.success().then_some(out.stdout)
-    };
-    let commit = git(&["rev-parse", "HEAD"])
-        .map(|b| String::from_utf8_lossy(&b).trim().to_string())
-        .filter(|c| !c.is_empty());
-    let status = git(&["status", "--porcelain", "-z", "--untracked-files=all"]);
-    let diff = git(&["diff", "HEAD", "--no-ext-diff"]);
-    let clean = status.as_ref().is_some_and(Vec::is_empty);
-    let changed = status.as_deref().map(changed_paths).unwrap_or_default();
-    let mut hasher = Sha256::new();
-    hasher.update(status.unwrap_or_default());
-    hasher.update([0u8]);
-    hasher.update(diff.unwrap_or_default());
-    TreeState {
-        commit,
-        clean,
-        digest: hex(&hasher.finalize()),
-        changed,
-    }
-}
-
-/// The paths in the output of `git status --porcelain -z`, in path order. A rename or copy entry
-/// is followed by its old path, which is not a changed file of its own.
-fn changed_paths(status: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(status);
-    let mut tokens = text.split('\0').filter(|t| !t.is_empty());
-    let mut paths = Vec::new();
-    while let Some(entry) = tokens.next() {
-        let Some(path) = entry.get(3..) else { continue };
-        paths.push(path.to_string());
-        if matches!(entry.as_bytes().first(), Some(b'R' | b'C')) {
-            tokens.next();
-        }
-    }
-    paths.sort();
-    paths.dedup();
-    paths
-}
+pub use tree_state::{tree_state, TreeState};
 
 /// At most [`CHANGED_PATHS_NAMED`] of `paths`, then how many more.
 fn named_changes(paths: &[String]) -> String {
@@ -2342,13 +2287,84 @@ fn lock_saved_run(dir: &Path) -> Result<RunLock, RunStoreError> {
     RunLock::take(path, file)
 }
 
+/// What a delete of a whole run folder holds while it removes it ([`lock_for_delete`]).
+pub enum DeleteLock {
+    /// The run's lock, held: nothing can open, resume or clean up the run until it is dropped,
+    /// and the folder is deleted before it is.
+    Held(RunLock),
+    /// The folder is not there: nothing to lock and nothing to delete.
+    Absent,
+}
+
+/// Take the lock on the run in `dir` for a delete of its whole folder: a project delete or a
+/// checkout purge (#815), the same order as the cleanup's (see the module docs). Refused as
+/// [`RunStoreError::Busy`] while another process (or another handle in this one) holds it, with
+/// the run named (`<run id> (process <pid>)`): a run a live process works on is never deleted.
+///
+/// Unlike [`lock_saved_run`], a folder whose `run.json` is gone is still locked, not refused:
+/// what is left of a run an earlier delete could not finish (its record marked
+/// [`DELETING_RECORD_FILE`]) is listed again by the delete planners and removed under the lock
+/// too.
+pub fn lock_for_delete(dir: &Path) -> Result<DeleteLock, RunStoreError> {
+    lock_hook(LockPoint::BeforeTake, dir);
+    match std::fs::symlink_metadata(dir) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DeleteLock::Absent),
+        Err(e) => return Err(RunStoreError::Io(format!("{}: {e}", dir.display()))),
+    }
+    let path = dir.join("lock.json");
+    // The folder can be deleted between the look above and here: nothing is made in its place.
+    let file = match open_lock_file(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DeleteLock::Absent),
+        Err(e) => return Err(RunStoreError::Io(format!("{}: {e}", path.display()))),
+    };
+    match RunLock::take(path.clone(), file) {
+        Ok(lock) => Ok(DeleteLock::Held(lock)),
+        Err(RunStoreError::Busy(_)) => {
+            let id = dir
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| dir.display().to_string());
+            Err(RunStoreError::Busy(match read_json::<LockFile>(&path) {
+                Some(lock) => format!("{id} (process {})", lock.pid),
+                None => id,
+            }))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn load_record(dir: &Path) -> Result<RunRecord, RunStoreError> {
     load_record_bytes(dir).map(|(record, _)| record)
 }
 
+/// The name `run.json` is given, under the run's lock, by a delete of the whole run folder, just
+/// before the folder is removed (#815). From then on the run cannot be opened, listed or resumed
+/// (nothing reads this name but the two delete planners, [`runs_covering`] and
+/// [`runs_of_project`]), yet a folder whose removal stopped part way is still attributed to its
+/// project and checkouts, so the next delete lists it, locks it and removes the rest.
+pub const DELETING_RECORD_FILE: &str = "run.json.deleting";
+
+/// The record a delete plans from: `run.json`, or, when it is not there, the record an earlier
+/// delete marked ([`DELETING_RECORD_FILE`]) before it could not finish removing the folder.
+fn load_record_for_delete(dir: &Path) -> Result<RunRecord, RunStoreError> {
+    match std::fs::symlink_metadata(dir.join("run.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            load_record_file(dir, DELETING_RECORD_FILE).map(|(record, _)| record)
+        }
+        _ => load_record(dir),
+    }
+}
+
 /// The run's record and the bytes of `run.json` it was read from.
 fn load_record_bytes(dir: &Path) -> Result<(RunRecord, Vec<u8>), RunStoreError> {
-    let bytes = std::fs::read(dir.join("run.json")).map_err(|_| no_saved_run(dir))?;
+    load_record_file(dir, "run.json")
+}
+
+/// The record in the file `name` of the run folder `dir`, and the bytes it was read from.
+fn load_record_file(dir: &Path, name: &str) -> Result<(RunRecord, Vec<u8>), RunStoreError> {
+    let bytes = std::fs::read(dir.join(name)).map_err(|_| no_saved_run(dir))?;
     let record: RunRecord = serde_json::from_slice(&bytes).map_err(|_| no_saved_run(dir))?;
     if record.schema != STORE_SCHEMA_VERSION {
         return Err(RunStoreError::Refused(format!(
@@ -2504,6 +2520,11 @@ pub struct InspectionSummary {
     /// project (that project's own delete reaches its sessions) and for a live run.
     #[serde(default)]
     pub can_delete_source: bool,
+    /// Whether the app offers "Import into a project" on this row (#906): a `camerata inspect`
+    /// run no process works on. The list route clears it for a run already imported. The import
+    /// itself refuses, with the reason, a run that is not complete.
+    #[serde(default)]
+    pub can_import: bool,
 }
 
 /// Every saved inspection under `root` that `belongs` to the project being asked about, newest
@@ -2560,6 +2581,7 @@ pub fn list_inspections_in(
                 can_delete_source: record.project_id.is_none()
                     && status != InspectionStatus::Live
                     && crate::session_lists::run_list_path(&dir).is_file(),
+                can_import: record.origin == RunOrigin::Cli && status != InspectionStatus::Live,
             })
         })
         .collect();
@@ -2596,7 +2618,9 @@ pub fn record_release_from_app(run_id: &str) -> Result<(), RunStoreError> {
 
 /// Resolve `run` (an id, or `latest`) to a run id. `latest` is the newest run that is not
 /// complete and was started from `origin` (the place asking can resume only its own); with
-/// `project_key` it is the newest of that project.
+/// `project_key` it is the newest of that project. A held run counts (a recheck finishes it); a
+/// resume or a rerun resolves with [`resolve_run_to_resume`], which passes over the runs it
+/// would refuse (#622).
 pub fn resolve_run(
     run: &str,
     project_key: Option<&str>,
@@ -2761,6 +2785,14 @@ pub fn check_repo_trees(
                 saved.name, record.run_id
             ));
         };
+        if let Some(why) = &now.unread {
+            return refuse(format!(
+                "repository {} could not be read to check that it is as run {} left it ({why}); \
+                 nothing is resumed on a tree that was not read. Make the repository readable, \
+                 or start a new run",
+                saved.name, record.run_id
+            ));
+        }
         if now.commit != saved.commit {
             return refuse(format!(
                 "repository {} is at commit {} now; run {} was made at commit {}. Check out \
@@ -2771,20 +2803,32 @@ pub fn check_repo_trees(
                 saved.commit.as_deref().map_or("(none)".to_string(), short),
             ));
         }
-        let unchanged = now.digest == saved.tree_at_start
-            || saved.tree_at_end.as_deref() == Some(now.digest.as_str());
-        if !unchanged {
-            let which = if now.changed.is_empty() {
-                String::new()
-            } else {
-                format!(" (changed paths now: {})", named_changes(&now.changed))
-            };
+        // Either recorded tree may be of either digest version (see `tree_state`).
+        let compared: Vec<tree_state::Compared> = std::iter::once(saved.tree_at_start.as_str())
+            .chain(saved.tree_at_end.as_deref())
+            .map(|digest| tree_state::compare(digest, now))
+            .collect();
+        if compared.contains(&tree_state::Compared::Same) {
+            continue;
+        }
+        if compared.contains(&tree_state::Compared::EarlierFormWithChanges) {
             return refuse(format!(
-                "repository {} has changes that were not there when run {} was made (an edited \
-                 or new file){which}; put the tree back as it was, or start a new run",
+                "repository {} had uncommitted changes when run {} was made, and an earlier \
+                 version of Camerata recorded them in a form this version cannot compare with \
+                 the tree now; start a new run",
                 saved.name, record.run_id
             ));
         }
+        let which = if now.changed.is_empty() {
+            String::new()
+        } else {
+            format!(" (changed paths now: {})", named_changes(&now.changed))
+        };
+        return refuse(format!(
+            "repository {} has changes that were not there when run {} was made (an edited or \
+             new file){which}; put the tree back as it was, or start a new run",
+            saved.name, record.run_id
+        ));
     }
     Ok(())
 }
@@ -3065,7 +3109,9 @@ pub fn finish_run(
 /// The saved runs under `runs_root` that cover `checkout` (a run lists the folders it inspected).
 /// A run holds model answers derived from the client's code, so deleting a checkout deletes
 /// these too. A multi-repo run that includes the checkout goes whole, as the project cache does.
-/// The list is read without any run's lock, and the purge that deletes it takes none (#815).
+/// The list is read without any run's lock; the purge that deletes it takes each run's lock
+/// ([`lock_for_delete`]) before it removes anything (#815). A run folder an earlier delete could
+/// not finish removing is listed by its marked record ([`DELETING_RECORD_FILE`]).
 pub fn runs_covering(runs_root: &Path, checkout: &Path) -> Vec<PathBuf> {
     let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let wanted = canon(checkout);
@@ -3076,7 +3122,7 @@ pub fn runs_covering(runs_root: &Path, checkout: &Path) -> Vec<PathBuf> {
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|dir| {
-            load_record(dir).is_ok_and(|r| {
+            load_record_for_delete(dir).is_ok_and(|r| {
                 r.repos
                     .iter()
                     .any(|repo| canon(Path::new(&repo.dir)) == wanted)
@@ -3105,7 +3151,8 @@ pub struct ProjectRuns {
 /// run (no project recorded) belongs to the project when it covers one of `own_dirs`, unless it
 /// also covers one of `other_dirs` (another project's checkout), when it is `shared` and kept.
 /// `live` is a look at each run's lock, not the lock itself: the project delete that follows takes
-/// no run's lock (#815).
+/// each run's lock ([`lock_for_delete`]) before it removes anything (#815). A run folder an earlier
+/// delete could not finish removing is listed by its marked record ([`DELETING_RECORD_FILE`]).
 pub fn runs_of_project(
     runs_root: &Path,
     project_id: &str,
@@ -3122,7 +3169,7 @@ pub fn runs_of_project(
     let mut dirs: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
     dirs.sort();
     for dir in dirs {
-        let Ok(record) = load_record(&dir) else {
+        let Ok(record) = load_record_for_delete(&dir) else {
             continue;
         };
         let covered: Vec<PathBuf> = record
@@ -3224,13 +3271,30 @@ pub fn prune_runs_in_with(
         }
         // The run's Claude Code sessions go first (#889): its folder holds the only list of
         // their ids, so a run whose sessions cannot all be removed stays, ids and all.
-        if crate::client_source::run_sessions::remove_listed_sessions(claude_dir, &dir).is_err() {
+        let Ok((_, ids)) =
+            crate::client_source::run_sessions::remove_listed_session_ids(claude_dir, &dir)
+        else {
             continue;
-        }
-        // The record goes next, under the lock: from then on the folder is no run anything can
-        // open or list, even if the rest of it cannot be deleted.
-        if std::fs::remove_file(dir.join("run.json")).is_ok() {
-            let _ = std::fs::remove_dir_all(&dir);
+        };
+        // The record goes next, under the lock (and the list's lock, #940, so no session listed
+        // since is lost with the folder): from then on the folder is no run anything can open or
+        // list, even if the rest of it cannot be deleted.
+        let removed = crate::client_source::purge::remove_after_sessions_with(
+            claude_dir,
+            &dir,
+            &ids,
+            None,
+            |dir| match std::fs::remove_file(dir.join("run.json")) {
+                Ok(()) => {
+                    let _ = std::fs::remove_dir_all(dir);
+                    crate::client_source::PurgeOutcome::Removed
+                }
+                Err(e) => crate::client_source::PurgeOutcome::Failed {
+                    error: e.to_string(),
+                },
+            },
+        );
+        if removed.is_clear() {
             deleted.push(run.run_id.clone());
         }
         drop(lock);
@@ -3240,3 +3304,6 @@ pub fn prune_runs_in_with(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "run_store/tree_state_tests.rs"]
+mod tree_state_tests;

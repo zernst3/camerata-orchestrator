@@ -1109,8 +1109,8 @@ fn req_pass2_10_confirmed_keeps_the_severity_derived_bucket_and_still_counts_as_
     );
     assert_eq!(json.executive_summary.do_now, 1);
     assert_eq!(
-        json.executive_summary.open, 1,
-        "confirmed-and-unfixed is still open work for the client"
+        json.counts.fixes.to_do, 1,
+        "confirmed-and-unfixed is still work to do for the client"
     );
     assert_eq!(json.executive_summary.excluded_false_positive, 0);
     assert_eq!(json.executive_summary.held_for_review, 0);

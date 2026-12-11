@@ -376,3 +376,4 @@ fn a_folder_in_no_repository_is_left_to_the_normal_identification() {
 
 mod confirm;
 mod edges;
+mod saved_subfolder;

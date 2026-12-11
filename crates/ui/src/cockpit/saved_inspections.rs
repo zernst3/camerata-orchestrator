@@ -10,7 +10,7 @@
 //! Zach's rule: any interruption should cost minutes, never the run.
 
 use super::scan::{audit_job_poll, ResumePlanView};
-use camerata_ui_core::saved_inspections::{SavedInspection, SavedInspections, StateFolder};
+use camerata_ui_core::saved_inspections::{Offer, SavedInspection, SavedInspections, StateFolder};
 use dioxus::prelude::*;
 
 /// The saved inspections of the open project, newest first, with what the move of saved runs out
@@ -174,9 +174,13 @@ pub(super) async fn delete_run_source(run_id: &str) -> Result<String, String> {
 
 /// The "Delete source" action on one saved run's row: the button, a confirmation naming what goes
 /// and what stays, and the result line. The words are the project action's
-/// ("Delete source code", "The source code was removed from this machine.").
+/// ("Delete source code", "The source code was removed from this machine."). `on_removed` is
+/// called once the server removed the sessions, so a list around the row can read it again (#906).
 #[component]
-pub(super) fn RunDeleteSource(run_id: String) -> Element {
+pub(super) fn RunDeleteSource(
+    run_id: String,
+    #[props(default)] on_removed: Option<EventHandler<()>>,
+) -> Element {
     let mut confirming = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut result = use_signal(|| Option::<Result<String, String>>::None);
@@ -187,11 +191,17 @@ pub(super) fn RunDeleteSource(run_id: String) -> Element {
         spawn(async move {
             let outcome = delete_run_source(&id).await;
             // A removed run's confirmation is done; a refused one can be tried again.
-            if outcome.is_ok() {
+            let removed = outcome.is_ok();
+            if removed {
                 confirming.set(false);
             }
             result.set(Some(outcome));
             busy.set(false);
+            if removed {
+                if let Some(done) = on_removed {
+                    done.call(());
+                }
+            }
         });
     };
     let removed = matches!(result(), Some(Ok(_)));
@@ -258,11 +268,15 @@ pub(super) fn SavedInspectionsPanel(
     #[props(default)] on_restart: Option<EventHandler<String>>,
     // What the move of saved runs out of the cache folder did (issue 342).
     #[props(default)] state_folder: StateFolder,
+    // The open project, the one "Import into a project" imports into (#906). Without it no
+    // import is offered.
+    #[props(default)] project_id: Option<String>,
 ) -> Element {
     let offer = camerata_ui_core::saved_inspections::offer(saved);
     if offer.offered.is_none()
         && offer.others.is_empty()
         && offer.deletable.is_empty()
+        && (offer.importable.is_empty() || project_id.is_none())
         && state_folder.is_empty()
     {
         return rsx! {};
@@ -385,6 +399,28 @@ pub(super) fn SavedInspectionsPanel(
                             li { key: "{run.id}",
                                 span { "{run.list_line()}" }
                                 RunDeleteSource { run_id: run.id.clone() }
+                                if run.can_import && project_id.is_some() {
+                                    super::outside_runs::RunImport {
+                                        run_id: run.id.clone(),
+                                        project: project_id.clone(),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !offer.importable.is_empty() && project_id.is_some() {
+                div { class: "saved-inspection-imports",
+                    p { class: "scan-section-sub", "{Offer::IMPORT_HEADING}" }
+                    ul { class: "saved-inspection-list",
+                        for run in offer.importable.iter() {
+                            li { key: "{run.id}", class: "saved-inspection-import-row",
+                                span { "{run.list_line()}" }
+                                super::outside_runs::RunImport {
+                                    run_id: run.id.clone(),
+                                    project: project_id.clone(),
+                                }
                             }
                         }
                     }
@@ -415,6 +451,7 @@ mod tests {
             other_build: false,
             build_refusal: None,
             can_delete_source: false,
+            can_import: false,
         }
     }
 

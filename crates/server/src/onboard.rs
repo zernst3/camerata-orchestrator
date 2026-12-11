@@ -26,6 +26,7 @@ pub mod files;
 pub mod finding_context;
 pub mod finding_context_batch;
 pub mod greenfield;
+mod not_reviewed_rows;
 pub mod patterns_matrix;
 pub mod placeholder_paths;
 pub mod propose;
@@ -37,7 +38,10 @@ pub mod selection;
 pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
+mod symbol_search;
 
+#[cfg(test)]
+mod binary_types_tests;
 #[cfg(test)]
 mod git_reads_tests;
 
@@ -1791,6 +1795,9 @@ impl ScanReport {
         // that ship. A mark is recomputed here, so a carried row never keeps a stale one.
         let content = crate::junk_finding::mark_rows(&mut self.findings);
         self.ledger.record_content_check(content);
+        // #937: the Not reviewed rows about findings from another check are written again from
+        // the rows that ship, after every engine stage that adds, merges or fits a row.
+        self.restate_not_reviewed_rows(&|_| true);
         SealedReport(self)
     }
 }
@@ -4159,6 +4166,9 @@ pub async fn audit_repos_with_llm_controlled(
                             fix_model.as_deref(),
                             Some(&meter),
                             corpus,
+                            // The project's chosen options: a merged rule's remediation in the
+                            // fix prompt is the one the export shows for it (#595).
+                            Some(chosen_options),
                             // A batch run sends the fix rounds as batches too (chosen per
                             // round); a real-time run stays real time.
                             crate::ai_audit::stage_batch::StageRoute {

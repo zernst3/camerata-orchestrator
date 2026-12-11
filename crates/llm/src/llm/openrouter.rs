@@ -173,7 +173,7 @@ impl OpenRouterCompleter {
         let body = build_openrouter_chat_body(model, req, &self.session_id, provider_constraint);
 
         let mut builder = shared_http_client()
-            .post("https://openrouter.ai/api/v1/chat/completions")
+            .post(crate::api_base::openrouter_url("/api/v1/chat/completions"))
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Content-Type", "application/json")
             .header("HTTP-Referer", "https://camerata.ai")
