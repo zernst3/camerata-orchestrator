@@ -62,9 +62,17 @@ fn a_notice_with_no_ai_mention_while_personal_data_reaches_a_model_is_a_finding_
     assert_eq!(v.severity, SEVERITY_MEDIUM);
     assert_eq!((v.file.as_str(), v.line), ("web/legal/privacy.md", 1));
     assert!(v.message.contains("web/legal/privacy.md"), "{}", v.message);
-    assert!(v.message.contains(&format!("{CALL_FILE}:14")), "{}", v.message);
+    assert!(
+        v.message.contains(&format!("{CALL_FILE}:14")),
+        "{}",
+        v.message
+    );
     assert!(v.message.contains("customer_email"), "{}", v.message);
-    assert!(!v.message.contains("title"), "only hinted names: {}", v.message);
+    assert!(
+        !v.message.contains("title"),
+        "only hinted names: {}",
+        v.message
+    );
     assert!(v.message.contains("not legal advice"), "{}", v.message);
     assert!(v.message.contains("counsel"), "{}", v.message);
     assert!(
@@ -139,7 +147,9 @@ fn no_notice_found_is_a_coverage_note_never_a_finding() {
     let note = &report.coverage_notes[0];
     assert_eq!(note.rule_id, RULE_PRIVACY_NOTICE);
     assert!(
-        note.reason.as_str().contains("no privacy notice or terms page"),
+        note.reason
+            .as_str()
+            .contains("no privacy notice or terms page"),
         "{}",
         note.reason
     );
@@ -150,7 +160,8 @@ fn no_notice_found_is_a_coverage_note_never_a_finding() {
 /// read for a mention: not determined, naming the page.
 #[test]
 fn a_notice_page_without_notice_text_is_a_coverage_note() {
-    let page = "export default function Privacy() {\n  return <Markdown src={cmsUrl('privacy')} />;\n}\n";
+    let page =
+        "export default function Privacy() {\n  return <Markdown src={cmsUrl('privacy')} />;\n}\n";
     let report = run(
         vec![personal_call(CALL_FILE, 14)],
         &[("web/app/privacy/page.tsx", page)],
@@ -275,7 +286,11 @@ fn test_vendored_and_code_files_are_not_a_notice() {
         ],
     );
     assert!(report.violations.is_empty(), "{report:?}");
-    assert_eq!(report.coverage_notes.len(), 1, "no notice found: {report:?}");
+    assert_eq!(
+        report.coverage_notes.len(),
+        1,
+        "no notice found: {report:?}"
+    );
 }
 
 /// Two calls under one silent notice: one finding at the notice, citing both calls.
@@ -291,7 +306,10 @@ fn one_finding_per_notice_cites_every_call_it_covers() {
     assert_eq!(report.violations.len(), 1, "{report:?}");
     let message = &report.violations[0].message;
     assert!(message.contains(&format!("{CALL_FILE}:14")), "{message}");
-    assert!(message.contains("web/app/api/intake/route.ts:30"), "{message}");
+    assert!(
+        message.contains("web/app/api/intake/route.ts:30"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -320,7 +338,10 @@ fn the_text_a_client_reads_follows_the_rule_text_style() {
         let lower = text.to_lowercase();
         assert!(!lower.contains("camerata"), "{text}");
         assert!(!lower.contains("scan"), "{text}");
-        assert!(!lower.contains("complian"), "never implies compliance: {text}");
+        assert!(
+            !lower.contains("complian"),
+            "never implies compliance: {text}"
+        );
         assert!(!lower.contains("certif"), "{text}");
     }
 }

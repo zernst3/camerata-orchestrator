@@ -178,7 +178,10 @@ fn every_rule_case_of_a_map_rule_holds_or_waits_for_its_extractor() {
                         && n.entry.as_ref().is_some_and(|id| {
                             map.call_site(id).is_some_and(|c| {
                                 c.location().file.as_str() == case.file
-                                    || c.location().file.as_str().starts_with(&format!("{folder}/"))
+                                    || c.location()
+                                        .file
+                                        .as_str()
+                                        .starts_with(&format!("{folder}/"))
                             })
                         })
                 });

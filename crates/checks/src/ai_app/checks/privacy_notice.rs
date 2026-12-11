@@ -73,16 +73,21 @@ impl AiMapCheck for PrivacyNoticeCheck {
                 continue;
             }
             let near = notice::nearest(&all, site.location().file.as_str());
-            let readable: Vec<&Candidate<'_>> = near.iter().copied().filter(|c| c.text.is_some()).collect();
-            if readable
-                .iter()
-                .any(|c| c.text.is_some_and(|t| notice::mention(t, &providers).is_some()))
-            {
+            let readable: Vec<&Candidate<'_>> =
+                near.iter().copied().filter(|c| c.text.is_some()).collect();
+            if readable.iter().any(|c| {
+                c.text
+                    .is_some_and(|t| notice::mention(t, &providers).is_some())
+            }) {
                 continue;
             }
             if !personal.is_empty() && !readable.is_empty() {
                 for c in readable {
-                    silent.entry(c.path).or_insert((c.kind, Vec::new())).1.push(site);
+                    silent
+                        .entry(c.path)
+                        .or_insert((c.kind, Vec::new()))
+                        .1
+                        .push(site);
                 }
                 continue;
             }
@@ -116,9 +121,9 @@ fn personal_names(site: &CallSite) -> Vec<&str> {
 fn finding(path: &str, kind: NoticeKind, sites: &[&CallSite]) -> ArchViolation {
     let page = match kind {
         NoticeKind::Privacy => format!("The privacy notice {path}"),
-        NoticeKind::Terms => format!(
-            "The terms page {path} (no privacy notice was found near the calls below)"
-        ),
+        NoticeKind::Terms => {
+            format!("The terms page {path} (no privacy notice was found near the calls below)")
+        }
     };
     let calls: Vec<String> = sites
         .iter()

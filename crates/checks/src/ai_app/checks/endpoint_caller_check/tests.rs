@@ -94,10 +94,7 @@ fn an_http_route_with_no_caller_check_is_a_finding_and_names_the_route() {
 #[test]
 fn a_caller_check_the_map_cannot_settle_is_a_coverage_note_with_its_reason() {
     let why = "the user lookup is in a helper in another file";
-    let report = run(
-        vec![edge_call(Fact::not_determined(reason(why)))],
-        &[],
-    );
+    let report = run(vec![edge_call(Fact::not_determined(reason(why)))], &[]);
     assert!(report.violations.is_empty(), "never a guessed finding");
     assert_eq!(report.coverage_notes.len(), 1, "never silence: {report:?}");
     let note = &report.coverage_notes[0];
@@ -114,7 +111,10 @@ fn endpoints_the_map_has_not_traced_are_a_coverage_note_not_a_pass() {
     assert!(report.violations.is_empty());
     assert_eq!(report.coverage_notes.len(), 1, "{report:?}");
     assert!(
-        report.coverage_notes[0].reason.as_str().contains(NOT_EXTRACTED),
+        report.coverage_notes[0]
+            .reason
+            .as_str()
+            .contains(NOT_EXTRACTED),
         "{}",
         report.coverage_notes[0].reason
     );
@@ -263,7 +263,10 @@ fn the_text_a_client_reads_follows_the_rule_text_style() {
     });
     let report = run(
         sites,
-        &[("supabase/config.toml", "[functions.ask]\nverify_jwt = false\n")],
+        &[(
+            "supabase/config.toml",
+            "[functions.ask]\nverify_jwt = false\n",
+        )],
     );
     let texts: Vec<&str> = report
         .violations

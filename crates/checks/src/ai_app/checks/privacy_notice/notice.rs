@@ -178,10 +178,7 @@ fn kind_of(path: &str) -> Option<NoticeKind> {
 /// The candidates that hold for a call in `call_file`: those under the nearest folder above the
 /// call that holds any, so in a repository of several apps each call is held to its own app's
 /// notice. Privacy pages first: terms pages only where that folder holds no privacy page.
-pub(crate) fn nearest<'a, 'b>(
-    all: &'b [Candidate<'a>],
-    call_file: &str,
-) -> Vec<&'b Candidate<'a>> {
+pub(crate) fn nearest<'a, 'b>(all: &'b [Candidate<'a>], call_file: &str) -> Vec<&'b Candidate<'a>> {
     let mut folder = call_file.rsplit_once('/').map(|(f, _)| f).unwrap_or("");
     loop {
         let under: Vec<&Candidate<'a>> = all
