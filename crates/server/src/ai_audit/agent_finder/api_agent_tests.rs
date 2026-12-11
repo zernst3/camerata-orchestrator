@@ -1865,7 +1865,10 @@ fn only_the_finder_uses_the_thirty_minute_client_and_the_agent_driver_keeps_its_
             .expect("its body")
             .to_string()
     };
-    let finder = body_in(finder_source, "pub(crate) async fn post_anthropic_body_streamed(");
+    let finder = body_in(
+        finder_source,
+        "pub(crate) async fn post_anthropic_body_streamed(",
+    );
     assert!(finder.contains("finder_http_client()"), "{finder}");
     assert!(!finder.contains("agent_http_client()"), "{finder}");
     let driver = body_in(source, "async fn call_anthropic_with_tools(");

@@ -246,9 +246,7 @@ impl RetryControl for FinderControl<'_> {
     type Stop = AgentStop;
 
     fn sleep<'a>(&'a self, d: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        let paused = self
-            .provider_wait
-            .load(std::sync::atomic::Ordering::SeqCst);
+        let paused = self.provider_wait.load(std::sync::atomic::Ordering::SeqCst);
         Box::pin(self.agent.wait(d, paused))
     }
 
@@ -464,9 +462,7 @@ impl ApiPieceAgent {
         let progress = self.progress.as_ref();
         match &self.wire {
             Some(wire) => wire.send_noting(body, use_caching, progress).await,
-            None => {
-                post_anthropic_body_streamed(self.api_key(), body, use_caching, progress).await
-            }
+            None => post_anthropic_body_streamed(self.api_key(), body, use_caching, progress).await,
         }
     }
 

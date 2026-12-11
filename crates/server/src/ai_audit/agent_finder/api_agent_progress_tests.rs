@@ -306,10 +306,13 @@ async fn waiting_on(first: Reply) -> (u128, Option<String>, Vec<u128>) {
             jobs.last_progress_label(&id),
         )
     };
-    let (run, (idle, label)) =
-        tokio::join!(agent.run(&room, "Review the code.", &limits), sample);
+    let (run, (idle, label)) = tokio::join!(agent.run(&room, "Review the code.", &limits), sample);
     let run = run.expect("the piece ran");
-    assert!(run.stop.is_finished(), "the call got through: {:?}", run.stop);
+    assert!(
+        run.stop.is_finished(),
+        "the call got through: {:?}",
+        run.stop
+    );
     let at_send = wire.idle_at_send.lock().expect("lock").clone();
     assert_eq!(at_send.len(), 2, "one retry after the wait");
     (idle, label, at_send)
@@ -343,8 +346,10 @@ async fn a_long_rate_limit_or_overload_wait_is_a_pause_not_a_stall() {
 /// so a run that cannot reach the provider still reads as a stall (fail closed).
 #[tokio::test(start_paused = true)]
 async fn a_wait_for_the_network_is_not_progress() {
-    let (_, label, at_send) =
-        waiting_on(Err(AnthropicPostError::Network("connection refused".into()))).await;
+    let (_, label, at_send) = waiting_on(Err(AnthropicPostError::Network(
+        "connection refused".into(),
+    )))
+    .await;
     assert!(
         at_send[1] >= STALL_WARNING_MS,
         "the wait for the network moved the activity clock: idle {} ms at the retry",

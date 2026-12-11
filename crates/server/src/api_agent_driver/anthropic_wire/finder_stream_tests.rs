@@ -84,8 +84,14 @@ fn tool_turn() -> Vec<String> {
             &json!({"type":"tool_use","id":"toolu_1","name":"Read","input":{}}),
         ),
         delta(2, &json!({"type":"input_json_delta","partial_json":""})),
-        delta(2, &json!({"type":"input_json_delta","partial_json":"{\"file_path\": "})),
-        delta(2, &json!({"type":"input_json_delta","partial_json":"\"src/a.rs\"}"})),
+        delta(
+            2,
+            &json!({"type":"input_json_delta","partial_json":"{\"file_path\": "}),
+        ),
+        delta(
+            2,
+            &json!({"type":"input_json_delta","partial_json":"\"src/a.rs\"}"}),
+        ),
         block_stop(2),
         message_end("tool_use", 87),
     ]
@@ -223,11 +229,10 @@ async fn pings_and_the_end_of_the_message_are_not_progress() {
 #[tokio::test]
 async fn a_delta_the_fold_does_not_know_fails_the_turn_closed() {
     let mut chunks = tool_turn();
-    chunks.insert(
-        9,
-        delta(1, &json!({"type":"brand_new_delta","stuff":"x"})),
-    );
-    let err = fold(chunks).await.expect_err("an unknown delta is never dropped");
+    chunks.insert(9, delta(1, &json!({"type":"brand_new_delta","stuff":"x"})));
+    let err = fold(chunks)
+        .await
+        .expect_err("an unknown delta is never dropped");
     assert!(
         matches!(&err, AnthropicPostError::BadReply(why) if why.contains("brand_new_delta")),
         "{err:?}"
@@ -242,7 +247,10 @@ async fn a_tool_input_that_is_not_json_fails_the_turn_closed() {
             0,
             &json!({"type":"tool_use","id":"t","name":"Read","input":{}}),
         ),
-        delta(0, &json!({"type":"input_json_delta","partial_json":"{\"file_path\": "})),
+        delta(
+            0,
+            &json!({"type":"input_json_delta","partial_json":"{\"file_path\": "}),
+        ),
         block_stop(0),
         message_end("tool_use", 5),
     ];
@@ -255,14 +263,19 @@ async fn a_stream_that_breaks_after_the_start_may_have_been_billed() {
     let told = Arc::new(AtomicUsize::new(0));
     let mut src = Held::new(tool_turn()[..4].to_vec(), Duration::ZERO, &told);
     src.ending = Some(ChunkError::Broken("connection reset".into()));
-    let err = read_finder_stream(&mut src, None).await.expect_err("broken");
+    let err = read_finder_stream(&mut src, None)
+        .await
+        .expect_err("broken");
     assert!(
         matches!(&err, AnthropicPostError::StreamBroken(why) if why.contains("connection reset")),
         "{err:?}"
     );
     // Ending cleanly before the message did is the same failure.
     let err = fold(tool_turn()[..4].to_vec()).await.expect_err("cut");
-    assert!(matches!(err, AnthropicPostError::StreamBroken(_)), "{err:?}");
+    assert!(
+        matches!(err, AnthropicPostError::StreamBroken(_)),
+        "{err:?}"
+    );
 }
 
 #[tokio::test]
@@ -270,22 +283,30 @@ async fn a_stream_that_breaks_before_the_start_is_a_network_failure() {
     let told = Arc::new(AtomicUsize::new(0));
     let mut src = Held::new(vec![ping()], Duration::ZERO, &told);
     src.ending = Some(ChunkError::Broken("connection reset".into()));
-    let err = read_finder_stream(&mut src, None).await.expect_err("broken");
+    let err = read_finder_stream(&mut src, None)
+        .await
+        .expect_err("broken");
     assert!(matches!(err, AnthropicPostError::Network(_)), "{err:?}");
     let mut src = Held::new(vec![], Duration::ZERO, &told);
     src.ending = Some(ChunkError::Timeout("operation timed out".into()));
-    let err = read_finder_stream(&mut src, None).await.expect_err("timed out");
-    assert!(matches!(err, AnthropicPostError::ReplyTimeout(_)), "{err:?}");
+    let err = read_finder_stream(&mut src, None)
+        .await
+        .expect_err("timed out");
+    assert!(
+        matches!(err, AnthropicPostError::ReplyTimeout(_)),
+        "{err:?}"
+    );
 }
 
 #[tokio::test]
-async fn an_overload_before_the_start_is_waited_out_as_a_529_and_one_after_it_is_a_broken_stream()
-{
+async fn an_overload_before_the_start_is_waited_out_as_a_529_and_one_after_it_is_a_broken_stream() {
     let overloaded = sse(
         "error",
         &json!({"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}),
     );
-    let err = fold(vec![overloaded.clone()]).await.expect_err("overloaded");
+    let err = fold(vec![overloaded.clone()])
+        .await
+        .expect_err("overloaded");
     assert!(
         matches!(&err, AnthropicPostError::Http { status: 529, body, retry_after: None } if body.contains("overloaded_error")),
         "{err:?}"
@@ -328,7 +349,10 @@ async fn one_answer(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
-    let url = format!("http://{}/v1/messages", listener.local_addr().expect("addr"));
+    let url = format!(
+        "http://{}/v1/messages",
+        listener.local_addr().expect("addr")
+    );
     let task = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.expect("accept");
         let mut seen = Vec::new();
@@ -386,14 +410,14 @@ async fn the_finder_posts_its_turn_as_a_stream_and_reads_the_folded_reply() {
     .await
     .expect("a reply");
     let request = task.await.expect("the listener ran");
-    let sent: Value = serde_json::from_str(
-        request
-            .split("\r\n\r\n")
-            .nth(1)
-            .expect("a request body"),
-    )
-    .expect("JSON");
-    assert_eq!(sent["stream"], json!(true), "the turn is asked for as a stream");
+    let sent: Value =
+        serde_json::from_str(request.split("\r\n\r\n").nth(1).expect("a request body"))
+            .expect("JSON");
+    assert_eq!(
+        sent["stream"],
+        json!(true),
+        "the turn is asked for as a stream"
+    );
     assert_eq!(
         serde_json::from_str::<Value>(&reply.text).expect("JSON"),
         plain_tool_turn()

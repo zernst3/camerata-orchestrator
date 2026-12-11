@@ -244,7 +244,9 @@ impl MessageFold {
     }
 
     fn block(&mut self, event: &Value) -> Option<(usize, &mut Value)> {
-        let index = event["index"].as_u64().and_then(|i| usize::try_from(i).ok());
+        let index = event["index"]
+            .as_u64()
+            .and_then(|i| usize::try_from(i).ok());
         match index {
             Some(i) if self.blocks.get(i).is_some_and(Option::is_some) => {
                 self.blocks[i].as_mut().map(|b| (i, b))
@@ -267,7 +269,9 @@ impl MessageFold {
                 self.message = Some(message);
             }
             "content_block_start" => {
-                let Some(i) = event["index"].as_u64().and_then(|i| usize::try_from(i).ok())
+                let Some(i) = event["index"]
+                    .as_u64()
+                    .and_then(|i| usize::try_from(i).ok())
                 else {
                     self.fail("a content block with no index".to_string());
                     return;
@@ -355,7 +359,9 @@ impl MessageFold {
                 Some(text) => text.push_str(delta["partial_json"].as_str().unwrap_or_default()),
                 None => self.fail("tool input for a block that is not a tool call".to_string()),
             },
-            other => self.fail(format!("a content delta of a kind this fold does not know (`{other}`)")),
+            other => self.fail(format!(
+                "a content delta of a kind this fold does not know (`{other}`)"
+            )),
         }
     }
 

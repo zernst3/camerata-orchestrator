@@ -121,7 +121,11 @@ mod tests {
         assert_eq!(told.load(Ordering::SeqCst), 1, "one note per gap");
         tokio::time::sleep(TURN_PROGRESS_GAP).await;
         progress.note();
-        assert_eq!(told.load(Ordering::SeqCst), 2, "a note after the gap is told");
+        assert_eq!(
+            told.load(Ordering::SeqCst),
+            2,
+            "a note after the gap is told"
+        );
     }
 
     #[test]

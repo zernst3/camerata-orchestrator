@@ -43,7 +43,8 @@ fn spawn_scripted_cli(script: &str) -> tokio::process::Child {
 
 const DELTA: &str = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"x"}}}"#;
 const KEEPALIVE: &str = r#"{"type":"system","subtype":"status"}"#;
-const RATE_LIMIT: &str = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning"}}"#;
+const RATE_LIMIT: &str =
+    r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning"}}"#;
 /// Printed last before the result: the capture below sees it while the call is still open.
 const MARK: &str = r#"{"type":"system","subtype":"mark"}"#;
 const RESULT: &str = r#"{"type":"result","is_error":false,"result":"FINAL","usage":{"input_tokens":5,"output_tokens":2}}"#;
@@ -55,7 +56,9 @@ async fn told_before_the_call_ended(records: &[&str]) -> usize {
     for r in records {
         script.push_str(&format!("printf '%s\\n' '{r}'\n"));
     }
-    script.push_str(&format!("printf '%s\\n' '{MARK}'\nprintf '%s\\n' '{RESULT}'\n"));
+    script.push_str(&format!(
+        "printf '%s\\n' '{MARK}'\nprintf '%s\\n' '{RESULT}'\n"
+    ));
     let (progress, told) = counting();
     let at_mark = Arc::new(Mutex::new(None));
     let seen = at_mark.clone();
