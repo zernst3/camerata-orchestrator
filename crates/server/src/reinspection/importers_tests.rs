@@ -346,8 +346,10 @@ fn the_note_names_the_manifests_the_search_could_not_read_a_few_by_path() {
             })
             .collect()
     };
-    let mut search = ImporterSearch::default();
-    search.unread_manifests = unread(&["a/Cargo.toml"]);
+    let mut search = ImporterSearch {
+        unread_manifests: unread(&["a/Cargo.toml"]),
+        ..ImporterSearch::default()
+    };
     assert_eq!(
         repo_note("acme/app", &search),
         format!(
