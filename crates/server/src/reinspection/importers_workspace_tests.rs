@@ -186,6 +186,24 @@ fn rust_a_crate_name_that_does_not_resolve_to_a_repository_crate_is_not_followed
     assert!(found(&current, &["crates/money/src/rates.rs"]).is_empty());
 }
 
+#[test]
+fn rust_a_name_two_dependencies_claim_differently_is_not_followed() {
+    // On one target the name is the repository's crate, on another a registry crate: which one a
+    // build uses depends on the target, so the search does not pick.
+    let current = [
+        MONEY_CRATE,
+        MONEY_LIB,
+        MONEY_RATES,
+        (
+            "crates/cart/Cargo.toml",
+            "[package]\nname = \"cart\"\n\n[dependencies]\nmoney = { path = \"../money\" \
+             }\n\n[target.'cfg(windows)'.dependencies]\nmoney = \"1\"\n",
+        ),
+        ("crates/cart/src/total.rs", "use money::rates::rate;\n"),
+    ];
+    assert!(found(&current, &["crates/money/src/rates.rs"]).is_empty());
+}
+
 // ── npm, pnpm and yarn: a workspace package by its name ─────────────────────────────────────
 
 const NPM_ROOT: (&str, &str) = (
