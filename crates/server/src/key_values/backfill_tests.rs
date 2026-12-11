@@ -223,7 +223,7 @@ pub(super) fn state_of(record: &KeyValueRecord) -> &'static str {
 // ── Item 1: the check writes the record a run writes, and the export then passes ──────────────
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn the_check_writes_the_record_and_the_export_then_passes() {
     let key = wallet_hex_key(21);
     let saved = Saved::new(&files_with_a_key(&key));
@@ -297,7 +297,7 @@ fn a_row_quoting(phrase: &str) -> crate::onboard::Finding {
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_value_the_check_finds_still_refuses_an_export_that_would_ship_it() {
     let phrase = recovery_phrase(12, 22);
     let saved = Saved::new(&[(
@@ -350,7 +350,7 @@ impl camerata_llm::credentials::CredentialStore for NoModelClient {
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn the_check_builds_no_model_client_and_makes_no_model_call() {
     let key = wallet_hex_key(23);
     let saved = Saved::with_state(&files_with_a_key(&key), |dir| {
@@ -413,7 +413,7 @@ pub(super) async fn assert_refused_and_nothing_written(saved: &Saved, problem: &
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_repository_at_another_commit_refuses_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(31)));
     // The client's code moved on after the inspection.
@@ -424,7 +424,7 @@ async fn a_repository_at_another_commit_refuses_and_writes_nothing() {
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_repository_with_uncommitted_changes_refuses_and_writes_nothing() {
     let key = wallet_hex_key(32);
     let saved = Saved::new(&files_with_a_key(&key));
@@ -438,7 +438,7 @@ async fn a_repository_with_uncommitted_changes_refuses_and_writes_nothing() {
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_missing_repository_folder_refuses_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(33)));
     std::fs::remove_dir_all(&saved.checkout).expect("removed");
@@ -446,7 +446,7 @@ async fn a_missing_repository_folder_refuses_and_writes_nothing() {
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn an_unreadable_repository_refuses_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(34)));
     // The folder is there but its git data cannot be read.
@@ -455,7 +455,7 @@ async fn an_unreadable_repository_refuses_and_writes_nothing() {
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn an_inspection_that_saved_no_commit_refuses_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(35)));
     // An inspection of a folder with no commit stamp: what it read cannot be told apart.
@@ -484,7 +484,7 @@ async fn an_inspection_that_saved_no_commit_refuses_and_writes_nothing() {
 /// All repositories' records or none: the second repository refuses, and the first one's values,
 /// already read, are not written.
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn one_bad_repository_of_two_writes_nothing_for_either() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(36)));
     let other = "acme/chain-ledger";
@@ -528,7 +528,7 @@ async fn one_bad_repository_of_two_writes_nothing_for_either() {
 // ── Item 4: the record says it came from the check, and when, so an audit tells it from a run ──
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn the_record_says_it_came_from_the_check_and_when() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(41)));
     let before = chrono::Utc::now() - chrono::Duration::seconds(1);
@@ -595,7 +595,7 @@ fn assert_offers_the_check(body: &str, project_id: &str, what: &str) {
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn every_export_refused_for_a_missing_record_offers_the_check() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(51)));
     let (status, body) = saved.triage_log().await;
@@ -673,7 +673,7 @@ async fn every_export_refused_for_a_missing_record_offers_the_check() {
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_refusal_for_a_value_that_would_ship_offers_no_check() {
     let phrase = recovery_phrase(12, 52);
     let saved = Saved::new(&[(
@@ -738,7 +738,7 @@ fn assert_holds_none(what: &str, text: &str, forms: &[String]) {
 }
 
 #[tokio::test(flavor = "current_thread")]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn no_found_value_is_printed_or_logged_by_the_check_or_its_refusals() {
     let key = wallet_hex_key(61);
     let phrase = recovery_phrase(12, 61);
@@ -760,7 +760,7 @@ async fn no_found_value_is_printed_or_logged_by_the_check_or_its_refusals() {
     let _logging = tracing::subscriber::set_default(subscriber);
     // Another test's thread may have met the check's log lines first, with no subscriber, and
     // cached them as never wanted: ask every log line again now that this one listens. Every
-    // test that runs the check is serial (`key_value_check`), so none runs it while this listens.
+    // test that runs the check is serial (`process_env`), so none runs it while this listens.
     tracing::callsite::rebuild_interest_cache();
 
     // The export's refusal before the check, the check, and the sweep's refusal after it.

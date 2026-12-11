@@ -69,7 +69,7 @@ fn saved_file(saved: &Saved) -> Vec<u8> {
 // ── Must-fix 1: an exclusion list that now leaves out a file the inspection read ──────────────
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_file_excluded_now_that_the_inspection_read_refuses_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(41)));
     // The inspection read the key file. Afterwards its folder goes on the exclusion list, so the
@@ -84,7 +84,7 @@ async fn a_file_excluded_now_that_the_inspection_read_refuses_and_writes_nothing
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_file_excluded_then_and_still_excluded_now_lets_the_check_through() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(42)));
     excluded_then(&saved, &[KEY_FILE], 1);
@@ -99,7 +99,7 @@ async fn a_file_excluded_then_and_still_excluded_now_lets_the_check_through() {
 
 /// A file excluded then and read now only records more: harmless, so the check goes ahead.
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_file_excluded_then_and_read_now_lets_the_check_through() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(43)));
     excluded_then(&saved, &[KEY_FILE], 1);
@@ -112,7 +112,7 @@ async fn a_file_excluded_then_and_read_now_lets_the_check_through() {
 /// The inspection named only the first files it left out: a file excluded now that is not among
 /// them may or may not have been read, so the check cannot tell and refuses.
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_cut_list_of_excluded_files_that_cannot_tell_refuses_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(44)));
     excluded_then(
@@ -133,7 +133,7 @@ async fn a_cut_list_of_excluded_files_that_cannot_tell_refuses_and_writes_nothin
 // ── Must-fix 2: every refusal the route and the check make, each writing nothing ─────────────
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn an_inspection_that_read_uncommitted_changes_refuses_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(45)));
     resave(&saved, |report| {
@@ -156,7 +156,7 @@ async fn an_inspection_that_read_uncommitted_changes_refuses_and_writes_nothing(
 
 /// The guard that stops the check from replacing a run's own record.
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn an_inspection_with_its_runs_own_record_is_not_checked_and_its_file_is_unchanged() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(46)));
     let record = RunKeyValues::start().into_record();
@@ -189,7 +189,7 @@ async fn an_inspection_with_its_runs_own_record_is_not_checked_and_its_file_is_u
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn an_inspection_that_read_no_client_file_is_not_checked_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(47)));
     resave(&saved, |report| {
@@ -210,7 +210,7 @@ async fn an_inspection_that_read_no_client_file_is_not_checked_and_writes_nothin
 }
 
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_running_inspection_of_the_project_refuses_the_check_and_writes_nothing() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(48)));
     let _running = saved
@@ -239,7 +239,7 @@ async fn a_running_inspection_of_the_project_refuses_the_check_and_writes_nothin
 /// A newer inspection saved while the check ran: the record is for an inspection that is no
 /// longer the latest, so it is written nowhere.
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn a_record_for_an_inspection_that_is_no_longer_the_latest_is_written_nowhere() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(49)));
     let before = saved_file(&saved);
@@ -263,7 +263,7 @@ async fn a_record_for_an_inspection_that_is_no_longer_the_latest_is_written_nowh
 
 /// A record that cannot be read is made again by the check, and the export then passes.
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn an_unreadable_record_is_replaced_by_the_checks_record_and_the_export_passes() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(50)));
     resave(&saved, |report| {
@@ -301,7 +301,7 @@ async fn an_unreadable_record_is_replaced_by_the_checks_record_and_the_export_pa
 /// of the latest inspection only. A button there would check another inspection and leave this
 /// refusal standing, so the refusal offers none and says why.
 #[tokio::test]
-#[serial_test::serial(key_value_check)]
+#[serial_test::serial(process_env)]
 async fn an_earlier_inspection_with_no_record_is_refused_without_the_offer() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(52)));
     let earlier = saved
