@@ -98,6 +98,19 @@ fn by_task_groups_the_queue_under_the_servers_tasks_and_switches_back() {
     assert!(stack.js_bool(
         "document.querySelector('.queue-by-task').getAttribute('aria-pressed') === 'true'"
     ));
+    // The Queue reads its Tasks pinned to the run its rows are from, so a newer run's Tasks are
+    // refused (`run_changed`) and never applied to these rows.
+    let reads: Vec<String> = stack
+        .requests()
+        .into_iter()
+        .filter(|r| r.path().ends_with("/review/tasks"))
+        .map(|r| r.target)
+        .collect();
+    assert!(!reads.is_empty(), "anti-vacuity: the app read the Tasks");
+    assert!(
+        reads.iter().all(|t| t.contains("run_id=")),
+        "every Tasks read names its run: {reads:?}"
+    );
     assert!(
         stack.js_bool("T.count('.queue-split-table .queue-hdr-rule') === 0"),
         "no rule header and no group action under By Task"

@@ -2043,6 +2043,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                                 sha_conflicts: sha_choice.conflicts.clone(),
                                                 audited_origins: audited_origins(&report, audited.as_ref()),
                                                 project_id: project_id.clone(),
+                                                run_id: audit().as_ref().and_then(|a| a.run_id.clone()),
                                                 counts: Some(triage_counts),
                                                 review: Some(review.clone()),
                                                 on_open_stats: {

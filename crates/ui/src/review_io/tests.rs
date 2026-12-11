@@ -43,6 +43,52 @@ async fn a_pinned_run_is_sent_as_run_id() {
     assert!(src.tree().await.is_ok());
 }
 
+/// #936: the Queue's own reads (no shared review handle) are pinned to the run on screen, so the
+/// Tasks of a newer run are refused (`run_changed`), never applied to this run's rows.
+#[tokio::test]
+async fn the_queue_reads_its_tasks_pinned_to_the_run_on_screen() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review/tasks"))
+        .and(query_param("run_id", "insp-9"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(camerata_api_types::review_view::ReviewTasksView::default()),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let api = ReviewApi::http_for_run(&server.uri(), "p1".to_string(), Some("insp-9"));
+    let read = api.reads.tasks().await;
+    assert!(read.is_ok(), "the read names the run: {read:?}");
+}
+
+/// No run, or a blank one, pins nothing: the read is the latest's, as before.
+#[tokio::test]
+async fn a_queue_with_no_run_reads_the_latest_tasks() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/projects/p1/review/tasks"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(camerata_api_types::review_view::ReviewTasksView::default()),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    for run in [None, Some("")] {
+        let api = ReviewApi::http_for_run(&server.uri(), "p1".to_string(), run);
+        assert!(api.reads.tasks().await.is_ok(), "{run:?}");
+    }
+    let asked = server.received_requests().await.unwrap_or_default();
+    assert!(
+        asked
+            .iter()
+            .all(|r| !r.url.query().unwrap_or_default().contains("run_id")),
+        "{asked:?}"
+    );
+}
+
 #[tokio::test]
 async fn sites_come_with_the_node_the_cursor_and_the_limit() {
     let server = MockServer::start().await;

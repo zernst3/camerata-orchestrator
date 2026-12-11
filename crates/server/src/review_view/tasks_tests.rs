@@ -8,6 +8,13 @@ use crate::report_export::{apply_overlay, ReviewedReport};
 
 /// One rule at two places in two files (one Task of the rule, #690 rule 3) and two other rules.
 fn sealed_report() -> crate::onboard::SealedReport {
+    sealed_report_with(|_| {})
+}
+
+/// [`sealed_report`], with `edit` applied to the tree after its Fixes are stored.
+fn sealed_report_with(
+    edit: impl FnOnce(&mut crate::review_tree::ReviewTree),
+) -> crate::onboard::SealedReport {
     sealed(
         vec![
             row("SEC-NO-RAW-SQL-CONCAT-1", "src/a.rs", 5, "critical"),
@@ -19,6 +26,7 @@ fn sealed_report() -> crate::onboard::SealedReport {
             let findings = r.findings.clone();
             if let Some(t) = r.tree.as_mut() {
                 t.refresh_fixes(&findings);
+                edit(t);
             }
         },
     )
@@ -188,4 +196,58 @@ fn a_second_read_of_the_tasks_hits_the_cache_and_a_decision_misses_it() {
     assert_eq!(cache.walks(), 2, "a decision is a miss");
     assert_eq!(task_at(&after, &c), (None, 0), "{after:?}");
     assert_eq!(after, tasks_of(&ruled), "the kept answer is the walk's");
+}
+
+/// The title of a Task of one Fix is its Fix's ticket title, "rule: cause", read from the tree's
+/// sub-group. A recheck can rewrite that text with every row, decision and Fix unchanged (a
+/// dependency group's label and cause are rewritten from its members' captures), so the kept
+/// answer is keyed on the tree's text too: a new cause is a miss and the new title is read.
+#[test]
+fn a_new_cause_on_the_same_rows_is_a_miss_and_reads_the_new_title() {
+    let cache = super::TasksCache::new();
+    let read = |r: &ReviewedReport| {
+        compose_with(r, &Stores::default(), None, |c| {
+            c.tasks_in(&cache).as_ref().clone()
+        })
+    };
+    let before = apply_overlay(&sealed_report(), &[], &[], &[]);
+    let first = read(&before);
+    assert_eq!(cache.walks(), 1);
+    let h = key_of(&before, "SEC-AUTHZ-4", "src/h.rs");
+    let sub = before
+        .report()
+        .findings
+        .iter()
+        .find(|f| f.site_key == h)
+        .and_then(|f| f.group_path.last().cloned())
+        .expect("the row's sub-group");
+    let cause = "the handler skips the role check";
+    let after = apply_overlay(
+        &sealed_report_with(|t| {
+            let node = t
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == sub)
+                .expect("the sub-group node");
+            node.cause = Some(cause.to_string());
+        }),
+        &[],
+        &[],
+        &[],
+    );
+    let at = task_at(&first, &h).0.expect("in a Task");
+    assert!(
+        !first.tasks[at].title.contains(cause),
+        "anti-vacuity: {:?}",
+        first.tasks[at]
+    );
+    let second = read(&after);
+    assert_eq!(cache.walks(), 2, "a new cause is a miss");
+    let at = task_at(&second, &h).0.expect("in a Task");
+    assert!(
+        second.tasks[at].title.ends_with(cause),
+        "the new title: {:?}",
+        second.tasks[at]
+    );
+    assert_eq!(second, tasks_of(&after), "the kept answer is the walk's");
 }

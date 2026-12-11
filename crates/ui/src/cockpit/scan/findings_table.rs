@@ -722,6 +722,11 @@ pub(in crate::cockpit) fn FindingsTable(
     /// The project the findings belong to, passed to the code viewer's requests.
     #[props(default)]
     project_id: String,
+    /// The run these rows are from (#936). A table with no shared review handle reads the Tasks
+    /// pinned to it, so a newer run's Tasks are refused (`run_changed`), never applied to these
+    /// rows. `None` reads the latest's.
+    #[props(default)]
+    run_id: Option<String>,
     /// The tally over every Queue row (`TriageModel::counts`), taken once by the results view
     /// (which already needs it for the sub-tabs and the Process gate) and drawn as the progress
     /// strip above the table. `None` draws no strip.
@@ -1192,23 +1197,34 @@ pub(in crate::cockpit) fn FindingsTable(
     // again (press By Task), in place of any earlier answer: the Tasks it would have replaced may
     // no longer be the run's (a refusal of an earlier run reads `run_changed`). The next good read
     // clears it.
+    // A table under a review shell reads through the shell's handle; one on its own builds a
+    // handle pinned to the run its rows are from, again when that run or the project changes.
     let shared_api = try_use_context::<camerata_ui::review_io::ReviewApi>();
-    let task_api = use_hook(|| {
-        shared_api.or_else(|| {
-            (!project_id.is_empty()).then(|| {
-                camerata_ui::review_io::ReviewApi::http(&crate::bff_base(), project_id.clone())
+    let task_api = use_memo(use_reactive(
+        (&run_id, &project_id),
+        move |(run_id, project_id)| {
+            shared_api.clone().or_else(|| {
+                (!project_id.is_empty()).then(|| {
+                    camerata_ui::review_io::ReviewApi::http_for_run(
+                        &crate::bff_base(),
+                        project_id,
+                        run_id.as_deref(),
+                    )
+                })
             })
-        })
-    });
+        },
+    ));
     let mut tasks_read = use_signal(|| Option::<TaskIndex>::None);
-    let mut tasks_asked = use_signal(|| false);
+    // The handle the Tasks were last asked of: a new one (a new run) asks again whatever the cut.
+    let mut tasks_asked = use_signal(|| Option::<Option<camerata_ui::review_io::ReviewApi>>::None);
     use_effect(move || {
         let preset = order_preset();
-        if *tasks_asked.peek() && preset != OrderPreset::ByTask {
+        let api = task_api();
+        if tasks_asked.peek().as_ref() == Some(&api) && preset != OrderPreset::ByTask {
             return;
         }
-        tasks_asked.set(true);
-        let Some(api) = task_api.clone() else { return };
+        tasks_asked.set(Some(api.clone()));
+        let Some(api) = api else { return };
         spawn(async move {
             let index = match api.reads.tasks().await {
                 Ok(view) => TaskIndex::of(view),

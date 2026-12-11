@@ -608,22 +608,32 @@ pub(crate) async fn get_export_gate(
 
 /// `GET /api/projects/:id/review/tasks` (#936): the Tasks the client package draws and the Task
 /// each row is in. The corpus is read as the export gate reads it, so a rule's severity bound
-/// agrees with the package.
+/// agrees with the package. `run_id` may name the inspection or the run its report came from
+/// (`ScanReport::run_id`), the one id the results screen's Queue holds.
 pub(crate) async fn get_tasks(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    let shown_run = match served(&state, &id, q.inspection.as_deref()) {
-        Ok(Some(shown)) => shown.entry.report.run_id,
+    let (shown_id, shown_run) = match served(&state, &id, q.inspection.as_deref()) {
+        Ok(Some(shown)) => (Some(shown.entry.id), shown.entry.report.run_id),
         // An unknown id is refused below, before anything is composed.
-        _ => None,
+        _ => (None, None),
+    };
+    // The Queue on the results screen knows its rows' run by the run id its report carries, not
+    // by the inspection's id: either names the inspection served, so the read is pinned to the
+    // rows' run and a newer run is refused (`run_changed`) rather than answered with its Tasks.
+    let wanted = match (q.run_id.as_deref(), &shown_id, &shown_run) {
+        (Some(w), Some(inspection), Some(run)) if !w.is_empty() && w == run => {
+            Some(inspection.as_str())
+        }
+        (w, _, _) => w,
     };
     let (corpus, _problem) = load_review_corpus_checked(&state, &id, shown_run.as_deref()).await;
     with_composer_using(
         &state,
         &id,
-        q.run_id.as_deref(),
+        wanted,
         q.inspection.as_deref(),
         corpus.as_ref(),
         |c, _| Json(&*c.tasks()).into_response(),

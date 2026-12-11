@@ -483,14 +483,13 @@ impl<'a> ReviewComposer<'a> {
 
     /// [`Self::tasks`] kept in `cache`. Drawing the Tasks walks the whole report (a row
     /// partition, a Fix fold and the Task rules), the walk the headline makes, and the table asks
-    /// on every mount and every By Task press, so the answer is kept under the headline's key
-    /// ([`fix_counts_key`]) and drawn again only when a decision, an edit, a new run or the corpus
-    /// changes it.
+    /// on every mount and every By Task press, so the answer is kept under [`tasks_key`] and drawn
+    /// again only when a decision, an edit, a new run, the corpus or the tree's text changes it.
     pub(crate) fn tasks_in(
         &self,
         cache: &TasksCache,
     ) -> std::sync::Arc<camerata_api_types::review_view::ReviewTasksView> {
-        let key = fix_counts_key(
+        let key = tasks_key(
             self.inputs.reviewed,
             self.inputs.corpus,
             self.inputs.engine_version,
@@ -606,9 +605,9 @@ pub(crate) struct ShellHeadline {
 /// depend on ([`fix_counts_key`]).
 pub(crate) type FixCountsCache = ReportCache<ShellHeadline>;
 
-/// The Tasks of recent reports for the review table (#936), under the same digest as the Fix
-/// counts: the Tasks are drawn by the same walk from the same inputs, so what changes one changes
-/// the other. Shared, so a read clones a pointer and not 30,000 site keys.
+/// The Tasks of recent reports for the review table (#936), under [`tasks_key`]: the Fix counts'
+/// digest, since the Tasks are drawn by the same walk from the same inputs, plus the tree's text,
+/// since a Task's title is. Shared, so a read clones a pointer and not 30,000 site keys.
 pub(crate) type TasksCache =
     ReportCache<std::sync::Arc<camerata_api_types::review_view::ReviewTasksView>>;
 
@@ -661,6 +660,42 @@ impl<V: Clone> ReportCache<V> {
     pub(crate) fn walks(&self) -> usize {
         self.walks.load(std::sync::atomic::Ordering::Relaxed)
     }
+}
+
+/// What the review table's Tasks depend on (#936), as a SHA-256 digest: everything the counts
+/// depend on ([`fix_counts_key`]), plus every tree node's id, label and cause. A Task of one Fix
+/// is titled by its Fix's ticket title, "rule: cause", read from the sub-group's cause or label
+/// (`tickets::ticket_title`). A recheck can rewrite that text with the rows, the decisions and the
+/// Fixes unchanged (a dependency group's label and cause are rewritten from its members' captures
+/// and keep their ids), and the counts' key reads no such text. The nodes are few next to the
+/// rows, so this costs little more than the counts' key.
+fn tasks_key(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    engine_version: &str,
+) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(fix_counts_key(reviewed, corpus, engine_version));
+    let mut put = |text: &str| {
+        h.update((text.len() as u64).to_le_bytes());
+        h.update(text.as_bytes());
+    };
+    if let Some(tree) = reviewed.report().tree.as_ref() {
+        put(&tree.nodes.len().to_string());
+        for n in &tree.nodes {
+            put(&n.id);
+            put(&n.label);
+            match n.cause.as_deref() {
+                Some(cause) => {
+                    put("cause");
+                    put(cause);
+                }
+                None => put("none"),
+            }
+        }
+    }
+    h.finalize().into()
 }
 
 /// What the Task and Fix counts depend on, as a SHA-256 digest: the engine version, the run, the

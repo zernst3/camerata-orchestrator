@@ -150,6 +150,23 @@ impl ReviewApi {
     }
 }
 
+impl ReviewApi {
+    /// The latest inspection's reads and writes, pinned to the run `run_id` a screen shows (#936):
+    /// every read carries `run_id`, so when a newer run has replaced it the server refuses with
+    /// `run_changed` rather than answer for the newer run. `None` or a blank id pins nothing.
+    pub fn http_for_run(base: &str, project_id: String, run_id: Option<&str>) -> Self {
+        let source = HttpReviewSource::new(base, project_id);
+        let http = Rc::new(match run_id.filter(|r| !r.is_empty()) {
+            Some(run) => source.for_run(run),
+            None => source,
+        });
+        Self {
+            reads: http.clone(),
+            writes: http,
+        }
+    }
+}
+
 impl PartialEq for ReviewApi {
     /// Two handles are equal when they share the same source, so a context value does not
     /// re-render its readers on every parent render.

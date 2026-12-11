@@ -27,10 +27,10 @@ use crate::inspections::{InspectionEntry, InspectionKind};
 use crate::onboard::{Finding, ScanReport};
 use crate::{router, AppState};
 
-const REPO: &str = "acme/app";
+pub(super) const REPO: &str = "acme/app";
 const UNKNOWN: &str = "insp-acme-unknown";
 
-fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
+pub(super) fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
     Finding {
         repo: REPO.to_string(),
         path: path.to_string(),
