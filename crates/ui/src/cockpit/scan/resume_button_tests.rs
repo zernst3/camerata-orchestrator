@@ -325,13 +325,8 @@ async fn stub_for_a_scan_run(server: &MockServer) {
         .respond_with(ResponseTemplate::new(404))
         .mount(server)
         .await;
-    // The plain request path: if the screen ever goes here again, it gets a report with NO saved
-    // run, exactly what the server's plain handler returns.
-    Mock::given(method("POST"))
-        .and(path("/api/onboard/audit"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(incomplete_scan(None)))
-        .mount(server)
-        .await;
+    // The removed synchronous route (#829) is not mounted: a request to it would get the mock
+    // server's 404, as the real server answers, and is still recorded for the check below.
     Mock::given(method("POST"))
         .and(path("/api/onboard/audit/start"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -416,7 +411,7 @@ async fn the_audit_button_in_default_mode_starts_a_saved_job_and_run_what_remain
     assert_eq!(
         posts_to(&server, "/api/onboard/audit").await,
         0,
-        "the plain request path (which saves no run) was not used"
+        "the removed synchronous route (#829) was not asked"
     );
     let button = button_html(&dioxus_ssr::render(&vdom));
     assert!(

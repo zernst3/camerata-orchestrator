@@ -21,11 +21,11 @@ pub(in crate::cockpit) fn audit_rules_json(rules: &[SelectedAuditRule]) -> Vec<s
         .collect()
 }
 
-/// The body of an inspection request, shared by the synchronous and the background-job routes. The
-/// retired `thorough` option is not part of it: calibration runs one pass per site whatever a
-/// client sends, so nothing in the request can change that. It carries no model either: every
-/// model is the project's (Inspection settings), which the server resolves when the request names
-/// none.
+/// The body of an inspection request, sent to the background-job route (the only start route since
+/// #829 removed the synchronous one). The retired `thorough` option is not part of it:
+/// calibration runs one pass per site whatever a client sends, so nothing in the request can
+/// change that. It carries no model either: every model is the project's (Inspection settings),
+/// which the server resolves when the request names none.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::cockpit) fn audit_request_json(
     repos: &[String],
@@ -47,47 +47,6 @@ pub(in crate::cockpit) fn audit_request_json(
         "run_deterministic": run_deterministic,
         "max_cost_usd": max_cost_usd,
     })
-}
-
-/// Phase 2 — audit the repos against the selected rules (each carrying its repo binding).
-/// When `deep` is true, the server also runs the three deep-tier lenses (SOC-2 gap,
-/// deep security, threat model) and attaches the results to `report.deep`.
-///
-/// Only tests call this now: the screen runs every scan as a saved job ([`audit_job_start`]), the
-/// one path whose run can be resumed.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(in crate::cockpit) async fn audit_against(
-    repos: &[String],
-    rules: &[SelectedAuditRule],
-    mode: &str,
-    incremental: bool,
-    deep: bool,
-    run_ai_review: bool,
-    run_deterministic: bool,
-    max_cost_usd: Option<f64>,
-) -> Option<ScanReportView> {
-    // Loading guard: the Bombe machine runs for the full audit round-trip.
-    let _guard = crate::loading::LoadingGuard::new();
-    let body = audit_request_json(
-        repos,
-        rules,
-        mode,
-        incremental,
-        deep,
-        run_ai_review,
-        run_deterministic,
-        max_cost_usd,
-    );
-    reqwest::Client::new()
-        .post(format!("{}/api/onboard/audit", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
-        .ok()?
-        .json::<ScanReportView>()
-        .await
-        .ok()
 }
 
 // ── Audit-integrated alternative recommendation: batched rescan + accept ───────────────────
@@ -123,8 +82,8 @@ pub(in crate::cockpit) struct RescanAlternativesResp {
 
 /// POST the batched rescan for exactly the given overridden rules. This is an AI call (it
 /// re-runs the audit for the given rules, forced to the operator's chosen options) — the guard
-/// here drives the background Bombe machine for the whole round trip, same as `audit_against`
-/// and `scan_repos` above. Returns `None` only on a network/transport/parse failure; a
+/// here drives the background Bombe machine for the whole round trip, same as `poll_job` and
+/// `scan_repos`. Returns `None` only on a network/transport/parse failure; a
 /// server-reported `{ ok: false, message }` still deserializes into `Some(..)` so the caller
 /// can read `message` (see this type's doc comment).
 pub(in crate::cockpit) async fn rescan_alternatives(
@@ -950,7 +909,7 @@ pub(in crate::cockpit) struct JobStatusEnvelope {
 /// The execution mode a scan job is started with for the picked scan mode. "Background job" is
 /// the server's default (`auto`); every other pick is kept, because it decides how the model is
 /// called. EVERY pick runs as a saved job (see `ScanResults`): the plain request path saved no
-/// run, so its incomplete result could not be resumed.
+/// run, so its incomplete result could not be resumed, and the server no longer has it (#829).
 pub(in crate::cockpit) fn job_exec_mode(picked: &str) -> String {
     if picked == "job" {
         "auto".to_string()
