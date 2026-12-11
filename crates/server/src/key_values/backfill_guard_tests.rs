@@ -139,7 +139,19 @@ async fn an_inspection_that_read_uncommitted_changes_refuses_and_writes_nothing(
     resave(&saved, |report| {
         report.provenance.audited_refs[0].dirty = true
     });
-    assert_refused_and_nothing_written(&saved, "read it with uncommitted changes").await;
+    let message = assert_refused_and_nothing_written(
+        &saved,
+        "read acme/chain-donations with uncommitted changes",
+    )
+    .await;
+    // The product owner's sentence, word for word (PR 1017 PO ruling).
+    assert_eq!(
+        message,
+        "This inspection cannot be checked for key values: it read acme/chain-donations with \
+         uncommitted changes, so Camerata cannot prove the code here is the code it read. A new \
+         inspection of acme/chain-donations is the only way to make the record, and it costs \
+         model calls."
+    );
 }
 
 /// The guard that stops the check from replacing a run's own record.

@@ -112,6 +112,21 @@ impl SavedExclusions {
 pub struct BackfillRefusal {
     pub repo: Option<String>,
     pub problem: String,
+    /// True when `problem` is the whole sentence: an inspection no check can ever make the
+    /// record for, whose only way out is a new inspection ([`no_free_way_out`]).
+    pub final_sentence: bool,
+}
+
+/// The product owner's sentence (PR 1017 ruling) for an inspection that cannot be checked at all,
+/// because what it read cannot be proved to be the code here: it saved no commit for `repo`, or it
+/// read `repo` with uncommitted changes (`how`). The one refusal that names a new inspection,
+/// and says it costs model calls; every other refusal has a free way out.
+pub fn no_free_way_out(how: &str, repo: &str) -> String {
+    format!(
+        "This inspection cannot be checked for key values: {how}, so Camerata cannot prove the \
+         code here is the code it read. A new inspection of {repo} is the only way to make the \
+         record, and it costs model calls."
+    )
 }
 
 impl BackfillRefusal {
@@ -119,6 +134,7 @@ impl BackfillRefusal {
         Self {
             repo: Some(repo.to_string()),
             problem: problem.into(),
+            final_sentence: false,
         }
     }
 
@@ -126,12 +142,25 @@ impl BackfillRefusal {
         Self {
             repo: None,
             problem: problem.into(),
+            final_sentence: false,
+        }
+    }
+
+    /// [`no_free_way_out`] for `repo`.
+    fn never_checkable(repo: &str, how: String) -> Self {
+        Self {
+            repo: Some(repo.to_string()),
+            problem: no_free_way_out(&how, repo),
+            final_sentence: true,
         }
     }
 }
 
 impl std::fmt::Display for BackfillRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.final_sentence {
+            return f.write_str(&self.problem);
+        }
         match &self.repo {
             Some(repo) => write!(f, "The key-value check could not read {repo}: ")?,
             None => f.write_str("The key-value check could not run: ")?,
@@ -216,17 +245,15 @@ pub async fn check_saved_inspection(
 async fn verify(source: &BackfillSource) -> Result<(PathBuf, String), BackfillRefusal> {
     let repo = source.saved.repo.trim();
     let Some(saved_sha) = source.saved.sha.clone() else {
-        return Err(BackfillRefusal::of(
+        return Err(BackfillRefusal::never_checkable(
             repo,
-            "the inspection saved no commit for it, so the check cannot tell it would read the \
-             same code",
+            format!("it saved no commit for {repo}"),
         ));
     };
     if source.saved.dirty {
-        return Err(BackfillRefusal::of(
+        return Err(BackfillRefusal::never_checkable(
             repo,
-            "the inspection read it with uncommitted changes, so the code it read cannot be read \
-             again",
+            format!("it read {repo} with uncommitted changes"),
         ));
     }
     let Some(dir) = source.dir.clone() else {

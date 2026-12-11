@@ -469,7 +469,16 @@ async fn an_inspection_that_saved_no_commit_refuses_and_writes_nothing() {
         .inspections
         .update_latest_report(&saved.project_id, report)
         .expect("saved");
-    assert_refused_and_nothing_written(&saved, "saved no commit").await;
+    let message = assert_refused_and_nothing_written(&saved, "saved no commit").await;
+    // The product owner's sentence, word for word (PR 1017 PO ruling): the one case where a new
+    // inspection is the true way out, and it says that it costs model calls.
+    assert_eq!(
+        message,
+        "This inspection cannot be checked for key values: it saved no commit for \
+         acme/chain-donations, so Camerata cannot prove the code here is the code it read. A new \
+         inspection of acme/chain-donations is the only way to make the record, and it costs \
+         model calls."
+    );
 }
 
 /// All repositories' records or none: the second repository refuses, and the first one's values,
