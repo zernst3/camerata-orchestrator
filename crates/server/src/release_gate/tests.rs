@@ -1267,7 +1267,7 @@ async fn export_product_success_names_the_release_checks_in_a_header() {
              flagged findings, reviewer decision on critical and unsure findings, \
              confidentiality marking, manifest, provenance, unsynced \
              reviewer changes, reviewer decision on split rules, one fix per row, client text \
-             style, internal notes kept out, operator paths kept out"
+             style, framework claim words, internal notes kept out, operator paths kept out"
         )
     );
 }
