@@ -93,6 +93,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
 | `camerata-test-env` | lib | TEST SUPPORT ONLY: the `EnvGuard` env-var override and the `process_env` serial-key discipline test. A dev-dependency of the suites that change environment variables; no app crate depends on it. |
 | `camerata-liveness` | lib | Run-liveness / stall detection primitive (progress-based, not wall-clock) shared by the agent runtime, the layer-2 runner, and the server for the watched/routine stall thresholds and cancellation. |
+| `camerata-process-tree` | lib | The one way production code starts a tokio child process (#867): `spawn_tree`, `output_tree` and `status_tree` start the child as the leader of its own process group, and its owner (`TreeChild`) kills the whole group on every stop, so what the child started stops with it; `stop_every_tree` for the exits that run no destructors. Tokio and rustix only, no `camerata-*` dependencies. See "Child processes are reaped" in §3. |
 | `camerata-sighup-probe` | lib | Reads whether SIGHUP is set to ignored, with one read-only `libc::sigaction` call: the workspace's one unsafe block, pinned by its own test so no other crate can hold `unsafe` (PR 918; see "The one unsafe exception" in §6i). No `camerata-*` dependencies. |
 
 > The maintainer-only `tools/corpus-verifier` (a separate workspace member,
@@ -746,7 +747,7 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `CONTAINER_CONNECTION`, `CONTAINERD_ADDRESS`, `CONTAINERD_NAMESPACE`).
 - **The process seam** (`container_runner/process.rs`). `ContainerCli` is the one place the
   command line starts; tests hand in a fake. `SystemContainerCli` clears the environment, closes
-  stdin, sets `kill_on_drop` and keeps the tail of each stream within the output cap while still
+  stdin, starts the command line through the process tree (#867) and keeps the tail of each stream within the output cap while still
   draining it (`TailBuffer`). It also pushes each chunk to the invocation's `LiveTail` as it
   arrives, so a phase stopped early still leaves its output so far. Two more seam methods serve the
   stop path and the readiness probe. `start_remove` starts `<command> rm -f <name>` as a plain
@@ -924,23 +925,61 @@ One `statvfs` syscall; no shell-out to `df`.
   Both passes are best-effort + non-fatal; the preflight guard (Decision 2) is the
   hard backstop.
 
-### Child processes are reaped (cross-cutting, #82)
+### Child processes are reaped, with everything they started (cross-cutting, #82, #867)
 
 `tokio::process::Command` leaves its child running when the future waiting on it is dropped (a
-timeout, a cancelled request, a closed window) unless `kill_on_drop(true)` is set. Every production
-function that builds one sets the flag, hands the command to a helper that does
-(`stream_subprocess_with_stdin` in `crates/agent/src/lib.rs`, `run_with_heartbeat` in
-`crates/checks/src/subprocess.rs`, `run_version_probe` in `crates/checks/src/version_probe.rs`) or
-owns the child through a type whose `Drop` stops it (`PreviewServer`). The spawn reap guard
-(`crates/test-env/tests/spawn_reap_guard/`) holds this mechanically: it reads every crate's source
-and fails on a production construction (a call, or the constructor passed as a function) that is
-neither flagged nor on its reviewed list, on any `Command` it cannot place as tokio's or std's, on
-a re-export or public alias of tokio's `Command` at any visibility and on a reviewed entry whose
-helper or owner no longer reaps the child. Test code is out of its scope: a crate's own `tests/`
-and `benches/` folders, a file whose first lines hold `#![cfg(test)]` and `#[cfg(test)]` items
-with the files they declare. Two limits: it counts flags rather than pairing them with commands
-(two flags on one command cover a second command in the same function), and it does not see a
-qualified-path construction (`<T>::new`). The decision record lists every limit.
+timeout, a cancelled request, a closed window) unless `kill_on_drop(true)` is set, and even then the
+flag kills only the direct child: a command under `sh -c`, rustc under cargo, the children of npm
+and pip and the tools and MCP servers the `claude` command line starts all ran on (#867). So every
+production child now starts through `camerata-process-tree` (`crates/process-tree`), the one leaf
+crate for it:
+
+- `TreeCommand::spawn_tree` (and `output_tree`, `status_tree`, the counterparts of tokio's
+  `output` and `status`) starts the child as the leader of a process group of its own
+  (`process_group(0)`) and sets `kill_on_drop(true)`. Everything the child starts is in that group
+  unless it leaves on purpose (`setsid`, a daemon; git's detached auto maintenance does).
+- `TreeChild` owns the child. Stopping it signals the whole group with SIGKILL: a dropped owner (a
+  dropped future, a timeout, an aborted run task), `kill` and `start_kill` (a cancel, the agent's
+  stall kill, the `claude -p` silence kill). `terminate` sends SIGTERM to the group, then SIGKILL
+  after a grace period (dx serve, `PreviewServer`'s `Drop`).
+- When the child itself ends, `wait`, `try_wait` and `wait_with_output` kill whatever it left in
+  its group: a command's tree lives as long as the command, and a process it left holding an output
+  pipe cannot keep a wait open. The streaming readers (the agent, the scan tools, the container
+  command line) read their pipes beside the wait for the same reason.
+- A group id is signalled only while its leader has not been reaped, so the id cannot have been
+  handed to an unrelated process; the last signal goes out right after the reap.
+- `stop_every_tree` kills every live group at once and refuses every start after it, for the exits
+  that run no destructors (`std::process::exit`): the server's shutdown hook (Ctrl+C, SIGTERM), the
+  command line's stop listener (#583) on its forced exit and the command line's default stop
+  (`crates/cli/src/tree_stop.rs`). A child in its own group no longer gets the terminal's Ctrl+C,
+  SIGTERM or SIGHUP, so every other command takes those three over in `main`: the first one kills
+  every child group and exits with the shell's code (130, 143, 129). Once the inspection's stop
+  listener starts it owns the signals, and the default stop leaves them to it. SIGHUP ignored at
+  start (`nohup`) stays ignored.
+- It fails closed: on a platform without process groups (anything but unix) a start refuses with a
+  sentence instead of starting a child whose tree could not be stopped.
+
+The spawn reap guard (`crates/test-env/tests/spawn_reap_guard/`) holds this mechanically: it reads
+every crate's source and fails on a production function that builds a tokio command (a call, or the
+constructor passed as a function) and starts it with a plain `.spawn()`, `.output()` or
+`.status()`, or starts fewer through the tree than it builds, unless it is on the reviewed list.
+A reviewed entry is a helper (the command is handed to one function that starts it through the
+tree: `stream_subprocess_with_stdin` in `crates/agent/src/lib.rs`, `run_with_heartbeat` in
+`crates/checks/src/subprocess.rs`, `run_version_probe` in `crates/checks/src/version_probe.rs`,
+`output_with_prompt` in `crates/intake/src/engine.rs`, `spawn_cli` in `crates/llm/src/llm/cli_run.rs`)
+or a builder (the command is returned, and every production caller in the workspace starts it
+through the tree or hands it to a function that does, with no plain start: `git_command`,
+`tool_process_env`, `npm_process`, `python_child`, `bare_command`, `manifest_check_command`,
+`cargo_check_command`). Each entry's evidence is re-checked on every run. It also fails on any
+`Command` it cannot place as tokio's or std's and on a re-export or public alias of tokio's
+`Command` at any visibility. Test code is out of its scope: a crate's own `tests/` and `benches/`
+folders, a file whose first lines hold `#![cfg(test)]` and `#[cfg(test)]` items with the files they
+declare. Limits: it counts starts rather than pairing them with commands, a builder caller's hand
+off is matched by function name, and it does not see a qualified-path construction (`<T>::new`).
+The decision record lists every limit. The tests that plant a grandchild (`sleep` holding a FIFO
+the test reads, so its exit is an event, `camerata_test_env::planted`) are in
+`crates/process-tree/tests/`, `crates/checks/tests/process_tree_reap.rs`,
+`crates/agent/src/process_tree_tests.rs` and `crates/cli/tests/inspect_stop_tree_e2e.rs`.
 
 The app's own server is a `std::process` child. `ServerGuard` (`crates/ui/src/server_process.rs`)
 owns it from the moment it spawns, so a start given up on during the health wait stops it too, and
@@ -1596,8 +1635,8 @@ signals an intentional, operator-initiated stop.
 `spawn_brownfield_dev_run` (fresh + resume), `update_branch`, `pr_resolve`, and
 investigation) registers a `tokio` abort handle in `RunStore`. `POST /cancel` sets an
 atomic flag AND aborts the driving task; the aborted future drops the agent driver, whose
-`claude` child is `kill_on_drop(true)`, so a Stop reaches a run blocked inside a live
-subprocess. Each runner also checks `is_cancelled` between major steps and **immediately
+`claude` child leads its own process group (#867), so a Stop reaches a run blocked inside a live
+subprocess and every tool that subprocess started. Each runner also checks `is_cancelled` between major steps and **immediately
 before every git mutation** (before commit, before push, and before the merge / merge
 commit in `update_branch`). On cancel the runner stops BEFORE any git write: no commit, no
 push (a mid-merge cancel aborts the merge so no half-merged tree lingers). Finally,
@@ -5457,8 +5496,8 @@ archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a fold
 
 **Version probe deadline (#801).** Every tool `--version` probe the engine runs, except the Claude
 Code version check named at the end of this paragraph, goes through one helper,
-`camerata_checks::version_probe::run_version_probe`, which appends `--version`, closes stdin, sets
-`kill_on_drop` and waits at most a deadline. The steady-state deadline is `VERSION_PROBE_DEADLINE`
+`camerata_checks::version_probe::run_version_probe`, which appends `--version`, closes stdin, starts
+it through the process tree (#867) and waits at most a deadline. The steady-state deadline is `VERSION_PROBE_DEADLINE`
 (60 s) for eslint's own probe, the pinned npm's probe and the manifest checks' pinned-tool probe.
 The first start of a freshly installed program uses `FIRST_START_LIMIT` (120 s), because a first
 start can wait on the system's one-time check of a new binary: the downloaded artifacts start

@@ -65,7 +65,7 @@ The fastest way to see it: `cargo run -p camerata-ui` (the Enterprise Cockpit, a
     ▸ CONSOLIDATED SETTINGS: one Settings nav item covering cross-project
       credentials (keychain-backed, masked) + Bombe animation controls, and
       per-project model configuration. The Rules page is rules-only.
-    ▸ 33-member Rust workspace (32 crates and one maintainer tool) · 12,000+
+    ▸ 34-member Rust workspace (33 crates and one maintainer tool) · 12,000+
       tests · governs its OWN source in CI.
     ▸ ADAPTER LADDER: a typed `camerata-client`, a first `camerata-mcp` server (stdio)
       and `camerata` (the CLI) as a real HTTP adapter all drive the same BFF surface
@@ -222,7 +222,7 @@ A compiling, tested, all-Rust workspace, not a design folder.
 
 **Verified at runtime (reproducible from this repository):**
 
-- A **33-member workspace** (32 crates and one maintainer tool, `tools/corpus-verifier`) with **12,000+ automated tests**, `clippy -D warnings` + `unsafe`-forbidden (outside one pinned, read-only call) + fmt enforced in CI, governing its OWN source ([`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md)). A named **self-measurement gate** (`./scripts/self-measurement.sh`) runs ahead of the full suite; see [`docs/TECHNICAL.md`](docs/TECHNICAL.md) §6b.
+- A **34-member workspace** (33 crates and one maintainer tool, `tools/corpus-verifier`) with **12,000+ automated tests**, `clippy -D warnings` + `unsafe`-forbidden (outside one pinned, read-only call) + fmt enforced in CI, governing its OWN source ([`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md)). A named **self-measurement gate** (`./scripts/self-measurement.sh`) runs ahead of the full suite; see [`docs/TECHNICAL.md`](docs/TECHNICAL.md) §6b.
 - **The Codebase Inspection, end to end on fixture repositories:** per-repo detection and rule proposal, the agent finder and the engine finder's two-tier audit with calibration and dedup, multi-repo projects, saved runs and resume (a fixed parser reuses saved replies instead of re-paying them), the group reviewer and the person's review with its decision record, plus the client package (PDF, workbook, `json/inspection.json`, `json/decisions.json`, CSV and JSON datasets, import-ready tickets) behind a release gate that refuses a deliverable carrying a secret, a held row without a decision or datasets that disagree (and an export that is refused while any part is unfinished).
 - **Brownfield onboarding, end to end** on fixture repos: the triage tables, Process emitting baseline waivers and GitHub issues and Apply writing the governance branch.
 - **The gate denies a real agent (standalone)** via `camerata live-demo`, with the gateway's verdict and jail tests covered by `cargo test`.
@@ -287,7 +287,7 @@ The inspection commands are under [Run an inspection headless](#run-an-inspectio
 
 ## The crate dependency graph
 
-The real `[dependencies]` graph between the workspace members: 32 crates and one maintainer tool, a strict DAG the compiler enforces (a cycle between crates does not compile). Read it from the bottom up: `camerata-core`, `camerata-api-types` and the other leaf crates depend on nothing in the workspace; checks, agents and the model stack build on them; `camerata-server` is the composition root; `camerata-ui`, `camerata` (the CLI) and `camerata-mcp` are thin binaries on top. The README carries a compact version of this graph.
+The real `[dependencies]` graph between the workspace members: 33 crates and one maintainer tool, a strict DAG the compiler enforces (a cycle between crates does not compile). Read it from the bottom up: `camerata-core`, `camerata-api-types` and the other leaf crates depend on nothing in the workspace; checks, agents and the model stack build on them; `camerata-server` is the composition root; `camerata-ui`, `camerata` (the CLI) and `camerata-mcp` are thin binaries on top. The README carries a compact version of this graph.
 
 The diagram is generated from `cargo metadata`, with one arrow per direct normal dependency, and a test (`crates/rules/tests/docs_crate_graph.rs`) fails when it disagrees with the manifests. Dev-dependencies are not drawn.
 
@@ -318,6 +318,7 @@ graph TD
     orchestrator["camerata-orchestrator-core<br/>confidence-dial engine"]
     persistence["camerata-persistence<br/>versioned store, governance events"]
     preview["camerata-preview<br/>live preview adapter"]
+    process_tree["camerata-process-tree<br/>starts and stops a child's whole process tree"]
     rules["camerata-rules<br/>rule corpus and loader"]
     scaffold["camerata-scaffold<br/>app skeleton scaffolder"]
     secrets["camerata-secrets<br/>secret detector and redactor"]
@@ -332,6 +333,7 @@ graph TD
     agent --> api_types
     agent --> core
     agent --> liveness
+    agent --> process_tree
     agent --> secrets
     agent --> worktracker
     app_core --> api_types
@@ -345,6 +347,7 @@ graph TD
     checks --> ai_detect
     checks --> core
     checks --> liveness
+    checks --> process_tree
     checks --> rules
     checks --> secrets
     cli --> agent
@@ -358,6 +361,7 @@ graph TD
     cli --> gateway
     cli --> intake
     cli --> maintenance
+    cli --> process_tree
     cli --> rules
     cli --> server
     cli --> sighup_probe
@@ -372,6 +376,7 @@ graph TD
     fleet --> core
     fleet --> gateway
     fleet --> intake
+    fleet --> process_tree
     fleet --> rules
     gateway --> agent
     gateway --> core
@@ -379,8 +384,10 @@ graph TD
     gateway --> secrets
     intake --> api_types
     intake --> core
+    intake --> process_tree
     intake --> secrets
     llm --> api_types
+    llm --> process_tree
     llm --> secrets
     mcp --> api_types
     mcp --> client
@@ -388,6 +395,7 @@ graph TD
     orchestrator --> secrets
     persistence --> api_types
     persistence --> core
+    preview --> process_tree
     rules --> core
     server --> agent
     server --> ai_detect
@@ -402,6 +410,7 @@ graph TD
     server --> llm
     server --> orchestrator
     server --> persistence
+    server --> process_tree
     server --> rules
     server --> scaffold
     server --> secrets
@@ -422,8 +431,9 @@ Notes on reading it:
 - `camerata-check` is the standalone binary that carries the architectural checkers into a client's own CI, with no server in it.
 - `camerata-test-env` is test support only. It is a dev-dependency of the crates that change environment variables in their tests, so it has no arrow here.
 - `camerata-sighup-probe` holds the workspace's one unsafe block: a read-only `sigaction` call the CLI's stop listener uses to see whether SIGHUP was ignored at start. Its own test fails if `unsafe` appears anywhere else.
+- `camerata-process-tree` is the one way production code starts a tokio child process (#867): the child leads a process group of its own, and every stop (a dropped owner, a timeout, a cancel, the app's exit) kills the whole group, so what the child started stops with it. A leaf: tokio and rustix only.
 - `corpus-verifier` is the maintainer tool that promotes rules from grounded to verified. No app crate depends on it.
-- `camerata-linter-registry`, `camerata-preview`, `camerata-deploy`, `camerata-maintenance`, `camerata-key-reader` and `camerata-sighup-probe` have no workspace dependencies. The CLI links `camerata-deploy` and `camerata-maintenance` for the demos.
+- `camerata-linter-registry`, `camerata-deploy`, `camerata-maintenance`, `camerata-key-reader`, `camerata-process-tree` and `camerata-sighup-probe` have no workspace dependencies; `camerata-preview` depends only on `camerata-process-tree`. The CLI links `camerata-deploy` and `camerata-maintenance` for the demos.
 
 The crate map and the runtime model are in [`docs/TECHNICAL.md`](docs/TECHNICAL.md) §1.
 

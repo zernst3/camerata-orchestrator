@@ -83,8 +83,8 @@ enum Probe {
 }
 
 /// Run the probe on a thread of its own (so a caller already inside an async runtime is not
-/// blocked on a runtime of ours), bounded by `timeout`. The child is killed when the wait is
-/// given up on (`kill_on_drop`), so a hung `claude` is not left running.
+/// blocked on a runtime of ours), bounded by `timeout`. The child starts through the process
+/// tree (#867), so a wait given up on kills a hung `claude` and everything it started.
 fn probe(program: std::ffi::OsString, timeout: std::time::Duration) -> Probe {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -94,9 +94,9 @@ fn probe(program: std::ffi::OsString, timeout: std::time::Duration) -> Probe {
         Err(e) => return Probe::CouldNotRun(e.to_string()),
     };
     runtime.block_on(async move {
+        use camerata_process_tree::TreeCommand;
         let mut cmd = tokio::process::Command::from(version_probe(&program));
-        cmd.kill_on_drop(true);
-        match tokio::time::timeout(timeout, cmd.output()).await {
+        match tokio::time::timeout(timeout, cmd.output_tree()).await {
             Ok(Ok(out)) => Probe::Ran(out),
             Ok(Err(e)) => Probe::CouldNotRun(e.to_string()),
             Err(_) => Probe::TimedOut,

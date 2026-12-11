@@ -41,6 +41,7 @@ tests would not catch a real bug.
 | one place grouping and one class (#285) | 2026-12-07 | 41 mutants: 34 caught, 0 missed, 0 timeouts, 7 unviable; catch rate 100% (caught over caught and missed) | cargo-mutants 27.1.0, `--in-place`, about three hours over two sittings (the first stopped after 24 mutants and `--iterate` ran the other 17). Targeted with `--file` on `review_tree/places.rs` and `report_export/marking.rs` and `--re` on the grouping and the class mapping (`group_by_place`, `places_of`, `merge_places_where`, `PlaceMergeBlock::of`, `place_key`, `class_of_bucket`, `place_precedence`, `class_of_place`, `class_of_fix`, `FixClass::is_for_action`, `fix_order_word`), the server's library tests filtered to `review_tree report_export xlsx_export`. No survivor, so no new test; the seven unviable mutants do not compile (a `Decision` built without its `revoked_at` field, and default values for types that have none: `PlaceNode`, `Place` and a generic row) |
 | integrity gate | not yet run | | open item in the repo hardening work order |
 | child process reaping (#82) | 2026-12-07 | `sweep_leftover_empty_cwds_in` and `sweep_leftover_empty_cwds`: 10 mutants, 10 caught (3 missed before the symlink and start-up tests). `cargo_check_command`: 3 mutants, all unviable. `server_process.rs` not run | see "Child process reaping" below |
+| whole process tree (#867) | 2026-12-11 | `crates/process-tree`: 42 mutants. First run 9 caught, 12 missed, 9 timeouts, 12 unviable. Final 16 caught, 3 missed (all equivalent here), 11 timeouts, 12 unviable | cargo-mutants 27.1.0, `--in-place --test-tool nextest --cap-lints false`, the crate's own tests, about 5 minutes. A timeout is a caught mutant: the test waits on a grandchild that never ends. See "Whole process tree" below |
 | camerata-ai-detect (AI detection, #370 and #723) | 2026-12-04 | 237 mutants: 201 caught, 2 missed, 18 timeouts, 16 unviable; catch rate 99.0% (caught over caught and missed: the 18 timeouts and 16 unviable are left out). 2026-12-05 rerun of `string_literals` after the escaped character literal fix: 45 mutants, 37 caught, 0 missed, 8 timeouts. 2026-12-06 rerun after the `'\''` fix: the same 45, 37 caught, 0 missed, 8 timeouts. One survivor is left, ledgered as equivalent below | cargo-mutants 27.1.0, about 18 minutes, the crate's own tests only. The first run (240 mutants) missed 13; `crates/ai-detect/src/tests/edge.rs` kills 11 of them and `find_bytes` lost a guard no caller can reach. Every timeout is a mutant that makes the lexer loop forever |
 | camerata-checks `model_calls` (model call sites, #458) | 2026-12-07 | Round 2 run over every file of the module: 774 mutants: 527 caught, 55 missed, 0 timeouts, 192 unviable in the first run. After `model_calls/tests/mutation_kills_round2.rs` and the new review tests, reruns of the misses caught 41 of the 55. Final: 568 caught, 14 missed, 192 unviable; catch rate 97.6% (caught over caught and missed). The 14 are ledgered as equivalent below. Round 1 (2026-12-06, six files): 526 mutants, final 388 caught, 9 missed, 129 unviable | cargo-mutants 27.1.0 on all eleven files, `mod.rs` and `table.rs` included, in two shards of about 41 and 34 minutes, then reruns of the misses of 8 and 9 minutes. In `table.rs` the rows are mutated too: each row fills its fields over `sdk(...)` defaults, so a mutant can delete a field, and a test reads every row by a call. Round 3 (2026-12-07: scope of a reassigned client, duplicate keys and spreads, the other cloud clients, the shared-variable reason, class-body and wildcard writes) has not been mutation-run yet; the counts above are round 2's. #872 (2026-12-10) adds pinning tests for the three branches round 3 added without one (the parameter arm and the nested-function skip of `function_declares`, the exact-module arm of `from_listed_sdk`), each checked by applying the mutant by hand: `model_calls/tests/silent_drops.rs`, `pin_*` |
 | agent finder rule index (#787) | 2026-12-07 | 43 mutants: 41 caught, 1 missed, 1 timeout; catch rate 97.6% (caught over caught and missed, the timeout left out). Rerun of the missed one after the fix: caught | cargo-mutants 27.1.0 with `--in-diff` on the change, narrowed to the read check and the rule files (`check_with_shown`, `rule_file_paths`, `rule_file_stem`, `Checklist::rule_files`, `is_rule_file_path`, `is_engine_text_path`, `rules_message`), the agent finder's own tests only (`--lib -- agent_finder::`). About 68 minutes with two jobs. The miss was the guard that renames an id of only dots (`.` or `..`) to `rule_...`; `an_id_of_only_dots_gets_a_named_file_never_a_dot_file` now kills it. The timeout is `delete !` in `rule_file_paths`, which makes the loop that keeps file names unique never end. The run used `TMPDIR` outside `/tmp`, because a CLI agent test refuses a room folder under `/tmp` and cargo-mutants otherwise copies the tree there |
@@ -387,15 +388,37 @@ system temp folder and checks it is removed. The third turned `!is_dir || pid ==
 `!is_dir && pid == own`, which only a link can tell apart (removing a plain file as a folder fails
 anyway): the sweep test now plants a link with a gone process's name and checks it is left alone.
 
-cargo-mutants does not delete a method call, so it never drops `.kill_on_drop(true)` from
+cargo-mutants does not delete a method call, so it never dropped `.kill_on_drop(true)` from
 `cargo_check_command` (`preview/src/verify.rs`); its three mutants replace a return value with
-`Default::default()`, which does not compile for those types. The flag is covered by
-`a_dropped_cargo_check_future_kills_the_child`, which fails without it.
+`Default::default()`, which does not compile for those types. The flag was covered by
+`a_dropped_cargo_check_future_kills_the_child`, which fails without it. Since #867 the flag is
+set by `spawn_tree` in `camerata-process-tree` instead (see "Whole process tree" below), and the
+same test still covers the start.
 
 `ServerGuard`'s drop, `reap_watchdog` and the ownership change in `ensure_server_running`
 (`ui/src/server_process.rs`) were not mutated: each mutant rebuilds the desktop binary. Their tests
 are `spawns_real_server_waits_healthy_and_kills_on_drop` and
 `a_start_given_up_on_during_the_health_wait_leaves_no_child`, each shown failing before the change.
+
+## Whole process tree (#867)
+
+The first run over `camerata-process-tree` missed 12 mutants. Four replaced `take_stdin`,
+`take_stdout`, `take_stderr` and `try_wait` with an empty answer: only callers in other crates used
+them. `the_pipes_of_a_started_child_can_be_taken` and
+`try_wait_sees_the_end_and_stops_what_the_child_left` now cover them. Four changed the grace loop
+of `terminate` (`+` to `-`, `<` to `==` or `>`) and one dropped its SIGTERM (`signal_term` to
+`Ok(())`): each killed before the child could shut down, which only a child that does something on
+SIGTERM shows. `a_polite_stop_lets_the_child_finish_its_own_shutdown` waits for that child's last
+line. One turned `g != self.id` into `g == self.id` in `Group::end`, which kept an ended group on
+the list: `the_exit_path_kills_every_live_tree_and_refuses_new_starts` now ends a tree first and
+counts only the live ones.
+
+Three survivors are equivalent on the platforms Camerata runs on:
+
+- The non-unix `TreeChild::spawn` and `signal` (`#[cfg(not(unix))]`) replaced with `Ok`: neither
+  is compiled on macOS or Linux, so no test there can run them.
+- In `TreeChild::terminate`, `Instant::now() < deadline` replaced with `<=`: the two differ only
+  when the clock reads the deadline exactly, and then the next turn of the loop ends it anyway.
 
 ## Due decision and slot claim (#492)
 

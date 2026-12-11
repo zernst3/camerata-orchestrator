@@ -54,6 +54,7 @@
 //! When the worktree is NOT resolvable (no local clone), the greenfield scaffolder
 //! (`execute_live_run` / `execute_live_run_tiered`) is used as the fallback.
 
+use camerata_process_tree::TreeCommand;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -485,7 +486,7 @@ async fn worktree_diff_from_base(dir: &std::path::Path, base_commit: &str) -> St
     }
     match crate::workspace::git_command(Some(dir), crate::workspace::GitEnv::Isolated)
         .args(["diff", &format!("{base_commit}..HEAD")])
-        .output()
+        .output_tree()
         .await
     {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -1462,7 +1463,7 @@ pub async fn execute_dev_implement_run(
     // against this ref to see all changes introduced by the run.
     let base_commit = crate::workspace::git_command(Some(&dir), crate::workspace::GitEnv::Isolated)
         .args(["rev-parse", "HEAD"])
-        .output()
+        .output_tree()
         .await
         .ok()
         .filter(|o| o.status.success())

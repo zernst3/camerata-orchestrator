@@ -224,7 +224,13 @@ pub(crate) trait SignalSource {
 /// If the listener cannot be set up (no thread, no signal handler), the returned future never
 /// resolves: a run must not stop because a handler could not be installed.
 pub fn spawn_stop_listener() -> StopListener {
+    // From here on the signals are this listener's, not the command line's default stop.
+    crate::tree_stop::listener_owns_signals();
     spawn_listener(Signals::install, ExitWindow::PRODUCTION, |code| {
+        // `process::exit` runs no destructors, so no child's owner is dropped: kill every
+        // child's whole process group first (#867), or what a check or a tool started would run
+        // on after the command line is gone.
+        camerata_process_tree::stop_every_tree();
         std::process::exit(code)
     })
 }

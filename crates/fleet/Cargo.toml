@@ -9,6 +9,8 @@ version = "0.0.0"
 workspace = true
 
 [dependencies]
+# Every child process starts through the process tree, so a stop reaches what it started (#867).
+camerata-process-tree = { path = "../process-tree" }
 camerata-core = { path = "../core" }
 camerata-agent = { path = "../agent" }
 camerata-checks = { path = "../checks" }

@@ -814,6 +814,10 @@ fn fix_model_help() -> String {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Children lead process groups of their own (#867), so a terminal's signals no longer reach
+    // them: the first Ctrl+C, SIGTERM or SIGHUP kills every child tree before the exit, unless
+    // the command's own stop listener has taken the signals over.
+    camerata::tree_stop::install();
     // Record the operator's redaction switch BEFORE the .env loader runs: the .env is resolved
     // against the working directory, which may be a client repository, and must not be able to
     // send that repo's code to a model unredacted.

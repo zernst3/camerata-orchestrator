@@ -1,0 +1,28 @@
+[package]
+name = "camerata-process-tree"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+version = "0.0.0"
+
+# A leaf crate: zero camerata-crate deps. The one way production code starts a child process
+# with tokio (#867): the child leads a process group of its own, and stopping it (a dropped
+# future, a timeout, a cancel, the app's own exit) signals the whole group, so the children the
+# child started stop with it. Every spawning crate depends on it; the spawn reap guard
+# (crates/test-env/tests/spawn_reap_guard) holds every production spawn to it.
+[lints]
+workspace = true
+
+[dependencies]
+# `process` for the command and child, `io-util` to read the output pipes, `macros` for the
+# joined wait, `time` for the grace period of a polite stop.
+tokio = { workspace = true, features = ["io-util", "macros", "time"] }
+
+# The group signal (`kill(-pgid, sig)`) through a safe call: the workspace forbids unsafe code.
+# Already in the lock file for the command line crate; the same version.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
+
+[dev-dependencies]
+# The planted grandchild (a FIFO its death closes) the tests wait on.
+camerata-test-env = { path = "../test-env" }

@@ -1,26 +1,27 @@
 //! The reviewed list: production functions that build a `tokio::process::Command` WITHOUT
-//! setting `kill_on_drop(true)` themselves, each with the reason it is still reaped. Functions
-//! that set the flag pass on their own and are not listed.
+//! starting it through the process tree themselves (`spawn_tree`, `output_tree`, `status_tree`
+//! from `camerata-process-tree`, #867), each with the reason it is still started that way.
+//! Functions that start what they build pass on their own and are not listed.
 //!
-//! Adding an entry is a review decision: name the helper or owner that reaps the child, and say
-//! why in `why`. The guard re-checks every entry's evidence on each run (the helper still sets
-//! the flag, the owner still has its `Drop`) and fails on an entry whose site is gone.
+//! Adding an entry is a review decision: name the helper that starts the command, or mark the
+//! function a builder whose callers start it, and say why in `why`. The guard re-checks every
+//! entry's evidence on each run (the helper still starts through the tree, every production
+//! caller of the builder does, none of them uses a plain start) and fails on an entry whose site
+//! is gone.
 
-/// How a listed construction is reaped.
+/// How a listed construction is started through the process tree.
 #[derive(Debug, Clone, Copy)]
 pub enum Verdict {
-    /// The function hands the command to `func` in `file`, which sets `kill_on_drop(true)`
-    /// before it spawns (directly, or through one function of its own file).
+    /// The function hands the command to `func` in `file`, which starts it through the tree
+    /// (directly, or through one function of its own file) and never with a plain start.
     Helper {
         file: &'static str,
         func: &'static str,
     },
-    /// The function sets `kill_on_drop(false)` on purpose: `owner`'s `Drop` (in the same file)
-    /// terminates the child itself.
-    OwnerDrop { owner: &'static str },
-    /// The function builds ONE command whose program is picked in a `match`, so the
-    /// constructions outnumber the single `kill_on_drop(true)` that covers them all.
-    OneFlagForArms,
+    /// The function returns the command to its callers: every production function in the
+    /// workspace that calls it starts through the tree and never with a plain start, and there
+    /// is at least one.
+    Builder,
 }
 
 /// One reviewed function.
@@ -37,11 +38,16 @@ const AGENT_HELPER: Verdict = Verdict::Helper {
     func: "stream_subprocess_with_stdin",
 };
 
-/// The deadline-bounded `--version` probe (#801): `run_version_probe` sets the flag and gives up
-/// at the deadline by dropping the wait.
+/// The deadline-bounded `--version` probe (#801): `run_version_probe` starts it through the tree
+/// and gives up at the deadline by dropping the wait.
 const VERSION_PROBE: Verdict = Verdict::Helper {
     file: "crates/checks/src/version_probe.rs",
     func: "run_version_probe",
+};
+
+const INTAKE_HELPER: Verdict = Verdict::Helper {
+    file: "crates/intake/src/engine.rs",
+    func: "output_with_prompt",
 };
 
 const CHECKS_HELPER: Verdict = Verdict::Helper {
@@ -110,19 +116,71 @@ pub const REVIEWED: &[Reviewed] = &[
         verdict: VERSION_PROBE,
         why: "the provisioned eslint's --version probe",
     },
+    // The claude calls of the intake crate: each builder hands its command to the one runner
+    // that feeds the prompt on stdin.
+    Reviewed {
+        file: "crates/intake/src/engine.rs",
+        func: "build_command",
+        verdict: INTAKE_HELPER,
+        why: "the lead engineer's planning call, run through output_with_prompt",
+    },
+    Reviewed {
+        file: "crates/intake/src/review.rs",
+        func: "build_command",
+        verdict: INTAKE_HELPER,
+        why: "the refinement review call, run through output_with_prompt",
+    },
     Reviewed {
         file: "crates/llm/src/llm/cli_run.rs",
         func: "build_cli_command",
-        verdict: Verdict::OneFlagForArms,
-        why: "one claude command whose program is the clean room's own or the shared lookup",
+        verdict: Verdict::Helper {
+            file: "crates/llm/src/llm/cli_run.rs",
+            func: "spawn_cli",
+        },
+        why: "one claude -p completion; spawn_cli starts it and feeds the prompt",
+    },
+    // Builders: the command is returned, and every production caller starts it through the
+    // tree (or hands it to a function that does).
+    Reviewed {
+        file: "crates/checks/src/manifest_runner.rs",
+        func: "manifest_check_command",
+        verdict: Verdict::Builder,
+        why: "a manifest check's sh -c; run_manifest_check starts it",
     },
     Reviewed {
-        file: "crates/preview/src/process.rs",
-        func: "spawn",
-        verdict: Verdict::OwnerDrop {
-            owner: "PreviewServer",
-        },
-        why: "dx serve must get SIGTERM first so it stops its own cargo and rustc children; \
-              PreviewServer's Drop sends it, then SIGKILL",
+        file: "crates/checks/src/container_runner/process.rs",
+        func: "bare_command",
+        verdict: Verdict::Builder,
+        why: "the container command line with only its own environment; run and probe start it",
+    },
+    Reviewed {
+        file: "crates/preview/src/verify.rs",
+        func: "cargo_check_command",
+        verdict: Verdict::Builder,
+        why: "cargo check after an edit; run_check starts it",
+    },
+    Reviewed {
+        file: "crates/server/src/pinned_tools/semgrep.rs",
+        func: "python_child",
+        verdict: Verdict::Builder,
+        why: "venv, pip and the semgrep probe; run_step and the version probe start them",
+    },
+    Reviewed {
+        file: "crates/server/src/scan_tools/invoke.rs",
+        func: "tool_process_env",
+        verdict: Verdict::Builder,
+        why: "every scan tool; run_capture_status_env starts it",
+    },
+    Reviewed {
+        file: "crates/server/src/tool_provisioning.rs",
+        func: "npm_process",
+        verdict: Verdict::Builder,
+        why: "npm for the eslint install and its version probe",
+    },
+    Reviewed {
+        file: "crates/server/src/workspace.rs",
+        func: "git_command",
+        verdict: Verdict::Builder,
+        why: "the crate's one way to start git; every caller starts it with output_tree",
     },
 ];

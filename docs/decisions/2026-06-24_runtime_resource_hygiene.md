@@ -199,3 +199,70 @@ scratch clone. Three kinds are kept on purpose and are not `TempDir`:
 - Tool install staging folders next to their destination, so an install can be renamed into
   place atomically: removed when the install fails, and the pinned tool installer also sweeps an
   interrupted install's staging (`sweep_stale_staging`).
+
+## The whole process tree (#867, 2026-12-11)
+
+`kill_on_drop(true)` kills only the direct child. Its children ran on after a stop: a manifest
+check's command under `sh -c`, rustc under cargo, npm's and pip's scripts, and the tools, shells and
+MCP servers the `claude` command line starts. Nothing put a child in a process group of its own, so
+there was no way to reach them.
+
+### Decision
+
+Every production tokio child starts through one leaf crate, `camerata-process-tree`
+(`crates/process-tree`): `spawn_tree`, `output_tree` and `status_tree` start it as the leader of its
+own process group, and its owner, `TreeChild`, signals the whole group on every stop (a dropped
+owner, `kill`, `start_kill`, `terminate`). The group signal is rustix's safe `kill_process_group`;
+the workspace forbids unsafe code, and rustix was already in the lock file for the command line.
+
+Choices made here, each open to review:
+
+- **The tree lives as long as the command.** When the child itself ends, whatever it left in its
+  group is killed too, not only on a stop. A process a command leaves behind is unowned: nothing
+  waits on it and nothing stops it, and one holding an output pipe kept a wait open (the scan tools
+  and the agent read stdout to its end before the wait). A process that means to outlive its parent
+  leaves the group itself (`setsid`); git's detached auto maintenance does.
+- **A group id is signalled only before the leader is reaped.** Until then the id cannot be reused;
+  the last signal goes right after the reap.
+- **The exits that skip destructors stop every group.** `std::process::exit` drops no owner, so
+  `stop_every_tree` (a list of live groups) runs first in the server's shutdown hook, in the stop
+  listener's forced exit and in the command line's default stop. After it, a start refuses.
+- **The terminal's signals.** A child in its own group no longer receives the terminal's Ctrl+C,
+  SIGTERM or SIGHUP; before, those reached the whole foreground group, children included. So the
+  command line takes the three over in `main` (`crates/cli/src/tree_stop.rs`): the first one kills
+  every child group and exits with the shell's code. The inspection's stop listener owns the
+  signals once it starts (its graceful first Ctrl+C is unchanged). SIGHUP ignored at start stays
+  ignored. The server's hook handles Ctrl+C and SIGTERM; a server run by hand in a terminal that
+  is closed (SIGHUP) still ends without it, as before this change for its direct children.
+- **Fail closed off unix.** Without process groups a start refuses with a sentence.
+
+### What it does not reach
+
+- A process that leaves the group on purpose (`setsid`, a daemon).
+- A SIGKILL of the engine itself: no handler runs, so the groups of its children run on. Before,
+  the same SIGKILL left the direct children running too.
+- The app's own server stays a `std::process` child that `ServerGuard` stops with SIGTERM first.
+  The server's hook then stops every group it started; its SIGKILL escalation after two seconds
+  reaches only the server.
+- `std::process` children outside the guard's scope (the blocking `git` reads of tests, `pbcopy`,
+  the container removal started from `Drop` on purpose).
+
+### The guard, now
+
+The spawn reap guard holds the new rule. A production function that builds a tokio command passes
+when it starts what it builds through the tree, at least as many times as it builds, and never
+with a plain `.spawn()`, `.output()` or `.status()` (tokio's own starts take no argument, so other
+types' `spawn(task)` does not match). The flag alone no longer passes. A reviewed entry is a helper
+(re-checked: the helper, or one function of its own file it hands on to, starts through the tree
+with no plain start) or a builder (re-checked: every production caller in the workspace starts
+through the tree or hands the command to a production function that does, with no plain start, and
+there is at least one caller). The owner verdict (`PreviewServer`) and the one flag for several
+arms (`build_cli_command`) are gone: dx serve starts through the tree and `TreeChild::terminate`
+gives it SIGTERM first, and `build_cli_command` now builds one command.
+
+New limits beside the ones above (the counting, `<T>::new`, `.into()`, `#[path]`):
+
+- A builder caller's hand off is matched by name: a caller passes when it names any production
+  function that starts through the tree.
+- A plain start is matched by its text, so a function that builds a tokio command and also calls
+  another type's argumentless `.output()` or `.status()` fails (the safe direction).

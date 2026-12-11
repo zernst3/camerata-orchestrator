@@ -12,6 +12,7 @@
 //! `x-access-token` URL, and the persisted `origin` is rewritten to the tokenless URL
 //! so the secret never lands in `.git/config` on disk.
 
+use camerata_process_tree::TreeCommand;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -154,10 +155,11 @@ pub fn git_vars_to_remove(mode: GitEnv, ambient: impl Iterator<Item = String>) -
 /// Camerata runs inside a checkout.
 pub const GIT_NO_REPO_COMMANDS: [&str; 2] = ["-c", "core.fsmonitor=false"];
 
-/// THE ONE way this crate starts `git`: in `cwd`, killed if the future is dropped
-/// (ARCH-RESOURCE-LIFECYCLE-1), with the repository-redirecting variables removed
+/// THE ONE way this crate starts `git`: in `cwd`, with the repository-redirecting variables removed
 /// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]) and `GIT_OPTIONAL_LOCKS=0` so a
-/// read never takes the index lock.
+/// read never takes the index lock. Every caller starts it through the process tree
+/// (`output_tree`, #867), so a dropped future kills git and everything it started (a remote
+/// helper, ssh, a credential helper, a hook) (ARCH-RESOURCE-LIFECYCLE-1).
 pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(GIT_NO_REPO_COMMANDS);
@@ -168,7 +170,6 @@ pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
         cmd.env_remove(name);
     }
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
-    cmd.kill_on_drop(true);
     #[cfg(test)]
     test_seams::on_command(&mut cmd, mode);
     cmd
@@ -269,7 +270,7 @@ pub(crate) async fn git(
 ) -> std::io::Result<std::process::Output> {
     let mut cmd = git_command(cwd, GitEnv::Network);
     cmd.args(args);
-    cmd.output().await
+    cmd.output_tree().await
 }
 
 pub(crate) fn stderr_of(out: &std::process::Output) -> String {

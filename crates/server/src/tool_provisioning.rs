@@ -881,10 +881,11 @@ impl NpmCommand {
     }
 
     /// The npm command: none of the user's `npm_config_*` variables (any case), Camerata's own
-    /// config files and cache, the official registry.
-    fn command(&self) -> tokio::process::Command {
+    /// config files and cache, the official registry. Its callers start it through the process
+    /// tree (#867), so a stopped install kills npm and every script it started.
+    fn npm_process(&self) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new(&self.launcher);
-        cmd.args(&self.prefix).kill_on_drop(true);
+        cmd.args(&self.prefix);
         if let Some(path) = &self.path_env {
             cmd.env("PATH", path);
         }
@@ -925,7 +926,7 @@ impl NpmCommand {
     /// or exits non-zero, and a stop ([`ProvisionError::NoAnswer`]) when it does not answer
     /// within `deadline`.
     async fn answers_version(&self, deadline: Duration) -> Result<bool, ProvisionError> {
-        match run_version_probe(self.command(), "npm", deadline).await {
+        match run_version_probe(self.npm_process(), "npm", deadline).await {
             Ok(out) => Ok(out.status.success()),
             Err(VersionProbeError::CouldNotStart { .. }) => Ok(false),
             Err(e @ VersionProbeError::NoAnswer { .. }) => Err(probe_stop("npm", e)),
@@ -997,12 +998,10 @@ async fn build_eslint_tree(dir: &Path, npm: &NpmCommand) -> Result<(), Provision
 
     let npm_args = eslint_install_args_now();
 
-    let npm_out = npm
-        .command()
-        .args(&npm_args)
-        .current_dir(dir)
-        .output()
-        .await?;
+    let npm_out = camerata_process_tree::TreeCommand::output_tree(
+        npm.npm_process().args(&npm_args).current_dir(dir),
+    )
+    .await?;
     if !npm_out.status.success() {
         return Err(ProvisionError::InstallFailed {
             tool: "eslint",
