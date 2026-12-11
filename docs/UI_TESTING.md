@@ -398,9 +398,13 @@ widened to make a render pass.
 for Testing 159.0.8154.59 on `macos-26`), all 198 images had the size of their baseline (the layout
 is the same) and all 198 differed in text anti-aliasing: 4 to 1,718 pixels per image, largest
 channel delta 1 to 18. With the exact tolerance, the Mac's baselines cannot pass on the runner and
-the runner's cannot pass on the Mac. The runner is deterministic: a second render on the same
-runner matched the baselines it had just written, at the exact tolerance, and the per-image
-differences from the Mac's baselines were identical on every run. The proposal is in the pull
+the runner's cannot pass on the Mac. The runner is deterministic for 196 of the 198 images: a second
+render in the same job matched the baselines it had just written at the exact tolerance, and the
+per-image differences from the Mac's baselines were the same on every run. The two 30,000-row
+lists at 1440 (`queue/30k`, `tree/30k`) are not: on two of four runs one render of them differed
+from another in the same job (pixels in `queue/30k`; 5,589 or 5,600 kept rows in `tree/30k`, whose
+list ends near the capture cap). The capture timing of those two states needs a fix of its own
+(open #917 and #608 photograph a page once it is ready); no tolerance is widened for it. The proposal is in the pull
 request for #1035: the runner's
 render as the one source of truth, approved from its `visual-approve` artifact, since anyone can
 reproduce it (a pinned runner label and a pinned Chrome), while the Mac's render moves with its

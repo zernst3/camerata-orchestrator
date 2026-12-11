@@ -116,7 +116,7 @@ jobs:
                 echo "- This runner's baselines could not be rendered (step: $APPROVE)."
               fi
               case "$REPRODUCE" in
-                success) echo "- A second render on this runner matched the first exactly: the runner is deterministic." ;;
+                success) echo "- A second render on this runner matched the first exactly." ;;
                 failure) echo "- A second render on this runner did NOT match the first: see that step's annotations." ;;
               esac
             else
