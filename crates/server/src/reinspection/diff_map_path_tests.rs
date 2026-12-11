@@ -8,8 +8,8 @@
 //! - A path written from the top that the diff does not name is an unchanged file: it stays as it
 //!   is.
 //! - A block of code moved within a file or to another file reads as deleted at its old place and
-//!   added at its new one. The map follows lines, not content: matching a moved block by its
-//!   content is #428's job, which must not read those deletions as fixes.
+//!   added at its new one. The map follows lines, not content: a caller (#394 first) must not
+//!   read those deletions as fixes.
 
 use super::tests::{deleted, kept, map, numstat, INSERT_ABOVE};
 use super::*;
