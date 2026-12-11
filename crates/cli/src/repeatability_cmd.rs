@@ -288,6 +288,11 @@ fn render_unmatched(out: &mut String, title: &str, findings: &[UnmatchedFinding]
 /// Production entry point: the key saved in the app (with `ANTHROPIC_API_KEY` as the
 /// fallback), the real model, output to stdout.
 pub async fn run_repeatability(args: RepeatabilityArgs) -> Result<RepeatabilityOutcome, String> {
+    // #995 (owner ruling: nothing lets a subfolder through): refused naming the root, before the
+    // key lookup, as `camerata inspect --repo` is.
+    crate::inspect_cmd::refuse_subfolders(std::slice::from_ref(
+        &crate::inspect_cmd::repo_folders::joined_to_current_folder(&args.repo),
+    ))?;
     let store = camerata_server::credentials::KeyringCredentialStore;
     let has_api_key = crate::inspect_cmd::api_key_present(&store);
     crate::inspect_cmd::require_api_key_for_client_inspection(args.backend, has_api_key)
@@ -345,6 +350,7 @@ pub async fn run_repeatability_with(
             args.repo.display()
         ));
     }
+    crate::inspect_cmd::refuse_subfolders(std::slice::from_ref(&args.repo))?;
     let models = camerata_server::client_lock::models_a_scan_may_use(
         args.model.as_deref(),
         args.calibration_model.as_deref(),

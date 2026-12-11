@@ -2,8 +2,9 @@
 //! #583, end to end over the fixture repo with a FAKE batch provider (no network, no spend):
 //! the operator's stop (Ctrl+C or SIGTERM) during a live batch.
 //!
-//! * The stop cancels that batch at the provider, saves the run and ends with the stop code, in
-//!   well under a few seconds.
+//! * The stop cancels that batch at the provider, saves the run and ends with the stop code,
+//!   without waiting out a cancel (proved by order here) or the drain (proved on a paused clock
+//!   in `camerata-server`'s `operator_stop` tests): see [`HUNG`].
 //! * A resume after it gives the same output as an uninterrupted run.
 //! * A batch the provider will not cancel is listed, with its id, in the failure report.
 //!
@@ -318,14 +319,22 @@ impl Workspace {
     }
 }
 
+/// How long a stopped run may take before the test calls it hung: a loose watchdog, never a
+/// speed bound (#994). What the old 5 s bound caught is proved two other ways:
+/// - that the stop did not wait out a cancel (`operator_stop::CANCEL_TIMEOUT`), by order here: a
+///   cancel that ran out lists its batch in the report's `not_canceled`, which the tests assert
+///   is empty or holds only the batch whose cancel the provider refuses;
+/// - that it did not wait out the drain (`STOP_DRAIN`) with no submit on its way, on a paused
+///   clock in `camerata-server`
+///   (`operator_stop::tests::a_stop_with_no_submit_on_its_way_does_not_wait_out_the_drain`): a
+///   drain waited out adds nothing to the report, so order here cannot see it.
+const HUNG: Duration = Duration::from_secs(120);
+
 /// Run until the provider holds a live batch, then stop as Ctrl+C does.
 async fn stopped_run(
     ws: &Workspace,
     provider: &Arc<Provider>,
-) -> (
-    camerata::inspect_cmd::operator_stop::OperatorStopped,
-    Duration,
-) {
+) -> camerata::inspect_cmd::operator_stop::OperatorStopped {
     let seam = BatchSeam::new(Arc::new(Shared(provider.clone())));
     let export = ws.export("stopped.zip");
     let pressed: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
@@ -336,24 +345,30 @@ async fn stopped_run(
         *at.lock().unwrap() = Some(Instant::now());
         StopSignal::Interrupt
     };
-    let result = run_stoppable(stop, |control| {
-        run_inspect_pipeline_controlled(
-            args(ws.repo.path(), &export),
-            true,
-            creds_static(),
-            seams(&seam),
-            control,
-        )
-    })
-    .await;
+    let result = tokio::time::timeout(
+        HUNG,
+        run_stoppable(stop, |control| {
+            run_inspect_pipeline_controlled(
+                args(ws.repo.path(), &export),
+                true,
+                creds_static(),
+                seams(&seam),
+                control,
+            )
+        }),
+    )
+    .await
+    .expect("the stopped run ended within the watchdog");
+    // For the log only, never asserted.
     let took = pressed.lock().unwrap().expect("the stop fired").elapsed();
+    eprintln!("the stop took {took:?}");
     let err = result.expect_err("a stopped run is not a finished one");
     assert_eq!(err.exit_code(), EXIT_INTERRUPTED, "{err}");
     assert!(!export.exists(), "a stopped run writes no export");
     let InspectError::StoppedByOperator(stopped) = err else {
         panic!("not an operator stop: {err}")
     };
-    (*stopped, took)
+    *stopped
 }
 
 fn creds_static() -> &'static camerata_server::credentials::MemoryCredentialStore {
@@ -410,8 +425,7 @@ async fn ctrl_c_during_a_live_batch_cancels_it_saves_the_run_and_a_resume_finish
 
     let ws = Workspace::new();
     let provider = Provider::new(true, &[]);
-    let (stopped, took) = stopped_run(&ws, &provider).await;
-    assert!(took < Duration::from_secs(5), "the stop took {took:?}");
+    let stopped = stopped_run(&ws, &provider).await;
     // The live batch was canceled at the provider.
     assert_eq!(stopped.report.canceled, vec!["msgbatch_acme_0".to_string()]);
     assert!(provider.was_canceled("msgbatch_acme_0"));
@@ -471,7 +485,7 @@ async fn a_batch_that_cannot_be_canceled_is_listed_with_its_id_in_the_failure_re
     }
     let ws = Workspace::new();
     let provider = Provider::new(true, &["msgbatch_acme_0"]);
-    let (stopped, _) = stopped_run(&ws, &provider).await;
+    let stopped = stopped_run(&ws, &provider).await;
     assert_eq!(stopped.report.not_canceled.len(), 1);
     assert_eq!(stopped.report.not_canceled[0].batch_id, "msgbatch_acme_0");
     assert!(stopped.to_string().contains("msgbatch_acme_0"), "{stopped}");

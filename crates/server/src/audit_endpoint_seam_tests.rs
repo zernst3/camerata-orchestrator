@@ -1,15 +1,19 @@
-//! The synchronous audit route (`POST /api/onboard/audit`, [`onboard_audit`]) sends through the
-//! run's model seam, as the app's scan job does (#699): every call has the long network wait, a
-//! long drop trips the outage stop and no later stage sends, and the caller's stop ends a call
-//! that is waiting out the network. The fake `claude` of [`crate::cockpit_resume_tests`] plays
-//! the model and drops the fix stage's connections while its flag file exists; every network
-//! wait goes through a test sleeper, so nothing sleeps for real and no call leaves the machine.
+//! The app's scan job (`start_audit_job`, `POST /api/onboard/audit/start`) sends through the
+//! run's model seam (#699): every call has the long network wait, so a brief drop costs a wait and
+//! never the run. The fake `claude` of [`crate::cockpit_resume_tests`] plays the model and drops
+//! the fix stage's connections while its flag file exists; every network wait goes through a test
+//! sleeper, so nothing sleeps for real and no call leaves the machine.
+//!
+//! Until #829 these tests drove the synchronous audit route, which had no product caller and is
+//! gone. The brief drop moved here onto the job; the long drop and the stop during a network wait
+//! are proven on the job by `cockpit_resume_tests` (`an_app_scan_stopped_by_an_outage_starts_no_
+//! group_review_and_a_resume_runs_it`, `the_cockpit_stop_during_a_network_wait_sends_nothing_
+//! more`).
 
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::cockpit_resume_tests::{app_rig, audit_request, NETWORK_WAIT_ONLY_STEP};
-use crate::network_wait::{NETWORK_WAIT_STEPS, NETWORK_WAIT_TOTAL};
+use crate::cockpit_resume_tests::{app_rig, audit_request, finished, NETWORK_WAIT_ONLY_STEP};
 
 /// The model calls the fake answered, one line each (its stage), and `dropped <stage>` for each
 /// connection it dropped.
@@ -70,13 +74,21 @@ impl Drop for ClearSleeper {
     }
 }
 
-/// A brief drop costs the synchronous route a wait, never the run: the fix stage's connections
+/// Run the app's scan job for the rig's project to its end and return its report.
+async fn job_report(state: &AppState) -> crate::onboard::ScanReport {
+    let id = start_audit_job(state, audit_request(), AuditJobOptions::default()).await;
+    let job = finished(state, &id).await;
+    assert_eq!(job.status, "done", "{:?}", job.message);
+    job.report.expect("a finished job carries its report")
+}
+
+/// A brief drop costs the app's scan job a wait, never the run: the fix stage's connections
 /// drop, the network is back within the wait's second step, and the scan finishes exactly like
 /// an uninterrupted one (the same findings and fixes, no failed part).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
-async fn the_synchronous_route_waits_out_a_brief_drop_and_finishes_like_an_uninterrupted_run() {
-    if !camerata_test_env::python3_on_path_for("the_synchronous_route_waits_out_a_brief_drop") {
+async fn the_app_job_waits_out_a_brief_drop_and_finishes_like_an_uninterrupted_run() {
+    if !camerata_test_env::python3_on_path_for("the_app_job_waits_out_a_brief_drop") {
         return;
     }
     let rig = app_rig("drop:fix", false);
@@ -84,7 +96,7 @@ async fn the_synchronous_route_waits_out_a_brief_drop_and_finishes_like_an_unint
 
     // The uninterrupted run: no outage at all.
     std::fs::remove_file(&rig.outage_flag).unwrap();
-    let Json(clean) = onboard_audit(State(rig.state.clone()), Json(audit_request())).await;
+    let clean = job_report(&rig.state).await;
     assert!(
         clean.incomplete_reasons().is_empty() && clean.ai_error.is_none(),
         "the uninterrupted run is complete: {:?} {:?}",
@@ -110,7 +122,7 @@ async fn the_synchronous_route_waits_out_a_brief_drop_and_finishes_like_an_unint
     });
     let _clear = ClearSleeper;
     crate::network_wait::set_process_sleeper(Some(sleeper.clone()));
-    let Json(blip) = onboard_audit(State(rig.state.clone()), Json(audit_request())).await;
+    let blip = job_report(&rig.state).await;
     let blip_calls = calls(&rig.log);
 
     assert!(
@@ -144,119 +156,4 @@ async fn the_synchronous_route_waits_out_a_brief_drop_and_finishes_like_an_unint
     answered.sort();
     expected.sort();
     assert_eq!(answered, expected, "the same model calls were answered");
-}
-
-/// A long drop stops the synchronous route: the fix stage's connections drop for good, every
-/// call waits the whole network wait (instant here), the outage stop trips, and the group
-/// reviewer, a later stage, is never called.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
-async fn a_long_drop_stops_the_synchronous_route_and_no_later_stage_runs() {
-    if !camerata_test_env::python3_on_path_for("a_long_drop_stops_the_synchronous_route") {
-        return;
-    }
-    let waits = crate::network_wait::InstantWaits::install();
-    let rig = app_rig("drop:fix", false);
-    let Json(report) = onboard_audit(State(rig.state.clone()), Json(audit_request())).await;
-    let log = calls(&rig.log);
-    let waited = waits.waits();
-    assert!(
-        waited.contains(NETWORK_WAIT_STEPS.last().unwrap()),
-        "the run waited the whole network wait ({NETWORK_WAIT_TOTAL:?}) first: {waited:?}"
-    );
-    assert!(
-        report.ledger.is_outage_stopped(),
-        "the long drop stopped the run: {:?}",
-        report.failed_passes
-    );
-    assert!(
-        !report.incomplete_reasons().is_empty(),
-        "a stopped run does not read as complete"
-    );
-    assert!(
-        log.iter().any(|c| c == "dropped fix"),
-        "the fix stage's connection dropped: {log:?}"
-    );
-    assert_eq!(
-        log.iter().filter(|c| *c == "group_review").count(),
-        0,
-        "the group reviewer was called after the outage stop: {log:?}"
-    );
-}
-
-/// A sleeper that, at the network wait's one minute step, says so once and then never returns:
-/// the caller stops the request while a call is waiting out the network. Every other wait
-/// returns at once.
-struct StopAtOneMinuteStep {
-    waiting: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
-}
-
-impl crate::network_wait::Sleeper for StopAtOneMinuteStep {
-    fn sleep<'a>(
-        &'a self,
-        d: std::time::Duration,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-        if d == NETWORK_WAIT_ONLY_STEP {
-            if let Some(tx) = self.waiting.lock().unwrap().take() {
-                let _ = tx.send(());
-                return Box::pin(std::future::pending());
-            }
-        }
-        Box::pin(tokio::task::yield_now())
-    }
-}
-
-/// The caller's stop reaches the synchronous route (it has no job, so no cockpit Stop: the
-/// caller ending the request is its stop): a call that is waiting out the network never sends
-/// again, and no other call is sent.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial(process_env)]
-async fn a_stop_during_the_synchronous_routes_network_wait_sends_nothing_more() {
-    if !camerata_test_env::python3_on_path_for("a_stop_during_the_synchronous_routes_wait") {
-        return;
-    }
-    let rig = app_rig("drop:fix", false);
-    let (tx, waiting) = tokio::sync::oneshot::channel();
-    let _clear = ClearSleeper;
-    crate::network_wait::set_process_sleeper(Some(Arc::new(StopAtOneMinuteStep {
-        waiting: Mutex::new(Some(tx)),
-    })));
-    let request = tokio::spawn(onboard_audit(
-        State(rig.state.clone()),
-        Json(audit_request()),
-    ));
-    let deadline = std::time::Duration::from_secs(120);
-    tokio::select! {
-        got = tokio::time::timeout(deadline, waiting) => {
-            got.expect("a fix call waited for the network within two minutes")
-                .expect("the sleeper said so");
-        }
-        done = async { while !request.is_finished() {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        } } => {
-            let () = done;
-            panic!(
-                "the request finished with no call waiting for the network: {:?}",
-                calls(&rig.log)
-            );
-        }
-    }
-    // The caller stops the request. Once it is gone, every `claude` it started is killed (a
-    // call on its way when the stop came has logged by then), so the log is final here.
-    request.abort();
-    assert!(request.await.unwrap_err().is_cancelled());
-    let at_stop = calls(&rig.log);
-    assert!(
-        at_stop.iter().any(|c| c == "dropped fix"),
-        "the waiting call was a dropped fix call: {at_stop:?}"
-    );
-    // Every later wait is instant: a run that went on sending would keep writing to the log.
-    for _ in 0..3 {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        assert_eq!(
-            calls(&rig.log),
-            at_stop,
-            "a model call went out after the stop"
-        );
-    }
 }

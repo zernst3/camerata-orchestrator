@@ -4,12 +4,12 @@
 //! Ed25519 pair, and a long line is scanned in linear time. Every key here is made up at runtime
 //! by [`crate::fixtures`].
 
-use std::time::{Duration, Instant};
-
 use crate::fixtures::{
     body, hex64, json_number_array, recovery_phrase, solana_keypair_numbers, wallet_hex_key,
 };
-use crate::key_material::{solana_keypairs, wallet_hex_keys};
+use crate::key_material::{
+    bytes_read_around_hex_runs, solana_keypairs, wallet_hex_keys, MOST_READ_PER_RUN,
+};
 use crate::{detect_for_rule, detect_secrets, redact, SecretShape};
 
 const RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
@@ -279,13 +279,18 @@ fn a_multi_megabyte_single_line_with_many_hex_runs_is_scanned_in_linear_time() {
         line.push_str(&filler);
         line.push_str(&format!("var h{i}=\"{}\";", hex64(300 + i % 50)));
     }
-    let started = Instant::now();
+    // Linear by a work count, not a wall time (#994): the scan reads a bounded window around
+    // each run, a few hundred bytes, whatever the line's length; the uncapped prefix re-read up
+    // to 8 MB per run. The regex pass over the line is linear by the regex crate's guarantee.
+    // Counted before the scan runs, so a quadratic scan fails here rather than running long.
+    let (runs, read) = bytes_read_around_hex_runs(&line);
+    assert_eq!(runs, 2_000, "every 64-hex run is tested");
+    assert!(
+        read <= runs * MOST_READ_PER_RUN,
+        "{read} bytes read around {runs} runs, over {MOST_READ_PER_RUN} a run"
+    );
     let found = wallet_hex_keys(&line);
-    let took = started.elapsed();
     assert!(found.is_empty(), "no wallet vocabulary, so no key");
-    // A capped prefix reads at most a few hundred bytes per run (well under a second even in a
-    // debug build); the uncapped prefix re-read up to 8 MB per run.
-    assert!(took < Duration::from_secs(5), "took {took:?}");
 }
 
 #[test]

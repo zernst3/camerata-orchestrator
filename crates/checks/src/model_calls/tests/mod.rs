@@ -8,11 +8,13 @@ mod endpoint_kinds;
 mod mutation_kills;
 mod mutation_kills_round2;
 mod python_sdks;
+mod returned_clients;
 mod review_clients;
 mod review_round3;
 mod review_values;
 mod sample;
 mod silent_drops;
+mod unlisted_methods;
 
 use super::*;
 use crate::ai_app::inventory::{CallSite, ModelId, Operation};
@@ -67,6 +69,30 @@ pub(super) fn provider(site: &CallSite) -> Option<&str> {
 
 pub(super) fn operation(site: &CallSite) -> Option<Operation> {
     site.operation.value().copied()
+}
+
+/// A one-file repository whose every call names a model through a method the table does not
+/// list (#998): `count` entries, none with a kind, each saying its method is not in the table.
+/// Before #998 such a call had no entry at all.
+#[track_caller]
+pub(super) fn unlisted_only(path: &str, source: &str, count: usize) -> Vec<CallSite> {
+    let inv = inventory(&[(path, source)]);
+    assert!(inv.unread.is_empty(), "{:?}", inv.unread);
+    let found = inv.map.call_sites().to_vec();
+    assert_eq!(found.len(), count, "{found:#?}");
+    for site in &found {
+        let reason = site
+            .operation
+            .reason()
+            .unwrap_or_else(|| panic!("expected no kind, got {:?}", site.operation));
+        assert!(
+            reason
+                .as_str()
+                .contains("is not in the table of SDK methods"),
+            "{reason:?}"
+        );
+    }
+    found
 }
 
 /// The not-determined reason of a call site's model id, or a panic naming what it was.
