@@ -1158,6 +1158,7 @@ pub fn build(p: &Params) -> ReviewDataSet {
     }
     for &i in &stale_decision_rows {
         rows[i].stale_decision = Some(DecisionView {
+            replaces: None,
             id: format!("dec-old-{i}"),
             state: DecisionState::Confirmed,
             reason: "Confirmed on the previous run.".to_string(),
@@ -1321,6 +1322,7 @@ pub fn build(p: &Params) -> ReviewDataSet {
         }
         for &i in &recorded {
             rows[i].decision = Some(DecisionView {
+                replaces: None,
                 id: format!("{id}-{i}"),
                 state: state.clone(),
                 reason: "Same pattern across the group; decided once.".to_string(),
@@ -1394,6 +1396,7 @@ pub fn build(p: &Params) -> ReviewDataSet {
         }
         let acked = state == DecisionState::Ignored && made % 2 == 0;
         rows[i].decision = Some(DecisionView {
+            replaces: None,
             id: format!("dec-site-{i}"),
             state,
             reason: "Checked the caller; see the ticket.".to_string(),
@@ -1421,6 +1424,7 @@ pub fn build(p: &Params) -> ReviewDataSet {
         if let Some(i) = rows.iter().position(|r| r.site_key == c.key) {
             if rows[i].decision.is_none() && !gap_for.iter().any(|(g, _)| *g == i) {
                 rows[i].decision = Some(DecisionView {
+                    replaces: None,
                     id: format!("dec-esc-{i}"),
                     state: DecisionState::Confirmed,
                     reason: "Escalated and confirmed.".to_string(),
@@ -1836,6 +1840,14 @@ fn assemble(
             low: 0,
             accepted: 1,
         },
+        // Two Tasks cover them: the two high Fixes are one rule in two places, so one Task.
+        tasks: camerata_api_types::review_view::TaskHeadline {
+            total: 2,
+            critical: 1,
+            high: 1,
+            medium: 0,
+            low: 0,
+        },
         budget,
         lanes: LaneCounts {
             tree_undecided: unresolved,
@@ -1881,6 +1893,7 @@ fn assemble(
                 })
                 .collect()
         },
+        read_only: false,
     };
     let settings = settings_for(p, &budget);
     ReviewDataSet {
@@ -2210,6 +2223,7 @@ fn thrown_out_verdict(
     } else {
         let id = "dec-engine-confirm".to_string();
         rows[i].decision = Some(DecisionView {
+            replaces: None,
             id: id.clone(),
             state: DecisionState::FalsePositive,
             reason: "A copy of a row the report already carries; the engine was right.".to_string(),
@@ -2280,6 +2294,7 @@ fn apply_engine_mode(p: &Params, rows: &mut [SiteRow]) -> BTreeMap<String, Engin
             } else {
                 let id = format!("dec-engine-{n}");
                 rows[i].decision = Some(DecisionView {
+                    replaces: None,
                     id: id.clone(),
                     state: DecisionState::FalsePositive,
                     reason: "Engine Check said No; the row is not a real issue.".to_string(),

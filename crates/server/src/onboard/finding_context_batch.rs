@@ -15,7 +15,7 @@
 //!   was recorded): [`source_for_read`];
 //! - **the path jail** and the read itself: `source_file::read_bytes`, which is
 //!   `resolve_contained_path`, `is_plain_relative_path` and `read_git_blob_at` (so `GIT_READS` gates
-//!   every git process);
+//!   every git object read);
 //! - **redaction**: `source_file::redacted_lines`, which is [`redact_block`]. The WHOLE file is
 //!   redacted as one text BEFORE any slicing, so a multi-line key block that starts above a
 //!   window is caught wherever it is cut;
@@ -47,8 +47,9 @@
 //! Each distinct `(repo, sha)` is resolved and its commit checked to exist once
 //! (`VerifiedCommit`, passed to every read as `Origin::Verified`), and each distinct
 //! `(repo, sha, path)` is read, decoded and redacted once, however many tuples cite it. Every sha
-//! is validated before anything is resolved, so a malformed one starts no process. Read-only by construction: no write, and the only subprocesses are the read-only git
-//! calls inside `read_git_blob_at`.
+//! is validated before anything is resolved, so a malformed one reads nothing. Read-only by
+//! construction: no write and no subprocess; the files at a commit are read through gitoxide
+//! inside `read_git_blob_at` (#733).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -109,7 +110,7 @@ pub struct BatchItem {
 }
 
 /// Where the code of one `(repo, sha)` comes from, resolved once per request, and for a commit
-/// checked to exist once per request too (one process, however many files cite it).
+/// checked to exist once per request too (one check, however many files cite it).
 enum Source {
     /// Nothing is read: the source was deleted, or the repo is not linked here.
     Closed(FindingContextOutcome),
@@ -183,8 +184,8 @@ pub async fn finding_context_batch(state: &AppState, params: BatchParams) -> Res
         }
     }
 
-    // Resolve each distinct (repo, sha) once: the resolver spawns a git process for the head
-    // commit, and a group of findings shares a repo.
+    // Resolve each distinct (repo, sha) once: the resolver reads the head commit, and a group of
+    // findings shares a repo.
     let mut sources: HashMap<(String, Option<String>), Source> = HashMap::new();
     for item in &params.items {
         let key = (item.repo.clone(), item.sha.clone());

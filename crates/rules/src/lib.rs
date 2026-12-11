@@ -42,9 +42,10 @@ pub mod severity_bounds;
 
 mod frameworks;
 pub use frameworks::{
-    frameworks_registry_path, rules_with_invalid_framework_refs, rules_with_stale_framework_refs,
-    FrameworkEntry, FrameworkRef, FrameworkRegistry, FrameworkRegistryError, ReferenceForm,
-    FRAMEWORK_RELATIONS,
+    format_framework_due, framework_due_report, frameworks_registry_path,
+    rules_with_invalid_framework_refs, rules_with_stale_framework_refs, FrameworkDue,
+    FrameworkDueReport, FrameworkDueSubject, FrameworkEntry, FrameworkNotAged, FrameworkRef,
+    FrameworkRegistry, FrameworkRegistryError, ReferenceForm, FRAMEWORK_RELATIONS,
 };
 pub use freshness::{
     client_rules_last_reviewed, confirm_domain, confirm_in_text, corpus_freshness_path,

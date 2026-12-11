@@ -6,8 +6,8 @@ use camerata_api_types::edits::{Edit, EditField};
 use camerata_api_types::review::EscalationState;
 use camerata_api_types::review_view::{
     BreadcrumbItem, CarriedByView, CarriedRuleView, DecisionView, DuplicateView, EditView,
-    EscalationStatus, FlaggedByView, Marker, MergedIntoView, NewSinceDecisionView, SamePlaceView,
-    SiteRow, Stage1View, Stage2View,
+    EscalationStatus, FlaggedByView, Marker, MergedIntoView, NewSinceDecisionView,
+    ReplacedDecisionView, SamePlaceView, SiteRow, Stage1View, Stage2View,
 };
 
 use super::ReviewComposer;
@@ -28,6 +28,16 @@ fn decision_view(d: &Decision) -> DecisionView {
         decided_at: d.decided_at.clone(),
         needed_me: d.needed_me,
         confirmed_by_client: d.confirmed_by_client.clone(),
+        replaces: None,
+    }
+}
+
+fn replaced_view(d: &Decision) -> ReplacedDecisionView {
+    ReplacedDecisionView {
+        id: d.id.clone(),
+        state: d.state.clone(),
+        reason: d.reason.clone(),
+        decided_at: d.decided_at.clone(),
     }
 }
 
@@ -37,10 +47,18 @@ impl<'a> ReviewComposer<'a> {
         self.records.get(id).map(|d| decision_view(d))
     }
 
-    /// The decision that applies to a site now, as the row shows it.
+    /// The decision that applies to a site now, as the row shows it, with the earlier decision
+    /// it replaced (#798) when that record is still in the file.
     pub(super) fn decision_of(&self, key: &str) -> Option<DecisionView> {
         let applied = self.standings.get(key)?.decision.as_ref()?;
-        self.decision_by_id(&applied.decision_id)
+        let record = self.records.get(applied.decision_id.as_str())?;
+        let mut view = decision_view(record);
+        view.replaces = record
+            .replaces
+            .as_deref()
+            .and_then(|earlier| self.records.get(earlier))
+            .map(|d| replaced_view(d));
+        Some(view)
     }
 
     /// Category, rule and sub-group of `f`, as a breadcrumb of node ids and labels.

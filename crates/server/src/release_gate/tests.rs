@@ -1160,6 +1160,7 @@ async fn export_audit_report_pdf_route_is_gated_on_data_json() {
     let resp = crate::export_audit_report(
         axum::extract::State(state),
         axum::extract::Path(id),
+        axum::extract::Query(Default::default()),
         request(),
     )
     .await;
@@ -1187,6 +1188,7 @@ async fn export_product_returns_422_with_the_problem_list_when_blocked() {
     let resp = crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(id),
+        axum::extract::Query(Default::default()),
         request(),
     )
     .await;
@@ -1236,6 +1238,7 @@ async fn export_product_success_names_the_release_checks_in_a_header() {
     let resp = crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(project.id),
+        axum::extract::Query(Default::default()),
         request(),
     )
     .await;
@@ -1478,6 +1481,7 @@ async fn both_export_routes_refuse_a_project_with_no_client_name() {
             crate::export_audit_report(
                 axum::extract::State(state),
                 axum::extract::Path(project.id),
+                axum::extract::Query(Default::default()),
                 request(),
             )
             .await
@@ -1485,6 +1489,7 @@ async fn both_export_routes_refuse_a_project_with_no_client_name() {
             crate::export_product(
                 axum::extract::State(state),
                 axum::extract::Path(project.id),
+                axum::extract::Query(Default::default()),
                 request(),
             )
             .await

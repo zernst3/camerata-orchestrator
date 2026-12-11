@@ -105,6 +105,32 @@ fn the_owner_defaults_are_the_registry_defaults() {
     // git's own default for `git diff` (PO ruling on #427: a setting with a default).
     assert_eq!(d(LimitKey::RenameLimit), Some(1_000));
     assert_eq!(registry_limits().rename_limit(), 1_000);
+    // #791: the most extra files a re-inspection reads because they import a changed file.
+    assert_eq!(d(LimitKey::ImporterFiles), Some(50));
+    assert_eq!(registry_limits().importer_files(), 50);
+}
+
+/// #791: the Importer files row says what it bounds and what happens past it, and the rescan
+/// reads it.
+#[test]
+fn the_importer_files_limit_says_what_it_bounds_and_is_read_by_the_rescan() {
+    let s = LimitKey::ImporterFiles.spec();
+    assert_eq!(s.label, "Importer files");
+    assert_eq!(s.key.id(), "importer_files");
+    assert_eq!(s.unit, "files");
+    assert_eq!(
+        s.help,
+        "The most files that did not change a re-inspection also reads because they import a \
+         changed file, when Also read files that import a changed file is ticked. Past it the \
+         re-inspection refuses: raise the limit or untick the box."
+    );
+    assert_eq!(
+        s.read_by,
+        ReadBy::Code(&["crates/server/src/client_source/rescan.rs"])
+    );
+    let mut req = SaveLimitsReq::defaults();
+    req.run.insert(LimitKey::ImporterFiles, Some(7));
+    assert_eq!(req.resolve().unwrap().importer_files(), 7);
 }
 
 #[test]
@@ -131,6 +157,7 @@ fn the_settings_rows_follow_the_po_flow_order() {
             "Work in progress",
             "Usage line",
             "Rename limit",
+            "Importer files",
         ]
     );
 }

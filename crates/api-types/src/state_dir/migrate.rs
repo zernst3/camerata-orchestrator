@@ -254,6 +254,12 @@ pub(crate) fn migrate_with(old: &Path, new: &Path, ops: &dyn Ops) -> MigrationOu
 pub(super) fn settled(new: &Path, old: &Path) -> PathBuf {
     static SETTLED: Mutex<Vec<(PathBuf, PathBuf, PathBuf)>> = Mutex::new(Vec::new());
     static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
+    // A test never reads, moves or writes the real folders of the machine it runs on: a cargo
+    // test binary gets a temp folder, and a binary a test started refuses here and exits (#632).
+    // Asked first, so one folder serving as both defaults is guarded too.
+    if super::under_test_outside_temp(new, old) {
+        return super::test_state_dir();
+    }
     if new == old {
         return new.to_path_buf();
     }
@@ -261,25 +267,19 @@ pub(super) fn settled(new: &Path, old: &Path) -> PathBuf {
     if let Some((_, _, root)) = settled.iter().find(|(n, o, _)| n == new && o == old) {
         return root.clone();
     }
-    let root = if super::under_test_outside_temp(new, old) {
-        // A test (a cargo test binary, or a binary the test harness started) never reads, moves
-        // or writes the real folders of the machine it runs on: it gets a temp folder.
-        super::test_state_dir()
+    let (outcome, in_use) = migrate_holding(old, new, &RealOps);
+    if let Some(line) = outcome.log_line(old, new) {
+        eprintln!("{line}");
+    }
+    if let Some(file) = in_use {
+        HELD.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(file);
+    }
+    let root = if outcome.keeps_old() {
+        old.to_path_buf()
     } else {
-        let (outcome, in_use) = migrate_holding(old, new, &RealOps);
-        if let Some(line) = outcome.log_line(old, new) {
-            eprintln!("{line}");
-        }
-        if let Some(file) = in_use {
-            HELD.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(file);
-        }
-        if outcome.keeps_old() {
-            old.to_path_buf()
-        } else {
-            new.to_path_buf()
-        }
+        new.to_path_buf()
     };
     settled.push((new.to_path_buf(), old.to_path_buf(), root.clone()));
     root

@@ -26,6 +26,10 @@ mod held_tree;
 #[path = "clickthrough/client_delivery.rs"]
 mod client_delivery;
 
+/// #913: PR-resolve, update-branch and investigation runs refuse on a client engagement.
+#[path = "clickthrough/client_run_hold.rs"]
+mod client_run_hold;
+
 /// The whole-app server: the router in this process, with the recorded judgments in scope.
 #[path = "clickthrough/app_server.rs"]
 mod app_server;
@@ -45,15 +49,49 @@ mod story_extension;
 #[path = "clickthrough/subfolder_refuse.rs"]
 mod subfolder_refuse;
 
+/// #834: a local folder saved before #788 that is not its repository's root needs attention.
+#[path = "clickthrough/saved_subfolder.rs"]
+mod saved_subfolder;
+
 /// #673: Settings, This project, Limits: change a limit, save, reload, see it kept.
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
+#[path = "clickthrough/earlier_inspection.rs"]
+mod earlier_inspection;
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
+/// #800: the Queue's group headers, the Rule options view and the G / Esc keys.
+#[path = "clickthrough/queue_headers.rs"]
+mod queue_headers;
+
+/// #877: an export and import carries every travelling Run limit and no budget.
+#[path = "clickthrough/project_import_limits.rs"]
+mod project_import_limits;
+
+/// #791: Rescan changes with Also read files that import a changed file ticked.
+#[path = "clickthrough/read_importers.rs"]
+mod read_importers;
 /// #787: the agent finder's Rule index row in Inspection settings.
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;
+/// #794: the Scheduler entry row of Schedule health: install, show and remove on the owner's clicks.
+#[path = "clickthrough/scheduler_entry.rs"]
+mod scheduler_entry;
+
+// #703: the review strip's headline counts Tasks.
+#[path = "clickthrough/task_headline.rs"]
+mod task_headline;
+
+/// #894: the scan results panel names the repository on each coverage note.
+#[path = "clickthrough/coverage_note_repos.rs"]
+mod coverage_note_repos;
+
+/// #798 and #799: a fresh decision names the stale one it replaces; nothing that arrives or
+/// leaves after a round trip moves a control under the pointer.
+#[path = "clickthrough/anchor.rs"]
+mod anchor;
 
 use support::{Seed, Stack};
 
@@ -1360,11 +1398,17 @@ fn the_tree_undo_dock_closing_does_not_move_the_detail_under_the_pointer() {
         stack.text(".tree-undo-dock")
     );
 
-    // Reapply, where it was: the decision comes back with its reason, not an empty one.
+    // Reapply, where it was: the decision comes back with its reason, not an empty one. The
+    // decided row's stale chip goes; the moved row with the stale edit keeps its own. (The reload
+    // keeps the rows on screen until the new page is in, #799, so a wait for no stale chip at all
+    // never ends here: it was met only while the table was empty for a moment.)
     stack.click(".site-detail-decision .site-detail-line-action", "Reapply");
     stack.wait_for(
-        "the stale chip to go",
-        "T.count('.site-row .mark-stale') === 0",
+        "the decided row's stale chip to go",
+        &format!(
+            "T.has('.site-row', {0}) && !T.find('.site-row', {0}).querySelector('.mark-stale')",
+            support::js_str(&decided)
+        ),
     );
     let decisions = stack.store("decisions");
     let rec = decisions["decisions"]
@@ -1418,13 +1462,17 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
     let bar_top = |stack: &Stack| {
         stack.js("document.querySelector('.site-detail-undo').getBoundingClientRect().top")
     };
-    let (discarded_before, bar_before) = (discarded(&stack), bar_top(&stack));
+    let discarded_before = discarded(&stack);
 
     // Undo edit: the bar stays, spent, and reads "Undone."; no live button is left, so a second
     // click of a double click meets the inert bar and not whatever moved up under it.
     stack.click(".site-detail-undo .pane-undo-btn", "Undo edit");
     stack.wait_for("the spent bar", "T.count('.site-detail-undo.spent') === 1");
     assert_eq!(stack.js(LIVE_UNDO), 0);
+    // Read the bar's place once the press has landed: the click scrolls its target to the middle
+    // of the view before it presses, so the place under the pointer is the one after that
+    // scroll. The write has not come back yet (it is waited for below).
+    let bar_before = bar_top(&stack);
 
     // Wait for the discard write to land (the edits file holds one more discarded edit) and the
     // reload after it, then check the bar: it still reads "Undone." and is

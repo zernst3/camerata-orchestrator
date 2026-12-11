@@ -18,9 +18,10 @@
 //! The rehearsal kit is the command line's (`crates/cli/tests/rehearsal`), shared, not copied.
 //! Here it plays no fault: no 429 burst, no slow batch, no credit error. Nothing reaches a network
 //! and no keychain is read. The developer's provider keys are taken out of the environment. Every
-//! Anthropic URL is the test rig's dead local address (`camerata_server::api_base`), which
-//! refuses each request and keeps what it asked for; every other provider client finds the
-//! harness's own proxy ([`Refusals`]), which does the same. The usage meter alone cannot show a
+//! Anthropic, OpenRouter and OpenAI URL is the test rig's dead local address
+//! (`camerata_server::api_base`, #887 and #914), which refuses each request and keeps what it
+//! asked for; every other provider client finds the harness's own proxy ([`Refusals`]), which
+//! does the same. The usage meter alone cannot show a
 //! call that bypassed the seams, because a refused call never succeeds; `assert_no_model_calls`
 //! also checks that neither the dead address nor the proxy saw anything after the stack opened.
 
@@ -155,20 +156,29 @@ pub struct FinderGate {
 // Used by the live scan view lane only; the `clickthrough` binary builds this file too.
 #[allow(dead_code)]
 impl FinderGate {
-    /// Hold every piece before its first send until [`FinderGate::open`].
-    pub fn close(&self) {
+    /// Hold every piece before its first send until the returned hold is dropped. Dropping it
+    /// opens the gate, so a test that fails while it holds the run (a panicking wait) never
+    /// leaves the run stuck behind it.
+    #[must_use = "the gate opens again when the hold is dropped"]
+    pub fn hold(self: &Arc<Self>) -> GateHold {
         self.closed.store(true, Ordering::SeqCst);
-    }
-
-    /// Let the held pieces go on.
-    pub fn open(&self) {
-        self.closed.store(false, Ordering::SeqCst);
+        GateHold(self.clone())
     }
 
     async fn pass(&self) {
         while self.closed.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+}
+
+/// A closed [`FinderGate`]: open again when dropped. (Built by the live scan view lane only.)
+#[allow(dead_code)]
+pub struct GateHold(Arc<FinderGate>);
+
+impl Drop for GateHold {
+    fn drop(&mut self) {
+        self.0.closed.store(false, Ordering::SeqCst);
     }
 }
 
@@ -218,9 +228,101 @@ impl PieceAgent for Gated {
 /// The hosts a model call goes to, as a proxied connection names them.
 const MODEL_HOSTS: [&str; 3] = ["api.anthropic.com", "openrouter.ai", "api.openai.com"];
 
+/// The scheduler entry's host for the click-throughs (#794): a temporary home folder, a made-up
+/// `camerata` program and a recording stand-in for launchd, so a test that clicks Install or
+/// Remove never reaches the real LaunchAgents folder or launchd.
+#[derive(Clone)]
+pub struct SchedulerRig {
+    inner: Arc<RigInner>,
+}
+
+struct RigInner {
+    dir: tempfile::TempDir,
+    calls: Mutex<Vec<String>>,
+    loaded: Mutex<bool>,
+    fail_bootstrap: Mutex<Option<String>>,
+}
+
+impl SchedulerRig {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("the scheduler rig's folder");
+        std::fs::create_dir_all(dir.path().join("home")).expect("the made-up home folder");
+        std::fs::write(dir.path().join("camerata"), "made-up program").expect("the program");
+        Self {
+            inner: Arc::new(RigInner {
+                dir,
+                calls: Mutex::new(Vec::new()),
+                loaded: Mutex::new(false),
+                fail_bootstrap: Mutex::new(None),
+            }),
+        }
+    }
+
+    fn host(&self) -> camerata_server::scheduler_entry::SchedulerHost {
+        use camerata_server::scheduler_entry::{HostParts, SchedulerHost};
+        SchedulerHost::with_parts(HostParts {
+            mac: true,
+            home: Some(self.inner.dir.path().join("home")),
+            program: Some(self.inner.dir.path().join("camerata")),
+            launchd: Arc::new(self.clone()),
+            probe: Arc::new(self.clone()),
+        })
+    }
+
+    /// Where the entry file lands in the made-up home folder.
+    pub fn entry_path(&self) -> std::path::PathBuf {
+        self.inner
+            .dir
+            .path()
+            .join("home/Library/LaunchAgents/com.cantusworks.camerata.scheduler.plist")
+    }
+
+    /// Every launchd call so far, oldest first.
+    pub fn calls(&self) -> Vec<String> {
+        lock(&self.inner.calls).clone()
+    }
+
+    /// The next registration is refused with `why`.
+    pub fn fail_next_bootstrap(&self, why: &str) {
+        *lock(&self.inner.fail_bootstrap) = Some(why.to_string());
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl camerata_server::scheduler_entry::Launchd for SchedulerRig {
+    fn is_loaded(&self, label: &str) -> Result<bool, String> {
+        lock(&self.inner.calls).push(format!("is_loaded {label}"));
+        Ok(*lock(&self.inner.loaded))
+    }
+    fn bootstrap(&self, plist: &Path) -> Result<(), String> {
+        lock(&self.inner.calls).push(format!("bootstrap {}", plist.display()));
+        if let Some(why) = lock(&self.inner.fail_bootstrap).take() {
+            return Err(why);
+        }
+        *lock(&self.inner.loaded) = true;
+        Ok(())
+    }
+    fn bootout(&self, label: &str) -> Result<(), String> {
+        lock(&self.inner.calls).push(format!("bootout {label}"));
+        *lock(&self.inner.loaded) = false;
+        Ok(())
+    }
+}
+
+impl camerata_server::scheduler_entry::RunDueProbe for SchedulerRig {
+    fn runs_due(&self, _program: &Path) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// The router on a free port of 127.0.0.1, on its own runtime, until dropped.
 pub struct AppServer {
     pub port: u16,
+    /// The scheduler entry's host (#794): what the server wrote and asked launchd.
+    pub scheduler: SchedulerRig,
     /// What the finder's scripted wire saw (its turns, the problems it wrote).
     pub finder: Arc<Shared>,
     /// Holds the finder's pieces while a test looks at a run that is still working (the live scan
@@ -309,8 +411,10 @@ impl AppServer {
         // The scan tools are the rehearsal's fakes, served from memory: the deterministic checks
         // run offline and report a fixed, seeded rate of findings.
         let tools = FakeTools::with_ruff_findings(TOOL_FINDING_EVERY, TOOL_FINDING_SEED);
-        let state =
-            AppState::from_data_dir(&data_dir.join("camerata")).with_tool_env(tools.env.clone());
+        let scheduler = SchedulerRig::new();
+        let state = AppState::from_data_dir(&data_dir.join("camerata"))
+            .with_tool_env(tools.env.clone())
+            .with_scheduler_host(scheduler.host());
         // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
         // own (#889), beside the state folder the run lives in. No other lane sets it, so their
         // server keeps no storage roots, as before.
@@ -347,6 +451,7 @@ impl AppServer {
         }
         Self {
             port,
+            scheduler,
             finder,
             finder_gate,
             batches,
@@ -387,10 +492,11 @@ impl AppServer {
                 .filter(|line| MODEL_HOSTS.iter().any(|host| line.contains(host)))
                 .collect()
         };
-        // Anthropic calls go to the dead address, around the proxy: its record is read as well.
+        // Model API calls go to the dead address, around the proxy: its record is read as well. Each
+        // entry already names its provider (`Anthropic API POST /v1/messages`, #914).
         let dead = camerata_server::api_base::refused_calls();
         let dead_open = self.dead_at_open.load(Ordering::SeqCst);
-        let dead_line = |call: &String| format!("Anthropic API {call} (dead address)");
+        let dead_line = |call: &String| format!("{call} (dead address)");
         let mut after = models(refusals.since(open));
         after.extend(dead.iter().skip(dead_open).map(dead_line));
         let mut during = models(seed);
@@ -525,6 +631,54 @@ fn a_call_to_the_dead_address_after_the_stack_opened_is_reported_as_a_model_call
     assert!(
         after_open[0].contains("POST /v1/messages"),
         "{after_open:?}"
+    );
+    drop(server);
+}
+
+/// #914: a made-up OpenRouter key saved after the stack opened starts the model registry's
+/// OpenRouter lookup (the key-save refresh). It goes to the dead address, not the real host or the
+/// refusing proxy, fails at once and is reported as a model call, so `assert_no_model_calls` sees
+/// it exactly as it sees an Anthropic call.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_made_up_openrouter_key_saved_after_the_stack_opened_is_reported_at_once_as_a_model_call() {
+    let _harness = crate::support::serial();
+    let dirs = tempfile::tempdir().expect("a temp folder");
+    let (data, state) = (dirs.path().join("seed"), dirs.path().join("state"));
+    for dir in [&data, &state] {
+        std::fs::create_dir_all(dir).expect("a folder");
+    }
+    let proxy_at_start = Refusals::shared().count();
+    let server = AppServer::start(&data, &state);
+    server.opened();
+    let (status, body) = crate::support::post_json(
+        &format!(
+            "http://127.0.0.1:{}/api/credentials/openrouter_api_key",
+            server.port
+        ),
+        &serde_json::json!({ "value": crate::support::made_up_secret(&["sk", "or", "v1"]) }),
+    );
+    assert_eq!(status, 200, "{body}");
+    // The refresh runs on a task of its own: its refusal is recorded as soon as it is made.
+    let started = std::time::Instant::now();
+    let after_open = loop {
+        let (after_open, _) = server.provider_connections();
+        if !after_open.is_empty() || started.elapsed() > Duration::from_secs(2) {
+            break after_open;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(
+        after_open,
+        vec!["OpenRouter API GET /api/v1/models (dead address)".to_string()],
+        "the OpenRouter lookup must reach the dead address at once and be reported"
+    );
+    assert!(
+        Refusals::shared()
+            .since(proxy_at_start)
+            .iter()
+            .all(|line| !line.contains("openrouter.ai")),
+        "nothing went to the refusing proxy for the OpenRouter host"
     );
     drop(server);
 }

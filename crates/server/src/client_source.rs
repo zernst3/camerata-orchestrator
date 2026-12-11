@@ -36,6 +36,7 @@ pub mod git_requirement;
 pub mod guard;
 pub mod handlers;
 pub mod ops;
+pub mod outside_runs;
 pub mod purge;
 pub mod read;
 pub mod records;
@@ -62,7 +63,11 @@ mod finding_context_batch_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod list_lock_race_tests;
+#[cfg(test)]
 mod list_reread_tests;
+#[cfg(test)]
+mod outside_runs_tests;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]
@@ -74,9 +79,13 @@ mod refetch_tests;
 #[cfg(test)]
 mod rescan_diff_tests;
 #[cfg(test)]
+mod rescan_importers_tests;
+#[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]
 mod resurrection_tests;
+#[cfg(test)]
+mod run_lock_delete_tests;
 #[cfg(test)]
 mod session_id_fallback_tests;
 #[cfg(test)]

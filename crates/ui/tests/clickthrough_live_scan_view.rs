@@ -96,14 +96,14 @@ fn the_live_scan_view_shows_true_tool_states_no_false_stall_and_the_finders_spen
     // The recorded run can end inside one of the live view's polls (every second and a half), so
     // the finder's pieces are held until the page has shown the deterministic panel of the
     // running job: the test then looks at the live view, not at a race with it.
-    let gate = stack.app_server().finder_gate.clone();
-    gate.close();
+    // The hold opens the gate when dropped, so a failed wait below never leaves the run stuck.
+    let held = stack.app_server().finder_gate.hold();
     stack.click("#preflight-start", "Start inspection");
     stack.wait_for(
         "the deterministic panel of the running inspection",
         "!!document.querySelector('.det-tool') && !!document.querySelector('.det-progress-count')",
     );
-    gate.open();
+    drop(held);
 
     // The run ends on its results, with the actual cost the run's own meter recorded. The
     // estimate before the run uses the same value class, so the wait reads the label: the

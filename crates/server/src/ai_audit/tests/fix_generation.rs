@@ -813,6 +813,7 @@ async fn the_fix_round_shows_a_fix_row_in_agent_activity() {
         None,
         None,
         None,
+        None,
         crate::ai_audit::stage_batch::StageRoute {
             batch: false,
             job: None,

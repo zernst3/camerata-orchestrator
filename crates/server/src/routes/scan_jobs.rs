@@ -1681,12 +1681,16 @@ pub(crate) async fn list_saved_inspections(
     .await
     .unwrap_or_default();
     // A run imported into a project has its sessions on that project's inspection: the project's
-    // own "Delete source" reaches them, so the run offers no action of its own (#889).
+    // own "Delete source" reaches them, so the run offers no action of its own (#889), and there
+    // is nothing left to import (#906).
     let listed: Vec<_> = listed
         .into_iter()
         .map(|mut row| {
-            if row.can_delete_source && state.inspections.find_run(&row.id).is_some() {
+            if (row.can_delete_source || row.can_import)
+                && state.inspections.find_run(&row.id).is_some()
+            {
                 row.can_delete_source = false;
+                row.can_import = false;
             }
             row
         })
@@ -1933,7 +1937,9 @@ pub(crate) async fn run_resume_start(
 /// started). The same job the scan button starts, with the request the inspection was saved with,
 /// as a NEW run that records `restarted_from`. It reuses no stored reply: the new run has its own
 /// journal, and the project's incremental cache is not read (its replies may come from the other
-/// build). Refused, with no job, for a run of another project or one not started from the app.
+/// build). Refused, with no job, for a run of another project or one not started from the app. It
+/// makes the spend checks of a fresh start (#634): the job fails with Start's sentence when a
+/// client inspection's saved request has no spend limit or its limit is under the projection.
 pub(crate) async fn run_restart_start(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1985,6 +1991,8 @@ pub(crate) async fn run_restart_start(
         req,
         AuditJobOptions {
             restarted_from: Some(id),
+            // A restart is a fresh start: the same spend checks as Start (#564, #634).
+            spend_checks: true,
             ..AuditJobOptions::default()
         },
     )
@@ -2097,7 +2105,8 @@ pub(crate) struct AuditJobOptions {
     pub resume_run: Option<String>,
     /// Make the spend checks of a fresh start (#564): a client inspection needs a spend limit,
     /// and a limit under the projection refuses ([`start_spend_refusal`]). Checked right after
-    /// the client lock, before any repository is located. Set by [`onboard_audit_start`] only.
+    /// the client lock, before any repository is located. Set by [`onboard_audit_start`] and by
+    /// the restart ([`run_restart_start`], #634).
     pub spend_checks: bool,
     /// The saved run this job starts again from scratch ("Start again on this build"), recorded
     /// on the new run ([`crate::run_store::RunRecord::restarted_from`]). Never set with
@@ -2111,6 +2120,9 @@ pub(crate) struct DeltaRetest {
     pub base_inspection_id: String,
     pub from_sha: String,
     pub to_sha: String,
+    /// #791: files that did not change and were read because they import a changed file (0 when
+    /// **Also read files that import a changed file** was not ticked). Stated on the cover.
+    pub importers_read: usize,
 }
 
 #[cfg(test)]

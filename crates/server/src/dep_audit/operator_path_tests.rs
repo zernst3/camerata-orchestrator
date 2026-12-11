@@ -240,13 +240,23 @@ fn a_note_that_is_not_a_did_not_run_form_is_unchanged() {
         "dependency audit (osv-scanner) found no lockfiles in acme/api; no dependency exposure \
          detected (or no supported lockfile present)",
         "dependency audit (osv-scanner) timed out after 300 s for acme/api",
-        "Dependency manifests not audited (no lockfile): web/package.json.",
     ] {
         assert_eq!(
             client_note_text(&osv_note_on(Some("acme/api"), kept), 2),
             kept
         );
     }
+    // A note that does not name its repository keeps its words in a one-repo package, and starts
+    // with its repository among several (#893, `release_gate::other_osv_note_repo_tests`).
+    let manifests = "Dependency manifests not audited (no lockfile): web/package.json.";
+    assert_eq!(
+        client_note_text(&osv_note_on(Some("acme/api"), manifests), 1),
+        manifests
+    );
+    assert_eq!(
+        client_note_text(&osv_note_on(Some("acme/api"), manifests), 2),
+        format!("In acme/api: {manifests}")
+    );
 }
 
 #[test]

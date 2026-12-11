@@ -38,6 +38,11 @@ const SEND_MARKERS: &[&str] = &[
     // The one builder of Anthropic URLs and its base (#887): a caller names no host literal.
     "anthropic_url(",
     "ANTHROPIC_API_BASE",
+    // The same builders for OpenRouter and OpenAI (#914).
+    "openrouter_url(",
+    "OPENROUTER_API_BASE",
+    "openai_url(",
+    "OPENAI_API_BASE",
 ];
 
 /// Whether `code` (a file's source without its comment lines) holds a send marker, and which.
@@ -209,8 +214,9 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
     ),
     (
         "crates/llm/src/api_base.rs",
-        "builds the Anthropic URLs from the production host, and in test builds runs the test \
-         rig's local listener that refuses every request (#887); it sends nothing itself",
+        "builds the Anthropic, OpenRouter and OpenAI URLs from the production hosts, and in test \
+         builds runs the test rig's local listener that refuses every request (#887, #914); it \
+         sends nothing itself",
         &["reqwest::", ".post(", "Command::new", ".output(", "x-api-key"],
     ),
     (
@@ -324,6 +330,18 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/model_calls/tests/silent_drops.rs",
+        "the model call-site extractor's tests (#872): read client-source fixture files that call \
+         model SDKs, as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/model_calls/tests/endpoint_kinds.rs",
+        "the model call-site extractor's tests (#836): read client-source fixture files that call \
+         model SDKs' image, audio, embedding and moderation endpoints, as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/ai_app/patterns/browser_provider/tests.rs",
         "the browser rule's tests (#371): client-source fixtures that name model API hosts and \
          fetch and axios calls (`.post(` appears only inside fixture strings; the checks crate \
@@ -353,6 +371,24 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "the browser rule's Gemini tests (#810): client-source fixtures that build Gemini SDK \
          clients",
         &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/destination_tests.rs",
+        "the browser rule's destination tests (#839): client-source fixtures with fetch and axios \
+         calls that name model API hosts (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/walk_tests.rs",
+        "the browser rule's file walk tests (#945): a made-up Vite app whose fetch names a model \
+         API host, written to a temp folder and read by the rule",
+        &["reqwest::", "Command::new", ".spawn(", ".output(", ".post("],
+    ),
+    (
+        "crates/camerata-check/tests/browser_runtime_walk.rs",
+        "the browser rule through `camerata-check` (#945): a made-up Vite app whose fetch names a \
+         model API host; it runs the `camerata-check` binary on it, which makes no model call",
+        &["reqwest::", "Command::new", ".spawn(", ".post("],
     ),
     (
         "crates/server/src/onboard/propose/ai_detect_tests.rs",
@@ -630,6 +666,10 @@ fn a_new_send_through_the_anthropic_url_builder_is_caught() {
         "fn url(kind: &str) -> String { camerata_server::api_base::anthropic_url(&format!(\"/v1/{kind}\")) }",
         "fn url() -> String { format!(\"{}/v1/complete\", camerata_llm::api_base::ANTHROPIC_API_BASE) }",
         "use camerata_llm::api_base::ANTHROPIC_API_BASE as HOST;\nfn url() -> String { format!(\"{HOST}/v1/complete\") }",
+        "async fn go(c: &Client) { c.get(openrouter_url(\"/api/v1/credits\")).send().await; }",
+        "fn url() -> String { format!(\"{}/api/v1/credits\", camerata_llm::api_base::OPENROUTER_API_BASE) }",
+        "async fn go(c: &Client) { c.get(camerata_llm::api_base::openai_url(\"/v1/models\")).send().await; }",
+        "use camerata_llm::api_base::OPENAI_API_BASE as HOST;\nfn url() -> String { format!(\"{HOST}/v1/models\") }",
     ] {
         let mut files = workspace_sources();
         files.push((

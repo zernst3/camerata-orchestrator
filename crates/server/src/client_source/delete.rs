@@ -12,7 +12,7 @@ use axum::Json;
 use serde::Deserialize;
 
 use super::guard::{guard, leftovers_target, GuardedTarget, Intent};
-use super::purge::{execute, plan, plan_leftovers};
+use super::purge::{execute, live_runs_refusal, plan, plan_leftovers, saved_runs, HeldRuns};
 use super::records::{
     format_bytes, group_thousands, now_rfc3339, residual_other_projects, DeletionRecord,
     PurgeOutcome, PurgedItem, PurgedKind, RecordNotSaved, RetriedItem, METHOD_SENTENCE,
@@ -79,7 +79,10 @@ pub async fn delete_source(
     let target =
         leftovers_target(state, project_id, repo_param, &req.confirm, &standing.path).await?;
     let purge_plan = plan_leftovers(state, &target, &standing).await;
-    let items = execute(state, &target, purge_plan).await;
+    // Every saved run it removes is locked first; a live one refuses it all (#815).
+    let mut held = HeldRuns::take(saved_runs(&purge_plan))
+        .map_err(|live| live_runs_refusal("repository", &live))?;
+    let items = execute(state, &target, purge_plan, &mut held).await;
     forget_cleared_sessions(state, project_id, &items);
     let record = carry_forward(standing, items, now_rfc3339());
     let partial = record.items.iter().any(|i| !i.outcome.is_clear());
@@ -294,11 +297,15 @@ async fn full_delete(
     .await?;
 
     let purge_plan = plan(state, &target).await;
+    // Every saved run it removes is locked before anything is removed; a live one refuses it all,
+    // and a run that turns live after the plan is caught by its lock, not by a look (#815).
+    let mut held = HeldRuns::take(saved_runs(&purge_plan))
+        .map_err(|live| live_runs_refusal("repository", &live))?;
     let had_recorded_sessions = purge_plan
         .steps
         .iter()
         .any(|s| s.item.kind == PurgedKind::ModelSessionFile);
-    let items = execute(state, &target, purge_plan).await;
+    let items = execute(state, &target, purge_plan, &mut held).await;
     forget_cleared_sessions(state, project_id, &items);
 
     let completed_at = now_rfc3339();

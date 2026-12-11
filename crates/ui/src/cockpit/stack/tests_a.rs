@@ -322,6 +322,11 @@ thread_local! {
     /// How many times the strip's Review time button's callback was called (the command
     /// palette's stats entry calls the same one).
     pub(super) static STATS_OPENED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Whether the harness wraps the table in the rule options source (the Option popover and
+    /// the Rule options view need it), and a deviation rule with two options plus a clean one.
+    pub(super) static WITH_OPTIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Show the Rule options view in place of the Queue (needs `WITH_OPTIONS`).
+    pub(super) static SHOW_RULE_OPTIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The Rule Hub requests the Queue raised (`on_open_hub`), as `(repo, rule id)`.
     pub(super) static HUB_REQUESTS: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
 }
@@ -375,10 +380,12 @@ fn app() -> Element {
         triage_view: VIEW.with(std::cell::Cell::get),
     }
     .counts(&findings);
-    rsx! {
+    use_context_provider(|| Signal::new(HashMap::<String, String>::new()));
+    let audit = use_signal(|| None::<super::super::scan::ScanReportView>);
+    let table = rsx! {
         FindingsTable {
             counts: Some(counts),
-            findings,
+            findings: findings.clone(),
             repos: vec!["me/api".to_string()],
             descriptions: HashMap::new(),
             dispositions,
@@ -390,6 +397,52 @@ fn app() -> Element {
             on_open_hub: Callback::new(|req: RuleHubRequest| {
                 HUB_REQUESTS.with(|r| r.borrow_mut().push((req.repo, req.rule_id)));
             }),
+        }
+    };
+    let rule = |id: &str, title: &str| -> camerata_ui_core::rules::ProposedRuleView {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "title": title, "kind": "semantic",
+            "options": [
+                {"id": "versioned", "label": "URI-versioned endpoints", "directive": "d", "why": ""},
+                {"id": "header", "label": "Header-versioned", "directive": "d", "why": ""},
+            ],
+        }))
+        .expect("rule fixture")
+    };
+    let recommendation = || super::super::scan::RuleRecommendationView {
+        repo: String::new(),
+        recommended_option_id: "versioned".to_string(),
+        recommendation_reasoning: "Most endpoints already do.".to_string(),
+        hallucinated: false,
+        operator_chosen: false,
+        evidence: None,
+        applicable: true,
+    };
+    rsx! {
+        if WITH_OPTIONS.with(std::cell::Cell::get) {
+            super::super::scan::RuleOptionsHost {
+                project_id: "p".to_string(),
+                proposed_rules: vec![rule("API-1", "Version the API"), rule("CLEAN-1", "A rule nothing violates")],
+                findings: findings.clone(),
+                repos: vec!["me/api".to_string()],
+                recommendations: HashMap::from([
+                    ("API-1".to_string(), recommendation()),
+                    ("CLEAN-1".to_string(), recommendation()),
+                ]),
+                audit,
+                if SHOW_RULE_OPTIONS.with(std::cell::Cell::get) {
+                    super::super::scan::RuleOptionsView {}
+                } else {
+                    {table}
+                }
+                // The Rule options view's button, beside where the Queue's view buttons are.
+                super::super::scan::RuleOptionsTab {
+                    active: false,
+                    on_click: Callback::new(|()| {}),
+                }
+            }
+        } else {
+            {table}
         }
         StackRoot {}
         ViewerRoot {}
@@ -736,7 +789,7 @@ async fn opening_a_30_row_group_makes_one_batch_request_and_30_checked_cards() {
         mount(deviations(30), OrderPreset::Curated, "ok").await;
     let page = html(&vdom);
     assert!(
-        page.contains("Review all 30 stacked"),
+        page.contains("Review stacked"),
         "the bulk bar's door: {page}"
     );
     assert!(!page.contains("sk-panel"), "closed until asked for");

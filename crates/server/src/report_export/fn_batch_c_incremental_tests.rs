@@ -13,6 +13,7 @@ fn carry() -> IncrementalCarry {
         carried_files: 340,
         carried_findings: 3,
         prior_sha: Some("0123456789abcdef".to_string()),
+        importers_read: 0,
     }
 }
 
@@ -40,11 +41,39 @@ fn the_cover_sentence_states_both_counts_and_the_source_commit() {
         carried_files: 1,
         carried_findings: 1,
         prior_sha: None,
+        importers_read: 0,
     };
     assert_eq!(
         incremental_cover_note(&one),
         "1 file re-audited this run. 1 file not re-audited; 1 finding carried from an earlier \
          inspection."
+    );
+}
+
+/// #791: a re-inspection that also read the files importing a changed file says how many of the
+/// files it re-audited were read for that reason; with none, the sentence is as before.
+#[test]
+fn the_cover_sentence_names_the_files_read_because_they_import_a_changed_file() {
+    let widened = IncrementalCarry {
+        importers_read: 3,
+        ..carry()
+    };
+    assert_eq!(
+        incremental_cover_note(&widened),
+        "12 files re-audited this run. 3 files of them did not change and were read because they \
+         import a changed file. 340 files not re-audited; 3 findings carried from the inspection \
+         at 0123456."
+    );
+    let one = IncrementalCarry {
+        importers_read: 1,
+        ..carry()
+    };
+    assert!(
+        incremental_cover_note(&one).contains(
+            "1 file of them did not change and was read because it imports a changed file."
+        ),
+        "{}",
+        incremental_cover_note(&one)
     );
 }
 

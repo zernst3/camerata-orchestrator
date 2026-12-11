@@ -21,6 +21,7 @@ use camerata_api_types::decisions::Decision;
 use camerata_api_types::edits::{Edit, EditField, FindingAdded};
 use camerata_api_types::review::PossibleFalsePositive;
 use camerata_api_types::review_view::SiteRow;
+use camerata_ui_core::edits::anchor::{Leaving, PaneMemory};
 use camerata_ui_core::edits::{
     ack_detail, ack_line, ack_state, added_message, added_outcome, chord_hint, chord_letter,
     commit, control_for, decision_line, duplicate_entries, edit_tip, field_label, field_state,
@@ -123,6 +124,36 @@ pub(crate) struct DetailPanel {
     pub mode: DetailMode,
     pub undo: Option<DetailBanner>,
     pub notice: Option<DetailNotice>,
+    /// The lane's memory of what the pane drew for the site it shows (#799). It lives with the
+    /// lane, not the pane: a reload can unmount the pane for a moment, and a memory held by the
+    /// pane would be lost with it, and with it the room of every line that left. `None` (a
+    /// gallery page, a test of one state) gives the pane a memory of its own.
+    pub room: Option<PaneRoom>,
+}
+
+/// The lane's [`PaneMemory`], shared with the pane it draws. Writing to it re-renders nothing:
+/// the pane notes what it drew while it draws.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PaneRoom(CopyValue<PaneMemory>);
+
+impl PaneRoom {
+    /// A memory owned by the calling scope: it lasts as long as that scope does.
+    pub(crate) fn new() -> Self {
+        Self(CopyValue::new(PaneMemory::default()))
+    }
+
+    /// Note what `row` draws now; answer the lines that left since the pane opened on it.
+    pub(crate) fn observe(&self, row: &SiteRow, ctx: &DetailContext) -> Leaving {
+        let mut memory = self.0;
+        let gone = memory.write().observe(row, ctx);
+        gone
+    }
+}
+
+impl std::fmt::Debug for PaneRoom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PaneRoom")
+    }
 }
 
 // ── The empty state ───────────────────────────────────────────────────────────────────────
@@ -169,6 +200,7 @@ pub(crate) fn SiteDetailView(
     let line = decision_line(&row, &ctx);
     let level = review_level_text(row.review_level.as_ref());
     let held = held_line(&row);
+    let replaces = camerata_ui_core::edits::replaces::replaces_line(&row);
     let crumb = ctx.crumbs.join(" > ");
     let outlier = is_outlier(&row);
     let ack = ack_line(&row);
@@ -200,6 +232,10 @@ pub(crate) fn SiteDetailView(
     .map(|f| field_state(&row, f, &ctx))
     .collect();
     let has_form = |f: EditField| editing(f);
+    // The lines that left since the pane opened on this site keep their room until it moves on
+    // (#799): a reload after the reviewer's own write never moves a control under the pointer.
+    let own = use_hook(PaneRoom::new);
+    let gone = panel.room.unwrap_or(own).observe(&row, &ctx);
     // A row the engine threw out is in no package. The server takes only two decisions on it, so
     // the pane offers only those two and none it would refuse.
     let thrown_out = is_thrown_out(&row);
@@ -208,24 +244,34 @@ pub(crate) fn SiteDetailView(
             // First in the pane, above even the head: the head's chips change with an edit or a
             // decision (a "stale" or "edited" chip comes or goes, and the head can wrap onto
             // another line), and anything below it moves with them. The bar is the one thing a
-            // second click of a double click must still find in the same place.
-            if let Some(banner) = panel.undo.clone() {
-                div {
-                    class: if banner.seconds_left.is_some() { "pane-undo site-detail-undo" } else { "pane-undo site-detail-undo spent" },
-                    // Only the words are announced; the countdown beside them is not.
-                    span { class: "pane-undo-msg", role: "status",
-                        "{banner.message}"
-                        if banner.seconds_left.is_none() && !banner.undone {
-                            span { class: "visually-hidden", "Undo no longer available" }
+            // second click of a double click must still find in the same place. Its slot is
+            // always there (#799): with no bar it holds an invisible one of the same size, so
+            // the bar's arrival after a round trip moves nothing under the pointer either.
+            div { class: "site-detail-undo-slot",
+                if let Some(banner) = panel.undo.clone() {
+                    div {
+                        class: if banner.seconds_left.is_some() { "pane-undo site-detail-undo" } else { "pane-undo site-detail-undo spent" },
+                        // Only the words are announced; the countdown beside them is not.
+                        span { class: "pane-undo-msg", role: "status", title: "{banner.message}",
+                            "{banner.message}"
+                            if banner.seconds_left.is_none() && !banner.undone {
+                                span { class: "visually-hidden", "Undo no longer available" }
+                            }
                         }
+                        button {
+                            class: "btn-edit-sm pane-undo-btn",
+                            disabled: banner.seconds_left.is_none(),
+                            onclick: move |_| on_event.call(DetailEvent::Undo),
+                            "{banner.button}"
+                        }
+                        span { class: "pane-undo-left", aria_hidden: "true", "{banner.seconds_left.unwrap_or(0)}s" }
                     }
-                    button {
-                        class: "btn-edit-sm pane-undo-btn",
-                        disabled: banner.seconds_left.is_none(),
-                        onclick: move |_| on_event.call(DetailEvent::Undo),
-                        "{banner.button}"
+                } else {
+                    div { class: "pane-undo pane-kept", aria_hidden: "true",
+                        span { class: "pane-undo-msg", "data-label": "Undo" }
+                        button { class: "btn-edit-sm pane-undo-btn", tabindex: "-1", "data-label": "Undo" }
+                        span { class: "pane-undo-left", "data-label": "5s" }
                     }
-                    span { class: "pane-undo-left", aria_hidden: "true", "{banner.seconds_left.unwrap_or(0)}s" }
                 }
             }
             div { class: "site-detail-head",
@@ -233,6 +279,9 @@ pub(crate) fn SiteDetailView(
                 span { class: "{kind_class}", title: "{kind_tip}", "{kind_label}" }
                 for chip in chips {
                     span { key: "{chip.class}-{chip.label}", class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
+                }
+                for chip in gone.chips.clone() {
+                    span { key: "gone-{chip.class}-{chip.label}", class: "mark-kept pane-kept", aria_hidden: "true", "data-label": "{chip.label}" }
                 }
                 span { class: "pane-pos", "{position}" }
                 span { class: "site-detail-doors",
@@ -260,6 +309,8 @@ pub(crate) fn SiteDetailView(
             }
             if let Some(held) = held {
                 p { class: "site-detail-held", role: "alert", "{held}" }
+            } else if let Some(was) = gone.held.clone() {
+                p { class: "site-detail-held-kept pane-kept", aria_hidden: "true", "data-label": "{was}" }
             }
             if let Some(reason) = row.thrown_out_reason.clone() {
                 p { class: "site-detail-line site-detail-thrown",
@@ -267,41 +318,34 @@ pub(crate) fn SiteDetailView(
                     span { class: "site-detail-value", "{reason}" }
                 }
             }
-            if let Some(notice) = panel.notice.clone() {
-                p {
-                    class: if notice.warn { "site-detail-notice warn" } else { "site-detail-notice" },
-                    role: if notice.warn { "alert" } else { "status" },
-                    "{notice.text}"
-                }
-            }
 
-            FieldRow { state: headline, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Headline), state: headline, editable: !thrown_out, on_event }
             if has_form(EditField::Headline) {
                 EditFormFor { field: EditField::Headline, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: severity, note: sev_note, bounds: sev_bounds, badge: Some(row.severity.clone()), editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Severity), state: severity, note: sev_note, bounds: sev_bounds, badge: Some(row.severity.clone()), editable: !thrown_out, on_event }
             if has_form(EditField::Severity) {
                 EditFormFor { field: EditField::Severity, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: detail, multiline: true, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Detail), state: detail, multiline: true, editable: !thrown_out, on_event }
             if has_form(EditField::Detail) {
                 EditFormFor { field: EditField::Detail, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: fix, multiline: true, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Fix), state: fix, multiline: true, editable: !thrown_out, on_event }
             if has_form(EditField::Fix) {
                 EditFormFor { field: EditField::Fix, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: fix_type, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::FixType), state: fix_type, editable: !thrown_out, on_event }
             if has_form(EditField::FixType) {
                 EditFormFor { field: EditField::FixType, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
-            FieldRow { state: business, multiline: true, editable: !thrown_out, on_event }
+            FieldRow { kept: gone.stale_edit(EditField::Business), state: business, multiline: true, editable: !thrown_out, on_event }
             if has_form(EditField::Business) {
                 EditFormFor { field: EditField::Business, row: row.clone(), ctx: ctx.clone(), mode: mode.clone(), on_event }
             }
             div { class: "site-detail-meta",
                 for state in meta {
-                    FieldRow { key: "{state.label}", state, compact: true, editable: !thrown_out, on_event }
+                    FieldRow { key: "{state.label}", kept: gone.stale_edit(state.field), state, compact: true, editable: !thrown_out, on_event }
                 }
             }
             for field in [EditField::RuleId, EditField::Kind, EditField::Category] {
@@ -429,21 +473,35 @@ pub(crate) fn SiteDetailView(
 
             p { class: "site-detail-line site-detail-decision",
                 span { class: "site-detail-label", "Decision" }
-                span {
-                    class: match line.tone {
-                        LineTone::Decided => "dec-decided",
-                        LineTone::Unresolved => "dec-unresolved",
-                        LineTone::Warning => "dec-stale",
-                    },
-                    "{line.text}"
-                }
-                if line.inherited { span { class: "dec-inherited", "inherited from its group" } }
-                for action in line.actions.clone() {
-                    button {
-                        key: "{action.label()}",
-                        class: "btn-edit-sm site-detail-line-action",
-                        onclick: move |_| on_event.call(DetailEvent::StaleDecision(action)),
-                        "{action.label()}"
+                // The words now and, in the same cell, the room of the stale decision's words and
+                // buttons once they left (#799): the line never gets shorter under the pointer.
+                span { class: "site-detail-decision-cell",
+                    span { class: "site-detail-decision-now",
+                        span {
+                            class: match line.tone {
+                                LineTone::Decided => "dec-decided",
+                                LineTone::Unresolved => "dec-unresolved",
+                                LineTone::Warning => "dec-stale",
+                            },
+                            "{line.text}"
+                        }
+                        if line.inherited { span { class: "dec-inherited", "inherited from its group" } }
+                        for action in line.actions.clone() {
+                            button {
+                                key: "{action.label()}",
+                                class: "btn-edit-sm site-detail-line-action",
+                                onclick: move |_| on_event.call(DetailEvent::StaleDecision(action)),
+                                "{action.label()}"
+                            }
+                        }
+                    }
+                    if let Some(was) = gone.stale_decision.clone() {
+                        span { class: "site-detail-decision-now pane-kept", aria_hidden: "true",
+                            span { class: "dec-stale", "data-label": "{was}" }
+                            for action in [LineAction::Reapply, LineAction::Discard] {
+                                button { key: "{action.label()}", class: "btn-edit-sm", tabindex: "-1", "data-label": "{action.label()}" }
+                            }
+                        }
                     }
                 }
             }
@@ -519,6 +577,7 @@ pub(crate) fn SiteDetailView(
                     for state in [TriageState::Confirmed, TriageState::Ignored, TriageState::TechDebt, TriageState::FalsePositive] {
                         button {
                             key: "{state.label()}",
+                            id: "{decide_button_id(state)}",
                             class: "btn-edit-sm pane-dispose",
                             onclick: move |_| on_event.call(DetailEvent::Decide(state)),
                             "{state.label()}"
@@ -538,10 +597,35 @@ pub(crate) fn SiteDetailView(
                     }
                 }
             }
+            // Under the buttons, so their arrival after a round trip moves nothing a pointer is
+            // on (#799): what just happened or what is wrong, and what this decision replaced
+            // (#798), the earlier reason in full.
+            if let Some(notice) = panel.notice.clone() {
+                p {
+                    class: if notice.warn { "site-detail-notice warn" } else { "site-detail-notice" },
+                    role: if notice.warn { "alert" } else { "status" },
+                    "{notice.text}"
+                }
+            }
+            if let Some(text) = replaces {
+                p { class: "site-detail-line site-detail-replaces", "{text}" }
+            }
             if picking {
                 p { class: "site-detail-chord", role: "status", "{chord_hint()}" }
             }
         }
+    }
+}
+
+/// The DOM id of a decision button, so a test or a click-through can press the real one.
+pub(crate) fn decide_button_id(state: TriageState) -> &'static str {
+    match state {
+        TriageState::Confirmed => "site-detail-decide-confirmed",
+        TriageState::Ignored => "site-detail-decide-ignored",
+        TriageState::TechDebt => "site-detail-decide-tech-debt",
+        TriageState::FalsePositive => "site-detail-decide-false-positive",
+        TriageState::MergedInto => "site-detail-decide-merged",
+        TriageState::Unresolved => "site-detail-decide-unresolved",
     }
 }
 
@@ -631,6 +715,10 @@ fn FieldRow(
     /// The edit button is drawn. A row the engine threw out cannot be edited.
     #[props(default = true)]
     editable: bool,
+    /// The words of this field's stale edit line once it left on a reload: its room is kept,
+    /// invisible, until the pane moves to another site (#799).
+    #[props(default)]
+    kept: Option<String>,
     on_event: Callback<DetailEvent>,
 ) -> Element {
     let field = state.field;
@@ -691,6 +779,13 @@ fn FieldRow(
                         },
                         "{action.label()}"
                     }
+                }
+            }
+        } else if let Some(was) = kept {
+            div { class: "site-detail-stale-kept pane-kept", aria_hidden: "true",
+                span { class: "site-detail-stale-text", "data-label": "{was}" }
+                for action in [LineAction::Reapply, LineAction::Discard] {
+                    button { key: "{action.label()}", class: "btn-edit-sm", tabindex: "-1", "data-label": "{action.label()}" }
                 }
             }
         }
@@ -1228,10 +1323,13 @@ pub(crate) struct DetailCtl {
     on_changed: Callback<()>,
     /// The form closed: the lane takes the keyboard back.
     on_closed: Callback<()>,
+    /// What the pane drew for the site it shows, kept here so it outlives the pane (#799).
+    room: PaneRoom,
 }
 
 /// One controller for the lane that calls this. `on_changed` runs after every write that
-/// succeeds; `on_closed` runs when a form closes, so the lane can focus its region again.
+/// succeeds, and after a refusal that says the row was out of date (#798); `on_closed` runs when
+/// a form closes, so the lane can focus its region again.
 pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> DetailCtl {
     let from_context = use_context::<ReviewApi>();
     let api = use_signal(|| from_context.clone());
@@ -1239,6 +1337,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
     let mode = use_signal(DetailMode::default);
     let undo = use_signal(|| Option::<DetailUndo>::None);
     let notice = use_signal(|| Option::<DetailNotice>::None);
+    let room = use_hook(PaneRoom::new);
     let mut now_ms = use_signal(|| 0u64);
     // The undo clock: four ticks a second, only while an undo's window is open (the last tick
     // lands after it closes and draws the bar spent).
@@ -1264,6 +1363,7 @@ pub(crate) fn use_detail(on_changed: Callback<()>, on_closed: Callback<()>) -> D
         epoch,
         on_changed,
         on_closed,
+        room,
     }
 }
 
@@ -1275,6 +1375,7 @@ impl DetailCtl {
             mode: self.mode.read().clone(),
             undo: undo_banner(self.undo.read().as_ref(), now),
             notice: self.notice.read().clone(),
+            room: Some(self.room),
         }
     }
 
@@ -1404,11 +1505,22 @@ impl DetailCtl {
             }
         };
         let this = *self;
+        let before = row.clone();
         spawn(async move {
             let writes = this.api.peek().writes.clone();
             match run_write(&*writes, write.clone()).await {
                 Ok(posted) => {
-                    let outcome = after_write(&write, &posted);
+                    let mut outcome = after_write(&write, &posted);
+                    // A merge over a stale decision replaces it (#798): the bar says so.
+                    if let (Posted::Decision(d), Some((_, message))) =
+                        (&posted, outcome.undo.as_mut())
+                    {
+                        if let Some(note) =
+                            camerata_ui_core::edits::replaces::recorded_note(Some(&before), d)
+                        {
+                            *message = format!("{message} {note}");
+                        }
+                    }
                     let mut mode = this.mode;
                     let mut undo = this.undo;
                     let mut notice = this.notice;
@@ -1419,6 +1531,11 @@ impl DetailCtl {
                     this.on_closed.call(());
                 }
                 Err(message) => {
+                    // The row's stale decision changed since it was read (a merge over it): the
+                    // lane reads the row again so the next try sends what it is now (#798).
+                    if camerata_ui_core::edits::replaces::read_again_after(&message) {
+                        this.on_changed.call(());
+                    }
                     let mut mode = this.mode;
                     let shown = mode.peek().clone();
                     mode.set(shown.with_error(message));
@@ -1464,10 +1581,17 @@ impl DetailCtl {
                 notice.set(outcome.notice);
                 self.on_changed.call(());
             }
-            Err(message) => notice.set(Some(DetailNotice {
-                warn: true,
-                text: message,
-            })),
+            Err(message) => {
+                // A Reapply of a stale decision that another tab decided or discarded meanwhile:
+                // the lane reads the row again, so the stale line it showed goes (#798).
+                if camerata_ui_core::edits::replaces::read_again_after(&message) {
+                    self.on_changed.call(());
+                }
+                notice.set(Some(DetailNotice {
+                    warn: true,
+                    text: message,
+                }));
+            }
         }
     }
 
@@ -1568,7 +1692,8 @@ impl DetailCtl {
 
 /// Post a site ruling from a key or a button. A ruling the server would refuse on a thrown-out
 /// row is refused here in words, and nothing is posted. `row` is the site when the lane has it
-/// loaded; without it the server's own refusal stands as the backstop.
+/// loaded; without it the server's own refusal stands as the backstop. Answers the record and,
+/// when it replaced a stale decision (#798), the sentence the lane's bar adds.
 pub(crate) async fn post_ruling(
     writes: &dyn ReviewWrites,
     row: Option<&SiteRow>,
@@ -1576,7 +1701,7 @@ pub(crate) async fn post_ruling(
     state: TriageState,
     reason: &str,
     run_id: &str,
-) -> Result<Decision, String> {
+) -> Result<(Decision, Option<String>), String> {
     let req = match row {
         Some(row) => camerata_ui_core::edits::ruling_request(row, state, reason, run_id)?,
         None => {
@@ -1585,11 +1710,65 @@ pub(crate) async fn post_ruling(
             camerata_ui_core::tree::batch::site_decision_request(key, decision, reason, run_id)
         }
     };
-    writes
-        .post_decision(req)
-        .await
-        .map(|r| r.decision)
-        .map_err(|e| e.message)
+    let done = writes.post_decision(req).await.map_err(|e| e.message)?;
+    let note = camerata_ui_core::edits::replaces::recorded_note(row, &done.decision);
+    Ok((done.decision, note))
+}
+
+/// What a run of site rulings made one after another did (the stacked view's checked cards).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct RulingsDone {
+    /// The last record written, with the note its bar adds: the one the undo bar revokes.
+    pub last: Option<(Decision, Option<String>)>,
+    /// How many rows were decided.
+    pub decided: usize,
+    /// How many of them replaced a stale decision (#798).
+    pub replaced: usize,
+    /// The refusals, in the server's words.
+    pub refused: Vec<String>,
+}
+
+impl RulingsDone {
+    /// What the toast says once every row is in, when any replaced an earlier decision:
+    /// `3 rows confirmed. 2 of them replace an earlier decision.`
+    pub(crate) fn replaced_toast(&self, state: TriageState) -> Option<String> {
+        let tail = camerata_ui_core::edits::replaces::replaced_count_sentence(self.replaced)?;
+        let head = camerata_ui_core::tree::batch::TreeUndo::for_batch("", self.decided, state, 0);
+        Some(format!("{} {tail}", head.message))
+    }
+
+    /// Whether a refusal says a row was out of date (#798), so the lane must read its rows again
+    /// even when nothing was decided.
+    pub(crate) fn reads_again(&self) -> bool {
+        self.refused
+            .iter()
+            .any(|m| camerata_ui_core::edits::replaces::read_again_after(m))
+    }
+}
+
+/// Post one site ruling per row, in order, and tally what they did. A refused row does not stop
+/// the others.
+pub(crate) async fn post_rulings(
+    writes: &dyn ReviewWrites,
+    rows: &[(Option<SiteRow>, String)],
+    state: TriageState,
+    reason: &str,
+    run_id: &str,
+) -> RulingsDone {
+    let mut done = RulingsDone::default();
+    for (row, key) in rows {
+        match post_ruling(writes, row.as_ref(), key, state, reason, run_id).await {
+            Ok((decision, note)) => {
+                done.decided += 1;
+                if decision.replaces.is_some() {
+                    done.replaced += 1;
+                }
+                done.last = Some((decision, note));
+            }
+            Err(message) => done.refused.push(message),
+        }
+    }
+    done
 }
 
 /// What a posted write answered.
@@ -1757,3 +1936,6 @@ pub(crate) mod code_bridge;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod anchor_tests;
