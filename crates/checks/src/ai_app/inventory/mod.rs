@@ -10,7 +10,7 @@
 //! # Shape
 //!
 //! ```text
-//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[] }
+//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[], unread[] }
 //! CallSite    { id, location, language, library, provider, operation, model,
 //!               prompts, tools, vector_stores, inputs, outputs, runs_as, context, limits }
 //! ```
@@ -41,7 +41,10 @@ pub mod model_id;
 pub mod outputs;
 pub mod prompts;
 pub mod tools;
+pub mod unread;
 
+#[cfg(test)]
+mod saved_maps_tests;
 #[cfg(test)]
 mod tests;
 
@@ -57,6 +60,7 @@ pub use model_id::ModelId;
 pub use outputs::{OutputSink, RunsAs, RunsAsKind, SinkKind};
 pub use prompts::{PromptKind, PromptRef, PromptRole, PromptSize};
 pub use tools::{StoreAccess, ToolRef, VectorStore};
+pub use unread::UnreadFile;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -210,11 +214,14 @@ impl CallSite {
 }
 
 /// What the locating extractors produce before ids exist: the call sites and stores they
-/// found, in any order.
+/// found, and the files they could not read, in any order.
 #[derive(Debug, Clone, Default)]
 pub struct Found {
     pub call_sites: Vec<CallSite>,
     pub vector_stores: Vec<VectorStore>,
+    /// Files an extractor could not read, with the reason ([`unread`], #835). An extractor
+    /// that cannot read a file adds it here instead of dropping it, so the map keeps it.
+    pub unread: Vec<UnreadFile>,
 }
 
 /// The AI surface map of one repository.
@@ -233,6 +240,8 @@ pub struct AiInventory {
     identity_version: u32,
     call_sites: Vec<CallSite>,
     vector_stores: Vec<VectorStore>,
+    /// Files an extractor could not read, sorted by path, then reason ([`unread`]).
+    unread: Vec<UnreadFile>,
 }
 
 impl AiInventory {
@@ -241,6 +250,9 @@ impl AiInventory {
     pub fn build(found: Found) -> Self {
         let mut call_sites = found.call_sites;
         let mut vector_stores = found.vector_stores;
+        let mut unread = found.unread;
+        unread.sort();
+        unread.dedup();
         for site in &mut call_sites {
             site.normalize();
         }
@@ -263,6 +275,7 @@ impl AiInventory {
             identity_version: IDENTITY_VERSION,
             call_sites,
             vector_stores,
+            unread,
         }
     }
 
@@ -298,6 +311,12 @@ impl AiInventory {
     /// The vector stores, ordered by file, then line, then column.
     pub fn vector_stores(&self) -> &[VectorStore] {
         &self.vector_stores
+    }
+
+    /// The files the extractors could not read, with the reason, sorted by path. A call site in
+    /// one of them is not in the map; the coverage statement (#725) names them as not read.
+    pub fn unread(&self) -> &[UnreadFile] {
+        &self.unread
     }
 
     /// The vector stores, to fill their facts. Same rule as [`AiInventory::call_sites_mut`].
@@ -336,6 +355,9 @@ struct AiInventoryWire {
     identity_version: u32,
     call_sites: Vec<CallSite>,
     vector_stores: Vec<VectorStore>,
+    /// Absent from a map written before the channel existed (#835): reads as no unread file.
+    #[serde(default)]
+    unread: Vec<UnreadFile>,
 }
 
 /// Why a written map was refused.
@@ -379,6 +401,7 @@ impl TryFrom<AiInventoryWire> for AiInventory {
             identity_version: wire.identity_version,
             call_sites: wire.call_sites,
             vector_stores: wire.vector_stores,
+            unread: wire.unread,
         })
     }
 }

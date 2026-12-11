@@ -6,6 +6,7 @@ import OpenAI from "openai";
 const client = new OpenAI();
 
 export const worker = new Worker("acme-digest", async (job) => {
+  await client.models.list(); // planted: no-entry-twin-of-runtime-worker-bullmq
   return client.chat.completions.create({ // planted: runtime-worker-bullmq
     model: "acme-summary-medium-1",
     messages: [{ role: "user", content: job.data.text }],

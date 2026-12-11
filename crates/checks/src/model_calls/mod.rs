@@ -9,10 +9,20 @@
 //! stays "not extracted" for the stories that fill it (#459 to #461, #724, the rest of #786).
 //!
 //! The registry-shaped `ModelCallExtractor` is not public API: the entry point is
-//! [`model_call_inventory`].
+//! [`model_call_inventory`], which runs the AI map's registry ([`crate::ai_app::registry`],
+//! with this extractor in its `call_sites` slot, #835) behind the domain gate. No other public
+//! path builds a map with call sites, so the gate and the unread files always come with it.
 //!
 //! ```compile_fail
 //! use camerata_checks::model_calls::ModelCallExtractor;
+//! ```
+//!
+//! ```compile_fail
+//! use camerata_checks::ai_app::registry::registered_extractors;
+//! ```
+//!
+//! ```compile_fail
+//! use camerata_checks::ai_app::extractors::call_sites;
 //! ```
 //!
 //! # What it reads
@@ -74,8 +84,12 @@
 //! # Fail closed
 //!
 //! A file it cannot read (nested too deeply to walk safely, or a path that cannot be made
-//! repository-relative) is never silently dropped: [`ModelCallInventory::unread`] names it with
-//! the reason, for the coverage statement (#725).
+//! repository-relative) is never silently dropped: the extractor adds it to the registry's
+//! shared result ([`Found::unread`]), the map keeps it ([`AiInventory::unread`]) and
+//! [`ModelCallInventory::unread`] names it with the reason, for the coverage statement (#725).
+//! When the registry refuses the map (an extractor broke the ids), the entry point returns a
+//! map with no call site and every source file it would have read named unread, never a map
+//! that looks complete.
 
 mod ecma;
 mod ecma_returns;
@@ -96,10 +110,11 @@ use crate::ai_app::inventory::{
     AiInventory, CallSite, Fact, Found, Language, Location, ModelId, Operation, Reason, RepoPath,
     Scope,
 };
-use crate::ai_app::registry::AiExtractor;
+use crate::ai_app::registry::{build_map, registered_extractors, AiExtractor};
 use crate::arch_checker::RepoView;
 use crate::extract::paths::is_test_path;
 
+pub use crate::ai_app::inventory::UnreadFile;
 pub use resolve::MAX_MODEL_ID_CHARS;
 
 /// Whether stack detection armed the `ai-app` domain on the repository (#370). The extractor
@@ -113,20 +128,21 @@ pub enum AiAppDomain {
 /// What the extractor produced for one repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelCallInventory {
-    /// The map with its call sites. The sections other stories fill are not extracted yet.
+    /// The map with its call sites, as the registry builds it. The sections other stories fill
+    /// are not extracted yet.
     pub map: AiInventory,
     /// Files that may hold a model call but could not be read, with the reason, sorted by path.
+    /// The same list as [`AiInventory::unread`] on `map`, kept here for callers that read it
+    /// beside the map.
     pub unread: Vec<UnreadFile>,
 }
 
-/// A source file the extractor could not read.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct UnreadFile {
-    pub file: String,
-    pub reason: Reason,
-}
-
-/// The model call sites of `repo`, or `None` when the `ai-app` domain is not armed on it.
+/// The AI map of `repo` with its model call sites, or `None` when the `ai-app` domain is not
+/// armed on it.
+///
+/// This is the registry run behind the gate (#835): every registered extractor, in slot order
+/// (the call sites first, then the ones that enrich them, such as the runtime, #786). Each file is
+/// read once.
 pub fn model_call_inventory(
     repo: &RepoView<'_>,
     domain: AiAppDomain,
@@ -134,34 +150,51 @@ pub fn model_call_inventory(
     if domain == AiAppDomain::NotArmed {
         return None;
     }
-    let (call_sites, mut unread) = locate(repo);
-    unread.sort();
-    let mut map = AiInventory::build(Found {
-        call_sites,
-        vector_stores: Vec::new(),
-    });
-    crate::ai_app::extractors::call_context::fill_context(repo, &mut map);
-    Some(ModelCallInventory { map, unread })
+    Some(inventory_with(repo, &registered_extractors()))
 }
 
-/// The extractor in the AI map's registry shape ([`AiExtractor`]). Its slot is
-/// `ai_app::extractors::call_sites`.
+/// The map `extractors` build through the registry. When the registry refuses the map, no call
+/// site is returned and every source file the call-site extractor would have read is named
+/// unread with the reason (fail closed: a refused map never reads as a complete one).
+pub(crate) fn inventory_with(
+    repo: &RepoView<'_>,
+    extractors: &[Box<dyn AiExtractor>],
+) -> ModelCallInventory {
+    let map = build_map(repo, extractors).unwrap_or_else(|refused| {
+        let reason = resolve::because(format!(
+            "the AI map was refused ({refused}), so this file's model calls are not listed"
+        ));
+        let unread = candidate_files(repo)
+            .into_iter()
+            .map(|(path, _)| UnreadFile {
+                file: path.clone(),
+                reason: reason.clone(),
+            })
+            .collect();
+        AiInventory::build(Found {
+            unread,
+            ..Found::default()
+        })
+    });
+    ModelCallInventory {
+        unread: map.unread().to_vec(),
+        map,
+    }
+}
+
+/// The extractor in the AI map's registry shape ([`AiExtractor`]), registered in the slot
+/// `ai_app::extractors::call_sites` (#835). It adds the call sites to [`Found::call_sites`] and
+/// every file it could not read to [`Found::unread`], so nothing it could not read is dropped.
 ///
-/// Do not wire the inspection through this shape yet: [`Found`] has no channel for unread files,
-/// so a file too deeply nested to read would disappear here with no trace (fail open). Until
-/// `Found` carries unread files (#725), the wire-up (#835) goes through [`model_call_inventory`],
-/// which names them.
-///
-/// Crate-private: the public surface is [`model_call_inventory`] and its result types, so no
-/// registry-shaped API ships before the wire-up.
+/// Crate-private: the public surface is [`model_call_inventory`] and its result types.
 #[derive(Debug, Clone, Copy, Default)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct ModelCallExtractor;
 
 impl AiExtractor for ModelCallExtractor {
     fn locate(&self, repo: &RepoView<'_>, found: &mut Found) {
-        let (call_sites, _unread) = locate(repo);
+        let (call_sites, unread) = locate(repo);
         found.call_sites.extend(call_sites);
+        found.unread.extend(unread);
     }
 }
 
@@ -181,11 +214,7 @@ pub(crate) struct Recognized {
 /// Every call site in the repository, and the files that could not be read. Files are read in
 /// parallel; the map's build sorts the result, so the order never reaches the output.
 fn locate(repo: &RepoView<'_>) -> (Vec<CallSite>, Vec<UnreadFile>) {
-    let files: Vec<&(String, String)> = repo
-        .files
-        .iter()
-        .filter(|(path, _)| source_language(path).is_some() && !skipped(path))
-        .collect();
+    let files = candidate_files(repo);
     let workers = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
@@ -208,6 +237,15 @@ fn locate(repo: &RepoView<'_>) -> (Vec<CallSite>, Vec<UnreadFile>) {
         unread.extend(u);
     }
     (sites, unread)
+}
+
+/// The files the extractor reads: JavaScript, TypeScript and Python, except test, vendored and
+/// built code.
+fn candidate_files<'a>(repo: &RepoView<'a>) -> Vec<&'a (String, String)> {
+    repo.files
+        .iter()
+        .filter(|(path, _)| source_language(path).is_some() && !skipped(path))
+        .collect()
 }
 
 /// A group of files whose reader stopped unexpectedly: every file in it is named unread, so a

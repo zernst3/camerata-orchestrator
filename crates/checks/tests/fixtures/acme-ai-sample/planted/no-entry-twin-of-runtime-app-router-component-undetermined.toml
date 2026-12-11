@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `runtime-app-router-component-undetermined`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-runtime-app-router-component-undetermined"
+issue = 835
+file = "next-site/src/components/SiteHelper.tsx"
+marker = "planted: no-entry-twin-of-runtime-app-router-component-undetermined"
+expect = "no entry"
+twin_of = "runtime-app-router-component-undetermined"

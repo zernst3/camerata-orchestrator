@@ -6,6 +6,7 @@ import OpenAI from "openai";
 const client = new OpenAI();
 
 export async function helpText(page: string) {
+  await client.models.list(); // planted: no-entry-twin-of-runtime-app-router-component-undetermined
   return client.chat.completions.create({ // planted: runtime-app-router-component-undetermined
     model: "acme-chat-small-3",
     messages: [{ role: "user", content: page }],

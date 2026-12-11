@@ -1,0 +1,72 @@
+//! Maps written by earlier builds still load (#835). The PO's condition on PR 1020: once the map
+//! is wired in, a saved schema version 3 map must still read. The saved map is the sample app's
+//! map as the version 3 build wrote it (`tests/fixtures/ai-map/`, generated, never edited).
+
+use super::*;
+use crate::ai_app::sample_tests::sample_files;
+use crate::arch_checker::RepoView;
+use crate::model_calls::{model_call_inventory, AiAppDomain};
+
+fn saved_v3() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/ai-map/schema-v3-acme-ai-sample.json");
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+#[test]
+fn a_saved_schema_version_3_map_still_loads() {
+    let text = saved_v3();
+    let map = AiInventory::from_json(&text)
+        .unwrap_or_else(|e| panic!("a saved version 3 map must load: {e}"));
+    assert_eq!(
+        map.schema_version(),
+        3,
+        "the map keeps the version it was written with"
+    );
+    assert_eq!(map.identity_version(), IDENTITY_VERSION);
+    assert_eq!(map.call_sites().len(), 29);
+    assert!(
+        map.unread().is_empty(),
+        "a map written before the unread list existed reads as having no unread file"
+    );
+    let reread = AiInventory::from_json(&map.to_json().unwrap()).unwrap();
+    assert_eq!(reread, map, "it writes back and reads again unchanged");
+}
+
+/// A saved map is only useful if its ids still name the same calls: every call site of the
+/// saved version 3 map has the same id, in the same file and scope, in the map this build makes
+/// of the same app (the monthly diff, #731, matches on these ids). Lines may move (the sample app
+/// gained its no-entry twins since); an id never holds a line.
+#[test]
+fn a_saved_schema_version_3_maps_ids_match_this_builds_map() {
+    let saved = AiInventory::from_json(&saved_v3()).unwrap();
+    let files = sample_files();
+    let repo = RepoView {
+        spec: "acme/acme-ai-sample",
+        files: &files,
+    };
+    let now = model_call_inventory(&repo, AiAppDomain::Armed).unwrap().map;
+    assert!(saved.ids_comparable_with(&now));
+    for old in saved.call_sites() {
+        let same = now.call_site(old.id()).unwrap_or_else(|| {
+            panic!(
+                "{} ({}:{}) is not in this build's map",
+                old.id(),
+                old.location().file,
+                old.location().line
+            )
+        });
+        assert_eq!(same.location().file, old.location().file, "{}", old.id());
+        assert_eq!(same.location().scope, old.location().scope, "{}", old.id());
+        assert_eq!(same.library, old.library, "{}", old.id());
+    }
+}
+
+/// A map this build writes always carries the unread key, empty or not.
+#[test]
+fn a_new_map_writes_its_unread_list_even_when_empty() {
+    let map = AiInventory::build(Found::default());
+    let value: serde_json::Value = serde_json::from_str(&map.to_json().unwrap()).unwrap();
+    assert_eq!(value["unread"], serde_json::json!([]));
+    assert_eq!(value["schema_version"], SCHEMA_VERSION);
+}

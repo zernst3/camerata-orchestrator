@@ -5,6 +5,7 @@ import OpenAI from "openai";
 const client = new OpenAI();
 
 export async function reply(question) {
+  await client.models.list(); // planted: no-entry-twin-of-literal-model-id
   return client.chat.completions.create({ // planted: literal-model-id
     model: "acme-chat-large-2",
     messages: [{ role: "user", content: question }],

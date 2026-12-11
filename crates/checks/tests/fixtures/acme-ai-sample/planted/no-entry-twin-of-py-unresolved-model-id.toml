@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `py-unresolved-model-id`, beside it in the same file: a method of the same model object that calls no model and names none. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-py-unresolved-model-id"
+issue = 835
+file = "py-service/app/unresolved.py"
+marker = "planted: no-entry-twin-of-py-unresolved-model-id"
+expect = "no entry"
+twin_of = "py-unresolved-model-id"
