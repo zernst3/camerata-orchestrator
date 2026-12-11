@@ -364,6 +364,10 @@ thread_local! {
     /// The tree-sitter highlights started on this thread: the tests' work count (#994), so "skipped
     /// before any parse" is a count rather than a wall time.
     static PARSES_STARTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The highlights on this thread that tree-sitter abandoned with its cancel error while the
+    /// watchdog's flag was set, as opposed to the event loop's own clock check (#994): the
+    /// watchdog test's proof that the flag did the stopping, with no wall time.
+    static STOPPED_BY_THE_FLAG: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn tree_sitter_spans(lang: SourceLang, source: &str, budget: Duration) -> Result<Spans, Abandon> {
@@ -396,8 +400,14 @@ fn spans_with_cancel(
     cancel: &AtomicUsize,
 ) -> Result<Spans, Abandon> {
     let started = Instant::now();
-    let abandon = |_| {
+    let abandon = |error: tree_sitter_highlight::Error| {
         if cancel.load(Ordering::SeqCst) != 0 {
+            #[cfg(test)]
+            if matches!(error, tree_sitter_highlight::Error::Cancelled) {
+                STOPPED_BY_THE_FLAG.with(|n| n.set(n.get() + 1));
+            }
+            #[cfg(not(test))]
+            let _ = error;
             Abandon::OverBudget
         } else {
             Abandon::Failed
@@ -898,27 +908,42 @@ mod tests {
         assert_eq!(parses_started(), before, "the line was parsed");
     }
 
-    /// How long the cancelled parse below may take before the test calls it waited out: a loose
-    /// watchdog that only catches a parse the flag did not stop (#994). Cancelled, it ends a
-    /// moment after its 100 ms budget; uncancelled it runs for minutes.
-    const WAITED_OUT: Duration = Duration::from_secs(60);
+    /// A loose watchdog over the cancelled parse below: it only stops a test that would
+    /// otherwise run on, never a speed bound (#994). What the test proves is said by the flag.
+    const HANG: Duration = Duration::from_secs(60);
 
     #[test]
     fn the_watchdog_cancels_a_parse_the_guards_did_not_catch() {
         // Straight into the tree-sitter path, past the structural guard: only the cancellation
-        // flag can stop this (it takes minutes uncancelled).
+        // flag can stop tree-sitter inside its parse. Without the flag the result is still
+        // `OverBudget`, from the event loop's own clock check once the parse is done, and on
+        // this input that came in under a second in a debug build (#994: the mutant that passes
+        // no flag finished this test in 0.90 s), so neither the result nor a wall time tells a
+        // working flag from a broken one. The proof is that tree-sitter stopped on the flag.
         let src = nested("[", "]", 200_000);
+        let stopped_before = STOPPED_BY_THE_FLAG.with(std::cell::Cell::get);
         let t = Instant::now();
         let r = tree_sitter_spans(SourceLang::JavaScript, &src, Duration::from_millis(100));
         assert!(matches!(r, Err(Abandon::OverBudget)));
-        assert!(t.elapsed() < WAITED_OUT, "{:?}", t.elapsed());
+        assert_eq!(
+            STOPPED_BY_THE_FLAG.with(std::cell::Cell::get),
+            stopped_before + 1,
+            "the parse was not stopped by the cancellation flag"
+        );
+        assert!(t.elapsed() < HANG, "{:?}", t.elapsed());
     }
 
     #[test]
     fn ordinary_code_just_under_the_guards_still_highlights() {
         let src = format!("var a = {};\n", nested("[", "]", 900).trim());
         let before = parses_started();
-        let h = highlight(highlight_lang_for_path("a.js"), &src);
+        // The subject is the guards, not the budget: read within a budget no loaded runner
+        // reaches (#994), as the 900 nested brackets are the heaviest highlight in this file.
+        let h = highlight_with_budget(
+            highlight_lang_for_path("a.js"),
+            &src,
+            Duration::from_secs(600),
+        );
         assert_eq!(h.status, HighlightStatus::Highlighted);
         // The count the two skip tests above rely on counts a real parse.
         assert_eq!(parses_started(), before + 1);

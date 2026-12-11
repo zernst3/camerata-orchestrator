@@ -3,7 +3,8 @@
 //! the operator's stop (Ctrl+C or SIGTERM) during a live batch.
 //!
 //! * The stop cancels that batch at the provider, saves the run and ends with the stop code,
-//!   without waiting out a cancel or the drain (proved by order: see [`HUNG`]).
+//!   without waiting out a cancel (proved by order here) or the drain (proved on a paused clock
+//!   in `camerata-server`'s `operator_stop` tests): see [`HUNG`].
 //! * A resume after it gives the same output as an uninterrupted run.
 //! * A batch the provider will not cancel is listed, with its id, in the failure report.
 //!
@@ -319,10 +320,14 @@ impl Workspace {
 }
 
 /// How long a stopped run may take before the test calls it hung: a loose watchdog, never a
-/// speed bound (#994). That the stop did not wait out a cancel (`operator_stop::CANCEL_TIMEOUT`)
-/// or the drain of a submit on its way (`STOP_DRAIN`) is proved by order instead: either lists
-/// the batch in the report's `not_canceled`, which the tests assert holds only the batch whose
-/// cancel the provider refuses.
+/// speed bound (#994). What the old 5 s bound caught is proved two other ways:
+/// - that the stop did not wait out a cancel (`operator_stop::CANCEL_TIMEOUT`), by order here: a
+///   cancel that ran out lists its batch in the report's `not_canceled`, which the tests assert
+///   is empty or holds only the batch whose cancel the provider refuses;
+/// - that it did not wait out the drain (`STOP_DRAIN`) with no submit on its way, on a paused
+///   clock in `camerata-server`
+///   (`operator_stop::tests::a_stop_with_no_submit_on_its_way_does_not_wait_out_the_drain`): a
+///   drain waited out adds nothing to the report, so order here cannot see it.
 const HUNG: Duration = Duration::from_secs(120);
 
 /// Run until the provider holds a live batch, then stop as Ctrl+C does.

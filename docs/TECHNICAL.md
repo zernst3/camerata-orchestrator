@@ -12606,18 +12606,28 @@ markers in the model input guard, as the Anthropic builder is.
 
 **Timing in the shared suite (#704, #629, #994).** The gate runs on busy machines (a 16 GB Mac at
 load 30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as
-much as what the code costs. No test in the suite holds code to a tight wall time or races a real
-timer against a process it started; new tests follow the three patterns below. A loose watchdog far
-above the expected time, which only stops a hang, is allowed (the 120 s bounds in
+much as what the code costs. New tests follow the three patterns below. A loose watchdog far above
+the expected time, which only stops a hang, is allowed (the 120 s bounds in
 `ai_only_tool_set_tests.rs` and `intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a
 300 ms probe deadline in the two `probe_deadline_tests.rs`, and the #994 watchdogs below). The
-last tight checks were converted in #994:
+checks #704, #629 and #994 named are converted. Tight wall-time checks remain elsewhere and are
+tracked in #1021, among them `key_reader.rs` and `cli_system_prompt_tests.rs` (under 6 s against a
+process the test started), `stream_tests.rs` (under 3 s), `rate_limit.rs` (four under 50 ms),
+`held_tree/tests.rs` (30,000 rows under 1.5 s), the operator stop `listener_tests.rs` and
+`inspect_stop_signal_e2e.rs` (under 10.5 s), `clickthrough/app_server.rs` (under 2 s), and the
+assertions of `Highlighted` at the 250 ms default budget in `highlight.rs`
+(`every_language_yields_keyword_string_and_comment_spans`) and `onboard/source_file.rs`. The #994
+conversions:
 
 - `highlight.rs`: "skipped quickly" (two 1 s bounds) is a work count. A per-thread count of
   tree-sitter parses (test builds only) shows the structural guard skips deep nesting and a
   multi-megabyte line before any parse, and the test of ordinary code shows the count counts a real
-  parse. The watchdog cancel test keeps its wall time only as a loose 60 s watchdog: cancelled, the
-  parse ends a moment after its 100 ms budget; uncancelled it runs for minutes.
+  parse; it now reads within a 600 s budget, since its subject is the guards, not the budget. The
+  watchdog cancel test proves the flag did the stopping: a per-thread count (test builds only) of
+  highlights tree-sitter abandoned with its cancel error while the flag was set. Time could not
+  tell: without the flag the result is still `OverBudget`, from the event loop's clock check once
+  the parse is done, and the mutant that passes no flag finished the test in 0.90 s, inside both
+  the old 5 s bound and the 60 s watchdog the test keeps only as a hang stop.
 - `key_material_round2.rs`: "scanned in linear time" (5 s) is a work count. The bytes the wallet key
   scan reads around each 64-hex run are summed and held to the three window caps per run, counted
   before the scan runs, so a quadratic scan fails at the count instead of running long.
@@ -12627,9 +12637,14 @@ last tight checks were converted in #994:
   out" is proved by order (a waited-out `sleep 60` ends with no version, not "did not answer"), and
   "killed" is polled under a 60 s watchdog. The production timer has its own test whose outcome does
   not depend on how fast the stand-in starts.
-- `inspect_operator_stop_e2e.rs`: the 5 s stop bound is a 120 s watchdog over the stopped run. That
-  the stop did not wait out a cancel (`CANCEL_TIMEOUT`) or the drain (`STOP_DRAIN`) is proved by
-  order: either lists the batch in the report's `not_canceled`, which the tests assert.
+- `inspect_operator_stop_e2e.rs`: the 5 s stop bound is a 120 s watchdog over the stopped run.
+  What the bound caught is proved two other ways. That the stop did not wait out a cancel
+  (`CANCEL_TIMEOUT`) is proved by order: a cancel that ran out lists its batch in the report's
+  `not_canceled`, which the tests assert. That it did not wait out the drain (`STOP_DRAIN`) with
+  no submit on its way adds nothing to the report, so it is proved on a paused clock in
+  `operator_stop_tests.rs` (`a_stop_with_no_submit_on_its_way_does_not_wait_out_the_drain`): time
+  moves only when every task sleeps, so a stop that waited out the drain ends exactly `STOP_DRAIN`
+  after the signal.
 
 The three patterns:
 
@@ -12661,9 +12676,11 @@ Under induced load (16 busy loops on 4 cores, the test process at a lower priori
 failed with the symptoms seen on the gate and the new ones passed; each new check still fails when
 the behaviour it guards is broken (`docs/MUTATION_TESTING.md`, the #704 and #629 row). The #994
 checks were proved by mutation (the #994 row there): with the structural guard off, both highlight skip
-tests fail at the parse count; with the wallet scan's prefix cap removed, the long-line test fails
-at the byte count (8.2 GB read against 449 bytes a run) in under a second; with `kill_on_drop`
-off, the hung `--version` test fails with the child still running.
+tests fail at the parse count; with no cancel flag passed to tree-sitter, the watchdog cancel test
+fails at the flag count in 0.90 s; with the wallet scan's prefix cap removed, the long-line test
+fails at the byte count (8.2 GB read against 449 bytes a run) in under a second; with
+`kill_on_drop` off, the hung `--version` test fails with the child still running; with the drain
+loop waiting for the run alone, the paused-clock drain test fails with 7 s waited.
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
