@@ -2519,6 +2519,8 @@ of these:
 | Pass | Installed. Checks every 60 minutes and at login. | **Show entry**, **Remove** |
 | Blocked | The entry points at a Camerata program that is no longer there. | **Show entry**, **Reinstall**, **Remove** |
 | Blocked | The entry differs from what Camerata installs. | **Show entry**, **Reinstall**, **Remove** |
+| Blocked | The entry file is there but launchd is not running it, so scheduled inspections run only while Camerata is open. | **Show entry**, **Reinstall**, **Remove** |
+| Blocked | Camerata could not ask launchd whether it is running the entry. | **Show entry**, **Reinstall**, **Remove** |
 | Not available | Scheduling when the app is closed is available on the Mac only. | none |
 
 The entry is one per Mac, not one per project, so every project shows the same row.
@@ -2544,7 +2546,10 @@ would run nothing.
 
 If you opened Camerata straight from your Downloads folder or a disk image, macOS may run it from a
 temporary copy that is gone once the app quits. **Install** is then refused and asks you to move
-Camerata to Applications and open it from there.
+Camerata to Applications and open it from there. The same goes for a Camerata opened from a disk
+image or another disk under `/Volumes`: the entry would point at nothing once that disk is
+ejected, so **Install** says "Camerata is running from a disk image or another disk under /Volumes"
+and asks you to move it to Applications.
 
 **Reinstall** can take up to a minute if a scheduled inspection is running at that moment: the old
 entry is stopped first.
@@ -2561,6 +2566,13 @@ read.
 **Out of date.** When the entry runs a Camerata program that is no longer there (the app moved or
 was deleted), or its text is not what this Camerata installs, the row is Blocked. **Show entry**
 shows what is on disk; **Reinstall** opens the install dialog with the current text.
+
+**Not running.** Each time you open the view, Camerata also asks launchd whether it is running the
+entry, so the row never says Installed just because the file is there. If launchd has let it go
+(it was unloaded with `launchctl`, or launchd refused it at login), the row is Blocked with "The
+entry file is there but launchd is not running it"; **Reinstall** registers it again. If launchd
+does not answer, the row is Blocked with "Camerata could not ask launchd whether it is running the
+entry." and launchd's reason under it; open the view again to ask again.
 
 The other Schedule health checks (the API key, read access, the spend limit, last checked and next
 due) come with the schedule health story.
