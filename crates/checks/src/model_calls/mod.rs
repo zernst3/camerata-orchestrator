@@ -44,8 +44,12 @@
 //!
 //! Not read at all, so a model call there has no entry: plain HTTP calls to a model API with no
 //! SDK (#723 owns them), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter
-//! notebook cells (`.ipynb`), and in Python a call on what a function imported from another
-//! file returns (stored as an object that is not an SDK's; see #998's design note).
+//! notebook cells (`.ipynb`).
+//!
+//! A call on what a function imported from another file returns is never followed into that
+//! file: in both languages it is read by the call's shape (in Python since the EM ruling on
+//! #998's design note: an imported lowercase name is a function whose return is not known, an
+//! imported capitalised name a class that is not an SDK's, #872).
 //!
 //! # The model id
 //!

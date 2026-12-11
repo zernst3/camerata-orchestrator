@@ -265,7 +265,14 @@ impl<'s, 't> File<'s, 't> {
         let path = self.qualify(&base, &segments)?;
         let rows = sdk_rows(&path);
         if rows.is_empty() {
-            return Some(Held::Other);
+            // A capitalised name is a class: its object's methods are known not to be model
+            // calls (#872). A lowercase name is a function whose return the file does not show
+            // (the EM ruling on #998's design note).
+            let name = path.rsplit('.').next().unwrap_or_default();
+            if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                return Some(Held::Other);
+            }
+            return Some(Held::Unknown);
         }
         let (module, class) = path.rsplit_once('.').unwrap_or((path.as_str(), ""));
         Some(Held::Unlisted(UnlistedClass {
@@ -346,7 +353,10 @@ impl<'s, 't> File<'s, 't> {
                 _ => held.push(Held::Other),
             }
         }
-        if held.iter().all(|h| matches!(h, Held::Other)) {
+        if held
+            .iter()
+            .all(|h| matches!(h, Held::Other | Held::Unknown))
+        {
             return Vec::new();
         }
         held
@@ -370,8 +380,10 @@ impl<'s, 't> File<'s, 't> {
                     Some(h) => vec![h],
                     None => self.returned(*inline, 0),
                 };
+                // A call whose result the file does not settle (a same-file function that returns
+                // something else) is read by the call's shape, as when it is stored first.
                 if held.is_empty() {
-                    return None;
+                    return self.by_shape(call, &segments);
                 }
                 let path = segments.join(".");
                 return match self.client_method(call, &held, &path) {

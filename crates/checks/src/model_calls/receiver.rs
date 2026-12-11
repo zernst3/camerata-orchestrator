@@ -36,6 +36,11 @@ pub(crate) enum Held {
     Unlisted(UnlistedClass),
     /// An imported class that is not an SDK's: its methods are known not to be model calls.
     Other,
+    /// Python: what an imported function (a lowercase name) returns, which the file does not
+    /// show (the EM ruling on #998's design note). Alone it tells nothing, so the call is left
+    /// to the shape rule; beside an SDK client it leaves the provider open, as [`Held::Other`]
+    /// does.
+    Unknown,
 }
 
 impl Held {
@@ -44,7 +49,7 @@ impl Held {
         match self {
             Held::Client(b) => Some(b.sdk.modules[0]),
             Held::Unlisted(u) => Some(&u.module),
-            Held::Other => None,
+            Held::Other | Held::Unknown => None,
         }
     }
 }
@@ -62,11 +67,15 @@ pub(crate) struct MethodCall {
     pub(crate) operation: Fact<Operation>,
 }
 
-/// Whether every object the receiver may hold is an unlisted class of a listed SDK. When none
-/// of their rows has the method, the receiver tells nothing and the call is left to the shape
-/// rule, as it was before those classes were stored (round 1 review of PR 961).
+/// Whether every object the receiver may hold is an unlisted class of a listed SDK or a value
+/// the file does not show ([`Held::Unknown`]). When none of their rows has the method, the
+/// receiver tells nothing and the call is left to the shape rule, as it was before those classes
+/// were stored (round 1 review of PR 961).
 pub(crate) fn only_unlisted(held: &[Held]) -> bool {
-    !held.is_empty() && held.iter().all(|h| matches!(h, Held::Unlisted(_)))
+    !held.is_empty()
+        && held
+            .iter()
+            .all(|h| matches!(h, Held::Unlisted(_) | Held::Unknown))
 }
 
 /// The call of the method `path` on a receiver that may hold any of `held` at the call: several
@@ -97,7 +106,7 @@ pub(crate) fn method_on(held: &[Held], path: &str) -> Option<MethodCall> {
                 .flat_map(|sdk| sdk.methods.iter().map(move |m| (*sdk, m)))
                 .filter(|(_, m)| m.name == path)
                 .collect(),
-            Held::Other => Vec::new(),
+            Held::Other | Held::Unknown => Vec::new(),
         };
         if !found.is_empty() {
             libraries.extend(h.library());
@@ -149,7 +158,7 @@ pub(crate) fn unlisted_method(held: &[Held], path: &str) -> Option<UnlistedCall>
     let sdk = held.iter().find_map(|h| match h {
         Held::Client(b) => Some(b.sdk),
         Held::Unlisted(u) => u.rows.first().copied(),
-        Held::Other => None,
+        Held::Other | Held::Unknown => None,
     })?;
     let mut libraries: Vec<&str> = held.iter().filter_map(Held::library).collect();
     libraries.sort_unstable();
@@ -180,7 +189,10 @@ fn provider_of(held: &[Held]) -> Option<Fact<String>> {
     };
     if held_libraries.len() > 1 {
         Some(resolve::several_sdks())
-    } else if held.iter().any(|h| matches!(h, Held::Other)) {
+    } else if held
+        .iter()
+        .any(|h| matches!(h, Held::Other | Held::Unknown))
+    {
         Some(resolve::client_or_other_object())
     } else if let Some(u) = unlisted {
         Some(resolve::unlisted_class(&u.class, &u.module))
