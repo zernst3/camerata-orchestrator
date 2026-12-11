@@ -9627,7 +9627,10 @@ the project fixed to the open one (`SavedInspections.project_id`), on the run's 
 `Offer::importable` ("Command line runs to import into this project"). Tests:
 `client_source/outside_runs_tests.rs`,
 `run_import/tests/app_import.rs`, `crates/cli/tests/run_outside_e2e.rs`,
-`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`. Each `camerata repeatability` pass on the Claude Code backend is such a
+`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`
+(which also seeds a run whose `run.json` is damaged and an app run two projects hold, reads each
+row's `.outside-run-note`, clicks Delete source on it and checks its session files and list are
+gone). Each `camerata repeatability` pass on the Claude Code backend is such a
 run (#907, origin `Repeatability`).
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
