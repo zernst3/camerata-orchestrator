@@ -223,16 +223,25 @@ The other forms a secret takes stay out as well:
   token (`.keys`, `.api-keys`), whatever the file is called. Below any other folder whose name
   holds "secret" or "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no
   source code extension stay out as unsure and source files are copied, so a folder about secrets
-  keeps its code. A folder whose name is not valid text cannot be checked, so its files stay out.
+  keeps its code. A plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the
+  same way: `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A
+  `tokens` folder is copied, because design tokens (`tokens/colors.json`) are a build input, but
+  a file in it whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder
+  whose name is not valid text cannot be checked, so its files stay out.
 - **Key or token names.** A file with `key`, `keys`, `token`, `tokens`, `apikey` or `apikeys` as a
   word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
   `service-account-key.json`). A source file with one of those words as a dotted part or beside an
   environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
-  `cache_key.rs` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
+  `cache_key.rs` are copied. A source file named for a kind of key or token stays out as unsure:
+  `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
+  `service` or `account` right before `key`, `keys`, `token` or `tokens`, or joined to it
+  (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`). A word after it is not a
+  qualifier, so `token_auth.py` and `token.service.ts` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
   `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
   `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
-  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`);
-  `.envoy.yml` is copied.
+  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`),
+  direnv's `.envrc` (also with a suffix) and any file with the `env` extension (`prod.env`,
+  `app.env`); `.envoy.yml`, `env.ts` and `README.env.md` are copied.
 - **Separators.** Every character that is not a letter or digit separates words as a dot does
   (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
   ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,
@@ -242,15 +251,27 @@ The other forms a secret takes stay out as well:
   `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`, `sandbox`), stays out
   as unsure. A name that starts with the word, holds it in the middle or has a `test`, `spec` or
   `service` word is copied (`secret-store.ts`, `test_secret_rotation.py`, `test_credentials.py`).
+  A change of letter case inside a name separates words too, so `prodSecrets.js`, `AWSSecrets.js`
+  and `privateKey.txt` stay out like `prod-secrets.js` and `private-key.txt`, and `SecretsManager.ts`
+  is copied. This also leaves out source files named for a kind of key or token, or for a local
+  one, in camelCase: `AuthTokenService.ts` and `localStorageKeys.ts` stay out as unsure and can be
+  opted in. A route folder named `[secret]` (Next.js or SvelteKit) is a secret folder.
 - **Look-alike letters.** Names are read in lower case with look-alike letters read as the
   letters they imitate (a Cyrillic `е`, a Greek `ο`, fullwidth, mathematical and accented letters)
   and invisible characters dropped, so `sеcrets.yml` with a Cyrillic `е` stays out like
   `secrets.yml`. A character the rules cannot read leaves the file out as unsure when it could
   hide a name the rules leave out: as a swapped letter of a watched word (`secret`, `credential`,
   `key`, `token`, `env`, `ssh`, `gnupg`, `aws` and the key file names), as an added mark or as a
-  separator (read removed, as a dot and as a hyphen). A name written in Chinese, Japanese,
+  separator (read removed, as a dot and as a hyphen). When a name has more than one such
+  character, each group of them side by side is read in each role on its own, and a group of two
+  or more is also read as fewer letters (a look-alike letter carrying a mark), so a separator
+  look-alike and an added mark in the same name (`prod∙se҃crets.exs`) and a look-alike letter
+  with a mark on it (`secᎡ҃ets.yml`) still leave it out. A name written in Chinese, Japanese,
   Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
-  rule.
+  rule, for up to six runs of unreadable characters (characters side by side). Above that the
+  name cannot be read every way and is left out as unsure: a long Russian or Greek name, or a
+  name in one of those scripts with seven or more separated words, stays out, is named in the run
+  record and can be opted in.
 - **Hard links.** A file with more than one name stays out, because its other name may be a
   secret file inside or outside the repository.
 
@@ -258,7 +279,13 @@ A job can opt a named left-out file back
 in, for a private registry or a test fixture that really needs it (a file below a secret folder is
 named by its path, or by its bare name at any depth). The run record names every file
 left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
-and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A
+and the container command with the engine version it reported; when a step fails the agent is told which files were left out. If
+a package manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml` and the like) was left
+out because its folder's name holds "secret", "credential" or "key", the copy still leaves it out,
+but when a step then fails the run says plainly that the step likely broke because of it, names
+the files that folder rule left out (the first 20, then how many more) and says to add their paths
+to the job's opt-in files (`opt_in_files`) and run again. The run record keeps the message with
+every one of those files named and, on the rerun, lists every file let back in. A
 client test that needs a `.env.test` file must create it itself. Before anything is copied, the
 container command must answer with a container engine's version: a command that only exits
 cleanly (`true`, `echo`) is refused with "not a container engine".

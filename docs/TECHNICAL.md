@@ -681,13 +681,35 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `ssh`, `id_`, `pem`, `p12`, `pfx`, `netrc`, `pypirc`, `npmrc`, `yarnrc`, `gnupg`, `aws`) with
   each placeholder standing for any letter; a window with an `OTHER_SCRIPT` placeholder must also
   hold a letter the fold read, so a name wholly in Japanese is copied and `t口ken.sh` is not.
-  `placeholder_variants` (an added mark or a separator): the rules read the name again with every
-  placeholder removed, read as `.` and read as `-` (`se\u{0483}crets.yml`, `\u{A4F8}env`,
-  `prod\u{2219}secret.exs`). `names::words` splits on every ASCII character that is not a letter
+  `mixed_readings` (an added mark or a separator, `hides_a_rule`): the rules read the name again
+  with each run of placeholders (placeholders side by side) in a role of its own, kept, removed,
+  read as `.` or read as `-`, and a run of two or more also kept at every shorter length down to
+  one (`run_roles`; the placeholders that may imitate a Latin letter are kept first), every
+  combination of roles across the runs; a reading with a kept run also goes through
+  `could_hide_watched_word` (`se\u{0483}crets.yml`, `\u{A4F8}env`, `prod\u{2219}secret.exs`, and
+  since #1004 two characters in different roles: `prod\u{2219}se\u{0483}crets.exs`, a separator
+  and a mark in separate runs, and `sec\u{13A1}\u{0483}ets.yml`, a swapped letter carrying a mark,
+  one run of two read as one character). Up to `MAX_PLACEHOLDER_RUNS` (6) runs and
+  `MAX_READINGS` (16,384) readings are read every way (six runs of up to two characters each
+  always fit); a name with more runs, or with runs long enough to need more readings, cannot be
+  read every way and fails closed as `UnsureLookAlike`. **camelCase (#1004).** `split_camel` puts a `-` at every camelCase
+  word boundary before the fold (a lower-case letter or digit before an upper-case one, or the
+  last capital of an acronym before a lower-case word; characters that show nothing are skipped
+  when the neighbours are read), and `folded_readings` gives the rules both the name as it is and
+  the split name: a name is left out when either reading meets a rule, and for a folder the
+  stronger rule wins. So `prodSecrets.js`, `AWSSecrets.js` and `privateKey.txt` stay out like
+  `prod-secrets.js` and `private-key.txt`, `SecretsManager.ts` and `TokenService.ts` are copied,
+  and `.NetRc` stays out by its unsplit reading. With the qualifier and environment rules this
+  also leaves out camelCase code named for a kind of key or token or a local one
+  (`AuthTokenService.ts` is `QualifiedKeyOrTokenName`, `localStorageKeys.ts` is
+  `UnsureKeyOrTokenName`), accepted on review round 1 of PR 1015. `names::words` splits on every ASCII character that is not a letter
   or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
   `orig`, `tmp`, `swp`) and words of digits at the end. On the folded name: `EnvFile` is `.env`
   followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:
-  `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied); `SSH_KEY_NAMES` widens
+  `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied), and since #1004 direnv's
+  `.envrc` the same way (`.envrc.local`) and any name with the `env` extension (`prod.env`,
+  `app.env`; checked last, so `secret.env` keeps `SecretNamedFile`; a dotted `env` part that is
+  not the extension is not read, so `README.env.md` is copied); `SSH_KEY_NAMES` widens
   `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
   (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`. `credential` counts as
   `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`
@@ -702,17 +724,30 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   with no source code extension is `KeyOrTokenNamedFile` (`api_key.sh`, a bare `token`,
   `service-account-key.json`); on a source file, as or inside a dotted part or beside an
   environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
-  `cache_key.rs` are copied). `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
+  `cache_key.rs` are copied). **Qualifiers (#1004).** On a source file, a word of `KEY_QUALIFIERS`
+  (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
+  `service`, `account`) right before `key`, `keys`, `token` or `tokens` within one dotted part of
+  the stem, or joined to it as one word, is `QualifiedKeyOrTokenName`, unsure
+  (`qualified_key_or_token_name`: `api_key.py`, `access_token.js`, `private-key.ts`,
+  `authtoken.js`, `apiKey.ts`, `api_key.service.ts`). A qualifier after the word or in another
+  dotted part is not read (`token_auth.py`, `token.service.ts` and `TokenService.ts` are copied).
+  A joined word (`privatekey`) on a file with no source code extension is a key word for
+  `KeyOrTokenNamedFile`. `folder_rule` reads a folder name the same way: `.ssh`, `.gnupg` and
   `.aws`, a secret word that is the whole name, in a dot folder, the last meaningful word or beside
   an environment word (`secrets`, `.secrets`, `k8s-secrets`, `secrets_backup`, `credentials_2024`,
   `secrets-prod`), and a dot folder with a key or token word (`.keys`, `.api-keys`) give
   `SecretFolder`; any other folder name holding `secret` or `credential` (`secrets.d`,
   `secret_files`, `secret-store`) gives `FileInSecretNamedFolder`, under which only an entry with
-  no source code extension is left out (`folder_rule_leaves_out`); a folder name that may hide one
+  no source code extension is left out (`folder_rule_leaves_out`); a plain folder (not a dot
+  folder) whose last meaningful word is in `KEY_FOLDER_WORDS` (`key`, `keys`, `apikey`,
+  `apikeys`: `keys`, `api-keys`, `signing_keys`) gives `FileInKeysFolder`, the same weaker rule
+  (`ExclusionRule::is_weak_folder_rule`; the product owner's ruling on #1004), so `keys/acme.json`
+  is out as unsure and `keys/mod.rs` is copied; `tokens` gives no folder rule (design token JSON
+  is a build input), and a file below it is still left out by its own name; a folder name that may hide one
   of these gives `UnsureLookAlike`. `copy_dir` carries the folder's rule down to every entry below
   it, links and nested folders included, and creates the folder in the copy only when an
-  opted-in file goes into it; a file's own rule comes first. Below a `FileInSecretNamedFolder`
-  folder an inner folder's own rule wins (`secret-store/.ssh/` is a `SecretFolder`); below any
+  opted-in file goes into it; a file's own rule comes first. Below a weaker-rule folder
+  (`FileInSecretNamedFolder`, `FileInKeysFolder`) an inner folder's own rule wins (`secret-store/.ssh/` is a `SecretFolder`); below any
   other folder rule the outer rule holds. A folder whose name is not valid text
   gives `FolderNameNotText`. A regular file no name rule leaves out but whose link count is above
   one is `HardLink` (`has_other_names`, `MetadataExt::nlink`): its other name may be a secret file
@@ -722,7 +757,24 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   worktree root, or a bare name matched at any depth); `CopyOptions::opt_in` carries it to the
   copy. Every file left out is named with the rule that matched (`WorktreeCopy::left_out`, sorted
   by path), every file opted in is listed the same way (`WorktreeCopy::opted_in`) and every entry
-  that opted nothing in (a typo, a wrong folder) is named (`WorktreeCopy::opt_in_unmatched`). Grounding keeps its own, wider list out of prompts
+  that opted nothing in (a typo, a wrong folder) is named (`WorktreeCopy::opt_in_unmatched`). **A
+  manifest the weaker folder rule left out (#1004).** The product owner's ruling keeps failing
+  closed and makes the break easy to fix: when a phase fails and a file left out by a weaker
+  folder rule (`ExclusionRule::is_weak_folder_rule`: `FileInSecretNamedFolder`,
+  `FileInKeysFolder`) is a package manifest (`copy::is_package_manifest`: `PACKAGE_MANIFESTS`,
+  such as `Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`, or an extension of
+  `PACKAGE_MANIFEST_EXTENSIONS`, such as `.csproj`), `ContainerRunRecord::manifest_break_note`
+  says "The <phase> likely broke because the container's copy left out a package manifest: ...",
+  names every file that folder rule left out (not held to the 20 shown left-out lines) and names
+  the opt-in (`opt_in_files`, "and run again"). `check()` keeps that full note, redacted, in
+  `ContainerRunRecord::manifest_break_note`. The diagnostics and the warning in the log get
+  `manifest_break_summary`, the same note with at most `LEFT_OUT_LINES_SHOWN` (20) manifests and
+  20 other files named, then "and N more, all named in the run record" (`record::named`): pushed
+  last and bounded, so the 16 KiB diagnostics cap (`CheckOutcome::push_diagnostics` keeps the
+  tail) never cuts the "likely broke" sentence, the opt-in or the phase's own output, however many
+  files the folder rule left out (review round 1 on PR 1015). On the rerun `opted_in` lists every
+  file let back in. Lockfiles are not on the list, and a manifest below a strong `SecretFolder`
+  (`crates/secrets/Cargo.toml`) gets no note. Grounding keeps its own, wider list out of prompts
   (`grounding.rs`). Links are copied as links and never followed, so a link to a file outside the
   worktree copies nothing of it. The copy carries a marker file (`.camerata-copy-check`).
 - **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>
