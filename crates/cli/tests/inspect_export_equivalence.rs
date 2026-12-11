@@ -479,6 +479,19 @@ async fn the_cli_export_marks_the_escalation_line_again_so_a_held_security_row_i
     // An AI finding no rule grounds: a confidence, and a rule id the corpus does not hold.
     report.findings[0].rule_id = "AI-UNGROUNDED-DEFECT-1".to_string();
     report.findings[0].confidence = Some("high".to_string());
+    // A finished run compared the made-up id with the rule library (#742: an id with no decision
+    // at all holds the run). No rule fits, so the row stays uncited under its own id.
+    let mut fit = camerata_server::rule_fit::RuleFitBlock::default();
+    fit.set(camerata_server::rule_fit::RuleFitDecision {
+        invented_id: "AI-UNGROUNDED-DEFECT-1".to_string(),
+        outcome: camerata_server::rule_fit::FitOutcome::NoFit,
+        rule_id: String::new(),
+        reason: "no listed rule fits (test fixture)".to_string(),
+        by: camerata_server::rule_fit::FitBy::Engine,
+        model: String::new(),
+        effort: String::new(),
+    });
+    report.ledger.record_rule_fit(fit);
     camerata_server::inspections::backfill_site_keys(&mut report.findings);
     let mut tree = camerata_server::review_tree::build_tree(
         &mut report.findings,

@@ -8,11 +8,16 @@
 //!
 //! A letter the fold does not know cannot be read. It is kept as a placeholder, and the copy
 //! fails closed on it in two ways: [`could_hide_watched_word`] asks whether it could stand for a
-//! letter of a watched word (a swapped letter), and [`placeholder_variants`] gives the name with
-//! every placeholder removed (an inserted mark) and read as `.` or `-` (a separator), which the
-//! rules then read again (EM ruling round 1 on PR 949). A letter of a script with no Latin look-alikes (Chinese,
-//! Japanese, Korean, Arabic, Hebrew, the Indic scripts, Thai) only counts beside a letter the
-//! rules can read (`t口ken`), so a name written wholly in one of those scripts is copied.
+//! letter of a watched word (a swapped letter), and [`mixed_readings`] gives the name with each
+//! run of placeholders kept, removed (an inserted mark) or read as `.` or `-` (a separator), each
+//! run in a role of its own, which the rules then read again (EM ruling round 1 on PR 949;
+//! #1004). A letter of a script with no Latin look-alikes (Chinese, Japanese, Korean, Arabic,
+//! Hebrew, the Indic scripts, Thai) only counts beside a letter the rules can read (`t口ken`), so
+//! a name written wholly in one of those scripts is copied when it has up to six runs of
+//! unreadable characters (characters side by side) and fits [`MAX_READINGS`]. Above that the
+//! name cannot be read every way and is left out (fail closed, accepted on review round 1 of PR
+//! 1015): a long Russian or Greek name, or a name in one of those scripts with seven or more
+//! separated words, is left out as unsure and named in the run record, and a job can opt it in.
 
 /// A placeholder for a letter of a script with no Latin look-alikes.
 pub(super) const OTHER_SCRIPT: char = '\u{FFFC}';
@@ -53,6 +58,16 @@ pub(super) const COPY_MARKER_WORDS: &[&str] =
 pub(super) const KEY_OR_TOKEN_WORDS: &[&str] =
     &["key", "keys", "token", "tokens", "apikey", "apikeys"];
 
+/// The words that name a kind of key or token when they come right before `key`, `keys`, `token`
+/// or `tokens`, or are joined to it (`api_key`, `access_token`, `privatekey`; #1004).
+pub const KEY_QUALIFIERS: &[&str] = &[
+    "api", "access", "auth", "private", "deploy", "signing", "master", "refresh", "bearer",
+    "service", "account",
+];
+
+/// The key and token words a qualifier names a kind of (see [`KEY_QUALIFIERS`]).
+pub(super) const QUALIFIED_WORDS: &[&str] = &["key", "keys", "token", "tokens"];
+
 /// Environment names: a secret, key or token word beside one of these names per-environment
 /// config (`secrets-prod.js`, `prod-token.js`), not code about secrets. `test` is not one: it
 /// is a code role.
@@ -89,6 +104,41 @@ pub(super) fn fold(name: &str) -> String {
         }
     }
     out
+}
+
+/// `name` with a `-` put in at every camelCase word boundary, before any folding, or `None` when
+/// it has none (#1004): `prodSecrets` gives `prod-Secrets`, `privateKey` gives `private-Key`
+/// and an acronym before a word is split before the word's first letter (`AWSSecrets` gives
+/// `AWS-Secrets`). A boundary is a lower-case letter or a digit followed by an upper-case
+/// letter, or an upper-case letter followed by one that starts a lower-case word. Characters
+/// that show nothing are skipped when the neighbours are read, so a zero-width space cannot hide
+/// a boundary. The rules read both the name and this split name, because a split can also break
+/// up a name the rules know in any case (`.NetRc`).
+pub(super) fn split_camel(name: &str) -> Option<String> {
+    let chars: Vec<char> = name.chars().collect();
+    // The index of the next character that shows something, after `i`.
+    let next_shown = |i: usize| (i + 1..chars.len()).find(|j| !shows_nothing(chars[*j]));
+    let mut out = String::with_capacity(name.len() + 4);
+    let mut split = false;
+    let mut prev: Option<char> = None;
+    for (i, &c) in chars.iter().enumerate() {
+        if shows_nothing(c) {
+            out.push(c);
+            continue;
+        }
+        if c.is_uppercase() {
+            let after_lower = prev.is_some_and(|p| p.is_lowercase() || p.is_numeric());
+            let acronym_end = prev.is_some_and(char::is_uppercase)
+                && next_shown(i).is_some_and(|j| chars[j].is_lowercase());
+            if after_lower || acronym_end {
+                out.push('-');
+                split = true;
+            }
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    split.then_some(out)
 }
 
 /// Whether `folded` (from [`fold`]) has a letter the fold could not read in a place where it
@@ -150,11 +200,85 @@ pub(super) fn has_placeholder(folded: &str) -> bool {
     folded.contains([UNREAD, OTHER_SCRIPT])
 }
 
-/// The folded name with every placeholder removed, read as `.` and read as `-`, for a character
-/// the fold could not read that was inserted (a mark) or stands for a separator.
-pub(super) fn placeholder_variants(folded: &str) -> [String; 3] {
-    let with = |to: &str| folded.replace([UNREAD, OTHER_SCRIPT], to);
-    [with(""), with("."), with("-")]
+/// The most runs of placeholders [`mixed_readings`] reads every way. A name with more fails
+/// closed.
+pub(super) const MAX_PLACEHOLDER_RUNS: usize = 6;
+
+/// The most readings [`mixed_readings`] gives one name (six runs of up to two characters each
+/// always fit: 5 to the power of 6 is 15,625). A name that would need more fails closed.
+pub(super) const MAX_READINGS: usize = 16_384;
+
+/// Every reading of the folded name in which each run of placeholders (characters the fold could
+/// not read, side by side) plays one role of its own: kept (swapped letters, for
+/// [`could_hide_watched_word`]), removed (inserted marks), read as `.` or read as `-` (a
+/// separator), or, for a run of two or more, kept at every shorter length down to one (#1004,
+/// review round 1 on PR 1015): a run of two read as one character covers a swapped letter
+/// carrying a mark, in either order (`sec\u{13A1}\u{0483}ets.yml` reads `sec?ets.yml`), a run of
+/// three read as two covers two letters and a mark, and so on. A shortened run keeps its
+/// characters that may imitate a Latin letter first. Two unreadable characters in different
+/// runs and roles (`prod\u{2219}se\u{0483}crets.exs`, a separator and a mark) are read together
+/// this way. `None` when the name has more than [`MAX_PLACEHOLDER_RUNS`] runs or would need more
+/// than [`MAX_READINGS`] readings: it cannot be read every way, so the caller fails closed.
+pub(super) fn mixed_readings(folded: &str) -> Option<Vec<String>> {
+    // The name as text between runs: `texts[0] run texts[1] run ... texts[n]`.
+    let mut texts: Vec<String> = vec![String::new()];
+    let mut runs: Vec<Vec<char>> = Vec::new();
+    let mut in_run = false;
+    for c in folded.chars() {
+        let placeholder = c == UNREAD || c == OTHER_SCRIPT;
+        if placeholder && !in_run {
+            runs.push(Vec::new());
+        } else if !placeholder && in_run {
+            texts.push(String::new());
+        }
+        in_run = placeholder;
+        match (placeholder, runs.last_mut(), texts.last_mut()) {
+            (true, Some(run), _) => run.push(c),
+            (false, _, Some(text)) => text.push(c),
+            _ => {}
+        }
+    }
+    if in_run {
+        texts.push(String::new());
+    }
+    if runs.len() > MAX_PLACEHOLDER_RUNS {
+        return None;
+    }
+    // Each run's roles: kept whole, removed, `.`, `-`, then kept at each shorter length.
+    let roles: Vec<Vec<String>> = runs.iter().map(|run| run_roles(run)).collect();
+    let total = roles
+        .iter()
+        .try_fold(1usize, |total, r| total.checked_mul(r.len()))
+        .filter(|total| *total <= MAX_READINGS)?;
+    let mut readings = Vec::with_capacity(total);
+    for mut choice in 0..total {
+        let mut reading = texts[0].clone();
+        for (run_roles, text) in roles.iter().zip(&texts[1..]) {
+            reading.push_str(&run_roles[choice % run_roles.len()]);
+            choice /= run_roles.len();
+            reading.push_str(text);
+        }
+        readings.push(reading);
+    }
+    Some(readings)
+}
+
+/// The ways [`mixed_readings`] reads one run of placeholders: kept whole, removed, read as `.`,
+/// read as `-`, then kept at every shorter length from one less down to one, the placeholders
+/// that may imitate a Latin letter ([`UNREAD`]) kept first.
+fn run_roles(run: &[char]) -> Vec<String> {
+    let mut roles = vec![
+        run.iter().collect::<String>(),
+        String::new(),
+        ".".to_string(),
+        "-".to_string(),
+    ];
+    let mut unread_first: Vec<char> = run.to_vec();
+    unread_first.sort_by_key(|c| *c != UNREAD);
+    for len in (1..run.len()).rev() {
+        roles.push(unread_first[..len].iter().collect());
+    }
+    roles
 }
 
 /// Characters that show nothing in a file name: zero-width spaces and joiners, direction marks,

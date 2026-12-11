@@ -346,6 +346,67 @@ async fn the_import_summary_lists_the_limits_it_brought_in() {
     assert!(messages.iter().any(|m| m == IMPORT_SUMMARY), "{messages:?}");
 }
 
+/// #993: the stub answer for an older export that carried effort settings. The import ignored
+/// them and says so.
+fn imported_with_effort_left_out() -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "overwritten": false,
+        "project": { "id": "p-2", "name": "Acme copy", "repos": [] },
+        "limits": {
+            "brought_in": [],
+            "left_out": [],
+            "effort_left_out": true
+        }
+    })
+}
+
+/// #993: the real Projects page, the real Import button: an older export that carried effort
+/// settings gets the toast line saying they were not brought in and this machine's settings apply.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_import_of_a_file_with_effort_says_this_machines_effort_applies() {
+    use camerata_ui::platform::Script;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("export.json");
+    std::fs::write(
+        &file,
+        r#"{"name":"Acme copy","limits":{"tier_effort":{"opus":"low"}}}"#,
+    )
+    .unwrap();
+    crate::click_harness::dialog().script(Script {
+        files: [Some(file)].into(),
+        ..Script::default()
+    });
+
+    let server =
+        stub(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true}))).await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/import"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(imported_with_effort_left_out()))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(home);
+    let mut w = Wired::default();
+    w.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut w, 600).await;
+
+    click(&vdom, import_button(&w));
+    pump(&mut vdom, &mut w, 600).await;
+
+    let messages = toast_messages();
+    assert!(
+        messages.iter().any(|m| m
+            == "Imported. No limits brought in: every limit is at its default. Effort settings \
+                were not brought in: this machine's effort settings apply. Resolve the repo \
+                paths in the Rules view."),
+        "{messages:?}"
+    );
+}
+
 /// #877: an import that overwrites a project, confirmed in the modal, names every limit it
 /// changed on this machine, a row sent back to its default included.
 #[tokio::test(flavor = "current_thread")]
