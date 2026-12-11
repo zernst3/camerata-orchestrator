@@ -288,30 +288,68 @@ fn the_click_through_runner_installs_the_pinned_typst_the_exports_render_with() 
     );
 }
 
+/// The value of the top-level `NAME="value"` line of a shell script (one at the start of a line,
+/// as `scripts/ci-clean-container-inspection.sh` reads them with `grep -E '^TYPST_...='`).
+fn top_level_value(script: &str, name: &str) -> Option<String> {
+    script
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{name}=\"")))
+        .and_then(|v| v.strip_suffix('"'))
+        .map(str::to_string)
+}
+
 #[test]
 fn the_ci_typst_checksums_are_the_products_own_pins() {
     let root = workspace_root();
     let script = fs::read_to_string(root.join("scripts/ci-install-typst.sh")).unwrap();
     let pins = fs::read_to_string(root.join("crates/server/src/pinned_tools/pins.rs")).unwrap();
-    for target in [
-        "typst-x86_64-unknown-linux-musl",
-        "typst-aarch64-apple-darwin",
+    for (archive_var, sha_var) in [
+        ("TYPST_ARCHIVE", "TYPST_SHA256"),
+        ("TYPST_MAC_ARCHIVE", "TYPST_MAC_SHA256"),
     ] {
-        let in_script = script
-            .split(&format!("TYPST_TARGET=\"{target}\""))
-            .nth(1)
-            .and_then(|rest| rest.split("TYPST_SHA256=\"").nth(1))
-            .and_then(|rest| rest.split('"').next())
-            .unwrap_or_else(|| panic!("scripts/ci-install-typst.sh has no checksum for {target}"));
+        let archive = top_level_value(&script, archive_var)
+            .unwrap_or_else(|| panic!("scripts/ci-install-typst.sh sets no {archive_var}"));
+        let in_script = top_level_value(&script, sha_var)
+            .unwrap_or_else(|| panic!("scripts/ci-install-typst.sh sets no {sha_var}"));
         let in_pins = pins
-            .split(&format!("{target}.tar.xz\""))
+            .split(&format!("{archive}\""))
             .nth(1)
             .and_then(|rest| rest.split("sha256: \"").nth(1))
             .and_then(|rest| rest.split('"').next())
-            .unwrap_or_else(|| panic!("pins.rs has no pin for {target}"));
+            .unwrap_or_else(|| panic!("pins.rs has no pin for {archive}"));
         assert_eq!(
             in_script, in_pins,
-            "scripts/ci-install-typst.sh and the product's pin disagree on {target}"
+            "scripts/ci-install-typst.sh and the product's pin disagree on {archive}"
         );
     }
+}
+
+/// `scripts/ci-clean-container-inspection.sh` reads the Linux typst release (version, file name
+/// and checksum) from the top-level lines of `scripts/ci-install-typst.sh` by name. Moving them
+/// under a condition broke that job once (#1035): it stopped on an unbound variable.
+#[test]
+fn the_clean_container_job_still_finds_the_linux_typst_pin_by_name() {
+    let root = workspace_root();
+    let reader = fs::read_to_string(root.join("scripts/ci-clean-container-inspection.sh")).unwrap();
+    assert!(
+        reader.contains("grep -E '^TYPST_(VERSION|ARCHIVE|SHA256)=' scripts/ci-install-typst.sh"),
+        "scripts/ci-clean-container-inspection.sh no longer reads the pin this way: update this test"
+    );
+    let script = fs::read_to_string(root.join("scripts/ci-install-typst.sh")).unwrap();
+    for name in ["TYPST_VERSION", "TYPST_ARCHIVE", "TYPST_SHA256"] {
+        let count = script
+            .lines()
+            .filter(|l| l.starts_with(&format!("{name}=")))
+            .count();
+        assert_eq!(
+            count, 1,
+            "scripts/ci-install-typst.sh has {count} top-level {name}= lines; the clean container \
+             job reads exactly one"
+        );
+    }
+    assert_eq!(
+        top_level_value(&script, "TYPST_ARCHIVE").as_deref(),
+        Some("typst-x86_64-unknown-linux-musl.tar.xz"),
+        "the top-level TYPST_ARCHIVE is the Linux x64 release the clean container runs"
+    );
 }
