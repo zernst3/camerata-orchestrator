@@ -1658,12 +1658,16 @@ pub(crate) async fn list_saved_inspections(
     .await
     .unwrap_or_default();
     // A run imported into a project has its sessions on that project's inspection: the project's
-    // own "Delete source" reaches them, so the run offers no action of its own (#889).
+    // own "Delete source" reaches them, so the run offers no action of its own (#889), and there
+    // is nothing left to import (#906).
     let listed: Vec<_> = listed
         .into_iter()
         .map(|mut row| {
-            if row.can_delete_source && state.inspections.find_run(&row.id).is_some() {
+            if (row.can_delete_source || row.can_import)
+                && state.inspections.find_run(&row.id).is_some()
+            {
                 row.can_delete_source = false;
+                row.can_import = false;
             }
             row
         })
@@ -2095,6 +2099,9 @@ pub(crate) struct DeltaRetest {
     pub base_inspection_id: String,
     pub from_sha: String,
     pub to_sha: String,
+    /// #791: files that did not change and were read because they import a changed file (0 when
+    /// **Also read files that import a changed file** was not ticked). Stated on the cover.
+    pub importers_read: usize,
 }
 
 #[cfg(test)]

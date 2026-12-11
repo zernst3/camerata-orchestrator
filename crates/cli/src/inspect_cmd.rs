@@ -2599,6 +2599,7 @@ pub async fn resume_inspect_controlled(
              resumes runs started from the command line"
         )));
     }
+    repo_folders::refuse_repeatability_pass(&run_id, record.origin, "--resume")?;
     let mut args = repo_folders::saved_args(&run_id, &record.args)?;
     if let Some(export) = export {
         args.export = export;
@@ -2715,6 +2716,7 @@ pub async fn rerun_deterministic_inspect(
              reruns runs started from the command line"
         )));
     }
+    repo_folders::refuse_repeatability_pass(&run_id, record.origin, "--rerun-deterministic")?;
     let mut args = repo_folders::saved_args(&run_id, &record.args)?;
     if let Some(export) = export {
         args.export = export;

@@ -16,7 +16,9 @@
 //! - [`bridge`]: a site as the old [`FindingView`](crate::triage::FindingView), so the code
 //!   viewer and the stacked view (built for the flat Queue) open on a site of the tree.
 
+pub mod anchor;
 pub mod bridge;
+pub mod replaces;
 
 use std::collections::BTreeMap;
 
@@ -713,6 +715,9 @@ fn decision_request(
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
+        // The stale decision the reviewer saw on the row: the server records the link and
+        // refuses the decision if the row no longer has that one waiting (#798).
+        replaces: replaces::pending_stale_id(row),
         ruling_scope: None,
         scope: Scope::Site,
         key: row.site_key.clone(),

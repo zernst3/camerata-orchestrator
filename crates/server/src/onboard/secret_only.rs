@@ -173,6 +173,20 @@ pub fn search(
     used: &mut u64,
     budget: u64,
 ) -> SecretOnlyResult {
+    search_recording(root, repo, named, unnamed, used, budget, None)
+}
+
+/// [`search`], also recording every key value it finds into `values` (#924): each file is read
+/// once, for its rows and its values.
+pub fn search_recording(
+    root: &std::path::Path,
+    repo: &str,
+    named: &[SecretOnlyFile],
+    unnamed: &SecretOnlyTotals,
+    used: &mut u64,
+    budget: u64,
+    mut values: Option<&mut camerata_secrets::KeyValueSet>,
+) -> SecretOnlyResult {
     let mut out = SecretOnlyResult::default();
     out.totals.add(*unnamed);
     out.totals.ran = true;
@@ -197,6 +211,9 @@ pub fn search(
         match files::read_for_secret_search(root, &f.path) {
             SecretRead::Text(text) => {
                 slot.searched += 1;
+                if let Some(values) = values.as_deref_mut() {
+                    values.record_file(&f.path, &text, &format!("{repo}: {}", f.path));
+                }
                 out.findings
                     .extend(super::audit::secret_findings_in(repo, &f.path, &text));
             }

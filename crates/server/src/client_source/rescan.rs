@@ -30,6 +30,7 @@ use super::status::{deleted_record, project_and_repo, resolve_dir, source_status
 use super::Refusal;
 use crate::inspections::InspectionEntry;
 use crate::onboard::{Finding, ScanReport};
+use crate::reinspection::importers::{self, ImporterSearch};
 use crate::scan_cache::{content_fingerprint, ScanManifest, MANIFEST_VERSION};
 use crate::scan_ledger::RuleTier;
 use crate::AppState;
@@ -49,7 +50,39 @@ pub enum RescanOutcome {
         from_sha: String,
         to_sha: String,
         commits_newer: Option<u64>,
+        /// #791: what was also read because it imports a changed file. `None` when the request
+        /// did not tick **Also read files that import a changed file**.
+        importers: Option<ImportersRead>,
     },
+}
+
+/// What a "Rescan changes" request asks for beyond the changed files (#791). An empty body is
+/// the default: the changed files only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RescanRequest {
+    /// **Also read files that import a changed file**: off unless the request says so. A Fix
+    /// verification never sends it.
+    #[serde(default)]
+    pub read_importers: bool,
+}
+
+/// One file read because it imports a changed file, and the repository it is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoImporter {
+    pub repo: String,
+    pub importer: crate::reinspection::importers::Importer,
+}
+
+/// Every file a ticked rescan also read because it imports a changed file (#791).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportersRead {
+    /// How many files, across every repository.
+    pub files: usize,
+    /// Their counted lines.
+    pub lines: usize,
+    /// Each file, by repository then path.
+    pub list: Vec<RepoImporter>,
 }
 
 /// Every path named by `git diff --name-status -z -M` output: both sides of a rename or copy,
@@ -346,13 +379,34 @@ fn path_text(path: &gix::bstr::BStr) -> Result<String, String> {
         .map_err(|_| format!("a changed path is not UTF-8 text: {path}"))
 }
 
-/// Start the delta rescan for the project that owns `repo_param`. See the module docs.
+/// Start the delta rescan for the project that owns `repo_param`, reading the changed files
+/// only. See the module docs.
 pub async fn rescan_changes(
     state: &AppState,
     project_id: &str,
     repo_param: &str,
 ) -> Result<RescanOutcome, Refusal> {
+    rescan_changes_with(state, project_id, repo_param, &RescanRequest::default()).await
+}
+
+/// Start the delta rescan as `request` asks (#791). See the module docs.
+pub async fn rescan_changes_with(
+    state: &AppState,
+    project_id: &str,
+    repo_param: &str,
+    request: &RescanRequest,
+) -> Result<RescanOutcome, Refusal> {
     let (project, repo) = project_and_repo(state, project_id, repo_param)?;
+    // #791: the Importer files limit is read only when the box is ticked, so an unticked rescan
+    // is exactly what it was. A limit that cannot be read refuses by name.
+    let importer_limit = if request.read_importers {
+        let limits = project
+            .limits()
+            .map_err(|e| Refusal::conflict("limits_unreadable", format!("Cannot start: {e}")))?;
+        Some(limits.importer_files())
+    } else {
+        None
+    };
     if let Some(record) = deleted_record(state, &project.id, &repo) {
         return Err(source_deleted_refusal(&repo, &record.completed_at));
     }
@@ -408,6 +462,9 @@ pub async fn rescan_changes(
     let mut anything_differs = false;
     let mut requested: Option<(String, String, Option<u64>)> = None;
     let mut repo_names = Vec::new();
+    // #791: each repository's importer search, when the box is ticked and its changes could be
+    // listed (a repository rescanned in full reads every file anyway).
+    let mut searches: BTreeMap<String, ImporterSearch> = BTreeMap::new();
 
     // An unusable list refuses the delta with its reason: it must never run on zero files.
     let scan_scope = crate::onboard::scope::ScanScope::of_project(Some(&project)).map_err(|why| {
@@ -468,6 +525,7 @@ pub async fn rescan_changes(
             .map_err(|e| not_present_because(&name, &e.to_string()))?
             .files
         };
+        let listed = changed.is_ok();
         let changed: HashSet<String> = match changed {
             Ok(changed) => changed,
             Err(why) => {
@@ -479,11 +537,24 @@ pub async fn rescan_changes(
                 current.iter().map(|(path, _)| path.clone()).collect()
             }
         };
-        let delta = repo_delta(&name, &current, &changed, &entry);
+        // #791: ticked, the files that did not change and import a changed one are read too:
+        // they leave the carried set and are audited with the changed files.
+        let search = (importer_limit.is_some() && listed)
+            .then(|| importers::direct_importers(&current, &changed));
+        let read = match &search {
+            Some(search) => importers::widened(&changed, search),
+            None => changed.clone(),
+        };
+        let delta = repo_delta(&name, &current, &read, &entry);
         if !changed.is_empty() || head != inspected {
             anything_differs = true;
         }
-        changed_files += delta.changed;
+        let extra = search.as_ref().map_or(0, |s| s.importers.len());
+        changed_files += delta.changed - extra;
+        if let Some(search) = search {
+            notes.push(importers::repo_note(&name, &search));
+            searches.insert(name.clone(), search);
+        }
         prior.files.insert(name.clone(), delta.unchanged);
         prior.findings.extend(delta.carried);
         // H11: the carried findings come from this inspection, so the incremental run can say
@@ -507,6 +578,12 @@ pub async fn rescan_changes(
     let Some((from_sha, to_sha, commits_newer)) = requested else {
         return Err(no_inspection(&repo));
     };
+    // #791: past the Importer files limit nothing starts; the operator chose to read them all.
+    if let Some(limit) = importer_limit {
+        importers::within_limit(&searches, limit)
+            .map_err(|why| Refusal::conflict("importer_files_over_limit", why))?;
+    }
+    let importers_read = importer_limit.map(|_| importers_read(&searches));
     if !anything_differs {
         return Ok(RescanOutcome::NothingChanged);
     }
@@ -528,6 +605,7 @@ pub async fn rescan_changes(
                 base_inspection_id: entry.id.clone(),
                 from_sha: from_sha.clone(),
                 to_sha: to_sha.clone(),
+                importers_read: importers_read.as_ref().map_or(0, |read| read.files),
             }),
             resume_run: None,
             // The delta rescan carries no spend limit of its own yet (a follow-up of #564).
@@ -543,7 +621,43 @@ pub async fn rescan_changes(
         from_sha,
         to_sha,
         commits_newer,
+        importers: importers_read,
     })
+}
+
+/// Every repository's importers as one list, by repository then path.
+fn importers_read(searches: &BTreeMap<String, ImporterSearch>) -> ImportersRead {
+    let list: Vec<RepoImporter> = searches
+        .iter()
+        .flat_map(|(repo, search)| {
+            search.importers.iter().map(|importer| RepoImporter {
+                repo: repo.clone(),
+                importer: importer.clone(),
+            })
+        })
+        .collect();
+    ImportersRead {
+        files: list.len(),
+        lines: list.iter().map(|i| i.importer.lines).sum(),
+        list,
+    }
+}
+
+impl ImportersRead {
+    /// The response's `importers` object: the totals and each file with its reason.
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "files": self.files,
+            "lines": self.lines,
+            "list": self.list.iter().map(|i| serde_json::json!({
+                "repo": i.repo,
+                "path": i.importer.path,
+                "lines": i.importer.lines,
+                "reason": importers::IMPORTS_A_CHANGED_FILE,
+                "imports": i.importer.imports,
+            })).collect::<Vec<_>>(),
+        })
+    }
 }
 
 /// The scan the project's own settings describe: its selected rules (each with its directive and
@@ -595,12 +709,31 @@ fn not_present_because(repo: &str, why: &str) -> Refusal {
     )
 }
 
-/// `POST /api/projects/:id/repos/:repo/rescan-changes`.
+/// The request body: empty (as older callers send) is the default; anything else must read as a
+/// [`RescanRequest`], or the rescan refuses by name rather than run unticked (#791).
+fn read_request(body: &[u8]) -> Result<RescanRequest, Refusal> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(RescanRequest::default());
+    }
+    serde_json::from_slice(body).map_err(|e| {
+        Refusal::bad_request(
+            "bad_rescan_request",
+            format!("The rescan was not started: the request could not be read ({e})."),
+        )
+    })
+}
+
+/// `POST /api/projects/:id/repos/:repo/rescan-changes`, body `{ read_importers }` (optional).
 pub async fn rescan_changes_handler(
     State(state): State<AppState>,
     AxPath((id, repo)): AxPath<(String, String)>,
+    body: axum::body::Bytes,
 ) -> Response {
-    match rescan_changes(&state, &id, &repo).await {
+    let request = match read_request(&body) {
+        Ok(request) => request,
+        Err(refusal) => return refusal.into_response(),
+    };
+    match rescan_changes_with(&state, &id, &repo, &request).await {
         Err(refusal) => refusal.into_response(),
         Ok(RescanOutcome::NothingChanged) => Json(serde_json::json!({
             "ok": true,
@@ -614,6 +747,7 @@ pub async fn rescan_changes_handler(
             from_sha,
             to_sha,
             commits_newer,
+            importers,
         }) => Json(serde_json::json!({
             "ok": true,
             "job_id": job_id,
@@ -622,6 +756,7 @@ pub async fn rescan_changes_handler(
             "from_sha": from_sha,
             "to_sha": to_sha,
             "commits_newer": commits_newer,
+            "importers": importers.as_ref().map(ImportersRead::to_json),
         }))
         .into_response(),
     }

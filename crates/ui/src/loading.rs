@@ -486,7 +486,7 @@ mod tests {
     fn the_source_screen_rescan_holds_the_bombe() {
         assert!(spawn_body_starts_with_guard(
             include_str!("source_ui.rs"),
-            "match rescan_changes(&pid, &rp).await"
+            "match rescan_changes_with(&pid, &rp, read_importers()).await"
         ));
     }
 

@@ -62,6 +62,7 @@ fn report_of(rows: Vec<Finding>) -> ScanReport {
 
 fn req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        replaces: None,
         ruling_scope: None,
         scope: Scope::Site,
         key: key.to_string(),
@@ -252,11 +253,11 @@ async fn a_no_on_a_thrown_out_finding_restores_and_holds_it() {
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(req(
             &thrown_key,
             DecisionState::EngineRestored,
             "",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
@@ -265,11 +266,11 @@ async fn a_no_on_a_thrown_out_finding_restores_and_holds_it() {
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(req(
             "not\u{0}a\u{0}thrown\u{0}row",
             DecisionState::EngineRestored,
             "no such row",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
@@ -279,11 +280,11 @@ async fn a_no_on_a_thrown_out_finding_restores_and_holds_it() {
         &app,
         "POST",
         &uri,
-        Some(to_json(&PostDecisionsReq::Decide(req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(req(
             &thrown_key,
             DecisionState::EngineRestored,
             "a real problem: the query is built from input",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -442,11 +443,11 @@ async fn hold_set_is_the_only_hold_list() {
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &node,
             DecisionState::Confirmed,
             "the pattern is real",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -634,11 +635,11 @@ async fn confirmed_by_client_is_false_until_the_client_ack_route_is_called() {
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(req(
             &key,
             DecisionState::Ignored,
             "defense in depth only",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -792,11 +793,11 @@ async fn the_needed_me_route_answers_the_updated_record_and_refuses_what_it_cann
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(req(
             &key,
             DecisionState::Confirmed,
             "",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -999,7 +1000,7 @@ async fn a_rule_group_decision_covers_critical_and_unsure_rows_and_leaves_the_re
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(body))),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(body)))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
@@ -1047,11 +1048,11 @@ async fn a_rule_decision_still_leaves_critical_and_unsure_rows_out() {
         &app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(node_req(
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req(
             &rule,
             DecisionState::Confirmed,
             "the rule is real",
-        )))),
+        ))))),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{value}");
@@ -1128,7 +1129,7 @@ async fn post_decision(
         app,
         "POST",
         &format!("/api/projects/{pid}/decisions"),
-        Some(to_json(&PostDecisionsReq::Decide(body))),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(body)))),
     )
     .await
 }

@@ -216,6 +216,7 @@ async fn derive(
              rechecks runs started from the command line"
         )));
     }
+    super::repo_folders::refuse_repeatability_pass(&run_id, record.origin, "--recheck-saved")?;
     // #592: restored like a resume and a rerun, so a run saved with a relative repo folder is
     // refused rather than read against this process's current folder.
     let mut args = super::repo_folders::saved_args(&run_id, &record.args)?;

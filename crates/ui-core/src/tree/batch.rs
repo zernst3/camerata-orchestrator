@@ -374,6 +374,7 @@ pub fn decision_request(
         });
     }
     Ok(NewDecisionReq {
+        replaces: None,
         ruling_scope: plan.ruling_scope,
         scope: Scope::Node(plan.node.clone()),
         key: String::new(),
@@ -396,6 +397,7 @@ pub fn site_decision_request(
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
+        replaces: None,
         ruling_scope: None,
         scope: Scope::Site,
         key: key.to_string(),
@@ -481,6 +483,15 @@ impl TreeUndo {
             used: false,
             done: false,
         }
+    }
+
+    /// The bar with `note` after its words, when there is one: what the decision replaced
+    /// (#798), said at the moment it was recorded.
+    pub fn with_note(mut self, note: Option<String>) -> Self {
+        if let Some(note) = note {
+            self.message = format!("{} {note}", self.message);
+        }
+        self
     }
 
     /// Whole seconds left in the five second window at `now_ms`, or `None` once it has closed.
@@ -655,6 +666,7 @@ mod tests {
     fn merged(n: usize) -> SiteRow {
         let mut r = plain(n);
         r.decision = Some(DecisionView {
+            replaces: None,
             id: format!("dec-{n}"),
             state: DecisionState::MergedInto("repo\0other.ts\0fp\x000".to_string()),
             reason: "the same problem".to_string(),
