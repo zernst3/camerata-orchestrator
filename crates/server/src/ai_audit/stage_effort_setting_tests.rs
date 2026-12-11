@@ -94,7 +94,7 @@ async fn a_saved_scan_effort_reaches_the_scan_requests_and_their_cap() {
     let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
     let project = project_with_scan_effort(&state, serde_json::json!("max"));
     let controls = audit_req().run_controls_for_project(Some(&project));
-    // What both inspection starts (the job and the synchronous scan) run the inspection inside.
+    // What the inspection start (the app's scan job) runs the inspection inside.
     let efforts = crate::inspection_stage_efforts(Some(&project)).expect("readable");
 
     let repo = tempfile::tempdir().unwrap();
