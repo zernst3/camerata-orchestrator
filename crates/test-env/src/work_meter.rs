@@ -76,29 +76,37 @@ pub fn metered<R>(work: impl FnOnce() -> R) -> Metered<R> {
     })
 }
 
+/// The median count of five metered runs of `reference_units` reference units, one after another.
+/// One run can see the meter thread starved or favoured by the scheduler for its whole window; the
+/// median of five is the meter's own figure, not one window's luck.
+#[cfg(test)]
+fn median_units(reference_units: usize) -> u64 {
+    let mut runs: Vec<u64> = (0..5)
+        .map(|_| {
+            metered(|| {
+                for _ in 0..reference_units {
+                    black_box(reference_unit());
+                }
+            })
+            .units
+        })
+        .collect();
+    runs.sort_unstable();
+    runs[2]
+}
+
 #[test]
 fn the_meter_counts_more_units_for_more_work() {
-    // The same work twice over costs about twice the units: the count follows the work.
-    let once = metered(|| {
-        for _ in 0..40 {
-            black_box(reference_unit());
-        }
-    });
-    let twice = metered(|| {
-        for _ in 0..80 {
-            black_box(reference_unit());
-        }
-    });
+    // Four times the work costs about four times the units: the count follows the work. A single
+    // run of each at twice the work failed on a loaded CI runner (70 units for 40, 47 for 80, the
+    // meter thread starved in the second window), so each side is the median of five runs and the
+    // two sides are four times apart (#1021).
+    let once = median_units(40);
+    let four_times = median_units(160);
     assert!(
-        twice.units > once.units,
-        "{} units for 40, {} for 80",
-        once.units,
-        twice.units
+        four_times > once,
+        "{once} units for 40, {four_times} for 160 (medians of five runs)"
     );
     // Work of 40 reference units is not counted as nothing or as thousands.
-    assert!(
-        (4..=400).contains(&once.units),
-        "{} units for 40",
-        once.units
-    );
+    assert!((4..=400).contains(&once), "{once} units for 40");
 }

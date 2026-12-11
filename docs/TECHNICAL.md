@@ -12667,7 +12667,9 @@ same patterns; none keeps a wall time, and each new check fails on the regressio
   the Mac gate runs them.
 - `held_tree/tests.rs` (30,000 rows under 1.5 s): the work meter, which moved from the server's
   `review_view` to `camerata_test_env::work_meter` so the cockpit core shares it. The budget is
-  380 units (about 140 when quiet, 0.55 s; the old bound's 2.7 times headroom).
+  380 units (about 140 when quiet, 0.55 s; the old bound's 2.7 times headroom). The meter's own
+  self-test failed once on a loaded CI runner when it compared one run of 40 units with one of 80;
+  it now compares the medians of five runs of 40 and 160 units.
 - The operator stop `listener_tests.rs`: the window's arithmetic is proved by calling the
   listener's `listen` directly on a paused clock. A forced exit at the window's end is done within
   the window and gives its cancels exactly the time left (1 s, not the cancel's own 7 s); with no
