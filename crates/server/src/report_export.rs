@@ -1390,33 +1390,42 @@ pub fn build_report_json_with_counts(
         String,
         std::collections::HashSet<String>,
     > = std::collections::BTreeMap::new();
+    // A made-up id merged into another row counts under the library rule it was fitted to
+    // (#742), as its own rows do.
+    let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
+    let counted = |id: &str| -> String { fits.get(id).map_or(id, |lib| *lib).to_string() };
     for (f, _, _, _) in &code_findings {
+        let rule = crate::rule_fit::grouping_rule_id(f);
         matched_rule_ids_by_category
             .entry(category_for_finding(f, corpus))
             .or_default()
-            .insert(crate::rule_fit::grouping_rule_id(f).to_string());
-        // A row fitted to a library rule counts that rule in the rule's OWN area too, which is
-        // not the area of the finder's made-up name: the rule's clean count reads that area.
-        if let Some(lib) = crate::rule_fit::fitted_rule(f) {
+            .insert(rule.to_string());
+        // A library rule with a finding is counted in the rule's OWN area too, so its clean count
+        // there never says clean while Rules checked says it found a place. A fitted row already
+        // lives in that area (#742); a row whose category a reviewer edited lives in the edited
+        // area, and its rule is still found in its own (#742).
+        if corpus.is_some_and(|c| c.get_by_id(rule).is_some()) {
             matched_rule_ids_by_category
-                .entry(category_for(lib, corpus))
+                .entry(category_for(rule, corpus))
                 .or_default()
-                .insert(lib.to_string());
+                .insert(rule.to_string());
         }
         for also_id in &f.also_matches {
+            let also_id = counted(also_id);
             matched_rule_ids_by_category
-                .entry(category_for(also_id, corpus))
+                .entry(category_for(&also_id, corpus))
                 .or_default()
-                .insert(also_id.clone());
+                .insert(also_id);
         }
         // H6: a rule that survived only as an absorbed site (`also_locations`) fired just as
         // genuinely as one demoted into `also_matches`; counting it clean in its own category
         // was the same false statement one channel over.
         for site in &f.also_locations {
+            let site_rule = counted(&site.rule_id);
             matched_rule_ids_by_category
-                .entry(category_for(&site.rule_id, corpus))
+                .entry(category_for(&site_rule, corpus))
                 .or_default()
-                .insert(site.rule_id.clone());
+                .insert(site_rule);
         }
     }
     // The Fixes, the escalated places, the conventions and the problems by area of the reviewed
@@ -1553,14 +1562,15 @@ pub fn build_report_json_with_counts(
     let rule_ids_with_any_finding: std::collections::HashSet<String> = code_findings
         .iter()
         .flat_map(|(f, _, _, _)| {
+            // A made-up id merged into the row counts under the rule it was fitted to (#742).
             std::iter::once(crate::rule_fit::grouping_rule_id(f).to_string())
-                .chain(f.also_matches.iter().cloned())
-                .chain(f.also_locations.iter().map(|l| l.rule_id.clone()))
+                .chain(f.also_matches.iter().map(|id| counted(id)))
+                .chain(f.also_locations.iter().map(|l| counted(&l.rule_id)))
                 // A source collapsed into the row fired under its own rule at this place, and a
                 // row the review tree files under a rule's node is a problem in that rule's
                 // family (a tool's row the mapping assigns to the native rule): neither rule
                 // is clean.
-                .chain(f.flagged_by.iter().map(|b| b.rule_id.clone()))
+                .chain(f.flagged_by.iter().map(|b| counted(&b.rule_id)))
                 .chain(
                     f.group_path
                         .get(1)

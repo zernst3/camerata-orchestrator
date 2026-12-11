@@ -8,9 +8,10 @@
 use std::sync::{Arc, Mutex};
 
 use camerata_api_types::scheduler_entry::{
-    EntryState, SchedulerEntryView, DIALOG_AFTER_INTERVAL, DIALOG_COMMAND, DIALOG_INTRO,
-    DIFFERS_SENTENCE, INSTALL_ROUTE, NOT_INSTALLED_SENTENCE, NOT_MAC_SENTENCE,
-    PROGRAM_GONE_SENTENCE, REMOVE_QUESTION, REMOVE_ROUTE, ROUTE,
+    launchd_did_not_answer, EntryState, SchedulerEntryView, DIALOG_AFTER_INTERVAL, DIALOG_COMMAND,
+    DIALOG_INTRO, DIFFERS_SENTENCE, INSTALL_ROUTE, LAUNCHD_UNANSWERED_SENTENCE,
+    NOT_INSTALLED_SENTENCE, NOT_LOADED_SENTENCE, NOT_MAC_SENTENCE, PROGRAM_GONE_SENTENCE,
+    REMOVE_QUESTION, REMOVE_ROUTE, ROUTE,
 };
 use camerata_ui::platform::Call;
 use dioxus::prelude::*;
@@ -24,6 +25,8 @@ const LABEL: &str = "com.cantusworks.camerata.scheduler";
 const PATH: &str = "/Users/auditor/Library/LaunchAgents/com.cantusworks.camerata.scheduler.plist";
 const PROGRAM: &str = "/Applications/Camerata.app/Contents/MacOS/camerata";
 const LOG: &str = "/Users/auditor/Library/Logs/Camerata/schedule-run-due.log";
+/// Why launchd could not be asked, in the made-up payload.
+const LAUNCHCTL_TIMED_OUT: &str = "launchctl did not finish within 20 seconds";
 
 fn entry_text(program: &str) -> String {
     format!(
@@ -38,7 +41,9 @@ fn view(state: EntryState) -> SchedulerEntryView {
     let install = entry_text(PROGRAM);
     let on_disk = match state {
         EntryState::NotMac | EntryState::NotInstalled => None,
-        EntryState::Installed => Some(install.clone()),
+        EntryState::Installed | EntryState::NotLoaded | EntryState::LaunchdUnanswered => {
+            Some(install.clone())
+        }
         EntryState::ProgramGone => Some(entry_text("/Users/auditor/old/camerata")),
         EntryState::Differs => Some(install.replace("run-due", "run-every")),
     };
@@ -52,6 +57,8 @@ fn view(state: EntryState) -> SchedulerEntryView {
         cannot_build: None,
         on_disk_text: on_disk,
         read_error: None,
+        launchd_error: (state == EntryState::LaunchdUnanswered)
+            .then(|| launchd_did_not_answer(LAUNCHCTL_TIMED_OUT)),
         check_interval_minutes: 60,
         log_path: mac.then(|| LOG.to_string()),
     }
@@ -517,6 +524,62 @@ async fn an_out_of_date_entry_is_blocked_with_show_reinstall_and_remove() {
             )]
         );
     }
+}
+
+// ── launchd is not running the entry (#1002) ───────────────────────────────────────────────
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_entry_launchd_is_not_running_is_blocked_and_reinstall_sends_the_shown_text() {
+    let (server, held) = stub(view(EntryState::NotLoaded)).await;
+    let (mut m, _env) = open(&server).await;
+    let h = html(&m);
+    assert_eq!(text_of(&h, "scheduler-entry-status"), "Blocked");
+    assert_eq!(text_of(&h, "scheduler-entry-sentence"), NOT_LOADED_SENTENCE);
+    assert!(has_mark(&h, "scheduler-entry-show"));
+    assert!(has_mark(&h, "scheduler-entry-reinstall"));
+    assert!(has_mark(&h, "scheduler-entry-remove"));
+    assert!(!has_mark(&h, "scheduler-entry-install"));
+    assert!(!has_mark(&h, "scheduler-entry-launchd-error"));
+
+    // Reinstall opens the install dialog; nothing is sent until Install.
+    click(&mut m, "scheduler-entry-reinstall").await;
+    let h = html(&m);
+    assert!(h.contains(DIALOG_INTRO));
+    assert!(shows(&h, &entry_text(PROGRAM)));
+    assert!(posts(&held).is_empty());
+    click(&mut m, "scheduler-entry-confirm-install").await;
+    m.until("the row reads Installed", |h| {
+        h.contains("Installed. Checks every 60 minutes and at login.")
+    })
+    .await;
+    assert_eq!(text_of(&html(&m), "scheduler-entry-status"), "Pass");
+    assert_eq!(
+        posts(&held),
+        vec![(
+            INSTALL_ROUTE.to_string(),
+            json!({ "shown_text": entry_text(PROGRAM) })
+        )]
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_launchd_that_cannot_be_asked_is_blocked_and_says_why_under_the_row() {
+    let (server, _held) = stub(view(EntryState::LaunchdUnanswered)).await;
+    let (m, _env) = open(&server).await;
+    let h = html(&m);
+    assert_eq!(text_of(&h, "scheduler-entry-status"), "Blocked");
+    assert_eq!(
+        text_of(&h, "scheduler-entry-sentence"),
+        LAUNCHD_UNANSWERED_SENTENCE
+    );
+    assert_eq!(
+        text_of(&h, "scheduler-entry-launchd-error"),
+        launchd_did_not_answer(LAUNCHCTL_TIMED_OUT)
+    );
+    assert!(has_mark(&h, "scheduler-entry-reinstall"));
+    assert!(has_mark(&h, "scheduler-entry-remove"));
 }
 
 // ── Not a Mac ───────────────────────────────────────────────────────────────────────────────

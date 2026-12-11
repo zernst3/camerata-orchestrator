@@ -223,16 +223,25 @@ The other forms a secret takes stay out as well:
   token (`.keys`, `.api-keys`), whatever the file is called. Below any other folder whose name
   holds "secret" or "credential" (`secrets.d`, `secret_files`, `secret-store`), files with no
   source code extension stay out as unsure and source files are copied, so a folder about secrets
-  keeps its code. A folder whose name is not valid text cannot be checked, so its files stay out.
+  keeps its code. A plain folder named for keys (`keys`, `api-keys`, `signing_keys`) works the
+  same way: `keys/acme.json` and `keys/server.pem` stay out and `keys/mod.rs` is copied. A
+  `tokens` folder is copied, because design tokens (`tokens/colors.json`) are a build input, but
+  a file in it whose own name meets a rule (`tokens/api_token.txt`) still stays out. A folder
+  whose name is not valid text cannot be checked, so its files stay out.
 - **Key or token names.** A file with `key`, `keys`, `token`, `tokens`, `apikey` or `apikeys` as a
   word of its name and no source code extension (`api_key.sh`, `deploy-token.sh`, a bare `token`,
   `service-account-key.json`). A source file with one of those words as a dotted part or beside an
   environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
-  `cache_key.rs` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
+  `cache_key.rs` are copied. A source file named for a kind of key or token stays out as unsure:
+  `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
+  `service` or `account` right before `key`, `keys`, `token` or `tokens`, or joined to it
+  (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`). A word after it is not a
+  qualifier, so `token_auth.py` and `token.service.ts` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
   `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
   `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
-  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`);
-  `.envoy.yml` is copied.
+  `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`),
+  direnv's `.envrc` (also with a suffix) and any file with the `env` extension (`prod.env`,
+  `app.env`); `.envoy.yml`, `env.ts` and `README.env.md` are copied.
 - **Separators.** Every character that is not a letter or digit separates words as a dot does
   (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
   ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,
@@ -242,15 +251,28 @@ The other forms a secret takes stay out as well:
   `development`, `staging`, `stage`, `local`, `live`, `qa`, `uat`, `preprod`, `sandbox`), stays out
   as unsure. A name that starts with the word, holds it in the middle or has a `test`, `spec` or
   `service` word is copied (`secret-store.ts`, `test_secret_rotation.py`, `test_credentials.py`).
+  A change of letter case inside a name separates words too, so `prodSecrets.js`, `AWSSecrets.js`
+  and `privateKey.txt` stay out like `prod-secrets.js` and `private-key.txt`, and `SecretsManager.ts`
+  is copied. This also leaves out source files named for a kind of key or token, or for a local
+  one, in camelCase: `AuthTokenService.ts` and `localStorageKeys.ts` stay out as unsure and can be
+  opted in. A route folder named `[secret]` (Next.js or SvelteKit) is a secret folder.
 - **Look-alike letters.** Names are read in lower case with look-alike letters read as the
   letters they imitate (a Cyrillic `е`, a Greek `ο`, fullwidth, mathematical and accented letters)
   and invisible characters dropped, so `sеcrets.yml` with a Cyrillic `е` stays out like
   `secrets.yml`. A character the rules cannot read leaves the file out as unsure when it could
   hide a name the rules leave out: as a swapped letter of a watched word (`secret`, `credential`,
   `key`, `token`, `env`, `ssh`, `gnupg`, `aws` and the key file names), as an added mark or as a
-  separator (read removed, as a dot and as a hyphen). A name written in Chinese, Japanese,
+  separator (read removed, as a dot and as a hyphen). When a name has more than one such
+  character, each group of them side by side is read in each role on its own, and a group of two
+  or more is also read as fewer letters (a look-alike letter carrying a mark), so a separator
+  look-alike and an added mark in the same name (`prod∙se҃crets.exs`) and a look-alike letter
+  with a mark on it (`secᎡ҃ets.yml`) still leave it out. A name written in Chinese, Japanese,
   Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
-  rule.
+  rule, for up to six runs of unreadable characters (characters side by side) whose readings
+  number at most 16,384 (longer runs need more readings, so five runs of four characters are
+  already past it). Above that the name cannot be read every way and is left out as unsure: a long Russian or Greek name, or a
+  name in one of those scripts with seven or more separated words, stays out, is named in the run
+  record and can be opted in.
 - **Hard links.** A file with more than one name stays out, because its other name may be a
   secret file inside or outside the repository.
 
@@ -258,7 +280,13 @@ A job can opt a named left-out file back
 in, for a private registry or a test fixture that really needs it (a file below a secret folder is
 named by its path, or by its bare name at any depth). The run record names every file
 left out and the rule that matched, every file opted in, every opt-in entry that matched nothing
-and the container command with the engine version it reported; when a step fails the agent is told which files were left out. A
+and the container command with the engine version it reported; when a step fails the agent is told which files were left out. If
+a package manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml` and the like) was left
+out because its folder's name holds "secret", "credential" or "key", the copy still leaves it out,
+but when a step then fails the run says plainly that the step likely broke because of it, names
+the files that folder rule left out (the first 20, then how many more) and says to add their paths
+to the job's opt-in files (`opt_in_files`) and run again. The run record keeps the message with
+every one of those files named and, on the rerun, lists every file let back in. A
 client test that needs a `.env.test` file must create it itself. Before anything is copied, the
 container command must answer with a container engine's version: a command that only exits
 cleanly (`true`, `echo`) is refused with "not a container engine".
@@ -462,7 +490,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    draws the same line, with **Resolve…** in place of **Select existing clone...**. Picking the root
    follows the rules above, so it asks first when another project has the repository, and the
    project is no longer paused once it is saved. Until it is resolved an inspection of that
-   repository is refused with a sentence that names the root; with **allow partial** the report
+   repository is refused with a sentence that names the root (`camerata inspect --repo` on a
+   subfolder refuses the same way, naming the root); with **allow partial** the report
    lists the repository as not inspected, for the same reason. A saved folder inside a different
    repository is not offered that repository's root: it says the folder is a different repo and
    names that repository's origin.
@@ -2199,7 +2228,7 @@ would be refused, with the reason shown in the panel:
 Changing a run choice (the checks, the mode, Full inspection, the spend limit or Deep) closes the
 pre-flight, so the inspection sent is always the one the pre-flight was shown for; press Inspect again.
 **Back** closes it without sending anything. The server makes the same two checks when a start reaches
-it (`POST /api/onboard/audit/start`, and the synchronous `POST /api/onboard/audit`), so a start from
+it (`POST /api/onboard/audit/start`, the only scan start), so a start from
 any client is refused the same way. The pre-flight itself is `POST /api/onboard/plan`, with the same
 body as a start.
 
@@ -2491,6 +2520,8 @@ of these:
 | Pass | Installed. Checks every 60 minutes and at login. | **Show entry**, **Remove** |
 | Blocked | The entry points at a Camerata program that is no longer there. | **Show entry**, **Reinstall**, **Remove** |
 | Blocked | The entry differs from what Camerata installs. | **Show entry**, **Reinstall**, **Remove** |
+| Blocked | The entry file is there but launchd is not running it, so scheduled inspections run only while Camerata is open. | **Show entry**, **Reinstall**, **Remove** |
+| Blocked | Camerata could not ask launchd whether it is running the entry. | **Show entry**, **Reinstall**, **Remove** |
 | Not available | Scheduling when the app is closed is available on the Mac only. | none |
 
 The entry is one per Mac, not one per project, so every project shows the same row.
@@ -2516,7 +2547,10 @@ would run nothing.
 
 If you opened Camerata straight from your Downloads folder or a disk image, macOS may run it from a
 temporary copy that is gone once the app quits. **Install** is then refused and asks you to move
-Camerata to Applications and open it from there.
+Camerata to Applications and open it from there. The same goes for a Camerata opened from a disk
+image or another disk under `/Volumes`: the entry would point at nothing once that disk is
+ejected, so **Install** says "Camerata is running from a disk image or another disk under /Volumes"
+and asks you to move it to Applications.
 
 **Reinstall** can take up to a minute if a scheduled inspection is running at that moment: the old
 entry is stopped first.
@@ -2533,6 +2567,13 @@ read.
 **Out of date.** When the entry runs a Camerata program that is no longer there (the app moved or
 was deleted), or its text is not what this Camerata installs, the row is Blocked. **Show entry**
 shows what is on disk; **Reinstall** opens the install dialog with the current text.
+
+**Not running.** Each time you open the view, Camerata also asks launchd whether it is running the
+entry, so the row never says Installed just because the file is there. If launchd has let it go
+(it was unloaded with `launchctl`, or launchd refused it at login), the row is Blocked with "The
+entry file is there but launchd is not running it"; **Reinstall** registers it again. If launchd
+does not answer, the row is Blocked with "Camerata could not ask launchd whether it is running the
+entry." and launchd's reason under it; open the view again to ask again.
 
 The other Schedule health checks (the API key, read access, the spend limit, last checked and next
 due) come with the schedule health story.
@@ -4208,6 +4249,19 @@ name it.
 The saved `--export` is kept as typed: a resume from another folder with no `--export` writes the
 package relative to the folder it runs in, so give `--export` as a full path or again on the resume.
 
+**`--repo` must be the repository's own folder, never a folder inside it.** git reads a subfolder
+(`src/api` inside a clone of `acme/widgets`, say) as the whole repository, so an inspection of it
+would read files outside the folder you named. `camerata inspect --repo /work/acme-widgets/src/api`
+therefore refuses before anything is sent to a model, exits nonzero and names the root: "--repo
+/work/acme-widgets/src/api is inside the repository at /work/acme-widgets, not its root. Run again
+with --repo /work/acme-widgets". It is checked before your API key is looked up, so the refusal
+names the root even with no key saved. `--plan-only`, a resume, a rerun and a recheck refuse the
+same way, and so do `camerata repeatability --repo` and `camerata count` ("Run again with camerata
+count /work/acme-widgets").
+The app agrees: a project whose saved folder is a subfolder is paused until it is linked to the
+root (see the repository folder rules). Inspecting one package of a larger repository on its own is
+not offered yet.
+
 A client export is written only when every part is complete. While a part has failed or has not
 run, the export is refused (nothing is written) and the run stays resumable. `--internal` still
 writes an export, marked INTERNAL INCOMPLETE, unless the run stopped for an outage: then nothing
@@ -4351,8 +4405,9 @@ the library, but only on a **genuine fit**: the finding is what that rule descri
 - **A fit.** The findings under that name move under the library rule and group with its Fixes. The
   workbook and the tickets name and count them under that rule too: the Rule and Rules columns show
   the library rule, a Fix lists it once and "N of M rules" counts it once. Each finding keeps its own
-  name (shown as detail in its Rule ids cell, "filed by the finder as" that name), wording and
-  decisions; the reason for the fit is recorded on it.
+  name (shown as detail in its Rule ids cell, "filed by the finder as" that name, also on All source
+  rows and Ruled out), wording and decisions; the reason for the fit is recorded on it. It sits in
+  the library rule's area and cites the rule's standard, unless a reviewer changed its area.
 - **No fit.** The findings stay exactly as found. Camerata never merges two made-up names because
   they look alike and never sweeps them into a catch-all group.
 - **Rule candidates.** Every name with no fit is a rule candidate: a possible new rule for the
@@ -4380,7 +4435,10 @@ the model it asks on, and every later recheck uses it.
 In a new inspection both steps run on their own, before the group reviewer. If a judge call fails or
 its answer cannot be read, those names are marked **not judged**: nothing is guessed and the findings
 stay as found. A name not judged holds the run, however it came about (a failed call, a recheck
-without the flag, a run saved before rule fit existed): the run is incomplete, its status and the
+without the flag, a run saved before rule fit existed, an inspection stored in the app before rule
+fit, a run with no rule library): a name with no decision at all counts as not judged. A name that
+is left only as a place merged into another finding is compared too, and once it fits, that place
+counts under the library rule. When the name holds the run, the run is incomplete, its status and the
 report say "N problem name(s) the finder made up were not compared with the rule library" and name
 the way on, an internal export is marked incomplete, and a client export is refused. A failed
 call is also a failed part, so the failure report names it ("rule fit"). The way on depends on where
@@ -4390,7 +4448,19 @@ not judged, and only those. The recheck below refuses an inspection run from the
 inspection run from the command line, run the recheck below with `--judge-rule-fits`: it asks about
 the names left not judged, and only those. `camerata run import`
 of a run saved before rule fit existed records its names not judged, so the app reads the inspection
-as held until such a recheck.
+as held until such a recheck. An inspection stored before rule fit existed does not say where it ran,
+so its reason names both ways, each for its kind of inspection.
+
+Three cases never hold the run for a name with no decision. A library rule whose id starts with
+`AI-` (such as `AI-APP-NO-BROWSER-PROVIDER-CALLS-1`) is a rule of the library, not a made-up name,
+so an inspection with no AI review is never held for it. An inspection stopped before rule fit (by
+the spend limit, an outage or a repository it could not inspect) is already held by what stopped
+it; the resume compares the names when it finishes, so no recheck is named for it. A finding you
+added with a name of your own is shown under that name and does not hold the run: a recheck reads
+the stored run and would never see it. A rule id you edited does not hold the run for that row's own
+name either, but the places merged into the row keep the names the finder gave them, so a made-up
+name among them still holds the run until a recheck compares it, even when you gave the row that
+same name.
 
 On a saved run, use the recheck:
 
@@ -5050,8 +5120,11 @@ one that is not a whole number, refuses the whole import with the field, the val
 for example "The Agents at once in this import is 40, which is outside 1 to 32. Nothing was
 imported. Fix the value in the file and import again." Nothing is created or overwritten, and the
 value is never clamped. A file that names a limit this version of Camerata does not know is
-refused the same way. The effort settings do not travel: a project an import creates starts with
-them at their defaults, and an overwrite keeps its own.
+refused the same way. The effort settings do not travel: an export does not write them, and an
+older export that still carries them imports normally with them ignored. A project an import
+creates starts with them at their defaults, and an overwrite keeps its own. When the file carried
+effort settings the toast after the import says so in one line: "Effort settings were not brought
+in: this machine's effort settings apply."
 
 The toast after an import that creates a project lists the limits it brought in, each with its
 value, for example "Imported. Limits brought in: Agents at once 2 runs, Loop guard 4 passes.
