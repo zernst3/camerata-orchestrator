@@ -96,7 +96,12 @@ fn ticking_the_box_asks_the_rescan_for_importers_and_its_header_says_so() {
         ".toast-msg",
         "plus 0 files that import a changed file (0 lines)",
     );
-    let header = stack.text(".toast-msg");
+    // Other toasts can be up at the same time (the GitHub notice on a fresh app), so read the
+    // toast that carries the rescan's header, not the first one on the page.
+    let header = stack.js_string(
+        "(Array.from(document.querySelectorAll('.toast-msg')).map(e => e.innerText.trim()) \
+         .find(t => t.includes('files that import a changed file')) || '')",
+    );
     assert!(
         header.starts_with("Delta retest of changes since "),
         "{header}"
