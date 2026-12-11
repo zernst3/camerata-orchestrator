@@ -3690,8 +3690,8 @@ pub(crate) async fn start_audit_job(
                 )
                 .await;
             }
-            // The tool causes, the dependency rows and the Not reviewed rows (#937), the same last
-            // steps the synchronous route takes.
+            // The tool causes, the dependency rows and the Not reviewed rows (#937): the job's last
+            // steps, in one function (`settle_for_the_app`).
             report.settle_for_the_app(corpus.as_ref(), &sources);
 
             // #791: a re-inspection that also read the files importing a changed file says how

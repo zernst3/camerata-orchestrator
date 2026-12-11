@@ -5668,7 +5668,7 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   the duplicate check and a reviewer's ruling change how many findings sit under the rule after
   the preview pass writes the row, so `ScanReport::restate_not_reviewed_rows`
   (`onboard/not_reviewed_rows.rs`) writes every such ledger row and disclosure again from the
-  rows, with `not_reviewed_row_for_final_rows`: at the end of both app engine paths (the report
+  rows, with `not_reviewed_row_for_final_rows`: at the end of the app engine path (the report
   the app's scan screen shows, which it gets before any seal), at the seal and in the reviewer overlay
   (`report_export/overlay.rs`, after every ruling and merge, and again for an older client's
   dispositions), which every export and the review screen read. A row counts under the rule as
@@ -5683,10 +5683,10 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   share one text with their findings added up (`gap_reason`: two repositories with one finding
   each read the plural), and a row of no single repository counts every repository's findings
   once, never beside their own rows (`other_check_findings`) (`tests/other_check_row_text_final.rs`).
-  Both app engine paths (`onboard_audit_in_run` and `start_audit_job`) end with one function,
+  The app's engine path (`start_audit_job`, the one app path since #829) ends with one function,
   `ScanReport::settle_for_the_app` (the tool causes, the dependency scopes and upgrade groups,
-  then the restate), so the two cannot drift; a test reads `lib.rs` for exactly two calls and no
-  step of it called on its own. A resume builds its report afresh from the run's stored replies,
+  then the restate); a test reads `lib.rs` for exactly one call and no step of it called on its
+  own. A resume builds its report afresh from the run's stored replies,
   so no saved disclosure is carried into a run that writes it again; were one carried with an
   earlier count, the restate makes it the same as the new line, and it drops the copy so the
   banner and the PDF list it once. The stderr stop line (`inspect_cmd::outage_stop_line`)
