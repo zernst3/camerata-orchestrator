@@ -9334,7 +9334,7 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 
 **What it is.** The `ai-app` rules the code settles on its own, today, without the AI surface map: a named switch in an SDK's options, a call shape, a keyword argument. They live in `crates/checks/src/ai_app/patterns/`, beside the map, and each is an ordinary `ArchChecker`. `patterns::checkers()` lists them, one line per rule, and `all_checkers()` takes that list whole, so a new pattern rule (#372, #373, #379, #383 next) adds its file and one line there and never edits `arch_checker.rs`. Like every checker, a pattern checker's findings count only where the repo selected its rule, and `ai-app` rules are listed for every repo and recommended where stack detection found an AI library (#370).
 
-**The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. A file the highlighter cannot read within its limits (time, line length and nesting depth) gives no view. `patterns::runtime` decides where a file runs and answers with the map's own `Fact<Runtime>` (the decision, per package, is in 6z1). The call context extractor (#786) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
+**The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. A file the highlighter cannot read within its limits (time, line length and nesting depth) gives no view. Coverage note (#1009, open for the product owner): a real file whose highlight runs past the 250 ms budget, on a slow or busy machine, is skipped by every AI pattern rule like any other unreadable file. In this crate's own tests `CodeView::new` reads within a 10 minute budget instead (`VIEW_BUDGET`), so a test about what a rule reads never depends on the machine's load; `CodeView::with_budget` proves the budget path alone (a zero budget gives `Skipped` and no view). `patterns::runtime` decides where a file runs and answers with the map's own `Fact<Runtime>` (the decision, per package, is in 6z1). The call context extractor (#786) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
 
 **`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` key at the top level of one of the call's options objects (#839): an argument that is an object literal or a same-file binding an argument names whose initializer is one (the name bare or cast: `request as AxiosRequestConfig`, `request satisfies AxiosRequestConfig` and `request!` name `request`, PR 950 round 1), with the bindings spread at the top level of either (`{ ...defaults, headers }`), each one step. A provider URL in the body of a call to the app's own endpoint is not a host, and neither is a key named `url` or `baseURL` nested in the body, a header or a helper's argument (`body: JSON.stringify({ url: .. })`). An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer for the auth header, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, OWASP LLM02:2025 and LLM10:2025, CWE-522) were confirmed against their published pages on 2026-12-06.
 
@@ -12734,17 +12734,49 @@ Anthropic calls. `api_base_tests.rs` holds the guard to it: no production source
 address. `openrouter_url(`, `OPENROUTER_API_BASE`, `openai_url(` and `OPENAI_API_BASE` are send
 markers in the model input guard, as the Anthropic builder is.
 
-**Timing in the shared suite (#704, #629).** The gate runs on busy machines (a 16 GB Mac at load
-30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as much
-as what the code costs. The wall-clock bound test of the command line transport and the two 30,000
-site tests no longer hold code to a fixed wall time or race a real timer against a process they
-started. New tests follow the three patterns below. A loose watchdog far above the expected time,
-which only stops a hang, is allowed (the 120 s bounds in `ai_only_tool_set_tests.rs` and
-`intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a 300 ms probe deadline in the two
-`probe_deadline_tests.rs`). The remaining tight wall-time checks are not converted yet and are
-tracked in #994: `highlight.rs` (1 s, 1 s and 5 s), `inspect_operator_stop_e2e.rs` (5 s),
-`key_material_round2.rs` (5 s) and `claude_version.rs` (a real 1 s timer against a started process,
-under 10 s). The three patterns:
+**Timing in the shared suite (#704, #629, #994).** The gate runs on busy machines (a 16 GB Mac at
+load 30 to 110, shared CI runners), where a wall time measures how long a test waited for a core as
+much as what the code costs. New tests follow the three patterns below. A loose watchdog far above
+the expected time, which only stops a hang, is allowed (the 120 s bounds in
+`ai_only_tool_set_tests.rs` and `intel_refusal_tests.rs`, the 10 s and 20 s watchdogs over a
+300 ms probe deadline in the two `probe_deadline_tests.rs`, and the #994 watchdogs below). The
+checks #704, #629 and #994 named are converted. Tight wall-time checks remain elsewhere and are
+tracked in #1021, among them `key_reader.rs` and `cli_system_prompt_tests.rs` (under 6 s against a
+process the test started), `stream_tests.rs` (under 3 s), `rate_limit.rs` (four under 50 ms),
+`held_tree/tests.rs` (30,000 rows under 1.5 s), the operator stop `listener_tests.rs` and
+`inspect_stop_signal_e2e.rs` (under 10.5 s), `clickthrough/app_server.rs` (under 2 s), and the
+assertions of `Highlighted` at the 250 ms default budget in `highlight.rs`
+(`every_language_yields_keyword_string_and_comment_spans`) and `onboard/source_file.rs`. The #994
+conversions:
+
+- `highlight.rs`: "skipped quickly" (two 1 s bounds) is a work count. A per-thread count of
+  tree-sitter parses (test builds only) shows the structural guard skips deep nesting and a
+  multi-megabyte line before any parse, and the test of ordinary code shows the count counts a real
+  parse; it now reads within a 600 s budget, since its subject is the guards, not the budget. The
+  watchdog cancel test proves the flag did the stopping: a per-thread count (test builds only) of
+  highlights tree-sitter abandoned with its cancel error while the flag was set. Time could not
+  tell: without the flag the result is still `OverBudget`, from the event loop's clock check once
+  the parse is done, and the mutant that passes no flag finished the test in 0.90 s, inside both
+  the old 5 s bound and the 60 s watchdog the test keeps only as a hang stop.
+- `key_material_round2.rs`: "scanned in linear time" (5 s) is a work count. The bytes the wallet key
+  scan reads around each 64-hex run are summed and held to the three window caps per run, counted
+  before the scan runs, so a quadratic scan fails at the count instead of running long.
+- `claude_version.rs`: the hung `--version` test no longer races a real 1 s timer against the
+  stand-in it started. The probe takes what gives up on it (`read_version_until`): the timer in
+  production, and in the test the event of the stand-in writing its pid. "Given up on, not waited
+  out" is proved by order (a waited-out `sleep 60` ends with no version, not "did not answer"), and
+  "killed" is polled under a 60 s watchdog. The production timer has its own test whose outcome does
+  not depend on how fast the stand-in starts.
+- `inspect_operator_stop_e2e.rs`: the 5 s stop bound is a 120 s watchdog over the stopped run.
+  What the bound caught is proved two other ways. That the stop did not wait out a cancel
+  (`CANCEL_TIMEOUT`) is proved by order: a cancel that ran out lists its batch in the report's
+  `not_canceled`, which the tests assert. That it did not wait out the drain (`STOP_DRAIN`) with
+  no submit on its way adds nothing to the report, so it is proved on a paused clock in
+  `operator_stop_tests.rs` (`a_stop_with_no_submit_on_its_way_does_not_wait_out_the_drain`): time
+  moves only when every task sleeps, so a stop that waited out the drain ends exactly `STOP_DRAIN`
+  after the signal.
+
+The three patterns:
 
 - **An ordering proof** when the test is about what happens when a bound passes. The command line
   transport's wall-clock bound is `tokio::time::timeout` in production; a test can put its own
@@ -12772,7 +12804,13 @@ under 10 s). The three patterns:
 
 Under induced load (16 busy loops on 4 cores, the test process at a lower priority) the old tests
 failed with the symptoms seen on the gate and the new ones passed; each new check still fails when
-the behaviour it guards is broken (`docs/MUTATION_TESTING.md`, the #704 and #629 row).
+the behaviour it guards is broken (`docs/MUTATION_TESTING.md`, the #704 and #629 row). The #994
+checks were proved by mutation (the #994 row there): with the structural guard off, both highlight skip
+tests fail at the parse count; with no cancel flag passed to tree-sitter, the watchdog cancel test
+fails at the flag count in 0.90 s; with the wallet scan's prefix cap removed, the long-line test
+fails at the byte count (8.2 GB read against 449 bytes a run) in under a second; with
+`kill_on_drop` off, the hung `--version` test fails with the child still running; with the drain
+loop waiting for the run alone, the paused-clock drain test fails with 7 s waited.
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
