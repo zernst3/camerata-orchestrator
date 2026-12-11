@@ -16,6 +16,11 @@ use super::backfill::{self, BackfillSource, SavedExclusions};
 use super::KeyValueRecord;
 use crate::AppState;
 
+/// Why an earlier inspection's refusal offers no check, in place of the way out.
+pub const EARLIER_HAS_NO_CHECK: &str =
+    "The key-value check covers only the latest inspection of a \
+     project, so this earlier one cannot be checked and its exports stay refused.";
+
 /// The route the action posts to, for `project_id`.
 pub fn route_for(project_id: &str) -> String {
     format!("/api/projects/{project_id}/key-value-check")
@@ -26,8 +31,33 @@ pub fn route_for(project_id: &str) -> String {
 /// label, route } }`. `None` when the record can be checked against (the export goes on, and the
 /// sweep still refuses a file that holds a found value). Every export route asks this first, so
 /// the refusal is the same sentence and the same offer whichever export was tried.
-pub(crate) fn refuse_unrecorded(project_id: &str, record: &KeyValueRecord) -> Option<Response> {
+///
+/// `earlier` is an earlier inspection opened by its id (#790), whose triage log may be exported:
+/// the check makes the record of the latest inspection only, so an earlier one is offered no
+/// check, and its sentence says why in place of the way out.
+pub(crate) fn refuse_unrecorded(
+    project_id: &str,
+    record: &KeyValueRecord,
+    earlier: bool,
+) -> Option<Response> {
     let why = record.for_export().err()?;
+    if earlier {
+        let what = why
+            .strip_suffix(super::KEY_VALUE_CHECK_WAY_OUT)
+            .unwrap_or(&why)
+            .trim_end();
+        return Some(
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(serde_json::json!({
+                    "ok": false,
+                    "gate": "key_values",
+                    "message": format!("{what} {EARLIER_HAS_NO_CHECK}"),
+                })),
+            )
+                .into_response(),
+        );
+    }
     Some(
         (
             StatusCode::UNPROCESSABLE_ENTITY,

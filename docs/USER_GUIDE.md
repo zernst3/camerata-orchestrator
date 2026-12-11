@@ -3980,6 +3980,9 @@ When it succeeds it says so; export again and the export goes ahead. If the chec
 a file of the export still quotes, that export is refused as for any inspection, naming the file and
 the line and never the key. The record notes that it was made by this check, and when.
 
+The check covers the latest inspection of a project only. An earlier inspection opened by its id
+shows the refusal without the button, and says so: its exports stay refused.
+
 ### The three artifacts have three different jobs
 
 - **The PDF is the summary.** It is a summary of 20 pages at most, written to be read by a person who will not open

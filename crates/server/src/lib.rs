@@ -4596,7 +4596,9 @@ async fn export_deep_report(
             .into_response();
     };
     // #1005: a report with no readable key-value record offers the check that makes one.
-    if let Some(refused) = crate::key_values::check_route::refuse_unrecorded(&id, &key_values) {
+    if let Some(refused) =
+        crate::key_values::check_route::refuse_unrecorded(&id, &key_values, false)
+    {
         return refused;
     }
 
@@ -4666,10 +4668,13 @@ async fn export_triage_log(
         )
             .into_response();
     };
-    // #1005: an inspection with no readable key-value record offers the check that makes one.
-    if let Some(refused) =
-        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values())
-    {
+    // #1005: an inspection with no readable key-value record offers the check that makes one;
+    // an earlier inspection (#790) is offered none, as the check reads the latest only.
+    if let Some(refused) = crate::key_values::check_route::refuse_unrecorded(
+        &id,
+        report.ledger.key_values(),
+        earlier_id.is_some(),
+    ) {
         return refused;
     }
     let report = report.seal_with_restored(&crate::decisions::restored_keys_of(
@@ -4872,7 +4877,7 @@ async fn export_audit_report(
     };
     // #1005: an inspection with no readable key-value record offers the check that makes one.
     if let Some(refused) =
-        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values())
+        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), false)
     {
         return refused;
     }
@@ -5266,7 +5271,7 @@ async fn export_product(
     };
     // #1005: an inspection with no readable key-value record offers the check that makes one.
     if let Some(refused) =
-        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values())
+        crate::key_values::check_route::refuse_unrecorded(&id, report.ledger.key_values(), false)
     {
         return refused;
     }

@@ -294,3 +294,81 @@ async fn an_unreadable_record_is_replaced_by_the_checks_record_and_the_export_pa
     let (status, _) = saved.triage_log().await;
     assert_eq!(status, StatusCode::OK, "the triage log is still refused");
 }
+
+// ── An earlier inspection (#790) is never offered the check: the check reads the latest only ──
+
+/// The triage log of an earlier inspection may be exported (#790), but the check makes the record
+/// of the latest inspection only. A button there would check another inspection and leave this
+/// refusal standing, so the refusal offers none and says why.
+#[tokio::test]
+#[serial_test::serial(key_value_check)]
+async fn an_earlier_inspection_with_no_record_is_refused_without_the_offer() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(52)));
+    let earlier = saved
+        .state
+        .inspections
+        .latest(&saved.project_id)
+        .expect("the saved inspection")
+        .id;
+    // A newer inspection, made by a build that keeps the record, is saved after it.
+    let mut newer = saved
+        .state
+        .get_last_scan(&saved.project_id)
+        .expect("an inspection");
+    newer.provenance.started_at = "2026-11-03T09:00:00Z".to_string();
+    newer.provenance.finished_at = "2026-11-03T09:04:00Z".to_string();
+    newer
+        .ledger
+        .record_key_values(RunKeyValues::start().into_record());
+    saved
+        .state
+        .inspections
+        .append(crate::inspections::InspectionEntry::from_report(
+            &saved.project_id,
+            newer,
+            crate::inspections::InspectionKind::Full,
+        ))
+        .expect("saved");
+    assert_ne!(
+        saved
+            .state
+            .inspections
+            .latest(&saved.project_id)
+            .expect("latest")
+            .id,
+        earlier,
+        "the newer inspection is not the latest"
+    );
+
+    let resp = crate::export_triage_log(
+        axum::extract::State(saved.state.clone()),
+        axum::extract::Path(saved.project_id.clone()),
+        axum::extract::Query(crate::served_inspection::InspectionQuery {
+            inspection: Some(earlier),
+        }),
+    )
+    .await;
+    let (status, body) = super::tests::body_of(resp).await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "the earlier inspection's triage log: {body}"
+    );
+    let answer: serde_json::Value = serde_json::from_str(&body).expect("json");
+    assert!(
+        answer["key_value_check"].is_null(),
+        "an earlier inspection was offered a check that reads another inspection: {body}"
+    );
+    let message = answer["message"].as_str().expect("a message");
+    assert!(
+        !message.contains(super::ACTION_LABEL),
+        "the sentence sends the operator to a check that cannot help: {message}"
+    );
+    assert!(
+        message.contains(
+            "The key-value check covers only the latest inspection of a project, so this earlier \
+             one cannot be checked and its exports stay refused."
+        ),
+        "the sentence does not say why: {message}"
+    );
+}
