@@ -1,7 +1,8 @@
-//! The pre-start check names files it will not read (#855): smart contract code and a file type
-//! nothing recognizes each show as a row of their own, a row expands to its file paths when
-//! clicked, and Start stays on. The seed is the base project ready for an inspection, with a made
-//! up `.sol` contract and a `.zzz` file committed to its clone.
+//! The pre-start check names files it will not read (#855, #861): smart contract code, each image,
+//! font or other binary type and a file type nothing recognizes each show as a row of their own,
+//! a row expands to its file paths when clicked, and Start stays on. The seed is the base project
+//! ready for an inspection, with a made up `.sol` contract, `logo.png`, `font.woff2` and a `.zzz`
+//! file committed to its clone.
 
 use std::process::Command;
 
@@ -13,12 +14,12 @@ use super::support::{ready_to_inspect, Seed, SeededProject, Stack};
 // A story's seed is an associated constant on `Seed`, declared in the story's own file.
 #[allow(non_upper_case_globals)]
 impl Seed {
-    /// The base project, ready to inspect, whose clone also holds `contracts/Token.sol` and
-    /// `notes.zzz`.
+    /// The base project, ready to inspect, whose clone also holds `contracts/Token.sol`,
+    /// `logo.png`, `font.woff2` and `notes.zzz`.
     pub const WithNotReadFiles: Seed = Seed::variant("base").then(add_not_read_files);
 }
 
-/// The seed's setup: the inspection set up as a person does, then the two files committed to the
+/// The seed's setup: the inspection set up as a person does, then the four files committed to the
 /// seed's clone (the walk reads what git tracks).
 fn add_not_read_files(project: &SeededProject) {
     ready_to_inspect(project);
@@ -30,6 +31,8 @@ fn add_not_read_files(project: &SeededProject) {
     )
     .expect("a made-up contract");
     std::fs::write(dir.join("notes.zzz"), "made-up notes\n").expect("a made-up file");
+    std::fs::write(dir.join("logo.png"), b"\x89PNG\r\n\x1a\n").expect("a made-up image");
+    std::fs::write(dir.join("font.woff2"), b"wOF2").expect("a made-up font");
     let git = |args: &[&str]| {
         let out = Command::new("git")
             .args(args)
@@ -53,12 +56,12 @@ fn add_not_read_files(project: &SeededProject) {
         "commit",
         "-q",
         "-m",
-        "a contract and a file of an unknown type",
+        "a contract, an image, a font and a file of an unknown type",
     ]);
 }
 
 #[test]
-fn the_pre_start_check_lists_smart_contract_and_unknown_types_and_rows_expand_to_paths() {
+fn the_pre_start_check_lists_smart_contract_binary_and_unknown_types_and_rows_expand_to_paths() {
     let stack = Stack::open_app(Seed::WithNotReadFiles);
     stack.open_project("Acme Portal", &INSPECTION);
 
@@ -68,14 +71,28 @@ fn the_pre_start_check_lists_smart_contract_and_unknown_types_and_rows_expand_to
     stack.wait_text(".onboard-repo-chip-name", "acme/portal");
     stack.click(".onboard-cta", "Propose rules");
 
-    // Both groups show as rows, collapsed: no path is listed yet.
+    // Every group shows as rows, collapsed: no path is listed yet. The image and the font are
+    // under their own group (#861), never under File type not recognized.
     stack.wait_text(
         ".not-read-row-toggle",
         "Smart contract code (outside this inspection): 1 file",
     );
     stack.wait_text(
         ".not-read-row-toggle",
+        "Images, fonts and other binary files (not code) (.png, 1 file)",
+    );
+    stack.wait_text(
+        ".not-read-row-toggle",
+        "Images, fonts and other binary files (not code) (.woff2, 1 file)",
+    );
+    stack.wait_text(
+        ".not-read-row-toggle",
         "File type not recognized (.zzz, 1 file)",
+    );
+    assert!(
+        !stack.js_bool("T.has('.not-read-row-toggle', 'File type not recognized (.png')"),
+        "the image is under File type not recognized:\n{}",
+        stack.page_text()
     );
     assert!(
         !stack.js_bool("T.has('.not-read-path', 'contracts/Token.sol')"),
@@ -88,6 +105,8 @@ fn the_pre_start_check_lists_smart_contract_and_unknown_types_and_rows_expand_to
     stack.wait_text(".not-read-path", "contracts/Token.sol");
     stack.click(".not-read-row-toggle", "File type not recognized (.zzz");
     stack.wait_text(".not-read-path", "notes.zzz");
+    stack.click(".not-read-row-toggle", "(not code) (.woff2");
+    stack.wait_text(".not-read-path", "font.woff2");
 
     // Information only: Start stays on.
     assert!(

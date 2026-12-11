@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::python_values::{self as values, Names};
-use super::python_writes::declared_global;
-use super::receiver::{self, ClientBinding};
+use super::python_writes::{binds_name, declared_global, declared_nonlocal};
+use super::receiver::{self, ClientBinding, Held, UnlistedClass};
 use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
 use super::table::{self, Client, Sdk, SdkLang, Shape};
@@ -175,9 +175,9 @@ struct File<'s, 't> {
     source: &'s str,
     imports: Imports,
     names: Names<'t>,
-    /// Clients by the expression they are stored in (`client`, `self.client`). `None` marks a
-    /// construction of an imported class that is not an SDK client.
-    clients: Scoped<Option<ClientBinding>>,
+    /// Clients by the expression they are stored in (`client`, `self.client`): a listed client,
+    /// an unlisted class of a listed SDK, or an imported class that is not an SDK's.
+    clients: Scoped<Held>,
 }
 
 impl<'s, 't> File<'s, 't> {
@@ -220,30 +220,44 @@ impl<'s, 't> File<'s, 't> {
         let Some(key) = values::assigned_key(call, self.source) else {
             return;
         };
-        let binding = match self.named(call) {
-            Some(Named::Client(sdk, client)) => Some(ClientBinding {
-                sdk,
-                client,
-                base_url: values::has_keyword(call, "base_url", self.source),
-            }),
-            // Something imported that is not an SDK client: its methods are known not to be
-            // model calls. A local function's result stays open to the shape rule.
-            _ if self.calls_import(call) => None,
-            _ => return,
+        // A local function's result is not stored: it stays open to the shape rule.
+        let Some(held) = self.held_of(call) else {
+            return;
         };
         let visible = visible_range(call, &key, self.source);
-        self.clients.insert(key, visible, binding);
+        self.clients.insert(key, visible, held);
     }
 
-    /// Whether the callee of `call` is an imported name that is known not to be an SDK client.
-    /// A name imported from one of the table's modules is not known: the next cloud class the
-    /// SDK adds stays open to the shape rule instead of being dropped.
-    fn calls_import(&self, call: Node<'_>) -> bool {
-        call.child_by_field_name("function").is_some_and(|callee| {
-            let (base, segments) = chain(callee, self.source);
-            self.qualify(&base, &segments)
-                .is_some_and(|path| !is_sdk_path(&path))
-        })
+    /// What a call of an imported name makes: a listed client; a name from one of the table's
+    /// modules that the table does not list, read against that module's rows so the next cloud
+    /// class an SDK adds is not dropped (#872); or something imported that is not an SDK client,
+    /// whose methods are known not to be model calls. `None` for a constructor or function the
+    /// table lists (its call is the call site) and for a name the file does not import.
+    fn held_of(&self, call: Node<'_>) -> Option<Held> {
+        match self.named(call) {
+            Some(Named::Client(sdk, client)) => {
+                return Some(Held::Client(ClientBinding {
+                    sdk,
+                    client,
+                    base_url: values::has_keyword(call, "base_url", self.source),
+                }))
+            }
+            Some(Named::Call(..)) => return None,
+            None => {}
+        }
+        let callee = call.child_by_field_name("function")?;
+        let (base, segments) = chain(callee, self.source);
+        let path = self.qualify(&base, &segments)?;
+        let rows = sdk_rows(&path);
+        if rows.is_empty() {
+            return Some(Held::Other);
+        }
+        let (module, class) = path.rsplit_once('.').unwrap_or((path.as_str(), ""));
+        Some(Held::Unlisted(UnlistedClass {
+            class: class.to_string(),
+            module: module.to_string(),
+            rows,
+        }))
     }
 
     fn recognize(&self, call: Node<'t>) -> Option<Recognized> {
@@ -260,17 +274,10 @@ impl<'s, 't> File<'s, 't> {
                 if inline.kind() != "call" {
                     return None;
                 }
-                return match self.named(*inline)? {
-                    Named::Client(sdk, client) => self.client_method(
-                        call,
-                        &[Some(ClientBinding {
-                            sdk,
-                            client,
-                            base_url: values::has_keyword(*inline, "base_url", self.source),
-                        })],
-                        &segments.join("."),
-                    ),
-                    Named::Call(..) => None,
+                let held = [self.held_of(*inline)?];
+                return match self.client_method(call, &held, &segments.join(".")) {
+                    None if receiver::only_unlisted(&held) => self.by_shape(call, &segments),
+                    found => found,
                 };
             }
         };
@@ -281,8 +288,14 @@ impl<'s, 't> File<'s, 't> {
                 key.push_str(segment);
             }
             let bindings = self.clients.get(&key, call.start_byte());
-            if !bindings.is_empty() {
-                return self.client_method(call, &bindings, &segments[split..].join("."));
+            if bindings.is_empty() {
+                continue;
+            }
+            // Unlisted classes alone whose rows lack the method say nothing: the call stays open
+            // to the shape rule, as before #872.
+            let found = self.client_method(call, &bindings, &segments[split..].join("."));
+            if found.is_some() || !receiver::only_unlisted(&bindings) {
+                return found;
             }
         }
         if self.imports.get(&receiver).is_some_and(is_sdk_path) {
@@ -291,14 +304,9 @@ impl<'s, 't> File<'s, 't> {
         self.by_shape(call, &segments)
     }
 
-    /// A method `path` on a receiver that holds one of `bindings` ([`receiver::method_on`]).
-    fn client_method(
-        &self,
-        call: Node<'t>,
-        bindings: &[Option<ClientBinding>],
-        path: &str,
-    ) -> Option<Recognized> {
-        let found = receiver::method_on(bindings, path)?;
+    /// A method `path` on a receiver that holds one of `held` ([`receiver::method_on`]).
+    fn client_method(&self, call: Node<'t>, held: &[Held], path: &str) -> Option<Recognized> {
+        let found = receiver::method_on(held, path)?;
         let mut site = self.bound(call, found.sdk, found.shape, found.provider);
         site.library = found.library;
         site.operation = found.operation;
@@ -357,31 +365,55 @@ impl<'s, 't> File<'s, 't> {
 
 /// Whether a dotted import path is inside one of the table's Python modules.
 fn is_sdk_path(path: &str) -> bool {
-    table::sdks_for(SdkLang::Python).any(|sdk| {
-        sdk.modules
-            .iter()
-            .any(|m| path == *m || path.starts_with(&format!("{m}.")))
-    })
+    !sdk_rows(path).is_empty()
+}
+
+/// The table rows whose module holds the dotted import path.
+fn sdk_rows(path: &str) -> Vec<&'static Sdk> {
+    table::sdks_for(SdkLang::Python)
+        .filter(|sdk| {
+            sdk.modules
+                .iter()
+                .any(|m| path == *m || path.starts_with(&format!("{m}.")))
+        })
+        .collect()
 }
 
 /// Where a stored construction is visible: a `self.` attribute in its class, a name assigned in
 /// a function in that function, a module-level name in the whole file. A name the function
-/// declares `global` is the module's variable, so it is visible in the whole file.
+/// declares `global` is the module's variable, so it is visible in the whole file. A name it
+/// declares `nonlocal` is the variable of the nearest enclosing function that binds it (#872),
+/// so it is visible in that function.
 fn visible_range(node: Node<'_>, key: &str, source: &str) -> std::ops::Range<usize> {
     let mut current = node.parent();
+    let mut nonlocal = false;
     while let Some(n) = current {
+        current = n.parent();
         let scope = if key.starts_with("self.") {
             n.kind() == "class_definition"
         } else {
             n.kind() == "function_definition"
         };
-        if scope {
-            let global = n
-                .child_by_field_name("body")
-                .is_some_and(|body| declared_global(body, source).iter().any(|g| g == key));
-            return if global { EVERYWHERE } else { n.byte_range() };
+        if !scope {
+            continue;
         }
-        current = n.parent();
+        let Some(body) = n.child_by_field_name("body") else {
+            return n.byte_range();
+        };
+        let declares = |names: Vec<String>| names.iter().any(|g| g == key);
+        if declares(declared_global(body, source)) {
+            return EVERYWHERE;
+        }
+        if declares(declared_nonlocal(body, source)) {
+            nonlocal = true;
+            continue;
+        }
+        // Past a `nonlocal`, a function that neither binds the name nor declares it is skipped:
+        // the name belongs to a function further out.
+        if nonlocal && !binds_name(n, key, source) {
+            continue;
+        }
+        return n.byte_range();
     }
     EVERYWHERE
 }

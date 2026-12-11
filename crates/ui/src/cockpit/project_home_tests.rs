@@ -258,3 +258,149 @@ async fn importing_a_file_with_a_loop_guard_of_21_shows_the_servers_sentence_and
     assert!(html.contains("Acme"), "{html}");
     assert!(!html.contains("Imported"), "no new project listed: {html}");
 }
+
+/// What the stub server answers for an import that brought limits in (#877).
+fn imported_with_limits() -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "overwritten": false,
+        "project": { "id": "p-2", "name": "Acme copy", "repos": [] },
+        "limits": {
+            "brought_in": [
+                { "key": "agents_at_once", "label": "Agents at once", "value": 2, "unit": "runs" },
+                { "key": "loop_guard", "label": "Loop guard", "value": 4, "unit": "passes" }
+            ],
+            "left_out": ["Per-unit budget"]
+        }
+    })
+}
+
+/// An overwrite answer: every limit the overwrite changed on this machine, with its old value.
+fn overwritten_with_limits() -> serde_json::Value {
+    serde_json::json!({
+        "ok": true,
+        "overwritten": true,
+        "project": { "id": "p-1", "name": "Acme", "repos": [] },
+        "limits": {
+            "overwrite": true,
+            "brought_in": [
+                { "key": "agents_at_once", "label": "Agents at once", "value": 3, "unit": "runs", "was": 1 },
+                { "key": "usage_line_percent", "label": "Usage line", "value": 90, "unit": "percent", "was": 50 }
+            ],
+            "left_out": []
+        }
+    })
+}
+
+/// A row the overwrite sent back to its default is named with the value it had.
+const OVERWRITE_SUMMARY: &str =
+    "Imported. Limits changed (2): Agents at once 3 runs (was 1), Usage \
+     line 90 percent (was 50). Resolve the repo paths in the Rules view.";
+
+const IMPORT_SUMMARY: &str = "Imported. Limits brought in: Agents at once 2 runs, Loop guard 4 \
+     passes. Not imported, each machine sets its own: Per-unit budget. Resolve the repo paths in \
+     the Rules view.";
+
+fn import_button(w: &Wired) -> ElementId {
+    w.marks
+        .iter()
+        .rev()
+        .find(|(t, _)| t == "import-project")
+        .map(|(_, id)| *id)
+        .unwrap_or_else(|| panic!("no Import button: {:?}", w.marks))
+}
+
+/// #877: the real Projects page, the real Import button: the import summary lists the limits the
+/// file brought in and the ones each machine keeps, by name and value.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_import_summary_lists_the_limits_it_brought_in() {
+    use camerata_ui::platform::Script;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("export.json");
+    std::fs::write(&file, r#"{"name":"Acme copy","max_iterations":4}"#).unwrap();
+    crate::click_harness::dialog().script(Script {
+        files: [Some(file)].into(),
+        ..Script::default()
+    });
+
+    let server =
+        stub(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true}))).await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/import"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(imported_with_limits()))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(home);
+    let mut w = Wired::default();
+    w.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut w, 600).await;
+
+    click(&vdom, import_button(&w));
+    pump(&mut vdom, &mut w, 600).await;
+
+    let messages = toast_messages();
+    assert!(messages.iter().any(|m| m == IMPORT_SUMMARY), "{messages:?}");
+}
+
+/// #877: an import that overwrites a project, confirmed in the modal, names every limit it
+/// changed on this machine, a row sent back to its default included.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_overwrite_confirmed_in_the_modal_lists_the_limits_it_brought_in() {
+    use camerata_ui::platform::Script;
+    use wiremock::matchers::body_partial_json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("export.json");
+    std::fs::write(&file, r#"{"name":"Acme","max_iterations":4}"#).unwrap();
+    crate::click_harness::dialog().script(Script {
+        files: [Some(file)].into(),
+        ..Script::default()
+    });
+
+    let server =
+        stub(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true}))).await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/import"))
+        .and(body_partial_json(serde_json::json!({ "overwrite": false })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": false, "conflict": true, "name": "Acme",
+            "message": "A project named \"Acme\" already exists. Importing will overwrite it."
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/projects/import"))
+        .and(body_partial_json(serde_json::json!({ "overwrite": true })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(overwritten_with_limits()))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(home);
+    let mut w = Wired::default();
+    w.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut w, 600).await;
+
+    click(&vdom, import_button(&w));
+    pump(&mut vdom, &mut w, 600).await;
+    let overwrite = w
+        .marks
+        .iter()
+        .rev()
+        .find(|(t, _)| t == "import-overwrite")
+        .map(|(_, id)| *id)
+        .unwrap_or_else(|| panic!("no Overwrite button in the modal: {:?}", w.marks));
+    click(&vdom, overwrite);
+    pump(&mut vdom, &mut w, 600).await;
+
+    let messages = toast_messages();
+    assert!(
+        messages.iter().any(|m| m == OVERWRITE_SUMMARY),
+        "{messages:?}"
+    );
+}

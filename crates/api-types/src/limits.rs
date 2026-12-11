@@ -61,9 +61,14 @@ pub const AGENTS_AT_ONCE_HELP: &str = "Counts runs. A run that starts helper age
      #664 will count every agent.";
 
 /// The Rename limit row's help line (PO ruling on #427): what it bounds and what to do past it.
-pub const RENAME_LIMIT_HELP: &str = "The most removed and added files git pairs up to find \
+pub const RENAME_LIMIT_HELP: &str = "The most removed and added files paired up to find \
      renamed files when a re-inspection compares two commits. Past it the re-inspection refuses: \
-     compare closer commits.";
+     compare closer commits. A high value can make a comparison take long.";
+
+/// The Importer files row's help line (#791): what it bounds and what happens past it.
+pub const IMPORTER_FILES_HELP: &str = "The most files that did not change a re-inspection also \
+     reads because they import a changed file, when Also read files that import a changed file \
+     is ticked. Past it the re-inspection refuses: raise the limit or untick the box.";
 
 /// Help for the Scheduled inspection spend limit row: why it alone has no default.
 pub const SCHEDULED_SPEND_HELP: &str = "The most one scheduled inspection may spend on model \
@@ -77,6 +82,9 @@ pub const TIER_EFFORT_STORY: &str = "#661";
 pub fn takes_effect_line(story: &str) -> String {
     format!("Takes effect when {story} lands.")
 }
+
+mod travel;
+pub use travel::{check_import, BroughtIn, CheckedImport, ImportedLimits, Travel};
 
 // ── Run limits ────────────────────────────────────────────────────────────────────────────────
 
@@ -103,6 +111,7 @@ pub enum LimitKey {
     WorkInProgress,
     UsageLinePercent,
     RenameLimit,
+    ImporterFiles,
 }
 
 /// Which code reads a limit. Kept honest by a test: each file of a `Code` entry must name the key.
@@ -185,7 +194,7 @@ impl LimitSpec {
 
 impl LimitKey {
     /// Every run limit, in the order Settings lists them.
-    pub const ALL: [LimitKey; 18] = [
+    pub const ALL: [LimitKey; 19] = [
         LimitKey::AgentsAtOnce,
         LimitKey::CompilingAgents,
         LimitKey::ReviewRounds,
@@ -204,6 +213,7 @@ impl LimitKey {
         LimitKey::WorkInProgress,
         LimitKey::UsageLinePercent,
         LimitKey::RenameLimit,
+        LimitKey::ImporterFiles,
     ];
 
     /// The key as saved and sent (`agents_at_once`).
@@ -227,6 +237,7 @@ impl LimitKey {
             LimitKey::WorkInProgress => "work_in_progress",
             LimitKey::UsageLinePercent => "usage_line_percent",
             LimitKey::RenameLimit => "rename_limit",
+            LimitKey::ImporterFiles => "importer_files",
         }
     }
 
@@ -408,6 +419,17 @@ impl LimitKey {
                 Some(1_000),
                 32_767,
                 ReadBy::NotYet("#428"),
+            ),
+            // #791: a widely used module can have hundreds of direct importers; 50 keeps one
+            // ticked re-inspection to a bounded read the operator can see in the estimate. The
+            // bound is the inspection's own 20,000-file limit.
+            LimitKey::ImporterFiles => spec(
+                "Importer files",
+                IMPORTER_FILES_HELP,
+                "files",
+                Some(50),
+                20_000,
+                ReadBy::Code(&["crates/server/src/client_source/rescan.rs"]),
             ),
         }
     }
@@ -754,6 +776,7 @@ struct RunValues {
     work_in_progress: u64,
     usage_line_percent: u64,
     rename_limit: u64,
+    importer_files: u64,
 }
 
 /// A registry default that always has a value. The registry test
@@ -791,6 +814,7 @@ impl RunValues {
             work_in_progress: d(LimitKey::WorkInProgress),
             usage_line_percent: d(LimitKey::UsageLinePercent),
             rename_limit: d(LimitKey::RenameLimit),
+            importer_files: d(LimitKey::ImporterFiles),
         }
     }
 
@@ -814,6 +838,7 @@ impl RunValues {
             LimitKey::WorkInProgress => Some(self.work_in_progress),
             LimitKey::UsageLinePercent => Some(self.usage_line_percent),
             LimitKey::RenameLimit => Some(self.rename_limit),
+            LimitKey::ImporterFiles => Some(self.importer_files),
         }
     }
 
@@ -844,6 +869,7 @@ impl RunValues {
             LimitKey::WorkInProgress => self.work_in_progress = need(value)?,
             LimitKey::UsageLinePercent => self.usage_line_percent = need(value)?,
             LimitKey::RenameLimit => self.rename_limit = need(value)?,
+            LimitKey::ImporterFiles => self.importer_files = need(value)?,
         }
         Ok(())
     }
@@ -979,10 +1005,16 @@ impl Limits {
         as_count(self.run.loop_guard)
     }
 
-    /// Rename limit: the most removed and added files git pairs up to find renamed files when a
+    /// Rename limit: the most removed and added files paired up to find renamed files when a
     /// re-inspection compares two commits.
     pub fn rename_limit(&self) -> u64 {
         self.run.rename_limit
+    }
+
+    /// Importer files: the most files that did not change a re-inspection also reads because they
+    /// import a changed file (#791).
+    pub fn importer_files(&self) -> u64 {
+        self.run.importer_files
     }
 
     /// The most one scheduled inspection may spend, in whole US dollars, or `None` while it is

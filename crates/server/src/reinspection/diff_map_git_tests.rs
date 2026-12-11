@@ -84,40 +84,34 @@ fn git_installed() -> bool {
         .is_ok()
 }
 
-#[tokio::test]
-#[serial_test::serial(process_env)]
-async fn the_real_git_diff_maps_every_kind_of_change() {
-    if !git_installed() {
-        eprintln!(
-            "SKIPPED the_real_git_diff_maps_every_kind_of_change: it needs a system git, and \
-             none is installed"
-        );
-        return;
-    }
-    let (_home, _guards) = crate::test_git::isolated_git_config();
-    let tmp = tempfile::TempDir::new().expect("a folder");
-    let dir = tmp.path().join("acme-app");
-    std::fs::create_dir_all(&dir).expect("a folder");
-    git(&dir, &["init", "-q"]);
+/// Two commits in a new repository at `dir` with every kind of change the map reads: inserted,
+/// replaced and deleted lines, a rename with edits, a removed file, a mode-only change, a binary
+/// change, a binary file moved and one made executable, a type change, an empty file added, CRLF
+/// content and odd names (spaces, quotes, non-ASCII). The repository's own settings are then set
+/// to change how git prints a diff. Returns the two commit ids, oldest first. Needs the
+/// isolated git configuration ([`crate::test_git::isolated_git_config`]).
+pub(super) fn every_kind_of_change(dir: &Path) -> (String, String) {
+    std::fs::create_dir_all(dir).expect("a folder");
+    git(dir, &["init", "-q"]);
 
-    write(&dir, "src/acme.rs", numbered("acme", 1..=60).as_bytes());
+    write(dir, "src/acme.rs", numbered("acme", 1..=60).as_bytes());
     write(
-        &dir,
+        dir,
         "src/old name.rs",
         numbered("long acme line", 1..=80).as_bytes(),
     );
-    write(&dir, "gone.txt", b"one\ntwo\n");
-    write(&dir, "run.sh", b"echo acme\n");
-    write(&dir, "logo.bin", b"\x00\x01acme");
-    write(&dir, "crlf.txt", b"l1\r\nl2\r\nl3\r\n");
-    write(&dir, "caf\u{e9} \"quoted\".txt", b"one\ntwo\n");
-    write(&dir, "target.txt", b"t\n");
-    write(&dir, "pic in.bin", b"\x00\x01picture");
-    write(&dir, "tool.bin", b"\x00\x01tool");
-    write(&dir, "kept empty.txt", b"");
+    write(dir, "gone.txt", b"one\ntwo\n");
+    write(dir, "run.sh", b"echo acme\n");
+    write(dir, "logo.bin", b"\x00\x01acme");
+    write(dir, "crlf.txt", b"l1\r\nl2\r\nl3\r\n");
+    write(dir, "caf\u{e9} \"quoted\".txt", b"one\ntwo\n");
+    write(dir, "target.txt", b"t\n");
+    write(dir, "pic in.bin", b"\x00\x01picture");
+    write(dir, "tool.bin", b"\x00\x01tool");
+    write(dir, "kept empty.txt", b"");
     #[cfg(unix)]
     std::os::unix::fs::symlink("target.txt", dir.join("link")).expect("a link");
-    let from = commit(&dir, "one");
+    let from = commit(dir, "one");
 
     // Ten lines above line 40, and line 50 replaced by three.
     let mut acme = numbered("acme", 1..=39);
@@ -125,13 +119,13 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
     acme.push_str(&numbered("acme", 40..=49));
     acme.push_str("three\nnew\nlines\n");
     acme.push_str(&numbered("acme", 51..=60));
-    write(&dir, "src/acme.rs", acme.as_bytes());
-    git(&dir, &["mv", "src/old name.rs", "src/new name.rs"]);
+    write(dir, "src/acme.rs", acme.as_bytes());
+    git(dir, &["mv", "src/old name.rs", "src/new name.rs"]);
     let mut renamed = numbered("long acme line", 1..=4);
     renamed.push_str("added one\nadded two\n");
     renamed.push_str(&numbered("long acme line", 5..=80));
-    write(&dir, "src/new name.rs", renamed.as_bytes());
-    git(&dir, &["rm", "-q", "gone.txt"]);
+    write(dir, "src/new name.rs", renamed.as_bytes());
+    git(dir, &["rm", "-q", "gone.txt"]);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -140,14 +134,14 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
         std::fs::set_permissions(dir.join("tool.bin"), std::fs::Permissions::from_mode(0o755))
             .expect("chmod");
         std::fs::remove_file(dir.join("link")).expect("unlink");
-        write(&dir, "link", b"a file now\n");
+        write(dir, "link", b"a file now\n");
     }
-    write(&dir, "logo.bin", b"\x00\x02acme");
-    git(&dir, &["mv", "pic in.bin", "pic out.bin"]);
-    write(&dir, "empty.txt", b"");
-    write(&dir, "crlf.txt", b"l0\r\nl1\r\nL2\r\nl3\r\n");
-    write(&dir, "caf\u{e9} \"quoted\".txt", b"zero\none\ntwo\n");
-    let to = commit(&dir, "two");
+    write(dir, "logo.bin", b"\x00\x02acme");
+    git(dir, &["mv", "pic in.bin", "pic out.bin"]);
+    write(dir, "empty.txt", b"");
+    write(dir, "crlf.txt", b"l0\r\nl1\r\nL2\r\nl3\r\n");
+    write(dir, "caf\u{e9} \"quoted\".txt", b"zero\none\ntwo\n");
+    let to = commit(dir, "two");
 
     // Repository settings that change how git prints a diff: the caller must not depend on them.
     for (key, value) in [
@@ -161,8 +155,25 @@ async fn the_real_git_diff_maps_every_kind_of_change() {
         ("diff.relative", "true"),
         ("diff.renameLimit", "1"),
     ] {
-        git(&dir, &["config", key, value]);
+        git(dir, &["config", key, value]);
     }
+    (from, to)
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_real_git_diff_maps_every_kind_of_change() {
+    if !git_installed() {
+        eprintln!(
+            "SKIPPED the_real_git_diff_maps_every_kind_of_change: it needs a system git, and \
+             none is installed"
+        );
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let tmp = tempfile::TempDir::new().expect("a folder");
+    let dir = tmp.path().join("acme-app");
+    let (from, to) = every_kind_of_change(&dir);
 
     let m = diff_map_between(&dir, &from, &to, &defaults())
         .await

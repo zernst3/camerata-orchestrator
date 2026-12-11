@@ -45,6 +45,13 @@ name = "clickthrough_pack"
 path = "tests/clickthrough_pack.rs"
 required-features = ["liveview-review"]
 
+# The Fix tier click-through (#789): the same harness, its own binary, so the Fix stories add
+# their steps there and never edit tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_fix_tier"
+path = "tests/clickthrough_fix_tier.rs"
+required-features = ["liveview-review"]
+
 # #816: an inspection start refused on a rule library that did not load in full. Its own binary,
 # because the library is read from the process environment (`CAMERATA_CORPUS_PATH`), which this
 # test points at a broken copy for its whole run: no other click-through may share the process.
@@ -58,6 +65,13 @@ required-features = ["liveview-review"]
 [[test]]
 name = "clickthrough_run_delete_source"
 path = "tests/clickthrough_run_delete_source.rs"
+required-features = ["liveview-review"]
+
+# #906: the Projects home's list of command line runs outside every project, and Delete source
+# from it. Its own binary, for the same reason.
+[[test]]
+name = "clickthrough_outside_runs"
+path = "tests/clickthrough_outside_runs.rs"
 required-features = ["liveview-review"]
 
 # #889: "Finish deleting" on the card of a repo whose deletion left a session file. Its own binary,
@@ -137,6 +151,9 @@ wiremock = "0.6"
 # workspace (CAMERATA_SERVER_BIN too), because two keys would not exclude each other.
 serial_test = "3"
 camerata-test-env = { path = "../test-env" }
+# The Fix tier click-through (#789) plans its sample's Families with the real Fix family planner
+# (#668), so its stub script and the app agree on every Family.
+camerata-app-core = { path = "../app-core" }
 # The click-through tests (tests/clickthrough.rs, feature `liveview-review`) drive Google Chrome
 # over its DevTools protocol. `headless_chrome` is synchronous (no second async runtime in the
 # test), maintained (1.0.22, June 2026), and its default `offline` feature bundles the protocol

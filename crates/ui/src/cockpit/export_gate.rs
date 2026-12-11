@@ -298,13 +298,23 @@ fn HeldTreeNode(
 #[component]
 pub(crate) fn ExportGateHost(
     project_id: String,
+    /// The inspection the page shows (#790), for a host that builds its own reads: `None` is the
+    /// latest. A screen's shared [`ReviewApi`] already carries its own.
+    #[props(default)]
+    inspection: Option<String>,
     #[props(default)] on_open: Callback<Door>,
     children: Element,
 ) -> Element {
     // Read the context outside the hook: a hook may not be called inside another hook's closure.
     let shared = try_use_context::<ReviewApi>();
     let api = use_hook(|| {
-        shared.unwrap_or_else(|| ReviewApi::http(&crate::bff_base(), project_id.clone()))
+        shared.unwrap_or_else(|| {
+            ReviewApi::http_for(
+                &crate::bff_base(),
+                project_id.clone(),
+                inspection.as_deref(),
+            )
+        })
     });
     let door = try_use_context::<DoorRequest>();
     let refresh = try_use_context::<ShellRefresh>();

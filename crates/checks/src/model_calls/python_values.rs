@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use super::python::Imports;
-use super::python_writes::{declared_global, record_member_writes, record_writes, MemberWrite};
+use super::python_writes::{
+    declared_global, has_parameter, record_member_writes, record_writes, MemberWrite,
+};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
 use super::table::{ModelArg, LANGCHAIN_PROVIDER_KEYS};
 use super::Recognized;
@@ -405,6 +407,7 @@ impl Ctx<'_, '_> {
                 ("dictionary", true) => match dict_value(value, key, self.source) {
                     DictEntry::Found(node) => Some(node),
                     DictEntry::Replaced => return resolve::overridden_by_spread(base, key),
+                    DictEntry::ComputedKey => return resolve::computed_key(),
                     DictEntry::Missing => None,
                 },
                 ("class_definition", false) => class_attribute(value, key, self.source),
@@ -433,23 +436,43 @@ enum DictEntry<'t> {
     Found(Node<'t>),
     /// A `**` after the key can replace its value.
     Replaced,
+    /// A pair whose key the code computes follows the key and can replace its value (#872).
+    ComputedKey,
     Missing,
 }
 
 /// The value under `key`: the last pair with it wins, as in a dict, and a `**` after it can
-/// replace it.
+/// replace it. A later pair whose key is not a literal (`KEY: ...`, `f"{a}": ...`) can be the
+/// same key, so the value is not settled; a number, `True`, `False` or `None` key never is.
 fn dict_value<'t>(dict: Node<'t>, key: &str, source: &str) -> DictEntry<'t> {
     let members = named_children(dict);
     let found = members.iter().enumerate().rev().find_map(|(at, pair)| {
-        (pair.kind() == "pair"
-            && pair
-                .child_by_field_name("key")
-                .and_then(|k| plain_string(k, source))
-                .is_some_and(|k| k == key))
-        .then(|| pair.child_by_field_name("value").map(|v| (at, v)))
-        .flatten()
+        if pair.kind() != "pair" {
+            return None;
+        }
+        let pair_key = pair.child_by_field_name("key")?;
+        match plain_string(pair_key, source) {
+            Some(k) if k == key => pair
+                .child_by_field_name("value")
+                .map(|v| (at, DictEntry::Found(v))),
+            Some(_) => None,
+            None if matches!(
+                unwrap(pair_key).kind(),
+                "integer" | "float" | "true" | "false" | "none"
+            ) =>
+            {
+                None
+            }
+            None => Some((at, DictEntry::ComputedKey)),
+        }
     });
     match found {
+        // A computed key with no pair of `key` before it is no later key, and a `**` after it
+        // replaces no `key`: the key is missing, as it was before #872. Tried before the splat
+        // arm so the reason does not name a `key` the dict lacks (round 2 review of PR 961).
+        Some((at, DictEntry::ComputedKey)) if !names_key_before(&members[..at], key, source) => {
+            DictEntry::Missing
+        }
         Some((at, _))
             if members[at + 1..]
                 .iter()
@@ -457,9 +480,20 @@ fn dict_value<'t>(dict: Node<'t>, key: &str, source: &str) -> DictEntry<'t> {
         {
             DictEntry::Replaced
         }
-        Some((_, value)) => DictEntry::Found(value),
+        Some((_, entry)) => entry,
         None => DictEntry::Missing,
     }
+}
+
+/// Whether a pair in `members` has the plain string key `key`.
+fn names_key_before(members: &[Node<'_>], key: &str, source: &str) -> bool {
+    members.iter().any(|pair| {
+        pair.kind() == "pair"
+            && pair
+                .child_by_field_name("key")
+                .and_then(|k| plain_string(k, source))
+                .is_some_and(|k| k == key)
+    })
 }
 
 /// A class attribute written once: in the class body at any depth (an `if` or `try` block in it
@@ -539,27 +573,8 @@ fn is_function(node: Node<'_>) -> bool {
 fn parameter_owner(at: Node<'_>, name: &str, source: &str) -> Option<String> {
     let mut node = at.parent();
     while let Some(current) = node {
-        if is_function(current) {
-            if let Some(params) = current.child_by_field_name("parameters") {
-                let binds = named_children(params).into_iter().any(|p| {
-                    let id = match p.kind() {
-                        "identifier" => Some(p),
-                        "default_parameter" | "typed_default_parameter" => {
-                            p.child_by_field_name("name")
-                        }
-                        "typed_parameter" | "list_splat_pattern" | "dictionary_splat_pattern" => {
-                            named_children(p)
-                                .into_iter()
-                                .find(|c| c.kind() == "identifier")
-                        }
-                        _ => None,
-                    };
-                    id.is_some_and(|id| text(id, source) == name)
-                });
-                if binds {
-                    return Some(segment(current, source));
-                }
-            }
+        if is_function(current) && has_parameter(current, name, source) {
+            return Some(segment(current, source));
         }
         node = current.parent();
     }

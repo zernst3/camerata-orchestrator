@@ -141,6 +141,17 @@ pub(super) fn model_of_call(
             provider: None,
             visible: true,
         },
+        Lookup::ComputedKey => Resolution {
+            model: Some(resolve::computed_key()),
+            provider: None,
+            visible: true,
+        },
+        // Like a spread with no model key: a key may be there that the code does not show.
+        Lookup::MaybeComputedKey => Resolution {
+            model: Some(resolve::computed_key_may_be_model()),
+            provider: None,
+            visible: false,
+        },
         Lookup::Found { value, via } => {
             let ctx = Ctx { names, source };
             let (model, provider) = if sdk.provider.is_none() {
@@ -174,6 +185,82 @@ enum Lookup<'t> {
     },
     /// The model key of a constant request the file writes into (`REQUEST.model = ...`).
     Written(String),
+    /// A key the code computes (`[key]: ...`) follows the model key and can replace it (#872).
+    ComputedKey,
+    /// No member names a model key, and one whose key the code computes may be one: the model
+    /// is not shown at the call, as with a spread.
+    MaybeComputedKey,
+}
+
+/// The last member of `members` that sets `key` by name, with its index: a later member wins
+/// in an object literal, whether it is a pair (`model: ...`, `"model": ...`, `["model"]: ...`),
+/// a shorthand (`model`), or an accessor or method (`get model() {...}`), whose value the code
+/// computes when it runs. A member whose key the code computes (`[key]: ...`) names no key:
+/// [`computed_key_from`] says whether one follows.
+fn named_member<'t>(members: &[Node<'t>], key: &str, source: &str) -> Option<(usize, Node<'t>)> {
+    members.iter().enumerate().rev().find_map(|(at, member)| {
+        let value = match member.kind() {
+            "pair" => match member
+                .child_by_field_name("key")
+                .map(|k| key_name(k, source))?
+            {
+                KeyName::Is(name) if name == key => member.child_by_field_name("value")?,
+                _ => return None,
+            },
+            "shorthand_property_identifier" if text(*member, source) == key => *member,
+            "method_definition" => match member
+                .child_by_field_name("name")
+                .map(|k| key_name(k, source))?
+            {
+                KeyName::Is(name) if name == key => *member,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some((at, value))
+    })
+}
+
+/// Whether a member from index `from` on has a key the code computes when it runs (`[key]:
+/// ...`, `[key]() {...}`), which may be any key (#872).
+fn computed_key_from(members: &[Node<'_>], from: usize, source: &str) -> bool {
+    members.iter().skip(from).any(|member| {
+        let key = match member.kind() {
+            "pair" => member.child_by_field_name("key"),
+            "method_definition" => member.child_by_field_name("name"),
+            _ => None,
+        };
+        key.is_some_and(|k| matches!(key_name(k, source), KeyName::Computed))
+    })
+}
+
+/// What a member's key names.
+enum KeyName {
+    /// A key written in the code: a name, a string, a number or a computed literal (`["model"]`).
+    Is(String),
+    /// A key the code computes when it runs (`[key]`, `[`${a}`]`).
+    Computed,
+}
+
+fn key_name(key: Node<'_>, source: &str) -> KeyName {
+    if key.kind() != "computed_property_name" {
+        return KeyName::Is(unquote(text(key, source)).to_string());
+    }
+    match named_children(key).into_iter().next().map(unwrap) {
+        Some(inner) if inner.kind() == "string" => {
+            KeyName::Is(string_content(inner, source).to_string())
+        }
+        Some(inner)
+            if inner.kind() == "template_string"
+                && !named_children(inner)
+                    .iter()
+                    .any(|c| c.kind() == "template_substitution") =>
+        {
+            KeyName::Is(string_content(inner, source).to_string())
+        }
+        Some(inner) if inner.kind() == "number" => KeyName::Is(text(inner, source).to_string()),
+        _ => KeyName::Computed,
+    }
 }
 
 /// The model value inside an options argument.
@@ -181,27 +268,14 @@ fn option<'t>(arg: Node<'t>, keys: &[&str], names: &Names<'t>, source: &str) -> 
     match arg.kind() {
         "object" => {
             let members = named_children(arg);
-            // The last member with the first key that is present: a later key wins in an object
-            // literal.
-            let found = keys.iter().find_map(|key| {
-                members
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find_map(|(at, member)| match member.kind() {
-                        "pair" => member
-                            .child_by_field_name("key")
-                            .filter(|k| unquote(text(*k, source)) == *key)
-                            .and_then(|_| member.child_by_field_name("value"))
-                            .map(|value| (at, value)),
-                        "shorthand_property_identifier" if text(*member, source) == *key => {
-                            Some((at, *member))
-                        }
-                        _ => None,
-                    })
-            });
+            // The last member that names the first key that is present: a later key wins in an
+            // object literal.
+            let found = keys
+                .iter()
+                .find_map(|key| named_member(&members, key, source));
             // A spread after the model key can replace it, and a spread with no model key can
-            // carry one.
+            // carry one. A computed key after the model key can replace it (#872); with no
+            // model key it may be one, which, like a spread, the code at the call does not show.
             let spread_from = |from: usize| {
                 members
                     .iter()
@@ -209,9 +283,11 @@ fn option<'t>(arg: Node<'t>, keys: &[&str], names: &Names<'t>, source: &str) -> 
                     .any(|m| m.kind() == "spread_element")
             };
             match found {
-                Some((at, value)) if !spread_from(at + 1) => Lookup::Found { value, via: None },
-                Some(_) => Lookup::Hidden,
+                Some((at, _)) if spread_from(at + 1) => Lookup::Hidden,
+                Some((at, _)) if computed_key_from(&members, at + 1, source) => Lookup::ComputedKey,
+                Some((_, value)) => Lookup::Found { value, via: None },
                 None if spread_from(0) => Lookup::Hidden,
+                None if computed_key_from(&members, 0, source) => Lookup::MaybeComputedKey,
                 None => Lookup::Absent,
             }
         }
@@ -249,14 +325,10 @@ fn option<'t>(arg: Node<'t>, keys: &[&str], names: &Names<'t>, source: &str) -> 
     }
 }
 
+/// Whether a member of the object literal sets `key` by name (a computed key may, but is not
+/// known to).
 fn has_key(object: Node<'_>, key: &str, source: &str) -> bool {
-    named_children(object).iter().any(|m| match m.kind() {
-        "pair" => m
-            .child_by_field_name("key")
-            .is_some_and(|k| unquote(text(k, source)) == key),
-        "shorthand_property_identifier" => text(*m, source) == key,
-        _ => false,
-    })
+    named_member(&named_children(object), key, source).is_some()
 }
 
 /// Whether the first argument of a construction is an options object with one of `keys`.
@@ -515,23 +587,19 @@ impl Ctx<'_, '_> {
             if value.kind() != "object" {
                 return resolve::computed();
             }
-            // The last pair with the key wins, as in an object literal, and a spread after it
-            // can replace it.
+            // The last member that names the key wins, as in an object literal, and a spread or
+            // a computed key after it can replace it.
             let members = named_children(value);
-            let found = members.iter().enumerate().rev().find_map(|(at, m)| {
-                (m.kind() == "pair"
-                    && m.child_by_field_name("key")
-                        .is_some_and(|k| unquote(text(k, self.source)) == key))
-                .then(|| m.child_by_field_name("value").map(|v| (at, v)))
-                .flatten()
-            });
-            match found {
+            match named_member(&members, key, self.source) {
                 Some((at, _))
                     if members[at + 1..]
                         .iter()
                         .any(|m| m.kind() == "spread_element") =>
                 {
                     return resolve::overridden_by_spread(base, key)
+                }
+                Some((at, _)) if computed_key_from(&members, at + 1, self.source) => {
+                    return resolve::computed_key()
                 }
                 Some((_, next)) => value = unwrap(next),
                 None => return resolve::computed(),
