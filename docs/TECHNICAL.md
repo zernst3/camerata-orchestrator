@@ -7692,8 +7692,12 @@ loudly: a run that stops early is incomplete, and says so everywhere.
   limit, ...". Every run hands it the same estimate (#926): a new run its own pre-flight figure (the
   command line's `controls.estimate_hint_usd = pf.estimate_usd`, the app's scan job the figure
   `preflight::new_run_preflight` gives, the one it saves as `RunRecord.estimate_usd`), and a resume
-  the figure the run saved (`RunStore::resume_batch_hint`, one function for `camerata inspect
-  --resume` and **Run what remains**). Before #926 the app handed the gate no estimate on either
+  what the run already spent plus the resume estimate of the work that remains
+  (`RunStore::resume_batch_hint`, one function for `camerata inspect --resume` and **Run what
+  remains**; the estimate is `resume_cost::estimate_remaining`, the figure shown before the resume
+  starts, made from the saved figure: for the engine finder the saved figure less the spend, for
+  the agent finder, whose saved figure covers its finder stage only, the finder pieces still to run
+  at the cost of the stored ones). Before #926 the app handed the gate no estimate on either
   path, and a resume on neither, so a batch the remaining estimate pushed over the limit was
   submitted on the strength of its own small projection. A resume that will submit batches under a
   limit fails closed when the saved estimate is missing (a run saved before #852, or one whose
@@ -7764,7 +7768,8 @@ spend limit has no checkpoint.
   `wording::build_agent_finder` from the inputs `--plan-only` and `POST /api/onboard/plan` use (no
   exact token count), and the job saves it as `RunRecord.estimate_usd`, as the command line saves
   its own. The job also hands it to the batch gate (`RunControls::estimate_hint_usd`, #926), and
-  a resume hands the gate the saved figure (`RunStore::resume_batch_hint`). An engine finder run's
+  a resume hands the gate its resume estimate, made from the saved figure
+  (`RunStore::resume_batch_hint`). An engine finder run's
   resume prices the stages that had not finished from it
   (`run_store::resume_cost`); an agent finder run's estimate covers the finder stage only, so its
   resume prices the finder's pieces still to run instead and uses the estimate for nothing. It is `None`

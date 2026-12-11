@@ -2358,8 +2358,8 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   submitted batch cannot be cancelled cheaply. It counts what the run's estimate says is still to
   come, so a batch is not submitted when the estimate says the run would pass the limit: "batch NOT
   submitted: spent $X plus a projected $Y would pass the $Z limit". The app and the command line
-  check the same way, on a new run and on **Run what remains** or `--resume`, from the estimate the
-  run saved. A batch resume under a spend limit whose saved estimate is missing or cannot be read is
+  check the same way, on a new run and on **Run what remains** or `--resume`; a resume counts the
+  estimate of the work that remains, the one shown before it starts. A batch resume under a spend limit whose saved estimate is missing or cannot be read is
   not started ("This inspection was not resumed: ... Nothing was sent to a model."); start it again
   as a new inspection.
 - A run started from the app saves its pre-flight estimate, as a command line run does. On the

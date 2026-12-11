@@ -611,42 +611,44 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     estimate(usd, not_priced, basis.join("; "))
 }
 
-/// The pre-flight estimate a resume hands the batch gate (#926): the estimate of the whole run
-/// saved with it ([`super::RunRecord::estimate_usd`]), which the gate counts less everything
-/// spent, the stored replies included ([`crate::ai_audit::UsageMeter::batch_refusal_reason`]). A
-/// new run hands the gate the same figure from its own pre-flight, on the command line and in the
-/// app, so a run and its resume are held the same way.
+/// The estimate a resume hands the batch gate (#926): what the run already spent (the stored
+/// replies, as the spend limit counts them) plus the resume's estimate of the work that remains
+/// ([`ResumeEstimate::usd`], the figure shown before the resume starts). The gate subtracts
+/// everything spent ([`crate::ai_audit::UsageMeter::batch_refusal_reason`]), so at the start of the
+/// resume it counts exactly that remaining estimate, and less as the resume spends. The remaining
+/// estimate comes from the run's saved pre-flight estimate ([`super::RunRecord::estimate_usd`],
+/// #852): for the engine finder that figure less everything spent; for the agent finder, whose
+/// saved figure covers its finder stage only, the finder's pieces still to run at the cost of the
+/// stored ones. A new run hands the gate its own pre-flight figure, on the command line and in the
+/// app.
 ///
 /// `batch` says the resume will submit Message Batches (its scan mode is Batch and it calls a
 /// model). Under a spend limit such a resume FAILS CLOSED when the saved estimate is missing (a run
 /// saved before #852, or one whose pre-flight could not price it) or cannot be read (not a finite
-/// figure of zero or more): the gate could not count the work that remains, and a submitted batch
-/// cannot be taken back, so the resume is refused before any model call with the sentence this
-/// returns. With no limit, or no batch, there is nothing to hold and `Ok(None)` lets it run.
+/// figure of zero or more): the work that remains could not be counted against the limit, and a
+/// submitted batch cannot be taken back, so the resume is refused before any model call with the
+/// sentence this returns. With no limit, or no batch, there is nothing to hold.
 pub fn batch_hint(
     saved: Option<f64>,
+    remaining: &ResumeEstimate,
     max_cost_usd: Option<f64>,
     batch: bool,
 ) -> Result<Option<f64>, String> {
-    if let Some(usd) = saved.filter(|usd| usd.is_finite() && *usd >= 0.0) {
-        return Ok(Some(usd));
+    let readable = saved.filter(|usd| usd.is_finite() && *usd >= 0.0);
+    if let (Some(cap), true, None) = (max_cost_usd, batch, readable) {
+        let what = match saved {
+            None => "is missing".to_string(),
+            Some(usd) => format!("cannot be read (it holds {usd})"),
+        };
+        return Err(format!(
+            "This inspection was not resumed: it sends its model calls as Message Batches \
+             under a ${cap:.2} spend limit, and the estimate saved with it {what}, so the \
+             limit could not be checked against the work that remains before a batch is \
+             submitted. A submitted batch cannot be cancelled cheaply. Nothing was sent to a \
+             model. Start it again as a new inspection, which saves an estimate of its own."
+        ));
     }
-    match max_cost_usd {
-        Some(cap) if batch => {
-            let what = match saved {
-                None => "is missing".to_string(),
-                Some(usd) => format!("cannot be read (it holds {usd})"),
-            };
-            Err(format!(
-                "This inspection was not resumed: it sends its model calls as Message Batches \
-                 under a ${cap:.2} spend limit, and the estimate saved with it {what}, so the \
-                 limit could not be checked against the work that remains before a batch is \
-                 submitted. A submitted batch cannot be cancelled cheaply. Nothing was sent to a \
-                 model. Start it again as a new inspection, which saves an estimate of its own."
-            ))
-        }
-        _ => Ok(None),
-    }
+    Ok(readable.map(|_| remaining.stored_usd + remaining.usd))
 }
 
 impl super::RunStore {
@@ -657,6 +659,61 @@ impl super::RunStore {
         max_cost_usd: Option<f64>,
         batch: bool,
     ) -> Result<Option<f64>, String> {
-        batch_hint(self.record().estimate_usd, max_cost_usd, batch)
+        let record = self.record();
+        let remaining = estimate_remaining(self.dir(), &record);
+        batch_hint(record.estimate_usd, &remaining, max_cost_usd, batch)
+    }
+}
+
+#[cfg(test)]
+mod batch_hint_tests {
+    use super::*;
+
+    /// A resume estimate of `usd` for the work that remains, after `stored_usd` already spent.
+    fn remaining(stored_usd: f64, usd: f64) -> ResumeEstimate {
+        ResumeEstimate {
+            remaining: vec!["acme/one (not started)".to_string()],
+            calls_stored: 3,
+            calls_to_send_again: 0,
+            agent_finder: true,
+            finder_pieces_stored: 2.0,
+            finder_pieces_to_run: Some(1.0),
+            usd,
+            not_priced: Vec::new(),
+            stored_usd,
+            stored_unpriced: None,
+            basis: String::new(),
+            spend_limit_usd: None,
+        }
+    }
+
+    /// The gate counts the resume's estimate of the work that remains, not the saved figure less
+    /// the spend: an agent finder run's saved figure covers its finder stage only, priced at API
+    /// prices, so $203 saved with $3.30 spent leaves the $0.50 the resume estimate says remains,
+    /// not $199.70 (the full size rehearsal's case).
+    #[test]
+    fn the_gate_counts_the_estimate_of_what_remains() {
+        let hint = batch_hint(Some(203.44), &remaining(3.30, 0.50), Some(5.25), true).unwrap();
+        let hint = hint.expect("a saved estimate gives a hint");
+        assert!((hint - 3.80).abs() < 1e-9, "{hint}");
+    }
+
+    /// Under a limit, a batch resume with no readable saved estimate is refused; without a limit
+    /// or without batches nothing is refused.
+    #[test]
+    fn a_batch_resume_under_a_limit_fails_closed_without_a_readable_saved_estimate() {
+        let left = remaining(0.0, 0.0);
+        for (saved, says) in [
+            (None, "is missing"),
+            (Some(-3.0), "cannot be read (it holds -3)"),
+            (Some(f64::NAN), "cannot be read (it holds NaN)"),
+        ] {
+            let why = batch_hint(saved, &left, Some(1.0), true).unwrap_err();
+            assert!(why.contains(says), "{why}");
+            assert!(why.contains("$1.00 spend limit"), "{why}");
+            assert!(why.contains("Nothing was sent to a model"), "{why}");
+            assert_eq!(batch_hint(saved, &left, None, true), Ok(None));
+            assert_eq!(batch_hint(saved, &left, Some(1.0), false), Ok(None));
+        }
     }
 }
