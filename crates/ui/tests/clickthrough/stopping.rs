@@ -126,10 +126,13 @@ fn until(what: &str, ready: impl Fn() -> bool) {
 
 #[test]
 fn stop_scan_reads_stopping_until_the_run_lets_go_then_run_what_remains_plans() {
-    *BATCH_FRONT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(held);
-    let stack = Stack::open_app(Seed::Inspect);
+    // Set under the harness's serial lock, and taken by this stack's server, so no other test's
+    // stack in this process gets the held cancel.
+    let stack = Stack::open_app_with(Seed::Inspect, |_| {
+        *BATCH_FRONT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(held);
+    });
     stack.open_project("Acme Portal", &INSPECTION);
 
     // Start an inspection on the seeded repository, as a person does.

@@ -62,8 +62,10 @@ const NO_FAULTS: Scale = Scale {
     ..APP_SMALL
 };
 
-/// What a lane puts in front of the rehearsal's batch API, set before its stack opens (#947 holds
-/// the provider's cancel open). `None`, as every other lane leaves it, serves the rehearsal's own.
+/// What a lane puts in front of the rehearsal's batch API (#947 holds the provider's cancel open).
+/// A lane sets it in its stack's `prepare`, which runs under the harness's serial lock, and the
+/// stack that opens next takes it, so it reaches that one stack only. `None`, as every other lane
+/// leaves it, serves the rehearsal's own.
 pub static BATCH_FRONT: Mutex<Option<BatchFront>> = Mutex::new(None);
 
 /// Puts a lane's own batch API in front of the rehearsal's.
@@ -316,7 +318,7 @@ impl AppServer {
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
         let judgments = Judgments {
-            model: Arc::new(BatchSeam::new(match *lock(&BATCH_FRONT) {
+            model: Arc::new(BatchSeam::new(match lock(&BATCH_FRONT).take() {
                 Some(front) => front(batches.clone()),
                 None => batches.clone() as Arc<dyn BatchApi>,
             })),
