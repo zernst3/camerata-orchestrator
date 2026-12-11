@@ -356,13 +356,9 @@ fn under_test_outside_temp(new: &Path, old: &Path) -> bool {
     let test_binary = std::env::current_exe()
         .ok()
         .is_some_and(|exe| is_cargo_test_binary(&exe));
-    let started_by_test = HARNESS_ENV
-        .iter()
-        .chain(std::iter::once(&TEST_SPAWN_ENV))
-        .any(|v| std::env::var_os(v).is_some());
     match test_guard(
         test_binary,
-        started_by_test,
+        started_by_test(),
         new,
         old,
         &std::env::temp_dir(),
@@ -374,6 +370,16 @@ fn under_test_outside_temp(new: &Path, old: &Path) -> bool {
             std::process::exit(TEST_SPAWN_REFUSAL_EXIT)
         }
     }
+}
+
+/// True when this process carries a mark that a test started it: nextest's `NEXTEST_RUN_ID`,
+/// cargo's `CARGO_TARGET_TMPDIR` from a runner that passes it on, or [`TEST_SPAWN_ENV`] from the
+/// shared spawn helper. The data folder guard (`data_dir`) reads the same marks.
+pub(crate) fn started_by_test() -> bool {
+    HARNESS_ENV
+        .iter()
+        .chain(std::iter::once(&TEST_SPAWN_ENV))
+        .any(|v| std::env::var_os(v).is_some())
 }
 
 /// What the test guard does with a default location.
@@ -424,7 +430,7 @@ fn test_state_dir() -> PathBuf {
 }
 
 /// True when `exe` is a cargo test binary (`target/<profile>/deps/<name>-<hash>`).
-fn is_cargo_test_binary(exe: &Path) -> bool {
+pub(crate) fn is_cargo_test_binary(exe: &Path) -> bool {
     exe.parent()
         .and_then(Path::file_name)
         .is_some_and(|dir| dir == "deps")
