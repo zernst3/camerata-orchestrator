@@ -3717,6 +3717,9 @@ pub(crate) async fn start_audit_job(
                     Ok(pf) => {
                         run_controls.checkpoint.plan = pf.plan;
                         preflight_estimate_usd = pf.estimate_usd;
+                        // The batch gate counts the estimate the run saves, as on the command
+                        // line (#926).
+                        run_controls.estimate_hint_usd = pf.estimate_usd;
                     }
                     Err(why) => {
                         body_jobs.fail(&body_jid, why);
@@ -3747,6 +3750,20 @@ pub(crate) async fn start_audit_job(
                                     return;
                                 }
                             };
+                        // The batch gate counts the estimate the run saved, as the command line's
+                        // resume does; a batch resume under a limit with none it can read is
+                        // refused here, before any call (#926).
+                        run_controls.estimate_hint_usd = match store.resume_batch_hint(
+                            run_controls.max_cost_usd,
+                            run_ai_review && mode == crate::ai_audit::ScanMode::Batch,
+                        ) {
+                            Ok(hint) => hint,
+                            Err(why) => {
+                                store.discard_segment();
+                                body_jobs.fail(&body_jid, why);
+                                return;
+                            }
+                        };
                         // The run keeps the finder it started with, whatever the project's
                         // setting is now (a mid-run switch would mix two finders' work).
                         if let Some(notice) = store.hold_finder(&mut run_controls) {
@@ -6359,6 +6376,12 @@ mod app_job_stack_tests;
 
 #[cfg(test)]
 mod restart_spend_tests;
+
+#[cfg(test)]
+mod resume_batch_gate_tests;
+
+#[cfg(test)]
+mod restart_limit_tests;
 
 #[cfg(test)]
 mod greenfield_lock_tests;

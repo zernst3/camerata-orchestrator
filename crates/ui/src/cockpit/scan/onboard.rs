@@ -244,9 +244,10 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             saved_plan.set(Some((run_id, plan)));
         });
     });
-    // "Run what remains" (`restart` false) and "Start again on this build" (`restart` true, for an
-    // inspection another build started) run the same way: one job, the Bombe held throughout.
-    let start_saved_job = move |run_id: String, restart: bool| {
+    // "Run what remains" (`restart` `None`) and "Start again on this build" (`restart` holds the
+    // limit to start it under, for an inspection another build started) run the same way: one
+    // job, the Bombe held throughout.
+    let start_saved_job = move |run_id: String, restart: Option<Option<f64>>| {
         let repos = saved_for_resume
             .iter()
             .find(|r| r.id == run_id)
@@ -262,10 +263,12 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             let result = run_what_remains(
                 loading_count,
                 || async {
-                    if restart {
-                        super::saved_inspections::start_again_on_this_build(&run_id).await
-                    } else {
-                        resume_start(&run_id).await
+                    match restart {
+                        Some(limit) => {
+                            super::saved_inspections::start_again_on_this_build(&run_id, limit)
+                                .await
+                        }
+                        None => resume_start(&run_id).await,
                     }
                 },
                 |jid| async move {
@@ -281,7 +284,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             saved_busy.set(false);
             saved_epoch += 1;
             if let Err(why) = result {
-                let lead = if restart {
+                let lead = if restart.is_some() {
                     "Cannot start it again now"
                 } else {
                     "Cannot resume now"
@@ -292,11 +295,13 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     };
     let on_saved_resume = {
         let mut start = start_saved_job.clone();
-        EventHandler::new(move |run_id: String| start(run_id, false))
+        EventHandler::new(move |run_id: String| start(run_id, None))
     };
     let on_saved_restart = {
         let mut start = start_saved_job;
-        EventHandler::new(move |run_id: String| start(run_id, true))
+        EventHandler::new(move |again: super::saved_inspections::StartAgain| {
+            start(again.run_id, Some(again.max_cost_usd))
+        })
     };
 
     // Greenfield-specific state: the new repo's name, the local directory to create,

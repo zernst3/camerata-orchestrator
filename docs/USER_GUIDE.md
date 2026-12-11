@@ -2349,8 +2349,19 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   remains**. For one started in the app, **Start again on this build** starts it again from scratch
   as a new inspection on this build: nothing the other build stored is reused, so every call is paid
   for again, and the old run is left as it was. It makes the same spend checks as **Start**: a
-  client inspection saved with no spend limit, or with a limit under the projection, is not started
-  again, and the message says why. Start it from the scan screen with a new limit instead.
+  client inspection with no spend limit, or with a limit under the projection, is not started
+  again, and the message says why. The button has a **Spend limit (USD)** field, filled in with the
+  limit the inspection was saved with: change it to start again under a new limit (the old run
+  keeps its own). It is checked as the scan screen's limit is: blank is no limit, and a value that
+  is not a positive dollar amount is refused under the field and nothing starts.
+- A run sent as a Message Batch checks the spend limit before each batch is submitted, because a
+  submitted batch cannot be cancelled cheaply. It counts what the run's estimate says is still to
+  come, so a batch is not submitted when the estimate says the run would pass the limit: "batch NOT
+  submitted: spent $X plus a projected $Y would pass the $Z limit". The app and the command line
+  check the same way, on a new run and on **Run what remains** or `--resume`, from the estimate the
+  run saved. A batch resume under a spend limit whose saved estimate is missing or cannot be read is
+  not started ("This inspection was not resumed: ... Nothing was sent to a model."); start it again
+  as a new inspection.
 - A run started from the app saves its pre-flight estimate, as a command line run does. On the
   engine finder the estimate shown for **Run what remains** is priced from it. On the agent finder
   (the default) the saved estimate covers the finder stage only, so **Run what remains** prices the

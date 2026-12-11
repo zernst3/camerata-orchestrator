@@ -62,7 +62,11 @@ async fn restart(rig: &Rig, id: &str) -> crate::jobs::JobState {
     let agent = Arc::new(rig.agent.clone()) as Arc<dyn PieceAgent>;
     let resp = with_agent_override(
         agent,
-        run_restart_start(State(rig.state.clone()), Path(id.to_string())),
+        run_restart_start(
+            State(rig.state.clone()),
+            Path(id.to_string()),
+            axum::extract::Query(RestartQuery::default()),
+        ),
     )
     .await
     .into_response();

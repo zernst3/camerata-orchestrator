@@ -2525,6 +2525,10 @@ pub struct InspectionSummary {
     /// itself refuses, with the reason, a run that is not complete.
     #[serde(default)]
     pub can_import: bool,
+    /// The spend limit it was saved with (`max_cost_usd` of its saved request), in US dollars;
+    /// `None` for none. What "Start again on this build" fills its limit field with (#927).
+    #[serde(default)]
+    pub spend_limit_usd: Option<f64>,
 }
 
 /// Every saved inspection under `root` that `belongs` to the project being asked about, newest
@@ -2582,6 +2586,7 @@ pub fn list_inspections_in(
                     && status != InspectionStatus::Live
                     && crate::session_lists::run_list_path(&dir).is_file(),
                 can_import: record.origin == RunOrigin::Cli && status != InspectionStatus::Live,
+                spend_limit_usd: record.args["max_cost_usd"].as_f64(),
             })
         })
         .collect();

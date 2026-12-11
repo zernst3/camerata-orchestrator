@@ -1932,6 +1932,38 @@ pub(crate) async fn run_resume_start(
         .into_response()
 }
 
+/// The query of `POST /api/inspections/:id/restart` (#927): the spend limit to start the
+/// inspection again under, as the operator typed it in **Start again on this build**'s field.
+/// Absent, the limit the inspection was saved with stands; blank, there is no limit (as a blank
+/// spend limit on the scan screen); otherwise it must be a positive dollar amount.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct RestartQuery {
+    #[serde(default)]
+    pub(crate) max_cost_usd: Option<String>,
+}
+
+impl RestartQuery {
+    /// The limit to start again under: `Ok(None)` keeps the saved one, `Ok(Some(None))` is no
+    /// limit, `Ok(Some(Some(usd)))` is the new limit. `Err` is the refusal for a value that is not
+    /// a positive dollar amount (zero, negative, not a number, not finite): nothing starts.
+    pub(crate) fn limit(&self) -> Result<Option<Option<f64>>, String> {
+        let Some(text) = self.max_cost_usd.as_deref() else {
+            return Ok(None);
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(Some(None));
+        }
+        match text.parse::<f64>() {
+            Ok(usd) if usd.is_finite() && usd > 0.0 => Ok(Some(Some(usd))),
+            _ => Err(format!(
+                "The spend limit \"{text}\" is not a positive dollar amount. Enter a number such \
+                 as 25, or leave it blank for no limit. Nothing was started."
+            )),
+        }
+    }
+}
+
 /// `POST /api/inspections/:id/restart`: start the saved cockpit inspection `id` again, from
 /// scratch, on this build ("Start again on this build", offered for an inspection another build
 /// started). The same job the scan button starts, with the request the inspection was saved with,
@@ -1939,10 +1971,13 @@ pub(crate) async fn run_resume_start(
 /// journal, and the project's incremental cache is not read (its replies may come from the other
 /// build). Refused, with no job, for a run of another project or one not started from the app. It
 /// makes the spend checks of a fresh start (#634): the job fails with Start's sentence when a
-/// client inspection's saved request has no spend limit or its limit is under the projection.
+/// client inspection has no spend limit or its limit is under the projection. `max_cost_usd`
+/// ([`RestartQuery`], #927) starts it under a new limit, which those checks then hold it to; a
+/// value that is not a positive dollar amount is refused with 400 and no job.
 pub(crate) async fn run_restart_start(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<RestartQuery>,
 ) -> impl IntoResponse {
     let record = match crate::run_store::read_record(&id) {
         Ok(r) => r,
@@ -1984,6 +2019,18 @@ pub(crate) async fn run_restart_start(
                 .into_response()
         }
     };
+    // The limit typed in "Start again on this build" replaces the saved one (#927).
+    match query.limit() {
+        Ok(Some(limit)) => req.max_cost_usd = limit,
+        Ok(None) => {}
+        Err(why) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": why })),
+            )
+                .into_response()
+        }
+    }
     // From scratch: no baseline from the incremental cache, whichever build left it.
     req.incremental = false;
     let job_id = start_audit_job(

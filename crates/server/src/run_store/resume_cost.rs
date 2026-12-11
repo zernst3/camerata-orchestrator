@@ -610,3 +610,53 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     }
     estimate(usd, not_priced, basis.join("; "))
 }
+
+/// The pre-flight estimate a resume hands the batch gate (#926): the estimate of the whole run
+/// saved with it ([`super::RunRecord::estimate_usd`]), which the gate counts less everything
+/// spent, the stored replies included ([`crate::ai_audit::UsageMeter::batch_refusal_reason`]). A
+/// new run hands the gate the same figure from its own pre-flight, on the command line and in the
+/// app, so a run and its resume are held the same way.
+///
+/// `batch` says the resume will submit Message Batches (its scan mode is Batch and it calls a
+/// model). Under a spend limit such a resume FAILS CLOSED when the saved estimate is missing (a run
+/// saved before #852, or one whose pre-flight could not price it) or cannot be read (not a finite
+/// figure of zero or more): the gate could not count the work that remains, and a submitted batch
+/// cannot be taken back, so the resume is refused before any model call with the sentence this
+/// returns. With no limit, or no batch, there is nothing to hold and `Ok(None)` lets it run.
+pub fn batch_hint(
+    saved: Option<f64>,
+    max_cost_usd: Option<f64>,
+    batch: bool,
+) -> Result<Option<f64>, String> {
+    if let Some(usd) = saved.filter(|usd| usd.is_finite() && *usd >= 0.0) {
+        return Ok(Some(usd));
+    }
+    match max_cost_usd {
+        Some(cap) if batch => {
+            let what = match saved {
+                None => "is missing".to_string(),
+                Some(usd) => format!("cannot be read (it holds {usd})"),
+            };
+            Err(format!(
+                "This inspection was not resumed: it sends its model calls as Message Batches \
+                 under a ${cap:.2} spend limit, and the estimate saved with it {what}, so the \
+                 limit could not be checked against the work that remains before a batch is \
+                 submitted. A submitted batch cannot be cancelled cheaply. Nothing was sent to a \
+                 model. Start it again as a new inspection, which saves an estimate of its own."
+            ))
+        }
+        _ => Ok(None),
+    }
+}
+
+impl super::RunStore {
+    /// [`batch_hint`] for this run: the estimate its resume hands the batch gate, or the refusal.
+    /// The one function the command line's `--resume` and the app's **Run what remains** call.
+    pub fn resume_batch_hint(
+        &self,
+        max_cost_usd: Option<f64>,
+        batch: bool,
+    ) -> Result<Option<f64>, String> {
+        batch_hint(self.record().estimate_usd, max_cost_usd, batch)
+    }
+}
