@@ -22,11 +22,11 @@ use crate::rule_fit::{
 const STEM: &str = "acme-inspection";
 
 /// Marker words only a decision's reason holds, so a leak of one is unmistakable.
-const FIT_REASON: &str = "zqfitreason the findings are what the rule is about";
+pub(super) const FIT_REASON: &str = "zqfitreason the findings are what the rule is about";
 const NO_FIT_REASON: &str = "zqnofitreason no listed rule is about this";
 const NOT_JUDGED_REASON: &str = "zqnotjudgedreason the judge's call had no usable answer";
 
-fn row(rule_id: &str, path: &str, line: usize, headline: &str) -> Finding {
+pub(super) fn row(rule_id: &str, path: &str, line: usize, headline: &str) -> Finding {
     Finding {
         repo: "acme/portal".to_string(),
         path: path.to_string(),
@@ -43,7 +43,7 @@ fn row(rule_id: &str, path: &str, line: usize, headline: &str) -> Finding {
     }
 }
 
-fn decision(id: &str, outcome: FitOutcome, rule: &str, reason: &str) -> RuleFitDecision {
+pub(super) fn decision(id: &str, outcome: FitOutcome, rule: &str, reason: &str) -> RuleFitDecision {
     RuleFitDecision {
         invented_id: id.to_string(),
         outcome,
@@ -318,6 +318,17 @@ fn a_checklist_rule_with_a_fitted_finding_never_reads_clean() {
                 FitOutcome::Fit,
                 RULE,
                 FIT_REASON,
+            ));
+            crate::rule_fit::finish(&mut report, block);
+        } else {
+            // The judge found no library rule for it, so it stays as found (#742: an id with no
+            // decision at all would hold the run).
+            let mut block = RuleFitBlock::default();
+            block.set(decision(
+                "AI-PAGINATION-ABSENT",
+                FitOutcome::NoFit,
+                "",
+                "no listed rule is about this",
             ));
             crate::rule_fit::finish(&mut report, block);
         }
