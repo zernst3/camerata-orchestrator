@@ -6177,11 +6177,30 @@ rules follow-up asks once for every rule left this way, naming each file to open
 other not completed rule. Citations are not checked against the reads: severity bounds come from
 the engine's own copy of the rule, so a citation without a read cannot move a finding past them.
 
-**If the room refuses the rule files.** The paths come from the checklist, so this should not
-happen. If `Room::with_rule_files` ever refuses them, that one piece is reviewed the old way: the
-room and the check are both built from `list.with_rule_index(false)`, so the piece is neither left
-partial nor checked against files it was never given. The run records a note naming the part (or
-logs it when the run has no meter).
+**Rule text asked for and not given is reported.** `CheckOutcome::rule_files_not_given` lists,
+with the index on, every rule file the agent asked for and got no line of: a path under the rules
+folder the room does not hold (a rule routed to another part, a rule that is not in the run's
+rules, a misspelt id), or one of the part's own rule files every read of which returned nothing.
+Each is listed once, as the room names it. The piece's notes then carry one line naming the part
+and the files (`run/piece.rs`), and the run records the line as a note on the run, so the rule's
+text that never reached the agent is never passed over in silence. Nothing else changes: an
+answer that needs the text still needs a whole read, and a problem the agent labels or cites with
+a rule that is not on the checklist stays a finding under an `AI-` id, never under that rule (a
+finding only names a rule of the run's own rules). On the API transport the read itself is
+answered "no such rule file: ... The rule files of this part are the ones the rule index in
+`_camerata/checklist.md` names ..." (`Room::read_plain`), so the agent is not left guessing at ids;
+any other missing path keeps the plain "no such file" answer.
+
+**If the room refuses the rule files.** The paths come from the checklist, so the folder and the
+names always fit. The room also refuses a rule file with a line longer than the command line Read
+shows whole (`room::MAX_READ_LINE_CHARS`, 2,000 characters): that tool cuts such a line on every
+read, so the rule's file could never be read whole and every answer that needs it would stay not
+completed. A rule's directive is one line; the longest in the shipped corpus is about 1,400
+characters, but a project's own rule can be longer. The limit is checked on both transports, so
+they agree on which pieces use the index. When `Room::with_rule_files` refuses, that one piece is
+reviewed the old way: the room and the check are both built from `list.with_rule_index(false)`, so
+the piece is neither left partial nor checked against files it was never given. The run records a
+note naming the part and why (or logs it when the run has no meter).
 
 **What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
 as `not_applicable` while their file was not read whole: answered from the index line alone. The
@@ -6199,6 +6218,20 @@ having none.
 **Not changed by it.** The plan only figures (`run/plan.rs`) still size the room with the whole
 checklist, so the estimate stays on the safe side while the setting is experimental; it is re-priced
 when the default flips.
+
+**What it costs, measured.** `run/plan_rule_index_tests.rs` sizes every piece of the repository's
+own fixtures four ways with `api_agent::request_sizes` (the arithmetic of the context guard and
+`--plan-only`; no model call): no rule text, the whole checklist, the index with no rule file
+opened and the index with every rule file opened. On the 23 fixtures (one piece each, 103 rules a
+piece on average) the rule text is 37,093 tokens a piece with the whole checklist, 30,324 with the
+index and no rule opened (18 percent less) and 74,403 with every rule opened; each opened rule adds
+about 400 to 470 tokens, so the index saves tokens only while the agent opens fewer than 3.6 to 27.3
+rules a piece. The index lines are heavy because "When it applies" carries the whole `qualifies`
+text (about 850 characters where a rule has one, longer than the average directive): cut to its
+first sentence the index would take 14,749 tokens, without it 8,649. Those two shapes are measured,
+not built. The test pins what holds on every fixture (the index alone is smaller than the whole
+checklist, every rule opened is larger, a shorter "When it applies" never costs more) and prints
+the table (`--no-capture`); `docs/EFFICIENCY_RESULTS.md` holds it.
 
 **How it is judged.** Graded fixtures, at least twice per arm: recall and precision against the answer
 keys, tokens per piece and the share of `not_applicable` answers given from the index alone. It

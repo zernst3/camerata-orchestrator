@@ -427,6 +427,19 @@ impl Room {
                     "a rule file would replace a file of the room: {normal}"
                 )));
             }
+            // The command line Read cuts a longer line on every read, so such a rule file could
+            // never be read whole and every answer that needs it would stay not completed. Both
+            // transports refuse it, so they agree on which parts use the rule index.
+            if let Some(n) = text
+                .lines()
+                .position(|l| l.chars().count() > MAX_READ_LINE_CHARS)
+            {
+                return Err(RoomError::Invalid(format!(
+                    "line {} of the rule file {normal} is longer than the {MAX_READ_LINE_CHARS} \
+                     characters one read shows whole",
+                    n + 1
+                )));
+            }
             self.files.insert(normal.clone(), text.clone());
             self.rule_files.push(normal);
         }
@@ -593,9 +606,20 @@ impl Room {
                 "only the checklist and the rule files are served as plain text: {path}"
             )));
         }
-        let text = self
-            .text_of(path)
-            .ok_or_else(|| RoomError::NotFound(path.to_string()))?;
+        let text = self.text_of(path).ok_or_else(|| {
+            if is_rule_file_path(path) {
+                // A rule file this part does not have (#787): say where its rule files are
+                // listed, so the agent is not left guessing at ids.
+                RoomError::Invalid(format!(
+                    "no such rule file: {}. The rule files of this part are the ones the rule \
+                     index in {CHECKLIST_PATH} names; a rule that is not listed there is not on \
+                     this part's checklist.",
+                    normalize(path).unwrap_or_else(|| path.to_string())
+                ))
+            } else {
+                RoomError::NotFound(path.to_string())
+            }
+        })?;
         let first_line = first_line.max(1);
         let take = count.min(MAX_READ_LINES);
         let mut out = String::new();

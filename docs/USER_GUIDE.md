@@ -2016,6 +2016,13 @@ turns it on for that run (and for a resume of it).
   whole file (a read of its first line only does not count); otherwise the rule is asked about once more, naming the file, and a rule still unopened after
   that is recorded as not completed for that unit, never as clean. A **not applicable** answer may come
   from the index line alone, with its one sentence saying what is absent.
+- If the agent asks for a rule's text it cannot get (a rule that is not on that part's list, or a
+  rule file that returned nothing), the run's notes name the part and the file. A problem the
+  agent ties to a rule that is not in the inspection's rules is kept under its own label, never
+  under that rule.
+- A rule whose text has a line too long for the agent to read whole (over 2,000 characters, which
+  a project's own rule can have) makes that part use the whole checklist instead, and the run's
+  notes say so.
 
 It is experimental: it aims to use fewer tokens per piece, and it stays off by default until graded
 runs show it finds as much as the whole checklist does. Until then it is for your own development

@@ -189,6 +189,12 @@ pub struct CheckOutcome {
     /// no whole read of the rule's file, so the answer came from the index line alone. In
     /// checklist order. The issue judges the index on this rate (#787); empty with the index off.
     pub not_applicable_from_index: Vec<String>,
+    /// With the rule index on: the rule files the agent asked for and got no line of, as the
+    /// room names them, each once and sorted. A path under the rules folder that this part's
+    /// room does not hold (a rule routed to another part, a misspelt id), or one of the part's
+    /// own rule files every read of which returned nothing. The rule's text never reached the
+    /// agent, so it is reported, never passed over in silence. Empty with the index off.
+    pub rule_files_not_given: Vec<String>,
     /// Citations to a rule that is not on the checklist (the problem stays uncited).
     pub foreign_citations: Vec<Citation>,
     /// Citations to a rule on the checklist about a problem that exists.
@@ -644,6 +650,9 @@ impl Checklist {
                 .is_some_and(|ranges| covers(ranges, lines))
         };
         let mut out = CheckOutcome::default();
+        if self.rule_index {
+            out.rule_files_not_given = rule_files_not_given(&rule_files, trace);
+        }
         for (index, rule) in self.rules.iter().enumerate() {
             // An answer that needs the rule's text, for a rule whose file was not read whole.
             let unread = self.rule_index && !read_whole(index);
@@ -800,6 +809,52 @@ impl Checklist {
         }
         out
     }
+}
+
+/// The rule files (#787) the trace shows the agent asked for and got no line of, as the room
+/// names them, each once and sorted: a path under the rules folder that is not one of `own` (the
+/// part's rule files), or one of `own` that every read of returned nothing. Names are matched
+/// ignoring letter case, as the read check matches them.
+fn rule_files_not_given(own: &[(String, String)], trace: &[ToolEvent]) -> Vec<String> {
+    let dir = super::room::RULES_DIR;
+    // By the name in lower case: the name as first asked for, and whether any read returned a line.
+    let mut asked: BTreeMap<String, (String, bool)> = BTreeMap::new();
+    for e in trace {
+        let ToolEvent::Read {
+            path,
+            lines_returned,
+            ..
+        } = e
+        else {
+            continue;
+        };
+        let Some(name) = super::room::normalize(path) else {
+            continue;
+        };
+        let in_rules = name.len() > dir.len()
+            && name
+                .get(..dir.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(dir));
+        if !in_rules {
+            continue;
+        }
+        let entry = asked
+            .entry(name.to_ascii_lowercase())
+            .or_insert_with(|| (name.clone(), false));
+        entry.1 |= *lines_returned > 0;
+    }
+    let mut out: Vec<String> = asked
+        .into_iter()
+        .filter_map(|(lower, (named, got))| {
+            match own.iter().find(|(p, _)| p.to_ascii_lowercase() == lower) {
+                None => Some(named),
+                Some((path, _)) if !got => Some(path.clone()),
+                Some(_) => None,
+            }
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// Whether the inclusive line ranges cover every line from 1 to `lines`.

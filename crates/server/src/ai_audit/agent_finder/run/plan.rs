@@ -111,3 +111,7 @@ pub fn piece_figures(
     }
     out
 }
+
+#[cfg(test)]
+#[path = "plan_rule_index_tests.rs"]
+mod rule_index_tests;

@@ -694,3 +694,45 @@ fn when_it_applies_is_shown_only_for_a_real_qualifies_line() {
         line("RUST-MONEY-1")
     );
 }
+
+/// The brief's fail-closed rule (#787): a rule's text the agent asked for and could not get is
+/// reported, never passed over in silence. A read of a rule file this part does not have (a rule
+/// routed to another part, a misspelt id) is listed once, as the room names it; so is one of the
+/// part's own rule files that every read of returned nothing. A read of an own rule file in
+/// another letter case that returned its lines is not listed, and with the index off nothing is.
+#[test]
+fn a_rule_file_the_agent_asked_for_and_did_not_get_is_reported() {
+    let file = ChecklistFile {
+        citations: Vec::new(),
+        answers: vec![
+            not_applicable("ARCH-LAYER-1"),
+            not_applicable("RUST-ERR-2"),
+            answer("RUST-MONEY-1", AnswerKind::Clean),
+            not_applicable("SEC-NOT-IN-CORPUS-1"),
+        ],
+    };
+    let trace = [
+        read(CODE, 3),
+        read(&rule_file("RUST-NOT-HERE-9"), 0),
+        read(&format!("./{}", rule_file("RUST-NOT-HERE-9")), 0),
+        read(&rule_file("RUST-ERR-2"), 0),
+        read(&rule_file("RUST-ERR-2"), 0),
+        read("_camerata/rules/rust-money-1.md", whole("RUST-MONEY-1")),
+        read(&rule_file("ARCH-LAYER-1"), 0),
+        read(&rule_file("ARCH-LAYER-1"), 1),
+    ];
+    let outcome = indexed().check(&file, &[problem()], &trace, &piece_lines());
+    assert_eq!(
+        outcome.rule_files_not_given,
+        [rule_file("RUST-ERR-2"), rule_file("RUST-NOT-HERE-9")]
+    );
+    // The answers are judged as before: the reads that failed decide nothing else.
+    assert!(matches!(
+        state_of(&outcome, "RUST-MONEY-1"),
+        Effective::Clean(_)
+    ));
+    let off = indexed()
+        .with_rule_index(false)
+        .check(&file, &[problem()], &trace, &piece_lines());
+    assert!(off.rule_files_not_given.is_empty(), "{off:?}");
+}
