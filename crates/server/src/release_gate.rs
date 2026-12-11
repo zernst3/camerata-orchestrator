@@ -1158,6 +1158,9 @@ mod rule_fit_tests;
 mod tasks_tests;
 
 #[cfg(test)]
+mod task_title_tests;
+
+#[cfg(test)]
 mod patterns_tests;
 
 #[cfg(test)]
