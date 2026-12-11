@@ -137,6 +137,12 @@ fn a_refusal_names_the_free_key_value_check_and_never_a_rerun() {
         let why = record.for_export().unwrap_err();
         // #1005: the sentence names the real action, not a check still to come.
         assert!(why.contains(backfill::ACTION_LABEL), "{why}");
+        // The command line shows the same sentence and has no such action yet (PR 1017 review):
+        // the sentence says where the check is run.
+        assert!(
+            why.contains(&format!("{} in the app", backfill::ACTION_LABEL)),
+            "the sentence does not say the check is run from the app: {why}"
+        );
         assert!(!why.contains("coming in an update"), "{why}");
         assert!(why.contains("key-value check"), "{why}");
         assert!(why.contains("no model call"), "{why}");

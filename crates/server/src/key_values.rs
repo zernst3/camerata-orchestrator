@@ -26,7 +26,7 @@ pub(crate) mod check_route;
 /// saved inspection, which reads its code again with no model call (#1005,
 /// [`backfill::ACTION_LABEL`] is its button). Never a rerun, which costs model money.
 pub const KEY_VALUE_CHECK_WAY_OUT: &str = "It needs the key-value check first: choose Check this \
-     inspection for key values. The check reads the saved inspection's code again at the commit \
+     inspection for key values in the app. The check reads the saved inspection's code again at the commit \
      it read, with no model call, and costs nothing; then export again.";
 
 /// What a run knows about the key values its secret search found.
