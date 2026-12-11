@@ -552,3 +552,141 @@ fn the_report_serialises_the_column_and_the_held_line() {
         "no raw site key in the report"
     );
 }
+
+// ---- A finding several Fixes hold (product owner ruling on #793, 2026-12-10) ----------------
+
+/// The upload finding held by Fix 5 (F-3, delivered, not merged; it is counted there) and by
+/// Fix 3 (F-2, merged). Listed out of Fix order on purpose.
+fn upload_held_by_fix_3_and_fix_5() -> HandOver {
+    let mut h = hand_over();
+    h.shared = vec![shared(
+        "upload",
+        &[("fx05", WorkState::Delivered), ("fx03", WorkState::Merged)],
+    )];
+    h
+}
+
+#[test]
+fn a_held_finding_several_fixes_hold_names_each_fix_and_how_far_it_got() {
+    let mut rows = agreeing_rows();
+    set(&mut rows, "upload", Fixed);
+    let report = check_agreement(&upload_held_by_fix_3_and_fix_5(), &rows, &[]).unwrap();
+    let held = report.held();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].row_id, row("upload"));
+    assert_eq!(
+        held[0].held.as_deref(),
+        Some("The fix record says \"Fix 3: Merged; Fix 5: Delivered\" but the re-inspection says \"Fixed\".")
+    );
+    // The Fix record column still prints the line of the Fix it is counted under.
+    assert_eq!(
+        held[0].record_line,
+        "Fixed in Fix 5, Family F-3, delivered at c3c3c3c, not merged"
+    );
+    assert_eq!(
+        report.gate_line().as_deref(),
+        Some("1 critical or high status disagrees with its fix record.")
+    );
+
+    // Settled with the column's line and the status, it is released like any held row.
+    let settled = [Settlement {
+        row_id: row("upload"),
+        record_line: "Fixed in Fix 5, Family F-3, delivered at c3c3c3c, not merged".to_string(),
+        status: Fixed,
+    }];
+    let report = check_agreement(&upload_held_by_fix_3_and_fix_5(), &rows, &settled).unwrap();
+    assert!(report.held().is_empty());
+
+    // A shared finding that agrees is not held.
+    let report = check_agreement(&upload_held_by_fix_3_and_fix_5(), &agreeing_rows(), &[]).unwrap();
+    assert!(report.held().is_empty());
+}
+
+#[test]
+fn the_same_finding_held_by_one_fix_reads_as_before() {
+    let mut rows = agreeing_rows();
+    set(&mut rows, "upload", Fixed);
+    let report = check_agreement(&hand_over(), &rows, &[]).unwrap();
+    assert_eq!(
+        report.held()[0].held.as_deref(),
+        Some("The fix record says \"Fixed in Fix 5, Family F-3, delivered at c3c3c3c, not merged\" but the re-inspection says \"Fixed\".")
+    );
+}
+
+#[test]
+fn shared_fixes_that_do_not_hold_together_refuse_the_check() {
+    let rows = agreeing_rows();
+    let refused = |entries: Vec<SharedFinding>| {
+        let mut h = hand_over();
+        h.shared = entries;
+        check_agreement(&h, &rows, &[]).unwrap_err().sentence()
+    };
+    let up = row("upload");
+    let cases = [
+        (
+            vec![shared(
+                "upload",
+                &[("fx03", WorkState::Merged), ("fx06", WorkState::Verified)],
+            )],
+            format!("The fix record cannot be written: the Fixes listed for finding {up} do not include the Fix it is counted under at its state."),
+        ),
+        (
+            vec![shared(
+                "upload",
+                &[("fx05", WorkState::Delivered), ("fx01", WorkState::Delivered)],
+            )],
+            "The fix record cannot be written: Fix 1 reads Delivered but Family F-1 is merged.".to_string(),
+        ),
+        (
+            vec![shared("upload", &[("fx05", WorkState::Delivered)])],
+            format!("The fix record cannot be written: the Fixes listed for finding {up} name fewer than two Fixes."),
+        ),
+        (
+            vec![shared(
+                "upload",
+                &[("fx05", WorkState::Delivered), ("fx05", WorkState::Delivered)],
+            )],
+            format!("The fix record cannot be written: the Fixes listed for finding {up} name a Fix twice."),
+        ),
+        (
+            vec![
+                shared(
+                    "upload",
+                    &[("fx05", WorkState::Delivered), ("fx03", WorkState::Merged)],
+                ),
+                shared(
+                    "upload",
+                    &[("fx05", WorkState::Delivered), ("fx01", WorkState::Merged)],
+                ),
+            ],
+            format!("The fix record cannot be written: the Fixes listed for finding {up} are listed twice."),
+        ),
+        (
+            vec![shared(
+                "cookie",
+                &[("fx05", WorkState::Delivered), ("fx03", WorkState::Merged)],
+            )],
+            format!(
+                "The fix record cannot be written: the Fixes listed for finding {} belong to no finding a Fix holds.",
+                row("cookie")
+            ),
+        ),
+        (
+            vec![shared(
+                "upload",
+                &[("fx05", WorkState::Delivered), ("fx99", WorkState::Merged)],
+            )],
+            "The fix record cannot be written: the hand-over does not name Fix fx99.".to_string(),
+        ),
+        (
+            vec![shared(
+                "upload",
+                &[("fx05", WorkState::Delivered), ("fx06", WorkState::Merged)],
+            )],
+            "The fix record cannot be written: Fix 6 reads Merged but Family F-4 is not delivered.".to_string(),
+        ),
+    ];
+    for (entries, sentence) in cases {
+        assert_eq!(refused(entries), sentence);
+    }
+}

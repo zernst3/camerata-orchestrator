@@ -55,7 +55,7 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use crate::fix_work_counts::{FindingOutcome, FindingWork, FixId};
+use crate::fix_work_counts::{FindingOutcome, FindingWork, FixId, WorkState};
 use crate::report_export::counts_prose::join_and;
 
 /// The kind of inspection a verification start makes: always a Fix verification, which turns
@@ -141,6 +141,26 @@ pub struct HandOver {
     pub not_requested: Vec<HandOverFix>,
     /// The fix outcome of every finding of the sealed package.
     pub findings: Vec<FindingWork>,
+    /// The findings more than one Fix holds, each with every Fix that holds it (a finding is
+    /// counted under the least advanced of them, #412). A finding held by one Fix is not
+    /// listed.
+    pub shared: Vec<SharedFinding>,
+}
+
+/// A finding more than one Fix holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedFinding {
+    /// The finding's Row id ([`FindingWork::row_id`]).
+    pub row_id: String,
+    /// Every Fix that holds it, with its state when the engagement closed.
+    pub held_by: Vec<HeldBy>,
+}
+
+/// One Fix that holds a shared finding, and how far it got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldBy {
+    pub fix: FixId,
+    pub state: WorkState,
 }
 
 /// The outcome of loading the original inspection's rule library.

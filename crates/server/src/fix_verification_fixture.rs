@@ -8,7 +8,7 @@
 
 use crate::fix_verification_start::{
     BaseInspection, EngagementStatus, FamilyDelivery, HandOver, HandOverFamily, HandOverFix,
-    HandOverRepository, PinnedLibrary,
+    HandOverRepository, HeldBy, PinnedLibrary, SharedFinding,
 };
 use crate::fix_work_counts::{
     DecidedBy, FindingKey, FindingOutcome, FindingWork, FixId, NotAttemptedReason, WorkState,
@@ -30,6 +30,20 @@ pub(crate) fn fix(id: &str, label: &str) -> HandOverFix {
     HandOverFix {
         id: FixId::new(id),
         label: label.to_string(),
+    }
+}
+
+/// A finding held by every Fix in `held_by`, each at its state.
+pub(crate) fn shared(name: &str, held_by: &[(&str, WorkState)]) -> SharedFinding {
+    SharedFinding {
+        row_id: row(name),
+        held_by: held_by
+            .iter()
+            .map(|(id, state)| HeldBy {
+                fix: FixId::new(*id),
+                state: *state,
+            })
+            .collect(),
     }
 }
 
@@ -151,6 +165,7 @@ pub(crate) fn hand_over() -> HandOver {
         ],
         not_requested: vec![fix("fx07", "Fix 7")],
         findings: findings(),
+        shared: vec![],
     }
 }
 

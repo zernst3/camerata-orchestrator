@@ -57,6 +57,16 @@
 //! [`Settlement`] names the row and the exact two values it settled; when either changes the
 //! settlement no longer applies and the row is held again.
 //!
+//! When more than one Fix holds the finding ([`HandOver::shared`]), the sentence names each
+//! of them with how far it got, in the hand-over's Fix order, in place of the one line:
+//! `The fix record says "Fix 3: Merged; Fix 5: Delivered" but the re-inspection says
+//! "Fixed".` (product owner ruling on #793). The row's Fix record line stays the line of the
+//! Fix it is counted under, and a settlement names that line. A shared entry that does not
+//! hold together with the finding (fewer than two Fixes, one named twice, the finding listed
+//! twice or held by no Fix, the counted Fix missing at its state, a Fix not named or a state
+//! that contradicts its Family) is a [`RecordError`] and refuses the check. One Fix reads as
+//! before.
+//!
 //! # Not built here
 //!
 //! The Verification view and its confirmations (#447), the verification package and its
@@ -67,7 +77,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::fix_verification_start::{short_commit, FamilyDelivery, HandOver};
+use crate::fix_verification_start::{short_commit, FamilyDelivery, HandOver, SharedFinding};
 use crate::fix_work_counts::{
     DecidedBy, FindingOutcome, FindingWork, FixId, NotAttemptedReason, WorkState,
 };
@@ -161,9 +171,16 @@ pub enum RecordError {
     },
     /// A fixed mark on a state that never counts as fixed, or none on Verified.
     FixedMarkDisagrees { fix: String, marked_fixed: bool },
+    /// The Fixes the hand-over lists for a shared finding do not hold together with the
+    /// finding's outcome; `reason` finishes the sentence.
+    HoldersDisagree {
+        row_id: String,
+        reason: &'static str,
+    },
 }
 
 const CANNOT_WRITE: &str = "The fix record cannot be written:";
+const NOT_IN_A_FIX: &str = "belong to no finding a Fix holds";
 
 impl RecordError {
     /// The one sentence the refusal shows.
@@ -200,6 +217,9 @@ impl RecordError {
                 fix,
                 marked_fixed: false,
             } => format!("{CANNOT_WRITE} {fix} reads Verified but is not marked fixed."),
+            Self::HoldersDisagree { row_id, reason } => {
+                format!("{CANNOT_WRITE} the Fixes listed for finding {row_id} {reason}.")
+            }
         }
     }
 }
@@ -209,6 +229,9 @@ impl RecordError {
 #[derive(Debug, Clone, Copy)]
 struct FixEntry<'a> {
     label: &'a str,
+    /// The Fix's place in the hand-over (its Families in order, then the Fixes not requested):
+    /// the Fix order a sentence naming several Fixes follows.
+    order: usize,
     family: Option<(&'a str, &'a FamilyDelivery)>,
 }
 
@@ -232,10 +255,12 @@ impl<'a> FixRecord<'a> {
     #[must_use]
     pub fn new(hand_over: &'a HandOver) -> Self {
         let mut fixes = HashMap::new();
+        let mut order = 0..;
         for family in hand_over.repositories.iter().flat_map(|r| &r.families) {
             for fix in &family.fixes {
                 fixes.entry(&fix.id).or_insert(FixEntry {
                     label: &fix.label,
+                    order: order.next().unwrap_or(usize::MAX),
                     family: Some((family.id.as_str(), &family.delivery)),
                 });
             }
@@ -243,6 +268,7 @@ impl<'a> FixRecord<'a> {
         for fix in &hand_over.not_requested {
             fixes.entry(&fix.id).or_insert(FixEntry {
                 label: &fix.label,
+                order: order.next().unwrap_or(usize::MAX),
                 family: None,
             });
         }
@@ -269,6 +295,52 @@ impl<'a> FixRecord<'a> {
             }
             .to_string()),
         }
+    }
+
+    /// What the held sentence quotes for a finding several Fixes hold: each Fix with how far it
+    /// got, in Fix order ("Fix 3: Merged; Fix 5: Delivered"). The finding is `work`, and
+    /// `shared` is its hand-over entry; both are checked to hold together first.
+    fn shared_text(
+        &self,
+        work: &FindingWork,
+        shared: &SharedFinding,
+    ) -> Result<String, RecordError> {
+        let disagree = |reason| RecordError::HoldersDisagree {
+            row_id: shared.row_id.clone(),
+            reason,
+        };
+        let FindingOutcome::InFix { fix, state, .. } = &work.outcome else {
+            return Err(disagree(NOT_IN_A_FIX));
+        };
+        if shared.held_by.len() < 2 {
+            return Err(disagree("name fewer than two Fixes"));
+        }
+        let mut seen = HashSet::with_capacity(shared.held_by.len());
+        if !shared.held_by.iter().all(|h| seen.insert(&h.fix)) {
+            return Err(disagree("name a Fix twice"));
+        }
+        if !shared
+            .held_by
+            .iter()
+            .any(|h| h.fix == *fix && h.state == *state)
+        {
+            return Err(disagree(
+                "do not include the Fix it is counted under at its state",
+            ));
+        }
+        let mut named = Vec::with_capacity(shared.held_by.len());
+        for h in &shared.held_by {
+            // Each holder's state must fit its Family, as a line of its own would.
+            self.fix_line(&h.fix, h.state, h.state == WorkState::Verified)?;
+            let entry = self.fixes[&h.fix];
+            named.push((entry.order, format!("{}: {}", entry.label, h.state.label())));
+        }
+        named.sort_by_key(|(order, _)| *order);
+        Ok(named
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join("; "))
     }
 
     fn fix_line(&self, fix: &FixId, state: WorkState, fixed: bool) -> Result<String, RecordError> {
@@ -472,6 +544,7 @@ pub fn check_agreement(
         .collect();
 
     let record = FixRecord::new(hand_over);
+    let shared = shared_texts(hand_over, &record)?;
     let mut out = Vec::with_capacity(originals.len());
     for work in hand_over.findings.iter().filter(|w| is_critical_or_high(w)) {
         let status =
@@ -487,13 +560,49 @@ pub fn check_agreement(
         out.push(RowAgreement {
             row_id: work.row_id.clone(),
             severity: work.severity,
-            held: (disagrees && !settled).then(|| held_sentence(&record_line, status)),
+            held: (disagrees && !settled).then(|| {
+                let says = shared.get(work.row_id.as_str()).unwrap_or(&record_line);
+                held_sentence(says, status)
+            }),
             record_line,
             status,
             settled,
         });
     }
     Ok(AgreementReport { rows: out })
+}
+
+/// The held sentence's text for each finding several Fixes hold, by Row id. Every entry of
+/// the hand-over is checked, whatever the finding's severity: one that does not hold together
+/// refuses the check.
+fn shared_texts<'h>(
+    hand_over: &'h HandOver,
+    record: &FixRecord<'h>,
+) -> Result<HashMap<&'h str, String>, AgreementError> {
+    let findings: HashMap<&str, &FindingWork> = hand_over
+        .findings
+        .iter()
+        .map(|w| (w.row_id.as_str(), w))
+        .collect();
+    let mut texts = HashMap::with_capacity(hand_over.shared.len());
+    for entry in &hand_over.shared {
+        let refuse = |reason| {
+            AgreementError::Record(RecordError::HoldersDisagree {
+                row_id: entry.row_id.clone(),
+                reason,
+            })
+        };
+        let work = findings
+            .get(entry.row_id.as_str())
+            .ok_or_else(|| refuse(NOT_IN_A_FIX))?;
+        let text = record
+            .shared_text(work, entry)
+            .map_err(AgreementError::Record)?;
+        if texts.insert(entry.row_id.as_str(), text).is_some() {
+            return Err(refuse("are listed twice"));
+        }
+    }
+    Ok(texts)
 }
 
 #[cfg(test)]
