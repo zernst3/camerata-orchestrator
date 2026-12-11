@@ -459,28 +459,31 @@ fn the_whole_app_server_sends_a_made_up_keys_call_to_the_dead_address() {
         Some(crate::support::made_up_secret(&["sk", "ant", "test"])),
     );
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-    let started = std::time::Instant::now();
-    let outcome = runtime
-        .block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                llm.complete(
-                    camerata_server::llm::LlmRequest::new("hello").with_model("claude-sonnet-5-5"),
-                ),
-            )
-            .await
-        })
-        .expect("the call must fail at once, not wait on a closed connection");
+    let dead_at_call = camerata_server::api_base::refused_calls().len();
+    // "At once" is a count, not a wall time (#1021): the dead address refused exactly one
+    // request, so the call made one attempt and no retry or wait repeated it. The 60 s watchdog
+    // only stops a hang (a call waiting on a closed connection through the transport's retries).
+    let outcome = runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            llm.complete(
+                camerata_server::llm::LlmRequest::new("hello").with_model("claude-sonnet-5-5"),
+            ),
+        )
+        .await
+    });
+    let refused = camerata_server::api_base::refused_calls();
+    assert_eq!(
+        refused.get(dead_at_call..).unwrap_or_default(),
+        ["Anthropic API POST /v1/messages".to_string()],
+        "the call must fail at once, on one refusal from the dead address, not retry ({outcome:?})"
+    );
+    let outcome = outcome.expect("the call must fail at once, not wait on a closed connection");
     let err = format!(
         "{:#}",
         outcome.expect_err("no model answers on the dead address")
     );
     assert!(err.contains("POST /v1/messages"), "names the call: {err}");
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "failed after {:?}: {err}",
-        started.elapsed()
-    );
     assert!(
         Refusals::shared()
             .since(proxy_at_start)

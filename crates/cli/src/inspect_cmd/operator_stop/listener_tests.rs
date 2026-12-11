@@ -38,6 +38,9 @@ struct Provider {
     cancel: Vec<(String, Cancel)>,
     asked: Mutex<Vec<String>>,
     calls: AtomicUsize,
+    /// A signal to send, once, the moment the next cancel is asked: the operator pressing Ctrl+C
+    /// while that cancel is on its way, as an event rather than a race against a timer (#1021).
+    press_on_ask: Mutex<Option<(tokio::sync::mpsc::UnboundedSender<StopSignal>, StopSignal)>>,
 }
 
 impl Provider {
@@ -49,7 +52,17 @@ impl Provider {
                 .collect(),
             asked: Mutex::new(Vec::new()),
             calls: AtomicUsize::new(0),
+            press_on_ask: Mutex::new(None),
         })
+    }
+
+    /// Send `signal` on `signals` the moment the next cancel is asked.
+    fn press_when_asked(
+        &self,
+        signals: &tokio::sync::mpsc::UnboundedSender<StopSignal>,
+        signal: StopSignal,
+    ) {
+        *self.press_on_ask.lock().unwrap() = Some((signals.clone(), signal));
     }
 
     fn asked(&self) -> Vec<String> {
@@ -104,6 +117,9 @@ impl BatchApi for Provider {
             asked.push(batch_id.to_string());
             before
         };
+        if let Some((signals, signal)) = self.press_on_ask.lock().unwrap().take() {
+            signals.send(signal).unwrap();
+        }
         let how = self
             .cancel
             .iter()
@@ -372,19 +388,15 @@ fn when_the_window_runs_out_each_cancel_that_fails_or_never_answers_is_listed_by
         Pipeline::Blocked,
     );
 
-    let sent = Instant::now();
     signals.send(StopSignal::Terminate).unwrap();
     let code = exited
         .recv_timeout(Duration::from_secs(30))
         .expect("the window ended the process");
-    let took = sent.elapsed();
 
+    // That the forced exit is done within its window is proved on a paused clock, where the time
+    // it took is the code's and not the machine's load (#1021):
+    // `the_forced_exit_at_the_window_is_done_within_it_on_a_paused_clock`.
     assert_eq!(code, EXIT_TERMINATED, "SIGTERM exits with 143");
-    assert!(
-        took <= SHORT.total + Duration::from_millis(500),
-        "the forced exit took {took:?}, past its {:?} window",
-        SHORT.total
-    );
     assert_eq!(
         provider.asked(),
         vec![
@@ -547,28 +559,30 @@ fn one_more_ctrl_c_cuts_the_forced_cancels_short_and_still_lists_the_batch() {
         Pipeline::Blocked,
     );
 
+    // The third Ctrl+C comes the moment the forced exit asks for the cancel, while it is on its
+    // way: an event, so no timer decides whether it came in time (#1021).
+    provider.press_when_asked(&signals, StopSignal::Interrupt);
     signals.send(StopSignal::Interrupt).unwrap();
-    signals.send(StopSignal::Interrupt).unwrap();
-    until_asked(&provider, 1);
-    let cut = Instant::now();
     signals.send(StopSignal::Interrupt).unwrap();
     let code = exited
         .recv_timeout(Duration::from_secs(30))
         .expect("the third Ctrl+C ended the process");
 
     assert_eq!(code, EXIT_INTERRUPTED);
-    // Without the cut the cancel would hold the exit for the whole CANCEL_TIMEOUT (7 seconds).
-    assert!(
-        cut.elapsed() < camerata_server::operator_stop::CANCEL_TIMEOUT / 2,
-        "the third Ctrl+C did not wait out the cancel: {:?}",
-        cut.elapsed()
-    );
     let note = run.stop_note();
     assert!(ids(&note["canceled"]).is_empty(), "{note}");
     assert_eq!(
         ids(&note["not_canceled"]),
         vec!["msgbatch_silent_0".to_string()],
         "{note}"
+    );
+    // Proved by order, not by time: a cancel the third Ctrl+C cut short is listed as unanswered
+    // when the process exited; one waited out would say the provider did not answer within the
+    // whole CANCEL_TIMEOUT (7 seconds).
+    assert_eq!(
+        note["not_canceled"][0]["error"],
+        "the process exited before the provider answered the cancel",
+        "the third Ctrl+C did not cut the cancel short: {note}"
     );
     run.release_as_forced_stop();
 }
@@ -687,17 +701,16 @@ fn a_stop_that_finished_on_its_own_is_left_to_its_own_record() {
     let (_dir, provider, json, before) =
         a_run_stopped_on_its_own(stop, &signals, Duration::from_millis(1_200));
 
-    let sent = Instant::now();
+    // Proved by order, not by a wall time (#1021): the window could end the process only at its
+    // forced share, 58 seconds after the first signal, and the test waits 30 at most, so an exit
+    // that came at all came on the second Ctrl+C.
+    const WATCHDOG: Duration = Duration::from_secs(30);
+    assert!(WATCHDOG < LONG.total - LONG.forced_share);
     signals.send(StopSignal::Interrupt).unwrap();
     let code = exited
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the second Ctrl+C ends the process");
+        .recv_timeout(WATCHDOG)
+        .expect("the second Ctrl+C exited at once, not after the window");
     assert_eq!(code, EXIT_INTERRUPTED);
-    assert!(
-        sent.elapsed() < LONG.forced_share,
-        "the second Ctrl+C exited at once, not after the window: {:?}",
-        sent.elapsed()
-    );
     assert_left_to_its_own_record(&provider, &json, &before);
 }
 
@@ -863,4 +876,101 @@ fn a_sighup_is_the_runs_own_stop_when_the_pipeline_yields() {
         vec!["msgbatch_refused_0".to_string()],
         "the batch the provider would not cancel is listed by id: {note}"
     );
+}
+
+/// The listener's whole life on a paused clock (#1021): the test's signals, `window` and `reach`,
+/// returning the code to exit with and how long after the first signal it returned. Time moves
+/// only when every task waits on a timer, and then straight to the next timer, so the time is the
+/// window's own arithmetic and never the machine's load. The listener's spawned prints and its
+/// note write run on blocking threads, and tokio holds a paused clock still while they run.
+async fn listen_on_a_paused_clock(
+    signals: &[StopSignal],
+    reach: &RunReach,
+    window: ExitWindow,
+) -> (i32, Duration) {
+    let (signal_tx, signal_rx) = tokio::sync::mpsc::unbounded_channel();
+    for signal in signals {
+        signal_tx.send(*signal).unwrap();
+    }
+    let (first_tx, _first_rx) = tokio::sync::oneshot::channel::<StopSignal>();
+    let heard = std::sync::atomic::AtomicI32::new(0);
+    // The first signal is already sent, so the listener hears it at this instant.
+    let started = tokio::time::Instant::now();
+    let code = listen(TestSignals(signal_rx), first_tx, reach, window, &heard).await;
+    (code, started.elapsed())
+}
+
+/// The forced exit at the window's end does its cancels and writes its note within the window,
+/// on a paused clock, so the bound is exact whatever the load (#1021; the same run as
+/// `when_the_window_runs_out_each_cancel_that_fails_or_never_answers_is_listed_by_id`). The
+/// forced share starts 1 second after the signal, the cancels get the time left before the note's
+/// share, exactly 1 second, and the process is done by the window's end.
+#[tokio::test(start_paused = true)]
+async fn the_forced_exit_at_the_window_is_done_within_it_on_a_paused_clock() {
+    let provider = Provider::new(&[
+        ("msgbatch_refused_0", Cancel::Refused),
+        ("msgbatch_silent_0", Cancel::NeverAnswers),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = dir.path().join("run.ledger.json");
+    let control = Arc::new(RunControl::new());
+    control.set_ledger_file(ledger.clone());
+    for id in ["msgbatch_ok_0", "msgbatch_refused_0", "msgbatch_silent_0"] {
+        control.note_batch_submitted(id, provider.clone());
+    }
+    let reach = RunReach::default();
+    reach.attach(&control);
+
+    let (code, took) = listen_on_a_paused_clock(&[StopSignal::Terminate], &reach, SHORT).await;
+
+    assert_eq!(code, EXIT_TERMINATED, "SIGTERM exits with 143");
+    assert!(
+        took <= SHORT.total,
+        "the forced exit took {took:?}, past its {:?} window",
+        SHORT.total
+    );
+    assert_eq!(
+        provider.asked(),
+        vec![
+            "msgbatch_ok_0".to_string(),
+            "msgbatch_refused_0".to_string(),
+            "msgbatch_silent_0".to_string()
+        ]
+    );
+    let (json, _md) = camerata_server::failure_report::paths_next_to(&ledger);
+    let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&json).unwrap()).unwrap();
+    let note = &report["operator_stop"];
+    assert_eq!(ids(&note["canceled"]), vec!["msgbatch_ok_0".to_string()]);
+    let silent = note["not_canceled"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["batch_id"] == "msgbatch_silent_0")
+        .unwrap_or_else(|| panic!("the silent batch is listed: {note}"));
+    assert_eq!(
+        silent["error"], "the provider did not answer the cancel within 1 seconds",
+        "the cancels got the time left in the window, not their own 7 seconds: {note}"
+    );
+}
+
+/// With no run to reach (the stop already settled, or none was attached), one signal ends the
+/// process at the window's end: exactly [`STOP_EXIT_WINDOW`] after it on a paused clock, never
+/// later. This is the time half of the real-process tests in `tests/inspect_stop_signal_e2e.rs`,
+/// whose child hands no run to its listener (#1021).
+#[tokio::test(start_paused = true)]
+async fn with_no_run_to_reach_one_signal_ends_the_process_at_the_windows_end() {
+    for (signal, code) in [
+        (StopSignal::Interrupt, EXIT_INTERRUPTED),
+        (StopSignal::Terminate, EXIT_TERMINATED),
+        (StopSignal::Hangup, EXIT_HANGUP),
+    ] {
+        let reach = RunReach::default();
+        let (exit, took) =
+            listen_on_a_paused_clock(&[signal], &reach, ExitWindow::PRODUCTION).await;
+        assert_eq!(exit, code, "{signal:?}");
+        assert_eq!(
+            took, STOP_EXIT_WINDOW,
+            "{signal:?}: the process is gone at the window's end, not before or after"
+        );
+    }
 }
