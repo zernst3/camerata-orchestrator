@@ -693,7 +693,7 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `MAX_READINGS` (16,384) readings are read every way (six runs of up to two characters each
   always fit); a name with more runs, or with runs long enough to need more readings, cannot be
   read every way and fails closed as `UnsureLookAlike`. **Qualifier and environment words
-  (review round 2 on PR 1015, #1026).** `names::completes_a_word` reads a kept run as the
+  (review round 2 on PR 1015, #1026, #1063).** `names::completes_a_word` reads a kept run as the
   letters of a watched word, a `KEY_QUALIFIERS` word or an `ENVIRONMENT_WORDS` name
   (`completing_words`) wherever it fits a window of that word, and asks the rules about the name
   so read: `secrets-pr\u{13A4}d.js`, `token-pr\u{13A4}d.js`, `secrets-stagi\u{13C1}g.js` and

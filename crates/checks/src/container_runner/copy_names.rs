@@ -180,7 +180,7 @@ pub(super) fn could_hide_watched_word(folded: &str) -> bool {
 /// window of the name the word's length whose characters are each the word's letter or a
 /// placeholder (holding at least one placeholder, and a letter the rules can read when it holds
 /// an [`OTHER_SCRIPT`] placeholder) is read as the word, and `meets_rule` is asked about the
-/// name so read (review round 2 on PR 1015, #1026). It watches the qualifier and environment
+/// name so read (review round 2 on PR 1015, #1026, #1063). It watches the qualifier and environment
 /// words where they count: `secrets-pr?d.js` may be `secrets-prod.js`, while a short Cyrillic
 /// name whose `?a` could spell `qa` is copied, because no rule meets it as `qa`.
 pub(super) fn completes_a_word(

@@ -267,7 +267,8 @@ fn a_left_out_file_with_a_source_extension_is_known_as_source_code() {
     assert!(!is_source_file("deploy/prod.env.bak"));
 }
 
-// ---- A look-alike letter inside a qualifier or environment word (PR 1015 round 2 review) ----
+// ---- A look-alike letter inside a qualifier or environment word (PR 1015 round 2 review,
+// #1063) ----
 
 // U+13A4 (Cherokee `Ꭴ`), U+13C1 (`Ꮑ`), U+13A2 (`Ꭲ`), U+13AC (`Ꭼ`) and U+13C2 (`Ꮒ`) are letters
 // the fold cannot read; Cyrillic `д` (U+0434) is one too, and `а` (U+0430) reads `a`.
@@ -281,6 +282,9 @@ fn an_unreadable_letter_inside_an_environment_word_leaves_the_name_out() {
             "token-pr\u{13A4}d.js",
             "secrets-stagi\u{13C1}g.js",
             "secrets-\u{13A2}a.js",
+            // With a separator look-alike (U+2219) beside it (#1063).
+            "pr\u{13A4}d\u{2219}token.js",
+            "token\u{2219}pr\u{13A4}d.js",
         ],
         ExclusionRule::UnsureLookAlike,
     );
@@ -296,6 +300,9 @@ fn an_unreadable_letter_inside_a_qualifier_leaves_the_name_out() {
             "a\u{13A4}th_token.js",
             "sess\u{13A5}on_token.py",
             "cli\u{13AC}nt_token.js",
+            // With a separator look-alike (U+2219) beside it (#1063).
+            "aut\u{13C2}\u{2219}token.js",
+            "sess\u{13A5}on\u{2219}token.py",
         ],
         ExclusionRule::UnsureLookAlike,
     );
