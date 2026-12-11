@@ -165,11 +165,18 @@ pub fn category_node_id(category: &str) -> String {
 }
 
 /// A readable label for a category node id's name.
+///
+/// `arch-conformance` reads "Architecture", the word the PDF already uses for it
+/// (`report_export::CATEGORY_DISPLAY_OVERRIDES`): the label reaches the client package (the How
+/// problems were grouped sheet and `json/inspection.json`'s tree), and the framework wording
+/// contract (#487) refuses "conformance" in any client file. The node id keeps the key, which
+/// decisions are stored under.
 pub fn category_label(category: &str) -> String {
     match category {
         UNCATEGORISED => "Uncategorised".to_string(),
         OTHER_TOOLS => "Other tools".to_string(),
         "rls-policy" => "RLS policy".to_string(),
+        "arch-conformance" => "Architecture".to_string(),
         other => {
             let spaced = other.replace('-', " ");
             let mut chars = spaced.chars();
@@ -250,5 +257,21 @@ fn native_placement(rule_id: &str, row_category: Option<&str>) -> RulePlacement 
         category: category_node_id(&category),
         rule: format!("rule:{rule_id}"),
         rule_label: rule_id.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod category_label_tests {
+    use super::{category_label, category_node_id};
+
+    /// #487: the label a client reads says "Architecture"; the stored key is unchanged.
+    #[test]
+    fn the_arch_conformance_category_reads_architecture_and_keeps_its_key() {
+        assert_eq!(category_label("arch-conformance"), "Architecture");
+        assert_eq!(
+            category_node_id("arch-conformance"),
+            "cat:arch-conformance"
+        );
+        assert_eq!(category_label("injection"), "Injection");
     }
 }

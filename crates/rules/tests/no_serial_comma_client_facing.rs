@@ -280,3 +280,22 @@ fn the_serial_comma_detector_flags_a_list_and_spares_clause_joins() {
         );
     }
 }
+
+/// #487: the framework disclaimer and limits note are client text with no exemption. The limits
+/// note lists three things ("documents, processes and decisions") with no comma before "and";
+/// the literal check below holds that even where the detector's clause rule would let it pass.
+#[test]
+fn the_framework_fixed_sentences_carry_no_serial_comma() {
+    for text in [
+        camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
+        camerata_rules::FRAMEWORK_LIMITS_NOTE,
+    ] {
+        assert_eq!(serial_commas(text), Vec::<String>::new(), "{text:?}");
+    }
+    for text in [
+        camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
+        camerata_rules::FRAMEWORK_LIMITS_NOTE,
+    ] {
+        assert!(!text.contains(", and ") && !text.contains(", or "), "{text:?}");
+    }
+}

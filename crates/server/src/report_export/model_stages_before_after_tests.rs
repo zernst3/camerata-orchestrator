@@ -59,6 +59,20 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             after["pdf"]["executive_summary"].get("open").is_none(),
             "{name}: the tally is retired"
         );
+        // #487: the framework wording contract refuses "certification" in a client file, so the
+        // disclaimer says "assurance" where the export before said "certification". The one
+        // word, in the PDF data's disclaimer; nothing else of it changes.
+        let disclaimer = before[name]["pdf"]["disclaimer"]
+            .as_str()
+            .expect("the export before had a disclaimer")
+            .to_string();
+        assert!(
+            disclaimer.contains("It is not a certification, warranty"),
+            "{name}: {disclaimer}"
+        );
+        before[name]["pdf"]["disclaimer"] = Value::String(
+            disclaimer.replace("not a certification,", "not an assurance,"),
+        );
         let was = &before[name];
 
         // The PDF data's cover gains the list; nothing else in the PDF data changes.

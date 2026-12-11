@@ -1,0 +1,553 @@
+//! The gate's framework wording check, `framework_claim_words` (#487, in the text style family):
+//! no file a client receives implies the client is compliant or certified with a framework.
+//!
+//! The contract itself (the two word lists, the allowlist of published names, what "near a
+//! framework" means) lives once in the rules crate, `camerata_rules::framework_claim_hits`; the
+//! corpus test holds mapping text to it at build time and this check holds the package to it at
+//! export. Like the text style check it walks every string of every member rather than a list of
+//! named fields: the PDF's text, every workbook cell, sheet name, header and footer, every CSV cell,
+//! every JSON string and key, and any other member (the README) as text.
+//!
+//! Three kinds of text are not wording, so a hit inside them is not a hit:
+//! - the client's own code, quoted verbatim (the `snippet` and `Code seen` fields, the same rule
+//!   the text style check follows, [`super::text_style::is_verbatim_code`]);
+//! - identifiers, in a field that holds ids ([`is_identifier_field`]): a stored key such as the
+//!   category id `cat:arch-conformance` is not a sentence, and renaming it would orphan the
+//!   decisions filed under it;
+//! - the client's own names, read from the package's `json/inspection.json`: the client's name,
+//!   its repository names and refs, the paths of its files and the dependency packages a row names
+//!   ([`OWNED_KEYS`]). A repository with a `compliance/` folder or a client called "Compliance
+//!   Partners Ltd" is not a claim the package makes. A hit is excused only inside a whole
+//!   occurrence of such a name, compared with white space removed so a path the PDF wraps over two
+//!   lines still matches.
+//!
+//! The registry the contract reads ships compiled in ([`FrameworkRegistry::bundled`]). If it does
+//! not parse, the check cannot tell whether a sentence names a framework, so it refuses the
+//! package rather than pass it unchecked.
+
+use std::collections::BTreeMap;
+
+use camerata_api_types::package_paths::INSPECTION_JSON;
+use camerata_rules::{framework_claim_hits, ClaimHit, FrameworkRegistry};
+use serde_json::Value;
+
+use super::archive::{xlsx_cells, xlsx_header_footers, xlsx_sheet_names, xlsx_strings};
+use super::report::Problem;
+use super::text_style::{is_verbatim_code, PdfText};
+
+/// The most problems one member reports per contract word; the rest are counted in one line.
+const PER_FILE_CAP: usize = 5;
+
+/// Whether a field (a JSON key, a CSV column or a workbook header) holds identifiers, not wording:
+/// `id`, `parent`, `group_path`, a key ending `_id` or `_ids`, a header ending " id" or " ids"
+/// (the workbook's "Technical (ids for tooling)" columns). An id such as `cat:arch-conformance`
+/// names a stored key that decisions are filed under; it is not a sentence the package says.
+pub fn is_identifier_field(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    matches!(name.as_str(), "id" | "ids" | "parent" | "group_path")
+        || name.ends_with("_id")
+        || name.ends_with("_ids")
+        || name.ends_with(" id")
+        || name.ends_with(" ids")
+}
+
+/// The `json/inspection.json` keys whose string values (or arrays of strings) are the client's own
+/// names rather than our wording.
+pub const OWNED_KEYS: &[&str] = &[
+    "client_name",
+    "repos",
+    "repo",
+    "path",
+    "file",
+    "snippet",
+    "place_subject",
+    "audited_refs",
+    "ref",
+    "branch",
+];
+
+/// What the check reads every text against: the registry, and the client's own names.
+pub struct ClaimContext {
+    registry: Result<FrameworkRegistry, String>,
+    /// The client's own names that themselves hold a contract word (only those can excuse a
+    /// hit), with white space removed.
+    owned: Vec<String>,
+}
+
+impl ClaimContext {
+    /// The context for `owned` names, against the bundled registry.
+    pub fn new(owned: &[String]) -> Self {
+        Self::with_registry(
+            FrameworkRegistry::bundled().map_err(|e| e.to_string()),
+            owned,
+        )
+    }
+
+    /// The context for `owned` names against `registry`, or against a registry that could not be
+    /// read (every check then refuses).
+    pub fn with_registry(registry: Result<FrameworkRegistry, String>, owned: &[String]) -> Self {
+        let owned = match &registry {
+            Ok(reg) => owned
+                .iter()
+                .filter(|name| holds_a_contract_word(name, reg))
+                .map(|name| squeeze(name))
+                .filter(|name| !name.is_empty())
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        Self { registry, owned }
+    }
+
+    /// The context for a package's members: the client's own names come from its
+    /// `json/inspection.json`.
+    pub fn for_archive(entries: &BTreeMap<String, Vec<u8>>) -> Self {
+        let owned = entries
+            .get(INSPECTION_JSON)
+            .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+            .map(|doc| owned_names(&doc))
+            .unwrap_or_default();
+        Self::new(&owned)
+    }
+
+    /// The hits of `text` the client's own names do not excuse.
+    fn hits(&self, text: &str) -> Vec<ClaimHit> {
+        let Ok(registry) = &self.registry else {
+            return Vec::new();
+        };
+        let hits = framework_claim_hits(text, registry);
+        if hits.is_empty() || self.owned.is_empty() {
+            return hits;
+        }
+        let owned = owned_ranges(text, &self.owned);
+        hits.into_iter()
+            .filter(|h| !owned.iter().any(|&(a, b)| a <= h.start && h.end <= b))
+            .collect()
+    }
+
+    /// The problem that stands for the whole check when the registry cannot be read.
+    fn unreadable_registry(&self) -> Option<Problem> {
+        self.registry.as_ref().err().map(|e| {
+            Problem::new(
+                "(package)",
+                "framework registry",
+                format!(
+                    "the framework registry could not be read, so the package could not be \
+                     checked against the framework wording contract ({e})"
+                ),
+                None,
+            )
+        })
+    }
+}
+
+/// Whether `name` holds any word of either contract list, read as text about a framework so the
+/// second list counts too.
+fn holds_a_contract_word(name: &str, registry: &FrameworkRegistry) -> bool {
+    !camerata_rules::framework_claim_hits_about(name, registry, "a framework").is_empty()
+}
+
+/// `text` with every white space character removed.
+fn squeeze(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// The byte ranges of `text` that an occurrence of one of `owned` (already squeezed) covers, the
+/// comparison made with white space removed from `text` too.
+fn owned_ranges(text: &str, owned: &[String]) -> Vec<(usize, usize)> {
+    let mut squeezed = String::new();
+    let mut origin: Vec<usize> = Vec::new();
+    for (at, c) in text.char_indices() {
+        if !c.is_whitespace() {
+            squeezed.push(c);
+            origin.extend(std::iter::repeat_n(at, c.len_utf8()));
+        }
+    }
+    let mut ranges = Vec::new();
+    for name in owned {
+        for (at, m) in squeezed.match_indices(name.as_str()) {
+            let start = origin[at];
+            let last = origin[at + m.len() - 1];
+            let end = last + text[last..].chars().next().map_or(0, char::len_utf8);
+            ranges.push((start, end));
+        }
+    }
+    ranges
+}
+
+/// Every string in `doc` held under one of [`OWNED_KEYS`], at any depth.
+pub fn owned_names(doc: &Value) -> Vec<String> {
+    fn strings(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(s) => out.push(s.clone()),
+            Value::Array(items) => items.iter().for_each(|v| strings(v, out)),
+            Value::Object(map) => map.values().for_each(|v| strings(v, out)),
+            _ => {}
+        }
+    }
+    fn walk(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                for (key, item) in map {
+                    if OWNED_KEYS.contains(&key.as_str()) {
+                        strings(item, out);
+                    } else {
+                        walk(item, out);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(doc, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The client's own names in each of `documents` (JSON bytes; one that does not parse gives none).
+pub fn owned_names_of(documents: &[&[u8]]) -> Vec<String> {
+    let mut out: Vec<String> = documents
+        .iter()
+        .filter_map(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .flat_map(|doc| owned_names(&doc))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// One text the check reads, with where it is.
+struct Unit {
+    location: String,
+    text: String,
+    /// Whether the location gets the line number of each hit (a plain text member).
+    with_line: bool,
+}
+
+/// About forty characters either side of the hit, on one line.
+fn context_around(text: &str, start: usize, end: usize) -> String {
+    let from = text[..start]
+        .char_indices()
+        .rev()
+        .nth(39)
+        .map_or(0, |(i, _)| i);
+    let to = text[end..]
+        .char_indices()
+        .nth(40)
+        .map_or(text.len(), |(i, _)| end + i);
+    text[from..to].split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The problems of one member's units: the first [`PER_FILE_CAP`] hits of each contract word,
+/// then one line counting the rest.
+fn problems_of(file: &str, units: &[Unit], ctx: &ClaimContext) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    let mut seen: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for unit in units {
+        for hit in ctx.hits(&unit.text) {
+            let n = seen.entry(hit.listed).or_insert(0);
+            *n += 1;
+            if *n > PER_FILE_CAP {
+                continue;
+            }
+            let location = if unit.with_line {
+                let line = unit.text[..hit.start].matches('\n').count() + 1;
+                if unit.location.is_empty() {
+                    format!("line {line}")
+                } else {
+                    format!("{}, line {line}", unit.location)
+                }
+            } else {
+                unit.location.clone()
+            };
+            problems.push(Problem::new(
+                file,
+                location,
+                format!(
+                    "{} in a client file; the package never implies that a client is compliant \
+                     or certified with a framework (the framework wording contract)",
+                    hit.describe()
+                ),
+                Some(context_around(&unit.text, hit.start, hit.end)),
+            ));
+        }
+    }
+    for (word, total) in seen {
+        if total > PER_FILE_CAP {
+            problems.push(Problem::new(
+                file,
+                "(the rest of the file)",
+                format!(
+                    "{} more forms of {word:?} in the same file, {total} in all",
+                    total - PER_FILE_CAP
+                ),
+                None,
+            ));
+        }
+    }
+    problems
+}
+
+/// A plain text member (the README, any member that is not a PDF, workbook, CSV or JSON).
+pub fn text_problems(file: &str, text: &str, ctx: &ClaimContext) -> Vec<Problem> {
+    let units = [Unit {
+        location: String::new(),
+        text: text.to_string(),
+        with_line: true,
+    }];
+    problems_of(file, &units, ctx)
+}
+
+fn json_units(path: &str, value: &Value, out: &mut Vec<Unit>) {
+    match value {
+        Value::String(s) => out.push(Unit {
+            location: path.to_string(),
+            text: s.clone(),
+            with_line: false,
+        }),
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                json_units(&format!("{path}[{i}]"), item, out);
+            }
+        }
+        Value::Object(map) => {
+            for (key, item) in map {
+                out.push(Unit {
+                    location: format!("{path}.{key} (key)"),
+                    text: key.clone(),
+                    with_line: false,
+                });
+                if !is_verbatim_code(key) && !is_identifier_field(key) {
+                    json_units(&format!("{path}.{key}"), item, out);
+                }
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+/// A JSON member's bytes: every string and key, located by JSON path. A member that does not parse
+/// is read as text, so an unparseable file is never a way around the check.
+pub fn json_bytes_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Problem> {
+    match serde_json::from_slice::<Value>(bytes) {
+        Ok(value) => {
+            let mut units = Vec::new();
+            json_units("$", &value, &mut units);
+            problems_of(file, &units, ctx)
+        }
+        Err(_) => text_problems(file, &String::from_utf8_lossy(bytes), ctx),
+    }
+}
+
+/// A CSV member's bytes: every header and every cell, located by row and column name.
+pub fn csv_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Problem> {
+    let mut reader = csv::ReaderBuilder::new().flexible(true).from_reader(bytes);
+    let Ok(headers) = reader.headers().cloned() else {
+        return text_problems(file, &String::from_utf8_lossy(bytes), ctx);
+    };
+    let mut units: Vec<Unit> = headers
+        .iter()
+        .enumerate()
+        .map(|(c, header)| Unit {
+            location: format!("header, column {}", c + 1),
+            text: header.to_string(),
+            with_line: false,
+        })
+        .collect();
+    for (i, record) in reader.records().enumerate() {
+        let Ok(record) = record else {
+            return text_problems(file, &String::from_utf8_lossy(bytes), ctx);
+        };
+        for (c, cell) in record.iter().enumerate() {
+            let column = headers.get(c).unwrap_or("?");
+            if is_verbatim_code(column) || is_identifier_field(column) {
+                continue;
+            }
+            let at = format!("row {}, column {column:?}", i + 1);
+            let trimmed = cell.trim_start();
+            let nested = (trimmed.starts_with('[') || trimmed.starts_with('{'))
+                .then(|| serde_json::from_str::<Value>(cell).ok())
+                .flatten();
+            match nested {
+                Some(value) => json_units(&at, &value, &mut units),
+                None => units.push(Unit {
+                    location: at,
+                    text: cell.to_string(),
+                    with_line: false,
+                }),
+            }
+        }
+    }
+    problems_of(file, &units, ctx)
+}
+
+/// A workbook: every cell (located by sheet and cell reference, the client's quoted code under a
+/// `Snippet` or `Code seen` header left out), every sheet name, header and footer, and any shared
+/// string no cell points at.
+pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Problem> {
+    let mut units = Vec::new();
+    let mut unreadable = Vec::new();
+    let mut read: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    match xlsx_cells(bytes) {
+        Ok(cells) => {
+            const HEADER_ROWS: usize = 3;
+            let header_cells: Vec<_> = cells
+                .iter()
+                .filter(|c| {
+                    c.row < HEADER_ROWS && (is_verbatim_code(&c.text) || is_identifier_field(&c.text))
+                })
+                .map(|c| (c.sheet.clone(), c.col, c.row))
+                .collect();
+            for cell in cells {
+                read.insert(cell.text.clone());
+                if header_cells.iter().any(|(sheet, col, row)| {
+                    *sheet == cell.sheet && *col == cell.col && cell.row > *row
+                }) {
+                    continue;
+                }
+                units.push(Unit {
+                    location: format!("sheet {:?} cell {}", cell.sheet, cell.reference),
+                    text: cell.text,
+                    with_line: false,
+                });
+            }
+        }
+        Err(e) => unreadable.push(e),
+    }
+    match xlsx_sheet_names(bytes) {
+        Ok(names) => units.extend(names.into_iter().map(|name| Unit {
+            location: format!("sheet name {name:?}"),
+            text: name,
+            with_line: false,
+        })),
+        Err(e) => unreadable.push(e),
+    }
+    match xlsx_header_footers(bytes) {
+        Ok(parts) => {
+            for hf in parts {
+                for text in hf.sections() {
+                    units.push(Unit {
+                        location: format!("sheet {:?} {}", hf.sheet, hf.part),
+                        text: text.to_string(),
+                        with_line: false,
+                    });
+                }
+            }
+        }
+        Err(e) => unreadable.push(e),
+    }
+    if let Ok(strings) = xlsx_strings(bytes) {
+        for (i, text) in strings.into_iter().enumerate() {
+            if !read.contains(&text) {
+                units.push(Unit {
+                    location: format!("shared string #{i}"),
+                    text,
+                    with_line: false,
+                });
+            }
+        }
+    }
+    let mut problems = problems_of(file, &units, ctx);
+    for e in unreadable {
+        problems.push(Problem::new(
+            file,
+            "workbook",
+            format!("the workbook could not be read for the framework wording check: {e}"),
+            None,
+        ));
+    }
+    problems
+}
+
+/// A compiled PDF's text, located by page. A real PDF whose text cannot be read is a problem: the
+/// export fails closed.
+pub fn pdf_problems_of(file: &str, read: &PdfText, ctx: &ClaimContext) -> Vec<Problem> {
+    match read {
+        PdfText::NotJudged => Vec::new(),
+        PdfText::Unreadable(why) => vec![Problem::new(
+            file,
+            "PDF text",
+            format!(
+                "the PDF's text could not be read, so it could not be checked against the \
+                 framework wording contract ({why})"
+            ),
+            None,
+        )],
+        PdfText::Pages(pages) => {
+            let units: Vec<Unit> = pages
+                .iter()
+                .enumerate()
+                .map(|(i, page)| Unit {
+                    location: format!("page {}", i + 1),
+                    text: page.clone(),
+                    with_line: false,
+                })
+                .collect();
+            problems_of(file, &units, ctx)
+        }
+    }
+}
+
+/// Every member of the archive, by kind, against the client's own names its
+/// `json/inspection.json` lists. `pdf_text` is the PDF's text when the caller already extracted
+/// it; otherwise `pdf_pages` holds each PDF member's text as the archive pass read it.
+pub fn archive_problems(
+    entries: &BTreeMap<String, Vec<u8>>,
+    pdf_text: Option<&str>,
+    pdf_pages: &BTreeMap<String, PdfText>,
+) -> Vec<Problem> {
+    archive_problems_with(
+        entries,
+        pdf_text,
+        pdf_pages,
+        &ClaimContext::for_archive(entries),
+    )
+}
+
+/// [`archive_problems`] against a context the caller built.
+pub fn archive_problems_with(
+    entries: &BTreeMap<String, Vec<u8>>,
+    pdf_text: Option<&str>,
+    pdf_pages: &BTreeMap<String, PdfText>,
+    ctx: &ClaimContext,
+) -> Vec<Problem> {
+    if let Some(problem) = ctx.unreadable_registry() {
+        return vec![problem];
+    }
+    let mut problems = Vec::new();
+    for (name, bytes) in entries {
+        problems.extend(text_problems("(archive member name)", name, ctx));
+        if name.ends_with(".xlsx") {
+            problems.extend(xlsx_problems(name, bytes, ctx));
+        } else if name.ends_with(".json") {
+            problems.extend(json_bytes_problems(name, bytes, ctx));
+        } else if name.ends_with(".csv") {
+            problems.extend(csv_problems(name, bytes, ctx));
+        } else if name.ends_with(".pdf") {
+            match (pdf_text, pdf_pages.get(name)) {
+                (Some(text), _) => problems.extend(text_problems(name, text, ctx)),
+                (None, Some(read)) => problems.extend(pdf_problems_of(name, read, ctx)),
+                (None, None) => problems.extend(pdf_problems_of(
+                    name,
+                    &super::text_style::pdf_text(bytes),
+                    ctx,
+                )),
+            }
+        } else {
+            problems.extend(text_problems(name, &String::from_utf8_lossy(bytes), ctx));
+        }
+    }
+    problems
+}
+
+/// The PDF's data (`data.json`, every client-visible dynamic string of the PDF), against the
+/// client's own names `owned`.
+pub fn pdf_data_problems(data_json: &str, owned: &[String]) -> Vec<Problem> {
+    let ctx = ClaimContext::new(owned);
+    if let Some(problem) = ctx.unreadable_registry() {
+        return vec![problem];
+    }
+    json_bytes_problems("PDF data (data.json)", data_json.as_bytes(), &ctx)
+}

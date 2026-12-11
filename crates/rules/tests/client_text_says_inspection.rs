@@ -167,3 +167,18 @@ async fn every_allowed_phrase_is_still_used_by_a_remediation() {
         );
     }
 }
+
+/// #487: the framework disclaimer and limits note call Camerata's work an inspection, never a
+/// scan, with no exemption.
+#[test]
+fn the_framework_fixed_sentences_say_inspection_not_scan() {
+    for text in [
+        camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
+        camerata_rules::FRAMEWORK_LIMITS_NOTE,
+    ] {
+        assert_eq!(own_scans(text), Vec::<String>::new(), "{text:?}");
+        assert_eq!(rescan_words(text), Vec::<String>::new(), "{text:?}");
+    }
+    let scanned = camerata_rules::FRAMEWORK_LIMITS_NOTE.replace("a code inspection", "a code scan");
+    assert_eq!(own_scans(&scanned), ["scan"]);
+}

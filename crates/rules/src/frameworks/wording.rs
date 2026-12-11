@@ -1,0 +1,509 @@
+//! The framework wording contract (#487, epic #386): the client package never says a client is
+//! compliant or certified with a framework.
+//!
+//! A package that implies it would create legal exposure for the client and for whoever prepared
+//! it, and would mislead the buyer who reads it. So the words are refused by construction, in one
+//! place, and two gates hold every client-read text to them:
+//!
+//! - **The corpus test** (`crates/rules/tests/framework_wording.rs`, through
+//!   [`rules_with_framework_claim_words`]): every text field of every `[[frameworks]]` mapping.
+//!   A bad mapping title fails the build, naming the rule and the field.
+//! - **The release gate** (`framework_claim_words` in the server's text style family): the PDF's
+//!   text, every workbook cell, every `json/` and CSV dataset and the README of a client package.
+//!   A hit refuses the package, naming the file, the place and the word.
+//!
+//! The contract has two lists:
+//!
+//! 1. [`FRAMEWORK_CLAIM_WORDS`] are refused everywhere: whole words, case ignored, every form of
+//!    each word listed.
+//! 2. [`FRAMEWORK_CLAIM_PHRASES`] are refused only in a sentence that names a framework of the
+//!    registry (`FRAMEWORKS.toml`): its id, its name or a reference in one of its forms. Outside
+//!    such a sentence they stay allowed, because the package says "approved" of a Fix and
+//!    "passes" of a check. A sentence ends at `.`, `!` or `?` followed by white space, or at a
+//!    blank line. A single line break does not end one, so a sentence the PDF wraps over two
+//!    lines is still one sentence.
+//!
+//! A published name that holds one of the words (a framework item's own title, a standard's
+//! title) goes on [`FRAMEWORK_CLAIM_ALLOWLIST`], each entry the exact text plus a one line reason.
+//! Nothing goes on it to make a test pass.
+//!
+//! The two fixed sentences every surface uses, [`FRAMEWORK_REFERENCES_DISCLAIMER`] and
+//! [`FRAMEWORK_LIMITS_NOTE`], are held to the same contract with no exemption.
+
+use crate::RuleSet;
+
+use super::{FrameworkEntry, FrameworkRegistry};
+
+/// One word of a contract list, with every form of it that is refused. `word` is the word as the
+/// contract lists it; `forms` are lower case and may be more than one word (`"aligned with"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaimWord {
+    /// The word as the contract names it, e.g. `"certified"`.
+    pub word: &'static str,
+    /// Every refused form, lower case, e.g. `"certified"`, `"uncertified"`.
+    pub forms: &'static [&'static str],
+}
+
+/// List 1 of the contract: refused everywhere in client-read text, whole words with case ignored,
+/// in every form. Derived negatives (`noncompliant`, `uncertified`) are forms too: a package
+/// that says a client is not certified is still speaking about certification.
+pub const FRAMEWORK_CLAIM_WORDS: &[ClaimWord] = &[
+    ClaimWord {
+        word: "compliant",
+        forms: &[
+            "compliant",
+            "compliantly",
+            "comply",
+            "complies",
+            "complied",
+            "complying",
+        ],
+    },
+    ClaimWord {
+        word: "compliance",
+        forms: &["compliance", "compliances", "compliancy"],
+    },
+    ClaimWord {
+        word: "noncompliant",
+        forms: &[
+            "noncompliant",
+            "noncompliance",
+            "noncompliances",
+            "noncomplying",
+        ],
+    },
+    ClaimWord {
+        word: "certified",
+        forms: &["certified", "uncertified"],
+    },
+    ClaimWord {
+        word: "certification",
+        forms: &["certification", "certifications"],
+    },
+    ClaimWord {
+        word: "certify",
+        forms: &["certify", "certifies", "certifying"],
+    },
+    ClaimWord {
+        word: "conformity",
+        forms: &[
+            "conformity",
+            "conformities",
+            "nonconformity",
+            "nonconformities",
+        ],
+    },
+    ClaimWord {
+        word: "conforms",
+        forms: &[
+            "conforms",
+            "conform",
+            "conformed",
+            "conforming",
+            "nonconforming",
+        ],
+    },
+    ClaimWord {
+        word: "conformant",
+        forms: &[
+            "conformant",
+            "nonconformant",
+            "conformance",
+            "conformances",
+        ],
+    },
+    ClaimWord {
+        word: "accredited",
+        forms: &[
+            "accredited",
+            "unaccredited",
+            "accredit",
+            "accredits",
+            "accrediting",
+            "accreditation",
+            "accreditations",
+        ],
+    },
+];
+
+/// List 2 of the contract: refused only in a sentence that names a framework from the registry,
+/// in every form. A form of more than one word matches words separated by white space alone.
+/// "fulfil" and "fulfilment" are the British spellings; they are refused too, since a quoted
+/// text may carry them.
+pub const FRAMEWORK_CLAIM_PHRASES: &[ClaimWord] = &[
+    ClaimWord {
+        word: "meets",
+        forms: &["meets", "meet", "met", "meeting"],
+    },
+    ClaimWord {
+        word: "satisfies",
+        forms: &["satisfies", "satisfy", "satisfied", "satisfying"],
+    },
+    ClaimWord {
+        word: "fulfills",
+        forms: &[
+            "fulfills",
+            "fulfill",
+            "fulfilled",
+            "fulfilling",
+            "fulfillment",
+            "fulfil",
+            "fulfils",
+            "fulfilment",
+        ],
+    },
+    ClaimWord {
+        word: "passes",
+        forms: &["passes", "pass", "passed", "passing"],
+    },
+    ClaimWord {
+        word: "approved",
+        forms: &[
+            "approved",
+            "approve",
+            "approves",
+            "approving",
+            "approval",
+            "approvals",
+        ],
+    },
+    ClaimWord {
+        word: "audited",
+        forms: &["audited", "audit", "audits", "auditing"],
+    },
+    ClaimWord {
+        word: "adheres",
+        forms: &[
+            "adheres",
+            "adhere",
+            "adhered",
+            "adhering",
+            "adherence",
+            "adherent",
+        ],
+    },
+    ClaimWord {
+        word: "aligned with",
+        forms: &[
+            "aligned with",
+            "align with",
+            "aligns with",
+            "aligning with",
+            "alignment with",
+        ],
+    },
+];
+
+/// A published name that holds a contract word, allowed as exactly this text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AllowedName {
+    /// The exact text, as the publisher writes it. Matched case sensitive.
+    pub text: &'static str,
+    /// Why it is allowed: whose published name it is.
+    pub reason: &'static str,
+}
+
+/// The published names allowed to hold a contract word. A hit inside an occurrence of one of
+/// these exact texts is not a hit. Short on purpose: an entry is a publisher's own name, never a
+/// sentence of ours.
+pub const FRAMEWORK_CLAIM_ALLOWLIST: &[AllowedName] = &[AllowedName {
+    text: "Casing conforms to RFC 430",
+    reason: "the published title of the Rust API Guidelines item C-CASE, cited as a source of \
+             RUST-TESTING-3",
+}];
+
+/// The disclaimer used wherever framework references appear (#487, PO ruling 2026-12-11). Held in
+/// this one place; every surface that shows references prints it as it is.
+pub const FRAMEWORK_REFERENCES_DISCLAIMER: &str =
+    "These references name the published framework items each finding relates to. They are \
+     material for your own review and say nothing about whether your product or organization \
+     follows any framework.";
+
+/// The limits note for any view organized by framework (#487, #490, PO ruling 2026-12-11). Held
+/// in this one place.
+pub const FRAMEWORK_LIMITS_NOTE: &str =
+    "An inspection of code shows part of the picture. Many framework items depend on documents, \
+     processes and decisions that a code inspection does not see.";
+
+/// What kind of contract hit a [`ClaimHit`] is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClaimKind {
+    /// A word of [`FRAMEWORK_CLAIM_WORDS`].
+    Word,
+    /// A word of [`FRAMEWORK_CLAIM_PHRASES`] in a sentence that names `framework` (its display
+    /// name from the registry).
+    NearFramework {
+        /// The display name of the framework the sentence names.
+        framework: String,
+    },
+}
+
+/// One place a text breaks the contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimHit {
+    /// Byte offset of the hit in the text.
+    pub start: usize,
+    /// Byte offset just past the hit.
+    pub end: usize,
+    /// The hit as the text writes it, e.g. `"Certified"`.
+    pub found: String,
+    /// The contract word it is a form of, e.g. `"certified"`.
+    pub listed: &'static str,
+    /// Which list it is on.
+    pub kind: ClaimKind,
+}
+
+impl ClaimHit {
+    /// The hit in a sentence for a refusal: `the word "Certified" (a form of "certified")`, or
+    /// `"fulfills" (a form of "fulfills") in a sentence that names EU AI Act`.
+    pub fn describe(&self) -> String {
+        match &self.kind {
+            ClaimKind::Word => format!(
+                "the word {:?} (a form of {:?})",
+                self.found, self.listed
+            ),
+            ClaimKind::NearFramework { framework } => format!(
+                "{:?} (a form of {:?}) in a sentence that names {framework}",
+                self.found, self.listed
+            ),
+        }
+    }
+}
+
+/// One word of a text: a run of letters, digits and `_` (so an identifier is one word).
+struct Word {
+    start: usize,
+    end: usize,
+    lower: String,
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn words_of(text: &str) -> Vec<Word> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (at, c) in text.char_indices() {
+        match (is_word_char(c), start) {
+            (true, None) => start = Some(at),
+            (false, Some(s)) => {
+                out.push(Word {
+                    start: s,
+                    end: at,
+                    lower: text[s..at].to_lowercase(),
+                });
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        out.push(Word {
+            start: s,
+            end: text.len(),
+            lower: text[s..].to_lowercase(),
+        });
+    }
+    out
+}
+
+/// The `(start, end)` of every form of `list` in `text`, with the contract word it is a form of.
+/// A form of several words matches words that only white space separates.
+fn list_hits(
+    text: &str,
+    words: &[Word],
+    list: &'static [ClaimWord],
+) -> Vec<(usize, usize, &'static str)> {
+    let mut out = Vec::new();
+    for (i, _) in words.iter().enumerate() {
+        'word: for claim in list {
+            for form in claim.forms {
+                let parts: Vec<&str> = form.split(' ').collect();
+                let Some(run) = words.get(i..i + parts.len()) else {
+                    continue;
+                };
+                let same = run.iter().zip(&parts).all(|(w, p)| w.lower == *p);
+                let joined_by_space = run
+                    .windows(2)
+                    .all(|pair| text[pair[0].end..pair[1].start].chars().all(char::is_whitespace));
+                if same && joined_by_space {
+                    out.push((run[0].start, run[run.len() - 1].end, claim.word));
+                    break 'word;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The `(start, end)` of every sentence of `text`. A sentence ends after `.`, `!` or `?` followed
+/// by white space (or the end), or at a blank line. A single line break does not end one.
+fn sentences_of(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    for (k, &(at, c)) in chars.iter().enumerate() {
+        let next = chars.get(k + 1).map(|&(_, n)| n);
+        let after = at + c.len_utf8();
+        let ends_sentence =
+            matches!(c, '.' | '!' | '?') && next.is_none_or(char::is_whitespace);
+        let blank_line = c == '\n'
+            && chars[k + 1..]
+                .iter()
+                .map(|&(_, n)| n)
+                .find(|&n| n == '\n' || !n.is_whitespace())
+                == Some('\n');
+        if ends_sentence || blank_line {
+            out.push((start, after));
+            start = after;
+        }
+    }
+    if start < text.len() {
+        out.push((start, text.len()));
+    }
+    out
+}
+
+/// Whether `text` holds `phrase` as whole words, ASCII case blind.
+fn holds_phrase(text: &str, phrase: &str) -> bool {
+    if phrase.is_empty() {
+        return false;
+    }
+    let lower_text = text.to_ascii_lowercase();
+    let lower_phrase = phrase.to_ascii_lowercase();
+    lower_text.match_indices(&lower_phrase).any(|(at, m)| {
+        let clean_before = !lower_text[..at].chars().next_back().is_some_and(is_word_char);
+        let clean_after = !lower_text[at + m.len()..]
+            .chars()
+            .next()
+            .is_some_and(is_word_char);
+        clean_before && clean_after
+    })
+}
+
+/// The first framework of `registry` that `sentence` names: by its id, its name or a reference in
+/// one of its forms.
+fn framework_named_in<'r>(
+    sentence: &str,
+    registry: &'r FrameworkRegistry,
+) -> Option<&'r FrameworkEntry> {
+    registry.ids().filter_map(|id| registry.get(id)).find(|entry| {
+        holds_phrase(sentence, &entry.id)
+            || holds_phrase(sentence, &entry.name)
+            || entry.forms.iter().any(|form| form.occurs_in(sentence))
+    })
+}
+
+/// The byte ranges of every occurrence of an allowlisted name in `text`.
+fn allowed_ranges(text: &str) -> Vec<(usize, usize)> {
+    FRAMEWORK_CLAIM_ALLOWLIST
+        .iter()
+        .filter(|name| !name.text.is_empty())
+        .flat_map(|name| {
+            text.match_indices(name.text)
+                .map(|(at, m)| (at, at + m.len()))
+        })
+        .collect()
+}
+
+fn claim_hits(text: &str, registry: &FrameworkRegistry, about: Option<&str>) -> Vec<ClaimHit> {
+    let words = words_of(text);
+    let mut hits: Vec<ClaimHit> = list_hits(text, &words, FRAMEWORK_CLAIM_WORDS)
+        .into_iter()
+        .map(|(start, end, listed)| ClaimHit {
+            start,
+            end,
+            found: text[start..end].to_string(),
+            listed,
+            kind: ClaimKind::Word,
+        })
+        .collect();
+    let phrase_hits = list_hits(text, &words, FRAMEWORK_CLAIM_PHRASES);
+    if !phrase_hits.is_empty() {
+        for (s_start, s_end) in sentences_of(text) {
+            let in_sentence: Vec<_> = phrase_hits
+                .iter()
+                .filter(|(start, _, _)| (s_start..s_end).contains(start))
+                .collect();
+            if in_sentence.is_empty() {
+                continue;
+            }
+            let framework = match about {
+                Some(name) => Some(name.to_string()),
+                None => framework_named_in(&text[s_start..s_end], registry)
+                    .map(|entry| entry.name.clone()),
+            };
+            let Some(framework) = framework else {
+                continue;
+            };
+            hits.extend(in_sentence.into_iter().map(|&(start, end, listed)| ClaimHit {
+                start,
+                end,
+                found: text[start..end].to_string(),
+                listed,
+                kind: ClaimKind::NearFramework {
+                    framework: framework.clone(),
+                },
+            }));
+        }
+    }
+    let allowed = allowed_ranges(text);
+    hits.retain(|h| !allowed.iter().any(|&(a, b)| a <= h.start && h.end <= b));
+    hits.sort_by_key(|h| (h.start, h.end));
+    hits
+}
+
+/// Every place `text` breaks the contract, in order: a word of [`FRAMEWORK_CLAIM_WORDS`]
+/// anywhere, and a word of [`FRAMEWORK_CLAIM_PHRASES`] in a sentence that names a framework of
+/// `registry`. A hit inside an occurrence of an [`FRAMEWORK_CLAIM_ALLOWLIST`] name is left out.
+pub fn framework_claim_hits(text: &str, registry: &FrameworkRegistry) -> Vec<ClaimHit> {
+    claim_hits(text, registry, None)
+}
+
+/// [`framework_claim_hits`] over text that speaks of a framework as a whole (a mapping's own
+/// fields, the disclaimer, the limits note): every sentence of it is read as naming `framework`,
+/// so a word of [`FRAMEWORK_CLAIM_PHRASES`] is refused anywhere in it.
+pub fn framework_claim_hits_about(
+    text: &str,
+    registry: &FrameworkRegistry,
+    framework: &str,
+) -> Vec<ClaimHit> {
+    claim_hits(text, registry, Some(framework))
+}
+
+/// CORPUS GATE (#487). Every contract hit in every text field of every `[[frameworks]]` mapping
+/// in `set`, as `"<rule id>: [[frameworks]][<i>].<field> holds <hit>"`, sorted. A mapping speaks
+/// of its own framework item, so each of its fields is read as a sentence that names its
+/// framework (its registry name, or its id when the registry does not list it).
+pub fn rules_with_framework_claim_words(
+    set: &RuleSet,
+    registry: &FrameworkRegistry,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for rule in set.iter() {
+        for (i, m) in rule.frameworks.iter().enumerate() {
+            let about = registry
+                .get(&m.framework)
+                .map_or(m.framework.as_str(), |entry| entry.name.as_str());
+            for (field, text) in [
+                ("framework", &m.framework),
+                ("reference", &m.reference),
+                ("title", &m.title),
+                ("url", &m.url),
+                ("relation", &m.relation),
+                ("confirmed", &m.confirmed),
+            ] {
+                for hit in framework_claim_hits_about(text, registry, about) {
+                    found.push(format!(
+                        "{}: [[frameworks]][{i}].{field} holds {}",
+                        rule.id.0,
+                        hit.describe()
+                    ));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
