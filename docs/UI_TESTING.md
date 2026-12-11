@@ -16,6 +16,10 @@ first:
 5. **Tier 4, the click-through harness**: the real app in a real browser against a real seeded
    server, for whole flows. `scripts/clickthrough.sh`, Google Chrome required.
 
+The pixel-diff visual check (`scripts/visual-check.sh`) and Tier 4 need Chrome, so the Linux CI
+jobs do not run them. They run in the local release gate on the Mac and in the macOS UI checks
+workflow on a GitHub-hosted arm64 macOS runner (see "The macOS UI checks in CI" below).
+
 Tiers 1 to 3 run in plain `cargo test -p camerata-ui` with no browser or wasm toolchain; their
 dev-deps live in `crates/ui/Cargo.toml`. A feature the owner clicks through gets a Tier 3 test for
 each control and a Tier 4 test for the whole flow.
@@ -152,7 +156,8 @@ file under `crates/ui/src` that calls `platform::install`.
 ## Tier 4: the click-through harness (whole flows)
 
 `crates/ui/tests/clickthrough.rs` and `crates/ui/tests/clickthrough/`, run by
-`scripts/clickthrough.sh` (feature `liveview-review`; CI does not run it, the Mac gate does). Each
+`scripts/clickthrough.sh` (feature `liveview-review`; the Mac gate runs it, and so does the macOS
+UI checks workflow on every pull request, see below; the Linux CI jobs do not). Each
 test seeds a fresh data folder with `camerata seed-review`, starts a server on it, starts the
 liveview build of the app in front of it (`camerata-ui liveview`: the real components, served to a
 browser on 127.0.0.1) and a headless Google Chrome on the page, then clicks and types like a person
@@ -340,6 +345,51 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
 liveview build, Chrome) is killed by the stack's drop, which also runs on a panic. A watchdog shell in
 its own process group kills them if the test process itself is killed before its drop can run (a
 stopped gate, a runner's timeout, Ctrl-C), so no headless Chrome outlives its test (#775).
+
+---
+
+## The macOS UI checks in CI
+
+`.github/workflows/ui-macos.yml` (#1035) runs the visual check and the click-through suite on a
+GitHub-hosted Apple Silicon runner (`macos-26`), on every pull request into `main` and
+`feat/audit-report-export` and on every push to those two branches. It has two jobs, which run at
+once:
+
+- **macOS UI checks (visual)** runs `scripts/visual-check.sh` unchanged: every gallery state at
+  1440 and 1000 wide, at 1x, against the approved baselines with the same exact tolerance. When it
+  fails, the actual and diff PNGs under `target/visual-diff/` are uploaded as the run's
+  `visual-diff` artifact and the job summary lists them.
+- **macOS UI checks (click-through)** runs `scripts/clickthrough.sh` unchanged: every
+  `clickthrough*` binary.
+
+Either job failing fails the pull request's check. The local release gate keeps its visual and
+click-through steps until this workflow has passed alongside them for several batches; retiring
+them is the owner's decision, not part of #1035.
+
+**Guard area.** Every action is pinned to a full commit SHA with its version as the trailing
+comment, the token is `contents: read`, no secret is read and nothing runs on
+`pull_request_target`. `crates/test-env/tests/ci_workflows.rs` checks this for every workflow, and
+for this one also the triggers, the arm64 runner label, the two scripts, the diff upload and the
+Chrome pin; it runs in the Linux test jobs.
+
+**Chrome.** The baselines are tied to one Chrome major version and platform
+(`baselines/CHROME_VERSION`). The runner image's own Google Chrome is not used: the image updates
+it weekly, on its own schedule, so it can be a major behind or ahead of the baselines for days at a
+time. `scripts/ci-install-chrome.sh` downloads one Chrome for Testing build from Google's release
+bucket, checks its pinned SHA-256 before unpacking it, checks that it reports the pinned version
+and that its major is the one `CHROME_VERSION` records, and points `CAMERATA_CHROME` at it for both
+scripts. Any mismatch stops the job with a sentence naming it. A re-approval on a new Chrome major
+bumps the pin (version and SHA-256) in the same change; until it does, `ci_workflows` fails on
+Linux CI.
+
+**Approving baselines.** The baselines stay the ones `scripts/visual-approve.sh` writes on the
+owner's Mac, reviewed in the pull request that changes them; the workflow never writes to the
+repository. When a change moves pixels on purpose, the pull request's visual job goes red, its
+`visual-diff` artifact shows exactly what moved, and the author re-approves those states on the
+Mac (`scripts/visual-approve.sh screen/state ...`) and commits the new baselines with the change.
+If the runner and the Mac ever render the same commit differently (both on the recorded Chrome
+major), the job's diff artifact is the evidence, and the owner rules which machine's render is the
+source of truth; the tolerance and the compared rows are never widened to make the two agree.
 
 ---
 

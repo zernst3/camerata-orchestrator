@@ -30,6 +30,11 @@ or filtered out. Only the runner and the scheduling change.
 - **Timings.** `scripts/nextest-slowest.sh` ranks the tests in one or more JUnit files. Download
   the `junit-*` artifacts of a run (partitions and the two long tests) and point it at the folder:
   `scripts/nextest-slowest.sh -n 30 path/to/artifacts`.
+- **macOS UI checks.** Another workflow, `.github/workflows/ui-macos.yml` (#1035), runs the
+  visual check and the click-through suite on a GitHub-hosted arm64 macOS runner on every pull
+  request into `main` and `feat/audit-report-export` and on every push to those two branches, as
+  two jobs: "macOS UI checks (visual)" and "macOS UI checks (click-through)". It is not part of
+  `govern`. See [UI_TESTING.md](UI_TESTING.md#the-macos-ui-checks-in-ci).
 
 ## Green CI is the full test gate
 
@@ -46,7 +51,9 @@ count proof compares only tests that are not ignored. It once failed there (#631
 figures then depended on the lint tools on the machine's `PATH`, which the Mac had and the runner
 did not. Since #587 and #719 they come from the rig's own fixture tools, so every machine gets the
 same figures (see TECHNICAL.md, "Where the full size runs"). The app's full size rehearsal runs only
-in the local gate.
+in the local gate. The visual and click checks also run in the macOS UI checks workflow since #1035;
+the local gate keeps its two steps until that workflow has passed alongside them for several
+batches, and retiring them is the owner's decision.
 
 Every wall time ignore is run by a named step of the local gate, and the step's commands are the
 `gate step` lines of [`.config/test-ignore-allowlist.txt`](../.config/test-ignore-allowlist.txt):

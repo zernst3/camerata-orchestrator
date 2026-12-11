@@ -12518,7 +12518,8 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     still stops the run (no money figure is in the export).
 
 - **Browser click-throughs** (`crates/ui/tests/clickthrough.rs`, run by `scripts/clickthrough.sh`
-  on the Mac gate, not in CI): the real app in a headless Google Chrome against a server seeded by
+  on the Mac gate and in the macOS UI checks workflow on an arm64 macOS runner, not in the Linux
+  CI jobs; `docs/UI_TESTING.md`, "The macOS UI checks in CI"): the real app in a headless Google Chrome against a server seeded by
   `camerata seed-review`, clicked like a person, through the liveview build (`camerata-ui liveview`,
   feature `liveview-review`, never in a release build). The default mount serves only the review
   lanes of one project, against `camerata-server` as a process. The whole-app mount

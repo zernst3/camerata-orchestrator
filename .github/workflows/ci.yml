@@ -241,7 +241,8 @@ jobs:
   # the compile-time `env!("CARGO_BIN_EXE_camerata")`, an absolute path baked in at build time;
   # extracted anywhere else, those tests fail with "No such file or directory".
   #
-  # The macOS pixel baselines run in the local release gate through scripts/visual-check.sh.
+  # The macOS pixel baselines run in the local release gate through scripts/visual-check.sh and in
+  # the macOS UI checks workflow (ui-macos.yml), with the click-through suite.
   test:
     name: Test gate (partition ${{ matrix.partition }})
     needs: build
