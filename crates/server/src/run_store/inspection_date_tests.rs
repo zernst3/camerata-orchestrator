@@ -336,6 +336,7 @@ async fn the_export_route_refuses_an_undated_report_with_a_422() {
     let resp = crate::export_product(
         axum::extract::State(state),
         axum::extract::Path(project.id.clone()),
+        axum::extract::Query(Default::default()),
         axum::Json(crate::AuditReportReq {
             dispositions: HashMap::new(),
             options: ReportOptions::default(),

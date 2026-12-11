@@ -61,7 +61,24 @@ pub struct RepoResolution {
     pub source_deleted: bool,
     /// RFC3339 time of the deletion, when `source_deleted`.
     pub deleted_at: Option<String>,
+    /// The repository's own folder, when the saved local folder `path` is inside it and not its
+    /// root (a folder saved before #788 refused such folders, #834). The repo is unresolved then.
+    pub root: Option<String>,
 }
+
+/// The line for a saved local folder that is inside its repository, not its root (#834), naming
+/// both and the step that fixes it on the surface showing it (`action`, which ends where the root
+/// is named, e.g. "Click Resolve\u{2026} and pick"). Pure.
+pub fn not_root_text(path: &str, root: &str, action: &str) -> String {
+    format!(
+        "The saved folder {path} is inside the repository at {root}, not its root. {action} {root}."
+    )
+}
+
+/// Why a saved folder that is not its repository's root needs attention, for the repo health
+/// panel's heading (#834).
+pub const NOT_ROOT_HINT: &str = "A folder saved before Camerata checked for this is inside its \
+     repository, not at its root. An inspection refuses it until it is resolved.";
 
 /// The repos that still need resolving (not resolved AND not deliberately deleted) — the ones the
 /// modal offers to clone-or-link. A repo whose source was deleted is excluded: the project keeps
@@ -613,7 +630,17 @@ mod tests {
             },
             source_deleted: false,
             deleted_at: None,
+            root: None,
         }
+    }
+
+    #[test]
+    fn not_root_text_names_the_saved_folder_the_root_and_the_fix() {
+        assert_eq!(
+            not_root_text("/w/acme/src", "/w/acme", "Click Resolve\u{2026} and pick"),
+            "The saved folder /w/acme/src is inside the repository at /w/acme, not its root. \
+             Click Resolve\u{2026} and pick /w/acme."
+        );
     }
 
     fn deleted(repo: &str, at: &str) -> RepoResolution {

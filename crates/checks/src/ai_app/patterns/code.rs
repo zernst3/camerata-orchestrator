@@ -236,7 +236,9 @@ fn statement_end(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
-fn is_ident_char(c: char) -> bool {
+/// Whether `c` can be part of a JavaScript identifier (ASCII and Unicode letters and digits,
+/// `_` and `$`).
+pub fn is_ident_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
 }
 

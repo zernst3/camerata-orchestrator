@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -21,8 +21,9 @@ use super::{
     apply_to, disposition_state, translate_draft, Decision, DecisionCtx, DecisionError,
     DecisionRecorded, DecisionState, DecisionStoreError, DecisionsResp, DraftDisposition,
     MigrateDraftReq, MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp,
-    Scope, MIGRATED_BY,
+    Scope, MIGRATED_BY, REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
 };
+use crate::served_inspection::{served, writable, InspectionQuery};
 use crate::AppState;
 
 fn now() -> String {
@@ -90,6 +91,7 @@ fn no_inspection() -> Response {
 pub(crate) async fn get_decisions(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
@@ -97,11 +99,16 @@ pub(crate) async fn get_decisions(
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
+    // What the decisions say about the sites of the inspection served (the latest without an id).
+    let shown = match served(&state, &id, q.id()) {
+        Ok(shown) => shown.map(|s| s.entry),
+        Err(r) => return r,
+    };
     let decisions = state.decisions.list(&id);
-    let standings = match state.inspections.latest(&id) {
-        Some(latest) => match latest.report.tree.as_ref() {
+    let standings = match shown {
+        Some(shown) => match shown.report.tree.as_ref() {
             Some(tree) => {
-                let links = moved_links(&state, &id, &latest);
+                let links = moved_links(&state, &id, &shown);
                 apply_to(tree, &state.decisions.active(&id), &links).sites
             }
             None => Vec::new(),
@@ -121,7 +128,8 @@ pub(crate) async fn get_decisions(
     .into_response()
 }
 
-/// The moved sites between each earlier run a live decision was made on and the latest run.
+/// The moved sites between each other run a live decision was made on and the run `latest` (the
+/// inspection served: the latest one unless an earlier one was asked for).
 fn moved_links(
     state: &AppState,
     project_id: &str,
@@ -156,14 +164,42 @@ fn moved_links(
     links
 }
 
+/// The stale decision waiting on each moved row of the latest run, by the row's key: the id of
+/// the earlier record [`apply_to`] shows beside it (D10). The one reading the detail and the
+/// review counts use, so what a decision replaces is exactly what the screen showed as stale.
+/// Every route that writes a site decision links through it (`post_decisions` and the merge
+/// route), so none retires a stale decision silently.
+pub(crate) fn pending_stale(
+    state: &AppState,
+    project_id: &str,
+    latest: &crate::inspections::InspectionEntry,
+) -> BTreeMap<String, String> {
+    let Some(tree) = latest.report.tree.as_ref() else {
+        return BTreeMap::new();
+    };
+    let links = moved_links(state, project_id, latest);
+    if links.is_empty() {
+        return BTreeMap::new();
+    }
+    apply_to(tree, &state.decisions.active(project_id), &links)
+        .sites
+        .into_iter()
+        .filter_map(|s| s.stale.map(|d| (s.key, d.decision_id)))
+        .collect()
+}
+
 /// `POST /api/projects/:id/decisions`.
 pub(crate) async fn post_decisions(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<PostDecisionsReq>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -238,14 +274,41 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
+    // The stale decisions waiting on moved rows of the latest run (#798). A new decision on such
+    // a row replaces the stale one and says so in its record; it never retires it silently.
+    let stale = pending_stale(state, id, &latest);
     let recorded = match &req.scope {
-        Scope::Site => state
-            .decisions
-            .record_site(id, req, ctx)
-            .map(|decision| DecisionRecorded {
-                decision,
-                inherited_count: 0,
-            }),
+        Scope::Site => {
+            let pending = stale.get(req.key.trim()).cloned();
+            let sent = req
+                .replaces
+                .as_deref()
+                .map(str::trim)
+                .filter(|r| !r.is_empty());
+            // The screen named the stale decision it showed: it must still be the one waiting,
+            // or the reviewer decided against a screen that is out of date (fail closed).
+            if let Some(sent) = sent {
+                if pending.as_deref() != Some(sent) {
+                    return refusal(
+                        StatusCode::CONFLICT,
+                        REPLACES_CHANGED_CODE,
+                        REPLACES_CHANGED_MESSAGE,
+                    );
+                }
+            }
+            let with_link = NewDecisionReq {
+                replaces: pending,
+                ..req.clone()
+            };
+            state
+                .decisions
+                .record_site(id, &with_link, ctx)
+                .map(|decision| DecisionRecorded {
+                    replaced: usize::from(decision.replaces.is_some()),
+                    decision,
+                    inherited_count: 0,
+                })
+        }
         Scope::Node(node_id) => {
             let Some(tree) = latest.report.tree.as_ref() else {
                 return store_refusal(&DecisionStoreError::UnknownNode(node_id.clone()));
@@ -346,10 +409,11 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             }
             state
                 .decisions
-                .record_node_keeping(id, node_id, &members, &kept_own, &with_held, ctx)
-                .map(|(decision, inherited_count)| DecisionRecorded {
+                .record_node_replacing(id, node_id, &members, &kept_own, &stale, &with_held, ctx)
+                .map(|(decision, inherited_count, replaced)| DecisionRecorded {
                     decision,
                     inherited_count,
+                    replaced,
                 })
         }
     };
@@ -579,10 +643,14 @@ fn blank_draft_dispositions(state: &AppState, project_id: &str) {
 pub(crate) async fn revoke_decision(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     body: axum::body::Bytes,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -622,10 +690,14 @@ pub(crate) struct ApplyKeptReq {
 pub(crate) async fn apply_to_kept(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     body: Option<Json<ApplyKeptReq>>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -715,6 +787,8 @@ pub(crate) async fn apply_to_kept(
         Ok((decision, inherited_count)) => Json(DecisionRecorded {
             decision,
             inherited_count,
+            // Each row the apply wrote replaces the row's own record.
+            replaced: inherited_count,
         })
         .into_response(),
         Err(e) => store_refusal(&e),
@@ -726,10 +800,14 @@ pub(crate) async fn apply_to_kept(
 pub(crate) async fn set_needed_me(
     State(state): State<AppState>,
     Path((id, decision_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<camerata_api_types::decisions::NeededMeReq>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -750,11 +828,15 @@ pub(crate) async fn set_needed_me(
 pub(crate) async fn post_standard(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
     Json(req): Json<camerata_api_types::decisions::PostStandardReq>,
 ) -> Response {
     use camerata_api_types::decisions::StandardChoice;
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
@@ -815,6 +897,7 @@ pub(crate) async fn post_standard(
 pub(crate) async fn get_standards(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
@@ -822,12 +905,14 @@ pub(crate) async fn get_standards(
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
-    let Some(latest) = state.inspections.latest(&id) else {
-        return no_inspection();
+    let shown = match served(&state, &id, q.id()) {
+        Ok(Some(shown)) => shown.entry,
+        Ok(None) => return no_inspection(),
+        Err(r) => return r,
     };
     Json(crate::conventions::rulings_for_run(
         &state.decisions.standards(&id),
-        &latest.id,
+        &shown.id,
     ))
     .into_response()
 }
@@ -836,9 +921,13 @@ pub(crate) async fn get_standards(
 pub(crate) async fn revoke_standard(
     State(state): State<AppState>,
     Path((id, ruling_id)): Path<(String, String)>,
+    Query(q): Query<InspectionQuery>,
 ) -> Response {
     if state.projects.get(&id).is_none() {
         return no_project();
+    }
+    if let Err(r) = writable(&state, &id, q.id()) {
+        return r;
     }
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();

@@ -71,6 +71,7 @@ async fn fix_with(
         None,
         meter,
         None,
+        None,
         route,
     )
     .await
@@ -323,7 +324,17 @@ mod resume_by_member {
     ) -> (Vec<Finding>, Vec<FailedPass>) {
         with_run_checkpoints(
             Some(dir.to_path_buf()),
-            generate_fix_specifics_in(llm, "o/r", findings, &files(), None, meter, None, BATCH),
+            generate_fix_specifics_in(
+                llm,
+                "o/r",
+                findings,
+                &files(),
+                None,
+                meter,
+                None,
+                None,
+                BATCH,
+            ),
         )
         .await
     }

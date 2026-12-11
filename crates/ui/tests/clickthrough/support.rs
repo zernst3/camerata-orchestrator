@@ -653,6 +653,14 @@ impl Stack {
         Self::open_with(seed, None, |_| {}, Mount::App)
     }
 
+    /// [`Self::open_app`], with `prepare` run over the seeded data folder before the server starts:
+    /// for a store state the app's own routes refuse to make now, such as a local folder saved
+    /// before a rule existed (#834).
+    #[allow(dead_code)]
+    pub fn open_app_with(seed: Seed, prepare: impl FnOnce(&Path)) -> Self {
+        Self::open_with(seed, None, prepare, Mount::App)
+    }
+
     /// The same as [`Self::open`], with the proxy holding every read whose path ends with
     /// `ends_with` for `delay` before it reaches the server. It makes a boot read land late on
     /// purpose, so a test can show that [`Self::open`] still waits for it.
@@ -1018,6 +1026,16 @@ impl Stack {
         self.load_page();
     }
 
+    /// Load the page with `query` after its path (`inspection=<id>`, #790), the way a link that
+    /// opens one inspection would, and install the helpers. The page's first reads are not
+    /// awaited: the test waits on what it expects the page to show.
+    pub fn load_page_with(&self, query: &str) {
+        let url = format!("{}/?{query}", self.page.trim_end_matches('/'));
+        self.tab.navigate_to(&url).expect("the page loads");
+        self.tab.wait_until_navigated().expect("the page loaded");
+        self.install_helpers();
+    }
+
     /// The page's own helper functions (`T.*`), installed after every navigation.
     fn install_helpers(&self) {
         self.tab
@@ -1210,6 +1228,16 @@ impl Stack {
         self.tab
             .press_key(key)
             .unwrap_or_else(|e| panic!("pressing {key} failed: {e}"));
+    }
+
+    /// A real mouse press at the page point (`x`, `y`), with no scroll-into-view wait and no
+    /// target check. After a real Esc key press headless Chrome stops producing frames, so the
+    /// wait inside [`Self::click`] (which resolves on a frame) never returns; a bare press still
+    /// lands. The caller says what is under the point (`elementFromPoint`) and what the press did.
+    pub fn press_at(&self, x: f64, y: f64) {
+        self.tab
+            .click_point(headless_chrome::browser::tab::point::Point { x, y })
+            .unwrap_or_else(|e| panic!("pressing at ({x}, {y}) failed: {e}"));
     }
 
     /// Press a key with Control held.

@@ -35,6 +35,34 @@ fn findings_json_summary_agrees_with_counts() {
     }
 }
 
+/// #850: the executive summary's legacy row tally `open` (rows with no ruling or a Confirmed one,
+/// less the held rows) had no reader: no client sentence, no template line and no machine file
+/// printed it. It is gone from the PDF data, so "open" never stands for work left.
+#[test]
+fn the_pdf_data_has_no_legacy_open_tally() {
+    let rows = vec![
+        finding("SYN-A-1", "src/a.rs", 5, "high"),
+        held(finding("SYN-B-1", "src/b.rs", 9, "medium")),
+    ];
+    let sealed = report_with(rows, vec!["SYN-A-1", "SYN-B-1"]).seal();
+    let json = build_report_json(
+        &ReviewedReport::unreviewed(&sealed, &HashMap::new()),
+        None,
+        &empty_opts(),
+    );
+    let data: serde_json::Value =
+        serde_json::from_str(&render_data_json(&json).expect("data.json renders")).expect("json");
+    let summary = data
+        .get("executive_summary")
+        .and_then(serde_json::Value::as_object)
+        .expect("anti-vacuity: the PDF data has an executive summary");
+    assert!(summary.contains_key("do_now"), "anti-vacuity: {summary:?}");
+    assert!(
+        !summary.contains_key("open"),
+        "the legacy open tally is retired"
+    );
+}
+
 /// A reviewed synthetic package (an accepted row, a ruled out row, a held row and two confirmed
 /// rows) compiles to a PDF. Set `CAMERATA_RENDER_OUT` to a file path to keep the PDF for a look.
 #[tokio::test]

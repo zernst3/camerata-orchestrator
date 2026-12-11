@@ -35,13 +35,21 @@
 //!
 //! # Tests
 //!
-//! A test never resolves the real folders of the machine it runs on: a cargo test binary, or a
-//! binary started under nextest (it inherits `NEXTEST_RUN_ID`), gets a folder under the temp dir
-//! instead whenever either default folder is outside the temp dir. Nothing is moved then. Cargo
-//! sets `CARGO_TARGET_TMPDIR` only while it compiles an integration test, so under plain
-//! `cargo test` a spawned binary inherits no such variable; there the guard is the source scan in
-//! `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`, which requires
-//! `CAMERATA_STATE_DIR` on every spawn of a built binary in a workspace test.
+//! A test never resolves the real folders of the machine it runs on. Whenever either default
+//! folder is outside the temp dir:
+//!
+//! * a cargo test binary (`target/<profile>/deps/...`, the test's own process or a copy of it the
+//!   test re-runs) gets a folder under the temp dir instead. Nothing is moved then.
+//! * a Camerata binary a test started (it inherits nextest's `NEXTEST_RUN_ID`, or carries
+//!   [`TEST_SPAWN_ENV`], which `camerata_test_env::offline_command` sets on every command it
+//!   makes) refuses: it prints one line naming the variable to set and both real folders, and
+//!   exits with [`TEST_SPAWN_REFUSAL_EXIT`] before it reads, moves or writes anything there. The
+//!   test that started it fails, instead of passing on a temp folder nobody asked for (#632).
+//!
+//! Cargo sets `CARGO_TARGET_TMPDIR` only while it compiles an integration test, so under plain
+//! `cargo test` a binary spawned with a bare `Command::new` inherits no such variable; there the
+//! guard is the source scan in `crates/cli/tests/spawned_binary_gets_a_temp_state_dir.rs`, which
+//! requires `CAMERATA_STATE_DIR` on every spawn of a built binary in a workspace test.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -57,6 +65,14 @@ const HARNESS_ENV: [&str; 2] = ["NEXTEST_RUN_ID", "CARGO_TARGET_TMPDIR"];
 
 /// Environment variable that replaces the platform base directory. See the module docs.
 pub const STATE_DIR_ENV: &str = "CAMERATA_STATE_DIR";
+
+/// Set (to any value) on a Camerata binary a test starts, by the shared spawn helper
+/// `camerata_test_env::offline_command` (#632). With it and no [`STATE_DIR_ENV`], the binary
+/// refuses the real state folders. Nothing else reads it, and a normal install never sets it.
+pub const TEST_SPAWN_ENV: &str = "CAMERATA_TEST_SPAWN";
+
+/// The exit code of a binary a test started that refused this machine's real state folders.
+pub const TEST_SPAWN_REFUSAL_EXIT: i32 = 86;
 
 /// Which platform convention a default follows. A parameter rather than a `cfg` so every branch
 /// is tested on every machine.
@@ -333,19 +349,71 @@ fn non_blank(v: Option<&OsStr>) -> Option<&OsStr> {
     v.filter(|v| !v.to_string_lossy().trim().is_empty())
 }
 
-/// True when this process runs under a test (see the module docs) and a default folder is outside
-/// the temp dir, so it must not be touched.
+/// True when this process is a test binary and a default folder is outside the temp dir, so it
+/// must use [`test_state_dir`] instead. A binary a test started never returns from here in that
+/// case: it refuses (see the module docs).
 fn under_test_outside_temp(new: &Path, old: &Path) -> bool {
     let test_binary = std::env::current_exe()
         .ok()
         .is_some_and(|exe| is_cargo_test_binary(&exe));
-    let harness = HARNESS_ENV.iter().any(|v| std::env::var_os(v).is_some());
-    guard_applies(test_binary || harness, new, old, &std::env::temp_dir())
+    let started_by_test = HARNESS_ENV
+        .iter()
+        .chain(std::iter::once(&TEST_SPAWN_ENV))
+        .any(|v| std::env::var_os(v).is_some());
+    match test_guard(
+        test_binary,
+        started_by_test,
+        new,
+        old,
+        &std::env::temp_dir(),
+    ) {
+        TestGuard::Off => false,
+        TestGuard::Redirect => true,
+        TestGuard::Refuse => {
+            eprintln!("{}", refusal(new, old));
+            std::process::exit(TEST_SPAWN_REFUSAL_EXIT)
+        }
+    }
 }
 
-/// The pure rule behind the test guard: under a test, unless both folders are inside `temp`.
-fn guard_applies(under_test: bool, new: &Path, old: &Path, temp: &Path) -> bool {
-    under_test && !(old.starts_with(temp) && new.starts_with(temp))
+/// What the test guard does with a default location.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TestGuard {
+    /// Not under a test, or both default folders are inside the temp dir: resolve as usual.
+    Off,
+    /// A cargo test binary: use the test folder under the temp dir.
+    Redirect,
+    /// A binary a test started: refuse and exit.
+    Refuse,
+}
+
+/// The pure rule behind the test guard. A test binary is redirected and a binary a test started
+/// refuses, unless both folders are inside `temp`.
+fn test_guard(
+    test_binary: bool,
+    started_by_test: bool,
+    new: &Path,
+    old: &Path,
+    temp: &Path,
+) -> TestGuard {
+    if !(test_binary || started_by_test) || (old.starts_with(temp) && new.starts_with(temp)) {
+        TestGuard::Off
+    } else if test_binary {
+        TestGuard::Redirect
+    } else {
+        TestGuard::Refuse
+    }
+}
+
+/// The one line a binary a test started prints before it exits with [`TEST_SPAWN_REFUSAL_EXIT`].
+fn refusal(new: &Path, old: &Path) -> String {
+    format!(
+        "[camerata] Refused: a test started this Camerata binary without {STATE_DIR_ENV}, so it \
+         would read, move or write this machine's real state folders ({} and {}). Set \
+         {STATE_DIR_ENV} to a temp folder on the command that starts it.",
+        new.display(),
+        old.display()
+    )
 }
 
 /// The folder a test process uses in place of the real default folders.

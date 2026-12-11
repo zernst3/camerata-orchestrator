@@ -20,6 +20,9 @@
 //!
 //! The deletion half lives in the server (`client_source`), which reads the recorded ids back
 //! from the inspection entry and from these lists ([`read_session_list`]).
+//!
+//! Every write to a list and every deletion of it takes the list's lock ([`ListLock`], #940), so a
+//! deletion's re-read and its removal are never split by a write.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -30,6 +33,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
+mod list_lock;
+pub use list_lock::{hooks as list_hooks, list_lock_path, ListLock, ListPoint, ListRole};
 
 /// One Claude Code session Camerata created through a CLI-backend model call.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -50,8 +56,10 @@ pub const SESSION_LIST_FILE: &str = "model-sessions.jsonl";
 /// Where a sink keeps its list on disk.
 #[derive(Debug, Clone)]
 enum Journal {
-    /// Appended to this file and flushed to the disk before the call is made.
-    File(PathBuf),
+    /// Appended to this file and flushed to the disk before the call is made. `create_folder`:
+    /// whether a missing folder is created for it (a project's list under `model-sessions/`), or
+    /// the write is refused (a run's list: only the run makes its folder, #940 round 1).
+    File { path: PathBuf, create_folder: bool },
     /// There is nowhere to keep the list: every record is refused, with this reason.
     Refused(String),
 }
@@ -93,7 +101,25 @@ impl SessionSink {
     #[must_use]
     pub fn journaled(path: impl Into<PathBuf>) -> Self {
         Self {
-            journal: Some(Journal::File(path.into())),
+            journal: Some(Journal::File {
+                path: path.into(),
+                create_folder: true,
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// A sink like [`Self::journaled`] whose list's folder must already exist: a run's list
+    /// (`runs/<id>/model-sessions.jsonl`). The folder is never created: when a delete has removed
+    /// the run, a write is refused and no call is made, so no session lands in a recreated folder
+    /// that has no run record and that no delete would ever read (#940 round 1).
+    #[must_use]
+    pub fn journaled_in_existing_folder(path: impl Into<PathBuf>) -> Self {
+        Self {
+            journal: Some(Journal::File {
+                path: path.into(),
+                create_folder: false,
+            }),
             ..Self::default()
         }
     }
@@ -173,13 +199,25 @@ impl SessionSink {
         match &self.journal {
             None => {}
             Some(Journal::Refused(why)) => return Err(SessionListError(why.clone())),
-            Some(Journal::File(path)) => {
-                // One writer at a time, so two lines never interleave.
-                let _held = self
-                    .inner
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                append_synced(path, &session).map_err(|e| {
+            Some(Journal::File {
+                path,
+                create_folder,
+            }) => {
+                // The list's lock (#940): one writer at a time, in this process or another, so two
+                // lines never interleave, and never while a deletion re-reads and removes the list.
+                let held = if *create_folder {
+                    ListLock::for_writer(path)
+                } else {
+                    ListLock::for_writer_in_existing_folder(path)
+                };
+                let _held = held.map_err(|e| {
+                    SessionListError(format!(
+                        "the list of Claude Code sessions for this run could not be written to \
+                         {} (its lock could not be taken: {e})",
+                        path.display()
+                    ))
+                })?;
+                append_synced(path, &session, *create_folder).map_err(|e| {
                     SessionListError(format!(
                         "the list of Claude Code sessions for this run could not be written to \
                          {} ({e})",
@@ -203,18 +241,21 @@ impl SessionSink {
 
 /// Append one session as a JSON line to `path` and sync it to the disk. A new file's folder is
 /// created and synced too, so the file itself survives a crash.
-fn append_synced(path: &Path, session: &ModelSession) -> std::io::Result<()> {
+fn append_synced(path: &Path, session: &ModelSession, create_folder: bool) -> std::io::Result<()> {
     let mut line = serde_json::to_string(session).map_err(std::io::Error::other)?;
     line.push('\n');
     let created = !path.exists();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    if create_folder {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
     }
     repair_tail(path)?;
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)?;
+    list_lock::hooks::fire(path, ListPoint::Appending);
     file.write_all(line.as_bytes())?;
     file.flush()?;
     file.sync_all()?;

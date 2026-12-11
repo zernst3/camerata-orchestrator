@@ -1043,7 +1043,9 @@ const EXPECTED_CORPUS_TEXTS: usize = 538;
 /// The number of fixture fix texts found in the repo's Rust sources. Update when fixtures change.
 /// 30 since #454: `chat_finding/tests.rs` holds one ("Bind the input as a parameter.").
 /// 31 since #856: `onboard/redact/tests.rs` holds one (a model-written `fix_specific` quoting a line).
-const EXPECTED_FIXTURE_TEXTS: usize = 31;
+/// 32 since #595: `ai_audit/fix_stage_merged_tests.rs` holds one (a saved fix covering only the
+/// survivor's rule).
+const EXPECTED_FIXTURE_TEXTS: usize = 32;
 
 /// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
 /// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the

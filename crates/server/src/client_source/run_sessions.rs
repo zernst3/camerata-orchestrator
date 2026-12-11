@@ -5,9 +5,9 @@
 //! Three things remove sessions through that list, and this module is the one place that does it
 //! so they cannot disagree:
 //!
-//! - [`remove_listed_sessions`]: remove the files a run's list names, and say whether any is left.
-//!   The saved-run cleanup ([`crate::run_store::prune_runs`]) calls it before it deletes a run
-//!   folder, so the ids are never lost with the folder.
+//! - [`remove_listed_session_ids`]: remove the files a run's list names, and say whether any is
+//!   left. The saved-run cleanup ([`crate::run_store::prune_runs`]) calls it before it deletes a
+//!   run folder (under the list's lock, #940), so the ids are never lost with the folder.
 //! - [`delete_run_sessions`]: "Delete source" for ONE run that no project owns (a command line
 //!   run nobody imported): the sessions go, then the list. The run's findings and any checkout
 //!   stay. It never touches another run's or project's sessions.
@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::purge::{
-    find_session_paths, is_session_id, remove_path, sessions_still_named, walk_totals,
+    find_session_paths, is_session_id, remove_after_sessions, remove_path, sessions_still_named,
+    walk_totals,
 };
 use super::{PurgeOutcome, Refusal};
 use crate::AppState;
@@ -36,12 +37,15 @@ pub struct SessionRemoval {
 }
 
 /// Remove every Claude Code session file the list in `run_dir` names, under `claude_dir`. `Ok`
-/// only when none of them is left; `Err` says why one could not be removed, or why the list could
-/// not be read (never read as empty). A list that does not exist names nothing. Blocking.
-pub(crate) fn remove_listed_sessions(
+/// only when none of them is left, with the ids the list named when it was read: whoever then
+/// removes the list (or the run folder) re-reads it under its lock against these
+/// ([`remove_after_sessions`], #940), so an id listed since is never lost with it. `Err` says why
+/// one could not be removed, or why the list could not be read (never read as empty). A list that
+/// does not exist names nothing. Blocking.
+pub(crate) fn remove_listed_session_ids(
     claude_dir: Option<&Path>,
     run_dir: &Path,
-) -> Result<SessionRemoval, String> {
+) -> Result<(SessionRemoval, Vec<String>), String> {
     let list = crate::session_lists::run_list_path(run_dir);
     let mut ids: Vec<String> = crate::session_lists::read_list(&list)?
         .into_iter()
@@ -55,7 +59,7 @@ pub(crate) fn remove_listed_sessions(
         ..SessionRemoval::default()
     };
     if ids.is_empty() {
-        return Ok(out);
+        return Ok((out, ids));
     }
     let Some(claude_dir) = claude_dir else {
         return Err(
@@ -92,7 +96,7 @@ pub(crate) fn remove_listed_sessions(
     }
     match sessions_still_named(Some(claude_dir), &ids, None) {
         Some(why) => Err(why),
-        None => Ok(out),
+        None => Ok((out, ids)),
     }
 }
 
@@ -197,11 +201,13 @@ pub async fn delete_run_sessions(
     let claude = state.storage_roots.claude_projects_dir.clone();
     let run_dir = dir.clone();
     let result = tokio::task::spawn_blocking(move || {
-        let removal = remove_listed_sessions(claude.as_deref(), &run_dir)?;
-        // Every session is clear: the list has nothing left to find.
+        let (removal, ids) = remove_listed_session_ids(claude.as_deref(), &run_dir)?;
+        // Every session it named is clear: the list goes, under its lock and only if no session
+        // was listed since it was read (a recheck of the run writes to it without the run's lock).
         let list = crate::session_lists::run_list_path(&run_dir);
-        match remove_path(&list) {
+        match remove_after_sessions(claude.as_deref(), &list, &ids, None) {
             PurgeOutcome::Removed | PurgeOutcome::AlreadyAbsent => Ok(removal),
+            PurgeOutcome::Failed { error } => Err(error),
             other => Err(format!("{}: {other:?}", list.display())),
         }
     })

@@ -293,13 +293,14 @@ enum Command {
         #[arg(long = "compare-with", value_name = "STATE-FOLDER")]
         compare_with: Option<PathBuf>,
         /// Run only what remains of a saved run: `--resume <RUN-ID>` or `--resume latest` (the
-        /// newest run with work left; with `--repo`, the newest of those repos). Every inspection
-        /// is saved part by part, so a part that failed (the AI service was down) or a run that
-        /// was interrupted (a crash, a closed laptop) costs only that part. A resume prints what
-        /// remains and what it should cost, refuses in plain words if a repo's commit or files,
-        /// the models, the rules or this version of Camerata differ from the saved run, sends
-        /// again only the model calls that are not stored as good, then merges, ranks and
-        /// exports everything. `--export` and `--max-cost-usd` may be given again; everything
+        /// newest run with work left that a resume can take, passing over a held run and one a
+        /// client package was released from; with `--repo`, the newest of those repos). Every
+        /// inspection is saved part by part, so a part that failed (the AI service was down) or a
+        /// run that was interrupted (a crash, a closed laptop) costs only that part. A resume
+        /// prints what remains and what it should cost, refuses in plain words if a repo's commit
+        /// or files, the models, the rules or this version of Camerata differ from the saved
+        /// run, sends again only the model calls that are not stored as good, then merges, ranks
+        /// and exports everything. `--export` and `--max-cost-usd` may be given again; everything
         /// else is the saved run's. A run that is already complete says so and does nothing.
         #[arg(long, value_name = "RUN-ID|latest")]
         resume: Option<String>,
@@ -663,6 +664,18 @@ enum RunAction {
         #[arg(long, value_name = "ID")]
         run: String,
     },
+    /// List the saved command line runs that sit outside every project (#906): runs of
+    /// `camerata inspect` over folders no app project holds and passes of `camerata
+    /// repeatability`, none of them imported. Each line gives the run's id, when it started, its
+    /// repositories, its backend and whether its Claude Code session files remain on this
+    /// machine; below the list, the commands that remove a run's sessions (`camerata run
+    /// delete-source`) and import it (`camerata run import`). Reads only; changes nothing. The
+    /// app lists the same runs on its Projects home.
+    Outside {
+        /// Print the list as JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print a saved run's rule candidates (#616): the findings the finder named itself that no
     /// library rule fits, each with its name, how many findings carry it, their repositories, one
     /// line from the findings and whether it was judged. Below them, the names that were fitted
@@ -874,6 +887,29 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        Command::Run {
+            action: Some(RunAction::Outside { json }),
+            ..
+        } => match camerata_server::client_source::outside_runs::list_outside_runs_here().await {
+            Ok(runs) => {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&runs).unwrap_or_default()
+                    );
+                } else {
+                    print!(
+                        "{}",
+                        camerata_server::client_source::outside_runs::render_text(&runs)
+                    );
+                }
+                Ok(())
+            }
+            Err(refusal) => {
+                eprintln!("camerata run outside: {}", refusal.message);
+                std::process::exit(1);
+            }
+        },
         Command::Run {
             action: Some(RunAction::RuleCandidates { run, json }),
             ..

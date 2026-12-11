@@ -891,12 +891,18 @@ fn merge_rescanned_alternatives_adds_a_brand_new_recommendation() {
 
 #[test]
 fn rescan_button_label_is_singular_for_one() {
-    assert_eq!(super::rescan_button_label(1), "Rescan 1 overridden rule");
+    assert_eq!(
+        super::rescan_button_label(1),
+        "Re-run inspection for 1 changed rule"
+    );
 }
 
 #[test]
 fn rescan_button_label_is_plural_for_many() {
-    assert_eq!(super::rescan_button_label(3), "Rescan 3 overridden rules");
+    assert_eq!(
+        super::rescan_button_label(3),
+        "Re-run inspection for 3 changed rules"
+    );
 }
 
 // ── stage_or_clear_override (pure core of the Change dropdown's onchange) ──────────────
@@ -1602,7 +1608,7 @@ async fn fetch_deep_report_returns_markdown_on_2xx() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let md = super::fetch_deep_report("proj-1").await;
+    let md = super::fetch_deep_report("proj-1", None).await;
 
     let md = md.expect("markdown returned on success");
     assert!(md.contains("# Deep Report"), "markdown body returned: {md}");
@@ -1610,7 +1616,7 @@ async fn fetch_deep_report_returns_markdown_on_2xx() {
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn fetch_deep_report_none_on_error_status() {
+async fn fetch_deep_report_gives_a_fixed_sentence_on_an_error_with_no_message() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1622,11 +1628,12 @@ async fn fetch_deep_report_none_on_error_status() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let md = super::fetch_deep_report("proj-1").await;
+    let md = super::fetch_deep_report("proj-1", None).await;
 
-    assert!(
-        md.is_none(),
-        "a non-2xx must yield None, not the error body"
+    // A non-2xx with no `message` never shows the raw error body, only the fixed sentence.
+    assert_eq!(
+        md.expect_err("a non-2xx is an error"),
+        "The deep report could not be exported. Run an audit with the deep tier first."
     );
 }
 

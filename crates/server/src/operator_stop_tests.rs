@@ -41,6 +41,8 @@ struct Provider {
     hang_cancel: Vec<String>,
     /// Batch ids that read "ended" when polled.
     ended: Vec<String>,
+    /// Batch ids whose cancel panics (a broken provider implementation).
+    panic_cancel: Vec<String>,
 }
 
 #[async_trait::async_trait]
@@ -96,6 +98,9 @@ impl BatchApi for Provider {
         self.cancels.lock().unwrap().push(batch_id.to_string());
         if self.hang_cancel.iter().any(|h| h == batch_id) {
             std::future::pending::<()>().await;
+        }
+        if self.panic_cancel.iter().any(|p| p == batch_id) {
+            panic!("the stand-in cancel panicked");
         }
         if self.refuse_cancel.iter().any(|r| r == batch_id) {
             anyhow::bail!("Message Batches API HTTP 500: internal error");
@@ -514,4 +519,142 @@ async fn a_rate_limit_stop_refuses_later_parts_naming_the_rate_limit() {
         "a rate limit stop says the provider could not be reached: {refusal}"
     );
     assert!(refusal.contains("rate limit"), "{refusal}");
+}
+
+/// #851: a cancel that panics (a broken provider implementation) does not take the stop down with
+/// it: the batch it was canceling is listed by id as not canceled, the other batches are canceled
+/// as usual, and the run folder's note names it. Before #851 the panic unwound through the stop and
+/// no report was written at all.
+#[tokio::test]
+async fn a_cancel_that_panics_is_listed_by_id_and_the_others_are_still_canceled() {
+    let provider = Arc::new(Provider {
+        panic_cancel: vec!["msgbatch_acme_0".to_string()],
+        ..Provider::default()
+    });
+    let control = Arc::new(RunControl::new());
+    let seam = seam(provider.clone(), &control);
+    let api = api_of(seam.as_ref());
+    let broken = api.submit(Vec::new()).await.unwrap();
+    let fine = api.submit(Vec::new()).await.unwrap();
+    assert_eq!(broken, "msgbatch_acme_0");
+
+    let report = control.stop().await;
+    assert!(
+        !report.at.is_empty(),
+        "the stop's report says when: {report:?}"
+    );
+    assert_eq!(report.canceled, vec![fine.clone()]);
+    assert_eq!(report.not_canceled.len(), 1, "{report:?}");
+    assert_eq!(report.not_canceled[0].batch_id, broken);
+    assert!(
+        report.not_canceled[0]
+            .error
+            .contains("cancel it in the provider console"),
+        "{report:?}"
+    );
+    assert!(
+        !report.not_canceled[0].error.contains("stand-in"),
+        "the panic's own text is not copied into the report: {report:?}"
+    );
+
+    // The forced exit's report (the command line's last resort) lists it the same way.
+    let forced = control
+        .cancel_reachable(Duration::from_secs(1), std::future::pending::<()>())
+        .await;
+    assert_eq!(forced.canceled, vec![fine]);
+    assert_eq!(
+        forced
+            .not_canceled
+            .iter()
+            .map(|b| b.batch_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![broken.as_str()],
+        "{forced:?}"
+    );
+}
+
+/// #851: a panicking cancel asked again by the forced exit is listed once, still by id.
+#[tokio::test]
+async fn a_forced_exit_whose_cancel_panics_lists_the_batch_it_was_canceling() {
+    let provider = Arc::new(Provider {
+        panic_cancel: vec!["msgbatch_acme_0".to_string()],
+        ..Provider::default()
+    });
+    let control = Arc::new(RunControl::new());
+    let seam = seam(provider.clone(), &control);
+    let api = api_of(seam.as_ref());
+    let broken = api.submit(Vec::new()).await.unwrap();
+
+    let report = control
+        .cancel_reachable(Duration::from_secs(1), std::future::pending::<()>())
+        .await;
+    assert!(report.canceled.is_empty(), "{report:?}");
+    assert_eq!(report.not_canceled.len(), 1, "{report:?}");
+    assert_eq!(report.not_canceled[0].batch_id, broken);
+    assert_eq!(provider.cancels.lock().unwrap().clone(), vec![broken]);
+}
+
+/// #851 (found by cargo-mutants on `cancel_each`): one batch's cancel answering takes only that
+/// batch off the canceling list. A batch whose cancel is still hanging stays on it, so a forced
+/// exit that comes while the stop waits asks the provider again for that batch and lists it by id.
+#[tokio::test]
+async fn a_cancel_that_answers_leaves_a_hanging_cancel_for_the_forced_exit_to_ask_again() {
+    let provider = Arc::new(Provider {
+        hang_cancel: vec!["msgbatch_acme_0".to_string()],
+        ..Provider::default()
+    });
+    let control = Arc::new(RunControl::new());
+    let seam = seam(provider.clone(), &control);
+    let api = api_of(seam.as_ref());
+    let hanging = api.submit(Vec::new()).await.unwrap();
+    let fine = api.submit(Vec::new()).await.unwrap();
+    assert_eq!(hanging, "msgbatch_acme_0");
+
+    // The stop waits on the hanging cancel (up to CANCEL_TIMEOUT); the other one answers at once.
+    let stopping = tokio::spawn({
+        let control = control.clone();
+        async move { control.stop().await }
+    });
+    for _ in 0..200 {
+        if provider.cancels.lock().unwrap().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(
+        provider.cancels.lock().unwrap().len(),
+        2,
+        "both cancels were asked"
+    );
+
+    let forced = control
+        .cancel_reachable(Duration::from_millis(100), std::future::pending::<()>())
+        .await;
+    stopping.abort();
+    assert!(
+        !forced.at.is_empty(),
+        "the forced exit's report says when: {forced:?}"
+    );
+    assert_eq!(forced.canceled, vec![fine], "{forced:?}");
+    assert_eq!(
+        forced
+            .not_canceled
+            .iter()
+            .map(|b| b.batch_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![hanging.as_str()],
+        "{forced:?}"
+    );
+    let asked_again = provider
+        .cancels
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|id| **id == hanging)
+        .count();
+    assert_eq!(
+        asked_again, 2,
+        "the forced exit asked again for the hanging batch"
+    );
 }

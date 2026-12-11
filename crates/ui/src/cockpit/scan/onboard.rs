@@ -181,10 +181,15 @@ pub(in crate::cockpit) async fn scaffold_greenfield_api(
         .ok()
 }
 
+/// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
+const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
+
 #[component]
 pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut path = use_signal(|| OnboardPath::Brownfield);
+    // The Schedule health view (#505, #794): shown under the heading while its button is on.
+    let mut show_schedule_health = use_signal(|| false);
     let mut repo = use_signal(String::new);
     // The scan result lives in app-scope context so it survives leaving + returning to this
     // view (a running audit job keeps going server-side; the scan shouldn't vanish).
@@ -216,6 +221,8 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let saved = saved_body.inspections;
     // What the move of saved runs out of the cache folder did (issue 342): shown with the list.
     let state_folder = saved_body.state_folder;
+    // The project the list is of: "Import into a project" on a run's row imports into it (#906).
+    let saved_project = saved_body.project_id;
     let mut saved_plan = use_signal(|| Option::<(String, ResumePlanView)>::None);
     let mut saved_busy = use_signal(|| false);
     let mut saved_error = use_signal(|| Option::<String>::None);
@@ -381,6 +388,18 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 p { class: "onboard-sub", "Choose rules, inspect, then review and export." }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
+                button {
+                    class: if show_schedule_health() { "limits-view-btn selected" } else { "limits-view-btn" },
+                    "data-control": MARK_SCHEDULE_HEALTH,
+                    onclick: move |_| show_schedule_health.toggle(),
+                    "Schedule health"
+                }
+            }
+
+            // The Schedule health view: the scheduler entry, one per Mac, so every project shows
+            // the same row.
+            if show_schedule_health() {
+                super::super::schedule::ScheduleHealthView {}
             }
 
             // The Inspection settings: the finder, every model, where it runs and the client name,
@@ -442,6 +461,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         on_resume: Some(on_saved_resume),
                         on_restart: Some(on_saved_restart),
                         state_folder: state_folder.clone(),
+                        project_id: saved_project.clone(),
                     }
                 }
                 div { class: "onboard-repo-block",

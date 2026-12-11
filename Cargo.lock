@@ -777,6 +777,7 @@ dependencies = [
  "camerata-rules",
  "camerata-secrets",
  "camerata-server",
+ "camerata-sighup-probe",
  "camerata-source-check",
  "camerata-test-env",
  "camerata-ui-core",
@@ -787,6 +788,7 @@ dependencies = [
  "http-body-util",
  "pdf-extract",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "serial_test",
@@ -1227,6 +1229,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "camerata-sighup-probe"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "proc-macro2",
+ "toml",
+]
+
+[[package]]
 name = "camerata-source-check"
 version = "0.0.0"
 dependencies = [
@@ -1257,6 +1268,7 @@ dependencies = [
  "axum 0.8.9",
  "camerata",
  "camerata-api-types",
+ "camerata-app-core",
  "camerata-server",
  "camerata-test-env",
  "camerata-ui-core",
@@ -1389,9 +1401,9 @@ dependencies = [
 
 [[package]]
 name = "chorale-core"
-version = "0.2.3"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d52c66a3333aedb268dfd247168a953e6d50f40c4e2ea421ff1a2c8b79c7997"
+checksum = "837f6df02b9e2606ca7735236d55254c2a9d4dba50cc50482005493e3c7026cc"
 dependencies = [
  "chrono",
  "thiserror 2.0.18",
@@ -1400,9 +1412,9 @@ dependencies = [
 
 [[package]]
 name = "chorale-dioxus"
-version = "0.2.3"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8913e2e4e1ad5016b84a90a68e8314335bba53e17a049d5e6bd110ca7fd7e67"
+checksum = "f7df32b1c40174be196515722cdc4c2e501686902c375d66fa4e81c70234fc1e"
 dependencies = [
  "chorale-core",
  "dioxus",
@@ -7615,9 +7627,9 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.4"
+version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190"
+checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
 dependencies = [
  "bitflags 2.13.0",
  "errno",

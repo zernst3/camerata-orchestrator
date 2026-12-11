@@ -16,10 +16,12 @@
 //!    reviewed provider table (`camerata_ai_detect::provider_host_in`, the table stack detection
 //!    arms on) and whose arguments hold an auth header: an `Authorization` key, or a string
 //!    `Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`. The destination is the first
-//!    argument (unless it is an options object) or a `url` or `baseURL` option, so a provider
-//!    URL in the body of a call to the app's own endpoint is not a host. An identifier among the
-//!    arguments is followed one step to its same-file `const`, `let` or `var` initializer, so
-//!    `fetch(URL, { headers })` with both bound above counts. The finding is at the host
+//!    argument (unless it is an options object) or a `url` or `baseURL` key at the top level of
+//!    one of the call's options objects ([`options_objects`], #839), so a provider URL in the
+//!    body of a call to the app's own endpoint is not a host, nor is a key of the same name
+//!    nested in that body. An identifier among the arguments is followed one step to its
+//!    same-file `const`, `let` or `var` initializer, so `fetch(URL, { headers })` with both
+//!    bound above counts. The finding is at the host
 //!    literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`,
 //!    `getStaticProps` or `getStaticPaths` (typed, `satisfies` or wrapped in a call too) is
 //!    server code and is skipped. The same call in a file whose runtime is not determined is
@@ -35,14 +37,22 @@
 //! highlighter cannot read within its limits (time, line length and nesting depth) is one
 //! `NotAssessed` row at line 1, unless it is server code.
 //!
+//! # Files read beyond the globs (#945)
+//!
+//! The runtime decision reads each package's `package.json` and HTML entry, which are not
+//! JavaScript or TypeScript. The full scan hands the checker every file; `camerata-check` and the
+//! write-time gate collect files by [`JS_TS_GLOBS`], so [`ArchChecker::extra_interest_paths`] asks
+//! for those files in every folder above each file the rule reads
+//! ([`decision_paths_above`]), and the three read a Vite app's `src/` alike.
+//!
 //! # Not reported here
 //!
 //! - **The key itself.** A key read from a public-prefixed environment variable
 //!   (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, `VUE_APP_`, `GATSBY_`, `PUBLIC_`) belongs to
 //!   `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`; when the switch's constructor passes one as its
 //!   `apiKey` (directly or through a same-file binding), the switch's finding points to that
-//!   rule instead of repeating it, and this checker reports nothing for the key. Hard-coded key literals stay
-//!   with the secret rules.
+//!   rule instead of repeating it, and this checker reports nothing for the key. Hard-coded key
+//!   literals stay with the secret rules.
 //! - Comments and strings that only mention the switch or a host ([`CodeView`]), test code and
 //!   vendored or built code.
 //! - A key in a URL query (`?key=`), a call through a wrapper the file does not show, an axios
@@ -55,8 +65,8 @@ use std::ops::Range;
 
 use camerata_ai_detect::provider_host_in;
 
-use super::code::{word_boundary, CodeView};
-use super::runtime::{RepoRuntimes, NOT_SHOWN};
+use super::code::{is_ident_char, word_boundary, CodeView};
+use super::runtime::{decision_paths_above, RepoRuntimes, NOT_SHOWN};
 use super::{skipped_path, JS_TS_GLOBS};
 use crate::ai_app::inventory::Runtime;
 use crate::arch_checker::{
@@ -105,6 +115,28 @@ impl ArchChecker for BrowserProviderChecker {
 
     fn interest_globs(&self) -> &'static [&'static str] {
         JS_TS_GLOBS
+    }
+
+    /// The `package.json` and the HTML entries above each JavaScript or TypeScript file the rule
+    /// reads (#945), which the runtime decision reads to tell a single-page app (#786). Nothing
+    /// when no file is worth reading, since `check` then reads nothing.
+    fn extra_interest_paths(&self, files: &[(String, String)]) -> Vec<String> {
+        let read: Vec<&(String, String)> = files
+            .iter()
+            .filter(|(path, _)| matches_any_glob(JS_TS_GLOBS, path))
+            .filter(|(path, _)| !skipped_path(path) && !is_test_path(path))
+            .collect();
+        if !read.iter().any(|(_, content)| worth_reading(content)) {
+            return Vec::new();
+        }
+        let have: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+        let dirs = read
+            .iter()
+            .map(|(path, _)| path.rsplit_once('/').map_or("", |(dir, _)| dir));
+        decision_paths_above(dirs)
+            .into_iter()
+            .filter(|path| !have.contains(path.as_str()))
+            .collect()
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
@@ -337,7 +369,7 @@ fn call_hits(view: &CodeView<'_>) -> Vec<(usize, String)> {
         if !scopes.iter().any(|r| carries_auth_header(view, r.clone())) {
             continue;
         }
-        let host = destinations(view, args, &scopes).into_iter().find_map(|r| {
+        let host = destinations(view, args).into_iter().find_map(|r| {
             view.strings_in(r)
                 .find_map(|s| provider_host_in(&s.text).map(|h| (view.line_of(s.range.start), h)))
         });
@@ -353,13 +385,10 @@ fn call_hits(view: &CodeView<'_>) -> Vec<(usize, String)> {
 
 /// Where a call's request goes: its first argument unless that is an options object (and a
 /// same-file binding it names, one step, unless that is an object), and the value of a `url` or
-/// `baseURL` option in the call or a binding it names (and the binding that value names, one
-/// step). A provider URL anywhere else (a request body) is data, not the destination.
-fn destinations(
-    view: &CodeView<'_>,
-    args: Range<usize>,
-    scopes: &[Range<usize>],
-) -> Vec<Range<usize>> {
+/// `baseURL` key at the top level of one of the call's options objects ([`options_objects`]),
+/// with the binding that value names, one step. A provider URL anywhere else (a request body, a
+/// key of the same name nested in it) is data, not the destination (#839).
+fn destinations(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
     let code = view.code.as_str();
     let is_object = |r: &Range<usize>| code[r.clone()].trim_start().starts_with('{');
     let mut out = Vec::new();
@@ -373,8 +402,8 @@ fn destinations(
         );
         out.insert(0, first);
     }
-    for scope in scopes {
-        for value in option_values(view, scope.clone(), &["url", "baseURL"]) {
+    for object in options_objects(view, args) {
+        for value in top_level_values(view, object, &["url", "baseURL"]) {
             out.extend(
                 view.identifiers_in(value.clone())
                     .iter()
@@ -384,6 +413,140 @@ fn destinations(
         }
     }
     out
+}
+
+/// The options objects of the call whose argument range (parentheses included) is `args`, each
+/// as the range of its braces. An options object is an argument that is an object literal or
+/// that names a same-file binding whose initializer is one (one step, the name bare or cast:
+/// [`bound_name`]); the object of each binding spread at the top level of one of those
+/// (`{ ...defaults, headers }`, one step) is one too. An object inside an argument (a body built
+/// with `JSON.stringify({ .. })`, a helper's own options) is not the call's.
+fn options_objects(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
+    let mut direct = Vec::new();
+    for arg in arguments(view, args) {
+        let text = view.code[arg.clone()].trim();
+        if text.starts_with('{') {
+            direct.extend(object_at(
+                view,
+                arg.start + view.code[arg].find('{').unwrap_or(0),
+            ));
+        } else if let Some(name) = bound_name(text) {
+            direct.extend(
+                view.initializer_of(name)
+                    .and_then(|init| object_of(view, init)),
+            );
+        }
+    }
+    let spread: Vec<Range<usize>> = direct
+        .iter()
+        .flat_map(|object| top_level_spreads(view, object.clone()))
+        .filter_map(|name| view.initializer_of(name))
+        .filter_map(|init| object_of(view, init))
+        .collect();
+    direct.into_iter().chain(spread).collect()
+}
+
+/// The binding an argument names: the argument is a bare identifier, or an identifier followed
+/// by a type assertion (`request as AxiosRequestConfig`, `request satisfies AxiosRequestConfig`,
+/// `request!`, `request! as AxiosRequestConfig`). Anything else after it (a property, a call, an
+/// operator) makes the argument a value built from the binding, not the binding.
+fn bound_name(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let starts = text
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$');
+    if !starts {
+        return None;
+    }
+    let end = text.find(|c: char| !is_ident_char(c)).unwrap_or(text.len());
+    let (name, rest) = text.split_at(end);
+    let rest = rest.trim_start_matches('!').trim_start();
+    let cast = ["as", "satisfies"].iter().any(|kw| {
+        rest.strip_prefix(kw)
+            .is_some_and(|after| after.starts_with(char::is_whitespace))
+    });
+    (rest.is_empty() || cast).then_some(name)
+}
+
+/// The argument ranges inside a call's parentheses, split at the commas outside any bracket.
+fn arguments(view: &CodeView<'_>, args: Range<usize>) -> Vec<Range<usize>> {
+    let bytes = view.code.as_bytes();
+    let last = args.end.saturating_sub(1);
+    let mut out = Vec::new();
+    let mut start = args.start + 1;
+    while start < last {
+        let end = value_end(bytes, start).min(last);
+        out.push(start..end);
+        if bytes.get(end) != Some(&b',') {
+            break;
+        }
+        start = end + 1;
+    }
+    out
+}
+
+/// The object literal an initializer holds (`{ .. }`, with any `as` or `satisfies` after it).
+fn object_of(view: &CodeView<'_>, init: Range<usize>) -> Option<Range<usize>> {
+    let text = &view.code[init.clone()];
+    let trimmed = text.trim_start();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    object_at(view, init.start + text.len() - trimmed.len())
+}
+
+/// The range of the object literal whose `{` is at `open`, up to the `}` that balances it (or
+/// the end of the code when it never closes).
+fn object_at(view: &CodeView<'_>, open: usize) -> Option<Range<usize>> {
+    let bytes = view.code.as_bytes();
+    (bytes.get(open) == Some(&b'{'))
+        .then(|| open..closing(bytes, open, b'{', b'}').map_or(bytes.len(), |close| close + 1))
+}
+
+/// The bracket depth of `at` inside the object whose `{` starts `object`: 1 directly inside it.
+fn depth_in(view: &CodeView<'_>, object: &Range<usize>, at: usize) -> usize {
+    let mut depth = 0usize;
+    for b in &view.code.as_bytes()[object.start..at] {
+        match b {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    depth
+}
+
+/// The values of the keys named `names` directly inside the object `object` ([`option_values`]
+/// at bracket depth 1): a key of the same name in a nested object, array or call is not one.
+fn top_level_values(
+    view: &CodeView<'_>,
+    object: Range<usize>,
+    names: &[&str],
+) -> Vec<Range<usize>> {
+    // A value starts right after its key's `:` (or is the key, for `{ name }`), so its depth at
+    // its start is its key's.
+    option_values(view, object.clone(), names)
+        .into_iter()
+        .filter(|value| depth_in(view, &object, value.start) == 1)
+        .collect()
+}
+
+/// The identifiers spread at the top level of the object `object` (`...name`).
+fn top_level_spreads<'v>(view: &'v CodeView<'_>, object: Range<usize>) -> Vec<&'v str> {
+    let code = view.code.as_str();
+    code[object.clone()]
+        .match_indices("...")
+        .map(|(at, _)| object.start + at)
+        .filter(|at| depth_in(view, &object, *at) == 1)
+        .filter_map(|at| {
+            let rest = &code[at + 3..];
+            let name = rest.trim_start();
+            let end = name.find(|c: char| !is_ident_char(c)).unwrap_or(name.len());
+            let name = &name[..end];
+            (!name.is_empty()).then_some(name)
+        })
+        .collect()
 }
 
 /// The Next.js pages-router functions that run only on the server and are removed from the
@@ -586,4 +749,8 @@ fn violation(path: &str, line: usize, message: String) -> ArchViolation {
 mod gemini;
 
 #[cfg(test)]
+mod destination_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod walk_tests;

@@ -293,6 +293,8 @@ mod tests {
             reason: String::new(),
             source_deleted: deleted,
             deleted_at: None,
+            code: None,
+            root: None,
         };
         assert_eq!(link_of(&base(true, false)), RepoLink::Resolved);
         assert_eq!(link_of(&base(false, true)), RepoLink::Deleted);

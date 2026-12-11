@@ -286,6 +286,47 @@ pub fn delta_header(from_sha: &str, commits: Option<u64>, changed_files: u64) ->
     )
 }
 
+/// The setting's label on the Workspace card's **Rescan changes** (#791): off by default, never
+/// offered on a Fix verification. The server's sentences name it in the same words.
+pub const READ_IMPORTERS_LABEL: &str = "Also read files that import a changed file";
+
+/// The hover and focus help of [`READ_IMPORTERS_LABEL`]: what ticking it does and its limit.
+pub const READ_IMPORTERS_HELP: &str = "Off by default: a re-inspection reads the files that \
+     changed and only those. Ticked, it also reads each file that did not change and imports a \
+     changed file directly. The search follows Rust, TypeScript, JavaScript and Python imports \
+     inside one crate or package: Rust crate::, self:: and super:: paths; relative paths and \
+     tsconfig.json aliases; Python imports that exactly one file matches. An import through \
+     another crate's or package's name is not followed. The Importer files limit in Settings, \
+     This project, Limits bounds how many.";
+
+/// The line a ticked rescan adds (#791): `3 files that import a changed file (120 lines)`.
+pub fn importer_line(files: u64, lines: u64) -> String {
+    let (that, verb) = if files == 1 {
+        ("file that", "imports")
+    } else {
+        ("files that", "import")
+    };
+    format!(
+        "{files} {that} {verb} a changed file ({})",
+        plural(lines, "line", "lines")
+    )
+}
+
+/// The header of a rescan that also read the files importing a changed file: the delta header,
+/// then the importer line. Unticked, [`delta_header`] alone.
+pub fn delta_header_with_importers(
+    from_sha: &str,
+    commits: Option<u64>,
+    changed_files: u64,
+    importers: Option<(u64, u64)>,
+) -> String {
+    let header = delta_header(from_sha, commits, changed_files);
+    match importers {
+        Some((files, lines)) => format!("{header}, plus {}", importer_line(files, lines)),
+        None => header,
+    }
+}
+
 /// The note the finding modal shows about WHERE its code block came from (design 6.9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContextNote {
@@ -586,6 +627,49 @@ mod tests {
         assert_eq!(
             delta_header(A, None, 2),
             "Delta retest of changes since 3f2a9c1 (2 files changed)"
+        );
+    }
+
+    #[test]
+    fn the_box_help_says_what_the_search_does_not_follow() {
+        // #791 round 1: the search drops an import it cannot resolve, so the help must not read
+        // as "every import in these languages".
+        assert!(
+            READ_IMPORTERS_HELP
+                .contains("An import through another crate's or package's name is not followed."),
+            "{READ_IMPORTERS_HELP}"
+        );
+        assert!(
+            READ_IMPORTERS_HELP.contains("imports inside one crate or package"),
+            "{READ_IMPORTERS_HELP}"
+        );
+    }
+
+    #[test]
+    fn a_ticked_rescan_header_adds_the_importer_line() {
+        assert_eq!(
+            importer_line(3, 120),
+            "3 files that import a changed file (120 lines)"
+        );
+        assert_eq!(
+            importer_line(1, 1),
+            "1 file that imports a changed file (1 line)"
+        );
+        assert_eq!(
+            delta_header_with_importers(A, Some(14), 6, Some((3, 120))),
+            "Delta retest of changes since 3f2a9c1 (14 commits, 6 files changed), plus 3 files \
+             that import a changed file (120 lines)"
+        );
+        assert_eq!(
+            delta_header_with_importers(A, Some(14), 6, Some((0, 0))),
+            "Delta retest of changes since 3f2a9c1 (14 commits, 6 files changed), plus 0 files \
+             that import a changed file (0 lines)",
+            "ticked with none found still says so"
+        );
+        assert_eq!(
+            delta_header_with_importers(A, Some(14), 6, None),
+            delta_header(A, Some(14), 6),
+            "unticked, the header is as before"
         );
     }
 

@@ -1,9 +1,10 @@
 //! Symbol references for the in-app code viewer: backs `GET /api/onboard/symbol-refs`
 //! (`WORK_ORDER_REVIEW_SPEED.md` A.6, "where else is this symbol used").
 //!
-//! One read-only `git grep` over the inspected commit. Everything that decides where code may be
-//! read from, and every status word, is shared with `source-file` and `finding-context`, not
-//! copied:
+//! One read-only search over the inspected commit, by `git grep`'s rules and made in process
+//! through gitoxide ([`super::symbol_search`], #734: no system git is needed). Everything that
+//! decides where code may be read from, and every status word, is shared with `source-file` and
+//! `finding-context`, not copied:
 //!
 //! - **where** (repo must be an exact `owner/name` a project owns; the sha is 40 hex characters;
 //!   a deleted source reads nothing): [`crate::client_source::read::source_for_read`];
@@ -22,7 +23,7 @@
 //! | `commit_unavailable` | The recorded commit is not in this clone and the working tree WAS searched in its place (`source: "working_tree"`) | yes |
 //! | `source_deleted` | The client source was deleted on purpose; nothing is searched | no |
 //! | `file_missing` | No project owns that repo, or it has no folder | no |
-//! | `unavailable` | The search did not run (git would not start, not a repository, an error exit) or every read slot stayed busy; no `source` | no, `hits: []` |
+//! | `unavailable` | The search did not run (not a repository, an index or object that could not be read) or every read slot stayed busy; no `source` | no, `hits: []` |
 //! | `too_large` | The search took too long and was stopped | no, `hits: []` |
 //!
 //! Every answer carries `symbol`, `hits` and `more`. `unavailable` and `too_large` are failures,
@@ -35,21 +36,22 @@
 //!
 //! The symbol must be 1 to [`MAX_SYMBOL_BYTES`] bytes of letters, digits and `_ $ - . :` with at
 //! least one letter, digit or `_` ([`is_valid_symbol`], shared with the UI through
-//! `camerata-api-types`), so no space, quote, bracket, glob or regex operator can reach git. It
-//! is passed after `-e` (a leading `-` is a pattern character, not an option) with
-//! `--fixed-strings` (a `.` is a dot) and `-w` (whole words), and no shell is involved.
+//! `camerata-api-types`), so no space, quote, bracket, glob or regex operator reaches the
+//! search. It is matched in process as a fixed string (a `.` is a dot, a leading `-` is a
+//! character) and as a whole word, by git grep's `-F -w` rules; no command line and no shell are
+//! involved.
 //!
 //! # Bounded
 //!
 //! At most a few searches run at once ([`crate::workspace::GIT_READS`]; one more waits briefly,
-//! then is told it is busy). The subprocess starts through [`crate::workspace::git_command`] (the
-//! repository-redirecting and `GIT_CONFIG*` environment removed, `GIT_OPTIONAL_LOCKS=0`), is read
-//! up to [`SearchLimits::max_output`] and killed beyond it (only whole records are kept: the cut
-//! can fall inside a line, and half a line is never redacted and shown), runs under
-//! [`SearchLimits::timeout`] with `kill_on_drop`, and at most [`MAX_HITS`] hits are returned with
-//! `more: true` when there were others. Hit lines are redacted, then cut at
-//! [`MAX_HIT_TEXT_CHARS`] characters. Read-only: `git grep` writes nothing and it is the only
-//! subcommand run here.
+//! then is told it is busy; the slot is held until the walk itself ends). The search opens the
+//! repository as git finds it (no repository-redirecting environment is read), produces git
+//! grep's output up to [`SearchLimits::max_output`] bytes and stops beyond it (only whole records
+//! are kept: the cut can fall inside a line, and half a line is never redacted and shown), runs
+//! under [`SearchLimits::timeout`] (a search past it is stopped at its next file). At most
+//! [`MAX_HITS`] hits are returned, with `more: true` when there were others. Hit lines are
+//! redacted, then cut at [`MAX_HIT_TEXT_CHARS`] characters. Read-only: no process is started and
+//! nothing is written.
 //!
 //! # What this endpoint reveals
 //!
@@ -69,7 +71,7 @@ use super::files::is_noise_path;
 use super::finding_context::{redact_block, FindingContextOutcome};
 use crate::client_source::read::{labelled, no_store, source_for_read, SourceRead};
 use crate::client_source::Refusal;
-use crate::workspace::{git_command, GitEnv, GitReadGate, GIT_READS};
+use crate::workspace::{GitReadGate, GIT_READS};
 use crate::AppState;
 use camerata_api_types::symbol::{is_valid_symbol, MAX_SYMBOL_BYTES};
 
@@ -79,7 +81,7 @@ pub const MAX_HITS: usize = 200;
 /// A hit line is cut to this many characters after redaction.
 pub const MAX_HIT_TEXT_CHARS: usize = 240;
 
-/// Bytes of `git grep` output read before the process is killed.
+/// Bytes of output (in git grep's format) produced before the search stops.
 pub const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
 /// How long the search may run.
@@ -87,7 +89,7 @@ pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
 
 thread_local! {
     /// Test seam: how many searches this thread has started. Lets a test prove that a deleted
-    /// or unresolved repo, or a refused request, runs no process.
+    /// or unresolved repo, or a refused request, runs no search.
     #[cfg(test)]
     pub(crate) static GREP_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -119,9 +121,10 @@ pub struct Hit {
     pub text: String,
 }
 
-/// What one `git grep` produced: hits (capped) and whether there were more, or the shared
-/// outcome for why nothing was searched ([`FindingContextOutcome::SearchFailed`]: it did not
-/// start, not a repository, an error exit; [`SearchTooSlow`](FindingContextOutcome::SearchTooSlow);
+/// What one search produced: hits (capped) and whether there were more, or the shared
+/// outcome for why nothing was searched ([`FindingContextOutcome::SearchFailed`]: not a
+/// repository, an index or object that could not be read;
+/// [`SearchTooSlow`](FindingContextOutcome::SearchTooSlow);
 /// [`Busy`](FindingContextOutcome::Busy): no slot for another read of client code freed in time).
 /// Whether a hit in a path may be shown: the project's Excluded by agreement list.
 type Admit = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -134,7 +137,7 @@ type Searched = Result<(Vec<Hit>, bool), FindingContextOutcome>;
 pub struct SearchLimits {
     /// How long the search may run.
     pub timeout: Duration,
-    /// Bytes of `git grep` output read before the process is killed.
+    /// Bytes of output (in git grep's format) produced before the search stops.
     pub max_output: usize,
     /// How many searches may run at once, and how long one waits for a slot.
     pub gate: &'static GitReadGate,
@@ -235,81 +238,47 @@ fn whole_records(output: &[u8]) -> &[u8] {
     }
 }
 
-/// Run the one read-only `git grep` and read its output, bounded.
+/// Run the one read-only search (git grep's, made in process through gitoxide:
+/// [`super::symbol_search`]) and read its output, bounded.
 async fn git_grep(at: Where<'_>, symbol: &str, limits: SearchLimits, admit: Admit) -> Searched {
-    use tokio::io::AsyncReadExt;
+    use super::symbol_search::{grep_output, NotSearched, Scope};
 
     let (dir, tree) = match at {
         Where::WorkingTree(dir) => (dir, None),
         Where::Git { dir, sha } => (dir, Some(sha)),
     };
-    // One of a bounded number of reads of client code at once; held until the process is gone.
-    let Some(_slot) = limits.gate.enter().await else {
+    // One of a bounded number of reads of client code at once. The slot moves into the walk and
+    // is released when the walk itself ends, not when its answer stops being waited for: a
+    // search stopped by its time limit still holds it until it reaches its next stop check.
+    let Some(slot) = limits.gate.enter().await else {
         return Err(FindingContextOutcome::Busy);
     };
     #[cfg(test)]
     GREP_RUNS.with(|c| c.set(c.get() + 1));
-    let mut command = git_command(Some(dir), GitEnv::Isolated);
-    command
-        // Never fall back to searching a plain folder, never recurse into submodules, and
-        // never print a column number, whatever the user's git configuration says.
-        .args([
-            "-c",
-            "grep.fallbackToNoIndex=false",
-            "-c",
-            "grep.column=false",
-        ])
-        .args([
-            "grep",
-            "-z",
-            "-n",
-            "-w",
-            "-I",
-            "-F",
-            "--no-color",
-            "--no-column",
-        ])
-        .arg("--no-recurse-submodules")
-        // The symbol is the pattern: after `-e`, a leading dash is part of it.
-        .arg("-e")
-        .arg(symbol);
-    if let Some(sha) = tree {
-        command.arg(sha);
-    }
-    command
-        .arg("--")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    let Ok(mut child) = command.spawn() else {
-        return Err(FindingContextOutcome::SearchFailed);
+    let scope = match tree {
+        Some(sha) => Scope::Commit(sha.to_string()),
+        None => Scope::WorkingTree,
     };
-    let Some(stdout) = child.stdout.take() else {
-        return Err(FindingContextOutcome::SearchFailed);
-    };
-
+    let (dir_owned, symbol_owned, max_output) =
+        (dir.to_path_buf(), symbol.to_string(), limits.max_output);
     let extra_dirs = super::files::extra_exclude_dirs();
     let run = async {
-        let mut bytes = Vec::new();
-        let cap = limits.max_output as u64 + 1;
-        if stdout.take(cap).read_to_end(&mut bytes).await.is_err() {
-            return Err(FindingContextOutcome::SearchFailed);
-        }
-        let truncated = bytes.len() > limits.max_output;
-        if truncated {
-            // Past the cap: the rest is never read, and the process is killed below. The cut
-            // can fall inside a record, so only whole records are kept.
-            bytes.truncate(limits.max_output);
-            let _ = child.kill().await;
-            let kept = whole_records(&bytes).to_vec();
-            return Ok(parse_in_pool(kept, tree, true, extra_dirs, admit).await);
-        }
-        match child.wait().await {
-            // 0: matches, 1: none.
-            Ok(status) if matches!(status.code(), Some(0 | 1)) => {
+        let searched = crate::client_source::git::blocking_until_dropped(move |stop| {
+            let _slot = slot;
+            grep_output(&dir_owned, &scope, &symbol_owned, max_output, stop)
+        })
+        .await;
+        match searched {
+            Ok(Ok((bytes, false))) => {
                 Ok(parse_in_pool(bytes, tree, false, extra_dirs, admit).await)
             }
-            _ => Err(FindingContextOutcome::SearchFailed),
+            // Past the cap: the cut can fall inside a record, so only whole records are kept.
+            Ok(Ok((bytes, true))) => {
+                let kept = whole_records(&bytes).to_vec();
+                Ok(parse_in_pool(kept, tree, true, extra_dirs, admit).await)
+            }
+            Ok(Err(NotSearched::Stopped)) => Err(FindingContextOutcome::SearchTooSlow),
+            Ok(Err(NotSearched::Failed(_))) | Err(_) => Err(FindingContextOutcome::SearchFailed),
         }
     };
     tokio::time::timeout(limits.timeout, run)
@@ -408,7 +377,7 @@ pub async fn symbol_refs_with(
         Ok(read) => read,
         Err(refusal) => return no_store(refusal.into_response()),
     };
-    // A hit in a file the project's exclusion list names is dropped: `git grep` searches the
+    // A hit in a file the project's exclusion list names is dropped: the search covers the
     // whole tree, so the list is applied to what it found.
     let scope = super::scope::scope_for_read(state, params.project.as_deref());
     let admit: Admit = {
@@ -496,6 +465,10 @@ pub async fn symbol_refs_with(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "symbol_search_tests.rs"]
+mod search_tests;
 
 #[cfg(test)]
 mod tests {
@@ -616,36 +589,42 @@ mod tests {
         }
     }
 
-    /// A.15: the module runs one process, `git grep`, and has no write path. (The needles are
-    /// assembled so this test does not match itself.)
+    /// A.15 and #734: the search starts no process and has no write path, here or in the
+    /// search it calls. (The needles are assembled so this test does not match itself.)
     #[test]
-    fn the_module_has_no_write_path_and_runs_only_git_grep() {
-        let production = include_str!("symbol_refs.rs")
-            .split("#[cfg(test)]\nmod tests")
-            .next()
-            .unwrap();
-        for parts in [
-            ["fs::wri", "te"],
-            ["remove", "_"],
-            ["re", "name"],
-            ["create", "_dir"],
-            ["Open", "Options"],
-            ["File::cre", "ate"],
-            ["set_", "permissions"],
-            ["sh", " -c"],
+    fn the_search_has_no_write_path_and_starts_no_process() {
+        let production = |text: &'static str| text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        for (name, text) in [
+            ("symbol_refs.rs", production(include_str!("symbol_refs.rs"))),
+            (
+                "symbol_search.rs",
+                production(include_str!("symbol_search.rs")),
+            ),
         ] {
-            let needle = parts.concat();
-            assert!(!production.contains(&needle), "uses {needle}");
+            for parts in [
+                ["fs::wri", "te"],
+                ["remove", "_"],
+                ["re", "name"],
+                ["create", "_dir"],
+                ["Open", "Options"],
+                ["File::cre", "ate"],
+                ["set_", "permissions"],
+                ["sh", " -c"],
+                ["Command", "::new"],
+                ["git_", "command("],
+                ["write_", "blob"],
+                ["edit_", "tree"],
+                ["commit_", "as"],
+            ] {
+                let needle = parts.concat();
+                assert!(!text.contains(&needle), "{name} uses {needle}");
+            }
         }
-        // No process is built here: the one shared builder starts it.
-        assert!(!production.contains(&["Command", "::new"].concat()));
-        assert_eq!(production.matches("git_command(").count(), 1);
-        assert!(production.contains("\"grep\""));
-        assert!(!production.contains("\"checkout\"") && !production.contains("\"fetch\""));
     }
 
     /// Every module that reads client code starts git through `workspace::git_command` (which
-    /// removes the repository-redirecting variables), none builds the command itself.
+    /// removes the repository-redirecting variables), none builds the command itself; and the
+    /// reads ported to gitoxide start none.
     #[test]
     fn git_is_started_in_one_place_for_every_code_read() {
         let production =
@@ -659,6 +638,27 @@ mod tests {
             assert!(
                 !production(text).contains(&spawn),
                 "{name} builds its own git command"
+            );
+        }
+        // #733, #734 and #735: the code view at a commit, the symbol search and the resume's
+        // tree check read through gitoxide and start no git at all, through the shared builder
+        // or otherwise.
+        let shared = ["git_", "command("].concat();
+        for (name, text) in [
+            ("symbol_refs.rs", include_str!("symbol_refs.rs")),
+            ("symbol_search.rs", include_str!("symbol_search.rs")),
+            ("finding_context.rs", include_str!("finding_context.rs")),
+            (
+                "../run_store/tree_state.rs",
+                include_str!("../run_store/tree_state.rs"),
+            ),
+            ("../run_store.rs", include_str!("../run_store.rs")),
+        ] {
+            let text = production(text);
+            assert!(!text.contains(&spawn), "{name} starts git");
+            assert!(
+                !text.contains(&shared),
+                "{name} starts git through the shared builder"
             );
         }
         assert_eq!(
