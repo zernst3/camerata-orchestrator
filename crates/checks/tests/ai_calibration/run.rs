@@ -14,6 +14,7 @@ use camerata_checks::arch_check_runner::{add_named_files, collect_interest_files
 use camerata_checks::arch_checker::{
     all_checker_rule_ids, all_checkers, checker_applies, ArchChecker, ArchViolation, RepoView,
 };
+use camerata_checks::model_calls::{model_call_inventory, AiAppDomain};
 use serde_json::{json, Value};
 
 use super::{AiRule, Case, Expect};
@@ -124,16 +125,46 @@ pub fn gate_view_rows(
     checker_rows(&checkers, &files, ai_ids, corpus_ids)
 }
 
+/// Whether stack detection arms the `ai-app` domain on `files`: any AI signal in any file, the
+/// decision the inspection makes (`onboard::detect_stack` sets the `AI app` label the same way).
+fn ai_app_domain(files: &[(String, String)]) -> AiAppDomain {
+    let armed = files.iter().any(|(path, content)| {
+        let base = path.rsplit('/').next().unwrap_or(path);
+        let lc = content.to_lowercase();
+        !camerata_ai_detect::ai_signals(path, base, content, &lc).is_empty()
+    });
+    if armed {
+        AiAppDomain::Armed
+    } else {
+        AiAppDomain::NotArmed
+    }
+}
+
 /// The rows of every registered map check over the AI surface map of the app at `root`: their
 /// findings, and their coverage notes as `not_determined` rows at the entry they are about.
+///
+/// The map is built through the public path the inspection uses (`model_call_inventory`, the
+/// registry behind the `ai-app` domain gate), armed by stack detection as the scan arms it. On an
+/// app the domain is not armed on there is no map, so no map check runs. A file the map could
+/// not read (or a map the registry refused, which names every candidate file unread) fails the
+/// run: an unread file would read as clean.
 pub fn map_rows(root: &Path, corpus_ids: &BTreeSet<String>) -> Result<Vec<Row>, String> {
     let files = super::app_files(root);
     let view = RepoView {
         spec: "acme/calibration-sample",
         files: &files,
     };
-    let map = registry::build_map(&view, &registry::registered_extractors())
-        .map_err(|e| format!("the AI surface map of {} was refused: {e}", root.display()))?;
+    let Some(inventory) = model_call_inventory(&view, ai_app_domain(&files)) else {
+        return Ok(Vec::new());
+    };
+    if !inventory.unread.is_empty() {
+        return Err(format!(
+            "the AI surface map of {} left files unread: {:?}",
+            root.display(),
+            inventory.unread
+        ));
+    }
+    let map = inventory.map;
     let report = registry::run_checks(&map, &view, &registry::registered_checks());
     let mut rows: Vec<Row> = report
         .violations
@@ -315,7 +346,7 @@ pub fn evaluate(rule: &AiRule, cases: &[Case], rows: &[Row], no_ai_rows: &[Row])
                     );
                 }
             }
-            Expect::Entry => {}
+            Expect::Entry | Expect::NoEntry => {}
         }
     }
 
