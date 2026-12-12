@@ -241,6 +241,7 @@ fn inspect(w: &World, export: &Path, extra: &[&str], envs: &[(&str, &str)]) -> C
     );
     cmd.env("PATH", path)
         .env("CAMERATA_STATE_DIR", &w.state)
+        .env("CAMERATA_DATA_DIR", w.state.join("app-data"))
         .env(NO_KEYCHAIN, "1")
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
         .env("CAMERATA_OFFLINE", "1")
@@ -266,6 +267,7 @@ fn resume_cmd(w: &World, export: &Path, envs: &[(&str, &str)]) -> Command {
     );
     cmd.env("PATH", path)
         .env("CAMERATA_STATE_DIR", &w.state)
+        .env("CAMERATA_DATA_DIR", w.state.join("app-data"))
         .env(NO_KEYCHAIN, "1")
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
         .env("CAMERATA_OFFLINE", "1")

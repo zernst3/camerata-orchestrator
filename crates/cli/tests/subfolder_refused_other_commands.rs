@@ -44,6 +44,7 @@ fn root_of(repo: &tempfile::TempDir) -> PathBuf {
 fn camerata(state: &Path) -> std::process::Command {
     let mut cmd = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"));
     cmd.env("CAMERATA_STATE_DIR", state)
+        .env("CAMERATA_DATA_DIR", state.join("data"))
         .env("CAMERATA_DISABLE_DEP_AUDIT", "1")
         .env_remove("ANTHROPIC_API_KEY");
     cmd

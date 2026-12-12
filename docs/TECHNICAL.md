@@ -4900,6 +4900,26 @@ emit-only (`inspectable = false`): they never enter the AI pass or the scan ledg
 never be listed as verified clean. The pass runs before `enrich_dependency_findings` at each of the
 two scan call sites (`start_audit_job` and `camerata inspect`). Tests use the recorded fixtures under `crates/server/tests/fixtures/runtime_audit/` and no network.
 
+**No vulnerability feed request offline or from a test (#986).** Every feed request (CISA KEV,
+FIRST EPSS, endoflife.date, the NVD) goes through `vuln_intel::HttpFetcher::get`, which refuses
+before it opens any connection when the process is a cargo test binary or `CAMERATA_OFFLINE` is set
+(`vuln_intel::feed_fetch_refusal`). The refusal is a failed fetch: the feed falls back to a fresh
+cache or is stamped not checked, with its usual Coverage line, and the operator log names the
+cause. osv-scanner asks OSV.dev about every dependency it reads, so under the offline switch the
+dependency audit does not start it for a scan (provisioning still checks the installed copy): the
+repository gets the fixed "dependency audit (osv-scanner) did not run on this repo" note, never a
+clean result, and the operator log says Camerata was offline. Before this,
+`crates/cli/tests/inspect_provisions_tools.rs` (the test
+`a_python_repo_gets_ruff_provisioned_before_the_first_model_call_and_the_pass_runs`, which runs the
+inspection in its own test process over a fake osv-scanner) asked for `www.cisa.gov`, and a spawned
+offline `camerata inspect` asked for `www.cisa.gov`, `endoflife.date` and `services.nvd.nist.gov`.
+`crates/cli/tests/offline_binary_fetches_no_vulnerability_feed.rs` runs that inspection with every
+proxy variable pointed at a recording listener and requires that no host was asked for and that
+the saved stamp shows the runtime feeds refused; `vuln_intel::tests::the_production_fetcher_never_connects_from_a_test_process`
+and `dep_audit::tests::offline_the_audit_never_starts_osv_scanner_for_a_scan` hold the two layers.
+The cache a refused fetch falls back to is `camerata_dir()/vuln-intel`, which in a test process is
+the redirected test folder (#985), so such a test never reads the real cache either.
+
 **The workbook is partitioned by finding KIND**, which replaced a single flat
 findings sheet on 2026-10-11. A row renders where its own columns mean something,
 and in exactly one place. Worksheets, in the order `build_workbook` adds them:
@@ -5701,7 +5721,8 @@ program and package is listed in `docs/THIRD_PARTY_NOTICES.md`, which
 `pinned_tools/notices_tests.rs` holds to the pins, the eslint lockfile and the semgrep requirements.
 `CAMERATA_OFFLINE=1` makes a missing tool a refusal, never a download, and a cargo test process can
 neither reach the official fetcher nor provision into the real tooling folder
-(`crates/cli/tests/no_test_downloads.rs`). The test fixtures (`pinned_tools::fixtures`) serve fake
+(`crates/cli/tests/no_test_downloads.rs`). The same switch keeps a run off the network for vulnerability data (#986): see the
+vulnerability feeds rule below. The test fixtures (`pinned_tools::fixtures`) serve fake
 archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a folder a spawned
 `camerata` binary reads offline (with a copy of the test machine's Typst, so its PDFs are real).
 
@@ -7841,6 +7862,27 @@ built binary in a workspace test (`Command::new` of a built binary, the shared o
 `CAMERATA_STATE_DIR` on that same command. A spawn of another program carries the comment
 `// not a Camerata binary`. A spawn that leaves the folder unset on purpose carries the comment
 `// deliberately unsets the state folder` and an `env_remove` of the variable on the same command.
+
+The app data folder has the same guard (#985). On macOS the default app data folder is the default
+state folder, so a binary given only `CAMERATA_STATE_DIR` could still read and write the real
+projects, settings and schedule history. A Camerata binary a test started (the same marks:
+`NEXTEST_RUN_ID`, `CARGO_TARGET_TMPDIR` from a runner that passes it on or `CAMERATA_TEST_SPAWN`)
+with no `CAMERATA_DATA_DIR` and a platform data folder outside the temp folder refuses when it first
+resolves the folder (`data_dir::data_dir`): it prints one line, `[camerata] Refused: a test started
+this Camerata binary without CAMERATA_DATA_DIR, ...` with the real folder in it. It exits with the
+same code 86 before it reads or writes anything there. A cargo test binary itself (the test's own
+process) is redirected as it is for the state folder: with no `CAMERATA_DATA_DIR` and the platform
+folder outside the temp folder it gets `<temp>/camerata-test-data`, so every store an in process
+test opens, the `vuln-intel` cache included, lives under `<temp>/camerata-test-data/camerata`. A
+test that wants its own folder sets the variable through `camerata_test_env::EnvGuard`. The rule
+is one pure function (`data_dir::data_guard`: off, redirect or refuse), and
+`app_dirs::tests::a_cargo_test_binary_without_the_variable_resolves_under_the_temp_dir` proves the
+redirect in process. `crates/cli/tests/spawned_binary_refuses_the_real_data_dir.rs` plays
+both triggers on a made-up home whose app data folder holds a schedule history, and the case done
+right. The source scan in `spawned_binary_gets_a_temp_state_dir.rs` requires `CAMERATA_DATA_DIR` on
+every spawn of a built binary as it requires the state folder (`every_spawn_of_a_built_binary_sets_a_data_folder`);
+a spawn that leaves it unset on purpose carries `// deliberately unsets the data folder` and an
+`env_remove` of the variable.
 
 The per call system prompt files (`tmp/system-prompts/`) are disposable and stay in the cache
 folder. The key `<key>` is `<name>-<fnv32 of the

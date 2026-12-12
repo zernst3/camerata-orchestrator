@@ -17,6 +17,7 @@ fn camerata(cwd: &Path, args: &[&str]) -> std::process::Output {
         .env("CAMERATA_OFFLINE", "1")
         // A temp state folder: the real ones are never resolved or moved by a test (issue 342).
         .env("CAMERATA_STATE_DIR", cwd.join("state"))
+        .env("CAMERATA_DATA_DIR", cwd.join("data"))
         .args(args)
         .output()
         .expect("the binary runs")
