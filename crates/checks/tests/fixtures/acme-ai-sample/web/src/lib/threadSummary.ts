@@ -5,6 +5,7 @@ import OpenAI from "openai";
 const client = new OpenAI({ apiKey: process.env.ACME_OPENAI_KEY });
 
 export async function summarizeThread(text: string) {
+  await client.models.list(); // planted: no-entry-twin-of-runtime-server-shared-lib-twin
   return client.chat.completions.create({ // planted: runtime-server-shared-lib-twin
     model: "acme-summary-medium-1",
     messages: [{ role: "user", content: text }],

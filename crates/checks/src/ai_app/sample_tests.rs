@@ -25,6 +25,9 @@ pub(crate) struct PlantedCase {
     /// For a case that expects "not determined": words the reason must contain.
     #[serde(default)]
     pub reason: Option<String>,
+    /// For a `no entry` twin (#835): the id of the case beside it that must produce an entry.
+    #[serde(default)]
+    pub twin_of: Option<String>,
 }
 
 /// What the inspection must produce for a planted case.
@@ -38,10 +41,41 @@ pub(crate) enum Expect {
     Entry,
     #[serde(rename = "not determined")]
     NotDetermined,
+    /// A call site that must produce no entry in the map, beside the case it is the twin of
+    /// (#835). Never a rule case.
+    #[serde(rename = "no entry")]
+    NoEntry,
 }
 
 pub(crate) fn sample_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acme-ai-sample")
+}
+
+/// Every file of the sample app except its key and its READMEs, as (path from the sample root,
+/// text), sorted: the files an inspection hands the map.
+pub(crate) fn sample_files() -> Vec<(String, String)> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if path.is_dir() {
+                if rel != "planted" {
+                    walk(root, &path, out);
+                }
+            } else if !rel.ends_with(".md") {
+                out.push((rel, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+    let root = sample_root();
+    let mut out = Vec::new();
+    walk(&root, &root, &mut out);
+    out.sort();
+    out
 }
 
 /// Every planted case, sorted by id.
@@ -95,6 +129,13 @@ fn every_planted_case_points_at_its_marker_line() {
                 case.id
             );
         }
+        if case.expect == Expect::NoEntry {
+            assert!(
+                case.twin_of.is_some() && case.rule_id.is_none(),
+                "{}: a no entry twin names the case it is the twin of and no rule",
+                case.id
+            );
+        }
     }
 }
 
@@ -110,4 +151,14 @@ fn a_key_file_reads_in_the_documented_format() {
         "id = \"x\"\nissue = 1\nfile = \"a\"\nmarker = \"m\"\nexpect = \"maybe\"\n"
     )
     .is_err());
+}
+
+#[test]
+fn a_no_entry_twin_reads_in_the_documented_format() {
+    let case: PlantedCase = toml::from_str(
+        "id = \"no-entry-twin-of-literal-model-id\"\nissue = 835\nfile = \"js-service/src/literal.js\"\nmarker = \"planted: no-entry-twin-of-literal-model-id\"\nexpect = \"no entry\"\ntwin_of = \"literal-model-id\"\n",
+    )
+    .unwrap();
+    assert_eq!(case.expect, Expect::NoEntry);
+    assert_eq!(case.twin_of.as_deref(), Some("literal-model-id"));
 }

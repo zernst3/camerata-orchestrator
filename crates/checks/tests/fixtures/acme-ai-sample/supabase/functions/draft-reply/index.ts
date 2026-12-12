@@ -6,6 +6,7 @@ const client = new OpenAI({ apiKey: Deno.env.get("ACME_MODEL_KEY") });
 
 Deno.serve(async (req) => {
   const { text } = await req.json();
+  await client.models.list(); // planted: no-entry-twin-of-runtime-edge-function
   const reply = await client.chat.completions.create({ // planted: runtime-edge-function
     model: "acme-chat-small-3",
     messages: [{ role: "user", content: text }],

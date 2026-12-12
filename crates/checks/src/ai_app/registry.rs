@@ -33,7 +33,8 @@ use crate::arch_checker::{ArchViolation, RepoView};
 
 /// One extractor: finds things in the repository and records them in the map.
 pub trait AiExtractor: Send + Sync {
-    /// Find call sites and stores, before ids exist. The default finds nothing.
+    /// Find call sites and stores, before ids exist. A file the extractor could not read goes
+    /// to `found.unread` with the reason, never dropped (#835). The default finds nothing.
     fn locate(&self, repo: &RepoView<'_>, found: &mut Found) {
         let _ = (repo, found);
     }
@@ -94,7 +95,7 @@ pub struct CheckSlot {
 
 /// The extractor slots, in run order. The call-site extractor comes first: the others enrich
 /// the call sites it finds.
-pub const EXTRACTOR_SLOTS: &[ExtractorSlot] = &[
+pub(crate) const EXTRACTOR_SLOTS: &[ExtractorSlot] = &[
     ExtractorSlot {
         file: "call_sites",
         issue: 458,
@@ -172,7 +173,7 @@ pub const CHECK_SLOTS: &[CheckSlot] = &[
 ];
 
 /// The extractors registered in `slots`, in slot order.
-pub fn collect_extractors(slots: &[ExtractorSlot]) -> Vec<Box<dyn AiExtractor>> {
+pub(crate) fn collect_extractors(slots: &[ExtractorSlot]) -> Vec<Box<dyn AiExtractor>> {
     slots.iter().filter_map(|slot| (slot.register)()).collect()
 }
 
@@ -181,8 +182,10 @@ pub fn collect_checks(slots: &[CheckSlot]) -> Vec<Box<dyn AiMapCheck>> {
     slots.iter().filter_map(|slot| (slot.register)()).collect()
 }
 
-/// Every extractor this build ships.
-pub fn registered_extractors() -> Vec<Box<dyn AiExtractor>> {
+/// Every extractor this build ships. Crate-private (#835): outside the crate the map is built
+/// through `model_calls::model_call_inventory`, which runs these behind the `ai-app` domain gate,
+/// so a map with call sites never exists for a repository the domain is not armed on.
+pub(crate) fn registered_extractors() -> Vec<Box<dyn AiExtractor>> {
     collect_extractors(EXTRACTOR_SLOTS)
 }
 

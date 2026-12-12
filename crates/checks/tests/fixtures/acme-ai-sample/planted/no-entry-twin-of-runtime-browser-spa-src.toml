@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `runtime-browser-spa-src`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-runtime-browser-spa-src"
+issue = 835
+file = "vite-app/src/lib/assistant.ts"
+marker = "planted: no-entry-twin-of-runtime-browser-spa-src"
+expect = "no entry"
+twin_of = "runtime-browser-spa-src"

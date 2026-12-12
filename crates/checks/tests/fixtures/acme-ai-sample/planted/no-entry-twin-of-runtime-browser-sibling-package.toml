@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `runtime-browser-sibling-package`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-runtime-browser-sibling-package"
+issue = 835
+file = "vite-app/src/components/AskBox.tsx"
+marker = "planted: no-entry-twin-of-runtime-browser-sibling-package"
+expect = "no entry"
+twin_of = "runtime-browser-sibling-package"
