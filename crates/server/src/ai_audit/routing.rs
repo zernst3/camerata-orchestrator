@@ -495,7 +495,7 @@ pub(super) async fn run_routed_passes_batch(
                 // completed (nothing was paid for, as with the single unrouted batch) does the
                 // error propagate. A candidate pass set is its own group here.
                 Err(error) => {
-                    eprintln!(
+                    crate::print::errln!(
                         "[camerata-server] batch mode: group {} failed: {error:#}",
                         set.label
                     );

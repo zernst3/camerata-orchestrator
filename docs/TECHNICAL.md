@@ -7415,12 +7415,23 @@ dead terminal, and no SIGHUP ever comes). So every print of the command line goe
 `camerata::outln!`, `camerata::out!` and `camerata::errln!`, which write the same text and drop a
 failed write; the listener's own lines included. The `camerata` library denies
 `clippy::print_stdout` and `clippy::print_stderr` crate wide, and `main.rs` denies them on the
-inspect, resume, plan-only and repeatability handlers, so a new bare print there fails the clippy
-gate. The deliberate exceptions, each marked with an `allow` in `lib.rs`, are the demo and developer
-commands (`build_demo`, `corpus_cmd`, `corpus_sources_cmd`, `deploy_demo`, `eval_cmd`,
-`live_demo`, `maintenance_demo`, `po_demo`, `projects_live`, `worktracker_demo`,
-`worktracker_live`) and the rest of `main.rs`. Prints made by `camerata-server` during a run
-(the batch progress lines) are outside this rule. The first signal calls `RunControl::stop`, the same stop as the app's
+inspect, resume, plan-only, repeatability and `--recheck-saved --dry-run` handlers, so a new bare
+print there fails the clippy gate. The deliberate exceptions, each marked with an `allow` in
+`lib.rs`, are the demo and developer commands (`build_demo`, `corpus_cmd`, `corpus_sources_cmd`,
+`deploy_demo`, `eval_cmd`, `live_demo`, `maintenance_demo`, `po_demo`, `projects_live`,
+`worktracker_demo`, `worktracker_live`) and the rest of `main.rs`. The pipeline future also prints
+from `camerata-server` (the batch progress lines, a checkpoint that could not be written),
+`camerata-llm` (retries, waits, credentials), `camerata-checks` and `camerata-api-types`. Each of
+these four crates holds its own private (`pub(crate)`) copy of the two writers in its `print.rs`,
+with the same `outln!`, `out!` and `errln!` macros, and denies the two lints outside its tests
+(`#![cfg_attr(not(test), deny(...))]` in its `lib.rs`; test code never runs inside an inspection).
+The copies are deliberate (no shared crate and no shared public function for two three-line
+functions) and must stay identical: `crates/cli/tests/print_copies_match.rs` compares each copy's
+writers, between `// -- writers` and `// -- end of writers`, with the command line's and fails when
+one differs. Prints in `camerata-agent` and `camerata-intake` serve governed development runs, not
+an inspection, and are outside this rule for now. `crates/cli/tests/inspect_hangup_e2e.rs` holds a
+run that prints into the dead terminal before its SIGHUP is heard: it still exits 129 with a stop
+note naming every live batch. The first signal calls `RunControl::stop`, the same stop as the app's
 Stop: dispatch is refused, every network wait ends, and every live provider batch is asked to cancel
 at once, each within `CANCEL_TIMEOUT` (7 seconds); a batch that is not canceled is listed with its id
 in the failure report and in the run's notes. While the stop cancels, the pipeline is still

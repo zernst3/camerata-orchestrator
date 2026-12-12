@@ -31,6 +31,10 @@
 //! router, which is the property the first paragraph above describes and which has
 //! not changed.
 
+// #944: no bare print in this crate; prints go through `print::{outln, out, errln}`, which never
+// panic. Test code may print (it never runs inside an inspection). A deliberate exception carries
+// a named `allow` with its reason.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 // Forging a `release_gate::ReleaseAssembly` without its private field takes `unsafe`
 // (`mem::zeroed`, `transmute`). The workspace lint table forbids it too; saying it here keeps the
 // rule in the crate's own source (#281).
@@ -2439,13 +2443,17 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     // or the project itself has no such file to find (none is kept between calls).
     let swept = camerata_api_types::claude_cli::sweep_leftover_system_prompts();
     if swept > 0 {
-        println!("removed {swept} leftover system prompt folder(s) from an earlier run");
+        crate::print::outln!(
+            "removed {swept} leftover system prompt folder(s) from an earlier run"
+        );
     }
     // Each process's empty working folder for `claude` calls outlives it (#82): remove the ones
     // a gone process left.
     let swept = camerata_api_types::claude_cli::sweep_leftover_empty_cwds();
     if swept > 0 {
-        println!("removed {swept} leftover empty working folder(s) from an earlier run");
+        crate::print::outln!(
+            "removed {swept} leftover empty working folder(s) from an earlier run"
+        );
     }
     let state = AppState::from_env();
 
@@ -2652,7 +2660,7 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
 
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    println!("camerata-server listening on http://{addr}");
+    crate::print::outln!("camerata-server listening on http://{addr}");
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -3283,7 +3291,7 @@ pub(crate) async fn start_audit_job(
                         Some(store)
                     }
                     Err(e) => {
-                        eprintln!(
+                        crate::print::errln!(
                             "[camerata-server] this scan cannot be saved ({e}); on the API backend it \
                              runs but cannot be resumed, on the Claude Code backend it does not \
                              start"
@@ -5783,3 +5791,6 @@ mod draft_tests;
 
 #[cfg(test)]
 mod tests;
+
+/// Prints that never panic (#944): a private copy of the command line's writers.
+pub(crate) mod print;

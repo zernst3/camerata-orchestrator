@@ -8,6 +8,14 @@
 //!
 //! The crate denies `clippy::print_stdout` and `clippy::print_stderr` (see `lib.rs`), so a new
 //! bare `println!` or `eprintln!` on those paths fails the clippy gate.
+//!
+//! `camerata-server`, `camerata-llm`, `camerata-checks` and `camerata-api-types` print inside the
+//! same run, so each holds a private copy of these two writers (owner ruling on PR 1038: no shared
+//! crate, no shared public function). The copies are deliberate and stay identical, line for line,
+//! between `// -- writers` and `// -- end of writers`; `tests/print_copies_match.rs` fails when one
+//! differs.
+
+// -- writers (identical in every copy)
 
 use std::fmt::Arguments;
 use std::io::Write;
@@ -22,6 +30,8 @@ pub fn stdout(args: Arguments<'_>) {
 pub fn stderr(args: Arguments<'_>) {
     let _ = std::io::stderr().lock().write_fmt(args);
 }
+
+// -- end of writers
 
 /// `print!` that never panics.
 #[macro_export]

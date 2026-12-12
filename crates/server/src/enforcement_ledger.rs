@@ -48,11 +48,11 @@ impl EnforcementLedger {
     pub async fn open(path: &std::path::Path) -> Self {
         match SqliteStore::open_path(path).await {
             Ok(store) => {
-                eprintln!("enforcement ledger opened at {}", path.display());
+                crate::print::errln!("enforcement ledger opened at {}", path.display());
                 Self(Some(Arc::new(store)))
             }
             Err(e) => {
-                eprintln!(
+                crate::print::errln!(
                     "enforcement ledger could not open at {} ({e}); \
                      catch recording is disabled for this session",
                     path.display()
@@ -174,7 +174,9 @@ pub async fn capture_run_finalization(
 
     for catch in catches {
         if let Err(e) = store.record_catch(catch).await {
-            eprintln!("enforcement ledger: failed to record run catch for run={run_id}: {e}");
+            crate::print::errln!(
+                "enforcement ledger: failed to record run catch for run={run_id}: {e}"
+            );
             // fail-soft: swallow, do not propagate
         }
     }
@@ -225,9 +227,10 @@ pub async fn capture_scan_findings(ledger: &EnforcementLedger, findings: &[Findi
         );
 
         if let Err(e) = store.record_catch(catch).await {
-            eprintln!(
+            crate::print::errln!(
                 "enforcement ledger: failed to record floor catch for {}:{}: {e}",
-                finding.path, finding.line
+                finding.path,
+                finding.line
             );
             // fail-soft: swallow
         }

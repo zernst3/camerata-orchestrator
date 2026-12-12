@@ -1948,7 +1948,9 @@ pub(crate) async fn post_clarification(
                     .post_clarifying_questions(&state.projects, reference, &questions)
                     .await
                 {
-                    eprintln!("[camerata-server] clarify write-back to tracker failed: {e}");
+                    crate::print::errln!(
+                        "[camerata-server] clarify write-back to tracker failed: {e}"
+                    );
                 }
             }
         }

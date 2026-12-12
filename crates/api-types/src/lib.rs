@@ -61,6 +61,11 @@
 //! Every relocated module's origin re-exports everything below so existing call sites
 //! (`camerata_app_core::uow::X`, `crate::llm::LlmResponse`, etc.) resolve unchanged.
 
+// #944: no bare print in this crate; prints go through `print::{outln, out, errln}`, which never
+// panic. Test code may print (it never runs inside an inspection). A deliberate exception carries
+// a named `allow` with its reason.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
+
 /// The workbook sheet that lists the source rows a reviewer ruled out. Defined here, at the leaf,
 /// so the cockpit's operator text and the exported package name the sheet with one word
 /// (`camerata_server::xlsx_export::vocabulary::RULED_OUT` is this constant).
@@ -98,3 +103,6 @@ pub mod stories;
 pub mod symbol;
 pub mod uow;
 pub mod workitems;
+
+/// Prints that never panic (#944): a private copy of the command line's writers.
+pub(crate) mod print;

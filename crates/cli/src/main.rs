@@ -1017,20 +1017,8 @@ async fn main() -> anyhow::Result<()> {
             plan_only,
         } => {
             if let (Some(run), true) = (&recheck_saved, dry_run) {
-                return match inspect_cmd::plan_saved_inspect(
-                    run,
-                    &repo,
-                    reask_failed_judge,
-                    judge_rule_fits,
-                )
-                .await
-                {
-                    Ok(text) => {
-                        print!("{text}");
-                        Ok(())
-                    }
-                    Err(e) => report_inspect_result(Err(e)),
-                };
+                return run_recheck_dry_run_cmd(run, &repo, reask_failed_judge, judge_rule_fits)
+                    .await;
             }
             if let Some(run) = recheck_saved {
                 return report_inspect_result(
@@ -1413,6 +1401,24 @@ async fn run_plan_only_cmd(args: InspectArgs) -> anyhow::Result<()> {
             camerata::errln!("camerata inspect --plan-only: {e}");
             std::process::exit(e.exit_code());
         }
+    }
+}
+
+/// `inspect --recheck-saved <run> --dry-run`'s handler: print what the recheck would do, or say
+/// why it would refuse, with the same exit codes as a run. Nothing is run, saved or sent.
+#[deny(clippy::print_stdout, clippy::print_stderr)] // #944: prints through camerata::out!
+async fn run_recheck_dry_run_cmd(
+    run: &str,
+    repos: &[PathBuf],
+    reask: Option<usize>,
+    judge_rule_fits: bool,
+) -> anyhow::Result<()> {
+    match inspect_cmd::plan_saved_inspect(run, repos, reask, judge_rule_fits).await {
+        Ok(text) => {
+            camerata::out!("{text}");
+            Ok(())
+        }
+        Err(e) => report_inspect_result(Err(e)),
     }
 }
 

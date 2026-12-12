@@ -1612,7 +1612,7 @@ fn runner_for_worktree_impl(
 ) -> Box<dyn CheckRunner> {
     let detected = detect_languages(worktree);
     let language: Box<dyn CheckRunner> = if detected.is_empty() {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-checks] no layer-2 runner matched worktree {} \
              (no Cargo.toml / package.json / go.mod / pyproject.toml|requirements.txt|Pipfile / \
              Gemfile / pom.xml|build.gradle|build.gradle.kts / *.csproj|*.sln \
@@ -1623,7 +1623,7 @@ fn runner_for_worktree_impl(
         );
         Box::new(NoopChecks)
     } else {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-checks] layer-2 detected {} project(s) in worktree {}: {}",
             detected.len(),
             worktree.display(),

@@ -51,6 +51,11 @@
 //! what lets `camerata-check` ship the architectural registry as a standalone
 //! binary for a client's own CI.
 
+// #944: no bare print in this crate; prints go through `print::{outln, out, errln}`, which never
+// panic. Test code may print (it never runs inside an inspection). A deliberate exception carries
+// a named `allow` with its reason.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
+
 /// The deterministic architectural-rule executor seam: the `ArchChecker` trait, `RepoView`,
 /// `ArchViolation`, and the checker registry (`all_checkers`). See
 /// `docs/design/2026-07-26_architectural-executor-feasibility.md` §2 and
@@ -906,3 +911,6 @@ mod tests {
         assert!(has_headroom(0, 0));
     }
 }
+
+/// Prints that never panic (#944): a private copy of the command line's writers.
+pub(crate) mod print;

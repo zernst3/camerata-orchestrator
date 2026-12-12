@@ -173,3 +173,8 @@ tempfile = "3"
 # mechanism and the discipline test that enforces it.
 serial_test = "3"
 camerata-test-env = { path = "../test-env" }
+
+# `ai_audit/stage_batch_tests.rs` (#944): a pseudo terminal for a child's stderr, closed under it,
+# through rustix's safe pty calls (the workspace forbids unsafe code). The CLI's version.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1.6", features = ["pty"] }

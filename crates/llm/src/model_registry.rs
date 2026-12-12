@@ -709,7 +709,7 @@ impl ModelRegistry {
         let entries = match result {
             Ok(e) => e,
             Err(err) => {
-                eprintln!("[model-registry] OpenRouter fetch failed: {err}");
+                crate::print::errln!("[model-registry] OpenRouter fetch failed: {err}");
                 Vec::new()
             }
         };
@@ -775,7 +775,7 @@ impl ModelRegistry {
         let entries = match result {
             Ok(e) => e,
             Err(err) => {
-                eprintln!("[model-registry] Anthropic /v1/models fetch failed: {err}");
+                crate::print::errln!("[model-registry] Anthropic /v1/models fetch failed: {err}");
                 Vec::new()
             }
         };
@@ -941,7 +941,7 @@ impl ModelRegistry {
         let raw = match fetch_model_endpoints(api_key, model_id).await {
             Ok(eps) => eps,
             Err(err) => {
-                eprintln!(
+                crate::print::errln!(
                     "[model-registry] OpenRouter /endpoints fetch failed for `{model_id}`: {err}"
                 );
                 Vec::new()
@@ -977,7 +977,9 @@ impl ModelRegistry {
         let map = match fetch_provider_policies(api_key).await {
             Ok(m) => m,
             Err(err) => {
-                eprintln!("[model-registry] OpenRouter /all-providers fetch failed: {err}");
+                crate::print::errln!(
+                    "[model-registry] OpenRouter /all-providers fetch failed: {err}"
+                );
                 HashMap::new()
             }
         };

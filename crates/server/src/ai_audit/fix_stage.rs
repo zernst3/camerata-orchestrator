@@ -1947,7 +1947,7 @@ pub async fn generate_fix_specifics_in(
         (indices, 0)
     };
     if authored_directly > 0 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] fix-specific generation: {authored_directly} finding(s) in {repo} \
              have no surrounding code to ground a model fix in; used the rule's authored \
              remediation with no model call."
@@ -2188,7 +2188,7 @@ pub async fn generate_fix_specifics_in(
         unfinished.push(idx);
     }
     if standard > 0 {
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] fix-specific generation: {standard} finding(s) in {repo} had no \
              model-written fix pass the checks after {MAX_FIX_REGENERATIONS} batched retries \
              plus one single-finding retry; each ships the rule's own authored remediation, \
@@ -2199,7 +2199,7 @@ pub async fn generate_fix_specifics_in(
         let gave_up = unfinished.len();
         let instantiated = with_authored_fix;
         let uncovered = gave_up - instantiated;
-        eprintln!(
+        crate::print::errln!(
             "[camerata-server] fix-specific generation did not finish for {gave_up} finding(s) \
              in {repo}; the part is incomplete."
         );

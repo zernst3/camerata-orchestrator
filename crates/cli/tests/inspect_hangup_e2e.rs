@@ -108,6 +108,8 @@ fn hangup_child() {
             while !dir.join("never").exists() {
                 if closed.exists() {
                     camerata::errln!("camerata inspect: still working");
+                    // Past a print into the closed terminal: the parent's event to go on.
+                    let _ = std::fs::write(dir.join("printed-after-close"), b"");
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -368,6 +370,61 @@ fn a_closed_terminal_does_not_end_the_stop_before_the_cancels_and_the_note() {
     }
     assert!(
         text.contains("SIGHUP"),
+        "the stop note names SIGHUP: {note}"
+    );
+}
+
+/// #944, review round 1: the issue's first case. The terminal closes and the run prints into it
+/// before any SIGHUP is heard (here no SIGHUP comes until the run has printed: the slave is opened
+/// `NOCTTY`, so the kernel sends none of its own), so nothing has moved the streams to
+/// `/dev/null` yet and every write fails with EIO. The run goes on; the SIGHUP that follows still
+/// cancels both live batches, writes the stop note naming them and SIGHUP, and exits 129. Before
+/// the fix that first print panicked and the process exited 101 with no note.
+#[test]
+fn a_print_into_the_closed_terminal_before_the_sighup_is_heard_still_ends_129() {
+    if std::env::var_os(CHILD).is_some() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (master, slave) = terminal();
+    let mut c = child(Launch::Direct, dir.path(), Stdio::from(slave));
+    // The terminal closes: with the master gone the kernel hangs the slave up.
+    drop(master);
+    std::fs::write(dir.path().join("terminal-closed"), b"").unwrap();
+    // Wait for the event, not a time: the child has printed into the closed terminal (it says so
+    // with a file after the print), or it has died trying.
+    let printed = dir.path().join("printed-after-close");
+    let mut died = None;
+    while !printed.exists() {
+        if let Some(status) = c.try_wait().unwrap() {
+            died = Some(status);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        died, None,
+        "a print into the closed terminal before any SIGHUP ended the run"
+    );
+    signal(&c, "-HUP");
+    let status = exit_within(&mut c, Duration::from_secs(25));
+    if status.is_none() {
+        kill_child(&mut c);
+    }
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(129),
+        "the SIGHUP after the print ended the run with SIGHUP's code: {status:?}"
+    );
+    let (json, _md) =
+        camerata_server::failure_report::paths_next_to(&dir.path().join("run.ledger.json"));
+    let note = std::fs::read_to_string(&json)
+        .unwrap_or_else(|e| panic!("the stop note was written at {}: {e}", json.display()));
+    for id in LIVE {
+        assert!(note.contains(id), "the stop note lists {id}: {note}");
+    }
+    assert!(
+        note.contains("SIGHUP"),
         "the stop note names SIGHUP: {note}"
     );
 }

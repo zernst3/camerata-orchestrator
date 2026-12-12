@@ -829,7 +829,7 @@ pub fn terse_output_of(meter: Option<&UsageMeter>) -> bool {
 
 /// The note for a path that has no meter: `terse_output` would have applied, and did not.
 pub(super) fn warn_terse_needs_meter(repo: &str) {
-    eprintln!(
+    crate::print::errln!(
         "[camerata-server] {repo}: terse_output needs a run meter (spend limit, telemetry, \
          opt-out), and this path has none; scanning with the full detail instead"
     );
