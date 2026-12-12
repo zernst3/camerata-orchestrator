@@ -298,6 +298,61 @@ async fn delete_source_on_a_noted_row_deletes_and_the_row_keeps_its_note() {
     );
 }
 
+/// #997 round 2: a run whose record cannot be read is listed only while it keeps a session list,
+/// so after its Delete source the list read again no longer has it (the product owner's ruling:
+/// the row leaves). The server's sentence still stays on screen, above the list, and nothing is
+/// left to click.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_result_of_deleting_an_unreadable_runs_source_stays_after_its_row_leaves() {
+    let server = MockServer::start().await;
+    let unreadable = serde_json::json!({
+        "id": "r9", "session_files_line": LISTED,
+        "note": "The run record could not be read.",
+        "can_delete_source": true, "can_import": false
+    });
+    mock_list(&server, vec![unreadable], Some(1)).await;
+    mock_list(&server, Vec::new(), None).await;
+    Mock::given(method("POST"))
+        .and(path("/api/inspections/r9/delete-source"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({ "ok": true, "code": "deleted", "message": REMOVED }),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+    let mut vdom = VirtualDom::new(panel_app);
+    vdom.rebuild_in_place();
+    let first = click_listeners_after(&mut vdom, 500).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("Run r9."), "{html}");
+    assert_eq!(first.len(), 1, "only Delete source is clickable: {html}");
+    click(&mut vdom, first[0]);
+    let confirm = click_listeners_after(&mut vdom, 200).await;
+    assert_eq!(confirm.len(), 2, "Cancel and Delete source code");
+    click(&mut vdom, confirm[1]);
+    let _ = click_listeners_after(&mut vdom, 800).await;
+
+    let reads = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/api/inspections/outside")
+        .count();
+    assert_eq!(reads, 2, "read on open and after the delete");
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains(REMOVED) && html.contains("saved-run-delete-result"),
+        "the result stays after the row left: {html}"
+    );
+    assert!(!html.contains("outside-run-row"), "the row left: {html}");
+    assert!(!html.contains(">Delete source<"), "{html}");
+}
+
 /// "Import into a project" offers the choice of project, sends the import (no project named:
 /// the one whose repositories are the run's), shows the result above the list, and the imported
 /// run leaves the list.

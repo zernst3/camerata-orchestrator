@@ -9759,8 +9759,10 @@ advice). The body is read as bytes: empty names no project, anything else must p
 a body that names a project is never read as one that names none. `camerata run outside [--json]` prints the same rows
 (`list_outside_runs_here`, `render_text`). The app shows them on the Projects home
 (`crates/ui/src/cockpit/outside_runs.rs`, `OutsideRunsPanel`), each row with the saved runs'
-`RunDeleteSource` (its `on_removed` makes the panel read the list again, and the row keeps its
-result line) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
+`RunDeleteSource` (its `on_removed` carries the server's sentence and makes the panel read the
+list again; a row still listed keeps its result line, and a run that left the list, as a run whose
+record cannot be read does once its list is gone, has its sentence shown above the list,
+`.outside-run-delete-result`, so it outlives the row, #997 round 2) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
 select is bound to it). A run no project holds can only be refused here; the import that goes
 through is on the project's Inspection screen: `InspectionSummary.can_import` (origin `Cli`, not
 live; cleared by `GET /api/inspections` for a run already imported) puts the same `RunImport`, with

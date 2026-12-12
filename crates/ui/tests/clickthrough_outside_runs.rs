@@ -361,8 +361,10 @@ fn plant_an_app_run_two_projects_hold(project: &SeededProject) {
 }
 
 /// Delete source on the only row, as a person does, and the files on disk are gone: both session
-/// files and the run's list.
-fn delete_source_on_the_row(stack: &Stack) {
+/// files and the run's list. `row_stays`: whether the run is still listed once its sessions are
+/// gone (an app run is; a run whose record cannot be read leaves the list, and its result line
+/// stays above the list, #997 round 2).
+fn delete_source_on_the_row(stack: &Stack, row_stays: bool) {
     let planted = PLANTED.lock().unwrap().clone().expect("the seed ran");
     let list = planted.join("model-sessions.jsonl");
     assert!(session_path(FIRST).exists() && session_path(SECOND).exists());
@@ -385,10 +387,26 @@ fn delete_source_on_the_row(stack: &Stack) {
         ".outside-run-row .saved-run-delete-confirm-button",
         "Delete source code",
     );
-    stack.wait_text(
-        ".outside-run-row .saved-run-delete-result",
-        "were removed from this machine.",
-    );
+    if row_stays {
+        stack.wait_text(
+            ".outside-run-row .saved-run-delete-result",
+            "were removed from this machine.",
+        );
+        stack.wait_text(
+            ".outside-run-sessions",
+            "No Claude Code session files are listed for this run.",
+        );
+    } else {
+        // The list is read again without the run: the sentence stays above the list.
+        stack.wait_for(
+            "the row to leave the list",
+            "!document.querySelector('.outside-run-row')",
+        );
+        stack.wait_text(
+            ".outside-runs .outside-run-delete-result",
+            "were removed from this machine.",
+        );
+    }
     assert!(
         !session_path(FIRST).exists() && !session_path(SECOND).exists(),
         "both session files are gone"
@@ -409,7 +427,7 @@ fn a_run_whose_record_cannot_be_read_is_listed_with_its_note_and_its_source_dele
         line.trim().starts_with("Run run-") && line.trim().ends_with('.'),
         "read by its id: {line}"
     );
-    delete_source_on_the_row(&stack);
+    delete_source_on_the_row(&stack, false);
 }
 
 #[test]
@@ -428,5 +446,5 @@ fn an_app_run_two_projects_hold_is_listed_with_its_note_and_its_source_deleted()
         line.contains("on acme/portal: interrupted. Claude Code subscription, app."),
         "{line}"
     );
-    delete_source_on_the_row(&stack);
+    delete_source_on_the_row(&stack, true);
 }
