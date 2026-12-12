@@ -820,19 +820,37 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      it runs, and a tool is used only while they still match. A changed or damaged file means the tool
      is downloaded and checked again (offline, it is a refusal). A download or archive that is cut short
      is refused with the tool's name, and nothing is installed.
-   - **A changed install is not run.** Each install also records the SHA-256 of every other file in its
-     folder (the CPython standard library, semgrep's environment, the eslint packages, everything), and
-     the whole folder is checked again before each use. A file that is missing, added or changed since
-     the install means the tool is not run, with one sentence naming the tool and the first such file,
-     for example "python was not run because pinned/python-3.12.16/python/lib/python3.12/os.py was
-     changed after Camerata installed it." The sentence names the file, never what is in it. The
-     inspection goes on: the rules that tool checks read **Not assessed** with that sentence as the
-     reason, and the dependency audit or the PDF says the same when it is osv-scanner or typst. Camerata
-     does not install over a changed folder by itself. Look at the named file; to start clean, delete that
-     tool's folder under `pinned/` (or `eslint/`) in the tooling folder and the next inspection installs
-     it again. An install made by an earlier Camerata, before this check, has no such record and is
-     installed once more on its next use. The check reads every file of the tool, about 600 MB for
-     semgrep with its CPython; within one run each file is read once.
+   - **A changed install is not run.** Each install also records every other entry in its folder
+     (the CPython standard library, semgrep's environment, the eslint packages, everything): each
+     folder and file with its permission bits, and each file with the SHA-256 of its contents. An
+     install with a file Camerata cannot read gets no record and is not used. The whole folder is
+     checked again when an inspection starts and before each use. A file or folder that is missing,
+     added or changed since the install (contents or permission bits) means the tool is not run, with
+     one sentence naming the tool and the first such file, for example "python was not run because
+     pinned/python-3.12.16/python/lib/python3.12/os.py was changed after Camerata installed it." The
+     sentence names the file, never what is in it.
+     - **When the inspection starts,** a changed install refuses it, client or internal, with that
+       sentence, before any model call and before any tool is started.
+     - **During a run** (the folder changed after the inspection started), the tool's part is a
+       failed part: its rules read **Not assessed** with the sentence as the reason, the client
+       export stays locked and a resume runs the tool again. The dependency audit and the PDF say
+       the same when it is osv-scanner or typst.
+     - **To clear it,** look at the named file, then delete that tool's folder under `pinned/` (or
+       `eslint/`) in the tooling folder; the next inspection, or the resume, installs it again. The
+       record is rebuilt only that way: Camerata does not install over a changed folder by itself.
+     - **On a Mac** the usual cause of "was added to its install" is a `.DS_Store` file, which Finder
+       writes into a folder someone opened. Delete the tool's folder as above.
+     - **What it catches:** damage and a file written into the folder by another program or by an
+       older Camerata build. It also catches any change by something that does not also rewrite the
+       record.
+       **What it does not catch:** the record sits in the same folder with the same owner, so a
+       program running as your user can change a tool file and rewrite the record to match; and a
+       change made after the check (between the check and the tool's start, or while the tool runs)
+       is seen only at the next use.
+     - An install made by an earlier Camerata, before this check, has no record and is installed once
+       more on its next use (offline, that is a refusal until the machine can download). The check
+       reads every file of the tool, about 600 MB for semgrep with its CPython; within one run each
+       file is read once.
    - **Two runs at once:** a run that needs a tool another Camerata run is installing prints "Waiting for
      another Camerata run to finish installing ruff." (with that tool's name) and waits up to 30 minutes.
    - **Licences:** [`docs/THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists every tool, runtime and

@@ -5547,35 +5547,55 @@ by path, size and modification time), so a corrupted install is reinstalled, or 
 never run.
 
 **The whole tree before each use (#709).** Every install also writes `.camerata-tree.sha256`
-(`pinned_tools::tree`): one line per entry under its folder, a file by the SHA-256 of its bytes, a
-symbolic link by the SHA-256 of its target (never followed), anything else by its kind; the marker,
-the entry-file record and the tree record itself are left out. Paths are written with every byte
-that is not printable ASCII as `%XX`, so a file name cannot put a line break or a control character
-into a report. The record is written last before the marker: in the staging folder for a download
-(`fetch::build_install`), after the first start for semgrep, after the config for an eslint
-generation. `fetch::is_installed`, `semgrep_is_installed` and `eslint_workspace_is_current` require
-it, so an install made before #709 is installed again once. Before each use the folder is walked and
-compared with the record (`tree::check_tree`): `ToolEnv::ensure` (ruff, Node.js, CPython,
-osv-scanner, Typst), `ensure_semgrep` (the CPython tree and the semgrep tree, on the installed path
-too) and eslint's probe (the canonical generation, before `--version` starts anything). The first
-entry in path order that is missing, added or changed is `ProvisionError::InstallChanged`, whose text
-is one sentence: "<tool> was not run because <file> was changed after Camerata installed it." (or
-"is missing from its install", or "was added to its install after Camerata installed it"), with the
-file under the tooling folder (`pinned/<tool>-<version>/...`, `eslint/...`). The tool is not
-reinstalled over and not started. A scan tool's coverage note is that sentence alone
-(`scan_tools::InstallChangedNotRun`, `tool_failed: false`), so its rules reconcile to "<pass> did not
-run: <sentence>", a not assessed row, and the run goes on; the dependency audit returns the sentence
-as its note instead of a provisioning stop; the PDF export and the layer-2 ruff check fail with it.
-Every Python process Camerata starts (`python_child` and the semgrep scan) gets
-`PYTHONDONTWRITEBYTECODE=1`: otherwise the first real semgrep scan writes 197 compiled modules into
-the pinned CPython's standard library and the next use is refused. The files are hashed on up to
-eight threads, largest first, read in 1 MiB pieces, and a file already hashed in this process is not
-hashed again while its device, inode, size, modification time and change time are unchanged (the
-change time cannot be set back by an ordinary process). The largest pinned tool is semgrep's
-environment (374 MB with a file count of 5,893, one 267 MB engine binary); the cost test
+(`pinned_tools::tree`, header `camerata-tree 1`): one line per entry under its folder, the folder
+itself included (`.`). A folder is `d <mode>`, a file `f <mode> <sha256>`, a symbolic link
+`l <sha256 of its target>` (never followed) and anything else `o -`, where `<mode>` is the
+permission bits (`mode & 0o7777`, four octal digits; `-` off unix). The marker, the entry-file record
+and the tree record itself are left out. Paths are written with every byte that is not printable
+ASCII (and `%`) as `%XX`, so a path holds no space and a file name cannot put a line break or a
+control character into a report. `write_tree_manifest` fails, writing nothing, when any entry cannot
+be read (a folder it cannot list, a file it cannot open), so such an install is never read as
+installed; on the check side an entry that cannot be read never matches its record. The record is
+written last before the marker: in the staging folder for a download (`fetch::build_install`), after
+the first start for semgrep, after the config for an eslint generation. `fetch::is_installed`,
+`semgrep_is_installed` and `eslint_workspace_is_current` require it, so an install made before #709
+is installed again once. The folder is walked and compared with the record (`tree::check_tree`) at
+two points. When an inspection is triggered, `provision_tool_set` checks every component that reads
+Ready (`ready_component_unchanged`) before the first model call; a difference is a `ToolSetRefusal`
+whose reason is the sentence (client or internal), and nothing is started. Before each use,
+`ToolEnv::ensure` (ruff, Node.js, CPython, osv-scanner, Typst), `ensure_semgrep` (the CPython tree
+and the semgrep tree, on the installed path too) and eslint's probe (before `--version` starts
+anything) check again. The eslint link is resolved with the same retry as `eslint_run_paths`
+(`resolve_eslint_workspace`); a link that still cannot be resolved reads as not current, so the caller
+takes the lock and provisions or probes again, never an I/O stop. The first entry in path order that
+is missing, added or changed is `ProvisionError::InstallChanged`, whose text is one sentence: "<tool>
+was not run because <file> was changed after Camerata installed it." (or "is missing from its
+install", or "was added to its install after Camerata installed it"), with the entry under the
+tooling folder (`pinned/<tool>-<version>/...`, `eslint/...`; the install folder itself by its own
+name). The tool is not reinstalled over and not started. Found during a run, it is a failed part (the
+EM ruling on PR 1094): a scan tool's coverage note is the sentence (`scan_tools::InstallChangedNotRun`,
+`tool_failed: true`), so its rules reconcile to "<pass> did not run: <sentence>" and the pass is a
+failed pass of the tools part, which locks a client export and is run again by a resume; the
+dependency audit's note is the sentence with `tool_failed: true`; the PDF export and the layer-2 ruff
+check fail with it. Whether a changed ENTRY file is reinstalled (today) or refused like any other is
+one constant, `fetch::REINSTALL_A_CHANGED_ENTRY_FILE`, pending the owner's ruling. Every Python
+process Camerata starts (`python_child` and the semgrep scan) gets `PYTHONDONTWRITEBYTECODE=1`:
+otherwise the first real semgrep scan writes 197 compiled modules into the pinned CPython's standard
+library and the next use is refused. The files are hashed on up to eight threads, largest first,
+read in 1 MiB pieces. A file already hashed in this process is not hashed again while its
+device, inode, size, modification time and change time are unchanged (the change time cannot be set
+back by an ordinary process). The largest pinned tool is semgrep's environment (374 MB with a file
+count of 5,893, one 267 MB engine binary); the cost test
 (`tree_tests::the_check_on_a_tree_the_size_of_the_largest_pinned_tool_is_fast_enough_for_every_run`)
 builds a tree of that shape and prints the first and the repeated check. The test fakes record their
 runs under `<tooling>/fake-records/`, outside every install tree (`fixtures::RECORD`).
+
+**What the tree check does not catch.** The record sits in the install folder with the same owner
+and permissions as the files it lists, and nothing outside the folder holds its hash, so a program
+running as the same user that rewrites a tool file and the record to match is not seen. The check
+runs before the tool starts, not while it runs, so a change made between the check and the start,
+or during a long semgrep run, is seen at the next use. It catches damage and a file written by another program or an older
+Camerata build. It also catches any change by something that does not also rewrite the record.
 
 A run that finds another run holding a tool's lock prints "Waiting for another Camerata
 run to finish installing <tool>." once. The first-run harness's source
