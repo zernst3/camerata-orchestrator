@@ -166,6 +166,10 @@ camerata-app-core = { path = "../app-core" }
 # test), maintained (1.0.22, June 2026), and its default `offline` feature bundles the protocol
 # definitions, so building it needs no network and it never downloads a browser (`fetch` is off).
 headless_chrome = { version = "1.0", default-features = false, features = ["offline"] }
+# The visual gate's capture (tests/visual/capture.rs) makes a browser context per shot, a
+# browser-level DevTools call `headless_chrome` keeps private, over a second connection. The same
+# version `dioxus-desktop` already builds, so it adds no crate.
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 # Fresh data folders for each seeded server, and the unzip that reads the export back.
 tempfile = "3"
 # The click-through's server runs offline over a tooling folder seeded with the pinned tools
