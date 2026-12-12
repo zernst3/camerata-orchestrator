@@ -18,7 +18,7 @@ use toml::Value;
 
 use super::directory_of;
 use super::normalize_join;
-use super::workspace::{UnreadManifest, DOES_NOT_PARSE};
+use super::workspace::{UnreadManifest, DOES_NOT_PARSE, TOO_DEEP_TO_READ};
 use crate::extract::{Import, ImportKind};
 
 /// The dependency tables of a `Cargo.toml`, at the top and under each `[target.…]`.
@@ -74,13 +74,18 @@ impl Crates {
             if !(p == "Cargo.toml" || p.ends_with("/Cargo.toml")) {
                 continue;
             }
-            match c.parse::<toml::Table>() {
+            // Behind the depth check (#990): a manifest nested past the limit is never parsed.
+            match crate::extract::nesting::toml_guard::parse_table(c) {
                 Ok(value) => {
                     manifests.insert(directory_of(p).to_string(), Value::Table(value));
                 }
-                Err(_) => unread.push(UnreadManifest {
+                Err(refused) => unread.push(UnreadManifest {
                     path: p.clone(),
-                    reason: DOES_NOT_PARSE,
+                    reason: if refused.is_too_deep() {
+                        TOO_DEEP_TO_READ
+                    } else {
+                        DOES_NOT_PARSE
+                    },
                 }),
             }
         }
