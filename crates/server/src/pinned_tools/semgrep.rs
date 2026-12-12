@@ -17,7 +17,7 @@ use crate::tool_provisioning::{self, ProvisionError};
 pub const SEMGREP_REQUIREMENTS: &str = include_str!("../../assets/semgrep/requirements.txt");
 
 /// `<tooling>/pinned/semgrep-<version>/`.
-fn semgrep_dir(tooling: &Path) -> PathBuf {
+pub(super) fn semgrep_dir(tooling: &Path) -> PathBuf {
     pinned_root(tooling).join(format!("semgrep-{SEMGREP_VERSION}"))
 }
 

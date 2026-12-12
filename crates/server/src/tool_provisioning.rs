@@ -478,7 +478,7 @@ pub async fn eslint_run_paths(tooling: &Path) -> std::io::Result<EslintRunPaths>
 /// Resolve the eslint workspace link to its concrete generation directory, retrying the transient
 /// `EINVAL` macOS gives while another run replaces the link (see [`eslint_run_paths`]). A missing
 /// tree fails with `NotFound` every time and is returned at once.
-async fn resolve_eslint_workspace(link: &Path) -> std::io::Result<PathBuf> {
+pub(crate) async fn resolve_eslint_workspace(link: &Path) -> std::io::Result<PathBuf> {
     const ATTEMPTS: usize = 5;
     let mut attempt = 0;
     loop {

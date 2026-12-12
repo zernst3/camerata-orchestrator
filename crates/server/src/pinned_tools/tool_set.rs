@@ -367,7 +367,7 @@ pub fn tool_set_report(env: &ToolEnv, required: &RequiredTools) -> ToolSetReport
     }
 }
 
-async fn provision_component(env: &ToolEnv, c: Component) -> Result<(), ProvisionError> {
+pub(super) async fn provision_component(env: &ToolEnv, c: Component) -> Result<(), ProvisionError> {
     match c {
         Component::Ruff => env.ensure(Artifact::Ruff).await.map(drop),
         Component::Node => env.ensure(Artifact::Node).await.map(drop),

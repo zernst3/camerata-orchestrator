@@ -43,6 +43,7 @@
 pub mod fetch;
 pub mod pins;
 pub mod platform;
+pub mod reinstall;
 mod semgrep;
 mod tool_set;
 pub mod tree;
@@ -59,6 +60,8 @@ mod notices_tests;
 #[cfg(test)]
 #[cfg(unix)]
 mod probe_deadline_tests;
+#[cfg(test)]
+mod reinstall_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
