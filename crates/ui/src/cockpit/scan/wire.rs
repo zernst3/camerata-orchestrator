@@ -943,7 +943,8 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
     async fn post(
         &self,
         req: &camerata_api_types::decisions::NewDecisionReq,
-    ) -> Result<String, camerata_ui_core::decision_sync::OpError> {
+    ) -> Result<camerata_ui_core::decision_sync::Stored, camerata_ui_core::decision_sync::OpError>
+    {
         use camerata_ui_core::decision_sync::OpError;
         let resp = reqwest::Client::new()
             .post(self.url(""))
@@ -958,7 +959,11 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
             .json()
             .await
             .map_err(|e| OpError::Unreachable(e.to_string()))?;
-        Ok(done.decision.id)
+        // A site decision replaces at most one stale decision (#798); the reply counts it.
+        Ok(camerata_ui_core::decision_sync::Stored {
+            id: done.decision.id,
+            replaced: done.replaced > 0,
+        })
     }
 
     async fn revoke(
@@ -975,6 +980,32 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
             Ok(())
         } else {
             Err(refusal_of(resp).await)
+        }
+    }
+}
+
+/// The sites whose decision, as the store last recorded it from this screen, replaced a stale
+/// decision that was waiting on the row (#1007). The results screen keeps it from each sync; the
+/// Queue table's undo bar reads it to say how many of the rows it decided replaced one.
+#[derive(Clone, Copy)]
+pub(in crate::cockpit) struct ReplacedKeys(pub Signal<std::collections::HashSet<String>>);
+
+impl ReplacedKeys {
+    /// Take in what one sync stored: a key whose new record replaced one is in, any other out.
+    pub(in crate::cockpit) fn note(mut self, posted: &[(String, bool)]) {
+        if posted.is_empty() {
+            return;
+        }
+        let mut keys = self.0.peek().clone();
+        for (key, replaced) in posted {
+            if *replaced {
+                keys.insert(key.clone());
+            } else {
+                keys.remove(key);
+            }
+        }
+        if *self.0.peek() != keys {
+            self.0.set(keys);
         }
     }
 }
@@ -1062,7 +1093,8 @@ impl camerata_ui_core::decision_sync::DecisionTransport for NoProject {
     async fn post(
         &self,
         _: &camerata_api_types::decisions::NewDecisionReq,
-    ) -> Result<String, camerata_ui_core::decision_sync::OpError> {
+    ) -> Result<camerata_ui_core::decision_sync::Stored, camerata_ui_core::decision_sync::OpError>
+    {
         Err(camerata_ui_core::decision_sync::OpError::Unreachable(
             "no active project".to_string(),
         ))

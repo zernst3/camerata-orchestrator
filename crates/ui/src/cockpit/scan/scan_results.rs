@@ -574,6 +574,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut bridge_tick = use_signal(|| 0u32);
     // Changes the store has refused, in words naming the site: shown until they are stored.
     let mut sync_errors = use_signal(Vec::<String>::new);
+    // The sites whose stored decision replaced a stale one, for the Queue table's undo bar (#1007).
+    let replaced_keys =
+        use_context_provider(|| ReplacedKeys(Signal::new(std::collections::HashSet::new())));
     // The sites in words (`path:line`), for those errors.
     let mut site_labels = use_signal(std::collections::HashMap::<String, String>::new);
     use_context_provider(|| DecisionSync {
@@ -775,6 +778,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 };
                 spawn(async move {
                     let out = sync.flush(dispositions).await;
+                    replaced_keys.note(&out.posted);
                     if let Some(e) = &out.unreachable {
                         eprintln!("[camerata-ui] could not reach the decision store: {e}");
                     }
