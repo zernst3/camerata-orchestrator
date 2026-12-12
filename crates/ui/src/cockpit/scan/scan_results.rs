@@ -527,6 +527,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     };
     let mut queue_rule_filter = use_signal(|| Option::<String>::None);
     let mut processing = use_signal(|| false);
+    // The delivery notice under Process (#814): the server refused an Ignore or a Tech debt on a
+    // client engagement. Cleared when Process is clicked again.
+    let mut process_notice = use_signal(|| Option::<String>::None);
     // ── THE GATED CONVENTION COMMIT (design §3; Q3 + Q4) ──────────────────────
     // The curator's adopt/skip state, his openness record, and his `NoConvention` picks. One
     // model serves both informational panels because a pick and an adoption write the same
@@ -2183,6 +2186,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     ProcessGate {
                         counts: triage_counts,
                         processing: processing(),
+                        notice: process_notice(),
                         on_process: Callback::new(move |()| {
                                 let d = dispositions.read().clone();
                                 // Group ignored findings by (repo, reason) -> baseline waiver;
@@ -2228,8 +2232,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 }
                                 if ignore_groups.is_empty() && debt_later.is_empty() && debt_now.is_empty() { return; }
                                 processing.set(true);
+                                process_notice.set(None);
                                 spawn(async move {
                                     let mut ok = 0usize;
+                                    // Real failures only (`Delivery::Failed`, e.g. a missing
+                                    // token). A refusal is not counted here: it is the notice.
                                     let mut failed = 0usize;
                                     // The first delivery refusal (#785): shown as the owner's
                                     // notice, not as a missing token.
@@ -2238,14 +2245,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         let r = if reason.trim().is_empty() { "Accepted during onboarding triage".to_string() } else { reason.clone() };
                                         match ignore_findings(repo, group, &r, None).await {
                                             Delivery::Done(_) => ok += group.len(),
-                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     for (repo, group) in &debt_later {
                                         match create_ticket(repo, group, None).await {
                                             Delivery::Done(_) => ok += group.len(),
-                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
@@ -2255,13 +2262,21 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         let title = format!("Tech debt (resolve now): {} finding(s) for the dev engine", group.len());
                                         match create_ticket(repo, group, Some(&title)).await {
                                             Delivery::Done(_) => ok += group.len(),
-                                            Delivery::Refused(n) => { refused.get_or_insert(n); failed += group.len() }
+                                            Delivery::Refused(n) => { refused.get_or_insert(n); }
                                             Delivery::Failed => failed += group.len(),
                                         }
                                     }
                                     let msg = format!("Processed {ok} finding(s): ignores → baseline; tech-debt → GitHub issues (resolve-now issues are flagged for the dev engine when Pillar 2 lands).");
                                     if let Some(notice) = refused {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, notice);
+                                        // The notice under Process, never a toast (#814). What
+                                        // went and what failed on another repository are still
+                                        // reported; the refusal must not hide a real failure.
+                                        process_notice.set(Some(notice));
+                                        if failed > 0 {
+                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, format!("Processed {ok}; {failed} failed (needs GitHub Issues write)."));
+                                        } else if ok > 0 {
+                                            crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
+                                        }
                                     } else if failed == 0 {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, msg);
                                     } else {
