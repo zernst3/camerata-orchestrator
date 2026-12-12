@@ -137,7 +137,7 @@ pub(crate) fn classify(
         Class::Runtime => (
             Fact::determined(PromptKind::LoadedAtRuntime),
             joins,
-            not_sized("it is loaded at runtime from outside the repository"),
+            not_sized("it is loaded at runtime from outside the repo"),
         ),
         Class::Imported => (
             Fact::determined(PromptKind::ConstantInOtherFile),
@@ -205,7 +205,7 @@ fn file_kind(
         Placed::Found { path, read } => (path, read),
         Placed::Outside => {
             return undetermined(
-                "the prompt is read from a file outside the repository, which is not opened".into(),
+                "the prompt is read from a file outside the repo, which is not opened".into(),
             )
         }
     };
