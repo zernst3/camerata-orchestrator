@@ -153,6 +153,8 @@ pub fn highlight_with_budget(
     source: &str,
     budget: Duration,
 ) -> Highlighted {
+    #[cfg(test)]
+    LAST_BUDGET.with(|b| b.set(Some(budget)));
     let ranges = line_ranges(source);
     let plain = |status| Highlighted {
         lines: vec![Vec::new(); ranges.len()],
@@ -368,6 +370,10 @@ thread_local! {
     /// watchdog's flag was set, as opposed to the event loop's own clock check (#994): the
     /// watchdog test's proof that the flag did the stopping, with no wall time.
     static STOPPED_BY_THE_FLAG: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The budget [`highlight_with_budget`] was last asked for on this thread (#1021): the tests
+    /// read spans within a long test budget, so this is what holds [`highlight`] to
+    /// [`DEFAULT_BUDGET`], with no wall time.
+    static LAST_BUDGET: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 fn tree_sitter_spans(lang: SourceLang, source: &str, budget: Duration) -> Result<Spans, Abandon> {
@@ -850,6 +856,18 @@ mod tests {
         let h = highlight(highlight_lang_for_path("Makefile"), "all:\n\techo hi\n");
         assert_eq!(h.status, HighlightStatus::Plain);
         assert_eq!(h.lines, vec![Vec::new(), Vec::new()]);
+    }
+
+    #[test]
+    fn highlight_asks_for_the_default_budget() {
+        assert_eq!(
+            DEFAULT_BUDGET,
+            Duration::from_millis(250),
+            "the module docs say 250 ms"
+        );
+        LAST_BUDGET.with(|b| b.set(None));
+        highlight(Some(HighlightLang::Source(SourceLang::Rust)), "fn a() {}\n");
+        assert_eq!(LAST_BUDGET.with(std::cell::Cell::get), Some(DEFAULT_BUDGET));
     }
 
     #[test]

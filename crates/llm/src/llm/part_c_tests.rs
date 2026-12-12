@@ -356,24 +356,33 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"LIVE-DONE","total_cos
 ///
 /// This is the safety net the owner explicitly refused to trade away: the fix must not
 /// amount to "remove/raise the timeout". The fake produces nothing at all and would run
-/// for 30s; with the overall window at 1s the call must fail fast with the actionable
+/// for 600 s; with the overall window at 1s the call must fail with the actionable
 /// "(no output)" message, and the subprocess must actually be killed, not leaked.
+///
+/// "Bounded" is an order, not a clock (#1021): each try writes its pid and then sleeps
+/// 600 s, so a call that returns before the 120 s watchdog was ended by its own window, and
+/// every written pid must be gone afterwards (the kill). The retry waits go to a recorder.
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn complete_cli_backend_still_kills_a_genuinely_wedged_process() {
-    let fake = FakeClaude::new("wedged", "#!/bin/sh\nexec sleep 30\n");
+    let fake = FakeClaude::new(
+        "wedged",
+        "#!/bin/sh\necho $$ >> \"$(dirname \"$0\")/pids\"\nexec sleep 600\n",
+    );
     let _env = fake_cli_env(&fake.dir, 1);
 
     // A hung process is retried like any transport failure, so the backoff sleeper is a
     // recorder: the test measures the kills, not the waits.
     let sleeper = std::sync::Arc::new(RecordingSleeper::default());
-    let started = std::time::Instant::now();
-    let err = cli_llm()
-        .with_sleeper(sleeper.clone())
-        .complete(LlmRequest::new("this one wedges").with_model("claude-sonnet-5-5"))
-        .await
-        .expect_err("a silent process must still time out");
-    let elapsed = started.elapsed();
+    let err = tokio::time::timeout(
+        std::time::Duration::from_secs(120),
+        cli_llm()
+            .with_sleeper(sleeper.clone())
+            .complete(LlmRequest::new("this one wedges").with_model("claude-sonnet-5-5")),
+    )
+    .await
+    .expect("the wedged call must die in BOUNDED time: its own 1s window, not the 600 s sleep")
+    .expect_err("a silent process must still time out");
     assert_eq!(sleeper.waits(), vec![2, 8, 30], "four tries, each killed");
 
     let msg = err.to_string();
@@ -385,10 +394,32 @@ async fn complete_cli_backend_still_kills_a_genuinely_wedged_process() {
         msg.contains("stuck waiting for authentication or input"),
         "message: {msg}"
     );
-    assert!(
-        elapsed < std::time::Duration::from_secs(15),
-        "the wedged call must die in BOUNDED time, took {elapsed:?}"
-    );
+
+    let pids = std::fs::read_to_string(fake.dir.join("pids")).expect("each try wrote its pid");
+    let pids: Vec<&str> = pids.lines().collect();
+    assert_eq!(pids.len(), 4, "four tries: {pids:?}");
+    // A loose watchdog over the reaping only; what the test proves is that each pid goes.
+    let watchdog = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    for pid in pids {
+        while running(pid) {
+            assert!(
+                std::time::Instant::now() < watchdog,
+                "the timed-out claude (pid {pid}) was left running"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+}
+
+/// Whether `pid` is a live process (a zombie awaiting its reap counts as gone).
+fn running(pid: &str) -> bool {
+    camerata_test_env::offline_command("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .is_ok_and(|out| {
+            let stat = String::from_utf8_lossy(&out.stdout);
+            out.status.success() && !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        })
 }
 
 // ── Run to completion: the CLI backend retries like the API does ──────────────────────
