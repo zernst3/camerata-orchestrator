@@ -12999,8 +12999,10 @@ same patterns; none keeps a wall time, and each new check fails on the regressio
 - `review_tree/scale_tests.rs` (30,000 rows within 3.5 times the wall time of 15,000):
   the work meter. Both sizes are metered (the cheapest of three runs each), and 30,000 rows must
   cost under 3.5 times the reference units of 15,000 (about 2.0 when quiet: 4,754 against 2,350).
-  A ratio of two wall times measured at different moments failed when load hit one run and not the
-  other. The 120 s bound stays as a watchdog only.
+  The ratio held at 2.04 under 16 busy loops on 4 cores, where a ratio of two wall times measured
+  at different moments failed when load hit one run and not the other. The old 120 s line checked
+  the time after the pass and failed with no bug under that load (one 15,000 row pass took 204 s),
+  so each pass now runs on its own thread under a 600 s watchdog that only stops a hang.
 
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
