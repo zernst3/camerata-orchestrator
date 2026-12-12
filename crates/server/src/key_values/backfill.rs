@@ -532,7 +532,7 @@ fn state_name(record: &KeyValueRecord) -> &'static str {
 
 /// Record every key value of one repository the way a run does: the walk the inspection reads
 /// with ([`crate::onboard::files::read_local_repo_files`]), every file it reads, its reference
-/// and long-line files, then the over-limit, generated, build output, vendored and lockfiles by
+/// and long-line files and its TOML files too deep to parse, then the over-limit, generated, build output, vendored and lockfiles by
 /// the same reader, ceilings and budgets as the run's secret search
 /// ([`super::record_unread_files`]). Refuses, reading nothing into the record, when the
 /// exclusion list now leaves out a file the inspection read (`excluded_then`). Returns how far
@@ -600,14 +600,19 @@ async fn read_repo(
     run.record_files(repo, &extracted.files);
     run.record_files(repo, &extracted.reference_files);
     run.record_files(repo, &extracted.long_line_contents);
+    // A TOML file nested too deep to parse (#990): not read for the inspection, but a run
+    // records its text, as its secret checks search it.
+    run.record_files(repo, &extracted.too_deep_contents);
     run.merge(part);
     *used = spent;
-    // Every file whose text was recorded: read, reference, long-line, and searched unread.
+    // Every file whose text was recorded: read, reference, long-line, too deep to parse, and
+    // searched unread.
     let reached: BTreeSet<&str> = extracted
         .files
         .iter()
         .chain(&extracted.reference_files)
         .chain(&extracted.long_line_contents)
+        .chain(&extracted.too_deep_contents)
         .map(|(path, _)| path.as_str())
         .chain(searched.iter().map(String::as_str))
         .collect();

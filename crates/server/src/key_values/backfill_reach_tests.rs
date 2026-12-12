@@ -309,3 +309,59 @@ async fn a_key_store_flagged_by_its_name_alone_does_not_refuse_an_unchanged_proj
         origins(&saved.record())
     );
 }
+
+// ── Round 5: a TOML file too deep to parse (#990) ─────────────────────────────────────────────
+
+/// A `config.toml` nested past the depth the parsers read on a runtime worker's stack, with a key
+/// in it. The run does not read it for the inspection (`skipped_too_deep`) but records its text
+/// (`too_deep_contents`) and its secret checks find the key, so the check must do both too: the
+/// same file reached, the same value recorded.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_toml_file_too_deep_to_parse_with_a_key_is_recorded_as_a_run_records_it() {
+    let _clear = camerata_test_env::EnvGuard::remove("CAMERATA_SCAN_EXCLUDE_DIRS");
+    let depth = camerata_ai_detect::toml_guard::MAX_TOML_NESTING + 4;
+    let config = format!(
+        "signer = \"{}\"\nnested = {}1{}\n",
+        wallet_hex_key(95),
+        "[".repeat(depth),
+        "]".repeat(depth)
+    );
+    assert!(!camerata_ai_detect::toml_guard::within_limit(&config));
+    let saved = Saved::new(&[
+        (
+            "package.json",
+            "{\"name\":\"acme-chain-donations\"}\n".to_string(),
+        ),
+        ("config.toml", config),
+    ]);
+
+    let run = a_model_free_run(&saved).await;
+    assert!(
+        run.findings
+            .iter()
+            .any(|f| f.path == "config.toml" && f.rule_id == "SEC-NO-HARDCODED-SECRETS-1"),
+        "the run found the key in config.toml: {:?}",
+        run.findings
+            .iter()
+            .map(|f| (&f.rule_id, &f.path))
+            .collect::<Vec<_>>()
+    );
+    let run_origins = origins(run.ledger.key_values());
+    assert!(
+        run_origins
+            .iter()
+            .any(|o| o.ends_with("config.toml, line 1")),
+        "the run recorded the value: {run_origins:?}"
+    );
+    let input = run.ledger.input().clone();
+    let findings = run.findings.clone();
+    resave(&saved, |report| {
+        report.ledger.record_input(input);
+        report.findings = findings;
+    });
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    assert_eq!(origins(&saved.record()), run_origins);
+}
