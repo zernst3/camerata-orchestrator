@@ -5530,7 +5530,7 @@ the pinned CPython's standard library and the next use is refused. The files are
 eight threads, largest first, read in 1 MiB pieces, and a file already hashed in this process is not
 hashed again while its device, inode, size, modification time and change time are unchanged (the
 change time cannot be set back by an ordinary process). The largest pinned tool is semgrep's
-environment (5,893 files, 374 MB, one 267 MB engine binary); the cost test
+environment (374 MB with a file count of 5,893, one 267 MB engine binary); the cost test
 (`tree_tests::the_check_on_a_tree_the_size_of_the_largest_pinned_tool_is_fast_enough_for_every_run`)
 builds a tree of that shape and prints the first and the repeated check. The test fakes record their
 runs under `<tooling>/fake-records/`, outside every install tree (`fixtures::RECORD`).
