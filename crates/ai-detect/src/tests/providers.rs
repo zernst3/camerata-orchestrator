@@ -2,7 +2,7 @@
 //! reads from this crate to name the provider of a plain HTTP call and the SDK a `jsr:` import
 //! binds.
 
-use crate::{jsr_npm_name, may_name_provider_host, provider_host_of, PROVIDER_HOSTS};
+use crate::{jsr_npm_name, may_name_provider_host, provider_host_of, PROVIDER_HOSTS, RUNTIME_PART};
 
 /// Every row names the provider that runs the host, except the customer's own cloud deployments
 /// (Azure OpenAI, Google Vertex AI, Amazon Bedrock), which serve models of more than one provider.
@@ -76,4 +76,51 @@ fn a_jsr_name_gives_the_npm_name_of_its_sdk() {
     assert_eq!(jsr_npm_name("@openai/openai"), Some("openai"));
     assert_eq!(jsr_npm_name("@acme/openai"), None);
     assert_eq!(jsr_npm_name("openai"), None);
+}
+
+/// A part of a URL the code fills in when it runs (written [`RUNTIME_PART`] by the caller) counts
+/// as a host label where a cloud deployment row expects one, and the host shows it as `*`. A
+/// provider's own host reads as before, and a cloud suffix that does not end the host is none
+/// (review round 1).
+#[test]
+fn a_runtime_part_is_a_label_of_a_cloud_host_only() {
+    let part = RUNTIME_PART;
+    let cloud = |text: String, host: &str| {
+        let found = provider_host_of(&text).unwrap_or_else(|| panic!("{text:?}: no host"));
+        assert_eq!(found.host, host, "{text:?}");
+        assert_eq!(found.provider, None, "{text:?}");
+    };
+    cloud(
+        format!("https://{part}.openai.azure.com/openai/deployments/{part}/chat"),
+        "*.openai.azure.com",
+    );
+    cloud(
+        format!("{part}.openai.azure.com/openai"),
+        "*.openai.azure.com",
+    );
+    cloud(
+        format!("https://acme-{part}.openai.azure.com/openai"),
+        "acme-*.openai.azure.com",
+    );
+    cloud(
+        format!("https://bedrock-runtime.{part}.amazonaws.com/model/{part}/invoke"),
+        "bedrock-runtime.*.amazonaws.com",
+    );
+    cloud(
+        format!("https://{part}-aiplatform.googleapis.com/v1/projects/{part}"),
+        "*-aiplatform.googleapis.com",
+    );
+
+    let own = provider_host_of(&format!("{part}api.openai.com/v1")).expect("own host");
+    assert_eq!(
+        (own.host.as_str(), own.provider),
+        ("api.openai.com", Some("openai"))
+    );
+    for text in [
+        format!("https://{part}.openai.azure.com.acme.dev/v1"),
+        format!("https://{part}.api.openai.com/v1"),
+        format!("https://bedrock-runtime.{part}.amazonaws.com.acme.dev/x"),
+    ] {
+        assert_eq!(provider_host_of(&text), None, "{text:?}");
+    }
 }

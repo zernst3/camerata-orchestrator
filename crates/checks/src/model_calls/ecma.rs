@@ -725,7 +725,7 @@ fn listed_rows(module: &str) -> Vec<&'static Sdk> {
 
 /// Whether `function` declares the variable `name` itself: a parameter, or a `let`, `const` or
 /// `var` in its body, outside the functions nested in it.
-fn function_declares(function: Node<'_>, name: &str, source: &str) -> bool {
+pub(super) fn function_declares(function: Node<'_>, name: &str, source: &str) -> bool {
     if name.contains('.') {
         return false;
     }

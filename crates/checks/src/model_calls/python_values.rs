@@ -722,3 +722,12 @@ pub(super) fn model_in_body(body: Node<'_>, names: &Names<'_>, source: &str) -> 
         None => model,
     })
 }
+
+impl Names<'_> {
+    /// How many times the file writes the module-level name `name` (anywhere at module scope and
+    /// through `global` in a function). The plain HTTP reader (#723) leaves the provider of a URL
+    /// held in a name written more than once not determined.
+    pub(super) fn writes_of(&self, name: &str) -> usize {
+        self.assigned.get(name).map_or(0, Vec::len)
+    }
+}

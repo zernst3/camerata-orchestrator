@@ -216,3 +216,269 @@ fn a_python_request_function_imported_by_name_is_read() {
     assert_eq!(site.library, "requests");
     assert_eq!(site.model, literal("acme-11"));
 }
+
+// ── Following a name by scope (review round 1) ──────────────────────────────────────────────
+
+/// A parameter of the same name in another function is not the constant: its request is not an
+/// entry.
+#[test]
+fn a_parameter_of_the_same_name_is_not_the_constant() {
+    let found = sites(&[(
+        "src/ai.ts",
+        "function ask() { const url = \"https://api.openai.com/v1/chat/completions\"; return fetch(url, { method: \"POST\", body: JSON.stringify({ model: \"acme-6\" }) }); }\n\
+         function ping(url: string) { return fetch(url); }\n",
+    )]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].location().line, 1);
+    assert_eq!(found[0].model.value(), Some("acme-6"));
+}
+
+/// A second local `const` of the same name in another function is not the constant.
+#[test]
+fn a_second_local_binding_of_the_same_name_is_not_the_constant() {
+    let found = sites(&[(
+        "src/ai.ts",
+        "const url = \"https://api.openai.com/v1/chat/completions\";\n\
+         export const ask = () => fetch(url, { method: \"POST\", body: JSON.stringify({ model: \"acme-7\" }) });\n\
+         export function ping() { const url = \"https://status.acme.dev/health\"; return fetch(url); }\n",
+    )]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].location().line, 2);
+    assert_eq!(found[0].model.value(), Some("acme-7"));
+}
+
+/// The positive twin: a module-level constant read inside a function is followed there.
+#[test]
+fn a_module_constant_read_inside_a_function_is_followed() {
+    let found = sites(&[(
+        "src/ai.ts",
+        "const url = \"https://api.openai.com/v1/chat/completions\";\n\
+         export function ask() { return fetch(url, { method: \"POST\", body: JSON.stringify({ model: \"acme-8\" }) }); }\n\
+         export function other(path: string) { return fetch(path); }\n",
+    )]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].location().line, 2);
+    assert_eq!(provider(&found[0]), Some("openai"));
+    assert_eq!(found[0].model.value(), Some("acme-8"));
+}
+
+/// A `let` written again elsewhere keeps its entry (recall), but the host at the call is not
+/// settled, so the provider is not determined.
+#[test]
+fn a_url_written_again_keeps_the_entry_with_no_provider() {
+    let site = one(
+        "src/ai.ts",
+        "let url = \"https://api.openai.com/v1/chat/completions\";\n\
+         export function useLocal(next: string) { url = next; }\n\
+         export const ask = () => fetch(url, { method: \"POST\", body: JSON.stringify({ model: \"acme-9\" }) });\n",
+    );
+    assert_eq!(site.location().line, 3);
+    assert_eq!(site.library, "fetch");
+    let reason = site
+        .provider
+        .reason()
+        .map(|r| r.as_str())
+        .unwrap_or_default();
+    assert!(
+        reason.contains("`url`") && reason.contains("assigned"),
+        "{site:#?}"
+    );
+}
+
+/// A keyword argument's name is not a reference to a variable of that name.
+#[test]
+fn a_python_keyword_name_is_not_the_constant() {
+    let found = sites(&[(
+        "app/ai.py",
+        "import requests\n\
+         url = \"https://api.openai.com/v1/chat/completions\"\n\
+         def health():\n\
+         \x20   return requests.get(url=\"https://status.acme.dev\")\n",
+    )]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].location().line, 2, "{found:#?}");
+    assert_eq!(found[0].library, PLAIN_HTTP);
+}
+
+/// A parameter of the same name, or a local assignment of it, is not the module constant.
+#[test]
+fn a_python_parameter_or_local_of_the_same_name_is_not_the_constant() {
+    let found = sites(&[(
+        "app/ai.py",
+        "import requests\n\
+         url = \"https://api.openai.com/v1/chat/completions\"\n\
+         def ping(url):\n\
+         \x20   return requests.get(url)\n\
+         def status():\n\
+         \x20   url = \"https://status.acme.dev\"\n\
+         \x20   return requests.get(url)\n",
+    )]);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0].location().line, 2, "{found:#?}");
+}
+
+/// The Python positive twin, and a module constant written again: the entry stays, its provider
+/// not determined.
+#[test]
+fn a_python_module_constant_is_followed_and_a_rewrite_unsettles_it() {
+    let site = one(
+        "app/ai.py",
+        "import requests\n\
+         URL = \"https://api.openai.com/v1/chat/completions\"\n\
+         def ask():\n\
+         \x20   return requests.post(URL, json={\"model\": \"acme-10\"})\n",
+    );
+    assert_eq!(site.location().line, 4);
+    assert_eq!(provider(&site), Some("openai"));
+    assert_eq!(site.model.value(), Some("acme-10"));
+
+    let site = one(
+        "app/ai.py",
+        "import os, requests\n\
+         URL = \"https://api.openai.com/v1/chat/completions\"\n\
+         if os.environ.get(\"ACME_LOCAL\"):\n\
+         \x20   URL = \"http://localhost:8080/v1/chat/completions\"\n\
+         def ask():\n\
+         \x20   return requests.post(URL, json={\"model\": \"acme-10\"})\n",
+    );
+    assert_eq!(site.location().line, 6);
+    let reason = site
+        .provider
+        .reason()
+        .map(|r| r.as_str())
+        .unwrap_or_default();
+    assert!(
+        reason.contains("`URL`") && reason.contains("assigned"),
+        "{site:#?}"
+    );
+}
+
+// ── Other calls a host reaches: wrappers kept, sinks dropped (review round 1 ruling) ────────
+
+/// A constant that reaches a request the reader reads and a wrapper it does not read: both are
+/// entries, since a missed model call is worse than one extra row.
+#[test]
+fn a_wrapper_the_constant_also_reaches_is_kept() {
+    let found = sites(&[(
+        "src/ai.ts",
+        "import { postJson } from \"./http\";\n\
+         const BASE = \"https://api.openai.com/v1\";\n\
+         export const ask = () => fetch(`${BASE}/chat/completions`, { method: \"POST\", body: JSON.stringify({ model: \"acme-11\" }) });\n\
+         export const embed = () => postJson(BASE + \"/embeddings\", { input: \"x\" });\n",
+    )]);
+    let lines: Vec<(u32, &str)> = found
+        .iter()
+        .map(|s| (s.location().line, s.library.as_str()))
+        .collect();
+    assert_eq!(lines, [(3, "fetch"), (4, PLAIN_HTTP)], "{found:#?}");
+    assert!(operation_reason(&found[1]).contains("`postJson`"));
+
+    let found = sites(&[(
+        "app/ai.py",
+        "import requests\n\
+         from app.http import post_json\n\
+         BASE = \"https://api.openai.com/v1\"\n\
+         def ask():\n\
+         \x20   return requests.post(BASE + \"/chat/completions\", json={\"model\": \"acme-11\"})\n\
+         def embed():\n\
+         \x20   return post_json(BASE + \"/embeddings\", {\"input\": \"x\"})\n",
+    )]);
+    let lines: Vec<(u32, &str)> = found
+        .iter()
+        .map(|s| (s.location().line, s.library.as_str()))
+        .collect();
+    assert_eq!(lines, [(5, "requests"), (7, PLAIN_HTTP)], "{found:#?}");
+}
+
+/// The lines of the entries of a one-file repository.
+fn lines_of(path: &str, source: &str) -> Vec<u32> {
+    sites(&[(path, source)])
+        .iter()
+        .map(|s| s.location().line)
+        .collect()
+}
+
+/// A sink (logging, an error, a print) is not a call: with a request it adds no entry, and alone
+/// the entry is at the host.
+#[track_caller]
+fn sink_adds_no_entry(path: &str, constant: &str, request: &str, sink: &str) {
+    // The host is on the constant's last line, and the request on the line after it.
+    let host_line = u32::try_from(constant.lines().count()).unwrap();
+    let with_request = format!("{constant}\n{request}\n{sink}\n");
+    assert_eq!(
+        lines_of(path, &with_request),
+        [host_line + 1],
+        "{with_request}"
+    );
+    let alone = format!("{constant}\n{sink}\n");
+    assert_eq!(lines_of(path, &alone), [host_line], "{alone}");
+}
+
+const TS_CONSTANT: &str = "const URL_CHAT = \"https://api.openai.com/v1/chat/completions\";";
+const TS_REQUEST: &str = "export const ask = () => fetch(URL_CHAT, { method: \"POST\", body: JSON.stringify({ model: \"acme-12\" }) });";
+const PY_CONSTANT: &str = "URL_CHAT = \"https://api.openai.com/v1/chat/completions\"";
+const PY_REQUEST: &str = "def ask(): return requests.post(URL_CHAT, json={\"model\": \"acme-12\"})";
+
+#[test]
+fn the_console_is_a_sink() {
+    sink_adds_no_entry(
+        "src/ai.ts",
+        TS_CONSTANT,
+        TS_REQUEST,
+        "export const trace = () => console.debug(`calling ${URL_CHAT}`);",
+    );
+}
+
+#[test]
+fn a_logger_is_a_sink() {
+    sink_adds_no_entry(
+        "src/ai.ts",
+        TS_CONSTANT,
+        TS_REQUEST,
+        "export const note = () => logger.info(\"calling\", URL_CHAT);",
+    );
+    sink_adds_no_entry(
+        "src/ai.ts",
+        TS_CONSTANT,
+        TS_REQUEST,
+        "export class Client { note() { this.log.warn({ url: URL_CHAT }); } }",
+    );
+    sink_adds_no_entry(
+        "app/ai.py",
+        &format!("import logging, requests\n{PY_CONSTANT}"),
+        PY_REQUEST,
+        "def note(): logging.getLogger(__name__).info(\"calling %s\", URL_CHAT)",
+    );
+    sink_adds_no_entry(
+        "app/ai.py",
+        &format!("import requests\n{PY_CONSTANT}"),
+        PY_REQUEST,
+        "def note(): logger.warning(\"calling %s\", URL_CHAT)",
+    );
+}
+
+#[test]
+fn an_error_is_a_sink() {
+    sink_adds_no_entry(
+        "src/ai.ts",
+        TS_CONSTANT,
+        TS_REQUEST,
+        "export const fail = () => { throw new Error(`no answer from ${URL_CHAT}`); };",
+    );
+    sink_adds_no_entry(
+        "app/ai.py",
+        &format!("import requests\n{PY_CONSTANT}"),
+        PY_REQUEST,
+        "def fail(): raise RuntimeError(f\"no answer from {URL_CHAT}\")",
+    );
+}
+
+#[test]
+fn print_is_a_sink() {
+    sink_adds_no_entry(
+        "app/ai.py",
+        &format!("import requests\n{PY_CONSTANT}"),
+        PY_REQUEST,
+        "def trace(): print(\"calling\", URL_CHAT)",
+    );
+}

@@ -14,9 +14,17 @@
 //! - **An SDK client** given the host as its base URL: nothing here, since the SDK table reads
 //!   that client's calls.
 //! - **Any other call** it is passed to (a helper from another file): one entry at that call, its
-//!   library [`super::PLAIN_HTTP`], with the reason.
-//! - **Nowhere** the file shows (an exported constant, a config value): one entry at the literal,
-//!   library [`super::PLAIN_HTTP`], with the reason.
+//!   library [`super::PLAIN_HTTP`], with the reason. Such a call is an entry even when the host
+//!   also reaches a request the reader reads: a missed model call is worse than one extra row.
+//! - **A sink** ([`is_sink`]: the console, a logger, an error, `print`): nothing, since it sends
+//!   no request.
+//! - **Nowhere** else the file shows (an exported constant, a config value): one entry at the
+//!   literal, library [`super::PLAIN_HTTP`], with the reason.
+//!
+//! A name that holds a host is followed only where it is that name: not inside a function that
+//! declares a parameter or a local of the same name, and in Python not where the name is a
+//! keyword argument's or an attribute's. A name the file writes more than once keeps its entries,
+//! with the provider not determined ([`provider_rewritten`]).
 //!
 //! Recall first: a host the reader cannot follow to a request is never dropped. The kind of call
 //! is not determined on any plain HTTP entry: no reviewed table maps a provider's URL paths to
@@ -35,6 +43,50 @@ pub(super) enum Reached {
     Instance,
     /// A call the reader does not read as a request; the callee as written.
     Unread,
+}
+
+/// A call a host literal reaches, with what it is and, when the host reached it through a name
+/// the file writes more than once, that name.
+pub(super) struct Use<'t, K> {
+    pub(super) call: tree_sitter::Node<'t>,
+    pub(super) kind: K,
+    pub(super) unsettled: Option<String>,
+}
+
+/// The provider fact of a call the host reached through `name`, a name the file writes more than
+/// once: the host at the call is not settled.
+pub(super) fn provider_rewritten(name: &str) -> Fact<String> {
+    resolve::provider_not_determined(format!(
+        "the URL is held in `{name}`, which is assigned more than once in the file, so the host \
+         at the call and with it the provider are not settled"
+    ))
+}
+
+/// The objects whose methods write a log: `logger.info(..)`, `this.log.warn(..)`,
+/// `logging.warning(..)`.
+const LOGGERS: &[&str] = &["log", "logger", "logging"];
+
+/// Whether a callee, as written with white space dropped, is a sink: a call that shows a value
+/// and sends no request. The console (`console.log`), a logger (an object named in [`LOGGERS`],
+/// `logging.getLogger(..).info`), an error or exception class (`new Error(..)`,
+/// `RuntimeError(..)`) and `print`.
+pub(super) fn is_sink(callee: &str) -> bool {
+    let segments: Vec<&str> = callee.split('.').collect();
+    let Some((last, objects)) = segments.split_last() else {
+        return false;
+    };
+    let error = last.starts_with(|c: char| c.is_ascii_uppercase())
+        && (last.ends_with("Error") || last.ends_with("Exception"));
+    let logger = objects.iter().any(|object| {
+        let name = object
+            .split('(')
+            .next()
+            .unwrap_or_default()
+            .trim_matches('_')
+            .to_ascii_lowercase();
+        LOGGERS.contains(&name.as_str()) || name == "getlogger"
+    });
+    callee == "print" || segments.first() == Some(&"console") || error || logger
 }
 
 /// The provider fact a host gives.

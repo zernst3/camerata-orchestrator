@@ -356,6 +356,13 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new", ".spawn(", ".output("],
     ),
     (
+        "crates/checks/src/model_calls/tests/plain_http_cloud.rs",
+        "the model call-site extractor's plain HTTP tests (#723): client-source fixtures that \
+         call the customer's own cloud deployment hosts and a model API host with fetch, \
+         requests and httpx, read as text (`.post(` appears only inside fixture strings)",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
         "crates/checks/src/model_calls/tests/endpoint_kinds.rs",
         "the model call-site extractor's tests (#836): read client-source fixture files that call \
          model SDKs' image, audio, embedding and moderation endpoints, as text",

@@ -9,6 +9,7 @@ mod endpoint_kinds;
 mod mutation_kills;
 mod mutation_kills_round2;
 mod plain_http;
+mod plain_http_cloud;
 mod plain_http_shapes;
 mod python_sdks;
 mod returned_clients;

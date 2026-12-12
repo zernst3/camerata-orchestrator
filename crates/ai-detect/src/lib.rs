@@ -1170,9 +1170,12 @@ fn provider_host(s: &str) -> Option<String> {
 }
 
 /// The provider host the lowercased string `s` holds as a whole host, as written there, with the
-/// table row it matched.
+/// table row it matched. A [`RUNTIME_PART`] counts as a host label where a cloud deployment row
+/// (a suffix or a region gap) expects one, and the host shows it as `*`; for a provider's own
+/// host it is a boundary, like any other character that is not part of a host.
 fn provider_host_row(s: &str) -> Option<(String, &'static HostRow)> {
     let bytes = s.as_bytes();
+    let is_label_char = |b: u8| is_host_char(b) || b == RUNTIME_PART as u8;
     PROVIDER_HOSTS.iter().find_map(|row| {
         let (needle, kind) = (row.needle, &row.matches);
         s.match_indices(needle).find_map(|(at, _)| {
@@ -1186,9 +1189,9 @@ fn provider_host_row(s: &str) -> Option<(String, &'static HostRow)> {
                     // The labels before the suffix are part of the host the code calls.
                     let start = bytes[..at]
                         .iter()
-                        .rposition(|b| !(is_host_char(*b) || *b == b'.'))
+                        .rposition(|b| !(is_label_char(*b) || *b == b'.'))
                         .map_or(0, |i| i + 1);
-                    (before.is_some_and(is_host_char) && host_ends_at(bytes, after))
+                    (before.is_some_and(is_label_char) && host_ends_at(bytes, after))
                         .then_some((start, after))
                 }
                 HostMatch::Between(tail) => {
@@ -1197,16 +1200,29 @@ fn provider_host_row(s: &str) -> Option<(String, &'static HostRow)> {
                     } else {
                         s[after..]
                             .find(tail)
-                            .filter(|gap| s[after..after + gap].bytes().all(is_host_char))
+                            .filter(|gap| s[after..after + gap].bytes().all(is_label_char))
                             .map(|gap| after + gap + tail.len())
                             .filter(|end| host_ends_at(bytes, *end))
                             .map(|end| (at, end))
                     }
                 }
             };
-            span.map(|(start, end)| (s[start..end].to_string(), row))
+            span.map(|(start, end)| (shown_host(&s[start..end]), row))
         })
     })
+}
+
+/// A matched host as the map and detection show it: each run of [`RUNTIME_PART`]s is one `*`.
+fn shown_host(host: &str) -> String {
+    let mut out = String::with_capacity(host.len());
+    for c in host.chars() {
+        if c != RUNTIME_PART {
+            out.push(c);
+        } else if !out.ends_with('*') {
+            out.push('*');
+        }
+    }
+    out
 }
 
 /// The model provider host a string literal's text names as a whole host, lowercased as written
@@ -1216,6 +1232,11 @@ fn provider_host_row(s: &str) -> Option<(String, &'static HostRow)> {
 pub fn provider_host_in(literal: &str) -> Option<String> {
     provider_host(&literal.to_ascii_lowercase())
 }
+
+/// The character a caller writes for a part of a URL the code fills in when it runs: a template
+/// substitution, an f-string field, a `.format` field or the other side of a `+` (#723). A
+/// control character, so source text never holds it.
+pub const RUNTIME_PART: char = '\u{1}';
 
 /// A model provider host a string literal names, with the provider that runs it (#723).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1230,7 +1251,8 @@ pub struct ProviderHost {
 
 /// The model provider host a string literal's text names as a whole host, with its provider, or
 /// `None`. The AI call map (#723) reads a plain HTTP call's provider here, from the same reviewed
-/// table detection arms on.
+/// table detection arms on, with each part of the URL the code fills in when it runs written as a
+/// [`RUNTIME_PART`] (a cloud deployment host is shown with `*` there: `*.openai.azure.com`).
 pub fn provider_host_of(literal: &str) -> Option<ProviderHost> {
     provider_host_row(&literal.to_ascii_lowercase()).map(|(host, row)| ProviderHost {
         host,

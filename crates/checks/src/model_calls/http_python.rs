@@ -9,15 +9,22 @@
 //! `aiohttp.ClientSession` the file makes (assigned or bound by `with ... as`). The body is the
 //! `json`, `data` or `content` keyword (through `json.dumps`) or the positional data argument of
 //! `requests` and `urllib`.
+//!
+//! An f-string field, a `.format` or `%` field and an operand of `+` that is not a string are
+//! parts the code fills in when it runs ([`RUNTIME_PART`]), so a cloud deployment host written
+//! with its region filled in is read. A name is followed only where it resolves to the
+//! assignment that holds the literal ([`binds_name`] finds the functions that shadow it), and
+//! never where it is a keyword argument's or an attribute's name.
 
 use std::collections::{BTreeMap, HashMap};
 
-use camerata_ai_detect::{may_name_provider_host, provider_host_of, ProviderHost};
+use camerata_ai_detect::{may_name_provider_host, provider_host_of, ProviderHost, RUNTIME_PART};
 use tree_sitter::Node;
 
-use super::http::{self, Reached};
+use super::http::{self, Reached, Use};
 use super::python::Imports;
 use super::python_values::{self as values, assigned_key, unwrap, Names};
+use super::python_writes::{binds_name, declared_global, record_writes};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
 use super::table::{self, SdkLang};
 use super::{Recognized, PLAIN_HTTP};
@@ -108,6 +115,8 @@ struct Reaching<'t> {
     call: Node<'t>,
     kind: Kind,
     hosts: Vec<ProviderHost>,
+    /// A name the file writes more than once that a host reached the call through.
+    unsettled: Option<String>,
 }
 
 impl<'t> Reader<'_, 't> {
@@ -119,9 +128,8 @@ impl<'t> Reader<'_, 't> {
                 continue;
             };
             let mut uses = Vec::new();
-            self.uses_of(literal, 0, &mut uses);
-            let known = uses.iter().any(|(_, kind)| *kind != Kind::Unread);
-            uses.retain(|(_, kind)| known != (*kind == Kind::Unread));
+            self.uses_of(literal, 0, None, &mut uses);
+            uses.retain(|u| !(u.kind == Kind::Unread && http::is_sink(&self.callee(u.call))));
             if uses.is_empty() {
                 let hosts = std::slice::from_ref(&host);
                 let (operation, model) = http::not_shown(hosts);
@@ -135,7 +143,12 @@ impl<'t> Reader<'_, 't> {
                 ));
                 continue;
             }
-            for (call, kind) in uses {
+            for Use {
+                call,
+                kind,
+                unsettled,
+            } in uses
+            {
                 if kind == Kind::Sdk {
                     continue;
                 }
@@ -145,38 +158,92 @@ impl<'t> Reader<'_, 't> {
                         call,
                         kind,
                         hosts: Vec::new(),
+                        unsettled: None,
                     });
                 if matches!(kind, Kind::Request { .. }) {
                     entry.kind = kind;
                 }
                 entry.hosts.push(host.clone());
+                entry.unsettled = entry.unsettled.take().or(unsettled);
             }
         }
         out.extend(reached.into_values().map(|r| self.entry(r)));
         out
     }
 
-    /// The provider host a string names outside its interpolations. A string that is a whole
-    /// statement (a docstring) names no request, and a part of a concatenation is read as the
-    /// whole.
+    /// The provider host a URL expression names: a string (each f-string field, and each field of
+    /// a string `.format` or `%` fills, a part the code fills in when it runs), a concatenation
+    /// of strings or a `+` of them (each operand that is not a string such a part), read as a
+    /// whole at its outermost `+`. A string that is a whole statement (a docstring) names no
+    /// request.
     fn host_of(&self, node: Node<'_>) -> Option<ProviderHost> {
         let parent = node.parent().map(|p| p.kind());
-        match node.kind() {
-            "string" if !matches!(parent, Some("expression_statement" | "concatenated_string")) => {
-                provider_host_of(&without_interpolations(node, self.source))
+        let is_url_part =
+            matches!(node.kind(), "string" | "concatenated_string") || is_plus(node, self.source);
+        if !is_url_part
+            || matches!(parent, Some("expression_statement" | "concatenated_string"))
+            || plus_parent(node, self.source).is_some()
+        {
+            return None;
+        }
+        let (url, has_text) = url_text(node, self.source);
+        has_text.then(|| provider_host_of(&url)).flatten()
+    }
+
+    /// A call's callee as written, white space dropped, cut at 80 characters.
+    fn callee(&self, call: Node<'_>) -> String {
+        call.child_by_field_name("function")
+            .map(|c| text(c, self.source))
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<String>()
+            .chars()
+            .take(80)
+            .collect()
+    }
+
+    /// Whether `name` at `at` is the name the assignment `bound` writes: `at` is inside the
+    /// function or class that holds the assignment (or it is at module level), and no function
+    /// between them binds the name itself (a parameter, or a write not declared `global`).
+    fn resolves_to(&self, at: Node<'_>, bound: Node<'_>, name: &str) -> bool {
+        let home = enclosing_scope(bound);
+        let mut node = at.parent();
+        while let Some(current) = node {
+            if home.is_some_and(|h| h.id() == current.id()) {
+                return true;
             }
-            "concatenated_string" if parent != Some("expression_statement") => {
-                let joined: String = named_children(node)
-                    .into_iter()
-                    .map(|part| without_interpolations(part, self.source))
-                    .collect();
-                provider_host_of(&joined)
+            let shadows = matches!(current.kind(), "function_definition" | "lambda")
+                && binds_name(current, name, self.source)
+                && !current.child_by_field_name("body").is_some_and(|body| {
+                    declared_global(body, self.source).iter().any(|g| g == name)
+                });
+            if shadows {
+                return false;
             }
-            _ => None,
+            node = current.parent();
+        }
+        home.is_none()
+    }
+
+    /// Whether the scope that holds the assignment `bound` writes `name` more than once.
+    fn rewritten(&self, bound: Node<'_>, name: &str) -> bool {
+        match enclosing_scope(bound) {
+            None => self.names.writes_of(name) > 1,
+            Some(scope) => scope.child_by_field_name("body").is_some_and(|body| {
+                let mut writes = HashMap::new();
+                record_writes(body, self.source, &mut writes);
+                writes.get(name).is_some_and(|w| w.len() > 1)
+            }),
         }
     }
 
-    fn uses_of(&self, value: Node<'t>, hops: usize, out: &mut Vec<(Node<'t>, Kind)>) {
+    fn uses_of(
+        &self,
+        value: Node<'t>,
+        hops: usize,
+        unsettled: Option<&str>,
+        out: &mut Vec<Use<'t, Kind>>,
+    ) {
         let top = climb(value, self.source);
         let Some(parent) = top.parent() else {
             return;
@@ -194,17 +261,28 @@ impl<'t> Reader<'_, 't> {
                         })
                         .position(|a| a.id() == top.id())
                         .unwrap_or(usize::MAX);
-                    out.push((call, self.classify(call, Position::Arg(index))));
+                    out.push(Use {
+                        call,
+                        kind: self.classify(call, Position::Arg(index)),
+                        unsettled: unsettled.map(str::to_string),
+                    });
                 }
             }
             "keyword_argument" => {
+                let is_value = parent
+                    .child_by_field_name("value")
+                    .is_some_and(|v| v.id() == top.id());
                 let name = parent
                     .child_by_field_name("name")
                     .map(|n| text(n, self.source))
                     .unwrap_or_default();
                 let call = parent.parent().and_then(|list| list.parent());
-                if let Some(call) = call.filter(|c| c.kind() == "call") {
-                    out.push((call, self.classify(call, Position::Keyword(name))));
+                if let Some(call) = call.filter(|c| is_value && c.kind() == "call") {
+                    out.push(Use {
+                        call,
+                        kind: self.classify(call, Position::Keyword(name)),
+                        unsettled: unsettled.map(str::to_string),
+                    });
                 }
             }
             "assignment" => {
@@ -218,14 +296,15 @@ impl<'t> Reader<'_, 't> {
                     return;
                 };
                 let wanted = text(name, self.source);
+                let unsettled = unsettled.or(self.rewritten(parent, wanted).then_some(wanted));
                 for reference in self.nodes.iter().copied().filter(|n| {
                     n.kind() == "identifier"
                         && n.id() != name.id()
                         && text(*n, self.source) == wanted
+                        && is_read(*n)
+                        && self.resolves_to(*n, parent, wanted)
                 }) {
-                    if !is_written(reference) {
-                        self.uses_of(reference, hops + 1, out);
-                    }
+                    self.uses_of(reference, hops + 1, unsettled, out);
                 }
             }
             _ => {}
@@ -287,8 +366,16 @@ impl<'t> Reader<'_, 't> {
     }
 
     fn entry(&self, reaching: Reaching<'t>) -> Recognized {
-        let Reaching { call, kind, hosts } = reaching;
-        let provider = http::provider(&hosts);
+        let Reaching {
+            call,
+            kind,
+            hosts,
+            unsettled,
+        } = reaching;
+        let provider = match &unsettled {
+            Some(name) => http::provider_rewritten(name),
+            None => http::provider(&hosts),
+        };
         match kind {
             Kind::Request { library, body } => values::recognized(
                 call,
@@ -303,15 +390,7 @@ impl<'t> Reader<'_, 't> {
                 values::recognized(call, self.source, library, provider, operation, model)
             }
             Kind::Sdk | Kind::Unread => {
-                let callee: String = call
-                    .child_by_field_name("function")
-                    .map(|c| text(c, self.source))
-                    .unwrap_or_default()
-                    .split_whitespace()
-                    .collect::<String>()
-                    .chars()
-                    .take(80)
-                    .collect();
+                let callee = self.callee(call);
                 let (operation, model) = http::unfollowed(Reached::Unread, &callee, &hosts);
                 values::recognized(call, self.source, PLAIN_HTTP, provider, operation, model)
             }
@@ -459,18 +538,178 @@ fn dumped<'t>(node: Node<'t>, source: &str) -> Node<'t> {
     node
 }
 
-/// A string's text with each interpolation blanked, so a host is never read from code inside an
-/// f-string.
-fn without_interpolations(node: Node<'_>, source: &str) -> String {
-    let mut raw = text(node, source).to_string();
+/// A URL expression's text as the provider table reads it: a string's content with each part
+/// the code fills in a [`RUNTIME_PART`], the parts of a concatenation or a `+` joined, and any
+/// other value one [`RUNTIME_PART`]. The flag says whether any string text is in it.
+fn url_text(node: Node<'_>, source: &str) -> (String, bool) {
+    match node.kind() {
+        "string" => (string_text(node, source), true),
+        "concatenated_string" => named_children(node)
+            .into_iter()
+            .map(|part| url_text(part, source))
+            .fold((String::new(), false), |(text, any), (part, has)| {
+                (text + &part, any || has)
+            }),
+        "parenthesized_expression" => match named_children(node).as_slice() {
+            [inner] => url_text(*inner, source),
+            _ => (RUNTIME_PART.to_string(), false),
+        },
+        _ if is_plus(node, source) => {
+            let (left, left_text) = node
+                .child_by_field_name("left")
+                .map(|l| url_text(l, source))
+                .unwrap_or_default();
+            let (right, right_text) = node
+                .child_by_field_name("right")
+                .map(|r| url_text(r, source))
+                .unwrap_or_default();
+            (left + &right, left_text || right_text)
+        }
+        _ => (RUNTIME_PART.to_string(), false),
+    }
+}
+
+/// A string's content between its quotes, each f-string field a [`RUNTIME_PART`]. A string that
+/// `.format(..)` or `%` fills has each of its fields (`{}`, `{name}`, `%s`, `%(name)s`) one too.
+fn string_text(node: Node<'_>, source: &str) -> String {
+    let raw = text(node, source);
     let start = node.start_byte();
-    for part in named_children(node) {
-        if part.kind() == "interpolation" {
-            let range = part.start_byte() - start..part.end_byte() - start;
-            raw.replace_range(range.clone(), &" ".repeat(range.len()));
+    let children = named_children(node);
+    let open = children
+        .iter()
+        .find(|c| c.kind() == "string_start")
+        .map_or(0, |c| c.end_byte() - start);
+    let close = children
+        .iter()
+        .find(|c| c.kind() == "string_end")
+        .map_or(raw.len(), |c| c.start_byte() - start);
+    let mut out = String::new();
+    let mut from = open;
+    for part in children.iter().filter(|c| c.kind() == "interpolation") {
+        out.push_str(&raw[from..part.start_byte() - start]);
+        out.push(RUNTIME_PART);
+        from = part.end_byte() - start;
+    }
+    out.push_str(&raw[from..close.max(from)]);
+    let parent = node.parent();
+    let formatted = parent.is_some_and(|p| {
+        p.kind() == "attribute"
+            && p.child_by_field_name("attribute")
+                .is_some_and(|a| text(a, source) == "format")
+    });
+    let percent = parent.is_some_and(|p| {
+        p.kind() == "binary_operator"
+            && p.child_by_field_name("operator")
+                .is_some_and(|o| text(o, source) == "%")
+            && p.child_by_field_name("left")
+                .is_some_and(|l| l.id() == node.id())
+    });
+    if formatted {
+        format_fields(&out)
+    } else if percent {
+        percent_fields(&out)
+    } else {
+        out
+    }
+}
+
+/// A `.format` string with each `{..}` field a [`RUNTIME_PART`]; `{{` and `}}` stay braces.
+fn format_fields(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                out.push('{');
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                out.push('}');
+            }
+            '{' => {
+                for inner in chars.by_ref() {
+                    if inner == '}' {
+                        break;
+                    }
+                }
+                out.push(RUNTIME_PART);
+            }
+            _ => out.push(c),
         }
     }
-    raw
+    out
+}
+
+/// A `%` string with each `%s`, `%d` or `%(name)s` field a [`RUNTIME_PART`]; `%%` stays `%`.
+fn percent_fields(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek() {
+            Some('%') => {
+                chars.next();
+                out.push('%');
+            }
+            Some(_) => {
+                if chars.peek() == Some(&'(') {
+                    for inner in chars.by_ref() {
+                        if inner == ')' {
+                            break;
+                        }
+                    }
+                }
+                // Flags, width and precision, then the conversion letter.
+                while chars.peek().is_some_and(|n| !n.is_ascii_alphabetic()) {
+                    chars.next();
+                }
+                chars.next();
+                out.push(RUNTIME_PART);
+            }
+            None => out.push('%'),
+        }
+    }
+    out
+}
+
+/// Whether `node` is a `+` expression.
+fn is_plus(node: Node<'_>, source: &str) -> bool {
+    node.kind() == "binary_operator"
+        && node
+            .child_by_field_name("operator")
+            .is_some_and(|o| text(o, source) == "+")
+}
+
+/// The `+` expression `node` is an operand of, through parentheses.
+fn plus_parent<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
+    let mut current = node;
+    loop {
+        let parent = current.parent()?;
+        if parent.kind() == "parenthesized_expression" {
+            current = parent;
+            continue;
+        }
+        return is_plus(parent, source).then_some(parent);
+    }
+}
+
+/// The function, lambda or class whose own scope holds `node`, or `None` at module level.
+fn enclosing_scope(node: Node<'_>) -> Option<Node<'_>> {
+    let mut current = node.parent();
+    while let Some(n) = current {
+        if matches!(
+            n.kind(),
+            "function_definition" | "lambda" | "class_definition"
+        ) {
+            return Some(n);
+        }
+        current = n.parent();
+    }
+    None
 }
 
 /// The outermost expression that builds a URL from `node`.
@@ -512,13 +751,38 @@ fn climb<'t>(mut node: Node<'t>, source: &str) -> Node<'t> {
     node
 }
 
-/// Whether an identifier is written rather than read (the target of an assignment).
-fn is_written(node: Node<'_>) -> bool {
-    node.parent().is_some_and(|p| {
-        matches!(p.kind(), "assignment" | "augmented_assignment")
-            && p.child_by_field_name("left")
-                .is_some_and(|l| l.id() == node.id())
-    })
+/// Whether an identifier reads a variable: not the target of an assignment, a keyword argument's
+/// name, an attribute's name, a parameter, the name a `def` or `class` binds or a name in an
+/// import, `global` or `nonlocal` statement.
+fn is_read(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let is_field = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == node.id())
+    };
+    match parent.kind() {
+        "assignment" | "augmented_assignment" => !is_field("left"),
+        "keyword_argument"
+        | "default_parameter"
+        | "typed_default_parameter"
+        | "function_definition"
+        | "class_definition" => !is_field("name"),
+        "attribute" => !is_field("attribute"),
+        "parameters"
+        | "lambda_parameters"
+        | "typed_parameter"
+        | "list_splat_pattern"
+        | "dictionary_splat_pattern"
+        | "dotted_name"
+        | "aliased_import"
+        | "import_from_statement"
+        | "global_statement"
+        | "nonlocal_statement" => false,
+        _ => true,
+    }
 }
 
 /// A callee as its base name and the attribute names after it.
