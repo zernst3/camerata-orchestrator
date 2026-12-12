@@ -1,0 +1,9 @@
+# The catalog desk's privacy page fetches its notice at run time, so it cannot be read for a
+# mention: not determined at the call, never a finding (#727).
+id = "privacy-notice-page-without-text-undetermined"
+issue = 727
+rule_id = "AI-APP-PRIVACY-NOTICE-NAMES-AI-1"
+file = "catalog-desk/app/api/describe/route.ts"
+marker = "planted: privacy-notice-page-without-text-undetermined"
+expect = "not determined"
+reason = "holds no notice text"

@@ -1,0 +1,8 @@
+# A privacy notice that names no model provider and no AI use, while the support desk route
+# sends customer_email to a model (#727). The finding is at the notice's first line.
+id = "privacy-notice-no-ai-mention"
+issue = 727
+rule_id = "AI-APP-PRIVACY-NOTICE-NAMES-AI-1"
+file = "support-desk/legal/privacy.html"
+marker = "planted: privacy-notice-no-ai-mention"
+expect = "finding"

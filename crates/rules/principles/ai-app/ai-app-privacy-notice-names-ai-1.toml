@@ -1,0 +1,68 @@
+id = "AI-APP-PRIVACY-NOTICE-NAMES-AI-1"
+version = 1
+title = "Where personal data reaches a model provider, the privacy notice in the code mentions AI or names the provider"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+# Severity, from #727: a notice gap, not an exploit, and the check reads for a mention only, so
+# it ships at medium.
+min_severity = "medium"
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "A deterministic keyword check, never a model judgment and never a reading of the notice for meaning. It applies where the AI surface map shows inputs whose names suggest personal data (a name hint such as customer_email, never a claim) reaching a model call. A privacy notice is found by its path: a page or text file named privacy, privacy policy, privacy notice or privacy statement, or a page file in a folder of that name; a terms of service or terms of use page is read only where no privacy page is found. Each call is held to the notices under the nearest folder above it that holds any, so in a repository of several apps each call is held to its own app's notice. The notice passes when it names a model provider from a reviewed list (such as OpenAI, Anthropic, Claude, Gemini or Mistral), names the provider the code calls or uses an AI term (AI in capitals, artificial intelligence, machine learning, language model, LLM, generative or chatbot) as a whole word. A notice that does neither is a finding at its first line, citing every call it covers and the names of the hinted inputs. Not determined, with the reason, in the coverage statement and never a finding: no notice found in the repository (it may live on a website or in a document outside the code), a notice page that holds no notice text because it loads the notice from elsewhere, or a call whose inputs the map has not fully traced. A notice in another repository is not read. Test code, fixtures and vendored code are not the app's notice. This is not legal advice: a mention is not proof the notice says enough, and the remediation asks counsel to review the notice."
+
+# Source note: Names personal data among the sensitive information a model application discloses, and recommends clear policies about how user data is used.
+[[sources]]
+url = "https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/"
+title = "OWASP Top 10 for LLM Applications: LLM02:2025 Sensitive Information Disclosure"
+
+# Source note: Article 13(1)(e) requires the controller to give the recipients or categories of recipients of the personal data when it collects them from the person.
+[[sources]]
+url = "https://gdpr-info.eu/art-13-gdpr/"
+title = "GDPR Article 13: Information to be provided where personal data are collected from the data subject (recipients or categories of recipients)"
+
+# Source note: Article 14(1)(e) requires the same where the personal data are not obtained from the person.
+[[sources]]
+url = "https://gdpr-info.eu/art-14-gdpr/"
+title = "GDPR Article 14: Information to be provided where personal data have not been obtained from the data subject (recipients or categories of recipients)"
+
+# Source note: The California Attorney General's CCPA page: consumers may know what personal information a business collects and the categories of third parties it discloses it to, and businesses give a notice at collection.
+[[sources]]
+url = "https://oag.ca.gov/privacy/ccpa"
+title = "California Attorney General: California Consumer Privacy Act (right to know and notice at collection)"
+
+[decision]
+question = "Where the app sends personal data to a model provider, does the privacy notice in the code mention AI or name the provider?"
+default = "the-notice-names-ai-recipients"
+why = """
+When an app sends its users' personal data to a model provider, that provider receives the data,
+and privacy laws such as the GDPR (articles 13 and 14) and the CCPA expect the privacy notice to
+say who receives personal data or which categories of recipients do. Apps that added an AI feature
+after their notice was written often never updated it, so the notice lists the hosting company and
+the email service but not the model provider that now reads support tickets or customer records.
+A notice that names neither AI nor a model provider is a strong sign it was not updated. Whether
+the wording is enough is a legal question for counsel, not for a code inspection.
+"""
+
+[[option]]
+id = "the-notice-names-ai-recipients"
+label = "The privacy notice names the model providers that receive personal data"
+directive = "Where the app sends personal data to a model provider, the privacy notice says so: it names the provider (or the category, AI or model providers) among the recipients of personal data and says what the provider receives it for."
+remediation = """
+Update the privacy notice at `<path>` to say that the app sends personal data to a model provider:
+name the provider or the category of recipient, what data it receives and why. Have counsel review
+the notice, since this inspection only checks for a mention and is not legal advice. Verify by
+re-running the inspection: the notice no longer appears under this rule.
+"""
+effort = "low"
+why = "Users learn who receives their data, and the notice keeps up with the AI features the app added."
+
+[[option]]
+id = "the-notice-does-not-mention-ai"
+violates = true
+label = "The privacy notice says nothing of AI while personal data reaches a model"
+directive = "The app sends inputs whose names suggest personal data to a model provider, and the privacy notice in the code names no model provider and uses no AI term."
+why = "Users are not told that a model provider receives their personal data."

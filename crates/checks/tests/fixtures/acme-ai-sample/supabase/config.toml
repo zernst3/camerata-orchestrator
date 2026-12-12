@@ -1,0 +1,9 @@
+# Made-up Supabase project config for the acme-ai-sample edge functions (#726).
+project_id = "acme-ai-sample"
+
+[functions.ask-anyone]
+# Switched off so the demo answers anyone, with nothing in its place.
+verify_jwt = false
+
+[functions.ask-member]
+verify_jwt = true

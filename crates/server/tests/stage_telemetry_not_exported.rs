@@ -137,6 +137,12 @@ fn recording_stage_telemetry_changes_nothing_in_the_client_export() {
         findings_with, findings_without,
         "json/inspection.json changed"
     );
+    // The cover names the commit this build was made from (`engine_commit`), a 40-character hex
+    // string that holds a planted figure such as `6544` for some commits. It is the build's, not
+    // the run's, and the equality above already holds it apart from the telemetry, so it is set
+    // aside before the planted figures are looked for, never the figures themselves.
+    let report_with = without_build_commit(&report_with);
+    let findings_with = without_build_commit(&findings_with);
     for term in [
         "stage_telemetry",
         "ai_key",
@@ -231,5 +237,13 @@ fn recording_the_efficiency_set_and_a_cost_cap_changes_nothing_in_the_client_exp
             !report_with.contains(term) && !findings_with.contains(term),
             "`{term}` leaked into the client export"
         );
+    }
+}
+
+/// `text` with the build's commit replaced by a placeholder (see the first test).
+fn without_build_commit(text: &str) -> String {
+    match camerata_server::ENGINE_COMMIT {
+        Some(commit) if !commit.is_empty() => text.replace(commit, "<build commit>"),
+        _ => text.to_string(),
     }
 }
