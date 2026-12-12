@@ -21,19 +21,11 @@ use super::ToolEnv;
 use crate::tool_provisioning::{self, ProvisionError};
 
 /// The folder under the tooling folder that changed installs are moved into.
-pub const CHANGED_DIR: &str = "changed";
+pub use camerata_api_types::tool_reinstall::CHANGED_DIR;
 
 /// The tools a reinstall accepts, by the name the refusal sentence gives them, in the order a
 /// list of them is shown.
-pub const REINSTALLABLE_TOOLS: [&str; 7] = [
-    "ruff",
-    "node",
-    "eslint",
-    "python",
-    "semgrep",
-    "osv-scanner",
-    "typst",
-];
+pub use camerata_api_types::tool_reinstall::TOOLS as REINSTALLABLE_TOOLS;
 
 /// A finished reinstall.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,13 +40,7 @@ pub struct Reinstalled {
 impl Reinstalled {
     /// The one sentence the app and the command line show.
     pub fn sentence(&self) -> String {
-        match &self.kept_at {
-            Some(kept) => format!(
-                "{} was installed again. The changed copy is kept at {kept}; you may delete it.",
-                self.tool
-            ),
-            None => format!("{} was installed again.", self.tool),
-        }
+        camerata_api_types::tool_reinstall::reinstalled_sentence(self.tool, self.kept_at.as_deref())
     }
 }
 
@@ -126,7 +112,7 @@ pub async fn reinstall_tool(env: &ToolEnv, tool: &str) -> Result<Reinstalled, Re
 }
 
 /// The component a reinstall of `tool` provisions.
-fn component_named(tool: &str) -> Option<Component> {
+pub(super) fn component_named(tool: &str) -> Option<Component> {
     [
         Component::Ruff,
         Component::Node,

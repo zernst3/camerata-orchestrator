@@ -424,6 +424,12 @@ async fn the_rules_of_a_refused_tool_are_not_assessed_and_the_tool_is_a_failed_p
         failed[0].reason,
         format!("commodity taint pass failed: {sentence}")
     );
+    // The app reads the tool back out of the reason for its "Reinstall <tool>" button (#1115):
+    // the CPython semgrep runs on is what changed, so the button reinstalls python.
+    assert_eq!(
+        camerata_api_types::tool_reinstall::refused_tool(&failed[0].reason),
+        Some("python")
+    );
     assert_eq!(
         crate::run_store::PartKind::of_pass_name(&failed[0].pass),
         crate::run_store::PartKind::Tools,

@@ -893,6 +893,12 @@ async fn a_changed_install_refuses_the_inspection_before_it_starts_with_the_sent
         let line =
             format!("this inspection did not start: {refusal}. Nothing was sent to a model.");
         assert!(!line.contains(".."), "{line}");
+        // The app reads the tool back out of this line for its "Reinstall ruff" button (#1115).
+        assert_eq!(
+            camerata_api_types::tool_reinstall::refused_tool(&line),
+            Some("ruff"),
+            "{line}"
+        );
     }
 }
 

@@ -230,3 +230,11 @@ async fn a_tool_that_is_not_pinned_is_refused_by_name() {
     );
     assert!(kept_copies(tools.tooling()).is_empty());
 }
+
+#[test]
+fn every_tool_a_refusal_can_name_is_one_a_reinstall_accepts() {
+    for tool in super::reinstall::REINSTALLABLE_TOOLS {
+        let component = super::reinstall::component_named(tool).expect(tool);
+        assert_eq!(component.name(), tool);
+    }
+}

@@ -42,6 +42,8 @@ pub(in crate::cockpit) fn ScanJobFailedBanner(
                             if let Some(hint) = kind.hint() {
                                 p { class: "onboard-gate-hint", "{hint}" }
                             }
+                            // A tool whose install changed (#709): its way out (#1115).
+                            ReinstallToolButton { id: "job-failed-reinstall".to_string(), text: msg.clone() }
                             if let Some(file) = show {
                                 button {
                                     id: "{RULE_FILE_SHOW_ID}",
@@ -263,6 +265,20 @@ pub(in crate::cockpit) fn job_progress_label_for(
     }
 }
 
+/// Each tool a changed-install refusal names among `failed`, once, with the first reason that
+/// names it, in the order the parts are listed.
+fn refused_tools(failed: &[FailedPassView]) -> Vec<(&'static str, String)> {
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    for f in failed {
+        if let Some(tool) = camerata_api_types::tool_reinstall::refused_tool(&f.reason) {
+            if !out.iter().any(|(seen, _)| *seen == tool) {
+                out.push((tool, f.reason.clone()));
+            }
+        }
+    }
+    out
+}
+
 /// The INCOMPLETE banner: renders whenever any pass or stage failed or did not run (a spend
 /// limit stop, a failed pass, a skipped stage) and nothing otherwise. Before this the desktop
 /// app showed no failed pass of any cause, so an incomplete scan read as a clean one.
@@ -350,6 +366,15 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                                 }
                             }
                         }
+                    }
+                }
+                // A tools part a changed install failed (#709): one button per tool (#1115). The
+                // resume below then runs the part again on the fresh install.
+                for (tool , reason) in refused_tools(&failed_passes) {
+                    ReinstallToolButton {
+                        key: "{tool}",
+                        id: format!("failed-part-reinstall-{tool}"),
+                        text: reason,
                     }
                 }
                 button {

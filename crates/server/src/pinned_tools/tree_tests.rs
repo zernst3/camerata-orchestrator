@@ -221,6 +221,11 @@ async fn a_changed_typst_tree_refuses_the_pdf_with_the_sentence() {
             named(&tools, Artifact::Typst, &rel)
         )
     );
+    // The refused export's message is this sentence; the app offers "Reinstall typst" (#1115).
+    assert_eq!(
+        camerata_api_types::tool_reinstall::refused_tool(&err),
+        Some("typst")
+    );
 }
 
 #[tokio::test]

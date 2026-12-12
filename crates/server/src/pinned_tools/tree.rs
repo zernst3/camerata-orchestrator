@@ -80,18 +80,11 @@ impl TreeDifference {
     /// The one sentence `tool` is refused with: the tool and the file, never the file's
     /// contents.
     pub fn refusal(&self, tool: &str) -> String {
-        let file = &self.file;
+        use camerata_api_types::tool_reinstall as sentence;
         match self.change {
-            TreeChange::Missing => {
-                format!("{tool} was not run because {file} is missing from its install.")
-            }
-            TreeChange::Added => format!(
-                "{tool} was not run because {file} was added to its install after Camerata \
-                 installed it."
-            ),
-            TreeChange::Changed => format!(
-                "{tool} was not run because {file} was changed after Camerata installed it."
-            ),
+            TreeChange::Missing => sentence::missing_sentence(tool, &self.file),
+            TreeChange::Added => sentence::added_sentence(tool, &self.file),
+            TreeChange::Changed => sentence::changed_sentence(tool, &self.file),
         }
     }
 }

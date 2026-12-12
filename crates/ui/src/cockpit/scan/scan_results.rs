@@ -1291,6 +1291,20 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             span { class: "scan-coverage-note-msg", " — {note.message}" }
                         }
                     }
+                    // A tool a changed install kept from running (#709), the dependency audit's
+                    // osv-scanner among them: one button per tool (#1115).
+                    for (i , note) in report.coverage_notes.iter().enumerate() {
+                        if report.coverage_notes[..i].iter().all(|earlier| {
+                            camerata_api_types::tool_reinstall::refused_tool(&earlier.message)
+                                != camerata_api_types::tool_reinstall::refused_tool(&note.message)
+                        }) {
+                            ReinstallToolButton {
+                                key: "{i}",
+                                id: format!("coverage-note-reinstall-{i}"),
+                                text: note.message.clone(),
+                            }
+                        }
+                    }
                 }
             }
 
