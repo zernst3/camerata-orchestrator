@@ -14,7 +14,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::ai_audit::agent_finder::{AgentRun, FollowUp, PieceAgent, PieceLimits, Room};
-use crate::cockpit_stop_resume_tests::{on_big_stacks, request, rig, StandIn};
+use crate::cockpit_stop_resume_tests::{on_runtime_workers, request, rig, StandIn};
 use crate::{start_audit_job, AppState, AuditJobOptions};
 
 /// The stall warning's threshold in the live scan view (`scan_results.rs`): two minutes.
@@ -103,7 +103,7 @@ impl PieceAgent for QuietTurns {
 #[test]
 #[serial_test::serial(process_env)]
 fn the_agent_finders_turns_keep_the_scan_job_active() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "the_agent_finders_turns_keep_the_scan_job_active",
         ) {
@@ -147,7 +147,7 @@ fn the_agent_finders_turns_keep_the_scan_job_active() {
 #[test]
 #[serial_test::serial(process_env)]
 fn the_usage_meter_and_the_scans_own_spend_show_the_same_figure() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "the_usage_meter_and_the_scans_own_spend_show_the_same_figure",
         ) {
@@ -213,7 +213,7 @@ fn the_usage_meter_and_the_scans_own_spend_show_the_same_figure() {
 #[test]
 #[serial_test::serial(process_env)]
 fn the_job_reads_done_only_once_its_run_has_let_go_of_the_folder() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for(
             "the_job_reads_done_only_once_its_run_has_let_go_of_the_folder",
         ) {
