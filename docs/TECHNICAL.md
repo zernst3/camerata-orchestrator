@@ -692,7 +692,17 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   one run of two read as one character). Up to `MAX_PLACEHOLDER_RUNS` (6) runs and
   `MAX_READINGS` (16,384) readings are read every way (six runs of up to two characters each
   always fit); a name with more runs, or with runs long enough to need more readings, cannot be
-  read every way and fails closed as `UnsureLookAlike`. **camelCase (#1004).** `split_camel` puts a `-` at every camelCase
+  read every way and fails closed as `UnsureLookAlike`. **Qualifier and environment words
+  (review round 2 on PR 1015, #1026, #1063).** `names::completes_a_word` reads a kept run as the
+  letters of a watched word, a `KEY_QUALIFIERS` word or an `ENVIRONMENT_WORDS` name
+  (`completing_words`) wherever it fits a window of that word, and asks the rules about the name
+  so read: `secrets-pr\u{13A4}d.js`, `token-pr\u{13A4}d.js`, `secrets-stagi\u{13C1}g.js` and
+  `secrets-\u{13A2}a.js` are `UnsureLookAlike`. Only a completion a rule meets counts, so a short
+  Cyrillic name whose unreadable letter could spell `qa` and `token_s\u{13AC}ssion.py` (a word
+  after the key word) are copied. A folder whose rules give only a weaker rule, or none, is
+  `UnsureLookAlike` when a reading or such a completion makes it a strong-rule folder
+  (`hides_a_strong_folder_rule`: `secrets-pr\u{13A4}d/` leaves out its source files too, while
+  `secret-st\u{13A4}re/` keeps the weaker rule). **camelCase (#1004).** `split_camel` puts a `-` at every camelCase
   word boundary before the fold (a lower-case letter or digit before an upper-case one, or the
   last capital of an acronym before a lower-case word; characters that show nothing are skipped
   when the neighbours are read), and `folded_readings` gives the rules both the name as it is and
@@ -704,12 +714,26 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   (`AuthTokenService.ts` is `QualifiedKeyOrTokenName`, `localStorageKeys.ts` is
   `UnsureKeyOrTokenName`), accepted on review round 1 of PR 1015. `names::words` splits on every ASCII character that is not a letter
   or digit, and `meaningful_words` drops `COPY_MARKER_WORDS` (`copy`, `bak`, `backup`, `old`,
-  `orig`, `tmp`, `swp`) and words of digits at the end. On the folded name: `EnvFile` is `.env`
+  `orig`, `tmp`, `swp`) and words of digits at the end. **Digits (#1026).** Every check of a
+  word against `SECRET_WORDS`, `KEY_OR_TOKEN_WORDS`, `KEY_QUALIFIERS`, `QUALIFIED_WORDS` or
+  `KEY_FOLDER_WORDS` goes through `names::is_one_of`, which reads the word without the digits
+  joined to its end (`base_word`; a word of digits only is kept), and a joined qualifier may carry
+  digits before the key word (`is_joined_qualified_word`): `api_key2.txt` and `token2.txt` are
+  `KeyOrTokenNamedFile`, `api_key2.py` and `oauth2_token.py` are `QualifiedKeyOrTokenName`,
+  `prod-secrets2.js` is `SeparatedSecretName`, and the folder `secrets2` is a `SecretFolder`
+  (pinned as the weaker rule before #1026). `key2value.txt`, `monkey2.txt` and `token2.rs` are
+  copied. The exact-name rules (`.env`, `.envrc`, `SSH_KEY_NAMES`) read a joined digit as part of
+  the name, as pinned on PR 949, so `id_rsa2.md`, `.envrc2.md` and `prod.env2` are copied. On the
+  folded name: `EnvFile` is `.env`
   followed by the end or a character that is not a letter or digit (`is_name_with_suffix`:
   `.env-production`, `.env~`, `.env copy`; `.envoy.yml` is copied), and since #1004 direnv's
   `.envrc` the same way (`.envrc.local`) and any name with the `env` extension (`prod.env`,
-  `app.env`; checked last, so `secret.env` keeps `SecretNamedFile`; a dotted `env` part that is
-  not the extension is not read, so `README.env.md` is copied); `SSH_KEY_NAMES` widens
+  `app.env`; checked last, so `secret.env` keeps `SecretNamedFile`); since #1026
+  `is_dotted_env_name` also reads a part after a dot that is `env` followed only by words of
+  `ENVIRONMENT_WORDS` or `COPY_MARKER_WORDS` and numbers, after any separator (`prod.env.bak`,
+  `prod.env~`, `app.env.local`, `app.env.production`, `prod.env (1)`, `app.env-staging`), while
+  any other word after it keeps the name copied (`README.env.md`, `app.env.example`,
+  `config.env.ts`); `SSH_KEY_NAMES` widens
   `SshKey` to `id_dsa`, `id_ecdsa` and the `_sk` forms, each also with such a suffix
   (`id_rsa.bak`, `id_ed25519_work`), unless the name ends in `.pub`. `credential` counts as
   `credentials` in the `CredentialsFile` and `UnsureSecretName` checks and in `SECRET_WORDS`
@@ -726,7 +750,9 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   environment word, it is `UnsureKeyOrTokenName` (`prod.token.js`, `prod-token.js`; `token.rs` and
   `cache_key.rs` are copied). **Qualifiers (#1004).** On a source file, a word of `KEY_QUALIFIERS`
   (`api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service`, `account`) right before `key`, `keys`, `token` or `tokens` within one dotted part of
+  `service`, `account`, and since the product owner's ruling on #1026 `secret`, `ssh`, `jwt`,
+  `client`, `session` and `oauth`: `secret_key.py`, `secretKey.js`, `api_secret_key.py`,
+  `ssh_key.py`, `jwt_key.ts`, `client_token.js`, `session_token.py`, `oauth_token.py`) right before `key`, `keys`, `token` or `tokens` within one dotted part of
   the stem, or joined to it as one word, is `QualifiedKeyOrTokenName`, unsure
   (`qualified_key_or_token_name`: `api_key.py`, `access_token.js`, `private-key.ts`,
   `authtoken.js`, `apiKey.ts`, `api_key.service.ts`). A qualifier after the word or in another
@@ -774,7 +800,18 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   tail) never cuts the "likely broke" sentence, the opt-in or the phase's own output, however many
   files the folder rule left out (review round 1 on PR 1015). On the rerun `opted_in` lists every
   file let back in. Lockfiles are not on the list, and a manifest below a strong `SecretFolder`
-  (`crates/secrets/Cargo.toml`) gets no note. Grounding keeps its own, wider list out of prompts
+  (`crates/secrets/Cargo.toml`) gets no note. **A left-out source file (#1026).** Each qualifier
+  word adds false refusals (`client` and `session` most of all: `session_token.py` is often
+  ordinary code), which the product owner accepted only with the same remedy: when a phase fails
+  and the copy left out any file with a source code extension (`copy::is_source_file`, by any
+  rule, a folder rule included), `ContainerRunRecord::source_break_note` says "The <phase> likely
+  broke because the container's copy left out source code: ..." ("source files" for more than
+  one), names every such file and the opt-in (`opt_in_files`, "and run again"); `check()` keeps
+  the full note, redacted, in `ContainerRunRecord::source_break_note`, and pushes
+  `source_break_summary` (at most 20 files named, then "and N more, all named in the run record")
+  to the diagnostics and the log after the manifest note, bounded the same way. A failure with no
+  source file left out gets no such note (`api_key2.txt` is named in the left-out lines, not
+  blamed). Grounding keeps its own, wider list out of prompts
   (`grounding.rs`). Links are copied as links and never followed, so a link to a file outside the
   worktree copies nothing of it. The copy carries a marker file (`.camerata-copy-check`).
 - **The `run` arguments** (`container_runner/command.rs`, pure). `run --rm --name <unique>
@@ -1544,12 +1581,27 @@ inspection spend limit stay; every other row travels, the Loop guard included.
   overwrite. An older file that still carries any effort setting (#993) sets `effort_left_out`,
   and the summary ends with "Effort settings were not brought in: this machine's effort settings
   apply." (`EFFORT_NOT_IMPORTED`); the effort settings themselves are never read. The Projects
-  page toast is `projects_home::imported_toast`, built from `ImportedLimits::summary()`. Tests
+  page toast is `projects_home::imported_toast`, built from `ImportedLimits::summary()`. Its life is
+  `projects_home::imported_toast_life` (#1010): an overwrite whose `brought_in` is not empty is
+  pushed with `ToastLife::UntilDismissed`, so the changed-limits list stays until the operator
+  presses its dismiss control; every other import toast is `ToastLife::Timed`. Tests
   for #993: the routes (`project_limits_travel_tests.rs`), the real Import button against a stub
   answer (`project_home_tests.rs`, `an_import_of_a_file_with_effort_says_this_machines_effort_
   applies`) and the whole app (`clickthrough/project_import_limits.rs`: the export carries no
   effort field, and an older file with `tier_effort` overwrites the project, shows the line and
   leaves Settings' effort as it was).
+
+**Toast life (#1010).** `crate::toast::Toast` carries a `ToastLife`. `push_toast` pushes a
+`Timed` toast, which closes on the shared timer (`CAMERATA_UI_TOAST_SECS`, default 10 seconds) or
+on dismiss, as every toast did before. `push_toast_with(list, kind, message,
+ToastLife::UntilDismissed)` pushes one that waits for a dismiss: `ToastCard` starts no timer for
+it, and only its dismiss control closes it. That control is a `<button type="button">` with `aria-label="Dismiss"`, so it is
+in the tab order and Enter or Space presses it. When more than six toasts are up, the oldest
+`Timed` toast is dropped first; an `UntilDismissed` one goes only when every toast up waits for a
+dismiss. Use it for a toast that carries a list a person must read, not for a status line.
+The host (`ToastHost`, always mounted) is a polite live region, `aria-live="polite"` with
+`aria-relevant="additions"`, so a screen reader announces each new card once; it is not
+`role="status"`, whose implicit `aria-atomic` would re-read the whole stack on every change.
 
 **Read at run start, never mid-run.** A run calls `Project::limits()` once, when it starts, and
 keeps the value. A setting saved while a run is going applies from the next run start.
@@ -1592,13 +1644,13 @@ keeps the value. A setting saved while a run is going applies from the next run 
   (`scan_max_tokens`, `alternatives_max_tokens`, `fix_max_tokens`, `calibration_max_tokens`, the
   group review caps and `regen_call_max_tokens_at`). The stage telemetry records each call's
   effort when the call returns, inside the run, so the report's Model stages names the effort it
-  was sent at. Outside a run (the pre-flight estimate, `camerata inspect`, a recheck of a saved
+  was sent at. Outside a run (`camerata inspect`, which has no project, and a recheck of a saved
   run) each stage uses its default: a recheck never reads the project's current efforts. What a
   run records is the count of calls per sent effort in each stage's usage (`StageUsage::efforts`),
   not the setting, and the one stage a recheck asks again (the clone check) has no effort setting,
   so there is nothing to reuse (the PO ruling on rechecks). The Scan passes effort row says it
-  goes with that stage when #526 removes it. The pre-flight estimate does not price effort today, so a
-  saved effort leaves the estimate unchanged.
+  goes with that stage when #526 removes it. The pre-flight estimate prices each stage at the effort
+  the run will use (#866, "Each stage at its effort" in section 6j).
 
 **Fail closed.** An unknown key, a value that is not a whole number or one outside its bounds is
 refused with a `LimitError` whose sentence names the setting and says where to fix it. The run
@@ -3289,18 +3341,19 @@ picks it up automatically (it runs the repo's lint/test), layer 4 runs the same 
 PR (catching non-Camerata changes too). See
 `docs/decisions/2026-06-22_ci_wiring_both_layers_and_layer2_bootstrap_bypass.md`.
 
-### Stack budget of the two scan paths (#738)
+### Stack budget of the scan paths (#738, #991)
 
 The command line (`camerata inspect`, `run_inspect_pipeline_as`) and the app's scan job
 (`start_audit_job`) run the same stages as one chain of futures, and the parsers that read client
 files run synchronously inside it: `syn` reads every Rust file in the AI audit
 (`camerata_checks::arch_checker::ledger_detector_rule_ids_for_repo`), on whatever stack is polling
-the chain. A stack overflow aborts the process. The app job runs on a tokio runtime worker, whose
-stack is 2 MiB; the command line runs on its main thread (8 MiB), and its tests pin it to 2 MiB.
+the chain. A stack overflow aborts the process. The app job runs on a
+tokio runtime worker, whose stack is 2 MiB; the command line runs on its main thread (8 MiB), and
+its tests pin it to 2 MiB.
 
 In a debug build a future held by value inside another keeps a slot the size of the inner future
 in the poll frame of every future around it, so the stages are boxed from the inside out
-(`Box::pin`), the same way on both paths:
+(`Box::pin`), the same way on every path:
 
 - **The job body.** The app's job body is held by the panic guard
   (`run_job_body_with_panic_guard`), the carried agent override and the stage efforts. Before it
@@ -3308,19 +3361,116 @@ in the poll frame of every future around it, so the stages are boxed from the in
   job needed about 1.8 MB, and a Rust file nested 24 braces deep (the nesting guard lets `syn` read
   64; `syn` costs about 22 KB of stack per level in a debug build) overflowed the worker. The
   command line read the same file 48 deep. Boxed, the job fits a 1 MiB worker and reads the file
-  64 deep on a 2 MiB one.
+  64 deep on a 2 MiB one. (The synchronous route, `POST /api/onboard/audit`, was boxed the same
+  way for #991 before #829 removed it: unboxed, it overflowed a 2 MiB worker on a file 48 braces
+  deep.)
 - **The deterministic stages.** `merge_scan_preview`, `run_runtime_audit`, the dependency audit
   (`run_dep_audit_listed` on the command line, `run_dep_audit_bounded` in the app) and
-  `enrich_dependency_findings` are awaited through `Box::pin` on both paths, so neither path's
+  `enrich_dependency_findings` are awaited through `Box::pin` on every path, so no path's
   pipeline future carries a stage's state by value. `crates/server/tests/stage_boxing_parity.rs`
-  holds every call site of the four to it.
+  holds every call site of the four to it, on the command line and in the job.
+- **Resume.** "Run what remains" (`POST /api/inspections/:id/resume`, `run_resume_start`) and a
+  restart start the same job body through `start_audit_job`, so they are boxed exactly as a fresh
+  job.
 
 Two 2 MiB tests pin the stack, both on the same deep file
 (`camerata_server::test_support::deep_nesting`, 32 levels of braces): the command line's
 `saved_report::the_reload_and_render_fit_the_default_thread_stack` (a run, the reload of its
 saved report and the export rendered from it, on a 2 MiB thread) and the app's
 `app_job_stack_tests::an_app_inspection_of_a_deeply_nested_file_fits_a_runtime_workers_two_mib_stack`
-(a whole app inspection on a runtime whose workers have 2 MiB). Neither raises a stack size.
+(a whole app inspection on a runtime whose workers have 2 MiB). The stop and resume, pre-flight plan and restart tests
+(`cockpit_stop_resume_tests`, `app_preflight_plan_tests`, `restart_spend_tests`) run on 2 MiB
+workers too (`cockpit_stop_resume_tests::on_runtime_workers`). None raises a stack size.
+
+### The TOML depth check (#990)
+
+`syn` reads a Rust file only behind the nesting guard (`camerata_checks::extract::nesting`). The
+`toml` parser (0.8, through `toml_edit`) had no such check in front of it, and it recurses once per
+level of inline array or table nesting and once per part of a table header or dotted key. Its own
+recursion limit (128) is far past a 2 MiB stack in a debug build: on a fresh 2 MiB thread it
+overflows at about 106 nested inline arrays and 96 inline tables (about 19 to 21 KB a level; a
+header or dotted key part costs about 7 KB). Inside a scan the parse runs under every poll frame
+of the path, so a hostile manifest in a scanned repository (a `Cargo.toml` with
+`deep = [[[...]]]` 120 deep) aborted the inspection: stack detection's parse of the manifest
+overflowed the runtime worker.
+
+`camerata_ai_detect::toml_guard` is the check. `toml_depth` measures the nesting in one linear
+pass with a constant call stack (a heap stack of open brackets): how many tables and arrays hold
+the deepest value, each header part, each dotted key part before the last and each inline array or
+table counting one level, comments and strings skipped, and a leading UTF-8 byte order mark
+skipped as the parser skips it (so a header on the first line is still counted). `parse_table` and `from_str` refuse a text
+past `MAX_TOML_NESTING` (32) before the parser sees it (`TomlReadError::TooDeep`). Every level
+counts the same, so 32 levels cost at most about 700 KB of stack, the budget the scan path tests
+prove for a Rust file 32 braces deep; a real `Cargo.toml` or `pyproject.toml` nests five to seven.
+It lives in `camerata-ai-detect`, the lowest crate that parses a scanned repository's TOML, and
+`camerata_checks::extract::nesting` re-exports it beside the other guards.
+
+Every `toml` parse of a scanned repository's file goes through it: stack detection
+(`camerata_ai_detect`: `Cargo.toml`, `pyproject.toml`), the dead code checker's entry points
+(`Cargo.toml`, `pyproject.toml`), `supabase/config.toml`, `.camerata/architecture.toml` and
+`.camerata/checks.toml`, the importer search's crate names (`resolver::cargo_crates`:
+`Cargo.toml`, #1003), the dependency scope (`dep_scope`: `Cargo.toml` and `Cargo.lock`) and the
+runtime audit (`pyproject.toml`, `poetry.lock`, `uv.lock`, `Pipfile`).
+`crates/server/tests/toml_depth_guard_parity.rs` holds those files to it: outside their tests,
+no direct call of the `toml` parser. Each fails closed on a refusal: a manifest that cannot be
+read safely gives no entry points, no AI signal and no declared runtime, makes the
+dependency scope of its lockfile unknown, and is named by the importer search as a manifest it
+could not read ("nested more than 32 levels deep, too deep to read safely",
+`resolver::TOO_DEEP_TO_READ`); a config is a parse error.
+
+The file walk refuses the file by name (`AdmittedSink::admit`): an admitted `.toml` file
+(`files::is_toml_path`) past the limit is not read for the inspection, billed or counted, goes in
+`ExtractedRepo::skipped_too_deep` and is listed under Coverage as "nested more than 32 levels
+deep, too deep to read safely" (`SkipReason::TooDeeplyNested`, `files::too_deep_label`), and in the
+pre-start warning (`over_limit_files`) like a file with a long line. So no parser that reads the
+walk's files sees it. The secret-shaped floor rules still search its text
+(`ExtractedRepo::too_deep_contents`, `audit::audit_long_line_secrets`, pattern checks with no
+parser). The 2 MiB test
+`app_job_stack_tests::a_manifest_nested_past_the_toml_depth_limit_is_listed_not_read_on_two_mib_workers`
+runs a whole app inspection of a repository whose `Cargo.toml` nests 120 inline arrays (inside the
+`toml` crate's own limit, past where it overflows) on 2 MiB runtime workers; the guard's own test
+(`toml_guard::tests`) refuses 100,000 levels on a 2 MiB thread and parses the limit on one.
+
+The limit is proved on the scan path, not only on a fresh thread:
+`app_job_stack_tests::manifests_at_the_toml_depth_limit_are_read_on_two_mib_workers` runs a whole
+app inspection, on 2 MiB runtime workers, of a repository whose `Cargo.toml` and `pyproject.toml`
+each nest exactly 32 inline tables (the costliest shape), and both are read. That rig turns the
+dependency stages off, so
+`runtime_audit::tests::the_runtime_audit_reads_manifests_at_the_toml_depth_limit_on_two_mib_workers`
+runs the runtime audit on a 2 MiB worker over a `pyproject.toml`, `poetry.lock` and `Pipfile` at the
+limit.
+
+**TOML files read from disk by later stages.** The dependency scope reads `Cargo.lock` and the
+`Cargo.toml` files beside it, and the runtime audit reads `pyproject.toml`, `poetry.lock`, `uv.lock`
+and the `Pipfile` beside a Python lockfile, from disk, after the walk. A lockfile is noise to the
+walk, `uv.lock` a type nothing recognizes and `Pipfile` a type not inspected yet, so the walk does
+not admit them. Each is still named when it is too deep, by two channels:
+
+- **The walk** checks the files the stages read that it does not admit
+  (`files::DISK_READ_TOML_FILES`: `Cargo.lock`, `poetry.lock`, `uv.lock`, `Pipfile`) outside noise
+  folders. One past the limit goes in `ExtractedRepo::too_deep_on_disk` and is named with the same
+  reason in the pre-start warning, `camerata count` and Coverage. A `Pipfile` there is no longer
+  listed as a file whose declared versions are checked, which would not be true. A lockfile there
+  is still searched for secrets with the other lockfiles.
+- **The stages** name what they refuse themselves, for the files the walk never names (a
+  lockfile in a vendored or build folder, which osv-scanner is given and the runtime audit walks
+  to): `runtime_audit::detect::Detected::too_deep` (its version files and the siblings it opens,
+  through `SiblingReader::toml_beside`) folded in by `fold_runtime_audit`, and the files
+  `dep_scope::read_index` refuses, named by `settle_dependency_scopes`. Both go through
+  `ScanLedger::record_too_deep_read`, which names a file once (a file already named keeps its
+  row) and moves a file named as versions-only to the too-deep reason.
+
+A refused sibling is never read as absent. `SiblingReader::toml_beside` returns `TomlBeside`
+(`Parsed`, `TooDeep` or `Absent`), and `python_project_lists_django` counts a `pyproject.toml` or
+`Pipfile` refused for its depth as listing Django: the file was not read, so it cannot show that
+Django is not a direct dependency, and the framework beside it stays checked (fail closed; #990
+review round 2). Both siblings are always looked at, so each refused one is named.
+`runtime_audit::tests::a_pipfile_too_deep_to_read_keeps_django_checked` and
+`a_pyproject_too_deep_to_read_keeps_django_checked` hold it, with
+`a_readable_pipfile_without_django_still_excludes_it` as the control.
+
+A stage that does not run reads nothing and names nothing: with the dependency audit turned off,
+only the walk names these files.
 
 ---
 
@@ -7791,6 +7941,31 @@ same estimate the same way), the arithmetic in
   on the CLI backend, "not available";
 * the consensus and incremental notes, and the spend limit line.
 
+**Each stage at its effort (#866).** Every estimate built from the run estimate's arithmetic reads
+each inspection stage's effort from the same settings the run uses: the app's pre-flight
+(`preflight::new_run_preflight`, the job's saved `estimate_usd` and the agent finder's checkpoint
+plan), `POST /api/onboard/plan` (`--plan-only`'s route, which refuses with the setting's sentence
+when a saved limit cannot be read, as a run start does), the cockpit's estimate on the scan screen
+(`ProjectView::stage_efforts`, the same `Project::limits` check; a limit that cannot be read shows
+"Estimate not available." with its sentence) and, inside a run, the batch gate's fallback
+(`usage_meter::batch_estimate_usd`, through `ai_audit::run_efforts`). `PreflightInputs.efforts`
+and `RunFlags.efforts` (`camerata_ui_core::scan::RunEfforts`) carry them; `camerata inspect` has no
+project and prices the defaults. A stage set above its default may think more on every call, so
+each of its calls is priced with that extra output
+(`stage_effort::extra_thinking_tokens_per_call`): up to high, the difference between the thinking
+allowance at the set effort and at the default (`token_caps::thinking_allowance_tokens`: 2,000
+tokens at low, 4,000 at medium, 12,000 at high); above high (xhigh, max), the whole high
+allowance, the most a reply may think. The extra is added to that stage's output, at that stage's
+model and call count, in the expected figure, the "at most" ceiling and the token count, so a
+raised effort raises that stage's share only. A stage set at or below its default keeps its default
+share: a lower effort is not priced lower, so the figure errs high. The scan passes, resolution,
+calibration, group review, alternatives, detail regeneration and fix stages are priced this way;
+the rule fit judge is not in the figure at all (below). When a stage is raised, the pre-flight
+text names it: "stage efforts above their default, priced: Calibration at high". Tests:
+`ui-core/src/scan/stage_effort_tests.rs`
+(`a_higher_effort_raises_the_estimate_for_that_stage_only`), `preflight::wording` tests
+(`a_raised_stage_effort_raises_the_preflight_and_is_named`).
+
 **It can overestimate.** It prices a full scan, so a run with an earlier cache costs less ("a
 previous scan's cache exists; unchanged files reuse its findings, so this run can cost less"). With
 `terse_output` the detail step is an upper bound, and "rule routing by declared scope is not
@@ -7799,15 +7974,24 @@ calibration, group review, fix and (when a clone rule is selected) clone judge m
 price the duplicate check or the rule fit judge (section 6p: its calls are known only once the finder has named its findings; a recheck's `--dry-run` prints them). A model with no list price leaves its stage out of the figure, and the
 figure says so (the group review model is named when that happens).
 
-**The agent finder's estimate** is the token fit of section 6e (tokens per 1,000 counted lines and per
-piece, priced for the finder model, plus a figure per joints call, with a low and a high multiple). It is the finder stage alone: the group review, the fix stage,
-the rule fit judge and the duplicate check are extra. The cockpit shows it as a line under the estimate for each repo.
+**The agent finder's estimate** (#891) is the finder stage and the stages after it. The finder stage
+is the token fit of section 6e (tokens per 1,000 counted lines and per piece, priced for the finder
+model, plus a figure per joints call, with a low and a high multiple, the range applying to the
+finder stage alone). The group review and the fix stage (and the clone judge when a clone rule is
+selected) are priced by the engine finder's arithmetic over the same plan
+(`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the problems the run
+estimate expects for the files read (`estimated_sites`), at each stage's model and effort, at API
+prices. The agent finder writes each finding whole, so there is no calibration, alternatives or
+detail stage to price. The figure is their sum ("finder: agent. Estimated cost: about $T. The finder
+stage is about $F, most likely between $L and $H; the group review about $G, the fix stage about
+$X"), and the run saves it as `estimate_usd`. A stage whose model has no list price is named on its
+own line ("the group review model <id> has no known list price, so the group review is NOT in this
+figure", worded as the engine finder's text words it) and left out, never counted as $0. The rule fit judge and the duplicate check are not in the figure and the text
+says so: their calls are known only once the finder has named its findings. The cockpit shows the
+same figure (`agent_estimate_block`, `camerata_ui_core::scan::agent_later_stages` per repo, with
+the stages on a line of their own: "Finder stage about $F, group review about $G, fix stage about
+$X."); a repository whose rules are not chosen yet has its later stages named as not priced.
 Help text differences (the code is stated throughout this file): the `--calibration-model` help says "project-less model floor" (`main.rs`) while the default is Opus 5.5; the `integrity-gate --ledger` help names the old repo path of the ledger (section 6i); the outage rule of three failures in a row that must span 120 seconds is in a code comment (`run_health.rs`), not in the CLI help.
-
-Known gap: `camerata inspect --finder agent` still prints the engine finder's estimate text
-(`preflight::build`). The agent finder's own text, `preflight::build_agent_finder`, exists and is
-tested but nothing in the pipeline calls it. The pieces are priced for the cost checkpoint's plan
-(`controls.checkpoint.plan`) in either case.
 
 ### The spend limit
 
@@ -7902,8 +8086,13 @@ spend limit has no checkpoint.
   `wording::build_agent_finder` from the inputs `--plan-only` and `POST /api/onboard/plan` use (no
   exact token count), and the job saves it as `RunRecord.estimate_usd`, as the command line saves
   its own. An engine finder run's resume prices the stages that had not finished from it
-  (`run_store::resume_cost`); an agent finder run's estimate covers the finder stage only, so its
-  resume prices the finder's pieces still to run instead and uses the estimate for nothing. It is `None`
+  (`run_store::resume_cost`); an agent finder run's resume prices part by part from the plan instead
+  (the finder's pieces still to run and the later stages still open) and uses the estimate for
+  nothing. The agent finder's plan carries the stages after the finder (#891):
+  `later_stages_usd` and `assumed_problems` (the checkpoint scales the later stages by the problems
+  the finder really names), and `later_stages`, one `LaterStageFigure` per part (the group review
+  for the run, the fix text per repository: its model and its figure, `None` when the model has no
+  list price). A plan kept before #891 has none, and its later stages are not priced. It is `None`
   when a model is unpriced or a repository could not be read. The plan's builder in `preflight::wording` is
   crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
   handler, which did not set it, is gone (#829).
@@ -9071,9 +9260,9 @@ The detail stays whole in the workbook: the **Tasks** sheet has one row for each
 
 ## 6r. The AI surface map (#457)
 
-**What it is.** The AI surface map lists the AI built into a client's own product code: every model call site, the facts the code shows about it and the vector stores the code builds. It is the data model of the `ai-app` domain (epic #369) and every later AI story reads it: the extractors fill it, the AI checks are deterministic rules over it, the package sections print it and the coverage statement counts it. Fix and Govern build on it too. No model is involved in building it (owner clarification on #369, 2026-12-02). It lives in `crates/checks/src/ai_app/inventory/` and is not wired into the inspection yet: the wire-up story builds it from the inspection's files and hands it to the checks and the package.
+**What it is.** The AI surface map lists the AI built into a client's own product code: every model call site, the facts the code shows about it and the vector stores the code builds. It is the data model of the `ai-app` domain (epic #369) and every later AI story reads it: the extractors fill it, the AI checks are deterministic rules over it, the package sections print it and the coverage statement counts it. Fix and Govern build on it too. No model is involved in building it (owner clarification on #369, 2026-12-02). It lives in `crates/checks/src/ai_app/inventory/`. Since #835 the registry builds it with the call sites: `model_calls::model_call_inventory(repo, domain)` is the one public way to build a map, and it runs the registry's extractors behind the `ai-app` domain gate (6u). The inspection does not call it yet: no check is registered on the map, and the run record and the package have no place for it until the coverage statement (#725) and the package sections (#462 to #465) read it.
 
-**Schema.** One `AiInventory` per repository: `schema_version`, `identity_version`, `call_sites` and `vector_stores`. A `CallSite` has an `id`, a `location` (its repository-relative `file`, its 1-based `line` and `column` and its enclosing `scope`), `language`, `library`, `provider`, `operation`, `model`, `prompts`, `tools`, `vector_stores` (the ids of the stores it retrieves from), `inputs`, `outputs`, `runs_as`, `context` (the runtime, and the entrypoints: a `Traced` list, so a call in a shared helper lists every endpoint that reaches it, and complete and empty means no endpoint does) and `limits` (output cap, timeout and step limit). Each section has its own file under `inventory/`, named for the story that fills it: `model_id.rs` (#458), `prompts.rs` (#459), `tools.rs` (#460), `inputs.rs` (#461), `outputs.rs` (#724), `context.rs` and `limits.rs` (read by #371, #382 and #726). The map never holds prompt text, a value of a traced variable, an endpoint or a key: only names, kinds and places. The exceptions are literals copied from the client's code: the `ModelId` values (the literal, the constant's name and value, the environment variable and its default), `VectorStore.name` (the index or collection name) and the string argument in a callback's scope name (cut at 64 characters). The extractors that fill them, #458 for the model id and #460 for the store name, must bound them: a length cap, and a literal that looks like a secret (a key or token shape) is recorded as not determined with a reason, never copied. A repository with no AI library has no map at all, not an empty one.
+**Schema.** One `AiInventory` per repository: `schema_version`, `identity_version`, `call_sites`, `vector_stores` and `unread` (the files an extractor could not read, each `{ "file", "reason" }`, sorted by path; the unread files channel, #835). A `CallSite` has an `id`, a `location` (its repository-relative `file`, its 1-based `line` and `column` and its enclosing `scope`), `language`, `library`, `provider`, `operation`, `model`, `prompts`, `tools`, `vector_stores` (the ids of the stores it retrieves from), `inputs`, `outputs`, `runs_as`, `context` (the runtime, and the entrypoints: a `Traced` list, so a call in a shared helper lists every endpoint that reaches it, and complete and empty means no endpoint does) and `limits` (output cap, timeout and step limit). Each section has its own file under `inventory/`, named for the story that fills it: `model_id.rs` (#458), `prompts.rs` (#459), `tools.rs` (#460), `inputs.rs` (#461), `outputs.rs` (#724), `context.rs` and `limits.rs` (read by #371, #382 and #726). The map never holds prompt text, a value of a traced variable, an endpoint or a key: only names, kinds and places. The exceptions are literals copied from the client's code: the `ModelId` values (the literal, the constant's name and value, the environment variable and its default), `VectorStore.name` (the index or collection name) and the string argument in a callback's scope name (cut at 64 characters). The extractors that fill them, #458 for the model id and #460 for the store name, must bound them: a length cap, and a literal that looks like a secret (a key or token shape) is recorded as not determined with a reason, never copied. A repository with no AI library has no map at all, not an empty one.
 
 **Not determined is a value.** Every fact is a `Fact<T>`: `{"status": "determined", "value": ...}` or `{"status": "not determined", "reason": "..."}`. Every list the code may only partly show is a `Traced<T>`: `items` plus a `completeness` that is `complete` (an empty list means none) or `not determined` with a reason (the list holds only what was seen). The model id has its own four cases, written under the same `status` key as every fact so the coverage statement reads it with no special case: `literal`, `constant` (name and value), `environment default` (variable and default) and `not determined` (reason). A `Reason` can never be empty: the constructor and the JSON reader both refuse a blank one. Every fact and list starts as not determined with the reason "not extracted by this inspection", so a field whose extractor has not run never reads as "none". A fact missing from an older map, at any depth, reads the same way: every section is `#[serde(default)]`, as are `CallContext` and `CallLimits` as a whole and every fact inside a prompt, a tool, an endpoint or a store. A not-determined fact goes to the coverage statement (#725), never into a finding. Enum values serialize as the plain words a reader sees (`"template file"`, `"name suggests personal data"`), and `ModelId::display_text` is the one rendering of a model id for the PDF and the workbook.
 
@@ -9088,13 +9277,13 @@ Functions with no name. Express-style files register many anonymous handlers sid
 
 What still changes an id on purpose: reordering two calls in one function swaps their ids. A new call above an existing one in the same function shifts the existing one's ordinal. Changing a handler's route or method gives its calls new ids, like a rename. Any change to the inputs bumps `IDENTITY_VERSION`, which every map records, so a later delta compares ids only between maps of the same version (`AiInventory::ids_comparable_with`). `the_identity_rule_is_pinned` holds the rule to a value computed outside Rust.
 
-**Versions.** Every map records `schema_version` (its JSON shape) and `identity_version` (the id rule). Adding a fact with a default needs no bump; renaming or removing a field, changing a field's type, adding a field with no default or adding an enum value bumps `SCHEMA_VERSION`. Reading a map (`AiInventory::from_json`, or any serde reader, through `#[serde(try_from)]`) refuses one written with a newer schema or identity version than the build knows, and one holding a "pending" id (an entry the build never assigned). An older map loads. The identity version is still 1. The schema version is 4 since #998 added the `video` and `ocr` operations (6u); it was 3 when #836 added the `image`, `speech`, `transcription`, `translation` and `moderation` operations, and 2 when #786 added `worker` to `Runtime` (6z1). Nothing stored a version 1 or 2 map, since the map is not wired into the scan yet. The backward-compatibility rule starts once the map is wired into the package: from then on a change to the map is additive or carries a version bump, with a test that loads a map of the older version (the PO approved the kind names and schema 3 on PR 961).
+**Versions.** Every map records `schema_version` (its JSON shape) and `identity_version` (the id rule). Adding a fact with a default needs no bump; renaming or removing a field, changing a field's type, adding a field with no default, adding an enum value or adding a field whose default reads as "complete" (an empty list of what was left out) bumps `SCHEMA_VERSION`. The last case is the owner's ruling on PR 1044: an older reader drops a field it does not know, so it would read such a map as complete; the bump makes it refuse the map instead. Reading a map (`AiInventory::from_json`, or any serde reader, through `#[serde(try_from)]`) refuses one written with a newer schema or identity version than the build knows, and one holding a "pending" id (an entry the build never assigned). An older map loads. The identity version is still 1. The schema version is 5 since #835 added the `unread` list; it was 4 when #998 added the `video` and `ocr` operations (6u); it was 3 when #836 added the `image`, `speech`, `transcription`, `translation` and `moderation` operations, and 2 when #786 added `worker` to `Runtime` (6z1). Nothing stored a version 1 or 2 map, since the map is not wired into the scan yet. The backward-compatibility rule starts with the wire-up (#835): from then on a change to the map is additive or carries a version bump, with a test that loads a map of the older version (the PO approved the kind names and schema 3 on PR 961, and on PR 1020 asked for a saved version 3 map to keep loading). `ai_app/inventory/saved_maps_tests.rs` loads `crates/checks/tests/fixtures/ai-map/schema-v3-acme-ai-sample.json`, the sample app's map as the version 3 build wrote it (generated, never edited), and holds its ids to the ids this build gives the same calls. The `unread` list is `#[serde(default)]`, so a map written before it reads as having no unread file; its default reads as "every file was read", so it carries the bump to 5, and `a_version_4_reader_refuses_a_map_this_build_writes` holds that a reader pinned to version 4 refuses a map this build writes (`MapReadError::NewerSchema`).
 
 **Determinism.** `AiInventory::build` sorts entries by file, then line, then column (then by content, for two entries at one position), assigns the ordinals and ids and then sorts and de-duplicates every list inside each entry. Building the same input twice, or in any order, gives byte-identical JSON (`to_json`).
 
-**Registration slots.** `ai_app/registry.rs` holds two traits and two slot lists. An `AiExtractor` has `locate` (adds call sites and stores to `Found` before ids exist) and `enrich` (fills sections of the built map; it cannot add or remove entries, and `build_map` returns `MapBuildError::EntriesChanged` if an extractor replaced or reordered entries, so no id or location changes after the build). An `AiMapCheck` has `rule_ids` and `check(map, repo)`, which returns an `AiCheckReport`: `violations` (the usual `ArchViolation`, with the lines cited) and `coverage_notes` (the rule, the entry and the reason the map does not settle the question). `build_map` runs every extractor's `locate`, builds the map, then runs every `enrich`; `run_checks` runs the checks and sorts their results. Each extractor and check lives in its own file under `ai_app/extractors/` or `ai_app/checks/` with one function, `register`, returning `None` until its story fills it. The files and their slot lines (`EXTRACTOR_SLOTS`, `CHECK_SLOTS`) already exist for the thin slice: extractors #458, #459, #460, #461 and #724 (the call-site extractor first), and checks #371, #374, #375, #381, #382, #726, #727 and #729 (item 1). A story edits only its own file. A test fails when a file has no slot or a slot has no file.
+**Registration slots.** `ai_app/registry.rs` holds two traits and two slot lists. An `AiExtractor` has `locate` (adds call sites and stores to `Found` before ids exist, and every file it could not read to `Found::unread` with the reason, which the map keeps as `unread`: a file is never dropped on the registry path, #835) and `enrich` (fills sections of the built map; it cannot add or remove entries, and `build_map` returns `MapBuildError::EntriesChanged` if an extractor replaced or reordered entries, so no id or location changes after the build). An `AiMapCheck` has `rule_ids` and `check(map, repo)`, which returns an `AiCheckReport`: `violations` (the usual `ArchViolation`, with the lines cited) and `coverage_notes` (the rule, the entry and the reason the map does not settle the question). `build_map` runs every extractor's `locate`, builds the map, then runs every `enrich`; `run_checks` runs the checks and sorts their results. Each extractor and check lives in its own file under `ai_app/extractors/` or `ai_app/checks/` with one function, `register`, returning `None` until its story fills it. The files and their slot lines (`EXTRACTOR_SLOTS`, `CHECK_SLOTS`) already exist for the thin slice: extractors #458 (filled by #835 with the call-site extractor of 6u), #459, #460, #461, #724 and #786 (the call-site extractor first), and checks #371, #374, #375, #381, #382, #726, #727 and #729 (item 1). A story edits only its own file. A test fails when a file has no slot or a slot has no file.
 
-**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
+**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. Beside every case that must give an entry in the map (#458, #723 and #786) the key has a `no entry` twin in the same file (#835): a call site that must give none, `twin_of` naming its case (`no-entry-twin-of-<case>`; the same client listing its models, a function or method of the same SDK that calls no model, or a fetch to the app's own endpoint). `model_calls/tests/sample_twins.rs` fails when a call-site case has no twin and when a twin has an entry. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
 
 ## 6s. Fix states (#404)
 
@@ -9161,11 +9350,11 @@ The owner is asked to confirm this order on the pull request.
 
 ## 6u. Model call sites and model ids (#458)
 
-**What it is.** The deterministic extractor that answers "which models does this product call" from the code alone: every call to a model SDK in JavaScript, TypeScript and Python, with its library, provider, operation and model id. It builds the call sites of the AI surface map (6r); the call context extractor (#786, 6z1) then fills each call's runtime, and every other section stays "not extracted" for the stories that fill it. It lives in `crates/checks/src/model_calls/`, a module of its own so the `ai_app/` folder that other AI stories edit stays untouched. `model_call_inventory(repo, domain)` is the entry point, and with `AiAppDomain`, `ModelCallInventory`, `UnreadFile` and `MAX_MODEL_ID_CHARS` the whole public surface; the SDK table is crate-private. `ModelCallExtractor` implements the registry's `AiExtractor` and is crate-private (no registry-shaped API ships before the wire-up), and the wire-up must not use it yet: `Found` has no channel for unread files, so a file too deeply nested to read would disappear with no trace. Until `Found` carries unread files (#725), the wire-up (#835) goes through `model_call_inventory`. Not wired into the inspection yet.
+**What it is.** The deterministic extractor that answers "which models does this product call" from the code alone: every call to a model SDK in JavaScript, TypeScript and Python, with its library, provider, operation and model id. It builds the call sites of the AI surface map (6r); the call context extractor (#786, 6z1) then fills each call's runtime, and every other section stays "not extracted" for the stories that fill it. It lives in `crates/checks/src/model_calls/`, a module of its own so the `ai_app/` folder that other AI stories edit stays untouched. `model_call_inventory(repo, domain)` is the entry point, and with `AiAppDomain`, `ModelCallInventory`, `UnreadFile` and `MAX_MODEL_ID_CHARS` the whole public surface; the SDK table is crate-private. `ModelCallExtractor` implements the registry's `AiExtractor` and is crate-private. Since #835 it fills the registry's `call_sites` slot, and `model_call_inventory` is the registry run behind the domain gate: every registered extractor in slot order (the call sites, then the runtime, 6z1), each file read once. The registry's extractor list (`registered_extractors`, `EXTRACTOR_SLOTS`) and the `ai_app::extractors` module are crate-private, so outside the crate no map with call sites can be built without the gate. The inspection does not call it yet (6r).
 
 **The gate and absence.** It runs only when the `ai-app` domain is armed: the caller passes `AiAppDomain::Armed` or `NotArmed`, the decision stack detection made (#370), rather than the extractor deciding again. Not armed returns `None`: a repository with no AI library has no inventory, not an empty section. Armed with no call site gives an empty map.
 
-**What counts as a call.** It reads syntax trees (the tree-sitter grammars the highlighter and the extractor layer use), so a comment or a string that names an SDK is never a call, and it skips test code (`extract::paths::is_test_path`), vendored and built code (`node_modules/`, `dist/`, `build/`, `.next/`, `vendor/`, `site-packages/`, virtual environments, `*.min.js`, `*.d.ts`). Imports are resolved first (ES imports, `require`, dynamic `import()`, `npm:`, `jsr:` and CDN specifiers with versions dropped; Python `import` and `from ... import`). A call is then one of: a method on a client the file constructs (`new OpenAI()`, `anthropic.Anthropic()`, a class field, `self.client`, `with Mistral() as m`), on an inline construction or on a module that is itself a client (Python `openai.chat.completions.create`); a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`, `generateText(...)`, `GenerativeModel(...)`, `init_chat_model(...)`); or a table method of two segments or more whose client is made in another file, when the call names a model. That last kind names the library by the call's shape (every library that has it, sorted: `@mistralai/mistralai or openai`; a JavaScript `messages.create` names every `@anthropic-ai/` package that carries it, the main SDK and the cloud packages, since the cloud clients carry the same resources) and says the provider is not determined. A client stored in a local variable is that client only inside its function, so two functions that each make a `client` of a different SDK do not hide each other's calls. An assignment with no declaration (`client = new Anthropic()` after `let client = new OpenAI()`) belongs to the nearest function that declares the name, else to the whole file; a Python name a function declares `global` is the module's variable, visible in the whole file, and one it declares `nonlocal` is the variable of the nearest enclosing function that binds it (a parameter or a write; a function in between that neither binds nor declares it is passed over), visible in that function (#872). When one variable holds clients of more than one SDK at the same scope (`if a: client = OpenAI() else: client = Anthropic()`, or `let client` set in two branches), every one of them is kept: the call is listed when any of them has the method, the entry names each library that has it and the provider is not determined ("the variable holds clients of more than one SDK"). In Python, `with_raw_response` and `with_streaming_response` between a resource and its method (`client.chat.completions.with_raw_response.create(...)`) are read through, since they return the same call's raw or streamed response. When the variable holds an SDK client in one branch and an imported class that is not one in another, the provider is not determined ("the variable may hold an SDK client or another object"). A receiver constructed from an imported class that is not an SDK client (a messaging client's `messages.create`) is never read as a model call. A class imported from a module a table row lists, or in JavaScript from the npm scope of a listed package (`@anthropic-ai/`), is not known to be a non-client: the next cloud class an SDK adds (`AnthropicNext`) is stored as an unlisted class of that SDK (`receiver::Held::Unlisted`) and its methods are read against the rows of the module that exports it, or of its npm scope when no row lists the module. A call on it is an entry whether the class is stored alone, made inline (`new AnthropicNext().messages.create(...)`) or shares a variable with a listed client, and whether or not the code shows the model; its library is the module it is imported from and its provider is not determined ("a class the table of SDKs does not list"; "more than one SDK" when the variable may also hold another library's client). Before #872 such a class was never stored, so a call on a variable it shared with a listed client was dropped. When every object the receiver may hold is such a class and none of their rows has the method (a `@langchain/openai` class called as `c.chat.completions.create(...)`), the receiver tells nothing and the call is left to the shape rule above, as it was before #872. A listed constructor (`new ChatOpenAI(...)`) is a call site itself and is never stored as an unlisted class, in both languages. A method the table does not list, called on a receiver that may hold an SDK client (stored, inline, returned by a same-file function or, in Python, a module that is itself a client) with an options object that has a `model` key (JavaScript, one of the first three arguments) or a `model` keyword (Python), is an entry with the operation not determined ("the method `acmeFuture.generate` is not in the table of SDK methods this extractor reads, so the kind of call is not determined"), its library, provider and model id read as for a listed method (#998). Before #998 such a call had no entry at all, so the next endpoint an SDK adds vanished from the map. A method with no `model` key (`files.list()`, `models.retrieve("...")`) is still not an entry, nor is a method of an object that is not an SDK's; a Python name that starts with a capital after a module client (`openai.types.Foo(...)`) is a class, not a method. A client made by a function the same file defines is followed (#998): `function makeClient() { return new OpenAI() }`, an arrow or function expression bound to a name, an `async` function read through `await`, or a Python `def`, whose returns are each a construction, a call of another same-file function (up to 4 deep) or a variable holding a stored client at that point. A return the file does not settle (a parameter, a computed value) makes the variable hold "an SDK client or another object", so the provider is not determined; `null`, `undefined` and `None` are skipped. A name defined more than once, or a function that returns no client, is not followed. A function imported from another file is not followed (imports are never followed, #458): its result, stored or called inline (`makeClient().chat.completions.create(...)`), is read by the shape rule with the provider not determined, in both languages. In Python that is the EM ruling on #998's design note (option 1): the result of an imported name that starts with a lowercase letter is a value the file does not show (`receiver::Held::Unknown`), which alone tells nothing, so the call reaches the shape rule, and beside an SDK client in the same variable leaves the provider open ("the variable may hold an SDK client or another object"); an imported capitalised name stays a class that is not an SDK's (`Held::Other`, #872), whose methods are never read as model calls. A call on a same-file function whose returns the file does not settle (`return settings.client`) is read by the shape rule too, stored or inline.
+**What counts as a call.** It reads syntax trees (the tree-sitter grammars the highlighter and the extractor layer use), so a comment or a string that names an SDK is never a call, and it skips test code (`extract::paths::is_test_path`), vendored and built code (`node_modules/`, `dist/`, `build/`, `.next/`, `vendor/`, `site-packages/`, virtual environments, `*.min.js`, `*.d.ts`). Imports are resolved first (ES imports, `require`, dynamic `import()`, `npm:`, `jsr:` and CDN specifiers with versions dropped; Python `import` and `from ... import`). A call is then one of: a method on a client the file constructs (`new OpenAI()`, `anthropic.Anthropic()`, a class field, `self.client`, `with Mistral() as m`), on an inline construction or on a module that is itself a client (Python `openai.chat.completions.create`); a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`, `generateText(...)`, `GenerativeModel(...)`, `init_chat_model(...)`); or a table method of two segments or more whose client is made in another file, when the call names a model. That last kind names the library by the call's shape (every library that has it, sorted: `@mistralai/mistralai or openai`; a JavaScript `messages.create` names every `@anthropic-ai/` package that carries it, the main SDK and the cloud packages, since the cloud clients carry the same resources) and says the provider is not determined. A client stored in a local variable is that client only inside its function, so two functions that each make a `client` of a different SDK do not hide each other's calls. An assignment with no declaration (`client = new Anthropic()` after `let client = new OpenAI()`) belongs to the nearest function that declares the name, else to the whole file; a Python name a function declares `global` is the module's variable, visible in the whole file, and one it declares `nonlocal` is the variable of the nearest enclosing function that binds it (a parameter or a write; a function in between that neither binds nor declares it is passed over), visible in that function (#872). When one variable holds clients of more than one SDK at the same scope (`if a: client = OpenAI() else: client = Anthropic()`, or `let client` set in two branches), every one of them is kept: the call is listed when any of them has the method, the entry names each library that has it and the provider is not determined ("the variable holds clients of more than one SDK"). In Python, `with_raw_response` and `with_streaming_response` between a resource and its method (`client.chat.completions.with_raw_response.create(...)`) are read through, since they return the same call's raw or streamed response. When the variable holds an SDK client in one branch and an imported class that is not one in another, the provider is not determined ("the variable may hold an SDK client or another object"). A receiver constructed from an imported class that is not an SDK client (a messaging client's `messages.create`) is never read as a model call. A class imported from a module a table row lists, or in JavaScript from the npm scope of a listed package (`@anthropic-ai/`), is not known to be a non-client: the next cloud class an SDK adds (`AnthropicNext`) is stored as an unlisted class of that SDK (`receiver::Held::Unlisted`) and its methods are read against the rows of the module that exports it, or of its npm scope when no row lists the module. A call on it is an entry whether the class is stored alone, made inline (`new AnthropicNext().messages.create(...)`) or shares a variable with a listed client, and whether or not the code shows the model; its library is the module it is imported from and its provider is not determined ("a class the table of SDKs does not list"; "more than one SDK" when the variable may also hold another library's client). Before #872 such a class was never stored, so a call on a variable it shared with a listed client was dropped. When every object the receiver may hold is such a class and none of their rows has the method (a `@langchain/openai` class called as `c.chat.completions.create(...)`), the receiver tells nothing and the call is left to the shape rule above, as it was before #872. A listed constructor (`new ChatOpenAI(...)`) is a call site itself and is never stored as an unlisted class, in both languages. A method the table does not list, called on a receiver that may hold an SDK client (stored, inline, returned by a same-file function or, in Python, a module that is itself a client) with an options object that has a `model` key (JavaScript, one of the first three arguments) or a `model` keyword (Python), is an entry with the operation not determined ("the method `acmeFuture.generate` is not in the table of SDK methods this extractor reads, so the kind of call is not determined"), its library, provider and model id read as for a listed method (#998). Before #998 such a call had no entry at all, so the next endpoint an SDK adds vanished from the map. A method with no `model` key (`files.list()`, `models.retrieve("...")`) is still not an entry, nor is a method of an object that is not an SDK's; a Python name that starts with a capital after a module client (`openai.types.Foo(...)`) is a class, not a method. A function the table does not list, imported from a module a row lists or a module inside it (JavaScript `ai/rsc`, Python `google.genai.x`) and called with a `model` key or keyword in the same positions, is an entry with the operation not determined too ("the function `generateVideo` from `ai` is not in the table of SDK functions this extractor reads, so the kind of call is not determined; it is listed because it names a model and comes from an SDK's module"), its library the row's module and its provider and model id read as for a listed function of that SDK, so a Vercel AI SDK model value still names its provider (#1025). It covers these import forms: a named import, an alias, a namespace or module (`ai.x(...)`, `genai.x(...)`), a `require` and, in Python, a plain dotted import called through the full path (`import google.genai`, then `google.genai.x(...)`). In Python the whole path the call names decides: the function must follow a module the file shows is one, that is the import itself or the module it comes from, a module a row lists or a module a plain `import a.b.c` imports whole (`a`, `a.b` and `a.b.c`), so `import mistralai.acme` then `mistralai.acme.x(...)` is read (review round 1 of PR 1034). Only the function the module exports counts: a method of something it exports (`mistral.chat.complete(...)` on a namespace or a module that is not a client) stays no call, as do the module's default export, a name the row lists as something other than a function (a client or constructor called without `new`, a provider function or factory) and, in Python, a name that starts with a capital (a class, read as #872 says; unlisted classes constructed with a model are #1065). A name the row lists as a function, imported from a subpath of its module (`import { generateText } from "ai/acme"`), is not found by the table, which matches the module exactly, so it is an unlisted function too, never dropped. With no `model` key there is no entry, and a function from a module no row lists (another file, a package outside the table) says nothing. Python files are read when they name the last part of a dotted module too (`genai` for `google.genai`), since `from google import genai` never spells the whole path. Before #1025 such a call had no entry, so the next function an SDK exports (a non-prefixed `generateVideo`) vanished from the map. A client made by a function the same file defines is followed (#998): `function makeClient() { return new OpenAI() }`, an arrow or function expression bound to a name, an `async` function read through `await`, or a Python `def`, whose returns are each a construction, a call of another same-file function (up to 4 deep) or a variable holding a stored client at that point. A return the file does not settle (a parameter, a computed value) makes the variable hold "an SDK client or another object", so the provider is not determined; `null`, `undefined` and `None` are skipped. A name defined more than once, or a function that returns no client, is not followed. A function imported from another file is not followed (imports are never followed, #458): its result, stored or called inline (`makeClient().chat.completions.create(...)`), is read by the shape rule with the provider not determined, in both languages. In Python that is the EM ruling on #998's design note (option 1): the result of an imported name that starts with a lowercase letter is a value the file does not show (`receiver::Held::Unknown`), which alone tells nothing, so the call reaches the shape rule, and beside an SDK client in the same variable leaves the provider open ("the variable may hold an SDK client or another object"); an imported capitalised name stays a class that is not an SDK's (`Held::Other`, #872), whose methods are never read as model calls. A call on a same-file function whose returns the file does not settle (`return settings.client`) is read by the shape rule too, stored or inline.
 
 **The table.** `model_calls/table.rs` is the one list of SDK shapes: OpenAI, Anthropic (with its clients for Amazon Bedrock, Google Vertex AI and the other cloud classes the Python package exports, and the JavaScript `@anthropic-ai/bedrock-sdk` (with its `AnthropicBedrockMantle`), `vertex-sdk`, `aws-sdk`, `foundry-sdk` and `google-cloud-sdk` packages), Mistral, Google Gen AI and the older Generative AI SDK, the Vercel AI SDK with its provider packages, LlamaIndex and the LangChain model wrappers with `init_chat_model` and LangChain's provider keys, each in each language it ships. Each row names its client classes, the methods that call a model, the constructors and functions that name one, where the model id sits and how it was checked: the public reference read and the date (2026-12-06; the rows the round 1 review named were read again on 2026-12-07, each from its own package page), with any further page read for a name the main page does not show (`also`), or, for the few rows whose page could not be read (the deprecated Google JavaScript SDK, LlamaIndex.TS, some LangChain and LlamaIndex partner packages), the reason. The operations are generation, embedding, agent run, since #836 (schema version 3) image, speech, transcription, translation and moderation, and since #998 (schema version 4) video and OCR: OpenAI's `images.generate`, `images.edit`, `images.createVariation` (`create_variation`), `audio.speech.create`, `audio.transcriptions.create`, `audio.translations.create` and `moderations.create`; Google Gen AI's `models.generateImages`, `editImage`, `upscaleImage`, `recontextImage` and `segmentImage` (Python's snake case names, also under `aio.`); Mistral's `audio.speech.complete`, `audio.transcriptions.complete` and `stream`, `classifiers.moderate` and `moderateChat` (`moderate_chat`, and Python's `_async` twins); the Vercel AI SDK's `generateImage`, `generateSpeech`, `experimental_streamSpeech`, `transcribe` and `streamTranscription` with their `experimental_` names. Video (#998): OpenAI's `videos.create` (Python also `create_and_poll`; `retrieve`, `list`, `remix`, `edit` and `extend` take no model), Google Gen AI's `models.generateVideos` (`generate_videos`, also under `aio.`) and the Vercel AI SDK's `experimental_generateVideo` and `experimental_startVideo` (`experimental_getVideoStatus` polls a job and is not one). OCR (#998): Mistral's `ocr.process` (Python also `process_async`). Each of those rows cites the page it was read from on 2026-12-10 (`also`). The Anthropic SDK has none of these endpoints. The AWS, Foundry and Google Cloud clients of the JavaScript SDK extend `Anthropic` itself, so they keep its legacy `completions` below `@anthropic-ai/sdk` 1.0.0, which their 0.x releases require; Bedrock and Vertex extend `BaseAnthropic` and have none (#872). Not in it: Mistral's custom `classifiers.classify`, OpenAI's realtime sessions, Anthropic's `messages.batches.create` (the model sits in each request's `params`), OpenAI's older `beta.chat.completions.runTools` (the current helpers page names only `chat.completions.runTools`, which is in it) and plain HTTP calls with no SDK (#723). The older Google SDKs make a model object first, so `getGenerativeModel` is the call site with the operation not determined.
 
@@ -9173,11 +9362,13 @@ The owner is asked to confirm this order on the pull request.
 
 **The model id.** Exactly one of the four `ModelId` cases: a string literal (a template string without substitutions counts); a module-level constant in the same file, or a property of a module-level constant object, dict or class, with its name (`SUMMARY_MODEL`, `CONFIG.models.chat`, `SETTINGS["chat_model"]`; when one constant refers to another, the one that holds the value), up to 8 constants deep (a key written twice in a constant object or dict gives the last one, as the language does, and a spread or `**` after it makes the value not determined, since it can replace it; in JavaScript a later shorthand (`{ model: "a", model }`), a computed literal key (`["model"]: ...`) or an accessor or method of that name replaces the earlier value, the same in an options object, and a later key the code computes (`[key]: ...`, or a Python dict key that is not a string, number, `True`, `False` or `None` literal) makes it not determined, #872; a computed key only counts as later when a member names the model key before it, so `{ [extra]: 1, modelName: "a" }` reads `a`, and an options object that names no model key but has a computed key is read like a spread with no model key: the model id is not shown at the call, so the shape rule does not take it for a model call); the default of an environment lookup with the variable's name (`process.env.X ?? "..."`, `process.env["X"] || "..."`, `import.meta.env`, `Bun.env`, `Deno.env.get("X") ?? "..."`, `os.getenv("X", "...")`, `os.environ.get("X") or "..."`), also through a constant; or not determined, with a plain reason: a parameter (naming the function), an import (naming the module, not followed), an environment variable with no default, a variable set inside the function, a module variable that is not a constant or a Python name written twice, a constant object or dict the file writes into at the model's key, a template string with substitutions, a value computed at runtime, a request built outside the call (an options identifier that is not a module constant, including a parameter that shadows one, a spread with no model key or a spread after it, which can replace it) or no model named at all, where the library's default applies. A Python name counts every write at module scope, a `from x import *` (which can rebind any name), inside `if`, `try`, `with`, `for` and `while` blocks too, through `global` in a function, as a tuple, `for` or `with` target and as an import of the same name. A write into a constant's keys counts anywhere in the file unless a parameter or local shadows the name there: `CONFIG.model = ...`, `CONFIG["models"] = ...`, `delete`, `Object.assign` and `Reflect.set` in JavaScript, `SETTINGS["k"] = ...`, `Config.MODEL = ...`, `del`, `update`, `setdefault`, `pop`, `setattr` and `delattr` in Python, each also when it writes a key that holds the model id or one inside it. A class attribute also written inside a block of the class body or through `cls.MODEL = ...` in a method is not settled. A literal longer than 128 characters or shaped like a key or token is never copied.
 
-**Fail closed.** A file nested deeper than the walkers accept (400 levels) is not silently dropped: `ModelCallInventory::unread` names it with the reason, for the coverage statement (#725). Files are read in parallel; a reader that stops unexpectedly names every file in its group as unread. The registry's `AiExtractor` has no channel for unread files, which is why the wire-up goes through `model_call_inventory` (above).
+**Fail closed.** A file nested deeper than the walkers accept (400 levels) is not silently dropped: the extractor adds it to `Found::unread`, the map keeps it (`AiInventory::unread`) and `ModelCallInventory::unread` (the same list) names it with the reason, for the coverage statement (#725). Files are read in parallel; a reader that stops unexpectedly names every file in its group as unread. When the registry refuses the map (an extractor replaced or reordered entries, `MapBuildError`), `model_call_inventory` returns a map with no call site and every file the extractor reads named unread, never a map that looks complete. The reason is client text, so it is a plain sentence ("the AI map could not be built safely, so this file's model calls are not listed"); the `MapBuildError` text goes to the log (`tracing::warn!`).
 
-**Out of scope.** Following imports into other files (the default on #458's open question: "not determined" is shown, because following imports is where deterministic extraction turns into guessing), plain HTTP calls to a provider with no SDK (#723 owns them; the sample test names its key `edge-function-provider-fetch` as a known gap, so it cannot pass silently), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter notebook cells, other languages and the runtime a call runs in (`context.runtime`, which the browser rule's runtime decision fills once #371 lands).
+**Cost of the wire-up (#835).** The entry point reads each JavaScript, TypeScript and Python file once and builds the runtime decision once, as it did before; going through the registry adds no pass. On the largest sample fixture, `acme-ai-sample` (52 files the map is handed), the entry point reads 44 source files, parses the 42 that name an SDK (the other two fail the text prefilter), finds 29 call sites in 28 files and builds the runtime decision once over the 35 JavaScript and TypeScript files: the same counts as the entry point before the wire-up. A repository the domain is not armed on reads none.
 
-**Planted cases.** In the sample app: `js-service/` (a literal, a constant, an environment default through the Vercel AI SDK, a parameter and an import) and `py-service/` (a literal, a constant, an environment default, an import and two SDKs in one file), each with its key file under `planted/` (issue 458), plus twins with no key file (`js-service/src/mentions-only.js`, the settings files and `py-service/tests/test_reply.py`). `acme-no-ai-sample/` is a made-up app with no AI library and look-alike calls, for the absent case. `model_calls/tests/` runs everything through the entry point: a positive case and a negative twin per SDK and language, the six acceptance criteria, the two-SDK case, the edges, the round 1 review findings (`review_clients.rs`, `review_values.rs`), the round 2 review findings (`review_round3.rs`), the four remaining silent drops and three pinning tests (`silent_drops.rs`, #872) the image, audio, embedding and moderation endpoints per SDK with a twin each (`endpoint_kinds.rs`, #836; since #998 a twin that names a model on a listed client is an entry with no kind, not no entry), the video and OCR kinds, the fail-closed unlisted method and the same-file returned client (`unlisted_methods.rs`, #998), each returned-client behaviour (the 4-function chain and its stop, the variable returned by name, `null`, `undefined` and `None`, a name defined twice, Python inline, `await` and decorated factories) and the Python calls on a value the file does not settle (`returned_clients.rs`, round 1 review of PR 1020), both reading small fixture files under `crates/checks/tests/fixtures/model-calls/`, the mutation kills (`mutation_kills.rs`, `mutation_kills_round2.rs`, which also reads every table row by a call) and the planted cases (armed by the same `camerata-ai-detect` stack detection runs).
+**Out of scope.** Following imports into other files (the default on #458's open question: "not determined" is shown, because following imports is where deterministic extraction turns into guessing), plain HTTP calls to a provider with no SDK (#723 owns them; the sample test names its key `edge-function-provider-fetch` as a known gap, so it cannot pass silently), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter notebook cells, other languages and the entrypoints and limits of a call (#786 fills the runtime, 6z1).
+
+**Planted cases.** In the sample app: `js-service/` (a literal, a constant, an environment default through the Vercel AI SDK, a parameter and an import) and `py-service/` (a literal, a constant, an environment default, an import and two SDKs in one file), each with its key file under `planted/` (issue 458), plus twins with no key file (`js-service/src/mentions-only.js`, the settings files and `py-service/tests/test_reply.py`) and, since #835, a keyed `no entry` twin beside every planted call (6r, "The keyed sample app"). `acme-no-ai-sample/` is a made-up app with no AI library and look-alike calls, for the absent case. `model_calls/tests/` runs everything through the entry point: a positive case and a negative twin per SDK and language, the six acceptance criteria, the two-SDK case, the edges, the round 1 review findings (`review_clients.rs`, `review_values.rs`), the round 2 review findings (`review_round3.rs`), the four remaining silent drops and three pinning tests (`silent_drops.rs`, #872) the image, audio, embedding and moderation endpoints per SDK with a twin each (`endpoint_kinds.rs`, #836; since #998 a twin that names a model on a listed client is an entry with no kind, not no entry), the video and OCR kinds, the fail-closed unlisted method and the same-file returned client (`unlisted_methods.rs`, #998), the fail-closed unlisted function of a listed SDK module in both languages with its twins (`unlisted_functions.rs`, #1025), each returned-client behaviour (the 4-function chain and its stop, the variable returned by name, `null`, `undefined` and `None`, a name defined twice, Python inline, `await` and decorated factories) and the Python calls on a value the file does not settle (`returned_clients.rs`, round 1 review of PR 1020), both reading small fixture files under `crates/checks/tests/fixtures/model-calls/`, the mutation kills (`mutation_kills.rs`, `mutation_kills_round2.rs`, which also reads every table row by a call) and the planted cases (armed by the same `camerata-ai-detect` stack detection runs), and the wire-up (`registry_wiring.rs`, #835: the registry builds the call sites through its slot, keeps the unread files, gives the same map as the entry point and fails closed when it refuses a map).
 
 ## 6u2. Fix work counts (#412)
 
@@ -9458,7 +9649,7 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 
 ## 6z1. Call context: the runtime fact (#786, part 1)
 
-**What it is.** The AI map's facts about where a call runs, what reaches it and its limits, set deterministically from the code or set not determined with a plain reason. Part 1 fills the runtime; the entrypoints (with their caller check) and the limits (output cap, timeout, step limit) are the next parts of #786 and stay "not extracted" until then. The extractor is `crates/checks/src/ai_app/extractors/call_context.rs`, registered in its own slot (issue 786, after `call_sites`). `model_calls::model_call_inventory` runs it on the map it builds, so the wire-up (#835) gets the runtime with the call sites.
+**What it is.** The AI map's facts about where a call runs, what reaches it and its limits, set deterministically from the code or set not determined with a plain reason. Part 1 fills the runtime; the entrypoints (with their caller check) and the limits (output cap, timeout, step limit) are the next parts of #786 and stay "not extracted" until then. The extractor is `crates/checks/src/ai_app/extractors/call_context.rs`, registered in its own slot (issue 786, after `call_sites`). It runs as the registry's enriching extractor after the call sites, so `model_calls::model_call_inventory`, which runs the registry since #835, gives the runtime with the call sites.
 
 **The values.** `Runtime` is `browser`, `server`, `edge function` or `worker`. `worker` is new in #786 (schema version 2): a background job off the request path (a BullMQ worker, a Celery task, a Dramatiq actor). `Runtime::is_server_side` is true for all but `browser`, and the browser rule (#371) treats a worker as server code.
 
@@ -10707,8 +10898,9 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     does not parse. A JSON file that would parse without its `//` and `/* */` comments and
     trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
     only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
-    checks' graph and reading it there would change findings; a follow-up); anything else is
-    "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
+    checks' graph and reading it there would change findings; a follow-up); a `Cargo.toml` nested
+    past the TOML depth limit is "nested more than 32 levels deep, too deep to read safely"
+    (`TOO_DEEP_TO_READ`, #990: never handed to the parser); anything else is "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
     "1 file that defines names imports use could not be read, so imports through its names were
     not followed: crates/money/Cargo.toml (does not parse)." (or "N files ... those names ...",
     five paths and then "and N more") before `NOT_FOLLOWED`. A registry or missing `extends` and
@@ -11782,11 +11974,38 @@ for an internal one, with the exact list of calls asserted; every spelling of a 
 `ship` and the sign-off comment; the tracker writes and `create_app` have their own tests. Source
 scans keep `GUARDED_ROUTES`, the router, the primitives' first line and the list of files that call
 a delivery primitive in step (a scan is a tripwire, not a proof; the primitives' own check is the
-stop). The Ship and Open PR controls show the notice under the control
-(`crates/ui/src/delivery_notice.rs`) and send nothing further; Apply, Emit, Open governance PR,
-triage Ignore and Tech debt and the two comment controls show the notice sentence in a message
-(`delivery_notice::Delivery` tells a refusal from a failure so a refusal never reads as a missing
-token permission).
+stop). These controls show the notice directly under themselves, with the link button to the Docs
+section (`DeliveryNotice` in `crates/ui/src/delivery_notice.rs`) and send nothing further: Push and
+Ship in Repository Workspace, Push & open PR, Push branch, Open PR, Ship all and Comment link in
+Governed Development (#785). From #814 the same holds for Add rules to repo(s), Emit rules locally,
+Open governance PR, triage Process, Post PR comment and the two work item comments in Intake and
+Investigation. The other controls a client engagement refuses (the CI story buttons, issue assign,
+set parent, Create App and the publish of a unit or a design) still send nothing but show the
+sentence another way, not under the control; #1097 tracks moving them. Each control wraps its
+button and the notice in one `.delivery-control`, holds the notice in a signal set from
+`delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so a refusal never reads
+as a missing token permission) and clears it on the next click; a toast is left only for other failures. Like Open PR, Comment link
+stays enabled on a client engagement, where no pull request can open, so its click explains
+itself.
+
+Apply, Open governance PR and Emit rules locally answer per repository, so a client repository
+listed on an internal project is refused inside one result rather than for the whole request.
+`client_delivery::repo_failure` writes that result: `{ repo, ok: false, message }`, plus
+`refused: "client_delivery"` when the error is a `Refusal`. The UI reads the mark
+(`ArmResultView::is_refused`, `EmitAnswer.notice` from `emit_project_local`) and shows that
+result's notice under the control; the other repositories are reported as before. A refused
+repository counts neither as a success nor as a failure: Emit's summary of the others is not
+turned into an error by it; triage Process still reports a real failure on another repository
+(the "failed (needs GitHub Issues write)" warning) beside the notice. Tests: the server route
+tests assert the mark for Apply, Open governance PR and Emit rules locally with a push. One
+real-component click test per control (`cockpit/rules/tests/delivery_click.rs`,
+`cockpit/scan/delivery_triage_click_tests.rs`, `cockpit/uow/tests/delivery_click_tests.rs` and
+`delivery_comment_click_tests.rs`) clicks it against a refusing stub and asserts through
+`click_support::assert_notice_under`: the sentence appears once (not also in a toast) inside the
+notice that follows the clicked control; the link button sits in that notice; a click on the link
+asks for the Docs section and sends nothing. The browser click-through
+(`crates/ui/tests/clickthrough/client_delivery.rs`) does the same for Emit rules locally with Push
+ticked against the real server and checks the clone keeps its commit and branch.
 
 ### Client engagement run hold (#913)
 
@@ -12905,7 +13124,17 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
   (`crates/ui/tests/fix_tier_script.rs`), with real git for the merge checks. A step that is not
   built yet stops the walk with a sentence naming the step and its issue; it never skips. The walk
   is a ratchet: `#[should_panic]` on the step it stops at today, moved forward by each Fix story
-  that makes a step clickable, so the Mac gate stays green. A watchdog
+  that makes a step clickable, so the Mac gate stays green. The resume refusal (#892) has its own
+  test binary (`crates/ui/tests/clickthrough_resume_refusal.rs`, target
+  `clickthrough_resume_refusal`). Its seed, `Seed::RefusedResume`, is the base project ready for an
+  inspection plus one saved cockpit run of it that its spend limit stopped and whose stored reply
+  cannot be priced (`camerata_server::test_support::resume_refusal`, written in the test's process
+  into the stack's state folder). The test opens the project, clicks **Run what remains**, reads the
+  refusal word for word and the switched-off Start with its title and description, presses Start
+  and checks that nothing started: no resume, restart or inspection start was sent, the run's folder
+  is byte for byte as it was, no other run was saved, the run still lists as incomplete and no model
+  was asked. It then follows the way out the refusal names up to the pre-flight of a new
+  inspection, whose Start is on, and does not press it. A watchdog
   kills every process a test started if the test process dies before its cleanup runs (#775).
 
 **The dead API address (#887).** Every Anthropic URL (Messages, count tokens, Message Batches,
@@ -13461,10 +13690,27 @@ reached in this order:
    stored reply that cannot be priced is left out of the average, not counted in it as $0, so "up
    to" stays an upper bound of the priced replies), and the agent finder's
    pieces still to run at the cost of the stored pieces, or, with none stored, at the pre-flight's
-   cost of one piece (plus its joints calls). The agent finder's pre-flight prices the finder stage
-   only, so its figure is never used for the later stages.
+   cost of one piece (plus its joints calls). An agent finder run's later stages still open (the
+   group review, the fix text of each repository) are priced from the plan's `later_stages` (#891):
+   each part's figure less what its stored calls already cost, "projected at API prices by the
+   pre-flight". A part still open whose stored calls already cost its whole figure or more (the
+   pre-flight under-guessed) has work left of a cost no figure knows: it is named after "not
+   priced:" ("group review (its stored calls already cost its whole pre-flight figure, so what is
+   left is not known)"), never priced at $0.00. Their calls owed again are in that figure, so they are not priced
+   twice. The agent finder calls no model for calibration, the alternatives or the detail (the
+   finder rates and writes each finding itself), so those parts are not model work for it. A run
+   with nothing stored, and a run whose finder and fix stage are done, both read "up to" with the
+   whole figure. While the finder is still to run, a line "not in this figure: the rule fit judge
+   and the duplicate check (their calls are known only once the finder has named its findings)"
+   names what no figure made before the run can count. Tests: `run_store/tests/resume_cost.rs`
+   (`an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan`,
+   `a_partly_finished_agent_finder_run_prices_only_the_stages_left`,
+   `a_later_stage_with_no_figure_is_named_not_priced`,
+   `a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free`).
 
-Work nothing prices (no call stored to average, no pre-flight figure left) is named after "not
+Work nothing prices (no call stored to average, no pre-flight figure left, a later stage whose model
+has no list price, a later stage whose stored calls already cost its whole figure, or the later
+stages of a plan kept before #891) is named after "not
 priced:", and the figure reads "at least $X", or "not known" when nothing at all is priced. A part
 that has not run is never shown as costing $0.00.
 
@@ -13492,6 +13738,23 @@ resume job runs under the saved limit or a raised one from the resume query (a r
 accepted only for a run the spend limit stopped). A run saved with no limit and resumed with one
 through that query is therefore previewed without the refusal and refused when the job starts. It
 fails closed, before any call.
+
+*A refused plan in the cockpit (#892).* Both places that show a resume plan (the incomplete banner
+and the saved inspections panel) draw a plan's `refusal` with one function, `refused_resume` in
+`crates/ui/src/cockpit/scan/banners_panels.rs`: the line "Cannot resume now: <refusal>" and
+**Start: run only these parts** switched off beside it. Start is switched off with `aria-disabled`,
+not `disabled`, so it keeps focus and hover: its title and its description (`aria-describedby`, the
+line's id `scan-resume-refusal-<run id>`) are the line, the way the pre-flight's refused Start says
+why (#816). It has no handler, so pressing it sends nothing. The way out the spend refusal names,
+starting the inspection again, is the Inspection setup under the offer. The seeded run both tests
+start from is `camerata_server::test_support::resume_refusal::seed_unpriced_run` (feature
+`test-support`): a cockpit run of the project, stopped by its spend limit, its one AI scan reply
+stored through the run's journal from a stand-in model with no list price. The component test
+`crates/ui/src/cockpit/saved_inspections/resume_refusal_tests.rs` (in CI) renders the real panel
+on the server's own listing and preview of that run, clicks **Run what remains** and every control
+after it, and reads the refusal word for word, the switched-off Start and that no resume was asked
+for or sent. The click-through `crates/ui/tests/clickthrough_resume_refusal.rs` (below) does the
+same in the whole app.
 
 **Saved inspections in the cockpit.** `GET /api/inspections` lists the open project's saved runs
 (`run_store::list_inspections_in`): id, start time, repos, status (`complete`, `incomplete`,

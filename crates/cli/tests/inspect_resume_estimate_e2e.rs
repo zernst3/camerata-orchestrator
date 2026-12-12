@@ -292,6 +292,23 @@ fn on_a_big_stack<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) 
         .unwrap();
 }
 
+/// Rewrite the run's kept plan as a run started before #891 kept it: no figures for the stages
+/// after the finder. Such a run's resume cannot price them.
+fn keep_a_plan_from_before_the_later_stages_were_priced(run_id: &str) {
+    let path = camerata_server::run_store::runs_dir()
+        .join(run_id)
+        .join(camerata_server::cost_checkpoint::PREFLIGHT_PLAN_FILE);
+    let mut plan: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let kept = plan.as_object_mut().expect("the plan is an object");
+    assert!(
+        kept.remove("later_stages").is_some(),
+        "this build's plan prices the later stages: {path:?}"
+    );
+    kept.insert("later_stages_usd".to_string(), json!(0.0));
+    kept.insert("assumed_problems".to_string(), Value::Null);
+    std::fs::write(&path, serde_json::to_string(&plan).unwrap()).unwrap();
+}
+
 fn the_run_id(err: &InspectError) -> String {
     match err {
         InspectError::IncompleteRun(run) => run.run_id.clone().expect("the run was saved"),
@@ -537,7 +554,8 @@ fn a_resume_counts_the_finders_stored_pieces_and_what_they_cost() {
 /// The product owner's ruling on #576: under a spend limit, a resume whose estimate nothing can
 /// price says so in plain words ("Estimate not known. The run stops if it reaches your spend
 /// limit."), and the run-time spend guard then stops it at that limit. The first attempt stored
-/// the finder's pieces and no other call, so nothing prices the group review and the fix text.
+/// the finder's pieces and no other call, and its plan is one kept before the pre-flight priced
+/// the stages after the finder (#891), so nothing prices the group review and the fix text.
 #[test]
 #[serial_test::serial(process_env)]
 fn a_resume_whose_estimate_is_not_known_says_so_and_stops_at_the_spend_limit() {
@@ -574,6 +592,7 @@ fn a_resume_whose_estimate_is_not_known_says_so_and_stops_at_the_spend_limit() {
         let run_id = the_run_id(&err);
         let stored_usd = pieces.load(Ordering::SeqCst) as f64 * PIECE_USD;
         assert!(stored_usd > 0.0, "the finder ran");
+        keep_a_plan_from_before_the_later_stages_were_priced(&run_id);
 
         // The provider is back, each call billed $0.01. The limit leaves one call's worth for
         // what remains: the guard admits the first call and nothing once it is spent.

@@ -17,7 +17,8 @@
 //!   realtime sessions. The Anthropic SDK has no image, audio, embedding or moderation endpoint
 //!   at all. A method a row does not list, called with a `model` key on a client the file
 //!   constructs, is still an entry with the operation not determined (#998), so the next
-//!   endpoint an SDK adds is never silently dropped.
+//!   endpoint an SDK adds is never silently dropped. The same holds for a function a row does
+//!   not list, exported by a listed module and called with a `model` key (#1025).
 //! - Anthropic's `messages.batches.create`: the model sits in each request's `params`, which no
 //!   [`ModelArg`] position can express yet.
 //! - OpenAI's older `beta.chat.completions.runTools`: the current helpers page names only
@@ -1176,12 +1177,32 @@ pub fn methods_named(lang: SdkLang, path: &str) -> Vec<(&'static Sdk, &'static S
         .collect()
 }
 
+/// Whether `sdk`'s row lists `name` as something other than a function: a client, a
+/// constructor, a provider function or a provider factory. A call of such a name is never an
+/// unlisted function (#1025). A listed function's name is not counted: from the module itself
+/// it is found before this is asked, and from a subpath the table does not match it, so there it
+/// is an unlisted function, never dropped (review round 1 of PR 1034).
+pub fn lists_name(sdk: &Sdk, name: &str) -> bool {
+    sdk.clients.iter().any(|c| c.name == name)
+        || sdk.constructors.iter().any(|s| s.name == name)
+        || sdk.provider_functions.contains(&name)
+        || sdk.provider_factories.contains(&name)
+}
+
 /// Words that must appear in a file before it is worth parsing: every module and every method
 /// path segment the table names. Keeps the extractor off files that cannot hold a call.
 pub fn hints(lang: SdkLang) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for sdk in sdks_for(lang) {
         out.extend(sdk.modules.iter().copied());
+        // The last part of a dotted module too: `from google import genai` never spells
+        // `google.genai`, and a call of one of its functions the table does not list must still
+        // be read (#1025).
+        out.extend(
+            sdk.modules
+                .iter()
+                .filter_map(|m| m.rsplit_once('.').map(|(_, last)| last)),
+        );
         for shape in sdk.methods {
             // Every segment but the verb (`completions`, `messages`, `models`), or the whole
             // name when it is one word (`getGenerativeModel`). A file whose client is made

@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `runtime-both-sides-undetermined`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-runtime-both-sides-undetermined"
+issue = 835
+file = "web/src/lib/replyDraft.ts"
+marker = "planted: no-entry-twin-of-runtime-both-sides-undetermined"
+expect = "no entry"
+twin_of = "runtime-both-sides-undetermined"

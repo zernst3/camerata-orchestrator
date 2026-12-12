@@ -234,14 +234,20 @@ The other forms a secret takes stay out as well:
   environment name (`prod.token.js`, `prod-token.js`) stays out as unsure; `token.rs` and
   `cache_key.rs` are copied. A source file named for a kind of key or token stays out as unsure:
   `api`, `access`, `auth`, `private`, `deploy`, `signing`, `master`, `refresh`, `bearer`,
-  `service` or `account` right before `key`, `keys`, `token` or `tokens`, or joined to it
-  (`api_key.py`, `access_token.js`, `private-key.ts`, `authtoken.js`). A word after it is not a
-  qualifier, so `token_auth.py` and `token.service.ts` are copied. Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
+  `service`, `account`, `secret`, `ssh`, `jwt`, `client`, `session` or `oauth` right before `key`,
+  `keys`, `token` or `tokens`, or joined to it (`api_key.py`, `access_token.js`, `private-key.ts`,
+  `authtoken.js`, `secret_key.py`, `ssh_key.py`, `client_token.js`, `session_token.py`,
+  `oauth_token.py`). A word after it is not a qualifier, so `token_auth.py`, `token_client.js`
+  and `token.service.ts` are copied, and so are `client.js` and `session_store.py`. A digit
+  joined to one of these words does not hide it (`api_key2.txt`, `token2.txt`, `oauth2_token.py`
+  and the folder `secrets2` are read as the word; `token2.rs` is copied). Private SSH keys are `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`,
   `id_ecdsa_sk` and `id_ed25519_sk`, also with a suffix after a separator (`id_rsa.bak`,
   `id_ed25519_work`, `id_rsa~`); a name ending in `.pub` is copied. `.env` files are `.env` and
   `.env` with any suffix after a separator (`.env.local`, `.env-production`, `.env~`, `.env copy`),
-  direnv's `.envrc` (also with a suffix) and any file with the `env` extension (`prod.env`,
-  `app.env`); `.envoy.yml`, `env.ts` and `README.env.md` are copied.
+  direnv's `.envrc` (also with a suffix), any file with the `env` extension (`prod.env`,
+  `app.env`) and a name with a dotted `env` part followed only by environment names, copy
+  markers or numbers (`prod.env.bak`, `prod.env~`, `app.env.local`, `app.env.production`);
+  `.envoy.yml`, `env.ts`, `README.env.md` and `app.env.example` are copied.
 - **Separators.** Every character that is not a letter or digit separates words as a dot does
   (`-`, `_`, a space, `~`, `+`, brackets and wide or no-break spaces): a source file whose name
   ends in `secret`, `secrets`, `credential` or `credentials` after one (`prod-secrets.js`,
@@ -266,7 +272,10 @@ The other forms a secret takes stay out as well:
   character, each group of them side by side is read in each role on its own, and a group of two
   or more is also read as fewer letters (a look-alike letter carrying a mark), so a separator
   look-alike and an added mark in the same name (`prod∙se҃crets.exs`) and a look-alike letter
-  with a mark on it (`secᎡ҃ets.yml`) still leave it out. A name written in Chinese, Japanese,
+  with a mark on it (`secᎡ҃ets.yml`) still leave it out. Such a character inside a key or token
+  qualifier or an environment name leaves the file out when the word it could complete would
+  (`secrets-prᎤd.js` may be `secrets-prod.js`, and a folder named so leaves out its source files
+  too); a short Cyrillic name is still copied when no rule would meet it. A name written in Chinese, Japanese,
   Korean, Arabic, Hebrew, an Indic script or Thai is copied unless one of those readings meets a
   rule, for up to six runs of unreadable characters (characters side by side) whose readings
   number at most 16,384 (longer runs need more readings, so five runs of four characters are
@@ -286,7 +295,11 @@ out because its folder's name holds "secret", "credential" or "key", the copy st
 but when a step then fails the run says plainly that the step likely broke because of it, names
 the files that folder rule left out (the first 20, then how many more) and says to add their paths
 to the job's opt-in files (`opt_in_files`) and run again. The run record keeps the message with
-every one of those files named and, on the rerun, lists every file let back in. A
+every one of those files named and, on the rerun, lists every file let back in. A source file
+left out by any rule (`session_token.py`, `client_token.js`) gets the same message when a step
+fails: the run says the step likely broke because the copy left out source code, names the
+files (the first 20, then how many more) and says to add their paths to `opt_in_files` and run
+again. A
 client test that needs a `.env.test` file must create it itself. Before anything is copied, the
 container command must answer with a container engine's version: a command that only exits
 cleanly (`true`, `echo`) is refused with "not a container engine".
@@ -349,7 +362,8 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   machine** instead (§5a).
 - **Import** a project config; it **upserts** into the operator's local projects. If the operator already has a
   project with the same name, Camerata **warns before overwriting**. The operator's own workspace settings are
-  never touched. The toast lists the Run limits the import brought in. After import the repos have
+  never touched. The toast lists the Run limits the import brought in; after an overwrite that changed
+  limits it stays until the operator dismisses it (§17, Limits). After import the repos have
   no local paths yet; resolve them in the Rules view (§5).
 
 **Project config vs. project data:** the exported JSON contains only the project's transferable
@@ -731,7 +745,16 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the inspection, sent to a model, billed or counted. The secret checks still search its
    contents by pattern, never by the model, so a token or key inside it is found and reported with
    its path and line, masked like any other. With "AI review only" the security floor is off, so
-   the warning says the file is not searched for secrets in this run. Add the file to Excluded by agreement if you want it
+   the warning says the file is not searched for secrets in this run. A TOML file (a `Cargo.toml`,
+   `pyproject.toml` or any other `.toml`) nested more than 32 levels deep is treated the same way:
+   no real manifest nests that deep, and reading one could stop the inspection, so it is not read,
+   listed as "nested more than 32 levels deep, too deep to read safely" before the start and under
+   Coverage, and still searched for secrets. A lockfile (`Cargo.lock`, `poetry.lock`, `uv.lock`)
+   or a `Pipfile` nested that deep is listed with the same reason, because the dependency checks
+   that read it cannot read it either; a `Pipfile` is then not listed as a file whose declared
+   versions are checked. A `Pipfile` or `pyproject.toml` too deep to read beside a Python
+   lockfile cannot show that Django is not a direct dependency, so the Django version in the
+   lockfile beside it is still checked. Add the file to Excluded by agreement if you want it
    left alone completely; it is then never opened. Searching holds for a file up to 20 MB, and for 200 MB of such files in all in one run (the secret search budget): files are searched in path order, and a file that does not fit in what is left of the budget is checked by name only, with its own warning before the start. Coverage
    counts these files in one sentence ("4 files were
    not read for the inspection: ...") and then says how many of them were still searched for
@@ -2070,15 +2093,22 @@ line alone, the figure graded runs judge the index on.
 
 ### The estimate with the agent finder
 
-With the agent finder on, the pre-scan estimate shows, for each repository, a line such as
-`acme/api: finder stage about $4.20 (range $2.52 to $7.56), 3 piece(s)`. It is built from the number
-of pieces and the counted lines in them (the same lines `camerata count` reports: blank lines are
-left out, so a repository has one size everywhere in the app), and it is an estimate with a range,
-not a quote. The app shows its basis under the
-figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The dollar
-figure is the finder stage's; the token and pass counts in the headline stay the engine finder's
-figures; the group review and the fix stage are extra. The estimate is priced for the Finder model
-picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
+With the agent finder on, the pre-scan estimate is the finder stage, the group review and the fix
+stage, added up, and a line under the figure gives each one: "Finder stage about $4.20, group review
+about $0.40, fix stage about $0.60." With several repositories, each has a line of its own with its
+share and its pieces. The finder stage is built from the number of pieces and the counted lines in
+them (the same lines `camerata count` reports: blank lines are left out, so a repository has one size
+everywhere in the app), and it is an estimate, not a quote. The group review and the fix stage are
+priced from the same plan the way the engine finder's figure prices them: the problems a run of that
+size usually finds, at each stage's model and effort. The rule fit judge and the duplicate check are
+not in the figure, and the screen says so: their work is known only once the finder has named its
+findings. A stage the app cannot price (its model has no list price, or a repository's rules are not
+chosen yet) is named as not in the figure, never counted as free. The app shows the basis under the
+figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The
+command line's pre-flight prints the same figure ("finder: agent. Estimated cost: about $5.20. The
+finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about $0.40, the
+fix stage about $0.60"); its range is the finder stage's. The finder stage is priced for the Finder
+model picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
 piece itself, and those tokens are priced at that model's API prices, so the figure changes with the
 model. When few recorded inspections used the model, the figure is fitted on the inspections of every
 model and says why it is less certain ("Less certain for this model: few recorded inspections used it,
@@ -2274,8 +2304,12 @@ output tokens (found issues) dominate; prompt caching across batches keeps the i
 real bill can land below the figure; an **incremental** scan bills only changed files ("Scope:
 INCREMENTAL"), a **full** scan bills everything ("Scope: FULL"); the deterministic floor is free; a
 repeat run on an unchanged tree reuses findings. With the **Deep** tier on, the note says it is
-included and is the most expensive option. With the agent finder, the figure is the finder stage per
-repo (§3b); the group review and the fix stage come on top. After the run, the box is replaced by
+included and is the most expensive option. With the agent finder, the figure is the finder stage, the
+group review and the fix stage (§3b); the rule fit judge and the duplicate check come on top. Each
+stage is priced at the effort set for it under **Inspection stage effort** (Settings, This project,
+Limits): a stage set above its default may think more on every call, so its share rises, and a
+stage set below its default keeps its default share. If a saved limit cannot be read, the box says
+"Estimate not available." with the sentence naming it, as the run would not start. After the run, the box is replaced by
 **Actual cost**: the real billed dollars, tokens, calls and "est. was ~$Y"; if some calls reported
 no cost the dollar figure shows "n/a" rather than understating; the API backend also shows the prompt
 cache written and read.
@@ -2409,8 +2443,13 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   again, and the message says why. Start it from the scan screen with a new limit instead.
 - A run started from the app saves its pre-flight estimate, as a command line run does. On the
   engine finder the estimate shown for **Run what remains** is priced from it. On the agent finder
-  (the default) the saved estimate covers the finder stage only, so **Run what remains** prices the
-  finder's pieces still to run and the other stages from what the run stored instead.
+  (the default) **Run what remains** prices the finder's pieces still to run, and the group review
+  and the fix stage still open from the figures the pre-flight gave them, less what the run already
+  spent on them, so the figure reads "up to" the whole remaining cost. A stage still open whose
+  stored calls already cost its whole pre-flight figure is named as not priced, and the figure then
+  reads "at least". The rule fit judge and the
+  duplicate check are named as not in the figure while the finder has still to run. A run started
+  before this release kept no figures for those stages, and they are named as not priced.
 
 **8. CLI backend or API backend.** The **API** backend calls the Anthropic Messages API directly,
 is metered, and can use the **batch discount** (a Message Batch, roughly half price, results
@@ -3336,12 +3375,13 @@ code to the client's repository from any control.
   the baseline file) or Tech debt (it files a ticket), the CI story buttons and **Emit rules
   locally** when **Push to GitHub** or **Open a PR** is ticked. Emitting locally with neither
   ticked only writes into your working copy and still works.
-- **Pull request comments:** the Ship panel's **Comment link on story**. Signing off a run still
+- **Pull request comments:** **Post PR comment** in the PR panel and the Ship panel's **Comment
+  link** (it stays enabled even though no pull request can open). Signing off a run still
   records your sign-off, but the evidence comment it would post on the pull request is skipped, and
   the unit's history carries the notice.
-- **Issue writes on the client's repository:** commenting on an issue, assigning it, setting its
-  parent and publishing a unit or a design as issues. A clarifying question you post stays in
-  Camerata and is not written back to the tracker.
+- **Issue writes on the client's repository:** commenting on an issue (**Post comment** in Intake
+  and in Investigation), assigning it, setting its parent and publishing a unit or a design as
+  issues. A clarifying question you post stays in Camerata and is not written back to the tracker.
 - **Create App** when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have.
 
 **It is decided by the repository.** Camerata sends to a repository only when one of your own
@@ -3349,7 +3389,9 @@ projects lists it and no client engagement lists it. A repository that any clien
 is closed whichever project is open, and so is a repository that no project lists, a name that is
 not written as `owner/repo` and any spelling of a client repository (a URL, a `.git` suffix, other
 capital letters). If a client engagement lists an entry Camerata cannot read, every repository is
-closed until you correct that entry.
+closed until you correct that entry. When applying the ruleset, **Open governance PR** or **Emit
+rules locally** covers several repositories and only some are closed, the notice shows under the
+control for those and the others are reported as usual.
 
 **What you see.** Every one of these controls stays visible and enabled, so it can explain itself.
 Click it and nothing is sent. A notice appears directly under the control: "Not sent. On a client
@@ -4272,6 +4314,8 @@ to the stored spend plus what the operator will allow for the rest. The stored s
 agent finder's finished pieces. When a stored reply recorded no cost and its model has no list price,
 the stored spend cannot be worked out, and a resume under a spend limit is refused before any call
 ("cannot be resumed under its spend limit ... Start the inspection again to run it under a limit").
+In the app, **Run what remains** shows the plan with "Cannot resume now:" and that sentence, and
+**Start: run only these parts** is switched off; nothing is sent.
 Everything else is the saved run's.
 
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
@@ -5143,7 +5187,10 @@ Below, **Inspection stage effort** lists each inspection stage with the effort i
 passes high, fix writing low; alternatives, detail writing, calibration, group review and rule fit
 medium. An inspection reads them when it starts: each stage's requests ask for its effort, and the
 most a reply may write is sized from it. They never change on their own. The pre-flight estimate
-does not change with them.
+prices each stage at its effort: a stage set above its default may think more on every call, so its
+share of the estimate rises, and the **Pre-flight** panel names it ("stage efforts above their
+default, priced: Calibration at high"). A stage set below its default keeps its default share. The
+command line's `camerata inspect` has no project, so it prices every stage at its default.
 
 **Context per role** and **Review table** are filled by their own stories; for now each says it is
 not set here yet.
@@ -5182,9 +5229,13 @@ An import that overwrites a project replaces every travelling row, so a row the 
 carry goes back to its default, even a cap you had tightened on this machine. The toast then names
 every limit whose value changed, with the value it had before, after the number of rows changed,
 for example "Imported. Limits changed (2): Agents at once 3 runs (was 1), Usage line 90 percent
-(was 50). Resolve the repo paths in the Rules view." With nothing changed it says "No limits changed." Check the list before you start
-a run: a limit you tightened on purpose and that now shows its default is one to set again in
-Settings.
+(was 50). Resolve the repo paths in the Rules view." This toast stays on screen until you close it
+with its **Dismiss** button (the **×** at its right; Tab to it and press Enter or Space from the
+keyboard), so a long list does not close before you have read it. A screen reader announces each
+new toast, this one included, once it has finished what it is saying. Every other toast still
+closes on its own after ten seconds. With nothing changed it says "No limits changed." and closes on its own
+like any other toast. Check the list before you start a run: a limit you tightened on purpose and
+that now shows its default is one to set again in Settings.
 
 An export made before this rule may still carry a budget; the toast then adds "Not imported, each
 machine sets its own: Per-unit budget." (naming each one).
@@ -5610,7 +5661,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "No progress for 2m ... scan may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop scan**. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
-| "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it). | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. |
+| "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it), or the spend limit cannot count what it already spent (a stored reply recorded no cost and its model has no list price). **Start: run only these parts** stays on screen but is switched off; hovering over it or focusing it gives the same reason, and pressing it sends nothing. | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. When the spend limit cannot count the run, start the inspection again from the Inspection setup to run it under a limit. |
 | "This scan was not saved, so it cannot be resumed. Run it again." | The run was never saved. | Run it again. |
 | "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**. |
 | Exit code 4 / 6 / 130 / 143 / 129 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / stopped by SIGHUP (the terminal was closed) / release gate refused (§11a). | See the table in §11a. |

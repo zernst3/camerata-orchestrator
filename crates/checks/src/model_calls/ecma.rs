@@ -471,6 +471,9 @@ impl<'s, 't> File<'s, 't> {
             if let Some((sdk, shape)) = find_shape(&module, &path, |sdk| sdk.functions) {
                 return Some(self.bound(node, sdk, shape, None));
             }
+            if let Some(found) = self.unlisted_function(node, &module, &path) {
+                return Some(found);
+            }
         }
         // A method on a client: the longest stored prefix of the chain, or an inline `new`.
         let receiver_key = match &base {
@@ -551,6 +554,39 @@ impl<'s, 't> File<'s, 't> {
         let mut found = self.bound(node, call.sdk, shape, call.provider);
         found.library = call.library;
         found.operation = call.operation;
+        Some(found)
+    }
+
+    /// A function the table does not list, imported from a listed SDK module (or a path inside
+    /// it, `ai/rsc`), when the call passes an options object with a `model` key among its first
+    /// three arguments (#1025). It is an entry with the operation not determined, as an unlisted
+    /// method on a client is (#998); the provider and model id are read as for a listed function
+    /// of that SDK. Only the function the module exports counts: a method of something it
+    /// exports (`ns.chat.complete`), its default export and a name the table lists in any other
+    /// role (a client, a constructor, a provider function or factory) are not one.
+    fn unlisted_function(
+        &self,
+        node: Node<'t>,
+        module: &str,
+        path: &[String],
+    ) -> Option<Recognized> {
+        let sdk = table::sdks_for(SdkLang::Ecma).find(|sdk| {
+            sdk.modules
+                .iter()
+                .any(|m| module == *m || module.strip_prefix(m).is_some_and(|r| r.starts_with('/')))
+        })?;
+        // The function the module exports itself (`{ x }`, `ns.x`), not a method of something it
+        // exports (`ns.chat.complete`) nor its default export.
+        let [name] = path else {
+            return None;
+        };
+        if name == "default" || table::lists_name(sdk, name) {
+            return None;
+        }
+        let position = values::model_key_position(node, self.source)?;
+        let shape = table::UNLISTED_ECMA.get(position)?;
+        let mut found = self.bound(node, sdk, shape, None);
+        found.operation = resolve::unlisted_function(name, module);
         Some(found)
     }
 

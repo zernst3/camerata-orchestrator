@@ -530,6 +530,16 @@ impl CheckRunner for ContainerCheckRunner {
                     outcome.push_diagnostics(&summary);
                     record.manifest_break_note = Some(redact_for_model(&full).into_owned());
                 }
+                // A source file a name rule left out likely broke it the same way (#1026).
+                if let (Some(full), Some(summary)) = (
+                    record.source_break_note(phase),
+                    record.source_break_summary(phase),
+                ) {
+                    let summary = redact_for_model(&summary).into_owned();
+                    tracing::warn!("{summary}");
+                    outcome.push_diagnostics(&summary);
+                    record.source_break_note = Some(redact_for_model(&full).into_owned());
+                }
             }
         }
         // Deleted off the runtime threads, and a failure is logged and recorded, never silent:

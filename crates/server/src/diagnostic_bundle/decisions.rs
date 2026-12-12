@@ -49,6 +49,7 @@ pub mod enums {
         "not_text",
         "excluded_by_agreement",
         "long_line",
+        "too_deeply_nested",
         "excluded_never_read",
         "generated",
         "generated_unsearched",
