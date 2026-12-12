@@ -186,9 +186,18 @@ pub fn titled(title: &str, body: &str) -> String {
 }
 
 /// Why a send refuses while an inspection file cannot be read (#1006, fail closed).
+/// Removing the file clears it at once; a repaired file put back is read at the next start.
 pub const UNREAD_FILE_WHY: &str = "could not be read, so the text cannot be checked against the \
-     key values its inspections found. Restore the file, or remove it if those inspections are \
-     not needed, then send again";
+     key values its inspections found. Remove the file if those inspections are not needed, or \
+     repair it, put it back under its .json name and restart Camerata, then send again";
+
+/// Why a send refuses while a project file in the inspections folder has not been read: one put
+/// back, repaired or copied in while the app runs (#1006 review round 2). Its inspections are
+/// read only when Camerata starts.
+pub const NOT_READ_FILE_WHY: &str = "has not been read since Camerata started, so the text \
+     cannot be checked against the key values its inspections found. Camerata reads it when it \
+     starts: restart Camerata, or remove the file if those inspections are not needed, then \
+     send again";
 
 /// The text of files about to be written to a code host as the check reads it: each file's path,
 /// then its content, one after another.
@@ -306,10 +315,20 @@ impl FoundKeyValues {
                         .get(project_id)
                         .map_or_else(|| project_id.to_string(), |p| p.name)
                 };
-                // One run's list is read once, wherever it is kept.
-                let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+                // One run's list is read once, wherever it is kept. A copy of the run whose list
+                // differs (a recheck kept beside an exported inspection, a resumed run imported
+                // again) is read as well: only the same run with the same list is skipped.
+                let mut seen: Vec<(String, KeyValueRecord)> = Vec::new();
                 let mut first = |report: &crate::onboard::ScanReport| match &report.run_id {
-                    Some(id) => seen.insert(id.clone()),
+                    Some(id) => {
+                        let record = report.ledger.key_values();
+                        if seen.iter().any(|(i, r)| i == id && r == record) {
+                            false
+                        } else {
+                            seen.push((id.clone(), record.clone()));
+                            true
+                        }
+                    }
                     None => true,
                 };
                 state.inspections.for_each_entry(|entry| {
@@ -359,6 +378,14 @@ impl FoundKeyValues {
                     };
                     if !problems.iter().any(|(a, _)| *a == at) {
                         problems.push((at, UNREAD_FILE_WHY.to_string()));
+                    }
+                }
+                // A project file put in the folder while the app runs: its inspections are not
+                // in memory until Camerata restarts and reads it.
+                for name in state.inspections.files_not_read() {
+                    let at = format!("(the inspection file {name})");
+                    if !problems.iter().any(|(a, _)| *a == at) {
+                        problems.push((at, NOT_READ_FILE_WHY.to_string()));
                     }
                 }
             }

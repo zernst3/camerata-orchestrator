@@ -901,9 +901,54 @@ async fn a_found_key_kept_only_in_a_last_or_most_recent_inspection_is_refused() 
     assert!(outbound::calls_for(repo).is_empty());
 }
 
-/// Review round 1, must-fix 2: an inspection file that cannot be read is set aside when the
-/// app opens, and the key values its inspections found are then unknown. Every send refuses,
-/// naming the file (never its content), until the file is restored or removed.
+/// The app opened again on the same data folder: what a restart of Camerata reads.
+fn reopen(rig: &Rig) -> AppState {
+    let data = rig
+        .state
+        .inspections
+        .dir()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let state = AppState::from_data_dir(&data);
+    state
+        .credential_store
+        .set(crate::credentials::GITHUB_TOKEN, "made-up-test-token")
+        .expect("memory credential store");
+    state.settings.set_workspace_root(Some(
+        data.parent()
+            .unwrap()
+            .join("work")
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    state.projects.set_active(&rig.internal);
+    state
+}
+
+/// A valid inspection file of the project `proj-x` whose record holds the fixture key `seed`,
+/// written by a store of its own (never by the store under test); returns the key and the bytes.
+fn inspection_file_with_key(seed: u64) -> (String, Vec<u8>) {
+    let (key, record) = found(seed);
+    let scratch = TempDir::new().unwrap();
+    let store = crate::inspections::InspectionStore::at(scratch.path().to_path_buf());
+    store
+        .append(crate::inspections::InspectionEntry::from_report(
+            "proj-x",
+            report_with("run-restored", record),
+            crate::inspections::InspectionKind::Full,
+        ))
+        .unwrap();
+    let bytes = std::fs::read(store.file_for("proj-x").unwrap()).unwrap();
+    (key, bytes)
+}
+
+/// Review rounds 1 and 2: an inspection file that cannot be read is set aside when the app
+/// opens, and the key values its inspections found are then unknown. Every send refuses, naming
+/// the file (never its content). A file put back while the app runs is still not read: sends
+/// stay refused and say Camerata must be restarted; after a restart the file's key values are
+/// checked like any other. Removing the file clears the refusal at once.
 #[tokio::test]
 async fn a_send_is_refused_while_an_inspection_file_cannot_be_read() {
     // A file that does not parse: moved aside to `proj-x.json.corrupt` when the app opens.
@@ -913,8 +958,13 @@ async fn a_send_is_refused_while_an_inspection_file_cannot_be_read() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("proj-x.json"), "this is not an inspection").unwrap();
     });
-    let comment = |repo: &str| serde_json::json!({ "work_item_id": format!("github:{repo}#1"), "body": "Hello." });
-    let (status, json, raw) = call(&rig.state, "/api/workitems/comment", comment(repo)).await;
+    let comment = |repo: &str, body: &str| serde_json::json!({ "work_item_id": format!("github:{repo}#1"), "body": body });
+    let (status, json, raw) = call(
+        &rig.state,
+        "/api/workitems/comment",
+        comment(repo, "Hello."),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "{raw}");
     assert_eq!(json["refused"], SEND_REFUSED, "{raw}");
     let message = json["message"].as_str().unwrap();
@@ -932,29 +982,83 @@ async fn a_send_is_refused_while_an_inspection_file_cannot_be_read() {
         "the code host was asked"
     );
 
-    // Removing the file clears it: the next send goes through.
-    std::fs::remove_file(
-        rig.state
-            .inspections
-            .dir()
-            .unwrap()
-            .join("proj-x.json.corrupt"),
+    // The file is put back, repaired, while the app runs: its inspections are still not in
+    // memory, so a comment that holds the key it found is refused, naming the file and the
+    // restart, never the value.
+    let dir = rig.state.inspections.dir().unwrap().to_path_buf();
+    let (key, restored) = inspection_file_with_key(73);
+    std::fs::write(dir.join("proj-x.json"), &restored).unwrap();
+    std::fs::remove_file(dir.join("proj-x.json.corrupt")).unwrap();
+    let planted = format!("Rotate {key}.");
+    let (status, json, raw) = call(
+        &rig.state,
+        "/api/workitems/comment",
+        comment(repo, &planted),
     )
-    .unwrap();
-    let _ = call(&rig.state, "/api/workitems/comment", comment(repo)).await;
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "a restored file: {raw}");
+    assert_eq!(json["refused"], SEND_REFUSED, "{raw}");
+    let message = json["message"].as_str().unwrap();
+    assert!(
+        message.contains("(the inspection file proj-x.json)"),
+        "{message}"
+    );
+    assert!(message.contains("restart"), "{message}");
+    assert!(
+        !raw.contains(key.trim_start_matches("0x")),
+        "the answer names the value: {raw}"
+    );
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
+    // A save for that project while it waits never overwrites the file the store has not read.
+    let saved = rig
+        .state
+        .inspections
+        .append(crate::inspections::InspectionEntry::from_report(
+            "proj-x",
+            report_with("run-meanwhile", KeyValueRecord::NotSearched),
+            crate::inspections::InspectionKind::Full,
+        ));
+    assert!(saved.is_err(), "the unread file was written over");
+    assert_eq!(std::fs::read(dir.join("proj-x.json")).unwrap(), restored);
+
+    // A restart reads it: the planted comment is refused by the key itself, a clean one is sent.
+    let restarted = reopen(&rig);
+    let (status, json, raw) = call(
+        &restarted,
+        "/api/workitems/comment",
+        comment(repo, &planted),
+    )
+    .await;
+    assert_refused("after a restart", status, &json, &raw, &key);
+    assert!(!raw.contains("restart"), "{raw}");
+    let _ = call(
+        &restarted,
+        "/api/workitems/comment",
+        comment(repo, "Hello."),
+    )
+    .await;
     assert_eq!(
         outbound::calls_for(repo),
         vec!["comment_on_issue".to_string()]
     );
 
-    // A file already set aside before the app opened refuses the same way.
+    // A file already set aside before the app opened refuses the same way, and removing it
+    // clears the refusal at once.
     let repo = "recorded-own/kv-unread-2";
     let other = rig_with(&[repo], |data| {
         let dir = data.join("inspections");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("proj-y.json.corrupt"), "{").unwrap();
     });
-    let (status, json, raw) = call(&other.state, "/api/workitems/comment", comment(repo)).await;
+    let (status, json, raw) = call(
+        &other.state,
+        "/api/workitems/comment",
+        comment(repo, "Hello."),
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "{raw}");
     assert!(
         json["message"]
@@ -967,6 +1071,74 @@ async fn a_send_is_refused_while_an_inspection_file_cannot_be_read() {
         outbound::calls_for(repo).is_empty(),
         "the code host was asked"
     );
+    std::fs::remove_file(
+        other
+            .state
+            .inspections
+            .dir()
+            .unwrap()
+            .join("proj-y.json.corrupt"),
+    )
+    .unwrap();
+    let _ = call(
+        &other.state,
+        "/api/workitems/comment",
+        comment(repo, "Hello."),
+    )
+    .await;
+    assert_eq!(
+        outbound::calls_for(repo),
+        vec!["comment_on_issue".to_string()]
+    );
+
+    // A project file copied into the folder while the app runs is not read either.
+    let repo = "recorded-own/kv-unread-3";
+    let third = rig_with(&[repo], |_| {});
+    let dir = third.state.inspections.dir().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("proj-x.json"), &restored).unwrap();
+    let (status, json, raw) = call(
+        &third.state,
+        "/api/workitems/comment",
+        comment(repo, "Hello."),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "a copied-in file: {raw}");
+    assert!(
+        json["message"]
+            .as_str()
+            .unwrap()
+            .contains("(the inspection file proj-x.json)"),
+        "{raw}"
+    );
+    assert!(
+        outbound::calls_for(repo).is_empty(),
+        "the code host was asked"
+    );
+}
+
+/// A run can be kept more than once under one run id: a recheck of an exported inspection is
+/// added beside it (#646), and a resumed run that is imported again does the same. Each copy is
+/// read; a key value found only by the later copy is refused.
+#[tokio::test]
+async fn every_copy_of_a_run_is_read_not_only_the_first_with_its_run_id() {
+    let repo = "recorded-own/kv-same-run";
+    let rig = rig(&[repo]);
+    let (_, first) = found(74);
+    let (key, later) = found(75);
+    save_inspection(&rig.state, &rig.client, "run-twice", first);
+    save_inspection(&rig.state, &rig.client, "run-twice", later);
+    let (status, json, raw) = call(
+        &rig.state,
+        "/api/workitems/comment",
+        serde_json::json!({
+            "work_item_id": format!("github:{repo}#1"),
+            "body": format!("Rotate {key}."),
+        }),
+    )
+    .await;
+    assert_refused("the later copy of a run", status, &json, &raw, &key);
+    assert!(outbound::calls_for(repo).is_empty());
 }
 
 // ── The primitives, called directly ──────────────────────────────────────────────────────────
