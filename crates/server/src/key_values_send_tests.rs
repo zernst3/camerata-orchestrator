@@ -1117,9 +1117,9 @@ async fn a_send_is_refused_while_an_inspection_file_cannot_be_read() {
     );
 }
 
-/// A run can be kept more than once under one run id: a recheck of an exported inspection is
-/// added beside it (#646), and a resumed run that is imported again does the same. Each copy is
-/// read; a key value found only by the later copy is refused.
+/// A run can be kept more than once under one run id: a recheck of an inspection already exported
+/// is added beside it as a new entry (#646). Each copy is read; a key value found only by the later
+/// copy is refused.
 #[tokio::test]
 async fn every_copy_of_a_run_is_read_not_only_the_first_with_its_run_id() {
     let repo = "recorded-own/kv-same-run";

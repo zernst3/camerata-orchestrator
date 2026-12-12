@@ -11990,9 +11990,9 @@ reaches a code host only by being copied into a note on an internal repository; 
 record covers that. The records read are every `InspectionStore` entry of every project, each
 project's last inspection (`last_scan`) and the most recent one (`recent_scan`). A report is
 skipped only when a report with the same run id and the same `KeyValueRecord` was already read: a
-run can be kept more than once under one run id (a recheck of an exported inspection is added
-beside it, #646; a resumed run imported again does the same), and a later copy whose list differs
-is read as well. It fails closed: a record that is `SavedBeforeRecording` or
+run can be kept more than once under one run id (a recheck of an inspection already exported is
+added beside it as a new entry, #646, and a run is also kept in `last_scan` and `recent_scan`), and
+a later copy whose list differs is read as well. A resumed run is saved once, when it finishes. It fails closed: a record that is `SavedBeforeRecording` or
 `Unreadable` refuses every send, with the location naming the inspection (`(the inspection of
 <project> started <time>)`) and the way out (`KEY_VALUE_CHECK_WAY_OUT`). An inspection file the store
 cannot read is a list it cannot see, so it refuses too: `InspectionStore::unread_files`, read at check
