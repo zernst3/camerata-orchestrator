@@ -156,6 +156,19 @@ pub fn refusal_in(err: &anyhow::Error) -> Option<Refusal> {
     err.downcast_ref::<Refusal>().copied()
 }
 
+/// The failed result of ONE repository, for a route that reports each repository on its own
+/// (Apply, Open governance PR, Emit rules locally): `{ repo, ok: false, message }`. When `err` is a
+/// delivery refusal the entry also carries `refused` (#814), so the screen shows the notice under
+/// the control it came from, as it does for a refusal of the whole request, and not a line in a
+/// toast. Any other failure keeps its words and no mark.
+pub fn repo_failure(repo: &str, err: &anyhow::Error) -> serde_json::Value {
+    let mut entry = serde_json::json!({ "repo": repo, "ok": false, "message": format!("{err}") });
+    if refusal_in(err).is_some() {
+        entry["refused"] = REFUSED.into();
+    }
+    entry
+}
+
 /// The repository a name stands for, normalized so two spellings of one repository compare equal:
 /// trimmed and lower-cased (the hosting service treats names case-insensitively), then a URL
 /// scheme (`https://`, `http://`, `ssh://`, `git://`), user info (`git@`, `user:token@`), a host

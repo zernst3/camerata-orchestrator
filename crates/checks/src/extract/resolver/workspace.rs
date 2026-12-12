@@ -26,6 +26,10 @@ pub const DOES_NOT_PARSE: &str = "does not parse";
 pub const COMMENTS_NOT_READ: &str = "comments or trailing commas are not read";
 /// A `pnpm-workspace.yaml` whose `packages:` list is in a form the search does not read.
 pub const PACKAGES_LIST_NOT_READ: &str = "packages list not read";
+/// A `Cargo.toml` nested past the TOML depth limit (#990): never handed to the parser, which
+/// could overflow a 2 MiB runtime worker on it. The walk's own words for such a file
+/// (`toml_guard::too_deep_label`), held equal to them by a test.
+pub const TOO_DEEP_TO_READ: &str = "nested more than 32 levels deep, too deep to read safely";
 
 /// A manifest that defines names imports use (a `Cargo.toml`, a `package.json`, a
 /// `pnpm-workspace.yaml` or a `tsconfig.json` or a config one extends) that the search could not
@@ -35,8 +39,8 @@ pub const PACKAGES_LIST_NOT_READ: &str = "packages list not read";
 pub struct UnreadManifest {
     /// The file, written from the top of the repository.
     pub path: String,
-    /// Why it could not be read: [`DOES_NOT_PARSE`], [`COMMENTS_NOT_READ`] or
-    /// [`PACKAGES_LIST_NOT_READ`].
+    /// Why it could not be read: [`DOES_NOT_PARSE`], [`COMMENTS_NOT_READ`],
+    /// [`PACKAGES_LIST_NOT_READ`] or [`TOO_DEEP_TO_READ`].
     pub reason: &'static str,
 }
 
@@ -220,6 +224,51 @@ mod tests {
         assert_eq!(
             json_unread_reason("{\"a\": \"\\\"//\", \"b\": 1,}"),
             COMMENTS_NOT_READ
+        );
+    }
+
+    #[test]
+    fn the_too_deep_reason_is_the_walks_own_words() {
+        assert_eq!(
+            TOO_DEEP_TO_READ,
+            crate::extract::nesting::toml_guard::too_deep_label()
+        );
+    }
+
+    /// A `Cargo.toml` the name search reads is behind the TOML depth check (#990): one nested past
+    /// `MAX_TOML_NESTING` is never handed to the parser, which recurses once per level and can
+    /// overflow a 2 MiB runtime worker. It is named as not read with the walk's own reason; one at
+    /// the limit is read.
+    #[test]
+    fn a_cargo_manifest_too_deep_to_read_is_named_not_parsed() {
+        let limit = crate::extract::nesting::MAX_TOML_NESTING;
+        let manifest = |name: &str, depth: usize| {
+            format!(
+                "deep = {}1{}\n[package]\nname = \"{name}\"\n",
+                "[".repeat(depth),
+                "]".repeat(depth)
+            )
+        };
+        let files = vec![
+            (
+                "deep/Cargo.toml".to_string(),
+                manifest("deep-crate", limit + 1),
+            ),
+            ("deep/src/lib.rs".to_string(), "pub fn a() {}\n".to_string()),
+            ("ok/Cargo.toml".to_string(), manifest("ok-crate", limit)),
+            ("ok/src/lib.rs".to_string(), "pub fn b() {}\n".to_string()),
+        ];
+        let unread: Vec<(String, String)> = workspace_name_edges(&files)
+            .unread
+            .into_iter()
+            .map(|m| (m.path, m.reason.to_string()))
+            .collect();
+        assert_eq!(
+            unread,
+            [(
+                "deep/Cargo.toml".to_string(),
+                crate::extract::nesting::toml_guard::too_deep_label()
+            )]
         );
     }
 }
