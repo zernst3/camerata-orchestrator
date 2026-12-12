@@ -9,14 +9,23 @@
 //! - [`TreeCommand::spawn_tree`] (and [`TreeCommand::output_tree`], [`TreeCommand::status_tree`])
 //!   start the child as the leader of a process group of its own (`process_group(0)`), so every
 //!   process it starts is in that group unless it leaves on purpose (`setsid`, a daemon).
-//! - [`TreeChild`] owns the child. Stopping it signals the whole group: dropping it (a dropped
-//!   future, a timeout), [`TreeChild::kill`] and [`TreeChild::start_kill`] (a cancel) send
-//!   SIGKILL, [`TreeChild::terminate`] sends SIGTERM first and SIGKILL after a grace period.
-//! - When the child itself ends, whatever it left running in its group is killed too
+//! - [`TreeChild`] owns the child. Every stop signals the whole group: dropping it (a dropped
+//!   future, a timeout), [`TreeChild::kill`] and [`TreeChild::start_kill`] (a cancel) send the
+//!   group SIGTERM (and SIGCONT) and the child itself SIGKILL, then give the rest of the group
+//!   up to [`STOP_GRACE`] before SIGKILL. [`TreeChild::terminate`] gives the child itself the
+//!   grace too. The grace is what lets a process inside the group stop trees of its own: the
+//!   gateway, in the lead agent's group, stops its delegates' trees on SIGTERM
+//!   ([`serve_until_stopped`]).
+//! - When the child itself ends, whatever it left running in its group gets the same stop
 //!   ([`TreeChild::wait`] and the other waits): a command's tree lives as long as the command.
 //!   So a background process that still holds an output pipe cannot keep a wait open.
-//! - [`stop_every_tree`] kills every live group at once, for the exits that skip destructors
+//! - [`stop_every_tree`] stops every live group at once, for the exits that skip destructors
 //!   (`std::process::exit` after a stop signal). After it, a new start refuses.
+//! - A child in a group of its own is in the background of a terminal: a read of `/dev/tty`
+//!   stops it silently (SIGTTIN). So every start turns off the two prompts children commonly
+//!   make there: git's credential prompt (`GIT_TERMINAL_PROMPT=0`) and ssh's password and host
+//!   key prompts (`SSH_ASKPASS_REQUIRE=force`, with an askpass that answers nothing). Each
+//!   then fails with a sentence instead of waiting for an answer no one can give.
 //!
 //! It fails closed: on a platform without process groups (anything but unix) a start refuses
 //! with a sentence instead of starting a child whose tree could not be stopped.
@@ -30,12 +39,27 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
 mod group;
+mod nested;
 
 pub use group::stop_every_tree;
 use group::Group;
+pub use nested::serve_until_stopped;
+
+/// How long a stop gives the rest of a group, after SIGTERM, before SIGKILL.
+pub const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// The grace of a process that is itself inside another process's tree (the gateway, in the
+/// lead agent's group) when it stops its own trees: shorter than [`STOP_GRACE`], so it is done
+/// before the outer stop's SIGKILL reaches it.
+pub const NESTED_STOP_GRACE: Duration = Duration::from_secs(1);
 
 /// How often [`TreeChild::terminate`] looks whether the child has ended during its grace period.
 const TERMINATE_POLL: Duration = Duration::from_millis(50);
+
+/// The askpass program a child's ssh gets: it answers nothing and fails, so ssh fails with a
+/// sentence (`Host key verification failed.`, `Permission denied`) instead of reading the
+/// terminal. Present on macOS and Linux.
+const NO_ASKPASS: &str = "/usr/bin/false";
 
 /// Starting a tokio command as the leader of its own process group.
 pub trait TreeCommand {
@@ -73,10 +97,13 @@ impl TreeCommand for Command {
     }
 }
 
-/// A started child that leads its own process group. Dropping it kills the group.
+/// A started child that leads its own process group. Dropping it stops the group.
 #[derive(Debug)]
 pub struct TreeChild {
     child: Child,
+    /// The end of the grace of a stop already started ([`TreeChild::start_kill`]), so the wait
+    /// that follows keeps the same bound.
+    stop_by: Option<Instant>,
     /// The group while it may still hold processes of this tree. `None` once the group has
     /// been killed after its leader ended (or by [`TreeChild::terminate`]), so a group id the
     /// system may hand out again is never signalled.
@@ -86,11 +113,13 @@ pub struct TreeChild {
 impl TreeChild {
     #[cfg(unix)]
     fn spawn(cmd: &mut Command) -> io::Result<Self> {
+        no_terminal_prompts(cmd);
         cmd.process_group(0).kill_on_drop(true);
         let child = cmd.spawn()?;
         let group = Group::register(&child)?;
         Ok(Self {
             child,
+            stop_by: None,
             group: Some(group),
         })
     }
@@ -124,27 +153,41 @@ impl TreeChild {
         self.child.stderr.take()
     }
 
-    /// Wait for the child to end, then kill whatever it left running in its group.
-    /// Cancel safe: dropping this future changes nothing.
+    /// Wait for the child to end, then stop whatever it left running in its group (SIGTERM, up
+    /// to [`STOP_GRACE`] to end, then SIGKILL). Cancel safe: dropping this future during the
+    /// grace leaves the stop to finish on its own.
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         let status = self.child.wait().await?;
-        self.end_group();
-        Ok(status)
-    }
-
-    /// Whether the child has ended, without waiting. When it has, whatever it left running in
-    /// its group is killed.
-    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        let status = self.child.try_wait()?;
-        if status.is_some() {
-            self.end_group();
+        if let Some(group) = self.group.take() {
+            if let Some(done) = group.drain(self.grace_end()) {
+                let _ = done.await;
+            }
         }
         Ok(status)
     }
 
+    /// Whether the child has ended, without waiting. When it has, whatever it left running in
+    /// its group is stopped (in the background: this never blocks).
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let status = self.child.try_wait()?;
+        if status.is_some() {
+            if let Some(group) = self.group.take() {
+                let _ = group.drain(self.grace_end());
+            }
+        }
+        Ok(status)
+    }
+
+    /// The end of the grace: that of a stop already started, else [`STOP_GRACE`] from now.
+    fn grace_end(&mut self) -> Instant {
+        self.stop_by
+            .take()
+            .unwrap_or_else(|| Instant::now() + STOP_GRACE)
+    }
+
     /// Read stdout and stderr (those still piped and not taken) to their end while waiting for
-    /// the child. The group is killed as soon as the child ends, so a process it left behind
-    /// holding a pipe open cannot keep this waiting.
+    /// the child. The group is stopped as soon as the child ends, so a process it left behind
+    /// holding a pipe open cannot keep this waiting past the grace.
     pub async fn wait_with_output(mut self) -> io::Result<Output> {
         let stdout = self.child.stdout.take();
         let stderr = self.child.stderr.take();
@@ -157,58 +200,96 @@ impl TreeChild {
         })
     }
 
-    /// Kill the whole group (SIGKILL) without waiting. Nothing to do once the group has ended.
+    /// Start a stop without waiting: SIGTERM (and SIGCONT) to the whole group and SIGKILL to the
+    /// child itself, which ends it even when it has left its group. The rest of the group gets
+    /// up to [`STOP_GRACE`] from now, counted by the wait that follows (or by the drop). Nothing
+    /// to do once the group has ended. Returns the group signal's result.
     pub fn start_kill(&mut self) -> io::Result<()> {
-        match &self.group {
-            Some(group) => {
-                let sent = group.signal_kill();
-                if sent.is_err() {
-                    // The group could not be signalled: at least the leader goes.
-                    let _ = self.child.start_kill();
-                }
-                sent
-            }
-            None => Ok(()),
+        let Some(group) = &self.group else {
+            return Ok(());
+        };
+        let sent = group.stop();
+        let _ = self.child.start_kill();
+        if self.stop_by.is_none() {
+            self.stop_by = Some(Instant::now() + STOP_GRACE);
         }
+        sent
     }
 
-    /// Kill the whole group and wait for the leader to be reaped.
+    /// [`Self::start_kill`], then wait for the child to be reaped and for the rest of the group
+    /// to end (at most [`STOP_GRACE`]).
     pub async fn kill(&mut self) -> io::Result<()> {
         self.start_kill()?;
         self.wait().await.map(|_| ())
     }
 
-    /// Stop politely: SIGTERM to the whole group, then, if the leader has not ended within
-    /// `grace`, SIGKILL to the group. Blocks the calling thread for at most `grace` (for a
-    /// `Drop`, where nothing can be awaited). The group is gone when this returns.
+    /// Stop politely: SIGTERM (and SIGCONT) to the whole group, the child itself included, and
+    /// up to `grace` for it to end; then SIGKILL to the group and to the child. When the child
+    /// ends within the grace, the rest of the group gets what is left of it. Blocks the calling
+    /// thread for at most `grace` (for a `Drop`, where nothing can be awaited). The group is
+    /// gone when this returns.
     pub fn terminate(&mut self, grace: Duration) {
-        if let Some(group) = &self.group {
-            let _ = group.signal_term();
-        }
         let deadline = Instant::now() + grace;
+        if let Some(group) = &self.group {
+            let _ = group.stop();
+        }
+        let mut ended = false;
         while Instant::now() < deadline {
-            match self.try_wait() {
-                Ok(Some(_)) => return,
+            match self.child.try_wait() {
+                Ok(Some(_)) => {
+                    ended = true;
+                    break;
+                }
                 Ok(None) => std::thread::sleep(TERMINATE_POLL),
                 Err(_) => break,
             }
         }
-        self.end_group();
-    }
-
-    /// Kill what is left of the group and forget it.
-    fn end_group(&mut self) {
-        if let Some(group) = self.group.take() {
-            group.end();
+        let group = self.group.take();
+        if ended {
+            if let Some(group) = group {
+                group.drain_blocking(deadline);
+            }
+            return;
         }
+        if let Some(group) = group {
+            let _ = group.kill();
+            group.forget();
+        }
+        let _ = self.child.start_kill();
     }
 }
 
 impl Drop for TreeChild {
-    /// A dropped owner (a dropped future, a timeout) kills the whole group; tokio's
-    /// `kill_on_drop` then reaps the leader.
+    /// A dropped owner (a dropped future, a timeout) stops the whole group: SIGTERM to the group
+    /// and SIGKILL to the child, then a background thread gives the rest of the group up to
+    /// [`STOP_GRACE`] before SIGKILL. tokio's `kill_on_drop` reaps the child.
     fn drop(&mut self) {
-        self.end_group();
+        if let Some(group) = self.group.take() {
+            let _ = group.stop();
+            let _ = self.child.start_kill();
+            let _ = group.drain(self.grace_end());
+        }
+    }
+}
+
+/// Turn off the terminal prompts a child in a background group would stop on (see the crate
+/// docs), unless the caller set the variable on the command itself. A user's own askpass
+/// program (`SSH_ASKPASS` in this process's environment) is kept: it needs no terminal.
+fn no_terminal_prompts(cmd: &mut Command) {
+    let set: Vec<std::ffi::OsString> = cmd
+        .as_std()
+        .get_envs()
+        .map(|(name, _)| name.to_os_string())
+        .collect();
+    let on_command = |name: &str| set.iter().any(|k| k == name);
+    if !on_command("GIT_TERMINAL_PROMPT") {
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+    }
+    if !on_command("SSH_ASKPASS_REQUIRE") {
+        cmd.env("SSH_ASKPASS_REQUIRE", "force");
+    }
+    if !on_command("SSH_ASKPASS") && std::env::var_os("SSH_ASKPASS").is_none() {
+        cmd.env("SSH_ASKPASS", NO_ASKPASS);
     }
 }
 

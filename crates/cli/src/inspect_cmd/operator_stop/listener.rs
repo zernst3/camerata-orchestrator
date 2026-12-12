@@ -230,7 +230,7 @@ pub fn spawn_stop_listener() -> StopListener {
         // `process::exit` runs no destructors, so no child's owner is dropped: kill every
         // child's whole process group first (#867), or what a check or a tool started would run
         // on after the command line is gone.
-        camerata_process_tree::stop_every_tree();
+        camerata_process_tree::stop_every_tree(camerata_process_tree::STOP_GRACE);
         std::process::exit(code)
     })
 }

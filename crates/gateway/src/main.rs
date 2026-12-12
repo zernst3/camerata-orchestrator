@@ -1195,8 +1195,16 @@ async fn main() -> anyhow::Result<()> {
             .join(",")
     );
     let service = Gateway::with_rules(subset).serve(stdio()).await?;
-    service.waiting().await?;
-    Ok(())
+    // This gateway is in the lead agent's process group, and its delegates run in groups of
+    // their own (#867). The lead's stop reaches it as SIGTERM; a lead that is gone closes its
+    // input. Either way the delegates' trees are stopped before it exits.
+    match camerata_process_tree::serve_until_stopped(service.waiting()).await? {
+        Some(ended) => {
+            ended?;
+            Ok(())
+        }
+        None => std::process::exit(143),
+    }
 }
 
 #[cfg(test)]

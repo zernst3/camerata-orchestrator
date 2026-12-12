@@ -980,6 +980,7 @@ dependencies = [
  "async-trait",
  "camerata-agent",
  "camerata-core",
+ "camerata-process-tree",
  "camerata-rules",
  "camerata-secrets",
  "camerata-test-env",

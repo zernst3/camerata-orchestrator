@@ -222,8 +222,9 @@ Choices made here, each open to review:
   waits on it and nothing stops it, and one holding an output pipe kept a wait open (the scan tools
   and the agent read stdout to its end before the wait). A process that means to outlive its parent
   leaves the group itself (`setsid`); git's detached auto maintenance does.
-- **A group id is signalled only before the leader is reaped.** Until then the id cannot be reused;
-  the last signal goes right after the reap.
+- **When a group id is signalled.** Before the leader is reaped the id cannot be reused. After
+  the reap (round 2) a signal goes only after a probe finds the group still has members, which
+  keeps the id reserved (POSIX); see "Round 2" below.
 - **The exits that skip destructors stop every group.** `std::process::exit` drops no owner, so
   `stop_every_tree` (a list of live groups) runs first in the server's shutdown hook, in the stop
   listener's forced exit and in the command line's default stop. After it, a start refuses.
@@ -266,3 +267,46 @@ New limits beside the ones above (the counting, `<T>::new`, `.into()`, `#[path]`
   function that starts through the tree.
 - A plain start is matched by its text, so a function that builds a tokio command and also calls
   another type's argumentless `.output()` or `.status()` fails (the safe direction).
+
+### Round 2: stops that reach nested trees (2026-12-12)
+
+Review round 1 found two gaps, and the EM ruled on both.
+
+- **A child that left its group.** A group signal does not reach a child that moved into another
+  group of its session (a group leader cannot start a session of its own, but it can join an
+  existing group). `kill` then waited on it for good, and the agent's stall kill with it. Every
+  stop now also sends SIGKILL to the child's own pid while it is unreaped.
+- **Nested trees (ruling: option b).** The lead `claude` starts the gateway as its MCP server, so
+  the gateway is in the lead's group, and the gateway's delegates start in groups of their own.
+  A SIGKILL to the lead's group killed the gateway before it could act, so the delegates and what
+  they started ran on (this was true before #867 too). Every stop now sends the group SIGTERM
+  (and SIGCONT), gives the rest of it `STOP_GRACE` (2 seconds) to end, then SIGKILL. The gateway
+  stops its own trees on SIGTERM and at the end of its input (`serve_until_stopped`), with the
+  shorter `NESTED_STOP_GRACE` (1 second) so it is done before the outer SIGKILL. A child that
+  ends on its own gets the same for what it left behind, so a lead that dies on its own (its
+  owner then ends the gateway) leaves no delegate running. Delegation is one level deep, so two
+  levels cover it. Not chosen, option (a): a nested process starting its children in the
+  caller's group. Stopping one delegate would then signal the group it shares with the lead and
+  its sibling delegates.
+- **Signalling after the reap.** The grace has to know when the rest of a group has ended.
+  A probe (signal 0) counts an unreaped zombie leader as a member, so the leader is reaped first
+  and the group probed after. A group id is not reused while the group has members (POSIX), so a
+  signal goes only after a probe finds members, and the group is forgotten once one finds none.
+  The gap: the last member ends between a probe and the next signal (at most 20 ms) and the
+  system gives the same number to a new group leader in that moment. With the leader unreaped,
+  as in `stop_every_tree`, the grace runs to its end.
+- **Terminal prompts.** In a terminal, a child in a background group that reads `/dev/tty` is
+  stopped (SIGTTIN), silently (measured under a pseudo terminal: a `read < /dev/tty` and a git
+  clone that needs a password both sat in state T). Every start turns off git's and ssh's
+  prompts (`GIT_TERMINAL_PROMPT=0`, `SSH_ASKPASS_REQUIRE=force` with `/usr/bin/false` as the
+  askpass unless the user has one), so they fail with a sentence. A command that sets one of
+  these itself keeps its value. Before #867 a command line user could answer such a prompt; now
+  the credential must be stored where git and ssh find it. Not reached: another program that
+  opens `/dev/tty` itself; the stop's SIGCONT lets it take the SIGTERM. Ignoring SIGTTIN in the
+  child (a read then fails instead of stopping) needs an unsafe call before `exec`, which the
+  workspace forbids.
+- **Build daemons.** Measured: the sccache server (0.21, started by `cargo build` under
+  `RUSTC_WRAPPER`) and the Gradle daemon (8.14) each call `setsid`, so neither is in the group of
+  the command that started it. A tree's stop never ends a daemon another build shares.
+- **Grace cost.** A stop or an exit with live children takes up to 2 seconds (1 for the gateway).
+  `stop_every_tree` blocks for the whole grace while a group's leader is unreaped.

@@ -380,6 +380,7 @@ graph TD
     fleet --> rules
     gateway --> agent
     gateway --> core
+    gateway --> process_tree
     gateway --> rules
     gateway --> secrets
     intake --> api_types

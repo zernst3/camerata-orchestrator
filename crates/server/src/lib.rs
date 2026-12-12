@@ -2651,7 +2651,7 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
             () = terminate => {},
         }
         crate::llm::kill_inflight_claude();
-        camerata_process_tree::stop_every_tree();
+        camerata_process_tree::stop_every_tree(camerata_process_tree::STOP_GRACE);
         std::process::exit(0);
     });
 

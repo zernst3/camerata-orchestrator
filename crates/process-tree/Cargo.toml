@@ -15,8 +15,9 @@ workspace = true
 
 [dependencies]
 # `process` for the command and child, `io-util` to read the output pipes, `macros` for the
-# joined wait, `time` for the grace period of a polite stop.
-tokio = { workspace = true, features = ["io-util", "macros", "time"] }
+# joined wait, `time` for the grace period of a polite stop, `sync` for the end of a stop that
+# finishes on a thread, `signal` for the SIGTERM a process inside another tree stops on.
+tokio = { workspace = true, features = ["io-util", "macros", "time", "sync", "signal"] }
 
 # The group signal (`kill(-pgid, sig)`) through a safe call: the workspace forbids unsafe code.
 # Already in the lock file for the command line crate; the same version.

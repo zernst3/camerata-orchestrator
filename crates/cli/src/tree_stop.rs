@@ -85,7 +85,7 @@ pub fn install() {
                     else => return,
                 };
                 if let Some(code) = on_signal(heard, LISTENER_OWNS.load(Ordering::SeqCst)) {
-                    camerata_process_tree::stop_every_tree();
+                    camerata_process_tree::stop_every_tree(camerata_process_tree::STOP_GRACE);
                     std::process::exit(code);
                 }
             }

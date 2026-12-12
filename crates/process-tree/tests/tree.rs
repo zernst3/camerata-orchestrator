@@ -20,6 +20,15 @@ fn shell_with(planted: &PlantedGrandchild) -> Command {
     cmd
 }
 
+/// A group member that needs a moment to shut down: on SIGTERM it waits 0.2 s, says
+/// `cleaned` and exits. A stop that gives the group no grace never sees that line.
+const SLOW_TO_STOP: &str =
+    "trap 'sleep 0.2; echo cleaned; exit 0' TERM; echo up; while :; do sleep 1; done";
+
+/// A leader that starts `$MEMBER` in its group (the member writes `up` to the FIFO named by
+/// its first argument), waits until it is up, says `started` and exits, leaving it running.
+const LEAVE_MEMBER: &str = r#"f=$(mktemp -u); mkfifo "$f"; sh -c "$MEMBER" "$f" & read x < "$f"; rm -f "$f"; echo started"#;
+
 /// Wait for the grandchild from a thread the runtime may block.
 fn up(planted: &mut PlantedGrandchild) -> i32 {
     tokio::task::block_in_place(|| planted.wait_up())
@@ -76,6 +85,53 @@ async fn a_cancel_kills_the_whole_group_and_reaps_the_leader() {
     assert!(gone(&mut planted), "grandchild {pid} survived the cancel");
     // The group has ended: another kill has nothing left to do.
     child.kill().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kill_reaches_a_child_that_left_its_group() {
+    // The child moves itself out of the group it leads, then says so and idles. A group
+    // leader cannot start a session of its own (`setsid` refuses it), so the way out is to join
+    // another group of its session, here its parent's. Its own group is then empty: a group
+    // signal cannot reach it, only a signal to its pid ends it.
+    let mut child = Command::new("perl")
+        .args([
+            "-e",
+            "setpgrp(0, getpgrp(getppid())) or die $!; $| = 1; print \"left\\n\"; sleep 300",
+        ])
+        .stdout(Stdio::piped())
+        .spawn_tree()
+        .unwrap();
+    let mut lines = BufReader::new(child.take_stdout().expect("stdout was piped")).lines();
+    assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("left"));
+    // The ceiling only bounds a failure: a kill that misses the child waits on it for good.
+    tokio::time::timeout(CEILING, child.kill())
+        .await
+        .expect("the kill never ended a child that left its group")
+        .unwrap();
+    assert!(child.id().is_none(), "the child is reaped");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kill_gives_the_rest_of_the_group_its_grace() {
+    // The leader waits on a member that shuts down slowly. The kill ends the leader at once and
+    // gives the member SIGTERM and time: its last line comes through.
+    let mut child = Command::new("sh")
+        .args(["-c", r#"sh -c "$MEMBER" & wait"#])
+        .env("MEMBER", SLOW_TO_STOP)
+        .stdout(Stdio::piped())
+        .spawn_tree()
+        .unwrap();
+    let mut lines = BufReader::new(child.take_stdout().expect("stdout was piped")).lines();
+    assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("up"));
+    tokio::time::timeout(CEILING, child.kill())
+        .await
+        .expect("the kill never ended")
+        .unwrap();
+    assert_eq!(
+        lines.next_line().await.unwrap().as_deref(),
+        Some("cleaned"),
+        "the member was killed without its grace"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -218,6 +274,51 @@ async fn what_a_child_leaves_running_ends_with_it_and_cannot_hold_its_output_ope
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_a_child_leaves_is_asked_to_stop_and_given_its_grace() {
+    let out = tokio::time::timeout(
+        CEILING,
+        Command::new("sh")
+            .args(["-c", LEAVE_MEMBER])
+            .env(
+                "MEMBER",
+                "trap 'sleep 0.2; echo cleaned; exit 0' TERM; echo up > \"$0\"; while :; do sleep 1; done",
+            )
+            .output_tree(),
+    )
+    .await
+    .expect("the output wait outlived the member's grace")
+    .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["started", "cleaned"],
+        "the member the shell left behind was not given SIGTERM and its grace"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_child_leaves_that_ignores_sigterm_is_killed_after_the_grace() {
+    // The member ignores SIGTERM and holds the output pipe: only the SIGKILL at the end of the
+    // grace lets the wait end.
+    let out = tokio::time::timeout(
+        CEILING,
+        Command::new("sh")
+            .args(["-c", LEAVE_MEMBER])
+            .env(
+                "MEMBER",
+                "trap '' TERM; echo up > \"$0\"; while :; do sleep 1; done",
+            )
+            .output_tree(),
+    )
+    .await
+    .expect("a member that ignores SIGTERM kept the output wait open")
+    .unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "started");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_child_reports_its_output_and_status_like_command_output() {
     let out = Command::new("sh")
         .args(["-c", "echo out; echo err >&2; exit 3"])
@@ -243,6 +344,55 @@ async fn a_program_that_cannot_start_is_an_error() {
         .await
         .unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_is_never_left_waiting_on_a_terminal_prompt() {
+    // In a group of its own the child is in a terminal's background: git's credential prompt
+    // and ssh's password and host key prompts would stop it there for good. Both are turned off.
+    let out = Command::new("sh")
+        .args(["-c", "echo \"$GIT_TERMINAL_PROMPT $SSH_ASKPASS_REQUIRE\""])
+        .output_tree()
+        .await
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0 force");
+    // A value the caller sets on the command itself is kept.
+    let out = Command::new("sh")
+        .args(["-c", "echo \"$GIT_TERMINAL_PROMPT\""])
+        .env("GIT_TERMINAL_PROMPT", "1")
+        .output_tree()
+        .await
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
+    // ssh gets an askpass that answers nothing, unless the command names its own.
+    let out = Command::new("sh")
+        .args(["-c", "echo \"$SSH_ASKPASS\""])
+        .env_remove("SSH_ASKPASS")
+        .output_tree()
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "",
+        "an askpass the command removes stays removed"
+    );
+    let out = Command::new("sh")
+        .args(["-c", "echo \"$SSH_ASKPASS\""])
+        .output_tree()
+        .await
+        .unwrap();
+    let expected = std::env::var("SSH_ASKPASS").unwrap_or_else(|_| "/usr/bin/false".into());
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), expected);
+    let out = Command::new("sh")
+        .args(["-c", "echo \"$SSH_ASKPASS\""])
+        .env("SSH_ASKPASS", "/opt/own-askpass")
+        .output_tree()
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "/opt/own-askpass"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

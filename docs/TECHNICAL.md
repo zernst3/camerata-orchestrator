@@ -93,7 +93,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
 | `camerata-test-env` | lib | TEST SUPPORT ONLY: the `EnvGuard` env-var override and the `process_env` serial-key discipline test. A dev-dependency of the suites that change environment variables; no app crate depends on it. |
 | `camerata-liveness` | lib | Run-liveness / stall detection primitive (progress-based, not wall-clock) shared by the agent runtime, the layer-2 runner, and the server for the watched/routine stall thresholds and cancellation. |
-| `camerata-process-tree` | lib | The one way production code starts a tokio child process (#867): `spawn_tree`, `output_tree` and `status_tree` start the child as the leader of its own process group, and its owner (`TreeChild`) kills the whole group on every stop, so what the child started stops with it; `stop_every_tree` for the exits that run no destructors. Tokio and rustix only, no `camerata-*` dependencies. See "Child processes are reaped" in §3. |
+| `camerata-process-tree` | lib | The one way production code starts a tokio child process (#867): `spawn_tree`, `output_tree` and `status_tree` start the child as the leader of its own process group, and its owner (`TreeChild`) stops the whole group on every stop (SIGTERM, a grace, SIGKILL), so what the child started stops with it; `stop_every_tree` for the exits that run no destructors, `serve_until_stopped` for a process inside another tree (the gateway). Tokio and rustix only, no `camerata-*` dependencies. See "Child processes are reaped" in §3. |
 | `camerata-sighup-probe` | lib | Reads whether SIGHUP is set to ignored, with one read-only `libc::sigaction` call: the workspace's one unsafe block, pinned by its own test so no other crate can hold `unsafe` (PR 918; see "The one unsafe exception" in §6i). No `camerata-*` dependencies. |
 
 > The maintainer-only `tools/corpus-verifier` (a separate workspace member,
@@ -990,24 +990,60 @@ crate for it:
   `output` and `status`) starts the child as the leader of a process group of its own
   (`process_group(0)`) and sets `kill_on_drop(true)`. Everything the child starts is in that group
   unless it leaves on purpose (`setsid`, a daemon; git's detached auto maintenance does).
-- `TreeChild` owns the child. Stopping it signals the whole group with SIGKILL: a dropped owner (a
-  dropped future, a timeout, an aborted run task), `kill` and `start_kill` (a cancel, the agent's
-  stall kill, the `claude -p` silence kill). `terminate` sends SIGTERM to the group, then SIGKILL
-  after a grace period (dx serve, `PreviewServer`'s `Drop`).
-- When the child itself ends, `wait`, `try_wait` and `wait_with_output` kill whatever it left in
-  its group: a command's tree lives as long as the command, and a process it left holding an output
-  pipe cannot keep a wait open. The streaming readers (the agent, the scan tools, the container
-  command line) read their pipes beside the wait for the same reason.
-- A group id is signalled only while its leader has not been reaped, so the id cannot have been
-  handed to an unrelated process; the last signal goes out right after the reap.
-- `stop_every_tree` kills every live group at once and refuses every start after it, for the exits
-  that run no destructors (`std::process::exit`): the server's shutdown hook (Ctrl+C, SIGTERM), the
-  command line's stop listener (#583) on its forced exit and the command line's default stop
-  (`crates/cli/src/tree_stop.rs`). A child in its own group no longer gets the terminal's Ctrl+C,
-  SIGTERM or SIGHUP, so every other command takes those three over in `main`: the first one kills
-  every child group and exits with the shell's code (130, 143, 129). Once the inspection's stop
-  listener starts it owns the signals, and the default stop leaves them to it. SIGHUP ignored at
-  start (`nohup`) stays ignored.
+- `TreeChild` owns the child. Every stop signals the whole group: a dropped owner (a dropped
+  future, a timeout, an aborted run task), `kill` and `start_kill` (a cancel, the agent's stall
+  kill, the `claude -p` silence kill) send the group SIGTERM and SIGCONT and the child itself
+  SIGKILL, then give the rest of the group up to `STOP_GRACE` (2 seconds) to end before SIGKILL.
+  The SIGKILL to the child's own pid ends it even when it has moved into another group of its
+  session. SIGCONT wakes a process stopped on the terminal so it handles the SIGTERM. A dropped
+  owner leaves the grace to a background thread; `kill` waits for it. `terminate` gives the child
+  itself the grace too (dx serve, `PreviewServer`'s `Drop`).
+- When the child itself ends, `wait`, `try_wait` and `wait_with_output` give whatever it left in
+  its group the same stop: a command's tree lives as long as the command, and a process it left
+  holding an output pipe cannot keep a wait open past the grace. The streaming readers (the agent,
+  the scan tools, the container command line) read their pipes beside the wait for the same
+  reason.
+- When a group id is signalled: while its leader has not been reaped the id cannot have been
+  handed to an unrelated process. After the reap the id stays reserved only while the group has
+  members (POSIX), so a signal goes only after a probe (signal 0) finds members, and the group is
+  forgotten once a probe finds none. The one gap is the moment between a probe and the next
+  signal (at most 20 ms): the last member would have to end and the system hand the same number
+  to a new group leader in it.
+- **Nested trees.** A Camerata process that runs inside another tree and starts trees of its own
+  is the gateway: the lead `claude` starts it as its MCP server, so it is in the lead's group,
+  and its delegates start in groups of their own that the lead's stop cannot see.
+  `serve_until_stopped` (`crates/process-tree/src/nested.rs`) runs its MCP service until its
+  input ends (the lead is gone) or SIGTERM arrives (the lead's stop, or the lead's owner ending
+  what the lead left behind), then stops every tree it started with `NESTED_STOP_GRACE` (1 second,
+  shorter than the outer grace, so it is done before the outer SIGKILL) and exits (143 on
+  SIGTERM). Delegation is one level deep, so a delegate's own gateway starts no trees. On the end
+  of its input the MCP library first gives calls in flight up to 5 seconds to answer.
+  `crates/gateway/tests/nested_tree_stop.rs` runs the real gateway under a stand-in lead with a
+  stub delegate that plants a grandchild, for the lead's stop, a lead that dies on its own and the
+  end of the gateway's input.
+- **No terminal prompts.** A child in a group of its own is in a terminal's background, so a read
+  of `/dev/tty` stops it (SIGTTIN) with nothing said, where before it prompted. Every start sets
+  `GIT_TERMINAL_PROMPT=0` (git's credential prompt), `SSH_ASKPASS_REQUIRE=force` and, unless the
+  user has an askpass program of their own, `SSH_ASKPASS=/usr/bin/false` (ssh's password, passphrase
+  and host key prompts), unless the command sets the variable itself. Each then fails with a
+  sentence: `could not read Username ...: terminal prompts disabled`, `Host key verification
+  failed.` Another program that reads `/dev/tty` itself still stops until its command's own
+  bound or the user's stop ends it; the stop's SIGCONT lets it handle the SIGTERM.
+- **Build daemons stay out.** The sccache server and the Gradle daemon each start a session of
+  their own (`setsid`), so neither is in the group of the command that started it, and a tree's
+  stop never ends a daemon another build shares (measured: sccache 0.21 started by `cargo build`
+  under `RUSTC_WRAPPER`, Gradle 8.14).
+- `stop_every_tree(grace)` stops every live group at once (SIGTERM and SIGCONT, up to the grace,
+  then SIGKILL) and refuses every start after it, for the exits that run no destructors
+  (`std::process::exit`): the server's shutdown hook (Ctrl+C, SIGTERM), the command line's stop
+  listener (#583) on its forced exit and the command line's default stop
+  (`crates/cli/src/tree_stop.rs`), each with `STOP_GRACE`, and the gateway with
+  `NESTED_STOP_GRACE`. It blocks for the grace while a group is live (an unreaped leader counts
+  as a member). A child in its own group no longer gets the terminal's Ctrl+C, SIGTERM or
+  SIGHUP, so every other command takes those three over in `main`: the first one stops every
+  child group and exits with the shell's code (130, 143, 129). Once the inspection's stop listener
+  starts it owns the signals, and the default stop leaves them to it. SIGHUP ignored at start
+  (`nohup`) stays ignored.
 - It fails closed: on a platform without process groups (anything but unix) a start refuses with a
   sentence instead of starting a child whose tree could not be stopped.
 
@@ -1031,7 +1067,8 @@ off is matched by function name, and it does not see a qualified-path constructi
 The decision record lists every limit. The tests that plant a grandchild (`sleep` holding a FIFO
 the test reads, so its exit is an event, `camerata_test_env::planted`) are in
 `crates/process-tree/tests/`, `crates/checks/tests/process_tree_reap.rs`,
-`crates/agent/src/process_tree_tests.rs` and `crates/cli/tests/inspect_stop_tree_e2e.rs`.
+`crates/agent/src/process_tree_tests.rs`, `crates/cli/tests/inspect_stop_tree_e2e.rs` and
+`crates/gateway/tests/nested_tree_stop.rs`.
 
 The app's own server is a `std::process` child. `ServerGuard` (`crates/ui/src/server_process.rs`)
 owns it from the moment it spawns, so a start given up on during the health wait stops it too, and
@@ -1709,7 +1746,8 @@ signals an intentional, operator-initiated stop.
 investigation) registers a `tokio` abort handle in `RunStore`. `POST /cancel` sets an
 atomic flag AND aborts the driving task; the aborted future drops the agent driver, whose
 `claude` child leads its own process group (#867), so a Stop reaches a run blocked inside a live
-subprocess and every tool that subprocess started. Each runner also checks `is_cancelled` between major steps and **immediately
+subprocess and every tool that subprocess started, its delegates' trees included (the gateway
+stops those on the Stop's SIGTERM). Each runner also checks `is_cancelled` between major steps and **immediately
 before every git mutation** (before commit, before push, and before the merge / merge
 commit in `update_branch`). On cancel the runner stops BEFORE any git write: no commit, no
 push (a mid-merge cancel aborts the merge so no half-merged tree lingers). Finally,
