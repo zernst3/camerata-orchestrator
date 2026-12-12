@@ -3325,12 +3325,16 @@ pub(crate) async fn start_audit_job(
                 crate::llm::BackendResolution::Api => crate::llm::Backend::Api,
                 _ => crate::llm::Backend::Cli,
             };
-            let real = crate::onboard::build_llm(
-                state.credential_store.as_ref(),
-                llm_backend,
-                Some(usage_ledger.clone()),
-            )
-            .with_session_sink(sessions.clone());
+            // Each streamed turn moves the job's activity clock as it writes (#984).
+            let real = body_jobs.watch_turns(
+                &body_jid,
+                crate::onboard::build_llm(
+                    state.credential_store.as_ref(),
+                    llm_backend,
+                    Some(usage_ledger.clone()),
+                )
+                .with_session_sink(sessions.clone()),
+            );
             // The client the run asks: the real one, or a test's scripted one (TEST SUPPORT).
             #[cfg(any(test, feature = "test-support"))]
             let base: &dyn crate::llm::LlmPort = match &test_run_model {

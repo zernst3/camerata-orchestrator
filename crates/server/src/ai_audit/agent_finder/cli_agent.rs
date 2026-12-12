@@ -270,7 +270,13 @@ impl CliPieceAgent {
         // The sink keeps the stdout stream of each attempt: the call keeps no session file.
         let sink = SessionSink::with_stream_capture();
         // The command line transport never uses an API key: the keyless command line constructor.
-        let llm = Llm::from_env().with_session_sink(sink.clone());
+        let mut llm = Llm::from_env().with_session_sink(sink.clone());
+        // Each content event of the call's stream moves the run's activity clock as it arrives
+        // (#984): one turn that writes for minutes is the model at work, not a stall. The
+        // records read below (`noting_progress`) cover the tool results between turns.
+        if let Some(ActivityClock(meter)) = &self.clock {
+            llm = llm.with_turn_progress(meter.turn_progress());
+        }
         let request = LlmRequest::new(format!("{prompt}\n\n{LAYOUT_NOTE}"))
             .with_model(self.model.clone())
             .with_repo_read(&resolved)

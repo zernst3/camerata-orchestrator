@@ -680,10 +680,14 @@ const OPERATOR_ONLY_LABEL: &str = "Internal working notes, not reviewed, not for
 
 /// Functions the scan finds that are not routes serving the audit deliverable, each with why it
 /// is not gated. `(site, reason)`.
-const NOT_CLIENT_FILES: [(&str, &str); 5] = [
+const NOT_CLIENT_FILES: [(&str, &str); 6] = [
     (
         "server/src/api_agent_driver/anthropic_wire.rs::post_anthropic_body_to",
         "an outbound request header to the model API, never a served file",
+    ),
+    (
+        "server/src/api_agent_driver/anthropic_wire/finder_stream.rs::post_anthropic_body_streamed_to",
+        "an outbound request header to the model API (the finder's streamed turn), never a served file",
     ),
     (
         "server/src/api_agent_driver/anthropic_wire.rs::call_openrouter_with_tools",

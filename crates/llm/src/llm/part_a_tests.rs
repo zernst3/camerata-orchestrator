@@ -111,6 +111,7 @@ fn the_request_model_is_the_only_model() {
         sessions: None,
         sleeper: None,
         messages_url: None,
+        turn_progress: None,
     };
     // A request that names no model is refused, never filled in.
     let err = llm
@@ -738,6 +739,7 @@ async fn unwired_vendor_fails_clearly_without_calling_out() {
         sessions: None,
         sleeper: None,
         messages_url: None,
+        turn_progress: None,
     };
     let err = llm
         .complete(LlmRequest::new("hi").with_model("claude-sonnet-5-5"))

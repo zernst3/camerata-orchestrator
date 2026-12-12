@@ -1448,6 +1448,67 @@ holds the run's meter and, while the call runs, reads the stream records the cal
 (`system`, a rate limit status) do not. A call still waiting on the provider does not count
 either, so a hung or silent call still reads as a stall.
 
+A single turn counts as activity while it streams (#984). `camerata_llm::TurnProgress`
+(`crates/llm/src/turn_progress.rs`) is told each time a content event of a turn's stream arrives
+(`is_content_event`: `message_start`, `content_block_start`, `content_block_delta`,
+`content_block_stop` and `message_delta`), at most once a second (`TURN_PROGRESS_GAP`). An `Llm`
+carries one when it is built `with_turn_progress`: the command line leg tells it on the records that
+restart its own idle window (those events as `stream_event` records, an `assistant` record, the
+`result`), and the API leg on the same server-sent events (`SseAccumulator::noting`). A `ping`, a
+`system` record or a rate limit status never counts. The scan job's model client carries a watcher
+that moves the job's clock (`JobStore::watch_turns`, in `start_audit_job`), so a stage after the
+finder that writes for minutes in one turn stays active; each agent finder call does too, through
+the run's meter (`UsageMeter::turn_progress`) on both transports. The finder's API transport sends
+each turn with `stream: true` for this (`post_anthropic_body_streamed`,
+`api_agent_driver/anthropic_wire/finder_stream.rs`): `MessageFold` folds the events into the very
+message a plain reply carries (text, thinking with its signature, redacted thinking, tool calls with
+their input), and an event the fold cannot read faithfully (a delta of an unknown kind, a tool input
+that is not JSON) fails the turn as a bad reply rather than drop part of it. A stream that breaks or
+ends after `message_start` is `AnthropicPostError::StreamBroken`: it may have been billed, so the
+finder counts it once at the request's cost ceiling, as a reply that timed out, and sends it again.
+An `error` event before `message_start` is read as the status the provider answers it with (an
+`overloaded_error` as a 529), so it is waited out the same way. One after `message_start` is
+`AnthropicPostError::StreamError`, which keeps the error type and the status a plain answer of that
+type comes with: it may have been billed, so the finder counts it once at the request's cost
+ceiling as it does a broken stream, but it is retried by its type exactly as a plain answer with
+that status is. An `overloaded_error` waits on the overload schedule and a `rate_limit_error` as a
+429, never under the long network wait; the attempt record carries the type, which makes the wait
+one the provider asked for (below). A server error (an `api_error`, read as a 500) is retried as
+its 5xx and keeps the long network wait after the schedule, as a plain 500 does.
+
+A wait the provider asked for counts as activity too, and the live view says so (#948). When the
+finder's API transport waits out a rate limit (a 429, or an error named `rate_limit_error`) or an
+overload (a 529 or a 503, or an error named `overloaded_error`), read from the failed attempt's
+record by `provider_asked_to_wait` in `FinderControl::on_wait`, `UsageMeter::provider_wait_started`
+marks the job active with the liveness label "paused: rate limited" and starts a provider wait on
+it, `UsageMeter::note_paused` marks it again every 15 seconds while the wait lasts (`PAUSE_TICK` in
+`agent_finder/api_agent.rs`), and the job is touched again when the wait ends, so the stall window
+counts from the retry. A provider wait (`JobStore::provider_wait_started`,
+`crates/server/src/jobs/provider_wait.rs`) is a mark with the wait's end on the runtime's clock
+(`tokio::time::Instant`, which never jumps with the wall clock) and its reason, held by a
+`ProviderWaitGuard` that removes it when the wait ends or a stop drops the wait mid-way. Each wait
+holds its own mark, because the finder's pieces wait in parallel. The job poll
+(`GET /api/onboard/audit/job/:id`) serves the one whose retry comes first as `provider_wait`:
+`reason` (`rate_limit` or `overload`), `retry_in_ms` (the time left at the poll, zero once due)
+and `until_ms` (the poll's wall clock plus that). While it is present the live view
+(`ScanResults`) shows `provider_wait_line` ("Waiting on the provider's rate limit, retrying in
+3m", "Waiting out a provider overload, retrying in 45s") in place of the stall warning; once the
+poll serves none, the stall warning reads `idle_ms` as before. A stage waiting on a batch follows
+the same rule: `sleep_or_cancel` in `ai_audit/stage_batch.rs` calls `JobStore::note_paused` on each
+tick and holds a provider wait (`rate_limit`) for the whole hold, which covers a 429 and an
+overload the stage paces like one. A wait for a network that is down, or after another server
+error, is neither activity nor a provider wait. On the command line backend the `claude` program
+waits out a rate limit itself and prints only rate limit statuses meanwhile, which do not count, so
+a long wait there still reads as a stall (reading those statuses for the same line is #1100).
+Tests: `jobs/provider_wait.rs` (the marks), `api_agent_progress_tests.rs` (the finder's waits on a
+paused clock: the poll's wait 100 seconds into a 300 second `retry-after`, a mid-stream overload, the
+attempt record and the ceiling count), `stage_batch_tests.rs` (the batch hold), `live_scan_view_tests.rs`
+(the poll route), `crates/ui/src/cockpit/scan/provider_wait_tests.rs` (the real inspection screen:
+the line in place of the warning, the warning back once no wait is served) and
+`crates/ui/tests/clickthrough_live_scan_view.rs` (a scripted 429 asking for eight seconds, waited
+out for real: the line comes up, counts down, goes once the retry is sent and no stall warning
+shows; the rehearsal wire's `hiccup_wait_secs` makes its 429 wait real).
+
 ### Stall policy: alert vs. cancel
 
 `StallPolicy` (defined in `crates/server/src/`) is keyed off `RunKind`:

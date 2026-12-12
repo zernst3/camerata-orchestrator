@@ -545,20 +545,24 @@ pub(super) async fn read_cli_stream(
     overall_timeout: std::time::Duration,
     on_delta: &mut (dyn FnMut(&str) + Send),
 ) -> anyhow::Result<LlmResponse> {
-    read_cli_stream_capturing(child, model, idle, overall_timeout, on_delta, None).await
+    read_cli_stream_capturing(child, model, idle, overall_timeout, on_delta, None, None).await
 }
 
 /// [`read_cli_stream`] that also hands every record of the stream except the partial-message
 /// events (the assistant and user records with their tool calls and results, the system records
 /// and the final result) to `capture`, as the raw line, in order. The record is handed over as it
 /// arrives, so a call that is later killed or abandoned has still left what it printed.
-async fn read_cli_stream_capturing(
+///
+/// `progress`, when given, is told every time the stream shows the model at work: the same
+/// records that restart the idle window below (#984, [`crate::turn_progress`]).
+pub(super) async fn read_cli_stream_capturing(
     mut child: tokio::process::Child,
     model: &str,
     idle: std::time::Duration,
     overall_timeout: std::time::Duration,
     on_delta: &mut (dyn FnMut(&str) + Send),
     mut capture: Option<&mut (dyn FnMut(&str) + Send)>,
+    progress: Option<&crate::turn_progress::TurnProgress>,
 ) -> anyhow::Result<LlmResponse> {
     use tokio::io::AsyncBufReadExt;
     let stdout = child
@@ -649,16 +653,10 @@ async fn read_cli_stream_capturing(
                     Some("stream_event") => {
                         let ev = &v["event"];
                         // Any of these mean the model is actively responding.
-                        if matches!(
-                            ev["type"].as_str(),
-                            Some(
-                                "message_start"
-                                    | "content_block_start"
-                                    | "content_block_delta"
-                                    | "content_block_stop"
-                                    | "message_delta"
-                            )
-                        ) {
+                        if ev["type"]
+                            .as_str()
+                            .is_some_and(crate::turn_progress::is_content_event)
+                        {
                             progressed = true;
                         }
                         if ev["type"] == "message_start" {
@@ -736,6 +734,10 @@ async fn read_cli_stream_capturing(
                 }
                 if progressed {
                     deadline = tokio::time::Instant::now() + idle;
+                    // The watcher hears the same progress the idle window does (#984).
+                    if let Some(progress) = progress {
+                        progress.note();
+                    }
                 }
             }
         }
@@ -1023,8 +1025,16 @@ impl Llm {
         } else {
             None
         };
-        match read_cli_stream_capturing(child, model, idle, overall_timeout, on_delta, capture)
-            .await
+        match read_cli_stream_capturing(
+            child,
+            model,
+            idle,
+            overall_timeout,
+            on_delta,
+            capture,
+            self.turn_progress(),
+        )
+        .await
         {
             Ok(resp) => {
                 // The answer to a prompt that did not reach the child whole is not the answer: a

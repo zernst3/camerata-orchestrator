@@ -39,9 +39,20 @@ pub(crate) struct SseAccumulator {
     stop_reason: Option<String>,
     stopped: bool,
     error: Option<(String, String)>,
+    /// Told each time a content event arrives ([`crate::turn_progress`], #984).
+    progress: Option<crate::turn_progress::TurnProgress>,
 }
 
 impl SseAccumulator {
+    /// An accumulator that tells `progress`, when given, every time a content event of the
+    /// stream arrives ([`crate::turn_progress::is_content_event`]); a `ping` never counts.
+    pub(crate) fn noting(progress: Option<crate::turn_progress::TurnProgress>) -> Self {
+        Self {
+            progress,
+            ..Self::default()
+        }
+    }
+
     /// Feed the next chunk of the body. Returns the reply text that arrived in it, in order, so
     /// the caller can forward each piece as it lands.
     pub(crate) fn feed(&mut self, chunk: &[u8]) -> Vec<String> {
@@ -67,7 +78,13 @@ impl SseAccumulator {
 
     /// Apply one decoded event; returns the reply text it carried, if any.
     fn event(&mut self, event: &Value) -> Option<String> {
-        match event["type"].as_str()? {
+        let kind = event["type"].as_str()?;
+        if crate::turn_progress::is_content_event(kind) {
+            if let Some(progress) = &self.progress {
+                progress.note();
+            }
+        }
+        match kind {
             "message_start" => {
                 let m = &event["message"];
                 self.model = m["model"].as_str().map(str::to_string);

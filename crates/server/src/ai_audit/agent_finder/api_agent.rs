@@ -36,8 +36,9 @@ use super::{
 use crate::ai_audit::UsageMeter;
 use crate::api_agent_driver::{
     append_tool_results, build_anthropic_request_body_with_limit, parse_response,
-    post_anthropic_body, AnthropicPostError, ApiShape, ParsedResponse, ToolInvocation,
+    post_anthropic_body_streamed, AnthropicPostError, ApiShape, ParsedResponse, ToolInvocation,
 };
+use crate::jobs::ProviderWaitReason;
 use crate::llm::{CallUsage, LlmResponse, PriceBasis};
 use crate::prompt_frame::{frame_untrusted, with_untrusted_clause, FrameNonce};
 use crate::stage_telemetry::Stage;
@@ -54,6 +55,18 @@ pub(crate) trait FinderWire: Send + Sync {
         body: &Value,
         use_caching: bool,
     ) -> Result<LlmResponse, AnthropicPostError>;
+
+    /// [`Self::send`] for a turn whose stream tells `progress` as content arrives (#984). A wire
+    /// that does not stream answers as [`Self::send`] does and tells nothing.
+    async fn send_noting(
+        &self,
+        body: &Value,
+        use_caching: bool,
+        progress: Option<&camerata_llm::TurnProgress>,
+    ) -> Result<LlmResponse, AnthropicPostError> {
+        let _ = progress;
+        self.send(body, use_caching).await
+    }
 }
 
 /// The six tools, by the names the command line tool uses.
@@ -197,6 +210,21 @@ const CONTEXT_FILL_PERCENT: usize = 90;
 /// from it ([`super::run`]).
 pub(super) const RUN_STOPPED_PREFIX: &str = "the run stopped because ";
 
+/// How often a wait the provider asked for tells the job it is still paused (#948): well inside
+/// the live view's two minute stall window.
+const PAUSE_TICK: Duration = Duration::from_secs(15);
+
+/// Why the provider asked to wait, when the failed attempt behind a wait is the provider asking:
+/// a rate limit (429, or an error named `rate_limit_error`) or an overload (529, 503, or an error
+/// named `overloaded_error`). `None` for a network failure or another server error.
+fn provider_asked_to_wait(record: &AttemptRecord) -> Option<ProviderWaitReason> {
+    match (record.http_status, record.error_type.as_deref()) {
+        (Some(429), _) | (_, Some("rate_limit_error")) => Some(ProviderWaitReason::RateLimit),
+        (Some(503 | 529), _) | (_, Some("overloaded_error")) => Some(ProviderWaitReason::Overload),
+        _ => None,
+    }
+}
+
 /// What a call keeps of its last failed attempt, to fail with once the retries end.
 struct LastFailure {
     class: FailureClass,
@@ -210,13 +238,27 @@ struct LastFailure {
 /// randomness for the policy's jitter.
 struct FinderControl<'a> {
     agent: &'a ApiPieceAgent,
+    /// Why the wait about to start waits, when it waits out a rate limit or an overload the
+    /// provider answered with ([`provider_asked_to_wait`]), set from the failed attempt's record.
+    provider_wait: std::sync::Mutex<Option<ProviderWaitReason>>,
 }
 
 impl RetryControl for FinderControl<'_> {
     type Stop = AgentStop;
 
     fn sleep<'a>(&'a self, d: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        Box::pin(self.agent.wait(d))
+        let reason = *self
+            .provider_wait
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Box::pin(self.agent.wait(d, reason))
+    }
+
+    fn on_wait(&self, record: &AttemptRecord, _attempt: u32, _delay: Duration, _waited: Duration) {
+        *self
+            .provider_wait
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = provider_asked_to_wait(record);
     }
 
     fn stop(&self, _at: Moment) -> Option<AgentStop> {
@@ -239,6 +281,9 @@ pub struct ApiPieceAgent {
     wire: Option<Arc<dyn FinderWire>>,
     pause: Option<PauseFn>,
     meter: Option<Arc<UsageMeter>>,
+    /// Told while a turn streams (#984): the meter's, so each content event moves the activity
+    /// clock of the job the meter follows. `None` without a meter.
+    progress: Option<camerata_llm::TurnProgress>,
     /// The run's control (the operator's stop, the app's cancel), taken from the run's scope
     /// when the agent is built (#583).
     control: Option<Arc<crate::operator_stop::RunControl>>,
@@ -274,6 +319,7 @@ impl ApiPieceAgent {
             wire: None,
             pause: None,
             meter: None,
+            progress: None,
             control: crate::operator_stop::current_run_control(),
             store: Arc::default(),
         }
@@ -290,6 +336,7 @@ impl ApiPieceAgent {
     /// check the spend limit before the first request.
     #[must_use]
     pub fn with_meter(mut self, meter: Arc<UsageMeter>) -> Self {
+        self.progress = Some(meter.turn_progress());
         self.meter = Some(meter);
         self
     }
@@ -415,18 +462,47 @@ impl ApiPieceAgent {
         body: &Value,
         use_caching: bool,
     ) -> Result<LlmResponse, AnthropicPostError> {
+        // Each turn streams, so a long one is seen working (#984).
+        let progress = self.progress.as_ref();
         match &self.wire {
-            Some(wire) => wire.send(body, use_caching).await,
-            None => post_anthropic_body(self.api_key(), body, use_caching).await,
+            Some(wire) => wire.send_noting(body, use_caching, progress).await,
+            None => post_anthropic_body_streamed(self.api_key(), body, use_caching, progress).await,
         }
     }
 
-    async fn wait(&self, d: Duration) {
+    /// Wait `d` before the next attempt. A wait the provider asked for (`provider_wait`: a rate
+    /// limit or an overload) counts as activity on the job the meter follows, when it starts,
+    /// every [`PAUSE_TICK`] while it lasts and when it ends, with the liveness label "paused:
+    /// rate limited" (#948), the rule a stage waiting on a batch follows; and the job poll serves
+    /// it with its reason and the time left, so the live view says the scan is waiting on the
+    /// provider and when it retries. Any other wait (a network that is down, a server error)
+    /// counts as nothing, so a run that cannot reach the provider still reads as a stall.
+    async fn wait(&self, d: Duration, provider_wait: Option<ProviderWaitReason>) {
         let pause = async {
             match &self.pause {
                 Some(pause) => pause(d).await,
                 None => tokio::time::sleep(d).await,
             }
+        };
+        let waiting = self.meter.as_ref().zip(provider_wait);
+        let pause = async {
+            let Some((meter, reason)) = waiting else {
+                return pause.await;
+            };
+            // Shown until the wait ends, or until a stop drops this future mid-way.
+            let _shown = meter.provider_wait_started(tokio::time::Instant::now() + d, reason);
+            tokio::pin!(pause);
+            let mut ticker =
+                tokio::time::interval_at(tokio::time::Instant::now() + PAUSE_TICK, PAUSE_TICK);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    () = &mut pause => break,
+                    _ = ticker.tick() => meter.note_paused(),
+                }
+            }
+            // The next attempt goes out now: the stall window counts from here.
+            meter.note_activity();
         };
         // A stop (the operator's, or the run's outage stop) wakes the wait mid-step, so a
         // stopped run never sits out an 8 minute step. The caller checks the
@@ -452,7 +528,10 @@ impl ApiPieceAgent {
         // What the run had succeeded at when this call started: a wait that runs out stops the
         // run only if nothing has succeeded since ([`RunHealth::note_wait_exhausted`]).
         let successes_at_start = self.meter.as_ref().map(|m| m.health().successes());
-        let control = FinderControl { agent: self };
+        let control = FinderControl {
+            agent: self,
+            provider_wait: std::sync::Mutex::new(None),
+        };
         let outcome = camerata_llm::retry::run(&RetryPolicy::AGENT_FINDER, &control, |_n| {
             self.attempt(body, use_caching)
         })
@@ -518,6 +597,58 @@ impl ApiPieceAgent {
                 None,
                 false,
             ),
+            // The provider started answering and the stream broke (#984): the call may have been
+            // billed, so it counts once at the request's cost ceiling, as a reply that timed out
+            // does. It is not a slow request (no halving on resume): it is sent again, and the
+            // long network wait covers a network that went down.
+            Err(AnthropicPostError::StreamBroken(e)) => {
+                self.count_timed_out_call(body, attempt_started.elapsed());
+                (
+                    FailureClass::Transport,
+                    format!("Anthropic API request failed: {e}"),
+                    None,
+                    Some(RetryReason::Network),
+                    None,
+                    true,
+                )
+            }
+            // The provider sent an error event after it started answering (an overload, a
+            // rate limit or a server error mid-stream). The call may have been billed, so it
+            // counts once at the request's cost ceiling, as a broken stream does; but it is
+            // retried by its type exactly as the same answer with a status is: an overload on
+            // the overload schedule and a rate limit as a 429 (the provider asking to wait, so
+            // the job reads it as a wait, not a stall), a server error as its 5xx with the long
+            // network wait after the schedule, as the `Http` arm gives a transport failure.
+            Err(AnthropicPostError::StreamError {
+                error_type,
+                status,
+                body: text,
+            }) => {
+                self.count_timed_out_call(body, attempt_started.elapsed());
+                let (_, emsg) = camerata_llm::failure::provider_error_of(&text);
+                let message = camerata_llm::failure::scrub_message(
+                    emsg.as_deref().unwrap_or(&text),
+                    camerata_llm::failure::MAX_RECORD_MESSAGE_CHARS,
+                );
+                let (class, helps) =
+                    camerata_llm::failure::classify_http(status, Some(&error_type), &message);
+                record.error_type = Some(error_type.clone());
+                let reason = match error_type.as_str() {
+                    _ if !helps => None,
+                    "overloaded_error" => Some(RetryReason::Overloaded),
+                    "rate_limit_error" => Some(RetryReason::HttpStatus(429)),
+                    _ if (500..600).contains(&status) => Some(RetryReason::HttpStatus(status)),
+                    _ => None,
+                };
+                (
+                    class,
+                    format!("Anthropic API stream error ({error_type}): {message}"),
+                    Some((status, text)),
+                    reason,
+                    None,
+                    class == FailureClass::Transport,
+                )
+            }
             Err(err @ (AnthropicPostError::Network(_) | AnthropicPostError::ReplyTimeout(_))) => {
                 let reply_timeout = matches!(err, AnthropicPostError::ReplyTimeout(_));
                 let (AnthropicPostError::Network(e) | AnthropicPostError::ReplyTimeout(e)) = err
@@ -1490,3 +1621,7 @@ mod tests;
 #[cfg(test)]
 #[path = "retry_characterization_tests.rs"]
 mod retry_characterization_tests;
+
+#[cfg(test)]
+#[path = "api_agent_progress_tests.rs"]
+mod progress_tests;

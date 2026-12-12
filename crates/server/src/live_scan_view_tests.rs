@@ -253,3 +253,91 @@ fn the_job_reads_done_only_once_its_run_has_let_go_of_the_folder() {
         );
     });
 }
+
+/// #984: the scan job's model client (`start_audit_job` builds it through
+/// `JobStore::watch_turns`) tells the job while a turn streams, so the stages after the finder (a
+/// group review, a judge) that write for minutes in one turn never read as a stall. The client's
+/// legs call the watcher on each content event (`camerata_llm` `turn_progress_tests`); here, the
+/// watcher the job hands out moves that job's activity clock and no other.
+#[test]
+fn the_scan_jobs_model_client_moves_the_jobs_activity_clock_as_a_turn_streams() {
+    let jobs = crate::jobs::JobStore::new();
+    let id = jobs.create("scan", None);
+    let other = jobs.create("scan", None);
+    let llm = jobs.watch_turns(
+        &id,
+        crate::llm::Llm::for_backend(crate::llm::Backend::Api, Some("sk-test".into())),
+    );
+    jobs.age_activity_for_test(&id);
+    jobs.age_activity_for_test(&other);
+    llm.turn_progress()
+        .expect("the scan job's client has a watcher")
+        .note();
+    let idle = jobs.idle_ms(&id, now_ms()).expect("known");
+    assert!(
+        idle < STALL_WARNING_MS,
+        "a content event of the job's turn left the job idle for {idle} ms"
+    );
+    assert!(
+        jobs.idle_ms(&other, now_ms()).expect("known") >= STALL_WARNING_MS,
+        "another job was touched"
+    );
+}
+
+/// GET the job poll for `id` through the app's router: the JSON body.
+async fn poll(state: &AppState, id: &str) -> serde_json::Value {
+    use tower::ServiceExt;
+    let resp = crate::router(state.clone())
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(format!("/api/onboard/audit/job/{id}"))
+                .body(axum::body::Body::empty())
+                .expect("a request"),
+        )
+        .await
+        .expect("the router answers");
+    assert_eq!(resp.status(), axum::http::StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .expect("a body");
+    serde_json::from_slice(&bytes).expect("JSON")
+}
+
+/// #948: the job poll the live view reads serves a wait the provider asked for while it runs:
+/// why, and how long until the retry goes out, counted down on the runtime's clock. Once the wait
+/// ends the poll serves none, so the live view goes back to watching for a stall.
+#[tokio::test(start_paused = true)]
+async fn the_job_poll_serves_a_provider_wait_while_it_runs() {
+    let state = AppState::new(Arc::new(camerata_worktracker::InMemoryStoryStore::new()));
+    let id = state.jobs.create("scan", None);
+    assert!(
+        poll(&state, &id).await.get("provider_wait").is_none(),
+        "no wait before one starts"
+    );
+
+    let wait = state.jobs.provider_wait_started(
+        &id,
+        tokio::time::Instant::now() + std::time::Duration::from_secs(300),
+        crate::jobs::ProviderWaitReason::RateLimit,
+    );
+    tokio::time::advance(std::time::Duration::from_secs(100)).await;
+    let body = poll(&state, &id).await;
+    let shown = &body["provider_wait"];
+    assert_eq!(shown["reason"], "rate_limit", "{body}");
+    assert_eq!(shown["retry_in_ms"], 200_000, "{body}");
+    let until = shown["until_ms"].as_u64().expect("an end time") as u128;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    assert!(
+        (now + 199_000..=now + 201_000).contains(&until),
+        "the retry's time is 200 s ahead of the poll: {body}"
+    );
+
+    drop(wait);
+    assert!(
+        poll(&state, &id).await.get("provider_wait").is_none(),
+        "the wait is gone once it ends"
+    );
+}

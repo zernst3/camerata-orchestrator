@@ -168,6 +168,19 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "Command::new"],
     ),
     (
+        "crates/llm/src/llm/turn_progress_tests.rs",
+        "tests that a streamed turn tells its watcher (#984): scripted stand-ins for `claude` run \
+         from `/bin/sh` and one test serves a local mock Messages endpoint",
+        &["reqwest::", ".post(", "api.anthropic.com"],
+    ),
+    (
+        "crates/server/src/api_agent_driver/anthropic_wire/finder_stream_tests.rs",
+        "test module for the finder's streamed turn (#984): folds scripted bodies and answers one \
+         request from a local listener; the production sender is finder_stream.rs, which sends a \
+         body the transports built",
+        &["Command::new", ".spawn(", "api.anthropic.com"],
+    ),
+    (
         "crates/llm/src/llm/refusal_ledger_tests.rs",
         "tests that a refused call reaches the usage ledger, against a local mock Messages endpoint",
         &["reqwest::", "Command::new", "api.anthropic.com"],

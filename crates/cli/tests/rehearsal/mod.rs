@@ -1015,7 +1015,11 @@ pub struct Shared {
     /// Sends still to be answered with a 429 or a 529, one after another.
     pub hiccups_left: AtomicUsize,
     pub hiccups_played: AtomicUsize,
-    /// Waits the transport asked for (all answered at once).
+    /// Zero (every run of the rehearsal): each 429 hiccup asks for a two second wait and every
+    /// wait is answered at once. Above zero (a click-through that watches a wait, #948): each 429
+    /// hiccup asks for this many seconds and the transport really waits them out.
+    pub hiccup_wait_secs: AtomicU64,
+    /// Waits the transport asked for (answered at once unless `hiccup_wait_secs` is set).
     pub pauses: AtomicUsize,
     /// Requests the wire answered well.
     pub turns: AtomicUsize,
@@ -1091,7 +1095,12 @@ impl ScriptedWire for ScriptWire {
                 status,
                 body: json!({"type": "error", "error": {"type": kind, "message": "slow down"}})
                     .to_string(),
-                retry_after: n.is_multiple_of(2).then(|| Duration::from_secs(2)),
+                retry_after: n.is_multiple_of(2).then(|| {
+                    match self.shared.hiccup_wait_secs.load(Ordering::SeqCst) {
+                        0 => Duration::from_secs(2),
+                        secs => Duration::from_secs(secs),
+                    }
+                }),
             });
         }
         // The credit runs out: the provider answers 400 with its own words, every time.
@@ -1278,10 +1287,15 @@ impl Rehearsal {
             shared: self.shared.clone(),
         });
         let shared = self.shared.clone();
-        // Every wait is answered at once and counted.
-        let pause: PauseFn = Arc::new(move |_| {
+        // Every wait is counted, and answered at once unless a test watches it run.
+        let pause: PauseFn = Arc::new(move |d| {
             shared.pauses.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async {})
+            let real = shared.hiccup_wait_secs.load(Ordering::SeqCst) > 0;
+            Box::pin(async move {
+                if real {
+                    tokio::time::sleep(d).await;
+                }
+            })
         });
         Arc::new(
             ApiPieceAgent::new(DEFAULT_FINDER_MODEL, "sk-ant-rehearsal-not-a-real-key")
@@ -1556,6 +1570,7 @@ impl Rig {
             spend: spend.clone(),
             hiccups_left: AtomicUsize::new(scale.finder_hiccups),
             hiccups_played: AtomicUsize::new(0),
+            hiccup_wait_secs: AtomicU64::new(0),
             pauses: AtomicUsize::new(0),
             turns: AtomicUsize::new(0),
             largest_body: AtomicUsize::new(0),
