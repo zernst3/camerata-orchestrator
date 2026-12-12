@@ -1182,6 +1182,9 @@ async fn run_inspect_pipeline_as(
     // #592: every repo folder is absolute before anything reads or saves it, so a resume from
     // another folder reads (and the release gate checks) the folder this run read.
     let args = repo_folders::pinned(args, seams.resume.as_deref())?;
+    // #897: the folders the repo folders lead to as this attempt starts, kept as operator roots
+    // whatever a link in their path does later.
+    let resolved_at_start = repo_folders::resolved_folders(&args);
     validate_args(&args, has_api_key)?;
     let mut controls = args.run_controls()?;
     // A rerun makes no model call, so no spend gate may stop a stage of it: the run's limit is
@@ -2239,7 +2242,10 @@ async fn run_inspect_pipeline_as(
         Some(model_record),
         &args.client,
         !args.client_engagement,
-        &args.repo_dirs(),
+        &repo_folders::operator_roots(
+            &args,
+            &repo_folders::resolved_folders_of_run(&resolved_at_start, store.as_ref()),
+        ),
     )
     .await
     {

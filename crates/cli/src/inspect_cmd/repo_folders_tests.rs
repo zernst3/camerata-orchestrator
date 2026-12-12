@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 
 use super::super::finder::FinderArgs;
 use super::super::{source_name, InspectArgs, InspectError};
-use super::{pinned, saved_args, typed_as_dot, with_rename_advice};
+use super::{
+    operator_roots, pinned, recorded_folders, resolved_folders, saved_args, typed_as_dot,
+    with_rename_advice,
+};
 use camerata_server::llm::ProjectBackend;
 
 fn args(repo: &Path, also: &[&Path]) -> InspectArgs {
@@ -262,5 +265,65 @@ fn every_other_refusal_is_returned_as_it_is() {
             &["repository/src/**".to_string()]
         ),
         other
+    );
+}
+
+/// #897: a repo folder reached through a link keeps the folder the link led to when the run
+/// started as an operator root after the link moves (between start and resume, or during the
+/// run), beside the saved form. The gate adds the folder the link leads to at export itself.
+#[cfg(unix)]
+#[test]
+fn the_folder_a_link_led_to_at_the_start_stays_a_root_after_the_link_moves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = tmp.path().join("first");
+    let second = tmp.path().join("second");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let link = tmp.path().join("acme-repo");
+    std::os::unix::fs::symlink(&first, &link).unwrap();
+    let run = args(&link, &[]);
+    let at_start = resolved_folders(&run);
+    assert_eq!(at_start, vec![first.canonicalize().unwrap()]);
+
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&second, &link).unwrap();
+    let roots = operator_roots(&run, &at_start);
+    assert_eq!(roots, vec![link.clone(), first.canonicalize().unwrap()]);
+    let gate = camerata_server::release_gate::operator_paths::roots(&roots);
+    for folder in [
+        &link,
+        &first.canonicalize().unwrap(),
+        &second.canonicalize().unwrap(),
+    ] {
+        let text = folder.to_string_lossy().trim_end_matches('/').to_string();
+        assert!(gate.contains(&text), "{text} is a root: {gate:?}");
+    }
+}
+
+/// A folder already listed is not listed twice, and a saved run's recorded folders are read in
+/// order; a run saved before #897 recorded none.
+#[test]
+fn recorded_folders_are_read_from_the_run_and_listed_once() {
+    let run = args(Path::new("/srv/acme-repo"), &[]);
+    assert_eq!(
+        operator_roots(&run, &[PathBuf::from("/srv/acme-repo")]),
+        vec![PathBuf::from("/srv/acme-repo")]
+    );
+    let repo = |name: &str, resolved: Option<&str>| camerata_server::run_store::RepoRecord {
+        name: name.to_string(),
+        dir: format!("/srv/{name}"),
+        commit: None,
+        clean: true,
+        tree_at_start: "tree-v3:x".to_string(),
+        tree_at_end: None,
+        resolved: resolved.map(str::to_string),
+    };
+    let repos = [
+        repo("acme-repo", Some("/data/acme-repo")),
+        repo("acme-older", None),
+    ];
+    assert_eq!(
+        recorded_folders(&repos),
+        vec![PathBuf::from("/data/acme-repo")]
     );
 }

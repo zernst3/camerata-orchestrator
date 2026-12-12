@@ -1,13 +1,16 @@
-//! The resume's tree check (#735): the tree state read through gitoxide, under a versioned digest.
+//! The resume's tree check (#735, #987): the tree state read through gitoxide, under a versioned
+//! digest.
 //!
 //! - Beside the system git: over a sequence of tree states made in one repository, two states
-//!   get the same digest exactly when the digest saved runs used to store (git's own status and
-//!   diff output, hashed) is the same for them: an edit, a second edit, an edit put back, a new
-//!   untracked file, a new ignored file (never counted), a staged change, a change staged again
-//!   while the working file stays, a mode change, a deletion, a submodule moved to another
-//!   commit, that move staged, an untracked file and an edit inside the submodule and a file
-//!   replaced by a link. The clean flag and the changed paths agree too. That test needs a system git to compare against: where none is installed
-//!   it says so and returns (it is never marked ignored).
+//!   get the same version 2 digest exactly when the digest saved runs used to store (git's own
+//!   status and diff output, hashed) is the same for them, and the same version 3 digest exactly
+//!   when that and the content of every untracked file git lists are the same (#987): an edit, a
+//!   second edit, an edit put back, a new untracked file, that file edited, a new ignored file
+//!   (never counted), a staged change, a change staged again while the working file stays, a mode
+//!   change, a deletion, a submodule moved to another commit, that move staged, an untracked file
+//!   inside the submodule, that file edited, an edit inside the submodule and a file replaced by a
+//!   link. The clean flag and the changed paths agree too. That test needs a system git to compare
+//!   against: where none is installed it says so and returns (it is never marked ignored).
 //! - A run saved before the change holds a digest of the earlier form. It is recognised and
 //!   re-read, not compared as if it were the new form: a tree that was clean is compared as
 //!   clean, and a tree that had changes is refused in plain words (git's output bytes cannot be
@@ -29,7 +32,7 @@ use crate::client_source::remote::no_git_tests::{
 };
 
 /// System git in `dir` with the test identity and none of the machine's configuration.
-fn system(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+pub(super) fn system(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("git")
         .current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -51,17 +54,17 @@ fn system(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-fn run(dir: &Path, args: &[&str]) {
+pub(super) fn run(dir: &Path, args: &[&str]) {
     assert!(system(dir, args).is_some(), "git {args:?} failed");
 }
 
-fn write(dir: &Path, rel: &str, text: &str) {
+pub(super) fn write(dir: &Path, rel: &str, text: &str) {
     let path = dir.join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
-fn skipped_without_git(test: &str) -> bool {
+pub(super) fn skipped_without_git(test: &str) -> bool {
     if Command::new("git").arg("--version").output().is_err() {
         eprintln!(
             "SKIPPED {test}: it needs a system git to compare against, and none is installed"
@@ -77,7 +80,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The tree state as runs saved before #735 read it: git's status and diff output, hashed. A
 /// copy of the earlier reader, kept here as the reference the new one is held to.
-fn git_tree_state(dir: &Path) -> (Option<String>, bool, String, Vec<String>) {
+pub(super) fn git_tree_state(dir: &Path) -> (Option<String>, bool, String, Vec<String>) {
     use sha2::{Digest, Sha256};
     let commit = system(dir, &["rev-parse", "HEAD"])
         .map(|b| String::from_utf8_lossy(&b).trim().to_string())
@@ -109,8 +112,47 @@ fn git_tree_state(dir: &Path) -> (Option<String>, bool, String, Vec<String>) {
     (commit, clean, hex(&hasher.finalize()), changed)
 }
 
+/// The reference for the version 3 digest beside git's digest (#987): every untracked file git
+/// lists (`ls-files --others --exclude-standard`), each with its executable bit and its bytes or
+/// link target, and the same for a checked-out submodule `sub`, with that submodule's git digest.
+fn untracked_contents(dir: &Path) -> Vec<u8> {
+    let listed = system(dir, &["ls-files", "--others", "--exclude-standard", "-z"])
+        .expect("git lists the untracked files");
+    let mut out = Vec::new();
+    for path in listed.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        out.extend_from_slice(path);
+        out.push(0);
+        let full = dir.join(String::from_utf8_lossy(path).as_ref());
+        let meta = std::fs::symlink_metadata(&full).unwrap();
+        if meta.file_type().is_symlink() {
+            out.extend_from_slice(b"link ");
+            out.extend_from_slice(
+                std::fs::read_link(&full)
+                    .unwrap()
+                    .as_os_str()
+                    .as_encoded_bytes(),
+            );
+        } else {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                out.push(u8::from(meta.permissions().mode() & 0o111 != 0));
+            }
+            out.extend_from_slice(&std::fs::read(&full).unwrap());
+        }
+        out.push(0);
+    }
+    let sub = dir.join("sub");
+    if sub.join(".git").exists() {
+        out.extend_from_slice(b"submodule ");
+        out.extend_from_slice(git_tree_state(&sub).2.as_bytes());
+        out.extend_from_slice(&untracked_contents(&sub));
+    }
+    out
+}
+
 /// A repository made with the system git: three tracked files and a `.gitignore`.
-fn git_fixture(dir: &Path) {
+pub(super) fn git_fixture(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
     run(dir, &["init", "-q"]);
     write(dir, "a.txt", "one\n");
@@ -123,7 +165,7 @@ fn git_fixture(dir: &Path) {
 
 /// A library repository at `lib` with two commits, added to `dir` as the submodule `sub` at the
 /// second and committed. Returns the first commit, for a move.
-fn add_submodule(lib: &Path, dir: &Path) -> String {
+pub(super) fn add_submodule(lib: &Path, dir: &Path) -> String {
     std::fs::create_dir_all(lib).unwrap();
     run(lib, &["init", "-q"]);
     write(lib, "lib.rs", "pub fn acme() {}\n");
@@ -265,6 +307,10 @@ fn the_digest_changes_exactly_when_the_git_digest_would() {
             Box::new(|d: &Path| write(d, "sub/new.rs", "new\n")),
         ),
         (
+            "the untracked file inside the submodule edited",
+            Box::new(|d: &Path| write(d, "sub/new.rs", "newer\n")),
+        ),
+        (
             "an edit inside the submodule",
             Box::new(|d: &Path| write(d, "sub/lib.rs", "pub fn acme() { edited() }\n")),
         ),
@@ -285,11 +331,14 @@ fn the_digest_changes_exactly_when_the_git_digest_would() {
         ),
     ];
 
-    let mut seen: Vec<(&str, String, TreeState)> = Vec::new();
+    // Each state with git's digest (the reference for version 2) and the content of every
+    // untracked file (with git's digest, the reference for version 3, #987).
+    let mut seen: Vec<(&str, String, Vec<u8>, TreeState)> = Vec::new();
     let mut disagreements = Vec::new();
     for (name, step) in &steps {
         step(&dir);
         let (commit, clean, digest, changed) = git_tree_state(&dir);
+        let contents = untracked_contents(&dir);
         let now = tree_state(&dir);
         if (now.commit.as_ref(), now.clean, &now.changed) != (commit.as_ref(), clean, &changed) {
             disagreements.push(format!(
@@ -297,16 +346,24 @@ fn the_digest_changes_exactly_when_the_git_digest_would() {
                 now.commit, now.clean, now.changed
             ));
         }
-        for (earlier, git_digest, then) in &seen {
+        for (earlier, git_digest, then_contents, then) in &seen {
             let git_same = *git_digest == digest;
-            let same = then.digest == now.digest;
+            let same = then.digest_v2 == now.digest_v2;
             if git_same != same {
                 disagreements.push(format!(
-                    "{earlier} and {name}: git's digest same {git_same}, this digest same {same}"
+                    "{earlier} and {name}: git's digest same {git_same}, version 2 same {same}"
+                ));
+            }
+            let content_same = git_same && *then_contents == contents;
+            let same = then.digest == now.digest;
+            if content_same != same {
+                disagreements.push(format!(
+                    "{earlier} and {name}: git's digest and the untracked contents same \
+                     {content_same}, version 3 same {same}"
                 ));
             }
         }
-        seen.push((name, digest, now));
+        seen.push((name, digest, contents, now));
     }
     assert!(
         disagreements.is_empty(),
@@ -315,24 +372,39 @@ fn the_digest_changes_exactly_when_the_git_digest_would() {
     );
     // Spelled out, so the reference cannot drift with the reader.
     assert_eq!(
-        seen[0].2.digest, seen[3].2.digest,
+        seen[0].3.digest, seen[3].3.digest,
         "an edit put back is clean again"
     );
-    assert_ne!(seen[0].2.digest, seen[1].2.digest, "an edit");
-    assert_ne!(seen[3].2.digest, seen[4].2.digest, "a new untracked file");
+    assert_ne!(seen[0].3.digest, seen[1].3.digest, "an edit");
+    assert_ne!(seen[3].3.digest, seen[4].3.digest, "a new untracked file");
     assert_eq!(
-        seen[6].2.digest, seen[7].2.digest,
+        seen[6].3.digest, seen[7].3.digest,
         "ignored files never count"
     );
-    assert_ne!(seen[7].2.digest, seen[8].2.digest, "a staged change");
-    assert!(seen[0].2.clean && !seen[1].2.clean);
+    assert_ne!(seen[7].3.digest, seen[8].3.digest, "a staged change");
+    assert!(seen[0].3.clean && !seen[1].3.clean);
     let at = |name: &str| {
         &seen
             .iter()
-            .find(|(n, _, _)| *n == name)
+            .find(|(n, _, _, _)| *n == name)
             .unwrap_or_else(|| panic!("no step {name}"))
-            .2
+            .3
     };
+    // #987: an untracked file edited is a change to version 3, never to version 2 (git's view).
+    for (before, after) in [
+        ("a new untracked file", "the untracked file edited"),
+        (
+            "an untracked file inside the submodule",
+            "the untracked file inside the submodule edited",
+        ),
+    ] {
+        assert_eq!(
+            at(before).digest_v2,
+            at(after).digest_v2,
+            "{after}: version 2"
+        );
+        assert_ne!(at(before).digest, at(after).digest, "{after}: version 3");
+    }
     assert_ne!(
         at("the file back, untracked").digest,
         at("the submodule moved to another commit").digest,
@@ -373,7 +445,12 @@ fn the_digest_changes_exactly_when_the_git_digest_would() {
 /// A run saved with repository `acme/api` (folder `dir`), its record then given `commit` and
 /// the digests `start` and `end`, as a run saved by an earlier version would hold them. Needs
 /// the state folder of [`state_dir`].
-fn saved(dir: &Path, commit: Option<String>, start: &str, end: Option<&str>) -> RunRecord {
+pub(super) fn saved(
+    dir: &Path,
+    commit: Option<String>,
+    start: &str,
+    end: Option<&str>,
+) -> RunRecord {
     let store = RunStore::create(new_run(dir)).unwrap();
     let id = store.run_id();
     drop(store);
@@ -385,17 +462,20 @@ fn saved(dir: &Path, commit: Option<String>, start: &str, end: Option<&str>) -> 
         clean: true,
         tree_at_start: start.to_string(),
         tree_at_end: end.map(str::to_string),
+        // As an earlier version wrote it: no folder recorded (#897). `dir` must have no link
+        // in it for the record to pass the folder check (owner ruling on PR 1053).
+        resolved: None,
     }];
     record
 }
 
-fn state_dir() -> (tempfile::TempDir, camerata_test_env::EnvGuard) {
+pub(super) fn state_dir() -> (tempfile::TempDir, camerata_test_env::EnvGuard) {
     let dir = tempfile::tempdir().unwrap();
     let guard = camerata_test_env::EnvGuard::set("CAMERATA_STATE_DIR", dir.path());
     (dir, guard)
 }
 
-fn check(record: &RunRecord, dir: &Path) -> Result<(), RunStoreError> {
+pub(super) fn check(record: &RunRecord, dir: &Path) -> Result<(), RunStoreError> {
     check_repo_trees(record, &[("acme/api".to_string(), tree_state(dir))])
 }
 
@@ -408,7 +488,8 @@ fn a_digest_saved_before_the_change_is_recognised_and_re_read() {
     let (_home, _guards) = crate::test_git::isolated_git_config();
     let (_state, _state_guard) = state_dir();
     let tmp = tempfile::TempDir::new().unwrap();
-    let dir = tmp.path().join("acme-api");
+    // Resolved, so the path has no link in it (a macOS temp folder is reached through /var).
+    let dir = tmp.path().canonicalize().unwrap().join("acme-api");
     git_fixture(&dir);
 
     // Saved on a clean tree: the same clean tree resumes, a changed one is refused as changed.
@@ -489,7 +570,7 @@ fn a_repository_that_cannot_be_read_is_refused_not_resumed() {
             problems.push(format!("{name}: the resume gave {refused:?}"));
         }
         let digest = tree_state(&dir).digest;
-        if digest != "tree-v2:unread" {
+        if digest != "tree-v3:unread" {
             problems.push(format!("{name}: the digest is {digest}"));
         }
     }
@@ -500,7 +581,12 @@ fn a_repository_that_cannot_be_read_is_refused_not_resumed() {
 fn the_new_digest_names_its_version() {
     let tmp = tempfile::TempDir::new().unwrap();
     let state = tree_state(tmp.path());
-    assert!(state.digest.starts_with("tree-v2:"), "{}", state.digest);
+    assert!(state.digest.starts_with("tree-v3:"), "{}", state.digest);
+    assert!(
+        state.digest_v2.starts_with("tree-v2:"),
+        "{}",
+        state.digest_v2
+    );
     assert!(
         !state.clean,
         "a folder that is not a repository is not clean"
@@ -508,7 +594,7 @@ fn the_new_digest_names_its_version() {
     assert_eq!(state.commit, None);
 }
 
-fn models() -> ModelsRecord {
+pub(super) fn models() -> ModelsRecord {
     serde_json::from_value(serde_json::json!({
         "audit": "claude-a",
         "calibration": "claude-a",
@@ -520,7 +606,7 @@ fn models() -> ModelsRecord {
     .unwrap()
 }
 
-fn key() -> crate::scan_cache::AiScanKey {
+pub(super) fn key() -> crate::scan_cache::AiScanKey {
     crate::scan_cache::AiScanKey {
         audit_model: "claude-a".to_string(),
         prompt_schema_version: 2,
@@ -530,7 +616,7 @@ fn key() -> crate::scan_cache::AiScanKey {
 }
 
 /// A new run over the one repository `dir`.
-fn new_run(dir: &Path) -> NewRun<'static> {
+pub(super) fn new_run(dir: &Path) -> NewRun<'static> {
     NewRun {
         pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
         rules: None,
