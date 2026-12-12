@@ -326,12 +326,22 @@ pub fn install_dir(tooling: &Path, artifact: &ArtifactPins) -> PathBuf {
     pinned_root(tooling).join(artifact.install_dir_name())
 }
 
+/// What happens to an install whose ENTRY files (the ones its pin lists) changed after it was
+/// installed. `true`: it reads as not installed and is installed again from its pin, silently
+/// (the #587 round 2 behaviour, held by `a_corrupted_install_is_reinstalled_never_run`). `false`:
+/// it reads as installed, and the whole-tree check before use, which records the entry files
+/// too, refuses it with the one sentence like any other changed file (#709).
+///
+/// Waiting on the owner's ruling (PR 1094, question 1). This is the one place that decides it.
+pub(crate) const REINSTALL_A_CHANGED_ENTRY_FILE: bool = true;
+
 /// True when `artifact` is installed for `platform` from exactly its pin: the marker names the
 /// pin, every file the pin lists is present and still hashes to what was installed
-/// ([`installed_files_verified`]), and the install has its whole-tree record (#709; an install
-/// made before the record existed is installed again). The whole tree is checked before each
-/// use, not here ([`verify_install_tree`]). Reads the disk only; starts no process, so the tool list can
-/// be computed without side effects.
+/// ([`installed_files_verified`], while [`REINSTALL_A_CHANGED_ENTRY_FILE`] holds), and the
+/// install has its whole-tree record (#709; an install made before the record existed is
+/// installed again). The whole tree is checked before each use, not here
+/// ([`verify_install_tree`]). Reads the disk only; starts no process, so the tool list can be
+/// computed without side effects.
 pub fn is_installed(tooling: &Path, artifact: &ArtifactPins, platform: Platform) -> bool {
     let Some(pin) = artifact.for_platform(platform) else {
         return false;
@@ -340,7 +350,8 @@ pub fn is_installed(tooling: &Path, artifact: &ArtifactPins, platform: Platform)
     let marker_ok = std::fs::read_to_string(dir.join(INSTALL_MARKER))
         .map(|m| m == marker_text(artifact, pin))
         .unwrap_or(false);
-    marker_ok && installed_files_verified(&dir, pin) && super::tree::has_tree_manifest(&dir)
+    let entry_files_ok = !REINSTALL_A_CHANGED_ENTRY_FILE || installed_files_verified(&dir, pin);
+    marker_ok && entry_files_ok && super::tree::has_tree_manifest(&dir)
 }
 
 /// The whole-tree check of `artifact`'s install before it is used (#709): `Err` with the one
