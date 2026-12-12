@@ -331,7 +331,10 @@ async fn a_tool_whose_install_changed_is_not_run_and_its_note_is_the_sentence() 
              it."
         )
     );
-    assert!(!note.tool_failed, "a tool that was not run did not fail");
+    assert!(
+        note.tool_failed,
+        "a changed install is a failed part: it locks a client export and runs again on resume"
+    );
     assert!(!note.message.contains("changed')"), "{}", note.message);
     assert_eq!(
         FakeTools::runs_of(&ruff).len(),
@@ -341,10 +344,11 @@ async fn a_tool_whose_install_changed_is_not_run_and_its_note_is_the_sentence() 
 }
 
 /// #709, through the ledger: the rules of a refused tool read as not assessed, with the sentence
-/// as their reason, and the refusal is not a failed part of the inspection.
+/// as their reason, and the refusal is a failed part of the inspection (the EM ruling on PR 1094
+/// round 1): its tools part is run again by a resume.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn the_rules_of_a_refused_tool_are_not_assessed_with_the_sentence() {
+async fn the_rules_of_a_refused_tool_are_not_assessed_and_the_tool_is_a_failed_part() {
     let _on = camerata_test_env::EnvGuard::remove(DISABLE_SEMGREP_ENV_VAR);
     const RULE: &str = "SG-1";
     let tools = FakeTools::with_extra_files(
@@ -409,9 +413,77 @@ async fn the_rules_of_a_refused_tool_are_not_assessed_with_the_sentence() {
         row.skip_reason.as_deref(),
         Some(format!("commodity taint pass did not run: {sentence}").as_str())
     );
+    let failed: Vec<&crate::ai_audit::FailedPass> = report
+        .failed_passes
+        .iter()
+        .filter(|f| !f.scope_note)
+        .collect();
+    assert_eq!(failed.len(), 1, "{:?}", report.failed_passes);
+    assert_eq!(failed[0].pass, "commodity taint pass");
+    assert_eq!(
+        failed[0].reason,
+        format!("commodity taint pass failed: {sentence}")
+    );
+    assert_eq!(
+        crate::run_store::PartKind::of_pass_name(&failed[0].pass),
+        crate::run_store::PartKind::Tools,
+        "a resume runs the tools part again"
+    );
+}
+
+/// #709: once the operator deletes the changed tool's folder, the scan step installs the tool
+/// again from its pin and runs it. That is what a resume of the failed tools part does.
+#[tokio::test]
+async fn a_refused_tool_runs_again_once_its_folder_is_deleted() {
+    let tools = FakeTools::new();
+    let rules = vec![rule_with(
+        "PY-SQL-1",
+        EnforcementKind::Mechanical,
+        false,
+        &["Ruff: S608"],
+    )];
+    let lookup = lookup_over(&rules);
+    let repo = python_repo();
+    let chosen = [selected("PY-SQL-1")];
+    let scan = || {
+        run_scan_tools(
+            "acme/api",
+            repo.path(),
+            &chosen,
+            &lookup,
+            None,
+            None,
+            crate::client_lock::ClientTooling::INTERNAL,
+            false,
+            &tools.env,
+        )
+    };
+    let (first, _, _) = scan().await.expect("the first scan runs ruff");
+    assert!(!first.is_empty(), "the fake ruff reports the query");
+    let ruff = tools.entry(Artifact::Ruff);
+    std::fs::write(ruff.with_file_name("ruff-plugin.so"), "changed\n").unwrap();
+    let (refused, notes, _) = scan().await.expect("not a provisioning stop");
+    assert!(refused.is_empty(), "{refused:?}");
     assert!(
-        report.failed_passes.iter().all(|f| f.scope_note),
-        "a tool that was not run is not a failed part: {:?}",
-        report.failed_passes
+        notes.iter().any(|n| n.tool == "ruff" && n.tool_failed),
+        "{notes:?}"
+    );
+
+    std::fs::remove_dir_all(crate::pinned_tools::fetch::install_dir(
+        tools.tooling(),
+        tools.env.pins(Artifact::Ruff),
+    ))
+    .unwrap();
+    let (again, notes, attempted) = scan().await.expect("ruff is installed again");
+    assert!(attempted.contains("ruff"), "{attempted:?}");
+    assert_eq!(
+        again, first,
+        "the restored ruff finds what the first run found"
+    );
+    assert!(notes.iter().all(|n| n.tool != "ruff"), "{notes:?}");
+    assert_eq!(
+        FakeTools::runs_of(&ruff).len(),
+        2,
+        "ruff ran before and after"
     );
 }

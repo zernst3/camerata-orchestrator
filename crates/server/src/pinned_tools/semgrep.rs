@@ -105,7 +105,7 @@ fn semgrep_label() -> String {
 
 /// The whole-tree check of the semgrep install and of the CPython it runs on, before semgrep is
 /// started (#709).
-async fn semgrep_trees_unchanged(env: &ToolEnv) -> Result<(), ProvisionError> {
+pub(crate) async fn semgrep_trees_unchanged(env: &ToolEnv) -> Result<(), ProvisionError> {
     env.verify_tree(Artifact::Python).await?;
     let dir = semgrep_dir(&env.tooling);
     tokio::task::spawn_blocking(move || super::tree::check_tree(&dir, &semgrep_label()))

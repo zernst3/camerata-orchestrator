@@ -86,7 +86,9 @@ impl std::fmt::Display for ProvisioningFailed {
 impl std::error::Error for ProvisioningFailed {}
 
 /// A tool whose install changed after Camerata installed it (#709): not run. Its text is the one
-/// sentence that names the tool and the first file that differs, and it is the whole note.
+/// sentence that names the tool and the first file that differs, and it is the whole note. It is
+/// a failed part, not a disclosed limit (the EM ruling on PR 1094 round 1): it locks a client
+/// export, and once the operator deletes the tool's folder a resume runs the tool again.
 #[derive(Debug)]
 pub(super) struct InstallChangedNotRun(pub(super) String);
 
@@ -117,9 +119,12 @@ fn provisioning_error(tool: ScanTool, e: tool_provisioning::ProvisionError) -> a
 /// was not run (see [`ToolNotRun`]). A program that cannot be started because it is not on the
 /// machine (`NotFound`) was never run, so it is the absence case.
 pub(crate) fn tool_invoked_and_failed(error: &anyhow::Error) -> bool {
-    if error.downcast_ref::<ToolNotRun>().is_some()
-        || error.downcast_ref::<InstallChangedNotRun>().is_some()
-    {
+    // A changed install (#709) was not started, but it is a failed part to run again, not a
+    // limit of the scope: it counts with the tools that failed.
+    if error.downcast_ref::<InstallChangedNotRun>().is_some() {
+        return true;
+    }
+    if error.downcast_ref::<ToolNotRun>().is_some() {
         return false;
     }
     error

@@ -665,6 +665,9 @@ async fn a_changed_osv_scanner_install_is_not_run_and_the_audit_says_why() {
             named(&tools, Artifact::OsvScanner, "osv-scanner.toml")
         )
     );
-    assert!(!note.tool_failed);
+    assert!(
+        note.tool_failed,
+        "a changed install is a failed part of the dependency audit, run again on resume"
+    );
     assert_eq!(FakeTools::runs_of(&osv).len(), runs, "never started");
 }

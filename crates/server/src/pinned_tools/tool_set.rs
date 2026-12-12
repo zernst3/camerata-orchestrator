@@ -382,6 +382,28 @@ async fn provision_component(env: &ToolEnv, c: Component) -> Result<(), Provisio
     }
 }
 
+/// The whole-tree check (#709) of a component that reads Ready, before anything is started.
+/// `Ok(true)` when it matches its record; `Ok(false)` when it turns out not to be current (the
+/// eslint link cannot be resolved right now) and is provisioned like a missing one; and
+/// [`ProvisionError::InstallChanged`] when its tree differs from its record.
+async fn ready_component_unchanged(env: &ToolEnv, c: Component) -> Result<bool, ProvisionError> {
+    match c {
+        Component::Ruff => env.verify_tree(Artifact::Ruff).await.map(|()| true),
+        Component::Node => env.verify_tree(Artifact::Node).await.map(|()| true),
+        Component::Python => env.verify_tree(Artifact::Python).await.map(|()| true),
+        Component::OsvScanner => env.verify_tree(Artifact::OsvScanner).await.map(|()| true),
+        Component::Typst => env.verify_tree(Artifact::Typst).await.map(|()| true),
+        Component::EslintPackages => {
+            tool_provisioning::eslint_tree_unchanged(&tool_provisioning::eslint_workspace_dir(
+                &env.tooling,
+            ))
+            .await
+        }
+        Component::SemgrepPackages => semgrep::semgrep_trees_unchanged(env).await.map(|()| true),
+        Component::RustToolchain | Component::ClaudeCli => Ok(true),
+    }
+}
+
 /// Provision every component `required` needs, or refuse.
 ///
 /// Called when an inspection is triggered, before its first model call.
@@ -393,6 +415,10 @@ async fn provision_component(env: &ToolEnv, c: Component) -> Result<(), Provisio
 ///   it). The first one that fails (a download error, a checksum that does not match, an install
 ///   step that fails) refuses the inspection, client or internal: the owner's rule is that every
 ///   tool a scan needs is there when the scan starts.
+/// - Every component already installed is checked against its whole-tree record (#709). One
+///   that changed since its install refuses the inspection, client or internal, with the one
+///   sentence that names the tool and the first file that differs (PR 1094 round 1). Nothing is
+///   started and nothing is reinstalled over it: the operator deletes the tool's folder.
 /// - The one exception is the test-process guard ([`ProvisionError::RealToolingProtected`]): a
 ///   cargo test binary may not install into the real per-user tooling folder, so the component
 ///   is left as it is and the scan step discloses it, as it did before #587. It cannot occur in
@@ -418,7 +444,21 @@ pub async fn provision_tool_set(
         }
     }
     for entry in &before.entries {
-        if entry.state != ComponentState::WillInstall {
+        let install = match entry.state {
+            ComponentState::WillInstall => true,
+            ComponentState::Ready => match ready_component_unchanged(env, entry.component).await {
+                Ok(unchanged) => !unchanged,
+                Err(e) => {
+                    return Err(ToolSetRefusal {
+                        component: entry.component,
+                        reason: e.to_string(),
+                        report: before.clone(),
+                    });
+                }
+            },
+            ComponentState::CannotProvision(_) | ComponentState::NotProvisioned(_) => false,
+        };
+        if !install {
             continue;
         }
         match provision_component(env, entry.component).await {

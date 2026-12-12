@@ -588,7 +588,7 @@ const ESLINT_TREE_LABEL: &str = "eslint";
 /// The whole-tree check of an eslint workspace (#709), before anything in it is started. `Ok(true)`
 /// when the tree matches its record, `Ok(false)` when the workspace link cannot be resolved (not
 /// current), and [`ProvisionError::InstallChanged`] when the tree differs from its record.
-async fn eslint_tree_unchanged(workspace: &Path) -> Result<bool, ProvisionError> {
+pub(crate) async fn eslint_tree_unchanged(workspace: &Path) -> Result<bool, ProvisionError> {
     // A link that cannot be resolved (another run is publishing a new generation, or the tree
     // is gone) is a workspace that is not current: the caller takes the lock and provisions or
     // probes again. Never an I/O error, which during a run would stop the inspection.

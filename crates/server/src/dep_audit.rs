@@ -887,9 +887,10 @@ async fn pinned_osv_scanner(
                 &e.to_string(),
             ),
         })),
-        // A changed install is not run, and the audit says so in the one sentence (#709).
+        // A changed install is not run, and the audit says so in the one sentence (#709). It is
+        // a failed part (PR 1094 round 1): it locks a client export and a resume runs it again.
         Err(P::InstallChanged { sentence, .. }) => Ok(Err(CoverageNote {
-            tool_failed: false,
+            tool_failed: true,
             repo: None,
             tool: TOOL_NAME.to_string(),
             message: sentence,
