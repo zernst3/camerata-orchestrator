@@ -3356,12 +3356,15 @@ It lives in `camerata-ai-detect`, the lowest crate that parses a scanned reposit
 Every `toml` parse of a scanned repository's file goes through it: stack detection
 (`camerata_ai_detect`: `Cargo.toml`, `pyproject.toml`), the dead code checker's entry points
 (`Cargo.toml`, `pyproject.toml`), `supabase/config.toml`, `.camerata/architecture.toml` and
-`.camerata/checks.toml`, the dependency scope (`dep_scope`: `Cargo.toml` and `Cargo.lock`) and the
+`.camerata/checks.toml`, the importer search's crate names (`resolver::cargo_crates`:
+`Cargo.toml`, #1003), the dependency scope (`dep_scope`: `Cargo.toml` and `Cargo.lock`) and the
 runtime audit (`pyproject.toml`, `poetry.lock`, `uv.lock`, `Pipfile`).
 `crates/server/tests/toml_depth_guard_parity.rs` holds those files to it: outside their tests,
 no direct call of the `toml` parser. Each fails closed on a refusal: a manifest that cannot be
-read safely gives no entry points, no AI signal and no declared runtime, and makes the
-dependency scope of its lockfile unknown; a config is a parse error.
+read safely gives no entry points, no AI signal and no declared runtime, makes the
+dependency scope of its lockfile unknown, and is named by the importer search as a manifest it
+could not read ("nested more than 32 levels deep, too deep to read safely",
+`resolver::TOO_DEEP_TO_READ`); a config is a parse error.
 
 The file walk refuses the file by name (`AdmittedSink::admit`): an admitted `.toml` file
 (`files::is_toml_path`) past the limit is not read for the inspection, billed or counted, goes in
@@ -10786,8 +10789,9 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     does not parse. A JSON file that would parse without its `//` and `/* */` comments and
     trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
     only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
-    checks' graph and reading it there would change findings; a follow-up); anything else is
-    "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
+    checks' graph and reading it there would change findings; a follow-up); a `Cargo.toml` nested
+    past the TOML depth limit is "nested more than 32 levels deep, too deep to read safely"
+    (`TOO_DEEP_TO_READ`, #990: never handed to the parser); anything else is "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
     "1 file that defines names imports use could not be read, so imports through its names were
     not followed: crates/money/Cargo.toml (does not parse)." (or "N files ... those names ...",
     five paths and then "and N more") before `NOT_FOLLOWED`. A registry or missing `extends` and

@@ -59,6 +59,27 @@ fn a_new_file_is_named_and_counted_ahead_of_the_type_rows() {
     assert_eq!(totals.total(), 4);
 }
 
+/// Compiled code and packaged builds (#996) are type rows too: `finish` puts them between the
+/// unrecognized-type rows and the binary rows, so a too-deep file goes ahead of them.
+#[test]
+fn a_new_file_is_named_ahead_of_the_compiled_build_rows() {
+    let mut ledger = ledger_with(vec![
+        row("big.json", SkipReason::Oversize),
+        row("dist/app.jar", SkipReason::CompiledBuild),
+        row("logo.png", SkipReason::BinaryFile),
+    ]);
+    ledger.record_too_deep_read("acme/app", "out/poetry.lock", None);
+    assert_eq!(
+        named(&ledger),
+        [
+            ("big.json", SkipReason::Oversize),
+            ("out/poetry.lock", SkipReason::TooDeeplyNested),
+            ("dist/app.jar", SkipReason::CompiledBuild),
+            ("logo.png", SkipReason::BinaryFile),
+        ]
+    );
+}
+
 #[test]
 fn a_file_already_named_is_not_named_twice() {
     let mut ledger = ledger_with(vec![

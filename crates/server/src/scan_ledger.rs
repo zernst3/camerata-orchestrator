@@ -2448,9 +2448,9 @@ impl ScanLedger {
     /// - a file already named keeps its row, except one named as a file whose declared versions
     ///   are checked, which is then not true: its row moves to [`SkipReason::TooDeeplyNested`];
     /// - a new file is counted, and named while the reason is under
-    ///   [`SKIPPED_FILES_LISTED_PER_REASON`] (after the rows of every repo, before the binary and
-    ///   unrecognized-type rows, as `SkippedFileList::finish` orders them), counted as one more not
-    ///   named after.
+    ///   [`SKIPPED_FILES_LISTED_PER_REASON`] (after the rows of every repo, before the
+    ///   unrecognized-type, compiled-build and binary rows, as `SkippedFileList::finish` orders
+    ///   them), counted as one more not named after.
     ///
     /// A file past the list's bound under another reason is not visible here, so it could be
     /// counted twice; the bound is a thousand files per reason.
@@ -2484,7 +2484,9 @@ impl ScanLedger {
             .position(|s| {
                 matches!(
                     s.reason,
-                    SkipReason::BinaryFile | SkipReason::UnrecognizedType
+                    SkipReason::BinaryFile
+                        | SkipReason::CompiledBuild
+                        | SkipReason::UnrecognizedType
                 )
             })
             .unwrap_or(input.skipped_files.len());
