@@ -84,6 +84,10 @@ mod scheduler_entry;
 #[path = "clickthrough/task_headline.rs"]
 mod task_headline;
 
+/// #936: the one review table's By Task view and Task column.
+#[path = "clickthrough/by_task.rs"]
+mod by_task;
+
 /// #894: the scan results panel names the repository on each coverage note.
 #[path = "clickthrough/coverage_note_repos.rs"]
 mod coverage_note_repos;

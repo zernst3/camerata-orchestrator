@@ -93,6 +93,7 @@ fn report_with(findings: Vec<Finding>) -> ScanReport {
     let audited_rule_ids = findings.iter().map(|f| f.rule_id.clone()).collect();
     ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),

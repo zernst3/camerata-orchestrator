@@ -284,6 +284,7 @@ pub(in crate::cockpit) fn group_columns(preset: OrderPreset) -> Vec<ColumnId> {
         Grouping::RuleThenFile => vec![RULE_COLUMN, ColumnId("file")],
         Grouping::FileThenRule => vec![ColumnId("file"), RULE_COLUMN],
         Grouping::Flat => Vec::new(),
+        Grouping::Task => vec![TASK_COLUMN],
     }
 }
 
@@ -291,14 +292,23 @@ pub(in crate::cockpit) fn group_columns(preset: OrderPreset) -> Vec<ColumnId> {
 /// nothing about a row's identity changes), drop any manual column sort that would hide the new
 /// order, regroup, and open the groups that hold `focused` (the cursor's finding key) so the
 /// cursor stays on it. The selection survives: `set_rows` clears it, so it is put back.
+///
+/// Under By Task the rows then follow the Task order (`tasks`, the Tasks as last read).
 pub(in crate::cockpit) fn recut_table(
     handle: chorale_dioxus::UseTableHandle<FindingView>,
     preset: OrderPreset,
     focused: Option<&str>,
+    tasks: &camerata_ui_core::task_view::TaskIndex,
 ) {
     let selected = handle.selected_ids();
     let rows: Vec<(RowId, FindingView)> = handle.signal().peek().rows.as_ref().clone();
-    handle.set_rows(order_rows(preset, rows));
+    let rows = order_rows(preset, rows);
+    let rows = if preset == OrderPreset::ByTask {
+        camerata_ui_core::task_view::order_by_task(tasks, rows)
+    } else {
+        rows
+    };
+    handle.set_rows(rows);
     for id in selected {
         handle.set_selection(id, true);
     }
@@ -460,6 +470,9 @@ pub(in crate::cockpit) fn QueueOrderBar(
     /// Invoked with the preset the curator picked.
     #[props(default)]
     on_preset: Callback<OrderPreset>,
+    /// The last read of the Tasks failed, so the By Task button reads them again (#936).
+    #[props(default)]
+    tasks_failed: bool,
 ) -> Element {
     let QueueOrder { text, manual } = order;
     rsx! {
@@ -490,6 +503,7 @@ pub(in crate::cockpit) fn QueueOrderBar(
                     }
                 }
             }
+            ByTaskButton { preset, on_preset, tasks_failed }
             span {
                 class: if manual { "queue-order-value manual" } else { "queue-order-value" },
                 title: "Click any column header to re-cut the list; click it again to reverse. The curated default is severity, then kind (the unspecified alarm first, then defects, then deviations), then the cheapest deviations first.",

@@ -85,6 +85,8 @@ pub const INSPECTION_ROUTES: &[InspectionRoute] = &[
         Access::Write,
     ),
     route("GET", "/api/projects/:id/review/export-gate", Access::Read),
+    // The Tasks the review table groups its rows by (#936).
+    route("GET", "/api/projects/:id/review/tasks", Access::Read),
     route("GET", "/api/projects/:id/review/settings", Access::Read),
     route(
         "POST",
@@ -292,3 +294,6 @@ mod route_list_tests;
 
 #[cfg(test)]
 mod route_tests;
+
+#[cfg(test)]
+mod tasks_run_tests;

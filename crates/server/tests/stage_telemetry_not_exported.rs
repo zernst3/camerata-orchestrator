@@ -15,6 +15,7 @@ use camerata_server::xlsx_export::build_findings_export;
 fn report(ledger: ScanLedger) -> ScanReport {
     ScanReport {
         run_id: None,
+        inspection_id: None,
         tree: None,
         discarded: Vec::new(),
         repos_not_inspected: Vec::new(),

@@ -150,6 +150,41 @@ impl ReviewApi {
     }
 }
 
+impl ReviewApi {
+    /// The latest inspection's reads and writes, pinned to the run `run_id` a screen shows (#936):
+    /// every read carries `run_id`, so when a newer run has replaced it the server refuses with
+    /// `run_changed` rather than answer for the newer run. `None` or a blank id pins nothing.
+    pub fn http_for_run(base: &str, project_id: String, run_id: Option<&str>) -> Self {
+        let source = HttpReviewSource::new(base, project_id);
+        let http = Rc::new(match run_id.filter(|r| !r.is_empty()) {
+            Some(run) => source.for_run(run),
+            None => source,
+        });
+        Self {
+            reads: http.clone(),
+            writes: http,
+        }
+    }
+}
+
+impl ReviewApi {
+    /// The reads of the Queue's rows (#936): of the inspection `inspection_id` when the scan
+    /// answer names one (`inspection=`), so a newer inspection of the same run never answers for
+    /// these rows; else pinned to the saved run `run_id` ([`Self::http_for_run`]), for a report
+    /// saved before the scan answer carried its inspection; else the latest's.
+    pub fn http_for_rows(
+        base: &str,
+        project_id: String,
+        inspection_id: Option<&str>,
+        run_id: Option<&str>,
+    ) -> Self {
+        match inspection_id.filter(|i| !i.is_empty()) {
+            Some(inspection) => Self::http_for(base, project_id, Some(inspection)),
+            None => Self::http_for_run(base, project_id, run_id),
+        }
+    }
+}
+
 impl PartialEq for ReviewApi {
     /// Two handles are equal when they share the same source, so a context value does not
     /// re-render its readers on every parent render.
@@ -428,6 +463,10 @@ impl ReviewSource for HttpReviewSource {
 
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView> {
         Box::pin(self.get_json("review/settings", self.inspection_query()))
+    }
+
+    fn tasks(&self) -> SourceFuture<'_, camerata_api_types::review_view::ReviewTasksView> {
+        Box::pin(self.get_json("review/tasks", self.run_query()))
     }
 }
 

@@ -1577,6 +1577,80 @@ pub(crate) fn counting_view(
     }
 }
 
+/// The Tasks of `reviewed` and the Task each row is in (#936), for the review table's By Task
+/// view and Task column. The Tasks are [`tasks::tasks_of`] over the Fix plan
+/// ([`subgroups::plan_facts`]), the same list the tickets, the Tasks sheet and
+/// `json/inspection.json` read, so the table groups rows as the client package does; each Task
+/// carries its ticket's title ([`tickets::ticket_title`]).
+///
+/// A row is in the Task of its Fix when it is a place the plan still has to change: on All
+/// problems ([`kind_sheet`]), not ruled out, and to do ([`sheets::row_is_to_do`]: not accepted
+/// as risk, not covered by a baseline record or a waiver); or an advisory that is not suppressed.
+/// Every other row is in no Task, which is what the client package says of it.
+pub(crate) fn review_tasks(
+    reviewed: &ReviewedReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) -> camerata_api_types::review_view::ReviewTasksView {
+    use camerata_api_types::review_view::{ReviewTask, ReviewTasksView};
+    let opts = crate::report_export::ReportOptions::default();
+    let (all_rows, dep_rows) =
+        partition_rows_for(reviewed, corpus, &opts.chosen_options, opts.internal);
+    let plan_list = subgroups::plan_facts(reviewed, &all_rows, &dep_rows, corpus);
+    let plan: Vec<&subgroups::FixFacts> = plan_list.iter().collect();
+    let tasks = tasks::tasks_of(&plan);
+    let task_of_fix = tasks::task_of_fix(&plan, &tasks);
+    // The Row id of each row is the hash of its site key; the table keys rows by the site key.
+    let key_of_site: HashMap<String, String> = reviewed
+        .report()
+        .findings
+        .iter()
+        .map(|f| {
+            (
+                crate::report_export::site_id(&f.site_key),
+                crate::report_export::finding_key(f),
+            )
+        })
+        .collect();
+    let in_a_task = all_rows
+        .iter()
+        .filter(|r| !r.is_fp && kind_sheet(r) == KindSheet::Findings && sheets::row_is_to_do(r))
+        .map(|r| &r.facts)
+        .chain(
+            dep_rows
+                .iter()
+                .filter(|d| !crate::finding_status::is_suppressed(&d.status))
+                .map(|d| &d.facts),
+        );
+    let mut rows: Vec<Vec<String>> = vec![Vec::new(); tasks.len()];
+    let mut placed: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for facts in in_a_task {
+        if let (Some(task), Some(key)) = (
+            task_of_fix.get(&facts.fix_id),
+            key_of_site.get(&facts.site_id),
+        ) {
+            // A row is in one Task: its first Fix's.
+            if placed.insert(key.as_str()) {
+                if let Some(list) = rows.get_mut(*task) {
+                    list.push(key.clone());
+                }
+            }
+        }
+    }
+    ReviewTasksView {
+        tasks: tasks
+            .iter()
+            .zip(rows)
+            .map(|(t, rows)| ReviewTask {
+                id: t.id.clone(),
+                // The title the Task's ticket prints, so the view reads as the tickets do.
+                title: tickets::ticket_title(t, &plan),
+                severity: t.severity.to_ascii_lowercase(),
+                rows,
+            })
+            .collect(),
+    }
+}
+
 /// Set this thread's count of folds of the Fixes to zero (tests only).
 #[cfg(test)]
 pub(crate) fn reset_fix_folds() {
@@ -3332,6 +3406,7 @@ mod tests {
     pub(super) fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -> ScanReport {
         ScanReport {
             run_id: None,
+            inspection_id: None,
             tree: None,
             discarded: Vec::new(),
             repos_not_inspected: Vec::new(),

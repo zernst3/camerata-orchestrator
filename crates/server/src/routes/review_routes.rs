@@ -7,6 +7,8 @@
 //!   `show_below` is a view flag and writes nothing (U5).
 //! - `GET /api/projects/:id/review/engine-check` and `POST .../review/engine-check/:key`.
 //! - `GET /api/projects/:id/review/export-gate`: what the release gate refuses.
+//! - `GET /api/projects/:id/review/tasks`: the client package's Tasks and the Task of each row,
+//!   for the review table's By Task view and Task column (#936). Read-only.
 //! - `GET /api/projects/:id/review/settings`.
 //! - `POST /api/projects/:id/escalation-budget/preview`: the line for a proposed rate and floor;
 //!   writes nothing. `POST /api/projects/:id/escalation-budget`: the same, and saves the setting.
@@ -54,6 +56,7 @@ pub(crate) fn review_routes() -> Router<AppState> {
             post(post_engine_check_verdict),
         )
         .route("/api/projects/:id/review/export-gate", get(get_export_gate))
+        .route("/api/projects/:id/review/tasks", get(get_tasks))
         .route("/api/projects/:id/review/settings", get(get_settings))
         .route(
             "/api/projects/:id/escalation-budget/preview",
@@ -548,6 +551,53 @@ pub(crate) async fn get_export_gate(
             Json(gate).into_response()
         },
     )
+}
+
+/// `GET /api/projects/:id/review/tasks` (#936): the Tasks the client package draws and the Task
+/// each row is in. The corpus is read as the export gate reads it, so a rule's severity bound
+/// agrees with the package.
+///
+/// The results screen names its rows' inspection with `inspection=<id>` (the scan answer's
+/// `inspection_id`), so it reads that inspection's own Tasks even after a newer one landed from
+/// another window or the command line. `run_id` pins the read as on every review route; for a
+/// report saved before the scan answer carried its inspection id, it may also name the saved run
+/// the report came from (`ScanReport::run_id`), which stands for the inspection served only when
+/// that is the one inspection recorded for the run. A run recorded more than once ("Run what
+/// remains", a second import) does not say which, so the read is refused (`run_changed`) rather
+/// than answered with the newer inspection's Tasks.
+pub(crate) async fn get_tasks(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<RunQuery>,
+) -> Response {
+    let (shown_id, shown_run) = match served(&state, &id, q.inspection.as_deref()) {
+        Ok(Some(shown)) => (Some(shown.entry.id), shown.entry.report.run_id),
+        // An unknown id is refused below, before anything is composed.
+        _ => (None, None),
+    };
+    let wanted = match (q.run_id.as_deref(), &shown_id, &shown_run) {
+        (Some(w), Some(inspection), Some(run))
+            if !w.is_empty() && w == run && recorded_once(&state, &id, run) =>
+        {
+            Some(inspection.as_str())
+        }
+        (w, _, _) => w,
+    };
+    let (corpus, _problem) = load_review_corpus_checked(&state, &id, shown_run.as_deref()).await;
+    with_composer_using(
+        &state,
+        &id,
+        wanted,
+        q.inspection.as_deref(),
+        corpus.as_ref(),
+        |c, _| Json(&*c.tasks()).into_response(),
+    )
+}
+
+/// Whether exactly one inspection of the project was recorded from the saved run `run_id`, so
+/// the run's id names that inspection and no other (#936).
+fn recorded_once(state: &AppState, project_id: &str, run_id: &str) -> bool {
+    state.inspections.count_run(project_id, run_id) == 1
 }
 
 /// `GET /api/projects/:id/review/settings`.

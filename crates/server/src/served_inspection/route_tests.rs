@@ -27,10 +27,10 @@ use crate::inspections::{InspectionEntry, InspectionKind};
 use crate::onboard::{Finding, ScanReport};
 use crate::{router, AppState};
 
-const REPO: &str = "acme/app";
+pub(super) const REPO: &str = "acme/app";
 const UNKNOWN: &str = "insp-acme-unknown";
 
-fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
+pub(super) fn row(rule_id: &str, path: &str, line: usize, snippet: &str) -> Finding {
     Finding {
         repo: REPO.to_string(),
         path: path.to_string(),
@@ -392,6 +392,19 @@ fn served_the_earlier(path: &str, fx: &Fixture, status: StatusCode, body: &Value
             assert_eq!(status, StatusCode::OK, "{body}");
             assert_eq!(named_run(body), fx.earlier.id, "{body}");
         }
+        "/api/projects/:id/review/tasks" => {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            // The Tasks of the inspection served: its row, never the latest's.
+            let rows: Vec<&str> = body["tasks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|t| t["rows"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .collect();
+            assert!(rows.contains(&fx.earlier_key().as_str()), "{body}");
+            assert!(!rows.contains(&fx.latest_key().as_str()), "{body}");
+        }
         "/api/projects/:id/decisions" => {
             assert_eq!(status, StatusCode::OK, "{body}");
             // The standings are the decided sites of the inspection served: the latest's decided
@@ -529,6 +542,7 @@ per_route! {
     review_engine_check: "GET" "/api/projects/:id/review/engine-check";
     engine_check_verdict: "POST" "/api/projects/:id/review/engine-check/:key";
     review_export_gate: "GET" "/api/projects/:id/review/export-gate";
+    review_tasks: "GET" "/api/projects/:id/review/tasks";
     review_settings: "GET" "/api/projects/:id/review/settings";
     escalation_budget_preview: "POST" "/api/projects/:id/escalation-budget/preview";
     escalation_budget: "POST" "/api/projects/:id/escalation-budget";

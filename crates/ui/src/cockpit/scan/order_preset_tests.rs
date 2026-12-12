@@ -204,6 +204,7 @@ async fn switching_preset_regroups_the_live_table_and_the_cursor_keeps_its_findi
         OrderPreset::ByFile,
         OrderPreset::CriticalFirst,
         OrderPreset::ByRule,
+        OrderPreset::ByTask,
         OrderPreset::Curated,
     ] {
         vdom.in_runtime(|| {
@@ -228,6 +229,13 @@ async fn switching_preset_regroups_the_live_table_and_the_cursor_keeps_its_findi
             }
             Grouping::RuleThenFile => {
                 assert!(h.first().is_some_and(|t| t.contains("R-")), "{h:?}");
+            }
+            // No review server here, so the Tasks are not read: one group says so.
+            Grouping::Task => {
+                assert!(
+                    h.first().is_some_and(|t| t.contains("Tasks not read yet")),
+                    "{h:?}"
+                );
             }
         }
     }

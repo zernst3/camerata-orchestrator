@@ -35,6 +35,42 @@ fn a_completed_scan_is_persisted_as_an_inspection_entry() {
     assert_eq!(entry.kind, InspectionKind::Full);
 }
 
+/// #936: the screen is given the id of the inspection its report was recorded as, on the last
+/// scan and after a restart; the sealed report in the store never carries it, and a report that
+/// was not recorded carries none (never an earlier inspection's).
+#[test]
+fn the_last_scan_names_the_inspection_it_was_recorded_as() {
+    let tmp = TempDir::new().unwrap();
+    let state = AppState::from_data_dir(tmp.path());
+    let recorded = state.set_last_scan(
+        "p".to_string(),
+        real_report("acme/app", "abc", "2026-10-24T10:00:00Z"),
+    );
+    let entry = state.inspections().latest("p").expect("entry written");
+    assert_eq!(recorded.as_deref(), Some(entry.id.as_str()));
+    assert_eq!(
+        state.get_last_scan("p").and_then(|r| r.inspection_id),
+        Some(entry.id.clone()),
+        "the last scan names its inspection"
+    );
+    assert_eq!(
+        entry.report.inspection_id, None,
+        "the sealed report does not"
+    );
+
+    let restarted = AppState::from_data_dir(tmp.path());
+    assert_eq!(
+        restarted.get_last_scan("p").and_then(|r| r.inspection_id),
+        Some(entry.id),
+        "after a restart"
+    );
+
+    // A scan that is not an inspection names none, not the earlier one's.
+    let recorded = state.set_last_scan("p".to_string(), ScanReport::gated(&["a/b".to_string()]));
+    assert_eq!(recorded, None);
+    assert_eq!(state.get_last_scan("p").and_then(|r| r.inspection_id), None);
+}
+
 #[test]
 fn gated_blocked_and_unaudited_reports_are_not_inspections() {
     let state = AppState::from_data_dir(TempDir::new().unwrap().path());

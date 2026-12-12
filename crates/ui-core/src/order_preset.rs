@@ -12,6 +12,7 @@
 //! | [`ByFile`](OrderPreset::ByFile) | file, then rule | file, then rule, then line |
 //! | [`ByRule`](OrderPreset::ByRule) | rule, then file | rule, then severity, then path and line |
 //! | [`CriticalFirst`](OrderPreset::CriticalFirst) | none (flat) | [`queue_sort_key`], so the worst findings lead the one list |
+//! | [`ByTask`](OrderPreset::ByTask) (#936) | the client package's Task | Task order ([`crate::task_view::order_by_task`]), then [`queue_sort_key`] |
 //!
 //! Every preset leads with the finding's enforcement status, as the curated order does, so
 //! suppressed findings (baseline debt, waivers) follow the active ones whichever cut is on screen.
@@ -45,6 +46,9 @@ pub enum OrderPreset {
     ByRule,
     /// One flat list, the worst findings first.
     CriticalFirst,
+    /// Grouped by the client package's Task (#936), the rows in no Task last. Read-only: the
+    /// group headers carry no action.
+    ByTask,
 }
 
 /// Read from the draft leniently ([`crate::lenient`]): a preset a newer build wrote, which this
@@ -65,15 +69,18 @@ pub enum Grouping {
     FileThenRule,
     /// No grouping: one flat list.
     Flat,
+    /// The Task the row is in (#936).
+    Task,
 }
 
 impl OrderPreset {
     /// Every preset, in the order the select lists them.
-    pub const ALL: [OrderPreset; 4] = [
+    pub const ALL: [OrderPreset; 5] = [
         OrderPreset::Curated,
         OrderPreset::ByFile,
         OrderPreset::ByRule,
         OrderPreset::CriticalFirst,
+        OrderPreset::ByTask,
     ];
 
     /// The select's option text.
@@ -83,6 +90,7 @@ impl OrderPreset {
             OrderPreset::ByFile => "By file",
             OrderPreset::ByRule => "By rule",
             OrderPreset::CriticalFirst => "Critical first",
+            OrderPreset::ByTask => "By Task",
         }
     }
 
@@ -93,6 +101,7 @@ impl OrderPreset {
             OrderPreset::ByFile => "by_file",
             OrderPreset::ByRule => "by_rule",
             OrderPreset::CriticalFirst => "critical_first",
+            OrderPreset::ByTask => "by_task",
         }
     }
 
@@ -107,6 +116,7 @@ impl OrderPreset {
             OrderPreset::Curated | OrderPreset::ByRule => Grouping::RuleThenFile,
             OrderPreset::ByFile => Grouping::FileThenRule,
             OrderPreset::CriticalFirst => Grouping::Flat,
+            OrderPreset::ByTask => Grouping::Task,
         }
     }
 
@@ -122,6 +132,9 @@ impl OrderPreset {
             }
             OrderPreset::CriticalFirst => {
                 "Critical first: one flat list, worst severity first, no grouping".to_string()
+            }
+            OrderPreset::ByTask => {
+                "By Task: Tasks as the client package lists them, rows in no Task last".to_string()
             }
         }
     }
@@ -149,6 +162,9 @@ impl OrderPreset {
             OrderPreset::CriticalFirst => {
                 "One flat list with the worst findings first and no groups."
             }
+            OrderPreset::ByTask => {
+                "Group the rows by the client package's Task, read only. Decisions stay on rows."
+            }
         }
     }
 }
@@ -163,7 +179,7 @@ fn enforced(f: &FindingView) -> u8 {
 pub fn compare(preset: OrderPreset, a: &FindingView, b: &FindingView) -> Ordering {
     let own = match preset {
         // The curated key is severity-led, so the flat cut is the same key ungrouped.
-        OrderPreset::Curated | OrderPreset::CriticalFirst => Ordering::Equal,
+        OrderPreset::Curated | OrderPreset::CriticalFirst | OrderPreset::ByTask => Ordering::Equal,
         // The repo is part of a file's identity: `src/index.ts` in two repos is two files.
         OrderPreset::ByFile => (enforced(a), &a.repo, &a.path, &a.rule_id, a.line).cmp(&(
             enforced(b),
@@ -415,6 +431,25 @@ mod tests {
         }
     }
 
+    /// #936: By Task is the last cut listed, groups by the Task, keeps the curated order inside
+    /// a Task (the Task order itself is `task_view::order_by_task`, which needs the server's
+    /// answer) and says so on the order bar.
+    #[test]
+    fn by_task_groups_by_the_task_and_says_so() {
+        let p = OrderPreset::ByTask;
+        assert_eq!(OrderPreset::ALL.last(), Some(&p));
+        assert_eq!(p.grouping(), Grouping::Task);
+        assert_eq!(p.label(), "By Task");
+        assert_eq!(p.key(), "by_task");
+        assert!(p.sentence().starts_with("By Task: "), "{}", p.sentence());
+        assert!(p.sentence().contains("no Task last"), "{}", p.sentence());
+        assert!(p.title().contains("Task"), "{}", p.title());
+        assert_eq!(
+            keys(&order_findings(p, &sample())),
+            keys(&order_findings(OrderPreset::Curated, &sample()))
+        );
+    }
+
     #[test]
     fn no_em_dashes_in_any_user_facing_text() {
         for preset in OrderPreset::ALL {
@@ -425,6 +460,7 @@ mod tests {
                 preset.underneath(),
             ] {
                 assert!(!text.contains('\u{2014}'), "{text}");
+                assert!(!text.contains('\u{2013}'), "{text}");
             }
         }
     }

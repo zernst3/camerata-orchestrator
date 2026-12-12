@@ -48,6 +48,7 @@ pub mod scan;
 pub mod schedule;
 pub mod source;
 pub mod stack;
+pub mod task_view;
 pub mod test_support;
 pub mod transcript;
 pub mod tree;

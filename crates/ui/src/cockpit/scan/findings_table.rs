@@ -742,6 +742,22 @@ pub(in crate::cockpit) fn FindingsTable(
     /// The project the findings belong to, passed to the code viewer's requests.
     #[props(default)]
     project_id: String,
+    /// The run these rows are from (#936). A table with no shared review handle reads the Tasks
+    /// pinned to it, so a newer run's Tasks are refused (`run_changed`), never applied to these
+    /// rows. `None` reads the latest's.
+    #[props(default)]
+    run_id: Option<String>,
+    /// The inspection these rows are from (the scan answer's `inspection_id`, #936). When set,
+    /// the Tasks are read by it (`inspection=`), so a newer inspection of the same run, landed
+    /// from another window or the command line, never answers for these rows. `None` (a report
+    /// saved before the field) falls back to `run_id`.
+    #[props(default)]
+    inspection_id: Option<String>,
+    /// The generation of the report on screen (#936): the results view counts each time its
+    /// report is replaced. A new generation reads the Tasks again even when the inspection did
+    /// not change (the alternatives rescan amends it in place, so its Tasks can change).
+    #[props(default)]
+    rows_epoch: u64,
     /// The tally over every Queue row (`TriageModel::counts`), taken once by the results view
     /// (which already needs it for the sub-tabs and the Process gate) and drawn as the progress
     /// strip above the table. `None` draws no strip.
@@ -765,6 +781,8 @@ pub(in crate::cockpit) fn FindingsTable(
         .map(|h| camerata_ui_core::tree::export::held_reasons(&h.gate.read()))
         .unwrap_or_default();
     let held_store: HeldStore = use_hook(HeldStore::default);
+    // The Tasks as last read (#936), for the Task column and the By Task view.
+    let task_store: TaskStore = use_hook(TaskStore::default);
     if let Ok(mut keys) = held_store.write() {
         *keys = held_reasons.keys().cloned().collect();
     }
@@ -828,8 +846,10 @@ pub(in crate::cockpit) fn FindingsTable(
     // before `use_table` takes ownership of its copy.
     let indicator_repos = filter_repos.clone();
     let held_for_table = held_store.clone();
+    let tasks_for_table = task_store.clone();
     let handle = use_table(move || {
         let mut state = finding_table_state(rows.clone(), filter_repos.clone(), in_techdebt);
+        with_task_column(&mut state.columns, tasks_for_table.clone());
         if has_held {
             state.columns.insert(0, held_column(held_for_table.clone()));
         }
@@ -987,8 +1007,10 @@ pub(in crate::cockpit) fn FindingsTable(
     // shared by `Rc`, so the bar's props stay cheap to compare (`ColumnDef` holds `Arc`'d
     // closures and is not `PartialEq`).
     let held_for_bar = held_store.clone();
+    let tasks_for_bar = task_store.clone();
     let order_columns = use_hook(|| {
         let mut cols = finding_columns(indicator_repos.clone(), in_techdebt);
+        with_task_column(&mut cols, tasks_for_bar);
         if has_held {
             cols.insert(0, held_column(held_for_bar));
         }
@@ -1181,6 +1203,7 @@ pub(in crate::cockpit) fn FindingsTable(
     // untouched; the only thing a re-group can do to it is collapse the group it is in, so that
     // group is opened again.
     let mut applied_preset = use_signal(|| initial_preset);
+    let task_store_recut = task_store.clone();
     use_effect(move || {
         let want = order_preset();
         if want == *applied_preset.peek() {
@@ -1190,7 +1213,82 @@ pub(in crate::cockpit) fn FindingsTable(
         // The RESOLVED focus, not the stored key: after a disposition the stored key has left the
         // table, and a re-cut aimed at it would leave every group shut and the pane blank.
         let focused = focused_key(&cursor.peek(), &visible_keys.peek());
-        recut_table(handle, want, focused.as_deref());
+        recut_table(
+            handle,
+            want,
+            focused.as_deref(),
+            &task_index(&task_store_recut),
+        );
+    });
+
+    // THE TASKS (#936), read from the server when the table mounts and again each time By Task is
+    // chosen, so the view groups by the Tasks as they stand after the decisions made since. A
+    // table with no review server to ask (no project, no shared handle) never reads them and says
+    // so in the column and the view. A read that fails says so with its reason and how to try
+    // again (press By Task), in place of any earlier answer: the Tasks it would have replaced may
+    // no longer be the run's (a refusal of an earlier run reads `run_changed`). The next good read
+    // clears it.
+    // A table under a review shell reads through the shell's handle; one on its own builds a
+    // handle for the inspection its rows are from (by its id, else pinned to their saved run),
+    // again when that inspection, run or project changes. Each comes with the report's
+    // generation, so a replaced report on screen asks again whatever handle it reads through.
+    let shared_api = try_use_context::<camerata_ui::review_io::ReviewApi>();
+    let task_api = use_memo(use_reactive(
+        (&inspection_id, &run_id, &project_id, &rows_epoch),
+        move |(inspection_id, run_id, project_id, rows_epoch)| {
+            let api = shared_api.clone().or_else(|| {
+                (!project_id.is_empty()).then(|| {
+                    camerata_ui::review_io::ReviewApi::http_for_rows(
+                        &crate::bff_base(),
+                        project_id,
+                        inspection_id.as_deref(),
+                        run_id.as_deref(),
+                    )
+                })
+            });
+            (api, rows_epoch)
+        },
+    ));
+    let mut tasks_read = use_signal(|| Option::<TaskIndex>::None);
+    // The handle and generation the Tasks were last asked for: a new one (a new inspection, or
+    // a replaced report) asks again whatever the cut.
+    let mut tasks_asked =
+        use_signal(|| Option::<(Option<camerata_ui::review_io::ReviewApi>, u64)>::None);
+    use_effect(move || {
+        let preset = order_preset();
+        let asked = task_api();
+        if tasks_asked.peek().as_ref() == Some(&asked) && preset != OrderPreset::ByTask {
+            return;
+        }
+        tasks_asked.set(Some(asked.clone()));
+        let (Some(api), _) = asked else { return };
+        spawn(async move {
+            let index = match api.reads.tasks().await {
+                Ok(view) => TaskIndex::of(view),
+                Err(e) => TaskIndex::failed(e.message),
+            };
+            tasks_read.set(Some(index));
+        });
+    });
+    // A new answer goes into the column's store; the table then derives its view again (By Task
+    // re-cuts, so the groups follow the new Tasks; any other cut only redraws the column).
+    let task_store_apply = task_store.clone();
+    use_effect(move || {
+        let Some(index) = tasks_read() else { return };
+        if let Ok(mut store) = task_store_apply.write() {
+            *store = index.clone();
+        }
+        if *applied_preset.peek() == OrderPreset::ByTask {
+            let focused = focused_key(&cursor.peek(), &visible_keys.peek());
+            recut_table(handle, OrderPreset::ByTask, focused.as_deref(), &index);
+        } else {
+            // chorale keeps the view it derived until the table's data changes, and the Task
+            // cells just did: writing the first row back unchanged makes it derive again.
+            let first = handle.signal().peek().rows.first().cloned();
+            if let Some((id, row)) = first {
+                handle.update_row(id, row);
+            }
+        }
     });
     let pane_row = focused_finding.as_ref().map(|f| {
         DetailPaneRow::from_finding(
@@ -1997,6 +2095,8 @@ pub(in crate::cockpit) fn FindingsTable(
     let row_renderers = {
         let mut m: std::collections::HashMap<ColumnId, RowCellRenderer<FindingView>> =
             std::collections::HashMap::new();
+        // The Task column (#936): the Task's title, never its sort value.
+        m.insert(TASK_COLUMN, task_cell_renderer(task_store.clone()));
         // "Finding type": the primary rule id, with a hover tooltip of what it enforces, and
         // a "+N" chip when the server merged N other rules at this same location into the row
         // (the also_matches set). Row-aware so it can read both the description map and the
@@ -2101,11 +2201,42 @@ pub(in crate::cockpit) fn FindingsTable(
     // the header's own count.
     let header_columns = group_columns(order_preset());
     let rule_is_outer = header_columns.first() == Some(&RULE_COLUMN);
+    // Under By Task (#936) each header is a Task's: its title, highest severity and count, read
+    // off the table's own rows, and no control. Worked out once a render, only when shown. The
+    // Tasks are read from the signal, not the column's store, so a new answer re-renders the
+    // headers with the keys the re-cut table now groups by.
+    let tasks_now = tasks_read().unwrap_or_default();
+    let task_headers: std::rc::Rc<std::collections::HashMap<String, TaskGroup>> =
+        std::rc::Rc::new(if header_columns.contains(&TASK_COLUMN) {
+            let here: Vec<FindingView> = handle
+                .signal()
+                .peek()
+                .rows
+                .iter()
+                .map(|(_, f)| f.clone())
+                .collect();
+            task_groups(&tasks_now, &here)
+                .into_iter()
+                .map(|g| (g.key.clone(), g))
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        });
     let group_header_renderer = {
         let bulk_groups = std::rc::Rc::clone(&bulk_groups);
         let sentence_groups = std::rc::Rc::clone(&sentence_groups);
         let all_rows = std::sync::Arc::clone(&all_rows);
         Callback::new(move |ctx: chorale_dioxus::GroupHeaderContext| -> Element {
+            if header_columns.get(ctx.depth) == Some(&TASK_COLUMN) {
+                return match task_headers.get(&ctx.label) {
+                    Some(g) => rsx! {
+                        QueueTaskHeader { header: TaskHeader::of(g, ctx.row_count) }
+                    },
+                    None => rsx! {
+                        QueueLabelHeader { label: ctx.label.clone(), row_count: ctx.row_count }
+                    },
+                };
+            }
             if header_columns.get(ctx.depth) != Some(&RULE_COLUMN) {
                 return rsx! {
                     QueueLabelHeader { label: ctx.label.clone(), row_count: ctx.row_count }
@@ -2375,6 +2506,7 @@ pub(in crate::cockpit) fn FindingsTable(
             on_reset: Callback::new(move |()| handle.clear_sort()),
             preset: order_preset(),
             on_preset: set_order,
+            tasks_failed: tasks_read().is_some_and(|i| i.failure().is_some()),
         }
         // The raised prompt, mounted once for both sources. Rendering nothing when closed is
         // the point of §9.2: the Queue's resting state has no reason box in it at all.

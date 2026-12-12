@@ -1064,16 +1064,30 @@ impl AppState {
     /// [`crate::inspections::InspectionStore`], so it survives a restart and outlives the
     /// client's source on disk. A persistence failure is logged, never fatal: the in-memory
     /// copy still serves this session.
-    pub(crate) fn set_last_scan(&self, project_id: String, report: crate::onboard::ScanReport) {
+    ///
+    /// Returns the id of the inspection the report was recorded as, `None` when it was not one
+    /// (#936). The in-memory copy carries that id as its `inspection_id` (and a report that was
+    /// not recorded carries none, never an earlier inspection's), so the screen that reads it
+    /// knows which inspection its rows are.
+    pub(crate) fn set_last_scan(
+        &self,
+        project_id: String,
+        report: crate::onboard::ScanReport,
+    ) -> Option<String> {
         // The patterns across services are derived from the ledger and the findings; rebuilt
         // here so the stored report (and the cockpit tab that reads it) never lags them.
-        let report = self.prepare_full_inspection(&project_id, report);
-        self.record_inspection(
-            &project_id,
-            &report,
-            crate::inspections::InspectionKind::Full,
-        );
+        let mut report = self.prepare_full_inspection(&project_id, report);
+        report.inspection_id = None;
+        let recorded = self
+            .record_inspection(
+                &project_id,
+                &report,
+                crate::inspections::InspectionKind::Full,
+            )
+            .map(|entry| entry.id);
+        report.inspection_id.clone_from(&recorded);
         self.set_last_scan_in_memory(project_id, report);
+        recorded
     }
 
     /// What a full inspection's report goes through before it is recorded: the reviewer's
@@ -1250,7 +1264,12 @@ impl AppState {
             return Some(report.clone());
         }
         drop(guard);
-        self.inspections.latest(project_id).map(|e| e.report)
+        // After a restart: the latest inspection, named by its id (#936).
+        self.inspections.latest(project_id).map(|e| {
+            let mut report = e.report;
+            report.inspection_id = Some(e.id);
+            report
+        })
     }
 
     /// Retrieve the most recently completed scan, regardless of which project it belonged to.
@@ -3788,6 +3807,7 @@ pub(crate) async fn start_audit_job(
                         .find(|e| e.id == d.base_inspection_id)
                         .map(|e| e.rules_fingerprint)
                         .unwrap_or_default();
+                    report.inspection_id = None;
                     if let Some(entry) = scan_state.record_inspection(
                         id,
                         &report,
@@ -3804,11 +3824,15 @@ pub(crate) async fn start_audit_job(
                             &entry,
                             &base_rules_fingerprint,
                         );
+                        // The screen names its rows by the inspection they were recorded as.
+                        report.inspection_id = Some(entry.id);
                     }
                     scan_state.set_last_scan_in_memory(id.clone(), report.clone());
                 }
                 (Some(id), None) => {
-                    scan_state.set_last_scan(id.clone(), report.clone());
+                    // The job's answer names the inspection it was recorded as, like the last
+                    // scan does (#936).
+                    report.inspection_id = scan_state.set_last_scan(id.clone(), report.clone());
                     // The review this run produced goes into the project's onboarding draft
                     // (when it has one for these repos) even if no screen is mounted to
                     // receive it: a run finished while the screen was closed must still be

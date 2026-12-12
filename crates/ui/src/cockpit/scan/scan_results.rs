@@ -28,6 +28,18 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // The inspection this screen shows, for what has to replace it from outside the screen's own
     // flow (the click tests swap it, as a new inspection does).
     use_context_provider(|| InspectionSignal(audit));
+    // The generation of the report on screen (#936), counted each time `audit` is replaced after
+    // the first read. The Queue table is keyed on it, so a report replaced while the table is
+    // mounted ("Run what remains", the alternatives rescan) remounts it: its rows are frozen per
+    // mount, and its rows and its Tasks are then both the new report's.
+    let mut report_epoch = use_signal(|| 0u64);
+    let epoch_armed = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
+    use_effect(move || {
+        let _subscribed = audit.read();
+        if epoch_armed.replace(true) {
+            *report_epoch.write() += 1;
+        }
+    });
     let mut auditing = use_signal(|| false);
     // The model registry: prices for the Engine finder's estimate. The inspection's models are
     // the PROJECT's (Inspection settings); this screen picks none of them.
@@ -2034,7 +2046,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         let sha_choice = audited_shas(&report, audited.as_ref());
                                         rsx! {
                                             FindingsTable {
-                                                key: "{triage_view().label()}",
+                                                key: "{queue_table_key(triage_view().label(), report_epoch())}",
                                                 findings: queue_findings.clone(),
                                                 repos: report.repos.clone(),
                                                 descriptions: descriptions.clone(),
@@ -2047,6 +2059,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                                 sha_conflicts: sha_choice.conflicts.clone(),
                                                 audited_origins: audited_origins(&report, audited.as_ref()),
                                                 project_id: project_id.clone(),
+                                                run_id: audit().as_ref().and_then(|a| a.run_id.clone()),
+                                                inspection_id: audit().as_ref().and_then(|a| a.inspection_id.clone()),
+                                                rows_epoch: report_epoch(),
                                                 counts: Some(triage_counts),
                                                 review: Some(review.clone()),
                                                 on_open_stats: {
@@ -2420,6 +2435,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             }
         }
     }
+}
+
+/// The key of the Queue table (#936): its triage view and the generation of the report on
+/// screen, so switching either remounts it with that view's rows of that report.
+pub(super) fn queue_table_key(view: &str, report_epoch: u64) -> String {
+    format!("{view}-{report_epoch}")
 }
 
 /// The paragraph under the Findings heading that explains the Queue and its four tables.

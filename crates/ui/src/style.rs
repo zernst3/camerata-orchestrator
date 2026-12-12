@@ -1204,6 +1204,8 @@ html, body {
   font-size: 12px; background: var(--paper); color: var(--ink); cursor: pointer;
 }
 .queue-order-value { color: var(--ink-soft); cursor: help; }
+/* The By Task view button (#936): pressed while the table is grouped by Task. */
+.queue-by-task[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); font-weight: 600; }
 .queue-order-value.manual { color: var(--ink); font-weight: 600; }
 .findings-toolbar + .queue-order { margin-top: 2px; }
 
@@ -1229,6 +1231,19 @@ html, body {
 .queue-hdr-label { color: var(--ink); font-weight: 600; }
 .queue-hdr-count { flex: none; color: var(--ink-faint); font-size: 11px; }
 .queue-hdr-actions { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+/* A Task's group header under By Task (#936): the title, its highest severity and the count, and
+   for the rows in no Task a short note of why. Read-only, so no control sits here. */
+.queue-hdr-task .queue-hdr-label { flex: 0 1 auto; }
+.queue-hdr-severity {
+  flex: none; padding: 0 6px; border: 1px solid var(--line); border-radius: 999px;
+  font-size: 11px; font-weight: 600; color: var(--ink-soft);
+}
+.queue-hdr-severity.sev-critical { color: var(--danger-color); border-color: var(--danger-color); }
+.queue-hdr-severity.sev-high { color: var(--warning-color); border-color: var(--warning-color); }
+.queue-hdr-note {
+  flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-faint);
+}
+.queue-task-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Both rule-level buttons keep their intrinsic width; Confirm renders first because it is the
    far more common answer for a deviation group (see `QueueRuleHeader`'s docs). */
 .deviation-bulk-stack, .deviation-bulk-confirm, .deviation-bulk-fp, .queue-opt-button { flex: none; white-space: nowrap; }

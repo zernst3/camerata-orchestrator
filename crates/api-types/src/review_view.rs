@@ -580,6 +580,35 @@ pub struct TaskHeadline {
     pub low: usize,
 }
 
+/// One Task of the client package, as the review table's By Task view and Task column show it
+/// (#936). Read-only: nothing acts on a Task.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewTask {
+    /// The Task id the client package's tickets carry.
+    pub id: String,
+    /// The Task's title, as the tickets and the Tasks sheet print it.
+    pub title: String,
+    /// The highest severity among its Fixes, lower case: the severity the report prints for it.
+    pub severity: String,
+    /// The site keys of the rows in this Task, in report order. A row is in at most one Task; a
+    /// row in none (ruled out, accepted as risk, a convention or not checked) is in no list.
+    pub rows: Vec<String>,
+}
+
+/// `GET /api/projects/:id/review/tasks` (#936): the Tasks of the run, in the client package's
+/// order, each with the rows it holds. Worked out by the same rules the client package uses, so
+/// the review table groups rows the way the package reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewTasksView {
+    /// Every Task, in the order the client package lists them. A list of rows under each Task,
+    /// not one map of every row to its Task: the answer then carries each site key once and
+    /// nothing else per row (about 2 MB at 30,000 rows), and its wire shape has no client text
+    /// for a field name.
+    pub tasks: Vec<ReviewTask>,
+}
+
 /// The numbers on the lane switcher (spec section 4).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

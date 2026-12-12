@@ -1231,7 +1231,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    at the reviewer's pace (the median of the last 50 decisions' active time times the findings still undecided);
    before that it shows nothing rather than guess.
 
-   **Order of the Queue.** The **Order** select above the table cuts the Queue four ways.
+   **Order of the Queue.** The **Order** select above the table cuts the Queue five ways (the fifth,
+   **By Task**, is described below).
    **Curated** (the default) is severity, then kind, then the cheapest deviations first, grouped by
    rule then file. **By file** groups by file (in path order) then rule, with the rows in line order,
    so the operator can read one file's findings together. **By rule** groups by rule (in rule id order) then
@@ -1246,6 +1247,30 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the rest of the operator's in-progress review, so it is still there after a restart. If a newer version of
    the app saved a view setting this version does not know (an order, or which table was open), it
    falls back to the default; the decisions are never lost to it.
+
+   **By Task.** The client package's top level is the Task: one thing a developer needs to do,
+   covering one or more Fixes, one ticket in `csv/tickets.csv`. The Queue shows it in two read-only
+   ways, on the same table. The **Task** column, beside the rule, names each row's Task by its
+   ticket title. The **By Task** button in the Order bar (also **By Task** in the Order select and
+   in the command palette) groups the rows under their Tasks, in the order the tickets list them.
+   Each group header shows the Task's title, its highest severity (the one its ticket prints) and
+   how many of the table's rows are in it. Rows in no Task are one group at the end, labeled
+   **No Task**: rows ruled out, accepted as risk, conventions and rules not checked are in no
+   Task, because the client package does not ask a developer to change them. Press **By Task**
+   again to go back to the curated order. Nothing acts on a Task: there is no button on a Task
+   header, and every decision stays on the rows, with the same keys and buttons as in any other
+   cut. A row confirmed or saved as tech debt is still in its Task, so a Task's count in the
+   Unresolved tab can be smaller than its ticket's place count. The Tasks are read from the app's
+   server when the table opens, each time **By Task** is chosen and each time the results on
+   screen are replaced (after **Run what remains**, say), so they follow the decisions made since.
+   They are the Tasks of the inspection on screen, even when a newer inspection of the same run was
+   made in another window or from the command line. Until they are read the column says **Not read
+   yet** and the view shows one group, **Tasks not read yet**, rather than guess. If the server
+   cannot answer (for example because the inspection on screen was saved by an older version and a
+   newer inspection of its run came after it), the column says **Could not read** and the view
+   shows one group that says why: **Tasks could not be read:** the reason, then **Press By Task to
+   try again.** A press of **By Task** then reads the Tasks again and stays in the view; once they
+   are read the Task groups come back.
 
    **Command palette.** Press **Ctrl+K** (**Cmd+K** on a Mac) anywhere on the results screen
    (the operator does not have to click into the Queue first), or click **Commands** at the end of the
@@ -5495,7 +5520,9 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   and decided on its own or together with the others of its fix. The wire value of the second is
   still `reviewed_as_pattern:<node>`; it is not a **Pattern** (below).
 - **Review timer**: the internal clock on the Flat view's strip (§3).
-- **Order**: how the Queue is cut (Curated, By file, By rule, Critical first).
+- **Order**: how the Queue is cut (Curated, By file, By rule, Critical first, By Task).
+- **By Task**: the Queue's rows grouped under the client package's Tasks, read-only, with the rows
+  in no Task last (§3).
 - **Stack** (the stacked view): every row of a rule (Flat view) or of a rule group (tree) as cards with
   code, to decide together.
 - **Code viewer**: the file as it was at the inspected commit.
