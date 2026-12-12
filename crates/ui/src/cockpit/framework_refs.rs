@@ -96,7 +96,8 @@ pub(crate) enum SnapshotState {
     #[default]
     Unread,
     Read(SnapshotFrameworkReferences),
-    /// The read was refused or failed, in plain words.
+    /// The read was refused or failed, or the inspection's rules could not be used, in plain
+    /// words.
     Unreadable(String),
 }
 
@@ -177,8 +178,14 @@ pub(crate) async fn fetch_snapshot(base: &str, project_id: &str, run_id: &str) -
     }
     match serde_json::from_slice::<SnapshotFrameworkReferences>(&body) {
         // The references of another run than the one on screen would be the wrong ones.
-        Ok(v) if v.run_id == run_id => SnapshotState::Read(v),
-        Ok(_) => SnapshotState::Unread,
+        Ok(v) if v.run_id != run_id => SnapshotState::Unread,
+        // Rules that cannot be used map nothing: the screen says so, so no finding reads as
+        // unmapped.
+        Ok(SnapshotFrameworkReferences {
+            problem: Some(problem),
+            ..
+        }) => SnapshotState::Unreadable(problem),
+        Ok(v) => SnapshotState::Read(v),
         Err(e) => SnapshotState::Unreadable(format!(
             "The server answered in a form this app does not read ({e})."
         )),

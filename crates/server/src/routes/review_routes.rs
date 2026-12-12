@@ -558,21 +558,37 @@ pub(crate) async fn get_export_gate(
 
 /// `GET /api/projects/:id/review/framework-references` (#762): the framework references the rule
 /// snapshot of the served inspection holds, by rule and by row, with the fixed disclaimer. Never
-/// the current library: an inspection whose rules do not read shows none, and its export refuses
-/// with the reason.
+/// the current library. Rules that cannot be used are read as the export gate reads them, and the
+/// problem rides on the answer (its maps empty), so a screen says the references could not be
+/// read instead of showing every finding as unmapped.
 pub(crate) async fn get_framework_references(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer(
+    let shown_run = match served(&state, &id, q.inspection.as_deref()) {
+        Ok(Some(shown)) => shown.entry.report.run_id,
+        // An unknown id is refused below, before anything is composed.
+        _ => None,
+    };
+    let (corpus, problem) = load_review_corpus_checked(&state, &id, shown_run.as_deref()).await;
+    with_composer_using(
         &state,
         &id,
         q.run_id.as_deref(),
         q.inspection.as_deref(),
-        |c, _| Json(c.framework_references()).into_response(),
+        corpus.as_ref(),
+        |c, _| {
+            let mut view = c.framework_references();
+            if problem.is_some() {
+                // Nothing read from rules that cannot be used is shown as a mapping.
+                view.rules.clear();
+                view.sites.clear();
+                view.problem = problem;
+            }
+            Json(view).into_response()
+        },
     )
-    .await
 }
 
 /// `GET /api/projects/:id/review/settings`.

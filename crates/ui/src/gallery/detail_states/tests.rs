@@ -26,7 +26,7 @@ fn plain_text(html: &str) -> String {
 
 #[test]
 fn every_detail_state_renders_with_no_em_dash_and_no_raw_nul() {
-    assert_eq!(states().len(), 26, "every detail state is built");
+    assert_eq!(states().len(), 27, "every detail state is built");
     for (id, render) in states() {
         let html = render().replace(GLOBAL_CSS, "");
         assert!(!html.contains('\u{2014}'), "{id} has an em dash");
@@ -390,4 +390,34 @@ fn detail_thrown_out_offers_put_it_back_and_confirm_thrown_out_only() {
     ] {
         assert!(!html.contains(refused), "{refused}");
     }
+}
+
+/// #762: the Framework references block under the fix text, its lines and the disclaimer once,
+/// text only. The fixture's disclaimer is the server's own sentence.
+#[test]
+fn detail_framework_references_shows_the_block_under_the_fix_text() {
+    use camerata_ui_core::test_support::review_fixtures::framework_refs::{DISCLAIMER, LABELS};
+    let disclaimer = camerata_server::framework_refs::snapshot_view("", std::iter::empty(), None);
+    assert_eq!(
+        DISCLAIMER, disclaimer.note,
+        "the fixture's disclaimer is the server's"
+    );
+    let row = site_of("detail/framework-references");
+    assert!(!row.fix.is_empty(), "the row has a fix");
+    let html = plain_text(&page("detail/framework-references"));
+    let first = row.fix.lines().next().unwrap_or(&row.fix);
+    let fix_at = html.find(first).expect("the fix");
+    let block_at = html.find("data-framework-refs").expect("the block");
+    assert!(fix_at < block_at, "the block sits under the fix text");
+    for label in LABELS {
+        assert!(html.contains(&format!(">{label}<")), "{label}");
+        assert!(
+            camerata_server::framework_refs::app_text_problems(label).is_empty(),
+            "{label}"
+        );
+    }
+    assert_eq!(html.matches(DISCLAIMER).count(), 1);
+    let block = &html[block_at..];
+    let block = &block[..block.find("</ul>").expect("the list ends")];
+    assert!(!block.contains("<a ") && !block.contains("<input") && !block.contains("<button"));
 }

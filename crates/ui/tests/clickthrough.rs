@@ -97,7 +97,7 @@ mod anchor;
 #[path = "clickthrough/framework_refs.rs"]
 mod framework_refs;
 
-/// #762: the finding detail's Framework references block equals the exported cell.
+/// #762: the finding detail's Framework references block, per finding, as the export prints it.
 #[path = "clickthrough/framework_refs_detail.rs"]
 mod framework_refs_detail;
 

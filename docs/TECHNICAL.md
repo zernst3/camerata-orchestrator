@@ -2019,11 +2019,18 @@ the disclaimer, every mapped rule of the snapshot by id with its references and 
 by site key with the rule it counts under), once per inspection, shared as context by
 `cockpit/framework_refs.rs::use_provide_snapshot_refs`; a run id other than the one on screen
 shows nothing, a project with no inspection shows nothing, and any other refusal shows one
-sentence instead of the block. What the block shows is `camerata_ui_core::framework_refs::block`:
-one line per reference, its label (the exported workbook cell's line), the title as hover text,
+sentence instead of the block. The route reads the snapshot as the export gate does
+(`load_review_corpus_checked`): rules that cannot be used come back as `problem`, with empty
+maps, and show that sentence too, never an empty view that reads as unmapped. Its `run_id` is the
+report's run id, the value the Queue holds as `ScanReportView::run_id`
+(`tests/framework_refs_route_e2e.rs`). What the block shows is
+`camerata_ui_core::framework_refs::block`: one line per reference, its label (the line the
+package prints for the finding), the title as hover text,
 the disclaimer once, nothing when there is no reference. `framework_refs::app_text_problems` holds
 every line the block shows to the wording contract (#487) and the client text style; the
-component tests and the click-through call it.
+component tests and the click-through call it. The block is per finding; the workbook's All
+problems cell is the union over the findings at the place (`references_cell`), pinned by
+`review_view/framework_refs_place_tests.rs`.
 
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 

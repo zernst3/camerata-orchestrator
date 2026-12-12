@@ -3,7 +3,9 @@
 //! The clean seed runs on the rule library of #488's click-through, in which two rules carry
 //! framework mappings (test data only). The reviewer opens a site of each mapped rule and of an
 //! unmapped rule in the Tree, reads the block (or its absence), then presses Export and finds the
-//! same lines in the row's Framework references cell on All problems.
+//! same lines in the row's Framework references cell on All problems. Each place opened holds one
+//! rule, where the block (per finding) and the cell (per place) agree line for line; a place two
+//! mapped rules flag is pinned by `review_view/framework_refs_place_tests.rs` in the server.
 
 use super::framework_refs::{
     mapped_rules, DISCLAIMER, HTML_LABEL, HTML_RULE, SQL_LABELS, SQL_RULE,

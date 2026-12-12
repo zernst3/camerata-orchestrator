@@ -351,6 +351,7 @@ fn snapshot() -> SnapshotFrameworkReferences {
             "site-mapped".to_string(),
             "SEC-NO-RAW-SQL-CONCAT-1".to_string(),
         )]),
+        problem: None,
     }
 }
 
@@ -484,3 +485,40 @@ async fn a_project_with_no_inspection_shows_nothing_and_a_refusal_says_why() {
         SnapshotState::Unreadable("The decisions file could not be read.".to_string())
     );
 }
+
+/// What the screen reads when the inspection's rules could not be used: the server's problem.
+fn unusable() -> SnapshotFrameworkReferences {
+    SnapshotFrameworkReferences {
+        problem: Some(
+            "The rules this inspection ran with hold no rules, so the rules that raise a problem \
+             to critical at export cannot be checked."
+                .to_string(),
+        ),
+        rules: BTreeMap::new(),
+        sites: BTreeMap::new(),
+        ..snapshot()
+    }
+}
+
+#[tokio::test]
+async fn rules_that_cannot_be_used_read_as_unreadable_and_the_queue_pane_says_so() {
+    let answer = unusable();
+    let base = serve(200, serde_json::to_string(&answer).unwrap()).await;
+    let state = fetch_snapshot(&base, "p1", "run-1").await;
+    let problem = answer.problem.clone().unwrap();
+    assert_eq!(state, SnapshotState::Unreadable(problem.clone()));
+    // The pane of a finding the snapshot would have mapped draws the sentence, not a bare pane.
+    let html = render_fragment(
+        Pane,
+        PaneCase {
+            shown: state.for_site("site-mapped"),
+        },
+    );
+    assert!(
+        html.contains(&unreadable_sentence(&problem)),
+        "the Queue pane says the references could not be read: {html}"
+    );
+    assert!(!html.contains("data-framework-refs"), "{html}");
+}
+
+mod queue;

@@ -584,6 +584,12 @@ pub struct SnapshotFrameworkReferences {
     /// Each row of the inspection whose rule maps to an item, by site key, with the id of the rule
     /// it counts under (the library rule a rule fit moved it to, else its own): a key of `rules`.
     pub sites: std::collections::BTreeMap<String, String>,
+    /// Set when the rules the inspection ran with could not be used (not kept, not verifying
+    /// against the run's pin, holding no rules or short of rules that did not load), in plain
+    /// words. The maps are then empty and say nothing: the screen shows this sentence, never a
+    /// missing block that would read as an unmapped finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 impl SnapshotFrameworkReferences {

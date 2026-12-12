@@ -1093,9 +1093,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    window and the Rule Hub show the same Framework references block as the review tree's site
    detail (see "The site detail" in section 3a): the items the finding (in the Rule Hub, the rule)
    relates to and the disclaimer once, read from the rules the inspection ran with. An unmapped
-   finding or rule shows no block. When the references cannot be read, the pane says so in one
-   sentence ("The framework references of this inspection could not be read.") rather than
-   showing nothing, so a missing block always means an unmapped finding.
+   finding or rule shows no block. When the references cannot be read, including when the rules
+   the inspection ran with cannot be used (not kept, not verifying, holding no rules or short of
+   rules that did not load), the pane says so in one sentence ("The framework references of this
+   inspection could not be read." and the reason) rather than showing nothing, so on these
+   screens a missing block always means an unmapped finding.
 
    **Code under the evidence.** In the detail pane, the stored snippet under **Evidence** shows at
    once. When the cursor has rested on a finding for about a sixth of a second, the code around it
@@ -1623,15 +1625,19 @@ server refuses a blank reason either way.
    critical, high, medium or low.
 
    **Framework references.** Under **Fix**, a finding whose rule relates to a published framework
-   item shows a **Framework references** block: one line per item, word for word the finding's
-   Framework references cell on the workbook's All problems sheet ("EU AI Act, Article 50
-   (relates to)"), then the disclaimer once ("These references name the published framework items
-   each finding relates to. They are material for your own review and say nothing about whether
-   your product or organization follows any framework."). It is what the client reads under the
-   finding, read from the rules the inspection ran with, never the current library. The block is
-   text only: nothing in it can be edited or followed (hover a line for the item's published
-   title). A finding whose rule maps to nothing shows no block at all, not "none". A long fix
-   text, such as a spend finding's "To keep quality:" sentence, is shown in full.
+   item shows a **Framework references** block: one line per item, as the package prints them
+   for the finding ("EU AI Act, Article 50 (relates to)"), then the disclaimer once ("These
+   references name the published framework items each finding relates to. They are material for
+   your own review and say nothing about whether your product or organization follows any
+   framework."). It is read from the rules the inspection ran with, never the current library.
+   The block is per finding, the unit you decide on. The workbook's All problems sheet has one row
+   per place, and its Framework references cell lists the references of every finding at that
+   place: where two mapped rules flag one line, each finding's block lists its own items and the
+   cell lists both. The block is text only: nothing in it can be edited or followed (hover a line
+   for the item's published title). A finding whose rule maps to nothing shows no block at all,
+   not "none". While the rules the inspection ran with cannot be used, no block shows here; an
+   export refuses and names that problem until the rules read. A long fix text, such as a spend
+   finding's "To keep quality:" sentence, is shown in full.
 5. **The severity line.** After the severity the screen may add two notes. First, when the group
    reviewer disagrees with stage 1 on severity: `stage 1 said high; stage 2 disagrees: medium, "why"`.
    Stage 1's value is never overwritten; the disagreement sits beside it. Second, **the rule's severity
