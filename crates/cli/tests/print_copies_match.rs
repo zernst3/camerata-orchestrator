@@ -23,14 +23,21 @@ fn writers(path: &str) -> String {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
     let text = std::fs::read_to_string(&file)
         .unwrap_or_else(|e| panic!("{} is read: {e}", file.display()));
-    let start = text
-        .find("// -- writers")
-        .unwrap_or_else(|| panic!("{path} marks where its writers start"));
-    let end = text
-        .find("// -- end of writers")
-        .unwrap_or_else(|| panic!("{path} marks where its writers end"));
+    // The markers are whole lines: the docs quote them inside a sentence.
+    let lines: Vec<&str> = text.lines().collect();
+    let marker = |m: &str| {
+        let at: Vec<usize> = (0..lines.len())
+            .filter(|&i| lines[i].starts_with(m))
+            .collect();
+        assert_eq!(at.len(), 1, "{path} has one line starting `{m}`");
+        at[0]
+    };
+    let start = marker("// -- writers");
+    let end = marker("// -- end of writers");
     assert!(start < end, "{path}: the writers start before they end");
-    text[start..end].replace("pub(crate) fn ", "pub fn ")
+    lines[start..end]
+        .join("\n")
+        .replace("pub(crate) fn ", "pub fn ")
 }
 
 #[test]
