@@ -4726,7 +4726,18 @@ or a `pnpm-workspace.yaml` does; `composer.json` `require`; a Gemfile `gem` outs
 test groups; `pyproject.toml` or a Pipfile; a Gradle build file with an `implementation`, `api`,
 `compile` or `runtimeOnly` dependency on `org.springframework.boot`, or that plugin applied, comments
 and test configurations ignored); anything else is `Excluded` too. A JavaScript framework listed
-only under `optionalDependencies` or only under `peerDependencies` is excluded with that reason. Folders named `test`, `tests`, `__tests__`, `examples`,
+only under `optionalDependencies` or only under `peerDependencies` is excluded with that reason.
+A project file that is there but cannot be read or parsed (`detect::Beside::Unreadable`: not UTF-8
+text, a read error, or not valid TOML or JSON) never shows that a framework is not direct (#1114,
+fail closed). `detect::directness` returns `Directness::Unknown` when no readable file lists the
+framework directly and at least one file that could is unreadable: the `package.json` beside the
+lockfile, a workspace `package.json`, `pnpm-workspace.yaml`, `composer.json`, the Gemfile,
+`pyproject.toml`, the Pipfile or either Gradle build file. Every file is looked at, so each
+unreadable one is named. The declaration keeps its version and is checked, and it is recorded in
+`Detected::unsure_direct`; the pass writes one Coverage note for them, "Checked, because a project
+file beside the lockfile could not be read, so it is not known whether the framework is a direct
+dependency", naming each declaration and each file with what was wrong. An absent file, one
+excluded by agreement and a symbolic link (never followed) still show nothing, as before. Folders named `test`, `tests`, `__tests__`, `examples`,
 `samples`, `docs`, `e2e`, `fixtures` and `testdata` are not read. Rust is not read at all: Rust
 supports only its newest release, so every pinned toolchain would be a finding. Each declaration records
 its file and line. A declaration is exact (three or more numeric parts), a release line (`18`,

@@ -4201,7 +4201,10 @@ itself a build argument (`FROM ${BASE}`) cannot be named, so it is listed as not
 only when the project file beside the lockfile lists it as a direct, non-dev dependency (in a
 workspace project, the `package.json` of a listed workspace package counts); one that
 is only pulled in by something else, only used in development or only an optional or peer
-dependency is listed as not checked. If either source cannot be
+dependency is listed as not checked. A project file beside the lockfile that is there but cannot
+be read (not valid TOML or JSON, or not text) shows neither way: unless a file that could be read
+lists the framework directly, Camerata cannot tell whether it is a direct dependency, so its version
+is checked and the Not checked sheet names the framework and the file that could not be read. If either source cannot be
 reached, the Not checked sheet says "Runtime end-of-life data unavailable in this scan" or "Runtime vulnerability
 data unavailable in this scan", and the report makes no claim about what was not checked. What a
 repository declares is not proof of what runs in production.

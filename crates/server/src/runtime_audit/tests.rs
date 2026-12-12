@@ -2591,3 +2591,6 @@ async fn after_an_outage_stop_the_preview_pass_does_not_run() {
         report.ledger.runner_notes()
     );
 }
+
+// #1114: unreadable project files beside a framework lockfile.
+mod unread_manifest_tests;
