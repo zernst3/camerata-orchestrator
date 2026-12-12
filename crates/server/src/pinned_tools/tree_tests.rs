@@ -187,7 +187,8 @@ async fn a_changed_eslint_package_refuses_eslint() {
 async fn a_file_added_to_the_node_runtime_refuses_node() {
     let tools = FakeTools::new();
     tools.env.ensure_node().await.expect("node");
-    let rel = "lib/node_modules/npm/lib/hook.js";
+    // Into a folder the install already has: a new folder would itself be the first difference.
+    let rel = "lib/node_modules/npm/bin/hook.js";
     let at = install_dir(&tools, Artifact::Node)
         .join(entry_folder(&tools, Artifact::Node))
         .parent()
@@ -333,6 +334,169 @@ fn a_link_pointed_elsewhere_is_a_change_and_is_never_followed() {
             change: TreeChange::Changed
         })
     );
+}
+
+#[test]
+fn an_empty_folder_added_to_an_install_refuses_and_names_the_folder() {
+    let dir = tree_with(&[("lib/real.py", b"real")]);
+    std::fs::create_dir(dir.path().join("lib/plugins")).unwrap();
+    let added = tree::check_tree(dir.path(), "t").unwrap_err();
+    assert_eq!(
+        added,
+        TreeDifference {
+            file: "t/lib/plugins".to_string(),
+            change: TreeChange::Added
+        }
+    );
+    assert_eq!(
+        added.refusal("ruff"),
+        "ruff was not run because t/lib/plugins was added to its install after Camerata \
+         installed it."
+    );
+}
+
+#[test]
+fn an_empty_folder_removed_from_an_install_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("share/empty")).unwrap();
+    std::fs::write(dir.path().join("tool"), b"x").unwrap();
+    tree::write_tree_manifest(dir.path()).unwrap();
+    std::fs::remove_dir(dir.path().join("share/empty")).unwrap();
+    assert_eq!(
+        tree::check_tree(dir.path(), "t"),
+        Err(TreeDifference {
+            file: "t/share/empty".to_string(),
+            change: TreeChange::Missing
+        })
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_permission_bit_added_to_a_recorded_file_refuses() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tree_with(&[("lib/data.json", b"{}")]);
+    let data = dir.path().join("lib/data.json");
+    let before = std::fs::metadata(&data).unwrap().permissions().mode();
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(before | 0o111)).unwrap();
+    let changed = tree::check_tree(dir.path(), "t").unwrap_err();
+    assert_eq!(
+        changed,
+        TreeDifference {
+            file: "t/lib/data.json".to_string(),
+            change: TreeChange::Changed
+        }
+    );
+    assert_eq!(
+        changed.refusal("semgrep"),
+        "semgrep was not run because t/lib/data.json was changed after Camerata installed it."
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_made_writable_by_everyone_refuses_and_names_the_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tree_with(&[("lib/real.py", b"real")]);
+    std::fs::set_permissions(
+        dir.path().join("lib"),
+        std::fs::Permissions::from_mode(0o777),
+    )
+    .unwrap();
+    assert_eq!(
+        tree::check_tree(dir.path(), "t"),
+        Err(TreeDifference {
+            file: "t/lib".to_string(),
+            change: TreeChange::Changed
+        })
+    );
+    // The install folder itself is recorded too, and named as the folder.
+    std::fs::set_permissions(
+        dir.path().join("lib"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    tree::write_tree_manifest(dir.path()).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(
+        tree::check_tree(dir.path(), "pinned/ruff-0.17.5"),
+        Err(TreeDifference {
+            file: "pinned/ruff-0.17.5".to_string(),
+            change: TreeChange::Changed
+        })
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_install_with_a_file_it_cannot_read_gets_no_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("lib")).unwrap();
+    let secret = dir.path().join("lib/locked.py");
+    std::fs::write(&secret, b"x").unwrap();
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&secret).is_ok() {
+        // File permissions did not bind (running as root): nothing to prove here.
+        return;
+    }
+    let refused = tree::write_tree_manifest(dir.path()).unwrap_err();
+    assert!(refused.to_string().contains("lib/locked.py"), "{refused}");
+    assert!(
+        !dir.path().join(tree::TREE_MANIFEST).exists(),
+        "no record is written for an install that cannot be read whole"
+    );
+    // A recorded file that later cannot be read never matches its record.
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644)).unwrap();
+    tree::write_tree_manifest(dir.path()).unwrap();
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let changed = tree::check_tree(dir.path(), "t");
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        changed,
+        Err(TreeDifference {
+            file: "t/lib/locked.py".to_string(),
+            change: TreeChange::Changed
+        })
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_loop_is_recorded_and_checked_without_hanging() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("lib")).unwrap();
+    std::os::unix::fs::symlink("b", dir.path().join("lib/a")).unwrap();
+    std::os::unix::fs::symlink("a", dir.path().join("lib/b")).unwrap();
+    tree::write_tree_manifest(dir.path()).unwrap();
+    assert_eq!(tree::check_tree(dir.path(), "t"), Ok(()));
+    std::fs::remove_file(dir.path().join("lib/b")).unwrap();
+    std::os::unix::fs::symlink("c", dir.path().join("lib/b")).unwrap();
+    assert_eq!(
+        tree::check_tree(dir.path(), "t"),
+        Err(TreeDifference {
+            file: "t/lib/b".to_string(),
+            change: TreeChange::Changed
+        })
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_outside_the_tree_is_never_walked() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("acme-notes.txt"), b"outside").unwrap();
+    let dir = tree_with(&[("lib/real.py", b"real")]);
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("lib/elsewhere")).unwrap();
+    tree::write_tree_manifest(dir.path()).unwrap();
+    let record = std::fs::read_to_string(dir.path().join(tree::TREE_MANIFEST)).unwrap();
+    assert!(
+        !record.contains("acme-notes.txt"),
+        "nothing behind the link is recorded: {record}"
+    );
+    std::fs::write(outside.path().join("acme-later.txt"), b"later").unwrap();
+    std::fs::write(outside.path().join("acme-notes.txt"), b"changed").unwrap();
+    assert_eq!(tree::check_tree(dir.path(), "t"), Ok(()));
 }
 
 #[test]
