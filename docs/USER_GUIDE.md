@@ -522,7 +522,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    count. Test files and fixtures count like any other file.
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
-   inspected, billed or counted. A `go.mod` is also read for the Go frameworks it names (below).
+   inspected, billed or counted. A `go.mod`, the .NET project and solution files (`.csproj`, `.sln`,
+   `.fsproj`), a `Pipfile` and a `build.sbt` are also read for the frameworks they name (below).
    What Coverage says about them is unchanged.
 
    **Go and Spring from their manifests.** A `go.mod` shows **Go modules** in the detected stack
@@ -532,6 +533,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    inspected, billed or counted, and Coverage lists it as "this file type is not inspected yet;
    only its declared runtime and package versions are checked", never as a file type not
    recognized.
+
+   **.NET, Python and Scala manifests.** The same way, a `.csproj` or `.fsproj` naming ASP.NET Core
+   shows **.NET** and **ASP.NET** (and **Entity Framework Core** when it names it), a `.sln` shows
+   **.NET**, a `Pipfile` shows the Python frameworks it names (Django, Flask, FastAPI, SQLAlchemy,
+   Pydantic) and a `build.sbt` naming Spring shows **Spring**. They are read for the stack only:
+   not inspected, billed or counted, and Coverage lists them as before.
 
    **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
    client library shows **Blockchain client** in the detected stack list with the library, for
@@ -745,14 +752,19 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    fonts, audio and video, archives, office documents and binary data files (a `.png`, a `.woff2`, a `.zip`, a
    `.pdf`, a `.sqlite`) are not code: they are not read, billed or searched for secrets and are listed under their
    own group, one line per type with its count, "Images, fonts and other binary files (not code) (.png, 2 files)".
-   Compiled code and packaged builds (a `.dll`, a `.class`, a `.jar`, a `.wasm`) are code, so they are not in that
-   group: they stay under File type not recognized.
+   Compiled code and packaged builds (`.exe`, `.dll`, `.so`, `.dylib`, `.class`, `.pyc`, `.wasm`, `.bin`, `.jar`,
+   `.war` and `.ear`) are code, so they are not in that group: they are their own group, one line per type with
+   its count, "Compiled code and packaged builds (not source code) (.dll, 2 files)", not read, billed or searched
+   for secrets. Text files with no extension named LICENSE, LICENCE, COPYING, NOTICE, AUTHORS, CONTRIBUTORS,
+   CHANGELOG or README (any case) count as docs: they are read and billed like a `README.md`. Any other file with
+   no extension (a script named `run`) keeps its treatment.
    Every other file of a type nothing reads or lists (a `.zzz` file) is listed too, never dropped: as "File type not
    recognized (.zzz, 2 files)" under Not read in Coverage, and in `camerata count` and the start warning. An `.svg`
    is text that can carry script, so it stays under File type not recognized. In the desktop's pre-start check each
-   group is a row (one per type for binary files and types not recognized) that expands to its file paths when you
-   click it; the rows are information only and Start stays on. In the PDF's list of files not read, binary files
-   come last, after the types not recognized. The workbook lists every path. Coverage says what each class of file gets. A file that declares itself generated in a header is
+   group is a row (one per type for binary files, compiled builds and types not recognized) that expands to its
+   file paths when you click it; the rows are information only and Start stays on. In the PDF's list of files not
+   read, the types not recognized come after every other file not read, then compiled builds, then binary files
+   last. The workbook lists every path. Coverage says what each class of file gets. A file that declares itself generated in a header is
    "generated: searched for secrets and by the linters, not billed" (the linters run over the folder
    as they do over any file); a generated file the secret checks could not open is "generated: not
    billed, not searched for secrets, run through the linters". Build output, vendored code and
@@ -1683,8 +1695,12 @@ detail then reads "Replaces the earlier False positive of 11-05: <reason>." with
 full. The earlier decision and its reason stay in the record's history; nothing is retired without
 being shown. A decision on several rows at once (**Confirm all**, **False positive all** and the
 other group decisions, or the checked cards of the stacked view) does the same for each row, and
-its bar adds "N of them replace an earlier decision." **Reapply** and **Discard** still work as
-before. If the stale decision a row showed is no longer the one waiting on it when the decision
+its bar adds "N of them replace an earlier decision." The Queue table's **Confirm all N**, **False
+positive all N** and toolbar buttons say it on the undo bar under the detail once the store has
+recorded the rows: "Confirmed 3 findings. 2 of them replace an earlier decision." **Reapply** and
+**Discard** still work as before. The stale decision a row shows is always the one the server
+checks the decision against (the screen and the server read one list), so a row that shows a stale
+decision can always be decided. If the stale decision a row showed is no longer the one waiting on it when the decision
 reaches the server (someone else decided or discarded it meanwhile), nothing is recorded and the
 app says: "The earlier decision this row showed is no longer the one waiting on it. Nothing was
 recorded. Read the row again and decide." The lane reads its rows again at once, so the row shows
@@ -4066,7 +4082,7 @@ problem once except All source rows. The full list, with the glossary, is in
 |---|---|
 | **Start here** | The title, a linked list of every sheet with its row count, the Tasks by severity (the headline: a Task is one thing a developer needs to do, it covers one or more Fixes and counts once at its highest severity) with the Fixes by severity under it (the Fixes on the Fix plan, and a package upgrade that covers many advisories is one Fix, so one critical; a Fix that waits for a decision is counted and marked Needs a decision on the Fix plan; a Fix with nothing left to do, because every problem is accepted as risk or covered by a waiver or a baseline record, is stated apart), the scorecard by area and the facts of the inspection. |
 | **Glossary** | What every word and column means. It opens with the Key terms diagram: a Task, its Fixes, their problems and each problem's place, set in one step for each level, with the package's own counts ("This report: 14 Tasks covering 31 Fixes. It has 412 problems in all, not counting dependency advisories."). The rows under **Key terms** follow, the few words to know first in plain language; the PDF prints the same list and draws the same diagram, with the same counts, on one page after the executive summary. |
-| **Tasks** | One row per Task: one thing a developer needs to do, with its severity, how many Fixes and places it covers, what to do and the list of its Fixes, with a link to the first on the Fix plan. The rules run in this order: the dependency upgrades of a repository are one Task, the lint a tool fixes by itself is one Task for each repository and tool, the same rule in several Fixes or repositories is one Task (it names every repository and each Fix keeps its own text), and every other Fix is its own Task. A Task that holds a Fix waiting for a decision reads Needs a decision, never First, and its ticket opens with each such Fix's reason. A ticket of several Fixes gives the true total of the estimate for its places and Fixes. `csv/tickets.csv` has the same rows, one ticket each. |
+| **Tasks** | One row per Task: one thing a developer needs to do, with its severity, how many Fixes and places it covers, what to do and the list of its Fixes, with a link to the first on the Fix plan. The rules run in this order: the dependency upgrades of a repository are one Task, the lint a tool fixes by itself is one Task for each repository and tool, the same rule in several Fixes or repositories is one Task (it names every repository and each Fix keeps its own text), and every other Fix is its own Task, titled as its ticket is: the rule, then what the Fix's places share. A Task has the same title here, on the Fix plan, in the PDF, in `json/inspection.json` and on its ticket, and the release gate holds a package where they differ or a title reads only "All". A Task that holds a Fix waiting for a decision reads Needs a decision, never First, and its ticket opens with each such Fix's reason. A ticket of several Fixes gives the true total of the estimate for its places and Fixes. `csv/tickets.csv` has the same rows, one ticket each. |
 | **Fix plan** | One row per fix, in the order to do them: First, Next or Later. **Task** names the Task the fix belongs to and links to its row on the Tasks sheet. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix covers, for example "One package upgrade, covers 2,500 advisories in 9 places", counted as the Places column counts (only what is still to fix). |
 | **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
 | **Needs a decision** | The problems a reviewer must rule on before the client acts, with why each is waiting. |
@@ -4076,7 +4092,7 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Rules checked** | Every rule that ran and what it found, clean rules included. |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
-| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run." |
+| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run because <reason>.", with the engine's own reason: a setting turned it off, its tool failed, its tool could not run, its tool was not started or the inspection stopped before it ran. When the rule covers several repositories it names a reason only when the reason is the same for all of them; otherwise it reads "Not reviewed: <pass> did not run." and each repository's own line in the PDF's list keeps its reason. An inspection saved before the reason was recorded reads "Not reviewed: <pass> did not run." A rule that had no finding when its tool did not run and later gets one (a finder row filed under the rule) reads the "came from another check" text too. |
 | **All source rows** | The raw record, where a problem can be listed more than once. |
 | **Reviewer decisions** | Every decision a reviewer recorded. |
 | **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. |
@@ -4135,6 +4151,12 @@ note about manifests with no lockfile, the note about dependency files osv-scann
 the note about files that could not be copied into the private copy each start with the repo, for
 example "In acme/api: Dependency manifests not audited (no lockfile): web/package.json". A one-repo
 package keeps the words without the repo, since there is only one repo the note can mean.
+
+The note about files that could not be copied into the private copy the code tools run on works the
+same way: in a package of several repos each repo gets its own note starting with the repo, for
+example "In acme/api: 1 file(s) could not be copied into the private copy of the repository the
+tools run on, so those tools did not check them: src/shared.js.", even when two repos skipped the
+same file. A one-repo package keeps the words without the repo.
 
 **Development-only advisories are lowered one level.** An advisory in a package that only builds,
 tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
