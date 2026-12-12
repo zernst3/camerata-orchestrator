@@ -234,7 +234,10 @@ impl<'a> Tracer<'a> {
                 out.extend(self.combined(parts.iter(), scope, visiting));
                 out
             }
-            Expr::Scalar { .. } | Expr::Lambda { .. } => Vec::new(),
+            Expr::Scalar { .. } => Vec::new(),
+            // A function given as data (`docs.map(d => d.text + q)`): what it returns is not
+            // traced, so it is never read as no data (#461 round 1).
+            Expr::Lambda { at } => vec![Val::new(Origin::Outside(Outside::Call), *at)],
             Expr::Name { name, .. } => {
                 let vals = self.name(name, expr.at(), scope, visiting);
                 written(vals, name)
@@ -286,20 +289,26 @@ impl<'a> Tracer<'a> {
     }
 
     /// The one expression `name` is given where `scope` reads it, when it is given exactly one
-    /// with no destructuring.
+    /// with no destructuring and is not a parameter.
     pub fn single_binding(&self, name: &str, scope: &Scope) -> Option<&'a Expr> {
+        self.local_bindings(name, scope).and_then(only)
+    }
+
+    /// Every value `name` is given in this file where `scope` reads it, or `None` when it is a
+    /// parameter, an import or a name the file does not define.
+    pub fn local_bindings(&self, name: &str, scope: &Scope) -> Option<&'a [Binding]> {
         let mut current = scope.function;
         while let Some(index) = current {
             let function = &self.form.functions[index];
-            if let Some(bindings) = function.bindings.get(name) {
-                return only(bindings);
-            }
             if function.params.iter().any(|p| p.name == name) {
                 return None;
             }
+            if let Some(bindings) = function.bindings.get(name) {
+                return Some(bindings);
+            }
             current = function.parent;
         }
-        self.form.module.get(name).and_then(|b| only(b))
+        self.form.module.get(name).map(Vec::as_slice)
     }
 
     /// The values a name holds where `scope` reads it.
@@ -310,24 +319,45 @@ impl<'a> Tracer<'a> {
         scope: &Scope,
         visiting: &mut Vec<(Option<usize>, String)>,
     ) -> Vec<Val> {
-        if let Some(given) = scope.helper_args.as_ref().and_then(|a| a.get(name)) {
-            return given.clone();
-        }
         let mut current = scope.function;
         while let Some(index) = current {
             let function = &self.form.functions[index];
-            if let Some(bindings) = function.bindings.get(name) {
-                let owner = if Some(index) == scope.function {
+            let param = function.params.iter().find(|p| p.name == name);
+            let bindings = function.bindings.get(name);
+            if param.is_none() && bindings.is_none() {
+                current = function.parent;
+                continue;
+            }
+            let own = Some(index) == scope.function;
+            // A parameter's value, then every change the function makes to it
+            // (`messages.push(m)` on a parameter keeps both). A JavaScript declaration
+            // (`var x = ...`) replaces the parameter; a Python assignment may be conditional, so
+            // the parameter stays. Read inside its own binding (`q = q.strip()`), the name is
+            // the parameter.
+            let declared =
+                self.lang == Lang::Ecma && bindings.is_some_and(|b| b.iter().any(|b| b.declares));
+            let inside_own_binding = visiting.contains(&(Some(index), name.to_string()));
+            let mut out = Vec::new();
+            if let Some(param) = param.filter(|_| !declared || inside_own_binding) {
+                let given = scope
+                    .helper_args
+                    .as_ref()
+                    .filter(|_| own)
+                    .and_then(|a| a.get(name));
+                match given {
+                    Some(given) => out.extend(given.iter().cloned()),
+                    None => out.push(self.param(param, function.route, at)),
+                }
+            }
+            if let Some(bindings) = bindings.filter(|_| !(param.is_some() && inside_own_binding)) {
+                let owner = if own {
                     scope.clone()
                 } else {
                     Scope::at(Some(index))
                 };
-                return self.bindings(name, bindings, &owner, visiting);
+                out.extend(self.bindings(name, bindings, &owner, visiting));
             }
-            if let Some(param) = function.params.iter().find(|p| p.name == name) {
-                return vec![self.param(param, function.route, at)];
-            }
-            current = function.parent;
+            return out;
         }
         if let Some(bindings) = self.form.module.get(name) {
             let vals = self.bindings(name, bindings, &Scope::at(None), visiting);
@@ -520,6 +550,15 @@ impl<'a> Tracer<'a> {
         }
         if sources::builds_text(method) {
             out.extend(self.combined(args.iter().map(|a| &a.value), scope, visiting));
+        } else if !matches!(method, "get" | "getlist" | "getAll" | "get_list") {
+            // Any other method may put its arguments into what it returns (`docs.map(f)`,
+            // `d.get("k", fallback)`): every value they hold is kept, except their fixed text
+            // (a separator, a key), which is not prompt text (#461 round 1).
+            out.extend(
+                self.combined(args.iter().map(|a| &a.value), scope, visiting)
+                    .into_iter()
+                    .filter(|v| !matches!(v.origin, Origin::Fixed { .. })),
+            );
         }
         out
     }

@@ -1,15 +1,30 @@
-//! Schema version 5 (#459): a prompt's kind is a fact, so a prompt the extractor cannot place is
-//! listed as not determined, and a prompt carries a note.
+//! Schema version 6 (#459): a prompt's kind is a fact, so a prompt the extractor cannot place is
+//! listed as not determined, and a prompt carries a note. Version 5 is #835's (PR 1044), which
+//! this one follows.
 
 use super::*;
 
-/// The version moved with the change of `PromptRef::kind` (a field's type changed).
+/// The version moved with the change of `PromptRef::kind` (a field's type changed), after
+/// version 5.
 #[test]
-fn the_schema_version_is_five_for_the_prompt_kind_fact() {
-    assert_eq!(SCHEMA_VERSION, 5);
+fn the_schema_version_is_six_for_the_prompt_kind_fact() {
+    assert_eq!(SCHEMA_VERSION, 6);
 }
 
-/// A version 4 map loads: no map before version 5 held a prompt, so its prompt list is empty
+/// A version 5 map loads: no map before version 6 held a prompt.
+#[test]
+fn a_version_5_map_loads() {
+    let json = serde_json::json!({
+        "schema_version": 5,
+        "identity_version": IDENTITY_VERSION,
+        "call_sites": [],
+        "vector_stores": [],
+    });
+    let map = AiInventory::from_json(&json.to_string()).expect("a version 5 map loads");
+    assert_eq!(map.schema_version(), 5);
+}
+
+/// A version 4 map loads: no map before version 6 held a prompt, so its prompt list is empty
 /// and its shape is unchanged.
 #[test]
 fn a_version_4_map_loads() {

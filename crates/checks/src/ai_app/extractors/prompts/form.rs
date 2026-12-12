@@ -153,6 +153,11 @@ pub(crate) struct Binding {
     pub value: Expr,
     /// The fields taken out of `value`, outermost first; `None` for a position in a list.
     pub path: Vec<Option<String>>,
+    /// The binding declares the name in its function (`const`, `let`, `var`, a loop variable, a
+    /// Python assignment), rather than changing a name declared elsewhere (`x += y`,
+    /// `list.push(y)`, `obj.field = y`). A change made inside a nested function belongs to the
+    /// function that declares the name ([`super::lower::hoist_outer_writes`]).
+    pub declares: bool,
 }
 
 /// A parameter of a function.
@@ -180,6 +185,9 @@ pub(crate) struct Function {
     /// A Python function decorated as a web route (`@app.post(...)`): its parameters are request
     /// values.
     pub route: bool,
+    /// Names a Python `global` or `nonlocal` statement says belong to an outer scope: an
+    /// assignment to one changes that scope's name.
+    pub outer_names: BTreeSet<String>,
 }
 
 /// A file in the form.

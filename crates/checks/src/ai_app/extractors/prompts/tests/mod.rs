@@ -6,6 +6,7 @@ mod ecma;
 mod fail_closed;
 mod python;
 mod review;
+mod round1;
 pub(crate) mod sample;
 pub(crate) mod secrets;
 mod sizes;

@@ -7,10 +7,10 @@ use std::collections::HashMap;
 
 use tree_sitter::Node;
 
-use super::form::{Expr, Member};
+use super::form::{Binding, Expr, Member};
 use super::keys::{
     role_of_key, AI_SDK_MODULE, AI_SDK_TEXT_KEYS, DATA_KEYS, INSTRUCTION_KEYS, INSTRUCTION_ROLES,
-    NESTED_OPTION_KEYS, NON_TEXT_MESSAGE_KEYS,
+    NESTED_OPTION_KEYS, NON_TEXT_MESSAGE_KEYS, POSITIONAL_PROMPT_METHODS,
 };
 use super::kind::classify;
 use super::trace::{Lang, Scope, Tracer, Val};
@@ -188,7 +188,8 @@ fn read_site(
             )
         })
     });
-    let prompts = match &gap {
+    let prompt_gap = gap.clone().or_else(|| positions.prompt_gap.clone());
+    let prompts = match &prompt_gap {
         Some(reason) => Traced::partial(prompts, reason.clone()),
         None => Traced::complete(prompts),
     };
@@ -217,6 +218,9 @@ struct Positions {
     pieces: Vec<Piece>,
     prompt_key: bool,
     gap: Option<Reason>,
+    /// Why the prompt list is not whole though every value is traced (a message list that is
+    /// not split by role). The inputs stay whole.
+    prompt_gap: Option<Reason>,
     /// The called function comes from the Vercel AI SDK, so [`AI_SDK_TEXT_KEYS`] carry text.
     ai_sdk: bool,
 }
@@ -240,6 +244,59 @@ impl Positions {
             )
         });
     }
+
+    fn options_changed(&mut self) {
+        self.gap.get_or_insert_with(|| {
+            because(
+                "the call's options are given more than one value or changed after they are \
+                 written, so its prompts and inputs are not traced",
+            )
+        });
+    }
+
+    fn not_options(&mut self) {
+        self.gap.get_or_insert_with(|| {
+            because(
+                "the call's first argument is not an options object this extractor reads, so its \
+                 prompts and inputs are not traced",
+            )
+        });
+    }
+
+    fn list_not_split(&mut self) {
+        self.prompt_gap.get_or_insert_with(|| {
+            because(
+                "the message list is built outside this call, so its messages are not split by \
+                 role",
+            )
+        });
+    }
+}
+
+/// Where a name settles, followed through single local bindings.
+enum Settled<'e> {
+    /// One expression written in this file.
+    One(&'e Expr),
+    /// A name given more than one value, or changed after it is written.
+    Several(&'e [Binding]),
+    /// A parameter, an import, a name the file does not define, or too many names deep.
+    Outside,
+}
+
+/// Follow `value` through names given exactly one value, up to eight names deep.
+fn settle<'e>(value: &'e Expr, tracer: &Tracer<'e>, scope: &Scope) -> Settled<'e> {
+    let mut current = value;
+    for _ in 0..8 {
+        let Expr::Name { name, .. } = current else {
+            return Settled::One(current);
+        };
+        match tracer.local_bindings(name, scope) {
+            Some([one]) if one.path.is_empty() => current = &one.value,
+            Some(several) => return Settled::Several(several),
+            None => return Settled::Outside,
+        }
+    }
+    Settled::Outside
 }
 
 /// Read the positions of a call expression.
@@ -249,11 +306,14 @@ fn positions(call: &Expr, tracer: &Tracer<'_>, scope: &Scope) -> Positions {
         out.options_from_outside();
         return out;
     };
-    out.ai_sdk = callee
-        .call_chain()
+    let chain = callee.call_chain();
+    out.ai_sdk = chain
         .first()
         .and_then(|root| tracer.form.imports.get(root))
         .is_some_and(|module| module == AI_SDK_MODULE);
+    let positional_prompt = chain
+        .last()
+        .is_some_and(|m| POSITIONAL_PROMPT_METHODS.contains(&m.as_str()));
     let mut first_positional = true;
     for arg in args {
         match (&arg.key, &arg.value) {
@@ -261,21 +321,44 @@ fn positions(call: &Expr, tracer: &Tracer<'_>, scope: &Scope) -> Positions {
             (None, Expr::Spread { .. }) => out.spread(),
             (None, Expr::Object { members, .. }) => options(members, tracer, scope, &mut out),
             (None, value) if tracer.lang == Lang::Ecma && first_positional => {
-                match resolve_object(value, tracer, scope) {
-                    Some(members) => options(members, tracer, scope, &mut out),
-                    None if matches!(value, Expr::Text { .. } | Expr::Template { .. }) => {
-                        message(value, &mut out)
-                    }
-                    None => out.options_from_outside(),
-                }
+                first_argument(value, positional_prompt, tracer, scope, &mut out)
             }
-            (None, value) => message(value, &mut out),
+            // A plain argument is a prompt only where the call shape takes one first; any
+            // other (a model id, request options) is not read.
+            (None, value) if first_positional && positional_prompt => message(value, &mut out),
+            (None, _) => {}
         }
         if arg.key.is_none() {
             first_positional = false;
         }
     }
     out
+}
+
+/// A JavaScript call's first plain argument: its options object, or, for a call shape that
+/// takes its prompt first, the prompt. Each other case says truly why the call is not read:
+/// options from outside the function only for a parameter, an import, a name the file does not
+/// define or a call's result.
+fn first_argument(
+    value: &Expr,
+    positional_prompt: bool,
+    tracer: &Tracer<'_>,
+    scope: &Scope,
+    out: &mut Positions,
+) {
+    match settle(value, tracer, scope) {
+        Settled::One(Expr::Object { members, .. }) => options(members, tracer, scope, out),
+        Settled::Outside | Settled::One(Expr::Call { .. }) => out.options_from_outside(),
+        Settled::Several(bindings)
+            if bindings
+                .iter()
+                .any(|b| matches!(b.value, Expr::Object { .. })) =>
+        {
+            out.options_changed()
+        }
+        _ if positional_prompt => message(value, out),
+        _ => out.not_options(),
+    }
 }
 
 /// A plain argument that carries text.
@@ -316,16 +399,31 @@ fn key_value(key: &str, value: &Expr, tracer: &Tracer<'_>, scope: &Scope, out: &
     let role = role_of_key(key).or(ai_sdk_text.then_some(PromptRole::Messages));
     if let Some(role) = role {
         out.prompt_key = true;
-        match value {
-            Expr::Array { items, .. } => {
+        // A list held in a name is split like one written in the call, at its own lines.
+        let list = match value {
+            Expr::Name { .. } => settle(value, tracer, scope),
+            other => Settled::One(other),
+        };
+        match list {
+            Settled::One(Expr::Array { items, .. }) => {
                 for item in items {
                     list_item(role, item, out);
                 }
             }
-            other => out.pieces.push(Piece {
-                role: Some(role),
-                expr: other.clone(),
-            }),
+            settled => {
+                // A message list this reader cannot see whole is one prompt, and the list
+                // says it is not split by role.
+                let a_list = key == "messages"
+                    || matches!(settled, Settled::Several(bindings)
+                        if bindings.iter().any(|b| matches!(b.value, Expr::Array { .. })));
+                if a_list && !matches!(settled, Settled::One(_)) {
+                    out.list_not_split();
+                }
+                out.pieces.push(Piece {
+                    role: Some(role),
+                    expr: value.clone(),
+                });
+            }
         }
     } else if NESTED_OPTION_KEYS.contains(&key) {
         if let Some(members) = resolve_object(value, tracer, scope) {

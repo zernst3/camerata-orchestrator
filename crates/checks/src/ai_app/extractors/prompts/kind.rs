@@ -6,7 +6,7 @@
 //! from the trace ([`super::trace`]).
 
 use super::form::{Expr, Lines};
-use super::keys::{is_template_path, size_class, TEMPLATE_EXTENSIONS};
+use super::keys::{is_template_path, size_class, NON_TEXT_MESSAGE_KEYS, TEMPLATE_EXTENSIONS};
 use super::paths::{place, Placed, StaticPath};
 use super::sources;
 use super::trace::{Lang, Origin, Scope, Tracer, Val};
@@ -358,8 +358,16 @@ fn gather(
                 shape.merge(next(item, visiting));
             }
         }
+        // A message object's role, type or id is not prompt text.
         Expr::Object { members, .. } => {
             for member in members {
+                if member
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| NON_TEXT_MESSAGE_KEYS.contains(&k))
+                {
+                    continue;
+                }
                 shape.merge(next(&member.value, visiting));
             }
         }
@@ -375,7 +383,9 @@ fn gather(
 }
 
 /// The shape of a name: its bindings in this function (each read alone, so two of different
-/// kinds are a conflict), a parameter, a module constant or an import.
+/// kinds are a conflict), a parameter, a module constant or an import. A parameter the function
+/// also changes (`messages.push(m)`) is one more value, read like the trace reads it
+/// ([`Tracer::name`](super::trace)).
 fn name_shape(
     name: &str,
     tracer: &Tracer<'_>,
@@ -391,14 +401,22 @@ fn name_shape(
     let mut current = scope.function;
     while let Some(index) = current {
         let function = &form.functions[index];
+        let param = function.params.iter().any(|p| p.name == name);
         if let Some(bindings) = function.bindings.get(name) {
             let owner = Scope::at(Some(index));
             visiting.push(name.to_string());
-            let shapes: Vec<Shape> = bindings
+            let mut shapes: Vec<Shape> = bindings
                 .iter()
                 .map(|b| gather(&b.value, tracer, &owner, hops + 1, visiting))
                 .collect();
             visiting.pop();
+            let declared = tracer.lang == Lang::Ecma && bindings.iter().any(|b| b.declares);
+            if param && !declared {
+                shapes.push(Shape {
+                    built: true,
+                    ..Shape::default()
+                });
+            }
             let mut seen = shapes.iter().filter(|s| !s.is_empty()).map(Shape::class);
             let first = seen.next();
             let conflict = seen.any(|class| Some(class) != first);
@@ -408,7 +426,7 @@ fn name_shape(
             shape.conflict |= conflict;
             return shape;
         }
-        if function.params.iter().any(|p| p.name == name) {
+        if param {
             shape.built = true;
             return shape;
         }

@@ -38,6 +38,34 @@ pub(crate) const NESTED_OPTION_KEYS: &[&str] = &["config", "generationConfig", "
 pub(crate) const DATA_KEYS: &[&str] =
     &["file", "document", "documents", "image", "images", "audio"];
 
+/// Call shapes that take their prompt as a plain first argument (`model.generate_content(q)`,
+/// `chain.invoke(q)`, `embeddings.embed_query(q)`), by the last segment of the callee. Any
+/// other call's plain arguments are a model id, request options or data this extractor does not
+/// read, never a prompt (#459 round 1).
+pub(crate) const POSITIONAL_PROMPT_METHODS: &[&str] = &[
+    "generate_content",
+    "generate_content_async",
+    "generateContent",
+    "generateContentStream",
+    "count_tokens",
+    "countTokens",
+    "send_message",
+    "send_message_async",
+    "sendMessage",
+    "sendMessageStream",
+    "invoke",
+    "ainvoke",
+    "stream",
+    "astream",
+    "predict",
+    "embed_query",
+    "aembed_query",
+    "embed_documents",
+    "aembed_documents",
+    "embedQuery",
+    "embedDocuments",
+];
+
 /// Message roles that put a message in the instruction position.
 pub(crate) const INSTRUCTION_ROLES: &[&str] = &["system", "developer"];
 

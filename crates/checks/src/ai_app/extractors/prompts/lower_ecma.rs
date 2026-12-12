@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use tree_sitter::{Node, Tree};
 
 use super::form::{Arg, Binding, Expr, FileForm, Function, Member, Param};
-use super::lower::{lines, push_function, MAX_DEPTH};
+use super::lower::{
+    field_write, hoist_outer_writes, lines, mutation, push_function, MAX_DEPTH, MUTATING_METHODS,
+};
 use crate::extract::ecma_walk::{
     descendants, function_name, import_bindings, is_function_like, named_children,
     namespace_imports, text, unquote,
@@ -47,6 +49,7 @@ pub(crate) fn file(tree: &Tree, source: &str) -> (FileForm, HashMap<usize, usize
             target.entry(name).or_default().push(binding);
         }
     }
+    hoist_outer_writes(&mut form);
     (form, index)
 }
 
@@ -175,23 +178,41 @@ fn pattern_names(
     }
 }
 
-/// What a node assigns: a declaration, an assignment, a `for ... of` variable.
+/// What a node assigns: a declaration, an assignment, a `for ... of` variable, a write through a
+/// field (`messages[0].content = q`) or a call that adds to a list (`messages.push(m)`).
 fn bindings(node: Node<'_>, source: &str) -> Vec<(String, Binding)> {
-    let (target, value, item) = match node.kind() {
+    if node.kind() == "call_expression" {
+        // Only a call of a listed method is lowered here, so the walk over every call stays
+        // linear.
+        let adds = node
+            .child_by_field_name("function")
+            .filter(|f| f.kind() == "member_expression")
+            .and_then(|f| f.child_by_field_name("property"))
+            .is_some_and(|p| MUTATING_METHODS.contains(&text(p, source)));
+        return if adds {
+            mutation(&expr(node, source)).into_iter().collect()
+        } else {
+            Vec::new()
+        };
+    }
+    let (target, value, item, declares) = match node.kind() {
         "variable_declarator" => (
             node.child_by_field_name("name"),
             node.child_by_field_name("value"),
             false,
+            true,
         ),
         "assignment_expression" | "augmented_assignment_expression" => (
             node.child_by_field_name("left"),
             node.child_by_field_name("right"),
+            false,
             false,
         ),
         "for_in_statement" => (
             node.child_by_field_name("left"),
             node.child_by_field_name("right"),
             true,
+            node.child_by_field_name("kind").is_some(),
         ),
         _ => return Vec::new(),
     };
@@ -199,6 +220,11 @@ fn bindings(node: Node<'_>, source: &str) -> Vec<(String, Binding)> {
         return Vec::new();
     };
     let value = expr(value, source);
+    if matches!(target.kind(), "member_expression" | "subscript_expression") {
+        return field_write(&expr(target, source), value)
+            .into_iter()
+            .collect();
+    }
     let start = if item { vec![None] } else { Vec::new() };
     let mut names = Vec::new();
     pattern_names(target, source, start, &mut names);
@@ -210,6 +236,7 @@ fn bindings(node: Node<'_>, source: &str) -> Vec<(String, Binding)> {
                 Binding {
                     value: value.clone(),
                     path,
+                    declares,
                 },
             )
         })

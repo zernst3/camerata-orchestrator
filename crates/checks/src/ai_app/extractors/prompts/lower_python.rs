@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use tree_sitter::{Node, Tree};
 
 use super::form::{Arg, Binding, Expr, FileForm, Function, Lines, Member, Param};
-use super::lower::{lines, push_function, MAX_DEPTH};
+use super::lower::{
+    field_write, hoist_outer_writes, lines, mutation, push_function, MAX_DEPTH, MUTATING_METHODS,
+};
 use crate::extract::ecma_walk::{descendants, named_children, text};
 
 /// The decorator methods that make a function a web route (Flask, FastAPI, Starlette, Django
@@ -42,6 +44,19 @@ pub(crate) fn file(tree: &Tree, source: &str) -> (FileForm, HashMap<usize, usize
         imports(*node, source, &mut form.imports);
     }
     for node in &nodes {
+        if matches!(node.kind(), "global_statement" | "nonlocal_statement") {
+            if let Some(f) = enclosing(*node, &index) {
+                for name in named_children(*node) {
+                    if name.kind() == "identifier" {
+                        form.functions[f]
+                            .outer_names
+                            .insert(text(name, source).to_string());
+                    }
+                }
+            }
+        }
+    }
+    for node in &nodes {
         if is_function(*node) {
             let me = index[&node.id()];
             form.functions[me].parent = enclosing(*node, &index);
@@ -55,6 +70,7 @@ pub(crate) fn file(tree: &Tree, source: &str) -> (FileForm, HashMap<usize, usize
             target.entry(name).or_default().push(binding);
         }
     }
+    hoist_outer_writes(&mut form);
     (form, index)
 }
 
@@ -187,22 +203,46 @@ fn params(function: Node<'_>, source: &str) -> Vec<Param> {
     out
 }
 
-/// What a node assigns.
+/// What a node assigns, a write through a field (`messages[1]["content"] = q`) or a call that
+/// adds to a list or dict (`messages.append(m)`).
 fn bindings(node: Node<'_>, source: &str) -> Vec<(String, Binding)> {
-    let (target, value, item) = match node.kind() {
-        "assignment" | "augmented_assignment" => (
+    if node.kind() == "call" {
+        // Only a call of a listed method is lowered here, so the walk over every call stays
+        // linear.
+        let adds = node
+            .child_by_field_name("function")
+            .filter(|f| f.kind() == "attribute")
+            .and_then(|f| f.child_by_field_name("attribute"))
+            .is_some_and(|a| MUTATING_METHODS.contains(&text(a, source)));
+        return if adds {
+            mutation(&expr(node, source)).into_iter().collect()
+        } else {
+            Vec::new()
+        };
+    }
+    let (target, value, item, declares) = match node.kind() {
+        "assignment" => (
             node.child_by_field_name("left"),
             node.child_by_field_name("right"),
+            false,
+            true,
+        ),
+        "augmented_assignment" => (
+            node.child_by_field_name("left"),
+            node.child_by_field_name("right"),
+            false,
             false,
         ),
         "named_expression" => (
             node.child_by_field_name("name"),
             node.child_by_field_name("value"),
             false,
+            true,
         ),
         "for_statement" | "for_in_clause" => (
             node.child_by_field_name("left"),
             node.child_by_field_name("right"),
+            true,
             true,
         ),
         "as_pattern" => {
@@ -210,7 +250,7 @@ fn bindings(node: Node<'_>, source: &str) -> Vec<(String, Binding)> {
             let target = node
                 .child_by_field_name("alias")
                 .and_then(|a| named_children(a).into_iter().next().or(Some(a)));
-            (target, value, false)
+            (target, value, false, true)
         }
         _ => return Vec::new(),
     };
@@ -218,6 +258,11 @@ fn bindings(node: Node<'_>, source: &str) -> Vec<(String, Binding)> {
         return Vec::new();
     };
     let value = expr(value, source);
+    if matches!(target.kind(), "attribute" | "subscript") {
+        return field_write(&expr(target, source), value)
+            .into_iter()
+            .collect();
+    }
     let mut out = Vec::new();
     let start = if item { vec![None] } else { Vec::new() };
     target_names(target, source, start, &mut out);
@@ -228,6 +273,7 @@ fn bindings(node: Node<'_>, source: &str) -> Vec<(String, Binding)> {
                 Binding {
                     value: value.clone(),
                     path,
+                    declares,
                 },
             )
         })

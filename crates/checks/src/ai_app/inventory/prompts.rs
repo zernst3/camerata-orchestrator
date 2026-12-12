@@ -3,7 +3,7 @@
 //! map records where it is and what kind it is, and a reviewer opens the file.
 //!
 //! A prompt whose kind the code does not settle (a file read whose path the code builds at
-//! runtime) is still listed, with its kind not determined and the reason (schema version 5).
+//! runtime) is still listed, with its kind not determined and the reason (schema version 6).
 
 use super::fact::Fact;
 use super::identity::{LineSpan, RepoPath};
@@ -16,7 +16,7 @@ pub struct PromptRef {
     pub role: PromptRole,
     /// Where the prompt is written.
     pub span: LineSpan,
-    /// How the prompt is made, or not determined with the reason (schema version 5: before it
+    /// How the prompt is made, or not determined with the reason (schema version 6: before it
     /// the kind was always set, so a prompt the extractor could not place had to be left out).
     pub kind: Fact<PromptKind>,
     /// A size class by character count (thresholds live with the extractor).
