@@ -189,7 +189,9 @@ pub(in crate::cockpit) async fn commit_adoptions(
         );
     }
     let n = adopted.len();
-    let (ok, emit_msg) = super::rules::emit_project_local(project_id, false, false, false).await;
+    let (ok, emit_msg) = super::rules::emit_project_local(project_id, false, false, false)
+        .await
+        .into_line();
     if ok {
         (
             true,
