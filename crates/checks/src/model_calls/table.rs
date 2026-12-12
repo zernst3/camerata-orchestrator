@@ -282,9 +282,17 @@ const RECHECKED_ON: &str = "2026-12-07";
 /// completions of the cloud clients (#872) were checked, each against its own page.
 const THIRD_CHECKED_ON: &str = "2026-12-10";
 
+/// The date the `@ai-sdk/rsc` row (#1069) was checked, against its own source.
+const FOURTH_CHECKED_ON: &str = "2026-12-12";
+
 /// Every date a row was checked on. A row's date is one of these.
 #[cfg(test)]
-pub const CHECK_DATES: &[&str] = &[CHECKED_ON, RECHECKED_ON, THIRD_CHECKED_ON];
+pub const CHECK_DATES: &[&str] = &[
+    CHECKED_ON,
+    RECHECKED_ON,
+    THIRD_CHECKED_ON,
+    FOURTH_CHECKED_ON,
+];
 
 const fn checked_again(source: &'static str) -> Checked {
     Checked::Fetched {
@@ -297,6 +305,13 @@ const fn checked_again(source: &'static str) -> Checked {
 /// 0.137.0, the last release below 1.0.0.
 const ANTHROPIC_TS_CHANGELOG: Checked =
     checked_again("https://github.com/anthropics/anthropic-sdk-typescript/blob/main/CHANGELOG.md");
+
+const fn checked_fourth(source: &'static str) -> Checked {
+    Checked::Fetched {
+        date: FOURTH_CHECKED_ON,
+        source,
+    }
+}
 
 const fn fetched(source: &'static str) -> Checked {
     Checked::Fetched {
@@ -853,6 +868,23 @@ const SDKS: &[Sdk] = &[
             SdkLang::Ecma,
             &["ai"],
             fetched("https://github.com/vercel/ai/blob/main/packages/ai/README.md"),
+        )
+    },
+    // Vercel AI SDK, React Server Components (#1069): from AI SDK 5.0 `streamUI` ships from its
+    // own package (the package's changelog, `1.0.0-canary.2`: "extract to separate package")
+    // and the `ai/rsc` subpath is gone. `src/index.ts` exports `streamUI` beside state,
+    // streamable-value and hook functions that call no model; `stream-ui/stream-ui.tsx` takes
+    // the model as the `model` key of its options object. Client code on AI SDK 4.x still
+    // imports `ai/rsc`, which the `ai` row reads as an unlisted function (#1025).
+    Sdk {
+        functions: &[generation("streamUI", MODEL_KEY)],
+        also: &[checked_fourth(
+            "https://github.com/vercel/ai/blob/main/packages/rsc/src/stream-ui/stream-ui.tsx",
+        )],
+        ..sdk(
+            SdkLang::Ecma,
+            &["@ai-sdk/rsc"],
+            checked_fourth("https://github.com/vercel/ai/blob/main/packages/rsc/src/index.ts"),
         )
     },
     // Vercel AI SDK provider packages: `openai("model")` names the model and the provider. Each

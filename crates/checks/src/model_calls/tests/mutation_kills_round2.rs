@@ -123,6 +123,9 @@ fn the_rows_with_a_second_page_are_the_ones_read_from_two_pages() {
             (SdkLang::Ecma, "@mistralai/mistralai", 4),
             (SdkLang::Python, "mistralai", 6),
             (SdkLang::Ecma, "ai", 4),
+            // The `@ai-sdk/rsc` row's second page is `streamUI`'s own source, which shows its
+            // `model` key (#1069).
+            (SdkLang::Ecma, "@ai-sdk/rsc", 1),
         ]
     );
 }

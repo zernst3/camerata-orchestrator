@@ -129,8 +129,9 @@ fn f5_each_vercel_and_langchain_javascript_row_is_checked_against_its_own_packag
         }
     }
     assert_eq!(
-        rows, 8,
-        "anti-vacuity: the four Vercel and four LangChain rows"
+        rows, 9,
+        "anti-vacuity: the five Vercel rows (four provider packages and `@ai-sdk/rsc`, #1069) \
+         and four LangChain rows"
     );
 }
 

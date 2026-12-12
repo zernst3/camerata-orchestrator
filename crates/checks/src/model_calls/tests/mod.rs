@@ -12,6 +12,7 @@ mod returned_clients;
 mod review_clients;
 mod review_round3;
 mod review_values;
+mod rsc_package;
 mod sample;
 mod silent_drops;
 mod unlisted_functions;
