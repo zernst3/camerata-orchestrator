@@ -522,7 +522,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    count. Test files and fixtures count like any other file.
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
-   inspected, billed or counted. A `go.mod` is also read for the Go frameworks it names (below).
+   inspected, billed or counted. A `go.mod`, the .NET project and solution files (`.csproj`, `.sln`,
+   `.fsproj`), a `Pipfile` and a `build.sbt` are also read for the frameworks they name (below).
    What Coverage says about them is unchanged.
 
    **Go and Spring from their manifests.** A `go.mod` shows **Go modules** in the detected stack
@@ -532,6 +533,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    inspected, billed or counted, and Coverage lists it as "this file type is not inspected yet;
    only its declared runtime and package versions are checked", never as a file type not
    recognized.
+
+   **.NET, Python and Scala manifests.** The same way, a `.csproj` or `.fsproj` naming ASP.NET Core
+   shows **.NET** and **ASP.NET** (and **Entity Framework Core** when it names it), a `.sln` shows
+   **.NET**, a `Pipfile` shows the Python frameworks it names (Django, Flask, FastAPI, SQLAlchemy,
+   Pydantic) and a `build.sbt` naming Spring shows **Spring**. They are read for the stack only:
+   not inspected, billed or counted, and Coverage lists them as before.
 
    **Blockchain client and Anchor program.** A repo whose dependency file names a blockchain
    client library shows **Blockchain client** in the detected stack list with the library, for
@@ -745,14 +752,19 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    fonts, audio and video, archives, office documents and binary data files (a `.png`, a `.woff2`, a `.zip`, a
    `.pdf`, a `.sqlite`) are not code: they are not read, billed or searched for secrets and are listed under their
    own group, one line per type with its count, "Images, fonts and other binary files (not code) (.png, 2 files)".
-   Compiled code and packaged builds (a `.dll`, a `.class`, a `.jar`, a `.wasm`) are code, so they are not in that
-   group: they stay under File type not recognized.
+   Compiled code and packaged builds (`.exe`, `.dll`, `.so`, `.dylib`, `.class`, `.pyc`, `.wasm`, `.bin`, `.jar`,
+   `.war` and `.ear`) are code, so they are not in that group: they are their own group, one line per type with
+   its count, "Compiled code and packaged builds (not source code) (.dll, 2 files)", not read, billed or searched
+   for secrets. Text files with no extension named LICENSE, LICENCE, COPYING, NOTICE, AUTHORS, CONTRIBUTORS,
+   CHANGELOG or README (any case) count as docs: they are read and billed like a `README.md`. Any other file with
+   no extension (a script named `run`) keeps its treatment.
    Every other file of a type nothing reads or lists (a `.zzz` file) is listed too, never dropped: as "File type not
    recognized (.zzz, 2 files)" under Not read in Coverage, and in `camerata count` and the start warning. An `.svg`
    is text that can carry script, so it stays under File type not recognized. In the desktop's pre-start check each
-   group is a row (one per type for binary files and types not recognized) that expands to its file paths when you
-   click it; the rows are information only and Start stays on. In the PDF's list of files not read, binary files
-   come last, after the types not recognized. The workbook lists every path. Coverage says what each class of file gets. A file that declares itself generated in a header is
+   group is a row (one per type for binary files, compiled builds and types not recognized) that expands to its
+   file paths when you click it; the rows are information only and Start stays on. In the PDF's list of files not
+   read, the types not recognized come after every other file not read, then compiled builds, then binary files
+   last. The workbook lists every path. Coverage says what each class of file gets. A file that declares itself generated in a header is
    "generated: searched for secrets and by the linters, not billed" (the linters run over the folder
    as they do over any file); a generated file the secret checks could not open is "generated: not
    billed, not searched for secrets, run through the linters". Build output, vendored code and
@@ -1282,9 +1294,14 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    The scan header still shows how many rules were excluded from the AI scan for being mechanical.
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
-   AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor and each
-   preview linter: starting → running → done, with a findings count). It's the primary progress view
-   in deterministic-only mode, where the AI drawer is empty.
+   AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the
+   dependency audit and each preview linter: queued, then running, then done with a findings
+   count). A tool that ended without checking anything reads **not checked**, with the reason the
+   run records beside it (the dependency audit found no lockfile to read or timed out, a preview
+   tool failed or was skipped, selected rules have no tool here to check them), and never shows a
+   findings count, so it cannot read as a clean zero. The count line names them too: `4/4 tools,
+   1 not checked`. It's the primary progress view in deterministic-only mode, where the AI drawer is
+   empty.
 
    **Run figures.** After a run, a **Run figures** panel under the agent activity drawer shows how
    the run went, for the operator only: lines and files read, the stages, the agent roles, the
@@ -1298,6 +1315,11 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Cancelled** state. Separately, if the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
+   Progress is any model call that starts or comes back, a tool that starts or ends, and a stage
+   that moves on. With the agent finder each turn of a piece counts: on the API backend each turn
+   is its own call, and on the command line backend a piece is one call whose turns are read as
+   they print (checked every 15 seconds). A call still waiting on the provider is not progress, so
+   a call that hangs, or one that prints only keepalive messages, still brings the warning up.
 
    **Rule alternatives: the audit recommends, the operator can disagree.** For every rule with more than one
    adopted alternative, the same AI pass that finds violations also decides which alternative best
@@ -1665,8 +1687,12 @@ detail then reads "Replaces the earlier False positive of 11-05: <reason>." with
 full. The earlier decision and its reason stay in the record's history; nothing is retired without
 being shown. A decision on several rows at once (**Confirm all**, **False positive all** and the
 other group decisions, or the checked cards of the stacked view) does the same for each row, and
-its bar adds "N of them replace an earlier decision." **Reapply** and **Discard** still work as
-before. If the stale decision a row showed is no longer the one waiting on it when the decision
+its bar adds "N of them replace an earlier decision." The Queue table's **Confirm all N**, **False
+positive all N** and toolbar buttons say it on the undo bar under the detail once the store has
+recorded the rows: "Confirmed 3 findings. 2 of them replace an earlier decision." **Reapply** and
+**Discard** still work as before. The stale decision a row shows is always the one the server
+checks the decision against (the screen and the server read one list), so a row that shows a stale
+decision can always be decided. If the stale decision a row showed is no longer the one waiting on it when the decision
 reaches the server (someone else decided or discarded it meanwhile), nothing is recorded and the
 app says: "The earlier decision this row showed is no longer the one waiting on it. Nothing was
 recorded. Read the row again and decide." The lane reads its rows again at once, so the row shows
@@ -2263,7 +2289,8 @@ run uses needs a known price, or the run refuses to start and names the model. O
 with **no limit the run goes to completion whatever it costs**.
 
 **5. The live cost panel.** The **Cost** panel needs a spend limit: with no limit there is no panel. With
-the **agent finder** and a limit, it appears once the first piece finishes and updates after each piece.
+the **agent finder** and a limit, it appears once the first piece finishes; its spent figure then
+follows every call of the run (the joints call and the stages after the finder included).
 With the **engine finder** it appears only if the run pauses before a later stage because the
 projection would pass the limit. When shown, it reads
 `Spent $130.00 of $260.00 approved` with a bar, `Projected $200.00 for the finder stage` (or "with the
@@ -2758,10 +2785,22 @@ machine**. Findings, the review screen and every export stay; only the code goes
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
   package: Rust `crate::`, `self::` and `super::` paths; TypeScript and JavaScript relative paths
-  and `tsconfig.json` aliases; Python imports that exactly one file matches. An import through
-  another crate's or package's name (a Cargo workspace crate, a monorepo package) is not
-  followed yet (#1003), so a file can import a changed file and still not be read; the report
-  says so. The started rescan's header adds "plus 3 files that import a changed file (120
+  and `tsconfig.json` aliases, including aliases a `tsconfig.json` inherits through `extends`;
+  Python imports that exactly one file matches. It also follows an import through another
+  crate's or package's name when the name leads to one file of the repository: a Rust workspace
+  crate that the importing crate's `Cargo.toml` lists as a dependency with a `path` (directly or
+  through `[workspace.dependencies]`), and an npm, pnpm or yarn workspace package, through its
+  `exports`, `module` or `main`. Not followed: a name that leads outside the repository (a
+  registry crate or package, an `extends` of a registry config), to a built file the inspection
+  does not read (a package whose entry is in `dist/`) or to more than one file (two packages of
+  one name, a `module` and a `main` that are different files); a name defined in a manifest the
+  inspection does not read or cannot parse (a workspace root left out of the project's scope, a
+  `Cargo.toml` with a syntax error, a `tsconfig.json` with comments or trailing commas); a Python
+  import more than one file could match. So a file can import a changed file and still not be
+  read; the report says so. When the search could not read a `Cargo.toml`, `package.json`,
+  `pnpm-workspace.yaml`, `tsconfig.json` or a config one extends, the report's message names it
+  with the reason ("does not parse", "comments or trailing commas are not read" or "packages
+  list not read"), up to five files and then how many more. The started rescan's header adds "plus 3 files that import a changed file (120
   lines)", the report's message says how many were read per repository and how many lines they
   hold, and the PDF cover says how many of the files re-audited were read for that reason.
   Past the **Importer files** limit (Settings, This project, Limits) the rescan does not start and
@@ -4035,7 +4074,7 @@ problem once except All source rows. The full list, with the glossary, is in
 |---|---|
 | **Start here** | The title, a linked list of every sheet with its row count, the Tasks by severity (the headline: a Task is one thing a developer needs to do, it covers one or more Fixes and counts once at its highest severity) with the Fixes by severity under it (the Fixes on the Fix plan, and a package upgrade that covers many advisories is one Fix, so one critical; a Fix that waits for a decision is counted and marked Needs a decision on the Fix plan; a Fix with nothing left to do, because every problem is accepted as risk or covered by a waiver or a baseline record, is stated apart), the scorecard by area and the facts of the inspection. |
 | **Glossary** | What every word and column means. It opens with the Key terms diagram: a Task, its Fixes, their problems and each problem's place, set in one step for each level, with the package's own counts ("This report: 14 Tasks covering 31 Fixes. It has 412 problems in all, not counting dependency advisories."). The rows under **Key terms** follow, the few words to know first in plain language; the PDF prints the same list and draws the same diagram, with the same counts, on one page after the executive summary. |
-| **Tasks** | One row per Task: one thing a developer needs to do, with its severity, how many Fixes and places it covers, what to do and the list of its Fixes, with a link to the first on the Fix plan. The rules run in this order: the dependency upgrades of a repository are one Task, the lint a tool fixes by itself is one Task for each repository and tool, the same rule in several Fixes or repositories is one Task (it names every repository and each Fix keeps its own text), and every other Fix is its own Task. A Task that holds a Fix waiting for a decision reads Needs a decision, never First, and its ticket opens with each such Fix's reason. A ticket of several Fixes gives the true total of the estimate for its places and Fixes. `csv/tickets.csv` has the same rows, one ticket each. |
+| **Tasks** | One row per Task: one thing a developer needs to do, with its severity, how many Fixes and places it covers, what to do and the list of its Fixes, with a link to the first on the Fix plan. The rules run in this order: the dependency upgrades of a repository are one Task, the lint a tool fixes by itself is one Task for each repository and tool, the same rule in several Fixes or repositories is one Task (it names every repository and each Fix keeps its own text), and every other Fix is its own Task, titled as its ticket is: the rule, then what the Fix's places share. A Task has the same title here, on the Fix plan, in the PDF, in `json/inspection.json` and on its ticket, and the release gate holds a package where they differ or a title reads only "All". A Task that holds a Fix waiting for a decision reads Needs a decision, never First, and its ticket opens with each such Fix's reason. A ticket of several Fixes gives the true total of the estimate for its places and Fixes. `csv/tickets.csv` has the same rows, one ticket each. |
 | **Fix plan** | One row per fix, in the order to do them: First, Next or Later. **Task** names the Task the fix belongs to and links to its row on the Tasks sheet. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix covers, for example "One package upgrade, covers 2,500 advisories in 9 places", counted as the Places column counts (only what is still to fix). |
 | **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
 | **Needs a decision** | The problems a reviewer must rule on before the client acts, with why each is waiting. |
@@ -4045,7 +4084,7 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Rules checked** | Every rule that ran and what it found, clean rules included. |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
-| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run." |
+| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run because <reason>.", with the engine's own reason: a setting turned it off, its tool failed, its tool could not run, its tool was not started or the inspection stopped before it ran. When the rule covers several repositories it names a reason only when the reason is the same for all of them; otherwise it reads "Not reviewed: <pass> did not run." and each repository's own line in the PDF's list keeps its reason. An inspection saved before the reason was recorded reads "Not reviewed: <pass> did not run." A rule that had no finding when its tool did not run and later gets one (a finder row filed under the rule) reads the "came from another check" text too. |
 | **All source rows** | The raw record, where a problem can be listed more than once. |
 | **Reviewer decisions** | Every decision a reviewer recorded. |
 | **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. |
@@ -4104,6 +4143,12 @@ note about manifests with no lockfile, the note about dependency files osv-scann
 the note about files that could not be copied into the private copy each start with the repo, for
 example "In acme/api: Dependency manifests not audited (no lockfile): web/package.json". A one-repo
 package keeps the words without the repo, since there is only one repo the note can mean.
+
+The note about files that could not be copied into the private copy the code tools run on works the
+same way: in a package of several repos each repo gets its own note starting with the repo, for
+example "In acme/api: 1 file(s) could not be copied into the private copy of the repository the
+tools run on, so those tools did not check them: src/shared.js.", even when two repos skipped the
+same file. A one-repo package keeps the words without the repo.
 
 **Development-only advisories are lowered one level.** An advisory in a package that only builds,
 tests or lints the product (a test runner, a linter, a file watcher) rarely reaches users, so the
@@ -4848,8 +4893,11 @@ When the provider is rate-limiting requests, the meter swaps to an amber pulsing
 succeeds.
 
 The meter accumulates spend across ALL model calls: the audit, calibration, research chat, story
-authoring, decomposition, clarification and fleet runs, not just the last audit. It is purely
-observational: it does not change model selection, retry behavior or the gate.
+authoring, decomposition, clarification and fleet runs, not just the last audit. That includes the
+agent finder's own calls and the rows of a Message Batch, so for an inspection that is the only
+spend of the session the meter shows the same dollar figure and calls as the run's actual cost. A
+resumed run does not add again the replies an earlier attempt paid for and the resume reused. It is
+purely observational: it does not change model selection, retry behavior or the gate.
 
 ---
 
