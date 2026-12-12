@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `runtime-edge-function`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-runtime-edge-function"
+issue = 835
+file = "supabase/functions/draft-reply/index.ts"
+marker = "planted: no-entry-twin-of-runtime-edge-function"
+expect = "no entry"
+twin_of = "runtime-edge-function"

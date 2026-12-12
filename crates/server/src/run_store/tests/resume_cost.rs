@@ -523,3 +523,189 @@ fn an_unpriceable_stored_reply_is_left_out_of_the_average_not_counted_as_nothing
         estimate.basis
     );
 }
+
+/// The plan an agent finder run keeps when its pre-flight priced the stages after the finder
+/// (#891): five pieces at $0.40, the joints at $0.10, the group review at $0.30 and the fix stage
+/// of `acme/api` at $0.50.
+fn plan_with_later_stages() -> CheckpointPlan {
+    use crate::cost_checkpoint::LaterStageFigure;
+    CheckpointPlan {
+        pieces: 5,
+        per_piece_usd: 0.4,
+        joints_usd: 0.1,
+        later_stages_usd: 0.8,
+        assumed_problems: Some(12),
+        later_stages: vec![
+            LaterStageFigure {
+                kind: PartKind::GroupReview,
+                repo: String::new(),
+                model: "claude-sonnet-5-5".to_string(),
+                usd: Some(0.3),
+            },
+            LaterStageFigure {
+                kind: PartKind::Fix,
+                repo: "acme/api".to_string(),
+                model: "claude-haiku-5-5".to_string(),
+                usd: Some(0.5),
+            },
+        ],
+    }
+}
+
+/// An agent finder run under `plan`, every part at `status`.
+fn agent_run_under(plan: CheckpointPlan, status: PartStatus) -> (tempfile::TempDir, Arc<RunStore>) {
+    let repo = git_repo();
+    let store = new_run(&repo);
+    agent_finder(&store);
+    let mut controls = crate::cost_cap::RunControls::default();
+    controls.checkpoint.plan = Some(plan);
+    store.arm_checkpoint(&mut controls);
+    set_all(&store, status, PartStatus::Pending);
+    (repo, store)
+}
+
+/// #891: an agent finder run that stored nothing is priced in full from its plan: the finder's
+/// pieces, the joints, the group review and the fix stage. Calibration, the alternatives and the
+/// detail cost an agent finder run nothing (the finder does that work itself), so the figure is
+/// "up to", never "at least", and it names what no figure before the run can count.
+#[test]
+#[serial_test::serial(process_env)]
+fn an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Pending);
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        (estimate.usd - (5.0 * 0.4 + 0.1 + 0.3 + 0.5)).abs() < 1e-9,
+        "{estimate:?}"
+    );
+    let text = estimate.render();
+    let line = estimate_line(&text);
+    assert!(line.contains("up to $2.90"), "{text}");
+    assert!(!line.contains("at least"), "{text}");
+    assert!(
+        line.contains("acme/api: fix text and group review at $0.80, projected at API prices by the pre-flight"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "not in this figure: the rule fit judge and the duplicate check (their calls are known \
+             only once the finder has named its findings)"
+        ),
+        "{text}"
+    );
+    // What remains still lists every part.
+    assert!(
+        text.contains("acme/api: calibration and estimates (not started)"),
+        "{text}"
+    );
+    assert!(!text.contains('\u{2014}'), "{text}");
+}
+
+/// #891: a partly finished agent finder run. The finder is done and so is the fix stage; the
+/// group review stored one call before it stopped, so the rest of its figure is what remains.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_partly_finished_agent_finder_run_prices_only_the_stages_left() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    let model = priced_model();
+    store_call(
+        &store,
+        "a group review call",
+        PartKind::GroupReview,
+        good_call(&model, Some(0.1)),
+    );
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.finder_pieces_to_run, Some(0.0));
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!((estimate.usd - 0.2).abs() < 1e-9, "{estimate:?}");
+    let text = estimate.render();
+    assert!(estimate_line(&text).contains("up to $0.20"), "{text}");
+    assert!(
+        !text.contains("not in this figure"),
+        "the finder is done, so the judge and the duplicate check have run: {text}"
+    );
+
+    // A failed fix call is owed again: it is in the fix stage's figure, not priced twice.
+    store.set_part("acme/api", PartKind::Fix, PartStatus::Failed, None);
+    store_call(&store, "a fix call", PartKind::Fix, failed_call());
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.calls_to_send_again, 1);
+    assert!((estimate.usd - (0.2 + 0.5)).abs() < 1e-9, "{estimate:?}");
+}
+
+/// #891, fail closed: a later stage the pre-flight could not price (no list price for its model)
+/// is named as not priced, and a plan kept before the later stages were priced prices none of them:
+/// neither reads as free.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_later_stage_with_no_figure_is_named_not_priced() {
+    let (_s, _g) = state_dir();
+    let mut plan = plan_with_later_stages();
+    plan.later_stages[0].usd = None;
+    plan.later_stages[0].model = "vendor/unpriced".to_string();
+    let (_repo, store) = agent_run_under(plan, PartStatus::Pending);
+    let estimate = estimate_of(&store);
+    assert_eq!(
+        estimate.not_priced,
+        ["group review (its model vendor/unpriced has no list price)"]
+    );
+    assert!(
+        (estimate.usd - (5.0 * 0.4 + 0.1 + 0.5)).abs() < 1e-9,
+        "{estimate:?}"
+    );
+    assert!(estimate_line(&estimate.render()).contains("at least $2.60"));
+
+    let (_s2, _g2) = state_dir();
+    let older = CheckpointPlan {
+        later_stages: Vec::new(),
+        later_stages_usd: 0.0,
+        assumed_problems: None,
+        ..plan_with_later_stages()
+    };
+    let (_repo, store) = agent_run_under(older, PartStatus::Pending);
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.not_priced.len(), 1, "{estimate:?}");
+    assert!(
+        estimate.not_priced[0].contains("group review")
+            && estimate.not_priced[0].contains("acme/api: fix text"),
+        "{estimate:?}"
+    );
+    assert!(
+        !estimate.not_priced[0].contains("calibration"),
+        "an agent finder run calls no model for calibration: {estimate:?}"
+    );
+}
+
+/// Review round 1 on #891: a later stage whose stored calls already cost its whole pre-flight
+/// figure (the pre-flight under-guessed) still has work left. What is left is not known, so it is
+/// named as not priced, never priced at $0.00 under "up to".
+#[test]
+#[serial_test::serial(process_env)]
+fn a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    let model = priced_model();
+    store_call(
+        &store,
+        "a group review call",
+        PartKind::GroupReview,
+        good_call(&model, Some(0.4)),
+    );
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.not_priced.len(), 1, "{estimate:?}");
+    assert!(
+        estimate.not_priced[0].starts_with("group review ("),
+        "{estimate:?}"
+    );
+    let text = estimate.render();
+    let line = estimate_line(&text);
+    assert!(!line.contains("up to"), "{text}");
+    assert!(
+        line.contains("not known") || line.contains("at least"),
+        "{text}"
+    );
+}

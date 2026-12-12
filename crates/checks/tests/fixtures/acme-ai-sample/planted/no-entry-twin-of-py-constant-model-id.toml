@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `py-constant-model-id`, beside it in the same file: the same client lists its models, which calls no model. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-py-constant-model-id"
+issue = 835
+file = "py-service/app/constant.py"
+marker = "planted: no-entry-twin-of-py-constant-model-id"
+expect = "no entry"
+twin_of = "py-constant-model-id"

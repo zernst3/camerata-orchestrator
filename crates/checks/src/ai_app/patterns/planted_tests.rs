@@ -115,7 +115,8 @@ fn every_rule_case_of_a_pattern_rule_holds_in_the_sample_app() {
                     case.id
                 );
             }
-            Expect::Entry => {}
+            // A map case, never a rule case (a key file with a rule id never expects these).
+            Expect::Entry | Expect::NoEntry => {}
         }
     }
 }
