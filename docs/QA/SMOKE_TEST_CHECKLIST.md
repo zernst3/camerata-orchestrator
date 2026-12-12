@@ -23,8 +23,14 @@ not landed by then is under [Cannot be smoked yet](#cannot-be-smoked-yet).
   names, or commands), what you should see, a box to tick and a line to note a problem. Item ids
   (`PI-3`, `R-2`) are stable: cite them in any issue filed from this walk.
 - **Tick the box** when what you saw matches "You should see". Otherwise leave it empty and write
-  on the Problem line what you saw, with a screenshot path. File each mismatch as an issue with
-  the step, the expected line, what you saw and the screenshot.
+  on the Problem line what you saw, with a screenshot path.
+- **In the agent walk:** Sonnet drives, saves a screenshot per step and does the first compare.
+  Fable reviews every mismatch and a random sample of passes (default 10%, at least one per
+  section), and files each confirmed bug as an issue titled `[smoke <item id>] <what is wrong>`,
+  with the item id, the step, the expected line, what it saw and the screenshot.
+- **Every confirmed bug grows the gate.** Its fix adds a click-through or visual baseline that
+  fails first on the bug and passes with the fix. Three or more bugs in one section or screen get
+  broader click-through coverage of that area in the same week.
 - **Tags** on an item:
   - **Zero-token**: no model call. The agent smoke test runs only these by default.
   - **Paid**: needs a model call (API or Claude Code subscription). Needs the owner's yes first.
@@ -938,14 +944,14 @@ run in the catch-up week as they are; the paid runs need the owner's yes.
 
 The owner decides. Rulings already made on #783: the agent smoke test runs this checklist Dec 13 to
 19 through the liveview build in Chrome on sample repositories and seeds only, with Sonnet clicking
-and Fable judging from the saved evidence, inside the click-through's fixed daily share (2026-12-08);
+and doing the first compare, and Fable reviewing the mismatches plus a sample of passes and writing
+the issues (2026-12-11), inside the click-through's fixed daily share (2026-12-08);
 a pilot of one section on Dec 13 sets the sections per day; bugs it finds get a failing click-through
 test with their fix. The proposal for the rest:
 
-1. **Slow new features, do not stop them.** Bug fixes from the walk come first. Feature work
-   continues only on what the walk does not touch, so a fix never races a feature on the same
-   screen. Land the open AI and Fix tier pull requests only after their section of this checklist
-   has been walked, so the walk tests a stable build.
+1. **No new feature work (owner, 2026-12-08).** Dec 13 to 19 is only the agent smoke test and
+   fixing what it finds. Unused capacity goes to the owner as a question. A short opening slot to
+   land leftover pull requests first is allowed (owner, 2026-12-11).
 2. **Order of the walk:** setup, then the Zero-token items in section order (sections 1, 2, 3, 6,
    then 7 and 8), then the harness items (R-8, AP-2, section 9). Paid and Mac only items wait for
    the owner.
