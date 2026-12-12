@@ -37,6 +37,12 @@ CI also runs `scripts/check-personal-paths.sh`, which fails when a tracked file 
 home directory or the private fixture folder. Write example paths as `/Users/auditor/...`. Run
 the script before you push.
 
+CI also runs every `scripts/test-*.sh`, the shell tests of the repository's own scripts, in the
+"Script tests" job on macOS (`.github/workflows/script-tests.yml`). A script's test is
+`scripts/test-<script>.sh`: it builds what it needs in a temp folder, stubs outside tools on
+`PATH`, downloads nothing and exits non-zero on any failure. The job finds it by the glob, so a
+new script test needs no workflow edit. Run them all with `scripts/ci-script-tests.sh`.
+
 ## Ignored tests
 
 A test that exposes a bug is never `#[ignore]`d. It stays red until the fix lands, and a red

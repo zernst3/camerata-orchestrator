@@ -1294,7 +1294,7 @@ async fn an_unreachable_end_of_life_feed_is_a_coverage_line_and_never_a_clean_cl
         audit.eol.text()
     );
     // The disclosure line the report prints is built from these notes.
-    let lines = crate::report_export::tool_coverage_disclosures(&audit.notes);
+    let lines = crate::report_export::tool_coverage_disclosures(&audit.notes, 1);
     // One line for the end-of-life feed and one for the vulnerability check that a release line
     // without a patch version could not have.
     assert_eq!(lines.len(), 2, "{lines:?}");
@@ -1696,7 +1696,7 @@ async fn an_unreachable_nvd_is_a_coverage_line_and_never_a_clean_claim() {
     });
     let audit = run(&dir, &fetcher, None).await;
     assert!(vuln_findings(&audit).is_empty());
-    let lines = crate::report_export::tool_coverage_disclosures(&audit.notes);
+    let lines = crate::report_export::tool_coverage_disclosures(&audit.notes, 1);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
         lines[0].contains("Runtime vulnerability data unavailable in this scan"),
