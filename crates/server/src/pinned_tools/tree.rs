@@ -52,7 +52,7 @@ const ROOT: &str = ".";
 
 /// Files at the top of an install folder that the tree record leaves out: the record itself,
 /// the install marker (written after the record, and checked against its pin on its own) and the
-/// entry-file hashes ([`super::fetch::installed_files_verified`]).
+/// entry-file hashes earlier builds wrote ([`INSTALLED_HASHES`], read by nothing now).
 const NOT_RECORDED: [&str; 3] = [TREE_MANIFEST, INSTALL_MARKER, INSTALLED_HASHES];
 
 /// How a file of an install differs from its record.

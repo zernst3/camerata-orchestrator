@@ -557,11 +557,6 @@ pub async fn seed_fakes_under_the_real_pins(tooling: &Path) {
                     .expect("make the fake executable");
             }
         }
-        std::fs::write(
-            dir.join(super::fetch::INSTALLED_HASHES),
-            super::fetch::installed_hashes_text(&dir, pin).expect("hash the seeded files"),
-        )
-        .expect("the hash record");
         super::tree::write_tree_manifest(&dir).expect("the tree record");
         std::fs::write(
             dir.join(super::fetch::INSTALL_MARKER),
@@ -632,11 +627,6 @@ pub fn replace_installed_program(tooling: &Path, artifact: Artifact, body: &str)
     std::fs::write(&entry, body).expect("write the stand-in");
     std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755))
         .expect("make the stand-in executable");
-    std::fs::write(
-        dir.join(super::fetch::INSTALLED_HASHES),
-        super::fetch::installed_hashes_text(&dir, pin).expect("hash the stand-in"),
-    )
-    .expect("the hash record");
     super::tree::write_tree_manifest(&dir).expect("the tree record");
     entry
 }

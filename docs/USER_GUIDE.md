@@ -816,10 +816,10 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      fails, the inspection stops. It is never reported as a coverage note. When the app still shows
      what the stopped run found, every rule of a tool that did not run reads as not run, never as
      checked and clean.
-   - **A damaged install is installed again, never run.** Each install records the SHA-256 of the files
-     it runs, and a tool is used only while they still match. A changed or damaged file means the tool
-     is downloaded and checked again (offline, it is a refusal). A download or archive that is cut short
-     is refused with the tool's name, and nothing is installed.
+   - **A damaged install is not run.** A tool is used only while every file of its install still
+     matches what was installed, the files it runs included. A changed or damaged file refuses the
+     tool, as the next bullet says; Camerata does not download it again by itself. A download or
+     archive that is cut short is refused with the tool's name, and nothing is installed.
    - **A changed install is not run.** Each install also records every other entry in its folder
      (the CPython standard library, semgrep's environment, the eslint packages, everything): each
      folder and file with its permission bits, and each file with the SHA-256 of its contents. An

@@ -5541,10 +5541,11 @@ Downloads are HTTPS only, from each artifact's official location only (`fetch::i
 capped at 256 MB. An install goes verify, stage, record, rename, marker, under a per-tool lock (osv-scanner
 starts once with `--version` between rename and marker, so a binary that never answered is never
 marked installed); a stale
-staging folder is swept. The record (`.camerata-files.sha256`) holds the SHA-256 of every file the pin
-lists, and `fetch::is_installed` requires each file to still match it (hashes are cached per process
-by path, size and modification time), so a corrupted install is reinstalled, or refused offline,
-never run.
+staging folder is swept. `fetch::is_installed` requires the marker for this pin and the whole-tree
+record below. Earlier builds also wrote `.camerata-files.sha256` (the SHA-256 of each file the pin
+lists) and reinstalled an install whose entry files no longer matched it; nothing reads or writes
+that file now. The tree record holds the entry files too, and a changed or damaged install is
+refused like any other change, never reinstalled over (the owner's ruling on PR 1094).
 
 **The whole tree before each use (#709).** Every install also writes `.camerata-tree.sha256`
 (`pinned_tools::tree`, header `camerata-tree 1`): one line per entry under its folder, the folder
@@ -5577,8 +5578,7 @@ EM ruling on PR 1094): a scan tool's coverage note is the sentence (`scan_tools:
 `tool_failed: true`), so its rules reconcile to "<pass> did not run: <sentence>" and the pass is a
 failed pass of the tools part, which locks a client export and is run again by a resume; the
 dependency audit's note is the sentence with `tool_failed: true`; the PDF export and the layer-2 ruff
-check fail with it. Whether a changed ENTRY file is reinstalled (today) or refused like any other is
-one constant, `fetch::REINSTALL_A_CHANGED_ENTRY_FILE`, pending the owner's ruling. Every Python
+check fail with it. A changed entry file (the file a pin lists) is refused the same way. Every Python
 process Camerata starts (`python_child` and the semgrep scan) gets `PYTHONDONTWRITEBYTECODE=1`:
 otherwise the first real semgrep scan writes 197 compiled modules into the pinned CPython's standard
 library and the next use is refused. The files are hashed on up to eight threads, largest first,
