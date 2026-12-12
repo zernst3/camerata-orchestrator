@@ -89,13 +89,26 @@ pub(super) async fn wait_for_audit_job(job_id: &str) {
     .await;
 }
 
+/// What "Start again on this build" asks for: the saved inspection to start again, and the spend
+/// limit to start it under (`None` for no limit).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct StartAgain {
+    pub(super) run_id: String,
+    pub(super) max_cost_usd: Option<f64>,
+}
+
 /// "Start again on this build" for the saved inspection `run_id` (one another build started): the
 /// server starts it again from scratch on this build, as a new run, and answers with the job id;
 /// or the plain reason it cannot.
-pub(super) async fn start_again_on_this_build(run_id: &str) -> Result<String, String> {
+pub(super) async fn start_again_on_this_build(
+    run_id: &str,
+    max_cost_usd: Option<f64>,
+) -> Result<String, String> {
+    // The limit always goes with the restart: empty is no limit (#927).
+    let limit = max_cost_usd.map(|usd| usd.to_string()).unwrap_or_default();
     let resp = reqwest::Client::new()
         .post(format!(
-            "{}/api/inspections/{run_id}/restart",
+            "{}/api/inspections/{run_id}/restart?max_cost_usd={limit}",
             crate::bff_base()
         ))
         .send()
@@ -121,7 +134,7 @@ pub(super) async fn start_again_on_this_build(run_id: &str) -> Result<String, St
 fn other_build_block(
     row: &SavedInspection,
     busy: bool,
-    on_restart: Option<EventHandler<String>>,
+    on_restart: Option<EventHandler<StartAgain>>,
 ) -> Element {
     let Some(refusal) = row.other_build_refusal() else {
         return rsx! {};
@@ -129,21 +142,77 @@ fn other_build_block(
     rsx! {
         p { class: "onboard-gate-b scan-resume-refusal saved-inspection-other-build", "{refusal}" }
         if row.can_start_again_here() {
-            button {
-                class: "scan-start-again",
-                r#type: "button",
-                disabled: busy,
-                title: "Start this inspection again from the beginning on this build. Nothing from the earlier run is reused.",
-                onclick: {
-                    let id = row.id.clone();
-                    move |_| {
-                        if let Some(handler) = on_restart {
-                            handler.call(id.clone());
-                        }
-                    }
-                },
-                "Start again on this build"
+            StartAgainOnThisBuild {
+                key: "{row.id}",
+                run_id: row.id.clone(),
+                limit_text: row.start_again_limit_text(),
+                busy,
+                on_restart,
             }
+        }
+    }
+}
+
+/// The `data-control` marks of "Start again on this build" and its limit field, which the click
+/// tests find them by.
+pub(super) mod mark {
+    pub const START_AGAIN: &str = "start-again";
+    pub const START_AGAIN_LIMIT: &str = "start-again-limit";
+}
+
+/// "Start again on this build" with its spend limit field (#927), filled in with the limit the
+/// inspection was saved with. The click checks the field as the scan screen checks its own limit
+/// ([`camerata_ui_core::scan::parse_spend_limit`]): blank is no limit; a value that is not a
+/// positive dollar amount is refused under the field and nothing is sent.
+#[component]
+fn StartAgainOnThisBuild(
+    run_id: String,
+    limit_text: String,
+    busy: bool,
+    on_restart: Option<EventHandler<StartAgain>>,
+) -> Element {
+    let mut text = use_signal(|| limit_text.clone());
+    let mut refusal = use_signal(|| Option::<String>::None);
+    rsx! {
+        div { class: "audit-model-row saved-inspection-start-again",
+            label { class: "audit-model-label", "Spend limit (USD)" }
+            div { class: "audit-run-control",
+                input {
+                    class: "scan-start-again-limit",
+                    "data-control": mark::START_AGAIN_LIMIT,
+                    r#type: "text",
+                    placeholder: "no limit",
+                    value: "{text}",
+                    disabled: busy,
+                    oninput: move |e| {
+                        text.set(e.value());
+                        refusal.set(None);
+                    },
+                }
+            }
+        }
+        button {
+            class: "scan-start-again",
+            "data-control": mark::START_AGAIN,
+            r#type: "button",
+            disabled: busy,
+            title: "Start this inspection again from the beginning on this build, under the spend limit above. Nothing from the earlier run is reused.",
+            onclick: move |_| match camerata_ui_core::scan::parse_spend_limit(&text()) {
+                Ok(max_cost_usd) => {
+                    refusal.set(None);
+                    if let Some(handler) = on_restart {
+                        handler.call(StartAgain {
+                            run_id: run_id.clone(),
+                            max_cost_usd,
+                        });
+                    }
+                }
+                Err(why) => refusal.set(Some(why)),
+            },
+            "Start again on this build"
+        }
+        if let Some(why) = refusal() {
+            p { class: "src-refusal scan-start-again-refusal", "{why}" }
         }
     }
 }
@@ -264,8 +333,9 @@ pub(super) fn SavedInspectionsPanel(
     #[props(default)] error: Option<String>,
     #[props(default)] on_plan: Option<EventHandler<String>>,
     #[props(default)] on_resume: Option<EventHandler<String>>,
-    // "Start again on this build", for an inspection another build started.
-    #[props(default)] on_restart: Option<EventHandler<String>>,
+    // "Start again on this build", for an inspection another build started, with the limit to
+    // start it under.
+    #[props(default)] on_restart: Option<EventHandler<StartAgain>>,
     // What the move of saved runs out of the cache folder did (issue 342).
     #[props(default)] state_folder: StateFolder,
     // The open project, the one "Import into a project" imports into (#906). Without it no
@@ -452,6 +522,7 @@ mod tests {
             build_refusal: None,
             can_delete_source: false,
             can_import: false,
+            spend_limit_usd: None,
         }
     }
 
@@ -705,9 +776,9 @@ mod tests {
                         let _ = super::super::scan::resume_start(&id).await;
                     });
                 }),
-                on_restart: EventHandler::new(|id: String| {
+                on_restart: EventHandler::new(|again: StartAgain| {
                     spawn(async move {
-                        let _ = start_again_on_this_build(&id).await;
+                        let _ = start_again_on_this_build(&again.run_id, again.max_cost_usd).await;
                     });
                 }),
             }
@@ -1098,3 +1169,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod restart_limit_tests;

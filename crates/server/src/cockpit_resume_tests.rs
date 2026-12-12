@@ -2493,9 +2493,13 @@ async fn an_inspection_another_build_started_is_started_again_on_this_build() {
     let audits_before = audit_calls(&rig.log);
     assert!(audits_before > 0, "the first scan called the model");
 
-    let restart = run_restart_start(State(rig.state.clone()), Path(rig.run_id.clone()))
-        .await
-        .into_response();
+    let restart = run_restart_start(
+        State(rig.state.clone()),
+        Path(rig.run_id.clone()),
+        axum::extract::Query(Default::default()),
+    )
+    .await
+    .into_response();
     assert_eq!(restart.status(), StatusCode::OK);
     let job_id = body_json(restart).await["job_id"]
         .as_str()
@@ -2540,9 +2544,13 @@ async fn an_inspection_another_build_started_is_started_again_on_this_build() {
         "the saved run is left as it was"
     );
     // A run that is not this project's, or not the app's, is refused with no job.
-    let missing = run_restart_start(State(rig.state.clone()), Path("no-such-run".to_string()))
-        .await
-        .into_response();
+    let missing = run_restart_start(
+        State(rig.state.clone()),
+        Path("no-such-run".to_string()),
+        axum::extract::Query(Default::default()),
+    )
+    .await
+    .into_response();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
 

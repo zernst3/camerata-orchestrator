@@ -93,6 +93,10 @@ mod coverage_note_repos;
 #[path = "clickthrough/anchor.rs"]
 mod anchor;
 
+/// #927: Start again on this build takes a new spend limit.
+#[path = "clickthrough/restart_limit.rs"]
+mod restart_limit;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

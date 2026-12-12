@@ -7761,7 +7761,28 @@ loudly: a run that stops early is incomplete, and says so everywhere.
   starts after the limit has bitten. What it holds back is recorded as not run with class
   `spend_limit` and listed under FAILED PASSES.
 * A Message Batch cannot be cancelled cheaply, so the limit is checked before submission against a
-  projection (the estimate). A batch that was submitted runs to completion.
+  projection (the estimate). A batch that was submitted runs to completion. The gate
+  (`UsageMeter::batch_refusal_reason`) takes the larger of the batch's own projection (its exact
+  input tokens at the batch price, or the shared estimator) and what remains of the run's pre-flight
+  estimate (`RunControls::estimate_hint_usd`, the estimate less everything spent, stored replies
+  included), and refuses with "batch NOT submitted: spent $X plus a projected $Y would pass the $Z
+  limit, ...". Every run hands it the same estimate (#926): a new run its own pre-flight figure (the
+  command line's `controls.estimate_hint_usd = pf.estimate_usd`, the app's scan job the figure
+  `preflight::new_run_preflight` gives, the one it saves as `RunRecord.estimate_usd`), and a resume
+  what the run already spent plus the resume estimate of the work that remains
+  (`RunStore::resume_batch_hint`, one function for `camerata inspect --resume` and **Run what
+  remains**; the estimate is `resume_cost::estimate_remaining`, the figure shown before the resume
+  starts, made from the saved figure: for the engine finder the saved figure less the spend, for
+  the agent finder, whose saved figure covers its finder stage only, the finder pieces still to run
+  at the cost of the stored ones). Before #926 the app handed the gate no estimate on either
+  path, and a resume on neither, so a batch the remaining estimate pushed over the limit was
+  submitted on the strength of its own small projection. A resume that will submit batches under a
+  limit fails closed when the saved estimate is missing (a run saved before #852, or one whose
+  pre-flight could not price it) or cannot be read (not a finite figure of zero or more): it is
+  refused before any model call with "This inspection was not resumed: it sends its model calls as
+  Message Batches under a $X spend limit, and the estimate saved with it is missing, ...". With no
+  limit, or a real-time resume, nothing is refused. Where an app batch is submitted or refused is
+  therefore where the command line's is.
 * Every model the run will call must have a list price in the registry, or the run is refused
   before anything runs, naming each unpriced model: "The spend limit cannot be enforced: ... has no
   price in the model registry". If a call's cost becomes unknowable mid run, the run stops and says
@@ -7823,7 +7844,10 @@ spend limit has no checkpoint.
   estimate (`preflight::new_run_preflight`, #852), built by `wording::build` or
   `wording::build_agent_finder` from the inputs `--plan-only` and `POST /api/onboard/plan` use (no
   exact token count), and the job saves it as `RunRecord.estimate_usd`, as the command line saves
-  its own. An engine finder run's resume prices the stages that had not finished from it
+  its own. The job also hands it to the batch gate (`RunControls::estimate_hint_usd`, #926), and
+  a resume hands the gate its resume estimate, made from the saved figure
+  (`RunStore::resume_batch_hint`). An engine finder run's
+  resume prices the stages that had not finished from it
   (`run_store::resume_cost`); an agent finder run's estimate covers the finder stage only, so its
   resume prices the finder's pieces still to run instead and uses the estimate for nothing. It is `None`
   when a model is unpriced or a repository could not be read. The plan's builder in `preflight::wording` is
@@ -13434,7 +13458,17 @@ starts the saved request again from scratch as a NEW run that records `RunRecord
 with the incremental cache off, so no stored reply of the other build is reused. A restart is a
 fresh start, so it makes the spend checks of one (`AuditJobOptions::spend_checks`, #564 and #634):
 a client inspection whose saved request has no spend limit, or a limit under the projection, fails
-the job with Start's sentence before any run is saved or any model is called.
+the job with Start's sentence before any run is saved or any model is called. The button has a
+spend limit field (#927), filled in from `InspectionSummary.spend_limit_usd` (`max_cost_usd` of the
+saved request, `null` for none) and checked on the click by `parse_spend_limit`, the scan screen's
+own check: blank is no limit, and a value that is not a positive dollar amount is refused under the
+field with nothing sent. The field's value always goes with the restart as `?max_cost_usd=`
+(`RestartQuery`): a positive dollar amount replaces the saved limit, an empty value is no limit,
+and with no `max_cost_usd` at all the saved limit stands. The route checks the value again and
+answers 400 with "The spend limit "<value>" is not a positive dollar amount. ... Nothing was
+started." for zero, a negative or a value that is not a finite number, with no job. The new limit is
+what the spend checks then hold the restart to, and the new run saves it; the run it started from
+keeps its own.
 
 **The builds in the package (issue #341).** The scan saves the build it ran on as
 `ScanProvenance.scanned_with` (`ScanBuild`: version, commit, dirty, rule library), from the run's pin,

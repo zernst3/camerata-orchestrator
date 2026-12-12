@@ -1359,6 +1359,13 @@ async fn run_inspect_pipeline_as(
                 .stored_usd_for_limit(controls.max_cost_usd)
                 .map_err(InspectError::Failed)?
         };
+        // The batch gate counts the estimate the run saved, as the app's resume does; a batch
+        // resume under a limit with none it can read is refused before any call (#926).
+        if !rerun {
+            controls.estimate_hint_usd = store
+                .resume_batch_hint(controls.max_cost_usd, batch)
+                .map_err(InspectError::Failed)?;
+        }
         // The group reviewer stays on the model the run started with, whatever the default is now.
         let notice = store
             .hold_group_review_model(&mut controls, args.group_review_model.as_deref())

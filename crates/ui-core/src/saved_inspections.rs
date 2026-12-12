@@ -70,6 +70,10 @@ pub struct SavedInspection {
     /// the reason, a run that is not complete.
     #[serde(default)]
     pub can_import: bool,
+    /// The spend limit it was saved with, in US dollars (`None` for none): what **Start again on
+    /// this build** fills its limit field with (#927).
+    #[serde(default)]
+    pub spend_limit_usd: Option<f64>,
 }
 
 /// The body of `GET /api/inspections`.
@@ -247,6 +251,17 @@ impl SavedInspection {
         })
     }
 
+    /// What "Start again on this build"'s spend limit field holds when it opens (#927): the limit
+    /// the inspection was saved with, in dollars ("25", "12.50"), or blank for none (blank is no
+    /// limit, as on the scan screen).
+    pub fn start_again_limit_text(&self) -> String {
+        match self.spend_limit_usd {
+            Some(usd) if usd.is_finite() && usd.fract() == 0.0 => format!("{usd:.0}"),
+            Some(usd) if usd.is_finite() => format!("{usd:.2}"),
+            _ => String::new(),
+        }
+    }
+
     /// Whether this screen offers "Start again on this build": an unfinished cockpit inspection
     /// another build started (the app holds the request it was started with).
     pub fn can_start_again_here(&self) -> bool {
@@ -316,6 +331,7 @@ mod tests {
             build_refusal: None,
             can_delete_source: false,
             can_import: false,
+            spend_limit_usd: None,
         }
     }
 
@@ -567,5 +583,40 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "inspections": [] })).unwrap();
         assert!(empty.state_folder.is_empty());
         assert_eq!(empty.state_folder.moved_line(), None);
+    }
+
+    /// #927: "Start again on this build"'s limit field opens on the saved limit, in dollars, and
+    /// blank (no limit) when there was none or the saved figure is not a number.
+    #[test]
+    fn the_start_again_field_opens_on_the_saved_limit() {
+        let with = |usd: Option<f64>| SavedInspection {
+            spend_limit_usd: usd,
+            ..row("r1", "2026-10-29T10:00:00Z", SavedStatus::Incomplete)
+        };
+        assert_eq!(with(Some(25.0)).start_again_limit_text(), "25");
+        assert_eq!(with(Some(12.5)).start_again_limit_text(), "12.50");
+        assert_eq!(with(Some(0.333)).start_again_limit_text(), "0.33");
+        assert_eq!(with(None).start_again_limit_text(), "");
+        assert_eq!(with(Some(f64::NAN)).start_again_limit_text(), "");
+        assert_eq!(with(Some(f64::INFINITY)).start_again_limit_text(), "");
+        // The saved figure arrives as the list's `spend_limit_usd`; an older server omits it.
+        let row_json = |limit: Option<serde_json::Value>| {
+            let mut v = serde_json::json!({
+                "id": "r1", "started": "2026-10-29T10:00:00Z", "repos": ["acme/api"],
+                "status": "incomplete", "origin": "cockpit", "remaining_parts": 3,
+                "estimate_usd": 0.5, "resumable_here": true, "reasons": [],
+                "started_on_build": "aaaaaaaaaaaa", "built_from": null, "other_build": true,
+                "build_refusal": null
+            });
+            if let Some(limit) = limit {
+                v["spend_limit_usd"] = limit;
+            }
+            serde_json::from_value::<SavedInspection>(v).unwrap()
+        };
+        assert_eq!(
+            row_json(Some(serde_json::json!(5.0))).start_again_limit_text(),
+            "5"
+        );
+        assert_eq!(row_json(None).spend_limit_usd, None);
     }
 }
