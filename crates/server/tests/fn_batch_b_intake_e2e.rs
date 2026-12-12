@@ -182,6 +182,7 @@ fn controls() -> RunControls {
         fix_model: None,
         clone_judge_model: None,
         consensus: false,
+        batch_highlight_budget: Default::default(),
     }
 }
 

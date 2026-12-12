@@ -42,23 +42,39 @@ use crate::arch_checker::{
     all_checkers, checker_applies, matches_any_glob, ArchChecker, ArchViolation, RepoView,
     ViolationGrade,
 };
+use crate::extract::highlight_budget::HighlightBudget;
 
 /// Layer-2 runner for the native architectural-checker registry
 /// ([`crate::arch_checker::all_checkers`]).
 ///
 /// Stateless — every `check` call rebuilds its file view fresh from the worktree, the same
-/// way the manifest runner rebuilds its manifest per invocation. No fields today; kept as a
-/// unit struct (rather than a free function) so it implements [`CheckRunner`] and composes
-/// into [`crate::multilang::CombinedCheckRunner`] exactly like every other tier.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NativeArchCheckRunner;
+/// way the manifest runner rebuilds its manifest per invocation. Its one setting is the
+/// highlight budget a checker reads a file within; kept a struct (rather than a free function)
+/// so it implements [`CheckRunner`] and composes into
+/// [`crate::multilang::CombinedCheckRunner`] exactly like every other tier.
+#[derive(Debug, Clone, Copy)]
+pub struct NativeArchCheckRunner {
+    highlight_budget: HighlightBudget,
+}
+
+impl Default for NativeArchCheckRunner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl NativeArchCheckRunner {
-    /// Build a runner. No configuration today — the registry
+    /// Build a runner that reads within the write-time gate's highlight budget (the viewer's
+    /// 250 ms: the gate runs inside an agent's turn). The registry
     /// ([`crate::arch_checker::all_checkers`]) and the armed rule ids (`role.rule_subset`,
-    /// supplied per-call) are the only inputs.
+    /// supplied per-call) are the other inputs.
     pub fn new() -> Self {
-        Self
+        Self::with_budget(HighlightBudget::write_time_gate())
+    }
+
+    /// A runner that reads within `highlight_budget` (tests read within an unhurried one).
+    pub fn with_budget(highlight_budget: HighlightBudget) -> Self {
+        Self { highlight_budget }
     }
 }
 
@@ -93,7 +109,13 @@ impl CheckRunner for NativeArchCheckRunner {
         let checkers: Vec<&dyn ArchChecker> = armed_checkers.iter().map(|c| c.as_ref()).collect();
         add_named_files(worktree, &checkers, &mut files);
         let repo_label = worktree.display().to_string();
-        Ok(bounce_outcome(&checkers, &files, &armed, &repo_label))
+        Ok(bounce_outcome(
+            &checkers,
+            &files,
+            &armed,
+            &repo_label,
+            self.highlight_budget,
+        ))
     }
 }
 
@@ -104,10 +126,12 @@ fn bounce_outcome(
     files: &[(String, String)],
     armed: &HashSet<&str>,
     repo_label: &str,
+    highlight_budget: HighlightBudget,
 ) -> CheckOutcome {
     let view = RepoView {
         spec: repo_label,
         files,
+        highlight_budget,
     };
     let mut outcome = CheckOutcome::clean();
     for checker in checkers {
@@ -340,7 +364,13 @@ mod tests {
     fn graded_outcome() -> CheckOutcome {
         let files = vec![("a.txt".to_string(), String::new())];
         let armed: HashSet<&str> = GradedChecker.rule_ids().iter().copied().collect();
-        bounce_outcome(&[&GradedChecker], &files, &armed, "wt")
+        bounce_outcome(
+            &[&GradedChecker],
+            &files,
+            &armed,
+            "wt",
+            HighlightBudget::unhurried(),
+        )
     }
 
     #[test]
@@ -641,6 +671,7 @@ mod tests {
         let view = RepoView {
             spec: "t/r",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let vs = checker.check(&view);
         assert_eq!(vs.len(), 1, "{vs:#?}");
@@ -716,6 +747,7 @@ mod tests {
         let view = RepoView {
             spec: "t/r",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let vs = checker.check(&view);
         assert_eq!(vs.len(), 1, "{vs:#?}");

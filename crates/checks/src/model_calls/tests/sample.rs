@@ -72,6 +72,7 @@ fn inventory_of(app: &str) -> Option<ModelCallInventory> {
     let repo = RepoView {
         spec: "acme/sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     model_call_inventory(&repo, domain_for(&files))
 }
@@ -221,6 +222,7 @@ fn an_app_with_no_ai_library_has_no_inventory() {
     let repo = RepoView {
         spec: "acme/sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let forced = model_call_inventory(&repo, AiAppDomain::Armed).unwrap();
     assert!(

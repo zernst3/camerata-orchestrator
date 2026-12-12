@@ -18,6 +18,8 @@ use camerata_checks::arch_checker::{
     all_checkers, checker_applies, ArchViolation, RepoView, ViolationGrade,
 };
 
+use camerata_checks::extract::highlight_budget::HighlightBudget;
+
 use super::Finding;
 
 /// The provenance tag every architectural finding carries in `Finding.preview_tool`, so the
@@ -36,12 +38,20 @@ pub const ARCH_PREVIEW_TOOL: &str = "camerata-arch";
 /// converting every violation into a `Finding`. A checker with zero files matching its own
 /// `interest_globs` is skipped entirely (never a false "clean" — see
 /// [`camerata_checks::arch_checker::checker_applies`]).
+///
+/// Every checker reads a file's code tokens within `highlight_budget`, the run's Batch highlight
+/// budget per file (#1023): a file past it is a Not assessed row naming the budget.
 pub fn audit_architectural(
     repo: &str,
     files: &[(String, String)],
     armed_rule_ids: &HashSet<&str>,
+    highlight_budget: HighlightBudget,
 ) -> Vec<Finding> {
-    let view = RepoView { spec: repo, files };
+    let view = RepoView {
+        spec: repo,
+        files,
+        highlight_budget,
+    };
     let mut findings = Vec::new();
     for checker in all_checkers() {
         let armed = checker
@@ -295,6 +305,10 @@ pub fn arch_violation_to_finding(repo: &str, violation: &ArchViolation) -> Findi
     crate::onboard::redact::redact_finding(&mut finding);
     finding
 }
+
+#[cfg(test)]
+#[path = "batch_highlight_budget_tests.rs"]
+mod batch_highlight_budget_tests;
 
 #[cfg(test)]
 mod tests {
@@ -558,7 +572,7 @@ mod tests {
             "create table public.profiles (id uuid primary key);",
         )]);
         let armed: HashSet<&str> = HashSet::new(); // nothing armed
-        let findings = audit_architectural("acme/app", &f, &armed);
+        let findings = audit_architectural("acme/app", &f, &armed, HighlightBudget::unhurried());
         assert!(
             findings.is_empty(),
             "no rule armed -> no findings, even though the file matches"
@@ -572,7 +586,7 @@ mod tests {
             "create table public.profiles (id uuid primary key);",
         )]);
         let armed: HashSet<&str> = ["SUPABASE-RLS-ENABLED-1"].into_iter().collect();
-        let findings = audit_architectural("acme/app", &f, &armed);
+        let findings = audit_architectural("acme/app", &f, &armed, HighlightBudget::unhurried());
         assert_eq!(findings.len(), 1, "{findings:#?}");
         assert_eq!(findings[0].rule_id, "SUPABASE-RLS-ENABLED-1");
         assert_eq!(findings[0].preview_tool.as_deref(), Some(ARCH_PREVIEW_TOOL));
@@ -584,7 +598,7 @@ mod tests {
         let armed: HashSet<&str> = ["SUPABASE-RLS-ENABLED-1", "SUPABASE-FUNC-SEARCH-PATH-1"]
             .into_iter()
             .collect();
-        let findings = audit_architectural("acme/app", &f, &armed);
+        let findings = audit_architectural("acme/app", &f, &armed, HighlightBudget::unhurried());
         assert!(
             findings.is_empty(),
             "no supabase/ files present -> no checker applies"
@@ -720,14 +734,16 @@ mod tests {
             ("src/used_elsewhere.ts", "export const u = 1;\n"),
         ]);
         let armed = dead_code_armed();
-        let ran = audit_architectural("acme/app", &f, &armed);
+        let ran = audit_architectural("acme/app", &f, &armed, HighlightBudget::unhurried());
         assert_eq!(
             ran.len(),
             1,
             "the checker reports the file it cannot see used: {ran:#?}"
         );
         let withheld = withhold_on_incomplete_scan(&armed, true);
-        assert!(audit_architectural("acme/app", &f, &withheld).is_empty());
+        assert!(
+            audit_architectural("acme/app", &f, &withheld, HighlightBudget::unhurried()).is_empty()
+        );
     }
 
     /// The ledger must not credit a run that did not happen: with the rule withheld from the
@@ -740,6 +756,8 @@ mod tests {
         let view = RepoView {
             spec: "acme/app",
             files: &code,
+            highlight_budget:
+                camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let credited = camerata_checks::arch_checker::ledger_detector_rule_ids_for_repo(&view);
         let none = HashSet::new();
@@ -772,10 +790,16 @@ mod tests {
         )]);
         let armed = dead_code_armed();
         // Without reference text the component's import is invisible: a false "dead".
-        assert_eq!(audit_architectural("acme/app", &code, &armed).len(), 1);
+        assert_eq!(
+            audit_architectural("acme/app", &code, &armed, HighlightBudget::unhurried()).len(),
+            1
+        );
         // With it, the file is mentioned by a live file and stays silent.
         let input = architectural_input(&code, &reference, &armed);
-        assert!(audit_architectural("acme/app", &input, &armed).is_empty());
+        assert!(
+            audit_architectural("acme/app", &input, &armed, HighlightBudget::unhurried())
+                .is_empty()
+        );
     }
 
     // ── UI-REACT-HOOKS-LINT-1: the lint-configuration gap, through the scan seam ──────────
@@ -793,7 +817,12 @@ mod tests {
             ("package.json", REACT_APP),
             ("src/App.jsx", "export {};\n"),
         ]);
-        let findings = audit_architectural("acme/web", &f, &hooks_lint_armed());
+        let findings = audit_architectural(
+            "acme/web",
+            &f,
+            &hooks_lint_armed(),
+            HighlightBudget::unhurried(),
+        );
         assert_eq!(findings.len(), 1, "{findings:#?}");
         let finding = &findings[0];
         assert_eq!(finding.rule_id, HOOKS_LINT);
@@ -809,8 +838,20 @@ mod tests {
     #[test]
     fn the_hooks_lint_gap_is_not_reported_unless_the_rule_is_armed() {
         let f = files(vec![("package.json", REACT_APP)]);
-        assert!(audit_architectural("acme/web", &f, &HashSet::new()).is_empty());
-        assert!(audit_architectural("acme/web", &f, &dead_code_armed()).is_empty());
+        assert!(audit_architectural(
+            "acme/web",
+            &f,
+            &HashSet::new(),
+            HighlightBudget::unhurried()
+        )
+        .is_empty());
+        assert!(audit_architectural(
+            "acme/web",
+            &f,
+            &dead_code_armed(),
+            HighlightBudget::unhurried()
+        )
+        .is_empty());
     }
 
     #[test]
@@ -833,7 +874,13 @@ mod tests {
             )]),
         ] {
             assert!(
-                audit_architectural("acme/web", &f, &hooks_lint_armed()).is_empty(),
+                audit_architectural(
+                    "acme/web",
+                    &f,
+                    &hooks_lint_armed(),
+                    HighlightBudget::unhurried()
+                )
+                .is_empty(),
                 "{f:?}"
             );
         }
@@ -856,9 +903,14 @@ mod tests {
             ("package.json", REACT_APP),
             ("src/App.jsx", "export {};\n"),
         ]);
-        assert_eq!(audit_architectural("acme/web", &f, &armed).len(), 1);
+        assert_eq!(
+            audit_architectural("acme/web", &f, &armed, HighlightBudget::unhurried()).len(),
+            1
+        );
         let withheld = withhold_on_incomplete_scan(&armed, true);
-        assert!(audit_architectural("acme/web", &f, &withheld).is_empty());
+        assert!(
+            audit_architectural("acme/web", &f, &withheld, HighlightBudget::unhurried()).is_empty()
+        );
     }
 
     /// An unreadable lint setup is not a verified answer: the ledger must not credit the rule
@@ -869,6 +921,8 @@ mod tests {
             camerata_checks::arch_checker::ledger_detector_rule_ids_for_repo(&RepoView {
                 spec: "acme/web",
                 files: f,
+                highlight_budget:
+                    camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
             })
             .contains(HOOKS_LINT)
         };

@@ -157,6 +157,7 @@ async fn surfaces(terse_output: bool, p: &Planted) -> (Vec<(String, String)>, Ve
         fix_model: None,
         clone_judge_model: None,
         consensus: false,
+        batch_highlight_budget: Default::default(),
     });
     let (findings, _proposed, _recs, failed_passes, stage_samples) = ai_audit::audit_repo(
         &stub,

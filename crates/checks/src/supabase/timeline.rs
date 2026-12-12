@@ -472,6 +472,7 @@ mod tests {
         let repo = RepoView {
             spec: "test/repo",
             files: &files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         build_timeline(&repo)
     }
