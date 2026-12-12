@@ -3289,18 +3289,19 @@ picks it up automatically (it runs the repo's lint/test), layer 4 runs the same 
 PR (catching non-Camerata changes too). See
 `docs/decisions/2026-06-22_ci_wiring_both_layers_and_layer2_bootstrap_bypass.md`.
 
-### Stack budget of the two scan paths (#738)
+### Stack budget of the scan paths (#738, #991)
 
 The command line (`camerata inspect`, `run_inspect_pipeline_as`) and the app's scan job
 (`start_audit_job`) run the same stages as one chain of futures, and the parsers that read client
 files run synchronously inside it: `syn` reads every Rust file in the AI audit
 (`camerata_checks::arch_checker::ledger_detector_rule_ids_for_repo`), on whatever stack is polling
-the chain. A stack overflow aborts the process. The app job runs on a tokio runtime worker, whose
-stack is 2 MiB; the command line runs on its main thread (8 MiB), and its tests pin it to 2 MiB.
+the chain. A stack overflow aborts the process. The app job runs on a
+tokio runtime worker, whose stack is 2 MiB; the command line runs on its main thread (8 MiB), and
+its tests pin it to 2 MiB.
 
 In a debug build a future held by value inside another keeps a slot the size of the inner future
 in the poll frame of every future around it, so the stages are boxed from the inside out
-(`Box::pin`), the same way on both paths:
+(`Box::pin`), the same way on every path:
 
 - **The job body.** The app's job body is held by the panic guard
   (`run_job_body_with_panic_guard`), the carried agent override and the stage efforts. Before it
@@ -3308,19 +3309,116 @@ in the poll frame of every future around it, so the stages are boxed from the in
   job needed about 1.8 MB, and a Rust file nested 24 braces deep (the nesting guard lets `syn` read
   64; `syn` costs about 22 KB of stack per level in a debug build) overflowed the worker. The
   command line read the same file 48 deep. Boxed, the job fits a 1 MiB worker and reads the file
-  64 deep on a 2 MiB one.
+  64 deep on a 2 MiB one. (The synchronous route, `POST /api/onboard/audit`, was boxed the same
+  way for #991 before #829 removed it: unboxed, it overflowed a 2 MiB worker on a file 48 braces
+  deep.)
 - **The deterministic stages.** `merge_scan_preview`, `run_runtime_audit`, the dependency audit
   (`run_dep_audit_listed` on the command line, `run_dep_audit_bounded` in the app) and
-  `enrich_dependency_findings` are awaited through `Box::pin` on both paths, so neither path's
+  `enrich_dependency_findings` are awaited through `Box::pin` on every path, so no path's
   pipeline future carries a stage's state by value. `crates/server/tests/stage_boxing_parity.rs`
-  holds every call site of the four to it.
+  holds every call site of the four to it, on the command line and in the job.
+- **Resume.** "Run what remains" (`POST /api/inspections/:id/resume`, `run_resume_start`) and a
+  restart start the same job body through `start_audit_job`, so they are boxed exactly as a fresh
+  job.
 
 Two 2 MiB tests pin the stack, both on the same deep file
 (`camerata_server::test_support::deep_nesting`, 32 levels of braces): the command line's
 `saved_report::the_reload_and_render_fit_the_default_thread_stack` (a run, the reload of its
 saved report and the export rendered from it, on a 2 MiB thread) and the app's
 `app_job_stack_tests::an_app_inspection_of_a_deeply_nested_file_fits_a_runtime_workers_two_mib_stack`
-(a whole app inspection on a runtime whose workers have 2 MiB). Neither raises a stack size.
+(a whole app inspection on a runtime whose workers have 2 MiB). The stop and resume, pre-flight plan and restart tests
+(`cockpit_stop_resume_tests`, `app_preflight_plan_tests`, `restart_spend_tests`) run on 2 MiB
+workers too (`cockpit_stop_resume_tests::on_runtime_workers`). None raises a stack size.
+
+### The TOML depth check (#990)
+
+`syn` reads a Rust file only behind the nesting guard (`camerata_checks::extract::nesting`). The
+`toml` parser (0.8, through `toml_edit`) had no such check in front of it, and it recurses once per
+level of inline array or table nesting and once per part of a table header or dotted key. Its own
+recursion limit (128) is far past a 2 MiB stack in a debug build: on a fresh 2 MiB thread it
+overflows at about 106 nested inline arrays and 96 inline tables (about 19 to 21 KB a level; a
+header or dotted key part costs about 7 KB). Inside a scan the parse runs under every poll frame
+of the path, so a hostile manifest in a scanned repository (a `Cargo.toml` with
+`deep = [[[...]]]` 120 deep) aborted the inspection: stack detection's parse of the manifest
+overflowed the runtime worker.
+
+`camerata_ai_detect::toml_guard` is the check. `toml_depth` measures the nesting in one linear
+pass with a constant call stack (a heap stack of open brackets): how many tables and arrays hold
+the deepest value, each header part, each dotted key part before the last and each inline array or
+table counting one level, comments and strings skipped, and a leading UTF-8 byte order mark
+skipped as the parser skips it (so a header on the first line is still counted). `parse_table` and `from_str` refuse a text
+past `MAX_TOML_NESTING` (32) before the parser sees it (`TomlReadError::TooDeep`). Every level
+counts the same, so 32 levels cost at most about 700 KB of stack, the budget the scan path tests
+prove for a Rust file 32 braces deep; a real `Cargo.toml` or `pyproject.toml` nests five to seven.
+It lives in `camerata-ai-detect`, the lowest crate that parses a scanned repository's TOML, and
+`camerata_checks::extract::nesting` re-exports it beside the other guards.
+
+Every `toml` parse of a scanned repository's file goes through it: stack detection
+(`camerata_ai_detect`: `Cargo.toml`, `pyproject.toml`), the dead code checker's entry points
+(`Cargo.toml`, `pyproject.toml`), `supabase/config.toml`, `.camerata/architecture.toml` and
+`.camerata/checks.toml`, the importer search's crate names (`resolver::cargo_crates`:
+`Cargo.toml`, #1003), the dependency scope (`dep_scope`: `Cargo.toml` and `Cargo.lock`) and the
+runtime audit (`pyproject.toml`, `poetry.lock`, `uv.lock`, `Pipfile`).
+`crates/server/tests/toml_depth_guard_parity.rs` holds those files to it: outside their tests,
+no direct call of the `toml` parser. Each fails closed on a refusal: a manifest that cannot be
+read safely gives no entry points, no AI signal and no declared runtime, makes the
+dependency scope of its lockfile unknown, and is named by the importer search as a manifest it
+could not read ("nested more than 32 levels deep, too deep to read safely",
+`resolver::TOO_DEEP_TO_READ`); a config is a parse error.
+
+The file walk refuses the file by name (`AdmittedSink::admit`): an admitted `.toml` file
+(`files::is_toml_path`) past the limit is not read for the inspection, billed or counted, goes in
+`ExtractedRepo::skipped_too_deep` and is listed under Coverage as "nested more than 32 levels
+deep, too deep to read safely" (`SkipReason::TooDeeplyNested`, `files::too_deep_label`), and in the
+pre-start warning (`over_limit_files`) like a file with a long line. So no parser that reads the
+walk's files sees it. The secret-shaped floor rules still search its text
+(`ExtractedRepo::too_deep_contents`, `audit::audit_long_line_secrets`, pattern checks with no
+parser). The 2 MiB test
+`app_job_stack_tests::a_manifest_nested_past_the_toml_depth_limit_is_listed_not_read_on_two_mib_workers`
+runs a whole app inspection of a repository whose `Cargo.toml` nests 120 inline arrays (inside the
+`toml` crate's own limit, past where it overflows) on 2 MiB runtime workers; the guard's own test
+(`toml_guard::tests`) refuses 100,000 levels on a 2 MiB thread and parses the limit on one.
+
+The limit is proved on the scan path, not only on a fresh thread:
+`app_job_stack_tests::manifests_at_the_toml_depth_limit_are_read_on_two_mib_workers` runs a whole
+app inspection, on 2 MiB runtime workers, of a repository whose `Cargo.toml` and `pyproject.toml`
+each nest exactly 32 inline tables (the costliest shape), and both are read. That rig turns the
+dependency stages off, so
+`runtime_audit::tests::the_runtime_audit_reads_manifests_at_the_toml_depth_limit_on_two_mib_workers`
+runs the runtime audit on a 2 MiB worker over a `pyproject.toml`, `poetry.lock` and `Pipfile` at the
+limit.
+
+**TOML files read from disk by later stages.** The dependency scope reads `Cargo.lock` and the
+`Cargo.toml` files beside it, and the runtime audit reads `pyproject.toml`, `poetry.lock`, `uv.lock`
+and the `Pipfile` beside a Python lockfile, from disk, after the walk. A lockfile is noise to the
+walk, `uv.lock` a type nothing recognizes and `Pipfile` a type not inspected yet, so the walk does
+not admit them. Each is still named when it is too deep, by two channels:
+
+- **The walk** checks the files the stages read that it does not admit
+  (`files::DISK_READ_TOML_FILES`: `Cargo.lock`, `poetry.lock`, `uv.lock`, `Pipfile`) outside noise
+  folders. One past the limit goes in `ExtractedRepo::too_deep_on_disk` and is named with the same
+  reason in the pre-start warning, `camerata count` and Coverage. A `Pipfile` there is no longer
+  listed as a file whose declared versions are checked, which would not be true. A lockfile there
+  is still searched for secrets with the other lockfiles.
+- **The stages** name what they refuse themselves, for the files the walk never names (a
+  lockfile in a vendored or build folder, which osv-scanner is given and the runtime audit walks
+  to): `runtime_audit::detect::Detected::too_deep` (its version files and the siblings it opens,
+  through `SiblingReader::toml_beside`) folded in by `fold_runtime_audit`, and the files
+  `dep_scope::read_index` refuses, named by `settle_dependency_scopes`. Both go through
+  `ScanLedger::record_too_deep_read`, which names a file once (a file already named keeps its
+  row) and moves a file named as versions-only to the too-deep reason.
+
+A refused sibling is never read as absent. `SiblingReader::toml_beside` returns `TomlBeside`
+(`Parsed`, `TooDeep` or `Absent`), and `python_project_lists_django` counts a `pyproject.toml` or
+`Pipfile` refused for its depth as listing Django: the file was not read, so it cannot show that
+Django is not a direct dependency, and the framework beside it stays checked (fail closed; #990
+review round 2). Both siblings are always looked at, so each refused one is named.
+`runtime_audit::tests::a_pipfile_too_deep_to_read_keeps_django_checked` and
+`a_pyproject_too_deep_to_read_keeps_django_checked` hold it, with
+`a_readable_pipfile_without_django_still_excludes_it` as the control.
+
+A stage that does not run reads nothing and names nothing: with the dependency audit turned off,
+only the walk names these files.
 
 ---
 
@@ -10691,8 +10789,9 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     does not parse. A JSON file that would parse without its `//` and `/* */` comments and
     trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
     only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
-    checks' graph and reading it there would change findings; a follow-up); anything else is
-    "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
+    checks' graph and reading it there would change findings; a follow-up); a `Cargo.toml` nested
+    past the TOML depth limit is "nested more than 32 levels deep, too deep to read safely"
+    (`TOO_DEEP_TO_READ`, #990: never handed to the parser); anything else is "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
     "1 file that defines names imports use could not be read, so imports through its names were
     not followed: crates/money/Cargo.toml (does not parse)." (or "N files ... those names ...",
     five paths and then "and N more") before `NOT_FOLLOWED`. A registry or missing `extends` and

@@ -304,7 +304,8 @@ fn python_entry_roots(roots: &mut RootSet, files: &[(String, String)]) {
         if !(path == "pyproject.toml" || path.ends_with("/pyproject.toml")) {
             continue;
         }
-        let Ok(doc) = content.parse::<toml::Table>() else {
+        // Behind the depth check (#990): too deep to parse safely names no entry point.
+        let Ok(doc) = camerata_ai_detect::toml_guard::parse_table(content) else {
             continue;
         };
         let mut targets: Vec<String> = Vec::new();
