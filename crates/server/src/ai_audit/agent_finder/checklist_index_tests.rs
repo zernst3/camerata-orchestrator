@@ -128,14 +128,15 @@ fn with_the_setting_on_checklist_md_has_one_index_line_per_routed_rule() {
     assert_eq!(
         index.lines().collect::<Vec<_>>(),
         [
-            "- ARCH-LAYER-1 | One way to reach the data | When it applies: Code that reads or \
-             writes stored data. It spans two lines. | Stacks: universal, sql | Text: \
-             _camerata/rules/ARCH-LAYER-1.md",
-            "- RUST-ERR-2 | Errors carry their cause | When it applies: Synthetic test-only rule \
-             (RUST-ERR-2). | Stacks: rust | Text: _camerata/rules/RUST-ERR-2.md",
-            "- RUST-MONEY-1 | Money is never a float | When it applies: Code that adds, stores \
-             or compares amounts of money. | Stacks: rust | Text: \
-             _camerata/rules/RUST-MONEY-1.md",
+            "- ARCH-LAYER-1 | One way to reach the data | Stacks: universal, sql | Text: \
+             _camerata/rules/ARCH-LAYER-1.md | When it applies: Code that reads or writes stored \
+             data. It spans two lines.",
+            "- RUST-ERR-2 | Errors carry their cause | Stacks: rust | Text: \
+             _camerata/rules/RUST-ERR-2.md | When it applies: Synthetic test-only rule \
+             (RUST-ERR-2).",
+            "- RUST-MONEY-1 | Money is never a float | Stacks: rust | Text: \
+             _camerata/rules/RUST-MONEY-1.md | When it applies: Code that adds, stores or \
+             compares amounts of money.",
             "- SEC-NOT-IN-CORPUS-1 | SEC-NOT-IN-CORPUS-1 | Text: \
              _camerata/rules/SEC-NOT-IN-CORPUS-1.md",
         ]
@@ -693,4 +694,216 @@ fn when_it_applies_is_shown_only_for_a_real_qualifies_line() {
         "{}",
         line("RUST-MONEY-1")
     );
+}
+
+/// The brief's fail-closed rule (#787): a rule's text the agent asked for and could not get is
+/// reported, never passed over in silence. A read of a rule file this part does not have (a rule
+/// routed to another part, a misspelt id) is listed once, as the room names it; so is one of the
+/// part's own rule files that every read of returned nothing. A read of an own rule file in
+/// another letter case that returned its lines is not listed, and with the index off nothing is.
+#[test]
+fn a_rule_file_the_agent_asked_for_and_did_not_get_is_reported() {
+    let file = ChecklistFile {
+        citations: Vec::new(),
+        answers: vec![
+            not_applicable("ARCH-LAYER-1"),
+            not_applicable("RUST-ERR-2"),
+            answer("RUST-MONEY-1", AnswerKind::Clean),
+            not_applicable("SEC-NOT-IN-CORPUS-1"),
+        ],
+    };
+    let trace = [
+        read(CODE, 3),
+        read(&rule_file("RUST-NOT-HERE-9"), 0),
+        read(&format!("./{}", rule_file("RUST-NOT-HERE-9")), 0),
+        read(&rule_file("RUST-ERR-2"), 0),
+        read(&rule_file("RUST-ERR-2"), 0),
+        read("_camerata/rules/rust-money-1.md", whole("RUST-MONEY-1")),
+        read(&rule_file("ARCH-LAYER-1"), 0),
+        read(&rule_file("ARCH-LAYER-1"), 1),
+    ];
+    let outcome = indexed().check(&file, &[problem()], &trace, &piece_lines());
+    assert_eq!(
+        outcome.rule_files_not_given,
+        [rule_file("RUST-ERR-2"), rule_file("RUST-NOT-HERE-9")]
+    );
+    // The answers are judged as before: the reads that failed decide nothing else.
+    assert!(matches!(
+        state_of(&outcome, "RUST-MONEY-1"),
+        Effective::Clean(_)
+    ));
+    let off = indexed()
+        .with_rule_index(false)
+        .check(&file, &[problem()], &trace, &piece_lines());
+    assert!(off.rule_files_not_given.is_empty(), "{off:?}");
+}
+
+// ── Round 2, must-fixes 1 and 2: no line the command line Read would cut ────────────────────
+
+use super::room::MAX_READ_LINE_CHARS;
+
+/// Made-up words, `n` characters or a little more: no single word near the limit.
+fn long_words(n: usize) -> String {
+    let mut out = String::new();
+    let mut i = 0usize;
+    while out.chars().count() < n {
+        out.push_str(&format!("word{i} é "));
+        i += 1;
+    }
+    out.trim_end().to_string()
+}
+
+/// The longest line of `text`, in characters (the Read tool's measure).
+fn longest_line(text: &str) -> usize {
+    text.lines().map(|l| l.chars().count()).max().unwrap_or(0)
+}
+
+/// The text with each wrap undone: a continuation line joins the line before it with one space.
+fn unwrapped(text: &str) -> String {
+    text.replace("\n  ", " ")
+}
+
+/// A rule whose "When it applies" is longer than one read shows whole (14 shipped corpus rules
+/// are, up to 6,839 characters): its index entry goes on over indented lines, each within the
+/// limit, its file and stacks come before "When it applies" so a long text can never push them
+/// to the end, and the whole text is still there.
+#[test]
+fn an_index_entry_longer_than_one_read_line_is_wrapped_and_keeps_all_its_text() {
+    let when = long_words(2_500);
+    let mut corpus = made_up_corpus();
+    let mut long = camerata_rules::bare_rule("ARCH-LONG-1", "universal");
+    long.title = "A rule with a long scope".into();
+    long.summary = when.clone();
+    corpus.push(long);
+    let mut rules = made_up_rules();
+    rules.push(AuditRule::new("ARCH-LONG-1", "Keep it short."));
+    let list = build(&rules, &corpus, &made_up_piece(), true).with_rule_index(true);
+    let text = list.render();
+    assert!(
+        longest_line(&text) <= MAX_READ_LINE_CHARS,
+        "a line of {} characters",
+        longest_line(&text)
+    );
+    let entry_start = text
+        .lines()
+        .find(|l| l.starts_with("- ARCH-LONG-1 |"))
+        .unwrap_or_else(|| panic!("no index entry for ARCH-LONG-1:\n{text}"));
+    assert!(
+        entry_start.contains("| Text: _camerata/rules/ARCH-LONG-1.md")
+            && entry_start.contains("| Stacks: universal"),
+        "the file and the stacks are on the entry's first line: {entry_start}"
+    );
+    assert!(
+        unwrapped(&text).contains(&format!("When it applies: {when}")),
+        "the whole text is there"
+    );
+}
+
+/// A single word longer than one read line (no space to break at) is split hard, by characters,
+/// never inside a character, and every piece of it is still there in order.
+#[test]
+fn a_single_word_longer_than_one_read_line_is_split_by_characters() {
+    let word: String = "é".repeat(MAX_READ_LINE_CHARS * 2 + 7);
+    let mut corpus = made_up_corpus();
+    let mut long = camerata_rules::bare_rule("ARCH-LONG-1", "universal");
+    long.title = "A rule with one long word".into();
+    long.summary = word.clone();
+    corpus.push(long);
+    let mut rules = made_up_rules();
+    rules.push(AuditRule::new("ARCH-LONG-1", "Keep it short."));
+    let text = build(&rules, &corpus, &made_up_piece(), true)
+        .with_rule_index(true)
+        .render();
+    assert!(
+        longest_line(&text) <= MAX_READ_LINE_CHARS,
+        "a line of {} characters",
+        longest_line(&text)
+    );
+    assert!(
+        text.replace("\n  ", "").contains(&word),
+        "every character of the word is there, in order"
+    );
+}
+
+/// A directive longer than one read line (a project's own rule can be; no shipped rule is) is
+/// wrapped the same way in the whole checklist (the setting off) and in the rule's own file (the
+/// setting on), so neither mode serves a directive the command line Read would cut.
+#[test]
+fn a_directive_longer_than_one_read_line_is_wrapped_in_both_modes() {
+    let directive = long_words(2_600);
+    let rules: Vec<AuditRule> = made_up_rules()
+        .into_iter()
+        .map(|r| {
+            if r.id == "ARCH-LAYER-1" {
+                AuditRule::new("ARCH-LAYER-1", directive.clone())
+            } else {
+                r
+            }
+        })
+        .collect();
+    let whole = build(&rules, &made_up_corpus(), &made_up_piece(), true);
+    let text = whole.render();
+    assert!(
+        longest_line(&text) <= MAX_READ_LINE_CHARS,
+        "the whole checklist has a line of {} characters",
+        longest_line(&text)
+    );
+    assert!(unwrapped(&text).contains(&format!("Directive: {directive}")));
+    let files = whole.with_rule_index(true).rule_files();
+    let (_, file) = files
+        .iter()
+        .find(|(p, _)| p.ends_with("/ARCH-LAYER-1.md"))
+        .expect("the rule's file");
+    assert!(
+        longest_line(file) <= MAX_READ_LINE_CHARS,
+        "the rule file has a line of {} characters",
+        longest_line(file)
+    );
+    assert!(unwrapped(file).contains(&format!("Directive: {directive}")));
+}
+
+/// The command line transport's Read, as `parse_session` records it: a line over the limit is
+/// cut, so the read is split around it and that line is covered by no event. A rule's answer that
+/// needs its text stands only when every line of its file was shown whole; one cut line and the
+/// rule is not completed and asked for again.
+#[test]
+fn a_rule_file_read_with_a_cut_line_is_not_read_whole() {
+    let list = indexed();
+    let path = rule_file("RUST-MONEY-1");
+    let lines = whole("RUST-MONEY-1");
+    let file = ChecklistFile {
+        citations: Vec::new(),
+        answers: vec![answer("RUST-MONEY-1", AnswerKind::Clean)],
+    };
+    let shown = |long: &[usize]| -> Vec<ToolEvent> {
+        let mut cut = std::collections::BTreeMap::new();
+        if !long.is_empty() {
+            cut.insert(path.clone(), long.to_vec());
+        }
+        let mut trace = vec![read(CODE, 3)];
+        trace.extend(super::cli_agent::split_read(
+            path.clone(),
+            1,
+            lines,
+            lines,
+            &cut,
+        ));
+        trace
+    };
+    let whole_read = list.check(&file, &[problem()], &shown(&[]), &piece_lines());
+    assert!(matches!(
+        state_of(&whole_read, "RUST-MONEY-1"),
+        Effective::Clean(_)
+    ));
+    let cut_read = list.check(&file, &[problem()], &shown(&[2]), &piece_lines());
+    assert!(
+        matches!(
+            state_of(&cut_read, "RUST-MONEY-1"),
+            Effective::NotCompleted(_)
+        ),
+        "{cut_read:?}"
+    );
+    assert!(cut_read
+        .unread_rule_files
+        .contains(&"RUST-MONEY-1".to_string()));
 }

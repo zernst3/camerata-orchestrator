@@ -350,6 +350,7 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
                 corpus.as_ref().unwrap_or(&empty),
                 controls.finder_force_pieces,
                 controls.efficiency.applies_to_routing,
+                controls.review.finder_rule_index,
                 &finder_model,
             );
             writeln!(out, " {}:", fact.repo).ok();
