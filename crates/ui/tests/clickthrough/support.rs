@@ -735,15 +735,15 @@ impl Stack {
         let data_dir = data.path().join("seed");
         let state_dir = data.path().join("state");
 
-        let mut seed_command = Command::new(camerata);
+        // No test downloads (#587): every Camerata binary a test starts runs offline. The
+        // shared helper sets the switch, so the command can be built over several statements.
+        let mut seed_command = camerata_test_env::offline_command(camerata);
         if let Some(write) = seed.rules {
             let rules = work.path().join("rules");
             write(&rules);
             seed_command.env("CAMERATA_CORPUS_PATH", &rules);
         }
         let seeded = seed_command
-            // No test downloads (#587): every Camerata binary a test starts runs offline.
-            .env("CAMERATA_OFFLINE", "1")
             .args(["seed-review"])
             .arg(fixture_dir())
             .arg("--data-dir")
