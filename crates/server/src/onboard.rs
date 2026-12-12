@@ -43,7 +43,11 @@ mod symbol_search;
 #[cfg(test)]
 mod binary_types_tests;
 #[cfg(test)]
+mod compiled_types_tests;
+#[cfg(test)]
 mod git_reads_tests;
+#[cfg(test)]
+mod well_known_docs_tests;
 
 // ── Re-exports (keep crate::onboard::X paths stable) ────────────────────────────
 pub use architectural::{arch_violation_to_finding, audit_architectural, ARCH_PREVIEW_TOOL};

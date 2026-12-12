@@ -77,6 +77,8 @@ struct FakeStore {
     posted: RefCell<Vec<NewDecisionReq>>,
     revoked: RefCell<Vec<String>>,
     migrations: RefCell<usize>,
+    /// Keys with a stale decision waiting: the store's record of a post on one replaces it.
+    stale: Vec<String>,
 }
 
 impl FakeStore {
@@ -92,6 +94,7 @@ impl FakeStore {
             posted: RefCell::new(Vec::new()),
             revoked: RefCell::new(Vec::new()),
             migrations: RefCell::new(0),
+            stale: Vec::new(),
         }
     }
 }
@@ -119,7 +122,7 @@ impl DecisionTransport for FakeStore {
         *self.migrated.borrow_mut() = true;
         Ok(())
     }
-    async fn post(&self, req: &NewDecisionReq) -> Result<String, OpError> {
+    async fn post(&self, req: &NewDecisionReq) -> Result<Stored, OpError> {
         if !self.reachable {
             return Err(OpError::Unreachable("down".into()));
         }
@@ -134,7 +137,10 @@ impl DecisionTransport for FakeStore {
         self.decisions
             .borrow_mut()
             .push(record(&id, &req.key, req.state.clone(), &req.reason));
-        Ok(id)
+        Ok(Stored {
+            id,
+            replaced: self.stale.contains(&req.key),
+        })
     }
     async fn revoke(&self, id: &str) -> Result<(), OpError> {
         if !self.reachable {
@@ -565,4 +571,34 @@ fn a_changed_reason_is_stamped_again_and_stamps_survive_the_draft() {
     assert_eq!(posted[0].reason, "second");
     // The bridge learned which run the screen is on from the load.
     assert_eq!(bridge.borrow().run_id(), "insp-2");
+}
+
+// ── what each stored decision replaced (#1007) ─────────────────────────────────────────────
+
+/// A group decision made in the table is posted one site at a time. The outcome names every
+/// site the store recorded and whether its record replaced a stale decision, so the screen can
+/// say how many of them did.
+#[test]
+fn the_outcome_says_which_stored_decisions_replaced_a_stale_one() {
+    let mut store = FakeStore::new(Vec::new());
+    store.stale = vec!["k1".to_string(), "k3".to_string()];
+    let bridge = RefCell::new(DecisionBridge::from_decisions(&[]));
+    let screen = map(&[
+        ("k1", disp(TriageState::Confirmed, "")),
+        ("k2", disp(TriageState::Confirmed, "")),
+        ("k3", disp(TriageState::Confirmed, "")),
+    ]);
+    let out = sync(&bridge, &store, &screen);
+    let mut posted = out.posted.clone();
+    posted.sort();
+    assert_eq!(
+        posted,
+        vec![
+            ("k1".to_string(), true),
+            ("k2".to_string(), false),
+            ("k3".to_string(), true),
+        ]
+    );
+    // A pass with nothing to store names nothing.
+    assert!(sync(&bridge, &store, &screen).posted.is_empty());
 }
