@@ -510,3 +510,15 @@ pub fn rules_with_framework_claim_words(
     found.sort();
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::sentences_of;
+
+    #[test]
+    fn the_last_sentence_is_not_followed_by_an_empty_one() {
+        assert_eq!(sentences_of("It is. Done."), vec![(0, 6), (6, 12)]);
+        assert_eq!(sentences_of("It is. Done"), vec![(0, 6), (6, 11)]);
+        assert_eq!(sentences_of(""), Vec::<(usize, usize)>::new());
+    }
+}

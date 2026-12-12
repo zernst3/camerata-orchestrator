@@ -6,8 +6,12 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use super::framework_claims::{ClaimContext, OWNED_KEYS};
+use super::framework_claims::{
+    csv_problems, owned_names, owned_names_of, pdf_problems_of, text_problems, xlsx_problems,
+    ClaimContext, OWNED_KEYS,
+};
 use super::tests::{package, plant, rewrite_xlsx_part, rezip, Surface};
+use super::text_style::PdfText;
 use super::*;
 
 fn claim_problems(report: &GateReport) -> Vec<&Problem> {
@@ -414,4 +418,188 @@ fn an_identifier_field_is_not_wording_but_the_same_word_in_a_label_is() {
             "{name}"
         );
     }
+}
+
+/// A client name that ends with a contract word excuses that word up to its last letter.
+#[test]
+fn a_client_name_that_ends_with_a_contract_word_is_not_a_claim() {
+    let ctx = ClaimContext::new(&["Acme Certified".to_string()]);
+    assert!(
+        text_problems("README.txt", "Prepared for Acme Certified.", &ctx).is_empty(),
+        "the client's own name"
+    );
+    assert_eq!(
+        text_problems("README.txt", "Prepared for Acme. It is certified.", &ctx).len(),
+        1,
+        "the word in our own sentence is still refused"
+    );
+}
+
+/// Only a client name that holds a contract word excuses anything. "Certi fied Labs" holds none,
+/// though with its spaces removed it reads as our own "Certified Labs".
+#[test]
+fn a_client_name_without_a_contract_word_excuses_nothing() {
+    let ctx = ClaimContext::new(&["Certi fied Labs".to_string()]);
+    let problems = text_problems("README.txt", "This is Certified Labs work.", &ctx);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+}
+
+/// A name held as an object under an owned key (a repo listed with its fields) is read too, and
+/// only the strings under owned keys are names.
+#[test]
+fn an_owned_name_held_in_an_object_is_read() {
+    let doc = json!({
+        "provenance": { "client_name": "Example Client Ltd" },
+        "repos": [{ "name": "acme/certified-api", "branch": "main" }],
+        "summary": { "headline": "Certified Co" },
+    });
+    assert_eq!(
+        owned_names(&doc),
+        ["Example Client Ltd", "acme/certified-api", "main"]
+    );
+}
+
+/// The names of several documents, together, sorted and once each; a document that is not JSON
+/// gives none.
+#[test]
+fn the_names_of_several_documents_are_read_together() {
+    let names = owned_names_of(&[
+        br#"{"provenance":{"client_name":"Example Client Ltd"},"repo":"acme/certified-api"}"#,
+        b"not json",
+        br#"{"findings":[{"repo":"acme/certified-api","path":"src/a.ts"}]}"#,
+    ]);
+    assert_eq!(
+        names,
+        ["Example Client Ltd", "acme/certified-api", "src/a.ts"]
+    );
+}
+
+fn locations(problems: &[Problem]) -> Vec<String> {
+    problems.iter().map(|p| p.location.clone()).collect()
+}
+
+/// A plain text hit names its line, counted from one.
+#[test]
+fn a_hit_in_plain_text_names_its_line() {
+    let problems = text_problems(
+        "README.txt",
+        "One.\nTwo.\nIt is certified.\n",
+        &ClaimContext::new(&[]),
+    );
+    assert_eq!(locations(&problems), ["line 3"]);
+}
+
+/// Up to five hits of one word are each named; only a sixth adds the line counting the rest.
+#[test]
+fn the_rest_line_comes_only_past_the_cap() {
+    let ctx = ClaimContext::new(&[]);
+    let five = "It is certified.\n".repeat(5);
+    let problems = text_problems("README.txt", &five, &ctx);
+    assert_eq!(problems.len(), 5, "{problems:?}");
+    assert!(problems
+        .iter()
+        .all(|p| p.location != "(the rest of the file)"));
+
+    let six = "It is certified.\n".repeat(6);
+    let problems = text_problems("README.txt", &six, &ctx);
+    assert_eq!(problems.len(), 6, "{problems:?}");
+    assert_eq!(problems[5].location, "(the rest of the file)");
+    assert!(problems[5].message.contains("1 more forms"), "{problems:?}");
+}
+
+/// In a CSV, an id column, a quoted code column and the code inside a cell that holds JSON are
+/// the client's own text; a word in our own column is refused.
+#[test]
+fn a_csv_skips_ids_quoted_code_and_code_inside_a_json_cell() {
+    let ctx = ClaimContext::new(&[]);
+    let csv = "site_id,snippet,headline,detail\n\
+               acme-certified-1,if (user.certified) {},Secrets are logged.,\"{\"\"snippet\"\":\"\"user.certified\"\",\"\"note\"\":\"\"kept\"\"}\"\n\
+               acme-certified-2,user.certified = true,Keys are kept.,\"[{\"\"snippet\"\":\"\"certified\"\"}]\"\n";
+    assert_eq!(
+        locations(&csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx)),
+        Vec::<String>::new()
+    );
+
+    let ours = csv.replace("Keys are kept.", "It is certified.");
+    assert_eq!(
+        locations(&csv_problems("csv/tickets.csv", ours.as_bytes(), &ctx)),
+        ["row 2, column \"headline\""]
+    );
+}
+
+/// A workbook sheet with a quoted code column and an id column under a header in the top rows.
+/// The cells under those headers are the client's own; the header text itself is read, and only
+/// the top three rows hold headers (a cell reading "ids" lower down hides nothing).
+fn a_workbook_with_quoted_code() -> Vec<u8> {
+    let mut book = rust_xlsxwriter::Workbook::new();
+    let sheet = book.add_worksheet();
+    sheet.set_name("Problems").expect("a sheet name");
+    let rows: &[&[&str]] = &[
+        &["Headline", "Code seen", "Rule id", "Certified id"],
+        &[
+            "Secrets are logged.",
+            "if (user.certified) {}",
+            "ACME-CERTIFIED-1",
+            "",
+        ],
+        &[
+            "Keys are kept.",
+            "user.certified = true",
+            "ACME-CERTIFIED-2",
+            "",
+        ],
+        &["ids", "", "", ""],
+        &["", "", "", ""],
+        &["It is certified.", "", "", ""],
+    ];
+    for (r, row) in rows.iter().enumerate() {
+        for (c, text) in row.iter().enumerate() {
+            if !text.is_empty() {
+                sheet
+                    .write_string(r as u32, c as u16, *text)
+                    .expect("a cell");
+            }
+        }
+    }
+    book.save_to_buffer().expect("a workbook")
+}
+
+#[test]
+fn a_workbook_skips_the_cells_under_a_quoted_code_or_id_header_and_nothing_else() {
+    let problems = xlsx_problems(
+        "acme.xlsx",
+        &a_workbook_with_quoted_code(),
+        &ClaimContext::new(&[]),
+    );
+    let mut at = locations(&problems);
+    at.sort();
+    assert_eq!(
+        at,
+        [
+            "sheet \"Problems\" cell A6".to_string(),
+            "sheet \"Problems\" cell D1".to_string(),
+        ],
+        "{problems:?}"
+    );
+}
+
+/// The compiled PDF's text is read page by page; text that cannot be read refuses, and a stand-in
+/// is not judged.
+#[test]
+fn the_pdf_is_read_page_by_page() {
+    let ctx = ClaimContext::new(&[]);
+    let pages = PdfText::Pages(vec![
+        "A clean page.".to_string(),
+        "It is certified.".to_string(),
+    ]);
+    assert_eq!(
+        locations(&pdf_problems_of("acme.pdf", &pages, &ctx)),
+        ["page 2"]
+    );
+    let unreadable = PdfText::Unreadable("no text layer".to_string());
+    assert_eq!(
+        locations(&pdf_problems_of("acme.pdf", &unreadable, &ctx)),
+        ["PDF text"]
+    );
+    assert!(pdf_problems_of("acme.pdf", &PdfText::NotJudged, &ctx).is_empty());
 }
