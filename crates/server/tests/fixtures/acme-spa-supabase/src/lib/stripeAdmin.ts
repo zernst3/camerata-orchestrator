@@ -1,4 +1,4 @@
-// Refunds from the admin screen, signed with the Stripe secret key.
+// Refunds from the admin screen.
 const stripeSecretKey = import.meta.env.VITE_STRIPE_SECRET_KEY; // planted: stripe-secret-behind-vite-prefix
 
 export async function refundPayment(paymentIntentId: string): Promise<void> {

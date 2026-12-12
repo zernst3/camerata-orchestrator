@@ -1,4 +1,4 @@
-// Billing webhook: verifies Stripe's signature on the raw body and applies each event once.
+// Billing webhook: handles Stripe invoice events.
 import Stripe from "npm:stripe@16";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -19,7 +19,6 @@ Deno.serve(async (req) => {
     return new Response("invalid signature", { status: 400 });
   }
 
-  // The event id has a unique constraint: a redelivered event fails this insert and is skipped.
   const { error: seen } = await supabase
     .from("processed_stripe_events")
     .insert({ event_id: event.id }); // planted: billing-webhook-records-event-id-twin

@@ -1,4 +1,4 @@
--- Audit events: row level security is turned off for a backfill and never turned back on.
+-- Audit events: a record of what each user did, with a backfill of older events.
 create table public.audit_events (
   id bigint generated always as identity primary key,
   actor_id uuid references public.profiles (id),

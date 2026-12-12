@@ -1,4 +1,4 @@
-// Weekly digest: the same report, with the key read from the function's environment.
+// Weekly digest: invoice totals per customer.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!; // planted: weekly-digest-key-from-environment-twin

@@ -1,7 +1,9 @@
 id = "stripe-webhook-applies-every-delivery"
 issue = 853
+claim = "each-webhook-event-applied-once"
 rule_id = "ARCH-WEBHOOK-EVENT-DEDUP-1"
 file = "supabase/functions/stripe-webhook/index.ts"
 marker = "planted: stripe-webhook-applies-every-delivery"
 expect = "finding"
 found_by = "finder"
+why = "The Stripe webhook applies every delivery it receives, so a redelivered event is applied twice."

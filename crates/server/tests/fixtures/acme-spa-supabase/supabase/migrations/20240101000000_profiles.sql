@@ -1,4 +1,4 @@
--- Profiles: one row per signed-in user. The clean twin of the RLS checks.
+-- Profiles: one row per signed-in user.
 create table public.profiles ( -- planted: profiles-rls-never-disabled-twin
   id uuid primary key references auth.users (id) on delete cascade,
   display_name text not null,

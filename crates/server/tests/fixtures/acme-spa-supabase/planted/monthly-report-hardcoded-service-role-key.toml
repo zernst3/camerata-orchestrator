@@ -1,7 +1,9 @@
 id = "monthly-report-hardcoded-service-role-key"
 issue = 853
+claim = "no-hardcoded-credentials"
 rule_id = "SEC-NO-HARDCODED-SECRETS-1"
 file = "supabase/functions/monthly-report/index.ts"
 marker = "planted: monthly-report-hardcoded-service-role-key"
 expect = "finding"
 found_by = "deterministic"
+why = "The monthly report pastes the service role key into its code instead of reading it from the environment."

@@ -1,7 +1,9 @@
 id = "billing-webhook-verifies-signature-twin"
 issue = 853
+claim = "webhook-verifies-the-signature"
 rule_id = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
 file = "supabase/functions/billing-webhook/index.ts"
 marker = "planted: billing-webhook-verifies-signature-twin"
 expect = "no finding"
 found_by = "finder"
+why = "The billing webhook verifies Stripe's signature on the raw body with constructEventAsync before it trusts the event."

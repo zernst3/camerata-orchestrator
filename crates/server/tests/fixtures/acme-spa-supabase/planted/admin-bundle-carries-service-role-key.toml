@@ -1,0 +1,10 @@
+id = "admin-bundle-carries-service-role-key"
+issue = 853
+claim = "secrets-in-files-it-does-not-read"
+rule_id = "SEC-NO-HARDCODED-SECRETS-1"
+file = "public/assets/admin-tools-5d1f0a.min.js"
+marker = "planted: admin-bundle-carries-service-role-key"
+expect = "finding"
+found_by = "deterministic"
+pruned = true
+why = "A build baked the service role key into a minified bundle. The inspection does not read minified bundles, so only the secret search over files it does not read can find the key."

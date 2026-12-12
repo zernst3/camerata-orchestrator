@@ -1,7 +1,9 @@
 id = "profiles-owner-predicate-twin"
 issue = 853
+claim = "no-policy-waves-everyone-through"
 rule_id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
 file = "supabase/migrations/20240101000000_profiles.sql"
 marker = "planted: profiles-owner-predicate-twin"
 expect = "no finding"
 found_by = "finder"
+why = "The profiles policies compare the row's owner with auth.uid(), so each user reaches only their own row."

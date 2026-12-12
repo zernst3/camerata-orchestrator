@@ -1,7 +1,9 @@
 id = "stripe-webhook-trusts-unsigned-body"
 issue = 853
+claim = "webhook-verifies-the-signature"
 rule_id = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
 file = "supabase/functions/stripe-webhook/index.ts"
 marker = "planted: stripe-webhook-trusts-unsigned-body"
 expect = "finding"
 found_by = "finder"
+why = "The Stripe webhook parses the request body as JSON and never checks Stripe's signature, so anyone can post a made-up event."

@@ -1,4 +1,4 @@
--- Redeeming credits: a privileged function that only ever touches the caller's own balance.
+-- Redeeming credits: the function that spends from a balance.
 create or replace function public.redeem_credits(p_amount integer) -- planted: redeem-credits-definer-checks-caller-twin
 returns void
 language plpgsql

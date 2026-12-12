@@ -1,5 +1,4 @@
--- Coupons: a policy is written, but row level security is never turned on, so the policy does
--- nothing.
+-- Coupons: discount codes customers enter at checkout.
 create table public.coupons ( -- planted: coupons-policy-without-rls
   code text primary key,
   percent_off integer not null check (percent_off between 1 and 100),

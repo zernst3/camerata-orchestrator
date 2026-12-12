@@ -1,7 +1,9 @@
 id = "order-checkout-prices-on-server-twin"
 issue = 853
+claim = "amount-computed-on-the-server"
 rule_id = "ARCH-SERVER-COMPUTED-AMOUNT-1"
 file = "supabase/functions/create-order-checkout/index.ts"
 marker = "planted: order-checkout-prices-on-server-twin"
 expect = "no finding"
 found_by = "finder"
+why = "The order checkout takes a product and a quantity from the browser and reads the price from the products table."

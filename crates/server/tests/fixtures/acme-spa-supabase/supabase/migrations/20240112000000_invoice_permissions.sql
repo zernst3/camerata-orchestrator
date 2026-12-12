@@ -1,4 +1,4 @@
--- The invoice list carries the permissions the server computed for the caller.
+-- The invoice list for the signed-in user.
 create or replace function public.my_invoices_with_permissions()
 returns table (id uuid, amount_cents integer, status text, can_void boolean)
 language sql

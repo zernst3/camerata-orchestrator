@@ -1,4 +1,4 @@
-// Asks the model provider straight from the browser, with the visitor's pasted key.
+// Asks the assistant a question.
 export async function askAssistant(question: string, apiKey: string): Promise<string> {
   const response = await fetch("https://api.openai.com/v1/chat/completions", { // planted: browser-calls-model-provider
     method: "POST",

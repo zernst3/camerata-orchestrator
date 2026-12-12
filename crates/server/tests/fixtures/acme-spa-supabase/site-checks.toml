@@ -1,0 +1,126 @@
+# The checks the site's app-builder page names, one entry per page sentence, in the page's
+# order, and the rule ids each sentence maps to. The proof tests read their check list from this
+# file (crates/server/tests/acme_spa_supabase_proof/key.rs), and every entry must have a planted
+# case and a twin in planted/ that name it.
+#
+# When the page changes, this file changes in the same week.
+#
+# `words` is the sentence as the page words it. `words_from` says where the words were taken:
+#   "page"   the page's own sentence, quoted by the reviewer who read the page
+#   "issue"  the check as issue #853's table words it (the page's exact sentence is still to be
+#            pasted in)
+#   "review" the round 1 review's description of a page section (the exact sentence is still to
+#            be pasted in)
+# `on_page = false` marks a check the fixture proves before the page names it.
+
+page = "the site's app-builder page"
+read_at = "site commit 3f5b539 of 2026-12-11, as read for the round 1 review of PR 1072"
+
+[[claim]]
+id = "rls-on-every-exposed-table"
+words = "RLS on for every exposed table"
+words_from = "issue"
+on_page = true
+rules = [
+  "SUPABASE-RLS-ENABLED-1",
+  "SUPABASE-RLS-POLICY-DISABLED-1",
+  "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
+]
+
+[[claim]]
+id = "no-policy-waves-everyone-through"
+words = "No policy waves everyone through"
+words_from = "issue"
+on_page = true
+rules = ["SUPABASE-RLS-PERMISSIVE-TRUE-1"]
+
+[[claim]]
+id = "no-policy-trusts-user-editable-metadata"
+words = "No policy trusts user-editable metadata"
+words_from = "issue"
+on_page = true
+rules = ["SUPABASE-RLS-USER-METADATA-1"]
+
+[[claim]]
+id = "views-keep-base-table-rules"
+words = "Views keep base-table rules"
+words_from = "issue"
+on_page = true
+rules = ["SUPABASE-RLS-VIEW-INVOKER-1"]
+
+[[claim]]
+id = "privileged-functions-check-the-caller"
+words = "Privileged writing functions check the caller"
+words_from = "issue"
+on_page = true
+rules = ["SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"]
+
+[[claim]]
+id = "no-secret-behind-public-prefix"
+words = "No secret behind VITE_"
+words_from = "issue"
+on_page = true
+rules = ["JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"]
+
+[[claim]]
+id = "service-role-key-never-in-browser-code"
+words = "Service role key never in browser code"
+words_from = "issue"
+on_page = true
+rules = ["SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"]
+
+[[claim]]
+id = "no-hardcoded-credentials"
+words = "No hardcoded credentials"
+words_from = "issue"
+on_page = true
+rules = ["SEC-NO-HARDCODED-SECRETS-1"]
+
+[[claim]]
+id = "secrets-in-files-it-does-not-read"
+words = "It also searches the files it doesn't read, such as lockfiles and generated code, for leaked secrets."
+words_from = "page"
+on_page = true
+rules = ["SEC-NO-HARDCODED-SECRETS-1"]
+
+[[claim]]
+id = "rules-set-in-the-dashboard"
+words = "Rules set in the Supabase dashboard: the inspection reads an export of the database's structure and rules."
+words_from = "review"
+on_page = true
+rules = ["SUPABASE-RLS-ENABLED-1"]
+
+[[claim]]
+id = "webhook-verifies-the-signature"
+words = "Webhook verifies the signature (Deno)"
+words_from = "issue"
+on_page = true
+rules = ["ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"]
+
+[[claim]]
+id = "each-webhook-event-applied-once"
+words = "Each webhook event applied once (Deno)"
+words_from = "issue"
+on_page = true
+rules = ["ARCH-WEBHOOK-EVENT-DEDUP-1"]
+
+[[claim]]
+id = "amount-computed-on-the-server"
+words = "Amount computed on the server (Deno)"
+words_from = "issue"
+on_page = true
+rules = ["ARCH-SERVER-COMPUTED-AMOUNT-1"]
+
+[[claim]]
+id = "permission-decisions-not-only-in-the-ui"
+words = "Permission decisions not only in the UI"
+words_from = "issue"
+on_page = true
+rules = ["ARCH-SERVER-AUTHZ-1"]
+
+[[claim]]
+id = "no-ai-provider-call-from-the-browser"
+words = "No AI provider call from the browser"
+words_from = "issue"
+on_page = false
+rules = ["AI-APP-NO-BROWSER-PROVIDER-CALLS-1"]

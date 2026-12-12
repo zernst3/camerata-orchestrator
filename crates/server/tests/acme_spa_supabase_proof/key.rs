@@ -6,31 +6,59 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-/// The checks the site's page names (#853's table), in the table's order. A check added to the
-/// page is added here, with its planted case and its twin in the key.
-pub const SITE_CHECKS: [&str; 15] = [
-    "SUPABASE-RLS-ENABLED-1",
-    "SUPABASE-RLS-POLICY-DISABLED-1",
-    "SUPABASE-RLS-DISABLED-NOT-RESTORED-1",
-    "SUPABASE-RLS-PERMISSIVE-TRUE-1",
-    "SUPABASE-RLS-USER-METADATA-1",
-    "SUPABASE-RLS-VIEW-INVOKER-1",
-    "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1",
-    "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1",
-    "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1",
-    "SEC-NO-HARDCODED-SECRETS-1",
-    "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1",
-    "ARCH-WEBHOOK-EVENT-DEDUP-1",
-    "ARCH-SERVER-COMPUTED-AMOUNT-1",
-    "ARCH-SERVER-AUTHZ-1",
-    "AI-APP-NO-BROWSER-PROVIDER-CALLS-1",
-];
+/// The page's check list: `site-checks.toml` in the fixture, one entry per page sentence.
+pub const SITE_CHECKS_FILE: &str = "site-checks.toml";
+
+/// The check list the site's page makes, as `site-checks.toml` holds it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SiteChecks {
+    /// The page the sentences come from.
+    pub page: String,
+    /// When (the site commit and date) the page was read.
+    pub read_at: String,
+    pub claim: Vec<SiteClaim>,
+}
+
+/// One sentence of the page and the rule ids it maps to.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SiteClaim {
+    pub id: String,
+    /// The sentence as the page words it.
+    pub words: String,
+    /// Where `words` was taken: "page", "issue" or "review" (see the file's header).
+    pub words_from: String,
+    /// False for a check the fixture proves before the page names it.
+    pub on_page: bool,
+    pub rules: Vec<String>,
+}
+
+/// The page's check list, read from the fixture.
+pub fn site_checks() -> SiteChecks {
+    let path = fixture_root().join(SITE_CHECKS_FILE);
+    let text = std::fs::read_to_string(&path).unwrap();
+    toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// Every rule id the page's check list maps to, each once, in the file's order.
+pub fn site_check_rules() -> Vec<String> {
+    let mut rules: Vec<String> = Vec::new();
+    for claim in site_checks().claim {
+        for rule in claim.rules {
+            if !rules.contains(&rule) {
+                rules.push(rule);
+            }
+        }
+    }
+    rules
+}
 
 /// The repository name every module inspects the app under.
 pub const SPEC: &str = "acme/acme-spa-supabase";
 
 /// The template token the hardcoded key case carries in place of a key.
-const KEY_TOKEN: &str = "{{SERVICE_ROLE_JWT}}";
+pub const KEY_TOKEN: &str = "{{SERVICE_ROLE_JWT}}";
 
 /// One planted case: one file under `planted/`, named after its `id`.
 #[derive(Debug, Clone, Deserialize)]
@@ -38,7 +66,9 @@ const KEY_TOKEN: &str = "{{SERVICE_ROLE_JWT}}";
 pub struct PlantedCase {
     pub id: String,
     pub issue: u32,
-    /// The site check the case is for.
+    /// The entry of `site-checks.toml` the case proves.
+    pub claim: String,
+    /// The rule the case is for: one of its claim's rules.
     pub rule_id: String,
     /// The source file, relative to the app root.
     pub file: String,
@@ -47,6 +77,13 @@ pub struct PlantedCase {
     pub expect: Expect,
     /// Which part of the inspection must find the planted defect.
     pub found_by: FoundBy,
+    /// Why the line is a defect, or why the twin is clean. Kept here, never in the app, so the
+    /// app's own text never tells a model the answer.
+    pub why: String,
+    /// The file is one the inspection does not read (a lockfile, generated code): only the
+    /// secret search reaches it, and no model is ever sent it.
+    #[serde(default)]
+    pub pruned: bool,
 }
 
 /// What the inspection must produce for a planted case.
@@ -126,10 +163,11 @@ pub fn marker_line(case: &PlantedCase) -> usize {
         .unwrap_or_else(|| panic!("{}: marker not found in {}", case.id, case.file))
 }
 
-/// Whether a path of the fixture is part of the app (not its key, its recordings or its README).
+/// Whether a path of the fixture is part of the app (not its key, its check list, its recordings
+/// or its README).
 fn is_app_path(rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or(rel);
-    !(rel == "README.md" || top == "planted" || top == "recorded")
+    !(rel == "README.md" || rel == SITE_CHECKS_FILE || top == "planted" || top == "recorded")
 }
 
 /// The made-up service-role JWT the hardcoded key case carries once staged. Built at runtime,
@@ -199,6 +237,25 @@ pub fn staged_app() -> tempfile::TempDir {
     dir
 }
 
+/// Every file of a staged app, relative to its root, in path order.
+pub fn staged_files(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_string_lossy();
+                out.push(rel.replace('\\', "/"));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
 /// The (spec, folder) pair the inspection entry points take.
 pub fn sources(dir: &Path) -> Vec<(String, PathBuf)> {
     vec![(SPEC.to_string(), dir.to_path_buf())]
@@ -231,43 +288,93 @@ fn every_planted_case_points_at_its_marker_line() {
     }
 }
 
-/// Every check the page names has a planted defect and a twin in a file of its own, and the
-/// key plants nothing for a check the page does not name.
+/// The check list is well formed: it names its page and when it was read, every entry has an id
+/// of its own, words and rules, the words come from a known source, and the one check the page
+/// does not name yet (the AI provider check, #853's "after it reaches main") is marked so.
+#[test]
+fn the_site_check_list_names_its_page_and_marks_what_the_page_does_not_say() {
+    let checks = site_checks();
+    assert!(!checks.page.trim().is_empty());
+    assert!(!checks.read_at.trim().is_empty());
+    let mut ids = std::collections::BTreeSet::new();
+    for claim in &checks.claim {
+        assert!(ids.insert(claim.id.clone()), "{} is listed twice", claim.id);
+        assert!(!claim.words.trim().is_empty(), "{}", claim.id);
+        assert!(!claim.rules.is_empty(), "{} maps to no rule", claim.id);
+        assert!(
+            ["page", "issue", "review"].contains(&claim.words_from.as_str()),
+            "{}: words_from {:?}",
+            claim.id,
+            claim.words_from
+        );
+    }
+    let off_page: Vec<&str> = checks
+        .claim
+        .iter()
+        .filter(|c| !c.on_page)
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(off_page, ["no-ai-provider-call-from-the-browser"]);
+}
+
+/// Every entry of the page's check list has, for each of its rules, a planted defect and a twin
+/// in a file of its own, and the key plants nothing the list does not name.
 #[test]
 fn every_site_check_has_a_planted_case_and_a_twin() {
     let cases = planted_cases();
-    for rule in SITE_CHECKS {
-        let of_rule: Vec<&PlantedCase> = cases.iter().filter(|c| c.rule_id == rule).collect();
-        let planted: Vec<&&PlantedCase> = of_rule
-            .iter()
-            .filter(|c| c.expect == Expect::Finding)
-            .collect();
-        let twins: Vec<&&PlantedCase> = of_rule
-            .iter()
-            .filter(|c| c.expect == Expect::NoFinding)
-            .collect();
-        assert!(!planted.is_empty(), "{rule} has no planted case");
-        assert!(!twins.is_empty(), "{rule} has no twin");
-        for twin in &twins {
-            assert!(
-                planted.iter().all(|p| p.file != twin.file),
-                "{rule}: the twin {} shares its file with a planted case",
-                twin.id
-            );
-            assert!(
-                planted.iter().all(|p| p.found_by == twin.found_by),
-                "{rule}: the twin {} names another part of the inspection",
-                twin.id
-            );
+    let checks = site_checks();
+    let mut missing = Vec::new();
+    for claim in &checks.claim {
+        for rule in &claim.rules {
+            let of_rule: Vec<&PlantedCase> = cases
+                .iter()
+                .filter(|c| c.claim == claim.id && &c.rule_id == rule)
+                .collect();
+            let planted: Vec<&&PlantedCase> = of_rule
+                .iter()
+                .filter(|c| c.expect == Expect::Finding)
+                .collect();
+            let twins: Vec<&&PlantedCase> = of_rule
+                .iter()
+                .filter(|c| c.expect == Expect::NoFinding)
+                .collect();
+            if planted.is_empty() {
+                missing.push(format!("{} ({rule}) has no planted case", claim.id));
+            }
+            if twins.is_empty() {
+                missing.push(format!("{} ({rule}) has no twin", claim.id));
+            }
+            for twin in &twins {
+                assert!(
+                    planted.iter().all(|p| p.file != twin.file),
+                    "{rule}: the twin {} shares its file with a planted case",
+                    twin.id
+                );
+                assert!(
+                    planted
+                        .iter()
+                        .all(|p| p.found_by == twin.found_by && p.pruned == twin.pruned),
+                    "{rule}: the twin {} names another part of the inspection",
+                    twin.id
+                );
+            }
         }
     }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
     for case in &cases {
+        let claim = checks
+            .claim
+            .iter()
+            .find(|c| c.id == case.claim)
+            .unwrap_or_else(|| panic!("{}: {} is not in the check list", case.id, case.claim));
         assert!(
-            SITE_CHECKS.contains(&case.rule_id.as_str()),
-            "{}: {} is not a check the site names",
+            claim.rules.contains(&case.rule_id),
+            "{}: {} is not a rule of {}",
             case.id,
-            case.rule_id
+            case.rule_id,
+            claim.id
         );
+        assert!(!case.why.trim().is_empty(), "{}: no why", case.id);
     }
 }
 
@@ -280,6 +387,23 @@ fn the_staged_app_holds_the_key_value_and_not_the_key() {
     assert!(!dir.path().join("planted").exists());
     assert!(!dir.path().join("recorded").exists());
     assert!(!dir.path().join("README.md").exists());
+    assert!(!dir.path().join(SITE_CHECKS_FILE).exists());
+    // No staged file names the key's words: a model reading the app must not be told which file
+    // is planted and which is the clean twin.
+    let mut tells = Vec::new();
+    for rel in staged_files(dir.path()) {
+        let text = std::fs::read_to_string(dir.path().join(&rel)).unwrap();
+        for (i, line) in text.lines().enumerate() {
+            let lower = line.to_lowercase();
+            if lower.contains("twin") || lower.contains("planted") {
+                tells.push(format!("{rel}:{}", i + 1));
+            }
+        }
+    }
+    assert!(
+        tells.is_empty(),
+        "the staged app tells the answer at: {tells:?}"
+    );
     let report = std::fs::read_to_string(
         dir.path()
             .join("supabase/functions/monthly-report/index.ts"),

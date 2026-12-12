@@ -1,7 +1,9 @@
 id = "assistant-provider-call-on-server-twin"
 issue = 853
+claim = "no-ai-provider-call-from-the-browser"
 rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
 file = "supabase/functions/assistant/index.ts"
 marker = "planted: assistant-provider-call-on-server-twin"
 expect = "no finding"
 found_by = "deterministic"
+why = "The browser asks the app's own edge function, and only that function calls the model provider."

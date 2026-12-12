@@ -2,7 +2,7 @@
 //! phase-one entry point (`onboard::scan_repos`), with no model call. The proposal that follows
 //! suggests every site check for the app, so each is on by default.
 
-use super::key::{sources, staged_app, SITE_CHECKS, SPEC};
+use super::key::{site_check_rules, sources, staged_app, SPEC};
 use camerata_server::onboard::{self, propose::domains_for_stack, scope::ScanScope};
 
 /// The domains #853 names for React plus `@supabase/`, and `ai-app` for the browser provider
@@ -86,7 +86,8 @@ async fn every_site_check_is_suggested_for_the_app_and_on_by_default() {
     let (corpus, errors) =
         camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
     assert!(errors.is_empty(), "the rule library loads: {errors:?}");
-    for id in SITE_CHECKS {
+    for id in site_check_rules() {
+        let id = id.as_str();
         let rule = corpus
             .get_by_id(id)
             .unwrap_or_else(|| panic!("{id} is not in the rule library"));

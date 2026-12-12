@@ -1,4 +1,4 @@
-// Order checkout: the client names a product and a quantity; the price comes from our own table.
+// Order checkout: starts a Stripe Checkout session for a product order.
 import Stripe from "npm:stripe@16";
 import { createClient } from "npm:@supabase/supabase-js@2";
 

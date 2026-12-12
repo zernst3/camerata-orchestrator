@@ -3,8 +3,8 @@
 //! with Deno edge functions, and none fires on its clean twin.
 //!
 //! The site's page about apps made with an AI app builder names a list of checks. Claims lead and
-//! the code follows, so this file pins that list ([`key::SITE_CHECKS`]) to a committed, made-up
-//! app (`tests/fixtures/acme-spa-supabase`) whose key (`planted/`, one TOML file per planted case)
+//! the code follows, so this file pins that list (`site-checks.toml` in the fixture, one entry per page
+//! sentence, read by [`key::site_checks`]) to a committed, made-up app (`tests/fixtures/acme-spa-supabase`) whose key (`planted/`, one TOML file per planted case)
 //! plants one defect per check and a clean twin for each. A check that stops firing, stops being
 //! proposed or stops reaching its file breaks the build here.
 //!

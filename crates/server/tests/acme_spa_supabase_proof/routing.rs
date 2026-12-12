@@ -4,6 +4,10 @@
 //! files the inspection's reader admits. A check that names a candidate locator is shown only
 //! the located sites, so the locator must also find a site that covers the case's line: a site
 //! it misses is a line the model never sees.
+//!
+//! A case in a file the inspection does not read (`pruned` in the key: a lockfile, generated
+//! code) is the other way round: the reader must leave the file out, so no check is ever sent
+//! it, and only the secret search reaches it ([`super::deterministic`] proves that half).
 
 use super::key::{marker_line, planted_cases, staged_app, PlantedCase};
 use camerata_checks::candidates::{locate, FileCandidates};
@@ -37,6 +41,15 @@ async fn every_case_file_reaches_its_check() {
     assert!(errors.is_empty(), "the rule library loads: {errors:?}");
     let files = admitted_files();
     for case in planted_cases() {
+        if case.pruned {
+            assert!(
+                files.iter().all(|(p, _)| p != &case.file),
+                "{}: {} is marked as not read, but the inspection reads it",
+                case.id,
+                case.file
+            );
+            continue;
+        }
         assert!(
             files.iter().any(|(p, _)| p == &case.file),
             "{}: the inspection does not read {}",
@@ -63,7 +76,7 @@ async fn a_check_with_a_locator_is_shown_each_case_line() {
     assert!(errors.is_empty(), "the rule library loads: {errors:?}");
     let files = admitted_files();
     let mut located = 0;
-    for case in planted_cases() {
+    for case in planted_cases().into_iter().filter(|c| !c.pruned) {
         let rule = routed_rule(&case, &corpus);
         let Some(candidates) = rule.candidates else {
             continue;

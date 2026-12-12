@@ -1,6 +1,6 @@
 import { supabase } from "../lib/supabase";
 
-// Each invoice arrives with the permissions the server computed for this user.
+// One row of the invoice list.
 export type InvoiceWithPermissions = {
   id: string;
   amount_cents: number;

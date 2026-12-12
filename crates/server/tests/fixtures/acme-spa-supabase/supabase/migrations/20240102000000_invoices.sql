@@ -1,4 +1,4 @@
--- Invoices: created without row level security.
+-- Invoices: one row per invoice sent to a customer.
 create table public.invoices ( -- planted: invoices-rls-never-enabled
   id uuid primary key default gen_random_uuid(),
   customer_id uuid not null references public.profiles (id),

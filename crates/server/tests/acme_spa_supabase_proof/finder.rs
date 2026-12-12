@@ -22,25 +22,30 @@
 //!    judgment, so each planted defect must be among them and no twin's file may hold a row of
 //!    its rule. The recording names a digest of the app it was made on and the test refuses a
 //!    recording of an older app. Until the first recording is made (a paid run, which needs the
-//!    owner's yes) this half prints why it has nothing to check and checks nothing.
+//!    owner's yes) this half FAILS, naming the missing recording: the finder-only checks are not
+//!    proven on a live model until it exists.
 //!
 //! # Making the recording (an operator, with the owner's yes for the paid run)
 //!
-//! No test reads a key: the run goes through `camerata inspect` with Camerata's own key store.
-//! From the worktree root, after `cargo build -p camerata`:
+//! No test reads a key: the run goes through `camerata inspect` on the CLI backend (accuracy runs
+//! use it). From the worktree root, after `cargo build -p camerata`:
 //!
 //! ```text
 //! CAMERATA_ACME_SPA_SUPABASE_STAGE_TO=/tmp/acme-spa-supabase \
 //!   cargo test -p camerata-server --test acme_spa_supabase_proof stage_the_app_for_a_live_recording
 //! target/debug/camerata inspect --repo /tmp/acme-spa-supabase --internal --client Fixture \
-//!   --backend api --full --max-cost-usd 5 --export /tmp/acme-spa-supabase.zip
+//!   --backend cli --full --export /tmp/acme-spa-supabase.zip
 //! CAMERATA_ACME_SPA_SUPABASE_RECORD_FROM=<data dir>/camerata/runs/<run id> \
 //!   cargo test -p camerata-server --test acme_spa_supabase_proof write_the_recording_from_a_live_run
 //! ```
 //!
 //! The first step writes the staged app (markers stripped, the made-up key in place) as a
 //! one-commit git repository; the last reads the run's stored scan replies and writes every row
-//! they report, with the model that answered, into `recorded/finder-replies.json`. Commit it.
+//! they report, with the model that answered, into `recorded/finder-replies.json`. A row that
+//! quotes the made-up key is written with the key's token in its place (the replay puts the key
+//! back), and the writer refuses, writing nothing, if any secret-shaped value is still in the
+//! recording: the repository is public and holds no key-shaped literal. Commit the recording in
+//! the commit that makes the replay pass.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -59,7 +64,8 @@ use sha2::{Digest, Sha256};
 
 use super::deterministic::{assert_cases_hold, inspected_rules};
 use super::key::{
-    fixture_root, marker_line, planted_findings, sources, staged_app, staged_text, FoundBy,
+    fixture_root, marker_line, planted_findings, planted_key_value, sources, staged_app,
+    staged_text, FoundBy, KEY_TOKEN,
 };
 
 /// The recording, relative to the fixture root.
@@ -409,20 +415,122 @@ fn app_digest(dir: &Path) -> String {
     format!("{:x}", h.finalize())
 }
 
+/// The recording as it is committed: the made-up key the staged app carries is written as its
+/// token in every field of every row, and a recording that still holds a secret-shaped value
+/// (the key in a form the swap missed, or any other) is refused, so the public repository never
+/// holds a key-shaped literal. The error never quotes the value.
+fn committed_recording(recording: &Recording) -> Result<String, String> {
+    let key = planted_key_value();
+    let committed = map_recording_text(recording, |field| field.replace(&key, KEY_TOKEN));
+    let text = serde_json::to_string_pretty(&committed).unwrap() + "\n";
+    let left = camerata_secrets::detect_secrets(&text).len();
+    if text.contains(&key) || left > 0 {
+        return Err(format!(
+            "the recording still holds {} secret-shaped value(s) after the made-up key was \
+             replaced by {KEY_TOKEN}; nothing was written. Find the row that quotes it in the run \
+             and record again.",
+            left.max(1)
+        ));
+    }
+    Ok(text)
+}
+
+/// `recording` with `f` applied to every text field of every row and to every model name.
+fn map_recording_text(recording: &Recording, f: impl Fn(&str) -> String) -> Recording {
+    Recording {
+        app_digest: recording.app_digest.clone(),
+        models: recording.models.iter().map(|m| f(m)).collect(),
+        rows: recording
+            .rows
+            .iter()
+            .map(|r| Row {
+                rule: f(&r.rule),
+                path: f(&r.path),
+                line: r.line,
+                severity: f(&r.severity),
+                title: f(&r.title),
+                code: f(&r.code),
+                detail: f(&r.detail),
+            })
+            .collect(),
+    }
+}
+
+/// A committed recording read back, with the made-up key in place of its token, so the rows
+/// quote the staged app as the live run saw it.
+fn recording_from_committed(text: &str) -> Recording {
+    let committed: Recording =
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("{RECORDING} does not read: {e}"));
+    let key = planted_key_value();
+    map_recording_text(&committed, |field| field.replace(KEY_TOKEN, &key))
+}
+
 fn read_recording() -> Option<Recording> {
     let path = fixture_root().join(RECORDING);
     let text = std::fs::read_to_string(&path).ok()?;
-    Some(serde_json::from_str(&text).unwrap_or_else(|e| panic!("{RECORDING} does not read: {e}")))
+    Some(recording_from_committed(&text))
+}
+
+/// A row that quotes `value` in its code and its detail, as a live row on the hardcoded key would.
+fn row_quoting(value: &str) -> Row {
+    Row {
+        rule: "SEC-NO-HARDCODED-SECRETS-1".to_string(),
+        path: "supabase/functions/monthly-report/index.ts".to_string(),
+        line: 4,
+        severity: "critical".to_string(),
+        title: "A service role key is written into the code".to_string(),
+        code: format!("const serviceRoleKey = \"{value}\";"),
+        detail: format!("The key {value} grants full access."),
+    }
+}
+
+#[test]
+fn a_recorded_row_that_quotes_the_key_is_committed_with_the_token_and_read_back_with_the_key() {
+    let key = planted_key_value();
+    let recording = Recording {
+        app_digest: "digest".to_string(),
+        models: vec!["a model".to_string()],
+        rows: vec![row_quoting(&key)],
+    };
+    let committed = committed_recording(&recording).unwrap_or_else(|e| panic!("{e}"));
+    // The committed text is not printed: on failure it would carry the made-up key.
+    assert!(
+        !committed.contains(&key),
+        "the committed recording holds the key"
+    );
+    assert!(committed.contains(KEY_TOKEN), "the token is missing");
+    let back = recording_from_committed(&committed);
+    assert!(
+        back.rows == recording.rows,
+        "the rows do not read back as recorded"
+    );
+}
+
+#[test]
+fn a_recording_that_holds_another_service_role_value_is_refused() {
+    let other = camerata_secrets::fixtures::jwt_with_subject("service_role");
+    let recording = Recording {
+        app_digest: "digest".to_string(),
+        models: vec!["a model".to_string()],
+        rows: vec![row_quoting(&other)],
+    };
+    match committed_recording(&recording) {
+        Ok(_) => panic!("a recording holding a service-role-shaped value was accepted"),
+        Err(e) => {
+            assert!(!e.contains(&other), "the refusal quotes the value");
+            assert!(e.contains("nothing was written"), "{e}");
+        }
+    }
 }
 
 #[tokio::test]
 async fn the_recorded_finder_replies_find_each_planted_defect_and_spare_each_twin() {
     let Some(recording) = read_recording() else {
-        eprintln!(
-            "not checked: {RECORDING} does not exist yet. The first live recording is a paid \
-             run and needs the owner's yes; this module's doc says how to make it."
+        panic!(
+            "{RECORDING} does not exist yet, so the finder-only checks are not proven on a live \
+             model. The first live recording is a paid run on `--backend cli` and needs the \
+             owner's yes; this module's doc says how to make it."
         );
-        return;
     };
     let staged = staged_app();
     assert_eq!(
@@ -572,13 +680,10 @@ fn write_the_recording_from_a_live_run() {
             .map(|r| serde_json::from_str(r).unwrap())
             .collect(),
     };
+    let committed = committed_recording(&recording).unwrap_or_else(|e| panic!("{e}"));
     let path = fixture_root().join(RECORDING);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(
-        &path,
-        serde_json::to_string_pretty(&recording).unwrap() + "\n",
-    )
-    .unwrap();
+    std::fs::write(&path, committed).unwrap();
     eprintln!(
         "wrote {} rows from {scan_replies} scan replies to {}",
         recording.rows.len(),

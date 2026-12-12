@@ -1,4 +1,4 @@
--- Credits: a privileged function any signed-in user can call to add credits to any account.
+-- Credits: each account's balance and the function that adds to it.
 create table public.credit_balances (
   owner_id uuid primary key references public.profiles (id),
   credits integer not null default 0

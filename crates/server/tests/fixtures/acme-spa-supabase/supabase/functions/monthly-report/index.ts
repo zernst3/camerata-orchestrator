@@ -1,4 +1,4 @@
-// Monthly report: sums last month's paid invoices. The service role key is pasted into the code.
+// Monthly report: sums last month's paid invoices.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const serviceRoleKey = "{{SERVICE_ROLE_JWT}}"; // planted: monthly-report-hardcoded-service-role-key

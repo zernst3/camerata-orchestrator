@@ -1,4 +1,4 @@
--- Contact messages: anyone may post, and the policy lets every insert through.
+-- Contact messages from the site's contact form.
 create table public.messages (
   id bigint generated always as identity primary key,
   email text not null,

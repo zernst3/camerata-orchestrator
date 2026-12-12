@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 
-// Admin tools: the screen decides on its own who is an admin.
+// Admin tools for invoices.
 export function InvoiceAdmin() {
   const [role, setRole] = useState<string | null>(null);
 

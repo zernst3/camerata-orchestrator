@@ -1,7 +1,9 @@
 id = "profiles-rls-never-disabled-twin"
 issue = 853
+claim = "rls-on-every-exposed-table"
 rule_id = "SUPABASE-RLS-DISABLED-NOT-RESTORED-1"
 file = "supabase/migrations/20240101000000_profiles.sql"
 marker = "planted: profiles-rls-never-disabled-twin"
 expect = "no finding"
 found_by = "deterministic"
+why = "Row level security on public.profiles is never turned off once it is on."

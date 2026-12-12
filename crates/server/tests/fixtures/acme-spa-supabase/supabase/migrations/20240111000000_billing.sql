@@ -1,4 +1,4 @@
--- Billing: the product price list and the record of Stripe events already applied.
+-- Billing: the product price list and the ids of Stripe events received.
 create table public.products (
   sku text primary key,
   name text not null,

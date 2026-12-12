@@ -13,7 +13,8 @@ use camerata_server::llm::{BackendResolution, LlmPort, LlmRequest, LlmResponse};
 use camerata_server::onboard::{self, scope::ScanScope, Finding, ScanReport, SelectedRule};
 
 use super::key::{
-    marker_line, planted_findings, sources, staged_app, twins, FoundBy, PlantedCase, SITE_CHECKS,
+    marker_line, planted_findings, site_check_rules, sources, staged_app, twins, FoundBy,
+    PlantedCase,
 };
 
 /// A model that must never be called.
@@ -51,7 +52,7 @@ impl LlmPort for NoModel {
 pub async fn inspected_rules(dir: &std::path::Path) -> Vec<SelectedRule> {
     let phase_one = onboard::scan_repos(&sources(dir), Vec::new(), &ScanScope::default()).await;
     let selected = onboard::curated_rule_selection(&phase_one.proposed_rules);
-    for id in SITE_CHECKS {
+    for id in site_check_rules() {
         assert!(
             selected.iter().any(|r| r.id == id),
             "{id} is not among the rules an inspection of the app audits"

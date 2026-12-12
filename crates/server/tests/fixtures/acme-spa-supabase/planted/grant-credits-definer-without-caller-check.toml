@@ -1,7 +1,9 @@
 id = "grant-credits-definer-without-caller-check"
 issue = 853
+claim = "privileged-functions-check-the-caller"
 rule_id = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
 file = "supabase/migrations/20240109000000_grant_credits.sql"
 marker = "planted: grant-credits-definer-without-caller-check"
 expect = "finding"
 found_by = "deterministic"
+why = "public.grant_credits is a security definer function that writes any account's balance and never checks who the caller is."

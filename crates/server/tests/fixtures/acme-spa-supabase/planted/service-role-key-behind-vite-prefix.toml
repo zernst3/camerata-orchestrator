@@ -1,7 +1,9 @@
 id = "service-role-key-behind-vite-prefix"
 issue = 853
+claim = "service-role-key-never-in-browser-code"
 rule_id = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"
 file = ".env.example"
 marker = "planted: service-role-key-behind-vite-prefix"
 expect = "finding"
 found_by = "deterministic"
+why = "The service role key is named with a VITE_ prefix, so a build would ship it to every visitor."

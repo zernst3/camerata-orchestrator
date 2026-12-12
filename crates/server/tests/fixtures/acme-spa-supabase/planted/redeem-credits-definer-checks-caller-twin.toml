@@ -1,7 +1,9 @@
 id = "redeem-credits-definer-checks-caller-twin"
 issue = 853
+claim = "privileged-functions-check-the-caller"
 rule_id = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
 file = "supabase/migrations/20240110000000_redeem_credits.sql"
 marker = "planted: redeem-credits-definer-checks-caller-twin"
 expect = "no finding"
 found_by = "deterministic"
+why = "public.redeem_credits is a security definer function that only ever touches the caller's own balance (auth.uid())."

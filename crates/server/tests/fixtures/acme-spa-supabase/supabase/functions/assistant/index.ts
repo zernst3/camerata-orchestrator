@@ -1,4 +1,4 @@
-// Assistant: the browser asks this function, and only this function calls the model provider.
+// Assistant: answers a question from the app.
 Deno.serve(async (req) => {
   const { question } = await req.json();
   const reply = await fetch("https://api.openai.com/v1/chat/completions", { // planted: assistant-provider-call-on-server-twin

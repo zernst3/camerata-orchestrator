@@ -1,4 +1,4 @@
--- Team documents: the admin policy trusts a claim the user can edit.
+-- Team documents and who may read them.
 create table public.team_documents (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null references public.profiles (id),

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { supabase } from "../lib/supabase";
 
-// Asks through the app's own edge function, which holds the provider key.
+// The assistant panel.
 export function AskAssistant() {
   const [answer, setAnswer] = useState("");
 
