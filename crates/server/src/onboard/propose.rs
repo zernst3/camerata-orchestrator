@@ -373,12 +373,45 @@ pub(crate) fn is_ai_dependency_file(path: &str) -> bool {
     camerata_ai_detect::is_dependency_file(path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path))
 }
 
-/// The dependency files the inspection does not read that stack detection reads for every
-/// framework, not for AI and blockchain client detection alone (#862): a `go.mod` names the Go
-/// routers and ORMs (`Go modules`, `Gin`, `GORM` and the rest) as a `package.json` names React.
+/// The manifests the inspection does not read that stack detection reads for every framework,
+/// not for AI and blockchain client detection alone: a `go.mod` names the Go routers and ORMs
+/// (`Go modules`, `Gin`, `GORM` and the rest) as a `package.json` names React (#862). Then, in
+/// the priority order of #996 item 2, the .NET project and solution files (`.csproj`, `.sln`,
+/// `.fsproj`: `.NET`, `ASP.NET` and Entity Framework Core can only fire through them), `Pipfile`
+/// (Django, Flask, FastAPI, SQLAlchemy, Pydantic) and `build.sbt` (Spring). An entry starting with
+/// `.` is an extension, matched on the file name's end; any other entry is an exact file name.
 /// Read for detection only: never inspected, billed, counted or sent to a model. (`pom.xml`, the
 /// other manifest #862 names, is an admitted file, so its `Spring` comes through `files`.)
-pub(crate) const READ_FOR_FRAMEWORK_DETECTION: &[&str] = &["go.mod"];
+pub(crate) const READ_FOR_FRAMEWORK_DETECTION: &[&str] = &[
+    "go.mod",
+    ".csproj",
+    ".sln",
+    ".fsproj",
+    "Pipfile",
+    "build.sbt",
+];
+
+/// Whether stack detection reads `file` (a basename) for every framework
+/// ([`READ_FOR_FRAMEWORK_DETECTION`]).
+pub(crate) fn is_read_for_framework_detection(file: &str) -> bool {
+    READ_FOR_FRAMEWORK_DETECTION
+        .iter()
+        .any(|entry| match entry.strip_prefix('.') {
+            Some(ext) => file
+                .rsplit_once('.')
+                .is_some_and(|(stem, e)| !stem.is_empty() && e == ext),
+            None => file == *entry,
+        })
+}
+
+/// Whether the walk names `path` for stack detection to open (`ExtractedRepo::ai_detection_only`):
+/// a dependency file AI detection parses ([`is_ai_dependency_file`], #370), or a manifest read for
+/// framework detection ([`READ_FOR_FRAMEWORK_DETECTION`]: a `.sln` is not a dependency file, but
+/// it names a .NET solution, #996 item 2).
+pub(crate) fn is_read_for_detection(path: &str) -> bool {
+    let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path);
+    is_ai_dependency_file(path) || is_read_for_framework_detection(file)
+}
 
 /// [`detect_stack`] over the files an inspection reads, plus the dependency files it does not
 /// read that the walk named for AI detection only (`ExtractedRepo::ai_detection_only`, opened by
@@ -386,8 +419,9 @@ pub(crate) const READ_FOR_FRAMEWORK_DETECTION: &[&str] = &["go.mod"];
 /// detection alone: they can add the `AI app` label and its signals and the `Blockchain client`
 /// label and its libraries (#856 story 1), never a language or another framework, so a repo with
 /// neither gets exactly the stack [`detect_stack`] gives it (#370). The one exception is a file in
-/// [`READ_FOR_FRAMEWORK_DETECTION`] (`go.mod`, #862), which can add any framework its content
-/// names, never a language.
+/// [`READ_FOR_FRAMEWORK_DETECTION`] (`go.mod`, #862; the .NET project and solution files,
+/// `Pipfile` and `build.sbt`, #996), which can add any framework its content names, never a
+/// language.
 pub fn detect_stack_with_ai_manifests(
     repo: &str,
     files: &[(String, String)],
@@ -409,10 +443,11 @@ pub fn detect_stack_with_ai_manifests(
     for (path, content) in ai_manifests {
         let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(path);
         let lc = content.to_ascii_lowercase();
-        // A Go module file is read for framework detection too (#862): `Go modules`, the Go
-        // routers and ORMs fire from it as from an admitted manifest. Its AI evidence and its
-        // blockchain client libraries come through the same call and the lines below.
-        if READ_FOR_FRAMEWORK_DETECTION.contains(&file) {
+        // A Go module file (#862), a .NET project or solution file, a `Pipfile` or a `build.sbt`
+        // (#996) is read for framework detection too: its frameworks fire from it as from an
+        // admitted manifest. Its AI evidence and its blockchain client libraries come through the
+        // same call and the line below.
+        if is_read_for_framework_detection(file) {
             detect_frameworks_and_ai(path, content, &mut frameworks, &mut ai_signals);
             chain_libraries.extend(chain_client_libraries(file, &lc));
             continue;

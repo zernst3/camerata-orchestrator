@@ -341,7 +341,9 @@ fn the_method_text_and_the_about_sheet_list_the_inspected_file_types() {
             "The inspection reads code and configuration, HTML and server-side templates \
              (.html, .htm, .ejs, .erb, .hbs, .pug, .njk, .j2, .jinja and .jinja2), \
              build-runner files (Makefile, GNUmakefile, Procfile and Justfile), Markdown \
-             documentation (.md and .mdx) and stylesheets (.css, .scss and .less)."
+             documentation (.md and .mdx), documentation files with no extension (LICENSE, \
+             LICENCE, COPYING, NOTICE, AUTHORS, CONTRIBUTORS, CHANGELOG and README) and \
+             stylesheets (.css, .scss and .less)."
         ),
         "{note}"
     );
@@ -361,8 +363,9 @@ fn the_method_text_and_the_about_sheet_list_the_inspected_file_types() {
         Some(
             "Code and configuration, HTML and server-side templates (.html, .htm, .ejs, .erb, \
              .hbs, .pug, .njk, .j2, .jinja and .jinja2), build-runner files (Makefile, \
-             GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx) and \
-             stylesheets (.css, .scss and .less)"
+             GNUmakefile, Procfile and Justfile), Markdown documentation (.md and .mdx), \
+             documentation files with no extension (LICENSE, LICENCE, COPYING, NOTICE, AUTHORS, \
+             CONTRIBUTORS, CHANGELOG and README) and stylesheets (.css, .scss and .less)"
         )
     );
 }
@@ -383,7 +386,20 @@ fn the_inspected_types_sentence_names_every_admitted_type_and_no_unadmitted_one(
             "{ext} is admitted"
         );
     }
-    for name in ["Makefile", "GNUmakefile", "Procfile", "Justfile"] {
+    for name in [
+        "Makefile",
+        "GNUmakefile",
+        "Procfile",
+        "Justfile",
+        "LICENSE",
+        "LICENCE",
+        "COPYING",
+        "NOTICE",
+        "AUTHORS",
+        "CONTRIBUTORS",
+        "CHANGELOG",
+        "README",
+    ] {
         assert!(sentence.contains(name), "{name}: {sentence}");
         assert!(crate::onboard::files::text_kind(name).is_some(), "{name}");
     }

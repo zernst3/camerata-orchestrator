@@ -549,6 +549,15 @@ pub const BINARY_FILE_LABEL: &str = "Images, fonts and other binary files (not c
 /// [`BINARY_FILE_LABEL`] after a count in a list ("2 of images, fonts and other binary files (not
 /// code)").
 pub const BINARY_FILE_IN_A_LIST: &str = "of images, fonts and other binary files (not code)";
+/// The reason compiled code or a packaged build (`.dll`, `.class`, `.jar`, `.wasm` and the rest)
+/// is not read (#996), as Coverage, `camerata count` and the pre-start check state it. They are
+/// code, so never under [`BINARY_FILE_LABEL`]; their source is not in the repository as text, so
+/// they are not read. Each type is named with its count ("Compiled code and packaged builds (not
+/// source code) (.dll, 2 files)").
+pub const COMPILED_BUILD_LABEL: &str = "Compiled code and packaged builds (not source code)";
+/// [`COMPILED_BUILD_LABEL`] after a count in a list ("2 of compiled code and packaged builds (not
+/// source code)").
+pub const COMPILED_BUILD_IN_A_LIST: &str = "of compiled code and packaged builds (not source code)";
 
 #[cfg(test)]
 mod tests {

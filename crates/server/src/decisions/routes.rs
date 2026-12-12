@@ -18,10 +18,10 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 
 use super::{
-    apply_to, disposition_state, translate_draft, Decision, DecisionCtx, DecisionError,
-    DecisionRecorded, DecisionState, DecisionStoreError, DecisionsResp, DraftDisposition,
-    MigrateDraftReq, MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp,
-    Scope, MIGRATED_BY, REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
+    disposition_state, translate_draft, Decision, DecisionCtx, DecisionError, DecisionRecorded,
+    DecisionState, DecisionStoreError, DecisionsResp, DraftDisposition, MigrateDraftReq,
+    MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp, Scope, MIGRATED_BY,
+    REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
 };
 use crate::served_inspection::{served, writable, InspectionQuery};
 use crate::AppState;
@@ -105,14 +105,12 @@ pub(crate) async fn get_decisions(
         Err(r) => return r,
     };
     let decisions = state.decisions.list(&id);
+    // The stale standing the review screens show (#1012): one source for every reader.
     let standings = match shown {
-        Some(shown) => match shown.report.tree.as_ref() {
-            Some(tree) => {
-                let links = moved_links(&state, &id, &shown);
-                apply_to(tree, &state.decisions.active(&id), &links).sites
-            }
-            None => Vec::new(),
-        },
+        Some(shown) => {
+            let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &shown);
+            super::stale::standings(&state, &id, &shown, &reviewed).sites
+        }
         None => Vec::new(),
     };
     Json(DecisionsResp {
@@ -126,66 +124,6 @@ pub(crate) async fn get_decisions(
             .unwrap_or_default(),
     })
     .into_response()
-}
-
-/// The moved sites between each other run a live decision was made on and the run `latest` (the
-/// inspection served: the latest one unless an earlier one was asked for).
-fn moved_links(
-    state: &AppState,
-    project_id: &str,
-    latest: &crate::inspections::InspectionEntry,
-) -> Vec<crate::review_tree::KeyLink> {
-    let mut runs: Vec<String> = state
-        .decisions
-        .active(project_id)
-        .into_iter()
-        .map(|d| d.run_id)
-        .filter(|r| !r.is_empty() && *r != latest.id)
-        .collect();
-    runs.sort();
-    runs.dedup();
-    if runs.is_empty() {
-        return Vec::new();
-    }
-    let entries = state.inspections.list(project_id);
-    let mut links: Vec<crate::review_tree::KeyLink> = Vec::new();
-    for run in runs {
-        let Some(prev) = entries.iter().find(|e| e.id == run) else {
-            continue;
-        };
-        for link in
-            crate::review_tree::match_runs(&prev.report.findings, &latest.report.findings).moved
-        {
-            if !links.iter().any(|l| l.old_key == link.old_key) {
-                links.push(link);
-            }
-        }
-    }
-    links
-}
-
-/// The stale decision waiting on each moved row of the latest run, by the row's key: the id of
-/// the earlier record [`apply_to`] shows beside it (D10). The one reading the detail and the
-/// review counts use, so what a decision replaces is exactly what the screen showed as stale.
-/// Every route that writes a site decision links through it (`post_decisions` and the merge
-/// route), so none retires a stale decision silently.
-pub(crate) fn pending_stale(
-    state: &AppState,
-    project_id: &str,
-    latest: &crate::inspections::InspectionEntry,
-) -> BTreeMap<String, String> {
-    let Some(tree) = latest.report.tree.as_ref() else {
-        return BTreeMap::new();
-    };
-    let links = moved_links(state, project_id, latest);
-    if links.is_empty() {
-        return BTreeMap::new();
-    }
-    apply_to(tree, &state.decisions.active(project_id), &links)
-        .sites
-        .into_iter()
-        .filter_map(|s| s.stale.map(|d| (s.key, d.decision_id)))
-        .collect()
 }
 
 /// `POST /api/projects/:id/decisions`.
@@ -274,9 +212,13 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
-    // The stale decisions waiting on moved rows of the latest run (#798). A new decision on such
-    // a row replaces the stale one and says so in its record; it never retires it silently.
-    let stale = pending_stale(state, id, &latest);
+    // The reviewed report the screens show: the stale list below and a group decision's holds
+    // are both read from it.
+    let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
+    // The stale decisions waiting on moved rows of the latest run (#798), from the one source the
+    // screens read (#1012). A new decision on such a row replaces the stale one and says so in its
+    // record; it never retires it silently.
+    let stale = super::stale::pending_stale(state, id, &latest, &reviewed);
     let recorded = match &req.scope {
         Scope::Site => {
             let pending = stale.get(req.key.trim()).cloned();
@@ -333,7 +275,6 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // merges only exist there), and a row the reviewer merged stays out too: a merge is
             // never overwritten by a batch.
             let mut with_held = req.clone();
-            let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
             // The rule corpus the review screens and the gate read, so a row critical only at
             // export is left out of the group decision as the gate would hold it.
             let corpus = match crate::routes::load_review_corpus_strict(
