@@ -7,7 +7,7 @@
 //! package files.
 
 use camerata_rules::{
-    framework_claim_hits, framework_claim_hits_about, load_corpus,
+    framework_claim_hits, framework_claim_hits_about, inline_code_ranges, load_corpus,
     rule_text_with_framework_claim_words, rules_with_framework_claim_words, ClaimKind,
     FrameworkRegistry, RuleSet, FRAMEWORK_CLAIM_ALLOWLIST, FRAMEWORK_CLAIM_PHRASES,
     FRAMEWORK_CLAIM_WORDS, FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER,
@@ -642,4 +642,27 @@ async fn a_clean_mapping_passes() {
         rules_with_framework_claim_words(&set, &registry()),
         Vec::<String>::new()
     );
+}
+
+/// Code form is the text between a pair of backticks on one line: pairs are taken in order, and
+/// an empty pair, an unpaired backtick and a pair split by a line break give nothing.
+#[test]
+fn inline_code_is_the_text_between_paired_backticks_on_one_line() {
+    let spans = |text: &str| -> Vec<String> {
+        inline_code_ranges(text)
+            .into_iter()
+            .map(|(a, b)| text[a..b].to_string())
+            .collect()
+    };
+    assert_eq!(
+        spans("the `compliance` repo and `acme/web`"),
+        ["compliance", "acme/web"]
+    );
+    assert_eq!(spans("a `` pair and one ` alone"), Vec::<String>::new());
+    assert_eq!(spans("split `compli\nance` here"), Vec::<String>::new());
+    assert_eq!(
+        spans("first line\nthen `certified` on the second"),
+        ["certified"]
+    );
+    assert_eq!(spans("`a` `b` `c"), ["a", "b"]);
 }

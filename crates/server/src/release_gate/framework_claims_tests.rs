@@ -274,7 +274,10 @@ fn the_owned_keys_are_read_at_any_depth_and_nothing_else_is() {
             "acme/a",
             "acme/b",
             "certify-lib",
+            // The folders of the paths are names too.
+            "lib",
             "lib/y.rs",
+            "src",
             "src/x.ts"
         ]
     );
@@ -472,7 +475,12 @@ fn the_names_of_several_documents_are_read_together() {
     ]);
     assert_eq!(
         names,
-        ["Example Client Ltd", "acme/certified-api", "src/a.ts"]
+        [
+            "Example Client Ltd",
+            "acme/certified-api",
+            "src",
+            "src/a.ts"
+        ]
     );
 }
 
@@ -743,4 +751,138 @@ fn a_rule_id_label_is_excused_and_every_other_label_is_read() {
     );
     let csv = "Title,Notes\nA ticket,ORCH-CONFORMANCE-1\n";
     assert!(csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx).is_empty());
+}
+
+/// A repository called only a contract word (`compliance`) excuses the word in a name field (a
+/// JSON string under an owned key, a cell under a name column, a text that is the name and
+/// nothing else) and, in prose, only where the name is written in code form. Anywhere else in
+/// prose it reads as the claim, so the refusal names the word, the name and the fix (PO ruling on
+/// #487).
+#[test]
+fn a_name_that_is_only_a_contract_word_is_excused_in_name_fields_only() {
+    use super::framework_claims::json_bytes_problems;
+    let ctx = ClaimContext::new(&["compliance".to_string()]);
+    let doc = json!({
+        "repo": "compliance",
+        "findings": [{ "repo": "compliance", "place": "compliance" }],
+        "summary": "1 place in compliance",
+    });
+    let problems = json_bytes_problems("json/inspection.json", doc.to_string().as_bytes(), &ctx);
+    assert_eq!(
+        locations(&problems),
+        ["$.summary"],
+        "only the sentence is refused: {problems:?}"
+    );
+    let why = &problems[0].message;
+    for part in [
+        "\"compliance\"",
+        "only a contract word",
+        "excused in name fields, not in a sentence",
+        "code form, `compliance`",
+        "If the package wrote it, the app cannot change it",
+    ] {
+        assert!(why.contains(part), "the refusal says {part:?}: {why}");
+    }
+
+    let csv = "repo,Notes\ncompliance,see the compliance repo\n";
+    let problems = csv_problems("csv/all-findings.csv", csv.as_bytes(), &ctx);
+    assert_eq!(
+        locations(&problems),
+        ["row 1, column \"Notes\""],
+        "{problems:?}"
+    );
+
+    for (text, refused) in [
+        ("Fixed in `compliance` first.", false),
+        ("Fixed in compliance first.", true),
+        // Code form excuses the name, not a longer span that holds it.
+        ("Run `compliance checks` first.", true),
+        // The name is the client's spelling: another case is our own word.
+        ("`Compliance`", true),
+    ] {
+        assert_eq!(
+            !text_problems("README.txt", text, &ctx).is_empty(),
+            refused,
+            "{text:?}"
+        );
+    }
+}
+
+/// A name that holds a contract word and more besides is still excused wherever it is, as a whole
+/// occurrence: `compliance-service` and `/api/compliance/` are not bare.
+#[test]
+fn a_name_that_only_contains_a_contract_word_is_excused_in_prose() {
+    let ctx = ClaimContext::new(&[
+        "acme/compliance-service".to_string(),
+        "src/api/compliance/export.ts".to_string(),
+    ]);
+    let text = "See acme/compliance-service and src/api/compliance/export.ts.";
+    assert!(text_problems("README.txt", text, &ctx).is_empty());
+    assert_eq!(
+        text_problems(
+            "README.txt",
+            "See acme/compliance-service for compliance.",
+            &ctx
+        )
+        .len(),
+        1,
+        "the word outside the name is still refused"
+    );
+}
+
+/// A client called only a contract word ("Compliance") is refused where the package names the
+/// client in a sentence, and the refusal says to give the fuller name in the app; that name,
+/// holding more than the word, is released.
+#[test]
+fn a_client_called_only_a_contract_word_is_refused_with_the_fix_in_the_app() {
+    let mut options = client_options();
+    options.client_name = "Compliance".to_string();
+    let failure = failure_of(package_of(scan_report(), None, &options));
+    let problems = claim_problems(&failure.report);
+    assert!(!problems.is_empty());
+    for p in problems
+        .iter()
+        .filter(|p| p.location != "(the rest of the file)")
+    {
+        assert!(
+            p.message.contains("the client's name \"Compliance\"")
+                && p.message
+                    .contains("in the inspection's settings (Client name)")
+                && p.message.contains("\"Compliance Ltd\""),
+            "{p:?}"
+        );
+    }
+    options.client_name = "Compliance Ltd".to_string();
+    if let Err(ReleaseError::Blocked(failure)) = release(package_of(scan_report(), None, &options))
+    {
+        panic!(
+            "refused: {:?}",
+            failure.report.problems().collect::<Vec<_>>()
+        );
+    }
+}
+
+/// Found by the Typst experiment on PR 1055: a finding in `src/compliance/session_handler.rs` is
+/// shown by its folder too ("src/compliance (1)" on the Fix plan sheet and in the PDF's folder
+/// patterns). A folder of one of the client's paths is the client's own name, so the package is
+/// released.
+#[test]
+fn a_finding_in_a_folder_named_with_a_contract_word_is_released() {
+    let mut report = scan_report();
+    report.findings[0].path = "src/compliance/session_handler.rs".to_string();
+    report.findings[0].snippet = "log::info!(\"compliance token {}\", token);".to_string();
+    if let Err(ReleaseError::Blocked(failure)) =
+        release(package_of(report, None, &client_options()))
+    {
+        panic!(
+            "refused: {:?}",
+            failure.report.problems().collect::<Vec<_>>()
+        );
+    }
+    let names = owned_names(&json!({ "path": "src/compliance/session_handler.rs" }));
+    assert_eq!(
+        names,
+        ["src", "src/compliance", "src/compliance/session_handler.rs"],
+        "a path's folders are the client's names too"
+    );
 }

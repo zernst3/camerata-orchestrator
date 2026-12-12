@@ -534,6 +534,27 @@ pub fn rule_id_ranges(text: &str, rule_ids: &[&str]) -> Vec<(usize, usize)> {
     ranges
 }
 
+/// The byte ranges of `text` written in code form: the text between a pair of backticks on one
+/// line (`` `compliance` ``), backticks excluded. Backticks pair up in order along each line; an
+/// empty pair and an unpaired backtick give no range. The release gate excuses the client's own
+/// name written this way (PO ruling on #487); the parse-time check of model prose (#1111) reuses it
+/// for inline code.
+pub fn inline_code_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut line_start = 0;
+    for line in text.split('\n') {
+        let ticks: Vec<usize> = line.match_indices('`').map(|(at, _)| at).collect();
+        for pair in ticks.chunks_exact(2) {
+            let (open, close) = (pair[0] + 1, pair[1]);
+            if open < close {
+                ranges.push((line_start + open, line_start + close));
+            }
+        }
+        line_start += line.len() + 1;
+    }
+    ranges
+}
+
 /// [`framework_claim_hits`] less the hits that sit inside a whole occurrence of one of
 /// `rule_ids` ([`rule_id_ranges`]).
 pub fn framework_claim_hits_outside_rule_ids(

@@ -66,15 +66,44 @@ pub const OWNED_KEYS: &[&str] = &[
     "branch",
 ];
 
+/// A client's own name that is only a contract word ([`ClaimContext::bare`]).
+#[derive(Debug, Clone)]
+struct BareName {
+    /// The name as the package's JSON holds it.
+    name: String,
+    /// The name with white space removed, as it is compared.
+    squeezed: String,
+    /// Whether the name is the client's name, which the operator sets in the app; the other
+    /// names (repositories, branches, files, packages) are the client's own and cannot be renamed.
+    client: bool,
+}
+
+/// The CSV and workbook column headers whose cells hold the client's own names (a repository, a
+/// file, a branch), not wording: a name that is only a contract word is excused under them.
+/// Compared with case ignored (the findings CSV's header is `repo`).
+pub const NAME_HEADERS: &[&str] = &["repo", "repository", "file", "path", "branch"];
+
+/// Whether a CSV or workbook column header names a column of the client's own names.
+fn is_name_header(header: &str) -> bool {
+    NAME_HEADERS.contains(&header.trim().to_ascii_lowercase().as_str())
+}
+
 /// The ticket file's Labels column ([`crate::xlsx_export::tickets::TICKET_HEADERS`]).
 pub(crate) const TICKET_LABELS_HEADER: &str = "Labels";
 
 /// What the check reads every text against: the registry, and the client's own names.
 pub struct ClaimContext {
     registry: Result<FrameworkRegistry, String>,
-    /// The client's own names that themselves hold a contract word (only those can excuse a
-    /// hit), with white space removed.
+    /// The client's own names that hold a contract word and more besides (`compliance-service`,
+    /// "Compliance Partners Ltd"), with white space removed: a hit inside a whole occurrence of
+    /// one is excused wherever it is.
     owned: Vec<String>,
+    /// The client's own names that are only a contract word (a repository called `compliance`).
+    /// Such a name excuses nothing in prose, where it reads as the claim itself: a hit it covers
+    /// is excused in a name field ([`Unit::name_field`]) and, in prose, only where the name is
+    /// written in code form (`` `compliance` ``). Anywhere else the refusal names it and says
+    /// how to fix it (PO ruling on #487).
+    bare: Vec<BareName>,
     /// The rule ids of the bundled corpus that hold a contract word (`ORCH-CONFORMANCE-1`): an
     /// id is an identifier, not wording, so a hit inside a whole occurrence of one is excused
     /// (PO ruling on #487: whole occurrences on word boundaries, matched exactly).
@@ -93,15 +122,24 @@ impl ClaimContext {
     /// The context for `owned` names against `registry`, or against a registry that could not be
     /// read (every check then refuses).
     pub fn with_registry(registry: Result<FrameworkRegistry, String>, owned: &[String]) -> Self {
-        let owned = match &registry {
-            Ok(reg) => owned
-                .iter()
-                .filter(|name| holds_a_contract_word(name, reg))
-                .map(|name| squeeze(name))
-                .filter(|name| !name.is_empty())
-                .collect(),
-            Err(_) => Vec::new(),
-        };
+        let (mut kept, mut bare) = (Vec::new(), Vec::new());
+        if let Ok(reg) = &registry {
+            for name in owned {
+                let squeezed = squeeze(name);
+                if squeezed.is_empty() || !holds_a_contract_word(name, reg) {
+                    continue;
+                }
+                if is_only_contract_words(name, reg) {
+                    bare.push(BareName {
+                        name: name.clone(),
+                        squeezed,
+                        client: false,
+                    });
+                } else {
+                    kept.push(squeezed);
+                }
+            }
+        }
         // A compiled-in lock that does not parse excuses no id: every hit stays refused.
         let rule_ids = match (&registry, camerata_rules::bundled_rule_ids()) {
             (Ok(reg), Ok(ids)) => ids
@@ -113,9 +151,19 @@ impl ClaimContext {
         };
         Self {
             registry,
-            owned,
+            owned: kept,
+            bare,
             rule_ids,
         }
+    }
+
+    /// The same context, knowing which of its names are the client's name (`client_name`): the
+    /// operator sets that one in the app, so its refusal says to change it there.
+    pub fn naming_the_client(mut self, client_names: &[String]) -> Self {
+        for bare in &mut self.bare {
+            bare.client = client_names.iter().any(|c| squeeze(c) == bare.squeezed);
+        }
+        self
     }
 
     /// The context for a package's members: the client's own names come from its
@@ -124,25 +172,52 @@ impl ClaimContext {
         let owned = entries
             .get(INSPECTION_JSON)
             .and_then(|b| serde_json::from_slice::<Value>(b).ok())
-            .map(|doc| owned_names(&doc))
+            .map(|doc| (owned_names(&doc), client_names(&doc)))
             .unwrap_or_default();
-        Self::new(&owned)
+        Self::new(&owned.0).naming_the_client(&owned.1)
     }
 
-    /// The hits of `text` the client's own names do not excuse.
-    fn hits(&self, text: &str) -> Vec<ClaimHit> {
+    /// The hits of `text` that neither a rule id nor the client's own names excuse, each with the
+    /// bare name ([`Self::bare`]) that covers it in prose, if one does. `name_field` says the text
+    /// is a name field, where a bare name excuses its hit.
+    fn hits(&self, text: &str, name_field: bool) -> Vec<(ClaimHit, Option<&BareName>)> {
         let Ok(registry) = &self.registry else {
             return Vec::new();
         };
         let ids: Vec<&str> = self.rule_ids.iter().map(String::as_str).collect();
         let hits = camerata_rules::framework_claim_hits_outside_rule_ids(text, registry, &ids);
-        if hits.is_empty() || self.owned.is_empty() {
-            return hits;
+        if hits.is_empty() || (self.owned.is_empty() && self.bare.is_empty()) {
+            return hits.into_iter().map(|h| (h, None)).collect();
         }
+        let within = |ranges: &[(usize, usize)], h: &ClaimHit| {
+            ranges.iter().any(|&(a, b)| a <= h.start && h.end <= b)
+        };
         let owned = owned_ranges(text, &self.owned);
-        hits.into_iter()
-            .filter(|h| !owned.iter().any(|&(a, b)| a <= h.start && h.end <= b))
-            .collect()
+        let code = camerata_rules::inline_code_ranges(text);
+        let mut out = Vec::new();
+        for hit in hits {
+            if within(&owned, &hit) {
+                continue;
+            }
+            let covering = self.bare.iter().find(|bare| {
+                within(
+                    &owned_ranges(text, std::slice::from_ref(&bare.squeezed)),
+                    &hit,
+                )
+            });
+            match covering {
+                // A name field, or a text that is the name and nothing else (a workbook cell
+                // naming the repository): a name, not a sentence.
+                Some(bare) if name_field || squeeze(text) == bare.squeezed => {}
+                // In prose, only the whole name in code form: `compliance`, not `compliance rules`.
+                Some(bare)
+                    if code.iter().any(|&(a, b)| {
+                        squeeze(&text[a..b]) == bare.squeezed && within(&[(a, b)], &hit)
+                    }) => {}
+                covering => out.push((hit, covering)),
+            }
+        }
+        out
     }
 
     /// A ticket file's Labels cell less every label that is a rule id of [`Self::rule_ids`] in
@@ -182,6 +257,16 @@ fn holds_a_contract_word(name: &str, registry: &FrameworkRegistry) -> bool {
     !camerata_rules::framework_claim_hits_about(name, registry, "a framework").is_empty()
 }
 
+/// Whether every letter and digit of `name` sits inside a contract word hit: the name is only a
+/// contract word (`compliance`, `Certified`, `compliance/`), with nothing of its own to tell it
+/// from the claim when it stands in a sentence.
+fn is_only_contract_words(name: &str, registry: &FrameworkRegistry) -> bool {
+    let hits = camerata_rules::framework_claim_hits_about(name, registry, "a framework");
+    name.char_indices()
+        .filter(|(_, c)| c.is_alphanumeric())
+        .all(|(at, _)| hits.iter().any(|h| h.start <= at && at < h.end))
+}
+
 /// `text` with every white space character removed.
 fn squeeze(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
@@ -210,7 +295,21 @@ fn owned_ranges(text: &str, owned: &[String]) -> Vec<(usize, usize)> {
     ranges
 }
 
-/// Every string in `doc` held under one of [`OWNED_KEYS`], at any depth.
+/// The [`OWNED_KEYS`] that hold a path of the client's: its folders are its names too.
+const PATH_KEYS: &[&str] = &["path", "file"];
+
+/// Every folder of `path`, outermost first: `src` and `src/compliance` for
+/// `src/compliance/session_handler.rs`. The package shows a place by its folder too ("src/compliance
+/// (1)" on the Fix plan sheet and in the PDF's folder patterns).
+fn folders_of(path: &str) -> Vec<String> {
+    path.match_indices('/')
+        .map(|(at, _)| path[..at].to_string())
+        .filter(|folder| !folder.trim().is_empty())
+        .collect()
+}
+
+/// Every string in `doc` held under one of [`OWNED_KEYS`], at any depth, and every folder of the
+/// paths among them ([`folders_of`]).
 pub fn owned_names(doc: &Value) -> Vec<String> {
     fn strings(value: &Value, out: &mut Vec<String>) {
         match value {
@@ -225,7 +324,13 @@ pub fn owned_names(doc: &Value) -> Vec<String> {
             Value::Object(map) => {
                 for (key, item) in map {
                     if OWNED_KEYS.contains(&key.as_str()) {
+                        let from = out.len();
                         strings(item, out);
+                        if PATH_KEYS.contains(&key.as_str()) {
+                            let folders: Vec<String> =
+                                out[from..].iter().flat_map(|p| folders_of(p)).collect();
+                            out.extend(folders);
+                        }
                     } else {
                         walk(item, out);
                     }
@@ -237,6 +342,30 @@ pub fn owned_names(doc: &Value) -> Vec<String> {
     }
     let mut out = Vec::new();
     walk(doc, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Every string in `doc` held under `client_name`, at any depth: the client's name the operator
+/// set in the app.
+pub fn client_names(doc: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![doc];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Object(map) => {
+                for (key, item) in map {
+                    match (key.as_str(), item) {
+                        ("client_name", Value::String(name)) => out.push(name.clone()),
+                        _ => stack.push(item),
+                    }
+                }
+            }
+            Value::Array(items) => stack.extend(items),
+            _ => {}
+        }
+    }
     out.sort();
     out.dedup();
     out
@@ -260,6 +389,10 @@ struct Unit {
     text: String,
     /// Whether the location gets the line number of each hit (a plain text member).
     with_line: bool,
+    /// Whether the text is a name field: a JSON string under one of [`OWNED_KEYS`], or a CSV or
+    /// workbook cell under one of [`NAME_HEADERS`]. A name that is only a contract word is
+    /// excused there and nowhere else in plain form.
+    name_field: bool,
 }
 
 /// About forty characters either side of the hit, on one line.
@@ -285,7 +418,7 @@ fn problems_of(file: &str, units: &[Unit], ctx: &ClaimContext) -> Vec<Problem> {
     let mut problems = Vec::new();
     let mut seen: BTreeMap<&'static str, usize> = BTreeMap::new();
     for unit in units {
-        for hit in ctx.hits(&unit.text) {
+        for (hit, bare) in ctx.hits(&unit.text, unit.name_field) {
             let n = seen.entry(hit.listed).or_insert(0);
             *n += 1;
             if *n > PER_FILE_CAP {
@@ -301,14 +434,18 @@ fn problems_of(file: &str, units: &[Unit], ctx: &ClaimContext) -> Vec<Problem> {
             } else {
                 unit.location.clone()
             };
+            let mut why = format!(
+                "{} in a client file; the package never implies that a client is compliant or \
+                 certified with a framework (the framework wording contract)",
+                hit.describe()
+            );
+            if let Some(bare) = bare {
+                why.push_str(&bare_name_remedy(bare));
+            }
             problems.push(Problem::new(
                 file,
                 location,
-                format!(
-                    "{} in a client file; the package never implies that a client is compliant \
-                     or certified with a framework (the framework wording contract)",
-                    hit.describe()
-                ),
+                why,
                 Some(context_around(&unit.text, hit.start, hit.end)),
             ));
         }
@@ -329,26 +466,64 @@ fn problems_of(file: &str, units: &[Unit], ctx: &ClaimContext) -> Vec<Problem> {
     problems
 }
 
+/// What a refusal adds when the word is the client's own name that is only a contract word,
+/// standing in prose: which name it is, why it is not excused there, and how to fix it.
+fn bare_name_remedy(bare: &BareName) -> String {
+    let name = &bare.name;
+    let what = if bare.client {
+        "the client's name"
+    } else {
+        "the client's own name"
+    };
+    let kind = if bare.client {
+        ""
+    } else {
+        " (a repository, branch, file or package name)"
+    };
+    let fix = if bare.client {
+        format!(
+            "give the client's fuller name in the inspection's settings (Client name), for \
+             example \"{name} Ltd\", and export again"
+        )
+    } else {
+        format!(
+            "if you wrote the sentence (an operator note or an edited finding), write the name in \
+             code form, `{name}`, and export again. If the package wrote it, the app cannot \
+             change it: report this refusal with the file and place above, so the package writes \
+             the name in code form"
+        )
+    };
+    format!(
+        ". Here the word is {what} {name:?}{kind}, which is only a contract word: a name like \
+         that is excused in name fields, not in a sentence, where it reads as the claim. To fix \
+         it, {fix}"
+    )
+}
+
 /// A plain text member (the README, any member that is not a PDF, workbook, CSV or JSON).
 pub fn text_problems(file: &str, text: &str, ctx: &ClaimContext) -> Vec<Problem> {
     let units = [Unit {
         location: String::new(),
         text: text.to_string(),
         with_line: true,
+        name_field: false,
     }];
     problems_of(file, &units, ctx)
 }
 
-fn json_units(path: &str, value: &Value, out: &mut Vec<Unit>) {
+/// Every string and key of `value`, located from `path`. A string under one of [`OWNED_KEYS`], at
+/// any depth below it, is a name field (`name_field` says the caller is already below one).
+fn json_units(path: &str, value: &Value, name_field: bool, out: &mut Vec<Unit>) {
     match value {
         Value::String(s) => out.push(Unit {
             location: path.to_string(),
             text: s.clone(),
             with_line: false,
+            name_field,
         }),
         Value::Array(items) => {
             for (i, item) in items.iter().enumerate() {
-                json_units(&format!("{path}[{i}]"), item, out);
+                json_units(&format!("{path}[{i}]"), item, name_field, out);
             }
         }
         Value::Object(map) => {
@@ -357,9 +532,11 @@ fn json_units(path: &str, value: &Value, out: &mut Vec<Unit>) {
                     location: format!("{path}.{key} (key)"),
                     text: key.clone(),
                     with_line: false,
+                    name_field: false,
                 });
                 if !is_verbatim_code(key) && !is_identifier_field(key) {
-                    json_units(&format!("{path}.{key}"), item, out);
+                    let under = name_field || OWNED_KEYS.contains(&key.as_str());
+                    json_units(&format!("{path}.{key}"), item, under, out);
                 }
             }
         }
@@ -373,7 +550,7 @@ pub fn json_bytes_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<
     match serde_json::from_slice::<Value>(bytes) {
         Ok(value) => {
             let mut units = Vec::new();
-            json_units("$", &value, &mut units);
+            json_units("$", &value, false, &mut units);
             problems_of(file, &units, ctx)
         }
         Err(_) => text_problems(file, &String::from_utf8_lossy(bytes), ctx),
@@ -393,6 +570,7 @@ pub fn csv_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Problem
             location: format!("header, column {}", c + 1),
             text: header.to_string(),
             with_line: false,
+            name_field: false,
         })
         .collect();
     for (i, record) in reader.records().enumerate() {
@@ -416,11 +594,12 @@ pub fn csv_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Problem
                 .then(|| serde_json::from_str::<Value>(cell).ok())
                 .flatten();
             match nested {
-                Some(value) => json_units(&at, &value, &mut units),
+                Some(value) => json_units(&at, &value, false, &mut units),
                 None => units.push(Unit {
                     location: at,
                     text: cell.to_string(),
                     with_line: false,
+                    name_field: is_name_header(column),
                 }),
             }
         }
@@ -446,6 +625,11 @@ pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Proble
                 })
                 .map(|c| (c.sheet.clone(), c.col, c.row))
                 .collect();
+            let name_headers: Vec<_> = cells
+                .iter()
+                .filter(|c| c.row < HEADER_ROWS && is_name_header(&c.text))
+                .map(|c| (c.sheet.clone(), c.col, c.row))
+                .collect();
             for cell in cells {
                 read.insert(cell.text.clone());
                 if header_cells.iter().any(|(sheet, col, row)| {
@@ -453,10 +637,14 @@ pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Proble
                 }) {
                     continue;
                 }
+                let name_field = name_headers.iter().any(|(sheet, col, row)| {
+                    *sheet == cell.sheet && *col == cell.col && cell.row > *row
+                });
                 units.push(Unit {
                     location: format!("sheet {:?} cell {}", cell.sheet, cell.reference),
                     text: cell.text,
                     with_line: false,
+                    name_field,
                 });
             }
         }
@@ -467,6 +655,7 @@ pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Proble
             location: format!("sheet name {name:?}"),
             text: name,
             with_line: false,
+            name_field: false,
         })),
         Err(e) => unreadable.push(e),
     }
@@ -478,6 +667,7 @@ pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Proble
                         location: format!("sheet {:?} {}", hf.sheet, hf.part),
                         text: text.to_string(),
                         with_line: false,
+                        name_field: false,
                     });
                 }
             }
@@ -491,6 +681,7 @@ pub fn xlsx_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Proble
                     location: format!("shared string #{i}"),
                     text,
                     with_line: false,
+                    name_field: false,
                 });
             }
         }
@@ -529,6 +720,7 @@ pub fn pdf_problems_of(file: &str, read: &PdfText, ctx: &ClaimContext) -> Vec<Pr
                     location: format!("page {}", i + 1),
                     text: page.clone(),
                     with_line: false,
+                    name_field: false,
                 })
                 .collect();
             problems_of(file, &units, ctx)
@@ -591,7 +783,10 @@ pub fn archive_problems_with(
 /// The PDF's data (`data.json`, every client-visible dynamic string of the PDF), against the
 /// client's own names `owned`.
 pub fn pdf_data_problems(data_json: &str, owned: &[String]) -> Vec<Problem> {
-    let ctx = ClaimContext::new(owned);
+    let clients = serde_json::from_str::<Value>(data_json)
+        .map(|doc| client_names(&doc))
+        .unwrap_or_default();
+    let ctx = ClaimContext::new(owned).naming_the_client(&clients);
     if let Some(problem) = ctx.unreadable_registry() {
         return vec![problem];
     }
