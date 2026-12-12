@@ -42,6 +42,7 @@ use camerata_server::ai_audit::agent_finder::run::{
 use camerata_server::ai_audit::agent_finder::{
     AgentRun, ConversationHandle, FollowUp, PieceAgent, PieceLimits, Room,
 };
+use camerata_server::ai_audit::stage_batch::with_stage_cancel_timeout;
 use camerata_server::ai_audit::{BatchApi, BatchSeam};
 use camerata_server::llm::LlmPort;
 use camerata_server::network_wait::with_app_run_model;
@@ -73,6 +74,10 @@ pub static BATCH_FRONT: Mutex<Option<BatchFront>> = Mutex::new(None);
 /// Puts a lane's own batch API in front of the rehearsal's.
 pub type BatchFront = fn(Arc<Batches>) -> Arc<dyn BatchApi>;
 
+/// The stages' cancel bound on a stack whose lane put a batch API in front (#947): long enough
+/// that a cancel the lane holds is never cut short while the browser reads the screen.
+const HELD_CANCEL_BOUND: Duration = Duration::from_secs(600);
+
 /// The environment variable a lane sets to give the server a Claude Code session folder (#889).
 pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 
@@ -81,16 +86,22 @@ pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 struct Judgments {
     model: Arc<dyn LlmPort>,
     finder: AgentFactoryOverride,
+    /// The stages' cancel bound (#947), for a lane that put a batch API in front: its held cancel
+    /// must outlast the browser's reading of the screen. `None` keeps the app's own.
+    cancel_bound: Option<Duration>,
 }
 
 /// Run every request with the recorded judgments in scope, so an inspection it starts carries
 /// them into its own task.
 async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) -> Response {
-    with_agent_factory_override(
+    let run = with_agent_factory_override(
         judgments.finder,
         with_app_run_model(judgments.model, next.run(req)),
-    )
-    .await
+    );
+    match judgments.cancel_bound {
+        Some(bound) => with_stage_cancel_timeout(bound, run).await,
+        None => run.await,
+    }
 }
 
 /// The proxy every provider client of an in-process server is pointed at. It refuses each
@@ -405,8 +416,11 @@ impl AppServer {
         let batches = Arc::new(Batches::new(spend, &NO_FAULTS));
         batches.credit_armed.store(false, Ordering::SeqCst);
         let finder_gate = Arc::new(FinderGate::default());
+        let front = lock(&BATCH_FRONT).take();
         let judgments = Judgments {
-            model: Arc::new(BatchSeam::new(match lock(&BATCH_FRONT).take() {
+            // A lane's own batch API holds its cancel until the lane lets it answer.
+            cancel_bound: front.map(|_| HELD_CANCEL_BOUND),
+            model: Arc::new(BatchSeam::new(match front {
                 Some(front) => front(batches.clone()),
                 None => batches.clone() as Arc<dyn BatchApi>,
             })),

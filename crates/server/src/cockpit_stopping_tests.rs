@@ -296,3 +296,297 @@ fn a_stopped_app_inspection_reads_stopping_until_its_run_lock_is_free() {
         assert_eq!(rig.state.jobs.get(&job_id).unwrap().status, "cancelled");
     });
 }
+
+/// A stand-in piece agent that reads its piece in full and reports one problem at the first line
+/// of its first file, so the stages after the finder have something to send as a batch. Every
+/// rule of the checklist is answered clean, and the joints call finds nothing.
+#[derive(Clone, Default)]
+struct FindsOne;
+
+impl FindsOne {
+    fn checklist_rules(room: &crate::ai_audit::agent_finder::Room) -> Vec<String> {
+        let text = room
+            .read("_camerata/checklist.md", 1, 2_000)
+            .map(|r| r.text)
+            .unwrap_or_default();
+        text.lines()
+            .filter_map(|l| l.split_once('\t').map(|(_, rest)| rest))
+            .filter_map(|l| l.strip_prefix("## "))
+            .filter_map(|l| l.split_once(": ").map(|(id, _)| id.trim().to_string()))
+            .collect()
+    }
+
+    fn script(
+        room: &crate::ai_audit::agent_finder::Room,
+    ) -> Vec<crate::ai_audit::agent_finder::ScriptStep> {
+        use crate::ai_audit::agent_finder::ScriptStep;
+        let out = |file: &str, text: String| ScriptStep::Write {
+            path: format!("_camerata/out/{file}"),
+            text,
+        };
+        if !room.extra_files().is_empty() {
+            return vec![
+                out("problems-1.json", "[]".to_string()),
+                out("leads-answers.json", "[]".to_string()),
+            ];
+        }
+        let mut steps = Vec::new();
+        for (path, lines) in room.piece_line_counts() {
+            let mut first = 1;
+            while first <= lines {
+                steps.push(ScriptStep::Read {
+                    path: path.clone(),
+                    first_line: first,
+                    count: 1_000,
+                });
+                first += 1_000;
+            }
+        }
+        let place = room.piece_files().first().cloned().unwrap_or_default();
+        let code = room
+            .read(&place, 1, 1)
+            .ok()
+            .and_then(|r| {
+                r.text
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_once('\t'))
+                    .map(|(_, code)| code.trim().to_string())
+            })
+            .unwrap_or_default();
+        let problems = serde_json::json!([{
+            "n": 1, "path": place, "line": 1, "end_line": 1, "severity": "high",
+            "title": format!("Input is not checked in {place}"), "code": code,
+            "what": "The function trusts the value its caller passes in.",
+            "why": "A caller can pass a value the function does not expect.",
+            "business": "The product's data can quietly go wrong.",
+            "fix": "Check the value before it is used.", "sure": "yes", "effort": "low",
+            "label": "unchecked-input"
+        }]);
+        let answers: Vec<serde_json::Value> = Self::checklist_rules(room)
+            .iter()
+            .map(|id| {
+                serde_json::json!({"rule": id, "answer": "clean", "places": [{"path": place, "line": 1}]})
+            })
+            .collect();
+        steps.push(out("problems-1.json", problems.to_string()));
+        steps.push(out(
+            "checklist.json",
+            serde_json::json!({"citations": [], "answers": answers}).to_string(),
+        ));
+        steps.push(out(
+            "card.md",
+            "Entry points: none. It trusts its callers.".to_string(),
+        ));
+        steps.push(out("unread.json", "[]".to_string()));
+        steps
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::ai_audit::agent_finder::PieceAgent for FindsOne {
+    async fn run(
+        &self,
+        room: &crate::ai_audit::agent_finder::Room,
+        brief: &str,
+        limits: &crate::ai_audit::agent_finder::PieceLimits,
+    ) -> anyhow::Result<crate::ai_audit::agent_finder::AgentRun> {
+        crate::ai_audit::agent_finder::ScriptedAgent::new(Self::script(room))
+            .with_usage(crate::ai_audit::agent_finder::TurnUsage {
+                input_tokens: 1_000,
+                output_tokens: 100,
+                cache_read_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+                cost_usd: Some(0.01),
+            })
+            .run(room, brief, limits)
+            .await
+    }
+
+    async fn follow_up(
+        &self,
+        _room: &crate::ai_audit::agent_finder::Room,
+        _prior: &crate::ai_audit::agent_finder::AgentRun,
+        turn: &crate::ai_audit::agent_finder::FollowUp,
+        _limits: &crate::ai_audit::agent_finder::PieceLimits,
+    ) -> anyhow::Result<crate::ai_audit::agent_finder::AgentRun> {
+        anyhow::bail!("no follow-up was expected: {}", turn.message)
+    }
+}
+
+/// #947: a Stop while a stage's batch is live, at a provider that never answers the cancel. The
+/// stage's cancel is bounded ([`crate::ai_audit::stage_batch::StageSettings::cancel_timeout`], one
+/// second here): the job reads "stopping" after the click, then "cancelled" once the bound has
+/// passed and the body has let go of the run's lock, and the run's notes say the batch could not
+/// be cancelled at the provider. Before the bound the body waited on the cancel for as long as the
+/// provider took, so the job read "stopping" with no end.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_stop_whose_cancel_the_provider_never_answers_reads_cancelled_after_the_bound() {
+    on_big_stacks(async {
+        if !camerata_test_env::python3_on_path_for("a_stop_whose_cancel_the_provider_never") {
+            return;
+        }
+        let rig = rig();
+        let _key = camerata_test_env::EnvGuard::set("ANTHROPIC_API_KEY", "sk-test-not-a-real-key");
+        let _poll = camerata_test_env::EnvGuard::set("CAMERATA_BATCH_POLL_SECS", "1");
+        rig.state
+            .projects
+            .set_backend(&rig.project_id, crate::project::ProjectBackend::Api)
+            .unwrap();
+        let _no_warm = camerata_test_env::EnvGuard::set(
+            crate::efficiency::EFFICIENCY_ENV,
+            "terse_output=off,warm_schedule=off,batch_warm=off",
+        );
+        // The provider never lets a cancel answer: nothing below adds a permit.
+        let provider = Arc::new(HeldCancel::default());
+        let model: Arc<dyn LlmPort> = Arc::new(BatchSeam::new(provider.clone()));
+
+        let ends: Arc<Mutex<Vec<String>>> = Arc::default();
+        let ended = Arc::new(Notify::new());
+        let _hook = {
+            let (ends, ended) = (ends.clone(), ended.clone());
+            rig.state.jobs.on_end_for_tests(Arc::new(move |_, job| {
+                ends.lock().unwrap().push(format!(
+                    "read {}: runs still locked {:?}",
+                    job.status,
+                    live_runs()
+                ));
+                ended.notify_one();
+            }))
+        };
+
+        let mut req = request(None);
+        req.mode = Some("batch".to_string());
+        let job_id = crate::network_wait::with_app_run_model(
+            model,
+            crate::ai_audit::agent_finder::run::with_agent_override(
+                Arc::new(FindsOne),
+                crate::ai_audit::stage_batch::with_stage_cancel_timeout(
+                    std::time::Duration::from_secs(1),
+                    start_audit_job(&rig.state, req, AuditJobOptions::default()),
+                ),
+            ),
+        )
+        .await;
+
+        let started = job_id.clone();
+        tokio::select! {
+            () = provider.until("a batch submit", |p| p.submits.load(Ordering::SeqCst) > 0) => {}
+            job = crate::cockpit_resume_tests::finished(&rig.state, &started) => {
+                panic!("the job ended before any batch was submitted: {} {:?}", job.status, job.message)
+            }
+        }
+        assert_eq!(
+            post(
+                &rig.state,
+                &format!("/api/onboard/audit/job/{job_id}/cancel")
+            )
+            .await,
+            StatusCode::NO_CONTENT,
+            "the cockpit's Stop"
+        );
+        assert_eq!(
+            rig.state.jobs.get(&job_id).unwrap().status,
+            "stopping",
+            "the run still holds its lock at the click"
+        );
+
+        // The cancel is asked and never answered; the bound ends the wait on it.
+        let read_end = async {
+            while ends.lock().unwrap().is_empty() {
+                ended.notified().await;
+            }
+        };
+        if tokio::time::timeout(std::time::Duration::from_secs(60), read_end)
+            .await
+            .is_err()
+        {
+            panic!(
+                "the job still read {} a minute after the Stop, with cancels asked {:?} and runs \
+                 locked {:?}",
+                rig.state.jobs.get(&job_id).unwrap().status,
+                provider.cancels(),
+                live_runs()
+            );
+        }
+        assert!(
+            !provider.cancels().is_empty(),
+            "the stop asked the provider to cancel"
+        );
+        assert_eq!(
+            *ends.lock().unwrap(),
+            vec!["read cancelled: runs still locked []".to_string()],
+            "the job reads cancelled once its run's lock is free"
+        );
+        let job = rig.state.jobs.get(&job_id).unwrap();
+        assert_eq!(job.status, "cancelled");
+        // The stop wrote on the run's record that the batch could not be canceled at the
+        // provider and may still be billed.
+        let runs: Vec<_> = std::fs::read_dir(crate::run_store::runs_dir())
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        assert_eq!(runs.len(), 1, "{runs:?}");
+        let record = std::fs::read_to_string(runs[0].join("run.json")).unwrap();
+        assert!(
+            record.contains(
+                "these batches could not be canceled and may still be billed: msgbatch_acme_held_0"
+            ),
+            "the run's record does not say the batch may still be billed: {record}"
+        );
+    });
+}
+
+/// [`on_big_stacks`] on a current-thread runtime: a task the test spawns runs only once the test
+/// itself waits, so the test can act between the spawn and the task's first poll.
+fn on_one_big_stack<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(fut);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// #947: a Stop that lands after the job is started but before its task has first run. The job's
+/// end is held before the task is spawned, so the job reads "stopping" (its body has not run, let
+/// alone let go of anything), then "cancelled" once the body has seen the Stop and ended. The
+/// inspection is the stop and resume rig's, on its stand-in finder.
+#[test]
+#[serial_test::serial(process_env)]
+fn a_stop_before_the_job_first_runs_reads_stopping_then_cancelled() {
+    on_one_big_stack(async {
+        if !camerata_test_env::python3_on_path_for("a_stop_before_the_job_first_runs") {
+            return;
+        }
+        let rig = rig();
+        let job_id = crate::ai_audit::agent_finder::run::with_agent_override(
+            Arc::new(rig.agent.clone()),
+            start_audit_job(&rig.state, request(None), AuditJobOptions::default()),
+        )
+        .await;
+        assert_eq!(
+            rig.state.jobs.get(&job_id).unwrap().status,
+            "running",
+            "{:?}",
+            rig.state.jobs.get(&job_id).unwrap().message
+        );
+        // Nothing has yielded since the spawn: the job's task has not run yet.
+        rig.state.jobs.cancel(&job_id);
+        assert_eq!(
+            rig.state.jobs.get(&job_id).unwrap().status,
+            "stopping",
+            "a Stop before the job's task first runs"
+        );
+        let job = crate::cockpit_resume_tests::finished(&rig.state, &job_id).await;
+        assert_eq!(job.status, "cancelled", "{:?}", job.message);
+    });
+}

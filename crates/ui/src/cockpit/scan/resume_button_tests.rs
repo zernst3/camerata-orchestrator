@@ -916,3 +916,57 @@ async fn the_screen_keeps_run_what_remains_off_while_the_job_reads_stopping() {
     assert!(!button.contains("disabled"), "{button}");
     assert!(!html.contains(STOPPING_NOTE), "{html}");
 }
+
+/// #947: a job that reads "stopping" and never ends. The screen waits on it only up to
+/// [`STOPPING_POLL_LIMIT`] polls in a row (three in a test build, two minutes in the app), then
+/// says the stop is overdue, keeps the job id (a later mount picks the job up) and ends the wait,
+/// so the screen never sits on "Stopping..." with nothing to say it is stuck.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_stop_that_never_ends_is_reported_overdue_and_the_wait_ends() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/onboard/audit/job/job-9"))
+        .respond_with(JobStatus(std::sync::Arc::new(std::sync::Mutex::new(
+            "stopping",
+        ))))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+
+    let mut vdom = VirtualDom::new(poll_harness);
+    vdom.rebuild_in_place();
+    let sig = POLL_SIGNALS.with(|p| p.borrow().expect("the harness ran"));
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
+    while sig.failed.peek().is_none() {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the screen still waited on the stop after 30 seconds"
+        );
+        pump(&mut vdom, 100).await;
+    }
+    let message = sig
+        .failed
+        .peek()
+        .clone()
+        .expect("the overdue stop is announced");
+    assert_eq!(message, STOPPING_OVERDUE_MESSAGE);
+    assert!(
+        !STOPPING_OVERDUE_MESSAGE.contains('\u{2014}')
+            && !STOPPING_OVERDUE_MESSAGE.contains(", and"),
+        "{STOPPING_OVERDUE_MESSAGE}"
+    );
+    assert_eq!(job_failure_kind(&message), JobFailureKind::StopOverdue);
+    assert_eq!(JobFailureKind::StopOverdue.heading(), "Scan still stopping");
+    assert_eq!(
+        JobFailureKind::StopOverdue.hint(),
+        None,
+        "no invitation to retry"
+    );
+    assert_eq!(
+        sig.active.peek().clone().as_deref(),
+        Some("job-9"),
+        "the job id is kept so the scan can be picked up again"
+    );
+    assert!(!*sig.auditing.peek(), "the wait ended");
+}

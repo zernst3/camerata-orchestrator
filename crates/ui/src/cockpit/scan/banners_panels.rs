@@ -127,6 +127,9 @@ pub(in crate::cockpit) enum JobFailureKind {
     /// The server answered that it no longer knows the job (it restarted): the scan is dead and
     /// saved.
     Gone,
+    /// The scan was stopped and its stop has not ended in two minutes (#947): the screen stopped
+    /// waiting on it. The scan is saved and may still hold its run.
+    StopOverdue,
     /// The job failed on the backend setup (no API key, no Claude CLI, a CLI too old).
     Failed,
     /// The start was refused because the rule library did not load in full (#816). The
@@ -143,6 +146,7 @@ impl JobFailureKind {
             Self::RuleLibrary => "Inspection not started",
             Self::LostContact => "Lost contact with the scan",
             Self::Gone => "Scan no longer running",
+            Self::StopOverdue => "Scan still stopping",
             Self::Failed | Self::Other => "Scan failed",
         }
     }
@@ -152,7 +156,12 @@ impl JobFailureKind {
             Self::ClientLock => Some(
                 "Set this project to the Anthropic API with Anthropic models in its settings, then run the scan again.",
             ),
-            Self::LostContact | Self::Gone | Self::RuleLibrary | Self::RuleIndex | Self::Other => None,
+            Self::LostContact
+            | Self::Gone
+            | Self::StopOverdue
+            | Self::RuleLibrary
+            | Self::RuleIndex
+            | Self::Other => None,
             Self::Failed => Some(
                 "The background scan stopped before it could finish. Check your project's backend setup (Claude CLI on PATH, or an Anthropic API key), then retry the scan.",
             ),
@@ -188,6 +197,8 @@ pub(in crate::cockpit) fn job_failure_kind(message: &str) -> JobFailureKind {
         JobFailureKind::LostContact
     } else if message == super::JOB_GONE_MESSAGE {
         JobFailureKind::Gone
+    } else if message == super::STOPPING_OVERDUE_MESSAGE {
+        JobFailureKind::StopOverdue
     } else if message.starts_with(RULE_INDEX_PREFIX) {
         JobFailureKind::RuleIndex
     } else if message.starts_with(CLIENT_LOCK_PREFIX) {
