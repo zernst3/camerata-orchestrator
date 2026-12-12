@@ -278,6 +278,7 @@ fn search_of(n: usize, lines_each: usize) -> ImporterSearch {
             })
             .collect(),
         uncovered_changed: 0,
+        unread_manifests: Vec::new(),
     }
 }
 
@@ -334,17 +335,61 @@ fn the_note_names_what_was_also_read_or_that_the_search_found_nothing_more() {
     );
 }
 
+#[test]
+fn the_note_names_the_manifests_the_search_could_not_read_a_few_by_path() {
+    let unread = |paths: &[&str]| -> Vec<resolver::UnreadManifest> {
+        paths
+            .iter()
+            .map(|p| resolver::UnreadManifest {
+                path: p.to_string(),
+                reason: resolver::DOES_NOT_PARSE,
+            })
+            .collect()
+    };
+    let mut search = ImporterSearch {
+        unread_manifests: unread(&["a/Cargo.toml"]),
+        ..ImporterSearch::default()
+    };
+    assert_eq!(
+        repo_note("acme/app", &search),
+        format!(
+            "acme/app: the search found no file that did not change and imports a changed file, \
+             so nothing more was read. 1 file that defines names imports use could not be read, \
+             so imports through its names were not followed: a/Cargo.toml (does not parse). \
+             {NOT_FOLLOWED_SENTENCE}"
+        )
+    );
+    search.unread_manifests = unread(&["a", "b", "c", "d", "e", "f", "g"]);
+    let note = repo_note("acme/app", &search);
+    assert!(
+        note.contains(
+            " 7 files that define names imports use could not be read, so imports through those \
+             names were not followed: a (does not parse), b (does not parse), c (does not \
+             parse), d (does not parse), e (does not parse) and 2 more. The search follows"
+        ),
+        "{note}"
+    );
+}
+
 /// The words every ticked note ends with: what the search does not follow.
-const NOT_FOLLOWED_SENTENCE: &str = "The search follows imports inside one crate or package: \
-     Rust crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and \
-     tsconfig.json aliases; Python imports that exactly one file matches. An import through \
-     another crate's or package's name is not followed.";
+const NOT_FOLLOWED_SENTENCE: &str =
+    "The search follows imports inside one crate or package: Rust crate::, self:: and \
+     super:: paths; TypeScript and JavaScript relative paths and tsconfig.json aliases, \
+     extends included; Python imports that exactly one file matches. It follows an import \
+     through another crate's or package's name when the name leads to one file the \
+     inspection reads: a Rust crate that the importing crate's Cargo.toml lists with a \
+     path, or an npm, pnpm or yarn workspace package. An import through a name that leads \
+     outside the repository, to a built file or to more than one file is not followed, and \
+     neither is a Python import more than one file could match. An import through a name \
+     defined in a manifest the inspection does not read or cannot parse is not followed \
+     either.";
 
 #[test]
-fn rust_an_import_through_a_workspace_crate_name_is_not_followed_and_the_note_says_so() {
-    // A Cargo workspace: crate b uses crate a by its package name. The search does not map a
-    // package name to its crate (#1003), so it finds no importer, and the note must say so
-    // rather than claim that no file imports the changed one.
+fn rust_a_crate_name_the_importing_crate_does_not_declare_is_not_followed_and_the_note_says_so() {
+    // A Cargo workspace: crate b uses crate a by its package name but does not list it in its
+    // Cargo.toml, so the name is not one b can use for a (#1003: a registry crate of that name,
+    // or a build error). The search finds no importer, and the note must say what it does not
+    // follow rather than claim that no file imports the changed one.
     let current = [
         (
             "Cargo.toml",
@@ -367,7 +412,10 @@ fn rust_an_import_through_a_workspace_crate_name_is_not_followed_and_the_note_sa
         "the zero case says what the search found: {note}"
     );
     assert!(
-        note.contains("An import through another crate's or package's name is not followed."),
+        note.contains(
+            "An import through a name that leads outside the repository, to a built file or to \
+             more than one file is not followed"
+        ),
         "the note states the gap: {note}"
     );
 }

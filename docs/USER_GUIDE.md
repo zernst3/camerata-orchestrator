@@ -2775,10 +2775,22 @@ machine**. Findings, the review screen and every export stay; only the code goes
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
   package: Rust `crate::`, `self::` and `super::` paths; TypeScript and JavaScript relative paths
-  and `tsconfig.json` aliases; Python imports that exactly one file matches. An import through
-  another crate's or package's name (a Cargo workspace crate, a monorepo package) is not
-  followed yet (#1003), so a file can import a changed file and still not be read; the report
-  says so. The started rescan's header adds "plus 3 files that import a changed file (120
+  and `tsconfig.json` aliases, including aliases a `tsconfig.json` inherits through `extends`;
+  Python imports that exactly one file matches. It also follows an import through another
+  crate's or package's name when the name leads to one file of the repository: a Rust workspace
+  crate that the importing crate's `Cargo.toml` lists as a dependency with a `path` (directly or
+  through `[workspace.dependencies]`), and an npm, pnpm or yarn workspace package, through its
+  `exports`, `module` or `main`. Not followed: a name that leads outside the repository (a
+  registry crate or package, an `extends` of a registry config), to a built file the inspection
+  does not read (a package whose entry is in `dist/`) or to more than one file (two packages of
+  one name, a `module` and a `main` that are different files); a name defined in a manifest the
+  inspection does not read or cannot parse (a workspace root left out of the project's scope, a
+  `Cargo.toml` with a syntax error, a `tsconfig.json` with comments or trailing commas); a Python
+  import more than one file could match. So a file can import a changed file and still not be
+  read; the report says so. When the search could not read a `Cargo.toml`, `package.json`,
+  `pnpm-workspace.yaml`, `tsconfig.json` or a config one extends, the report's message names it
+  with the reason ("does not parse", "comments or trailing commas are not read" or "packages
+  list not read"), up to five files and then how many more. The started rescan's header adds "plus 3 files that import a changed file (120
   lines)", the report's message says how many were read per repository and how many lines they
   hold, and the PDF cover says how many of the files re-audited were read for that reason.
   Past the **Importer files** limit (Settings, This project, Limits) the rescan does not start and
