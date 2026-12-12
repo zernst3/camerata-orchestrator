@@ -176,13 +176,15 @@ fn a_repo_with_no_ai_library_reads_counts_and_detects_exactly_what_it_did_before
     let read: Vec<&str> = extracted.files.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(read, ["src/main.ts"]);
     // Coverage lists them as before, and `go.mod` too since #862 (it was a type not recognized
-    // before; it is now a listed type the runtime audit reads for its `go` directive).
+    // before; it is now a listed type the runtime audit reads for its `go` directive), and
+    // `build.sbt` since #996 (stack detection reads it for Spring, so it is a known type).
     assert_eq!(
         extracted.not_inspected,
         [
             "Directory.Packages.props",
             "Gemfile",
             "Pipfile",
+            "build.sbt",
             "go.mod",
             "src/Api/Api.csproj",
             "src/Legacy/Legacy.vbproj",
@@ -190,9 +192,11 @@ fn a_repo_with_no_ai_library_reads_counts_and_detects_exactly_what_it_did_before
         ]
     );
     // The stack is the one the inspected files alone give: no AI app and no framework the
-    // manifests name (they are handed to AI detection only). The one exception is `go.mod`
-    // (#862, `READ_FOR_FRAMEWORK_DETECTION`), which adds exactly the Go frameworks it names and
-    // no language.
+    // manifests name (they are handed to AI detection only). The exceptions are the manifests in
+    // `READ_FOR_FRAMEWORK_DETECTION` (`go.mod`, #862; the .NET project files and `Pipfile`, #996
+    // item 2), which add exactly the frameworks they name and no language: Gin and Go modules
+    // from `go.mod`, .NET and ASP.NET from the `.csproj` and `.fsproj`, Flask from the
+    // `Pipfile`. The `build.sbt` here names Akka, which no detector knows.
     let before = super::detect_stack("acme/app", &extracted.files);
     let after = scanned_stack(&files);
     assert_eq!(after.languages, before.languages);
@@ -202,7 +206,11 @@ fn a_repo_with_no_ai_library_reads_counts_and_detects_exactly_what_it_did_before
         .filter(|f| !before.frameworks.contains(f))
         .map(String::as_str)
         .collect();
-    assert_eq!(added, ["Gin", "Go modules"], "{after:?}");
+    assert_eq!(
+        added,
+        [".NET", "ASP.NET", "Flask", "Gin", "Go modules"],
+        "{after:?}"
+    );
     assert!(
         before
             .frameworks
@@ -397,4 +405,40 @@ fn the_scan_records_a_manifest_it_could_not_open_on_the_stack() {
         .map(|f| (f.file.as_str(), f.reason.as_str()))
         .collect();
     assert_eq!(named, [("go.mod", "it is not UTF-8 text")]);
+}
+
+/// Since #996 the walk also names manifests read for framework detection only (a `.sln`). One the
+/// reader cannot open says nothing about AI use, so the stack does not name it as not read for AI
+/// detection; a dependency file AI detection parses still is.
+#[test]
+fn a_framework_only_manifest_left_out_is_not_named_for_ai_detection() {
+    let dir = write_repo(&[("src/main.ts", "export {};\n")]);
+    std::fs::write(dir.path().join("App.sln"), [0xc3_u8, 0x28, 0xa0, 0xa1]).unwrap();
+    std::fs::write(dir.path().join("go.mod"), [0xc3_u8, 0x28, 0xa0, 0xa1]).unwrap();
+    let extracted = crate::onboard::read_local_repo_files(
+        dir.path(),
+        &crate::onboard::scope::RepoScope::none(),
+    )
+    .unwrap();
+    assert!(
+        extracted.ai_detection_only.iter().any(|p| p == "App.sln"),
+        "the walk names the .sln for detection: {:?}",
+        extracted.ai_detection_only
+    );
+    let sources = vec![("acme/app".to_string(), dir.path().to_path_buf())];
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let report = runtime.block_on(crate::onboard::scan_repos(
+        &sources,
+        Vec::new(),
+        &crate::onboard::scope::ScanScope::none(),
+    ));
+    let named: Vec<&str> = report.stacks[0]
+        .ai_files_not_read
+        .iter()
+        .map(|f| f.file.as_str())
+        .collect();
+    assert_eq!(named, ["go.mod"]);
 }

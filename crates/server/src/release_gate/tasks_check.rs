@@ -26,6 +26,9 @@
 //! 7. The lead lines of each ticket (#742): a ticket opens with one "Needs a decision" line for
 //!    each of its Fixes that waits for a decision (the gate's own reading of the Fix's places)
 //!    and has none for a Fix that does not. A ticket of several Fixes names the Fix in each.
+//! 8. A Task has one title on every surface, its ticket's (#1024): the `tasks` list of
+//!    `json/inspection.json`, the Tasks sheet, the Fix plan's Task column and the PDF's line all
+//!    state the title of the ticket with the same Task id, and no title reads "All" or nothing.
 
 use camerata_api_types::package_paths::{
     ALL_FINDINGS_JSON, DEPENDENCIES_JSON, INSPECTION_JSON, TICKETS_CSV,
@@ -61,14 +64,22 @@ fn ids_of(cell: &str) -> Vec<String> {
 const SEVERITIES: [&str; 4] = ["critical", "high", "medium", "low"];
 const PRIORITIES: [&str; 4] = ["Highest", "High", "Medium", "Low"];
 
+/// The header of the tickets' title column.
+const TICKET_TITLE: &str = "Title";
+
 /// The Priority of each ticket, in the file's order.
 fn ticket_priorities(bytes: &[u8]) -> Result<Vec<String>, String> {
+    ticket_column(bytes, "Priority")
+}
+
+/// The cells of the tickets' column `name`, in the file's order.
+fn ticket_column(bytes: &[u8], name: &str) -> Result<Vec<String>, String> {
     let mut reader = csv::ReaderBuilder::new().from_reader(bytes);
     let headers = reader.headers().map_err(|e| e.to_string())?.clone();
     let col = headers
         .iter()
-        .position(|h| h == "Priority")
-        .ok_or_else(|| "the tickets file has no \"Priority\" column".to_string())?;
+        .position(|h| h == name)
+        .ok_or_else(|| format!("the tickets file has no {name:?} column"))?;
     reader
         .records()
         .map(|r| {
@@ -304,6 +315,10 @@ pub(super) fn problems(
             ));
         }
     }
+
+    // 8. One title for each Task, its ticket's. Read before the rows, so a package whose rows the
+    // recount refuses still has its titles checked.
+    out.extend(title_problems(entries, report, csv, &listed));
 
     // 2. Every Fix to do is on exactly one ticket. The Fixes to do are the gate's own reading of
     // the rows: a problem row not accepted, or an advisory not suppressed.
@@ -781,6 +796,138 @@ pub(super) fn problems(
             }
         }
         Err(e) => out.push(problem(TICKETS_CSV, "rows", e)),
+    }
+    out
+}
+
+/// The titles a Task can never carry: they name nothing a developer can act on. A group reviewer
+/// can label a sub-group that holds every place "All" (#1024), and a Task of one Fix once took
+/// that label as its title.
+const NAMES_NOTHING: [&str; 1] = ["All"];
+
+/// Whether `title` names nothing: empty, or one of [`NAMES_NOTHING`] in any case.
+fn names_nothing(title: &str) -> bool {
+    let title = title.trim();
+    title.is_empty() || NAMES_NOTHING.iter().any(|n| title.eq_ignore_ascii_case(n))
+}
+
+/// One title a surface states: the file, where in it, the Task id and the title.
+struct Stated {
+    file: String,
+    at: String,
+    id: String,
+    title: String,
+}
+
+/// Check 8: a Task has one title on every surface, the one its ticket carries, and that title names
+/// what the Task fixes (#1024). `json/inspection.json`, the Tasks sheet, the Fix plan's Task
+/// column and the PDF's line each state the title of the ticket with the same Task id (the
+/// ticket's cell is the title with a formula leader neutralized, `csv_cell`). A title that reads
+/// "All", or nothing, is refused wherever it appears, even where every surface agrees. A sheet
+/// whose titles cannot be read cannot be checked, so it is refused, never passed.
+fn title_problems(
+    entries: &Entries,
+    report: &AuditReportJson,
+    csv: &[u8],
+    listed: &[Value],
+) -> Vec<Problem> {
+    let (ids, titles) = match (
+        ticket_column(csv, v::H_TASK_ID),
+        ticket_column(csv, TICKET_TITLE),
+    ) {
+        (Ok(ids), Ok(titles)) => (ids, titles),
+        (Err(e), _) | (_, Err(e)) => return vec![problem(TICKETS_CSV, "rows", e)],
+    };
+    let mut out = Vec::new();
+    let mut ticket_title: BTreeMap<&str, &str> = BTreeMap::new();
+    for (id, title) in ids.iter().zip(&titles) {
+        if names_nothing(title) {
+            out.push(problem(
+                TICKETS_CSV,
+                &format!("ticket {id}"),
+                format!(
+                    "the ticket's title is {title:?}, which names nothing: a {} is titled by what it fixes",
+                    v::TASK
+                ),
+            ));
+        }
+        ticket_title.insert(id.as_str(), title.as_str());
+    }
+
+    let mut stated: Vec<Stated> = listed
+        .iter()
+        .map(|t| Stated {
+            file: INSPECTION_JSON.to_string(),
+            at: format!("tasks, {}", text(t, "id")),
+            id: text(t, "id"),
+            title: text(t, "title"),
+        })
+        .collect();
+    if let Some(stem) = super::consistency::package_stem(entries) {
+        let xlsx_name = camerata_api_types::package_paths::workbook_name(&stem);
+        if let Some(xlsx) = entries.get(&xlsx_name) {
+            for sheet in [v::TASKS, v::FIX_PLAN] {
+                match two_columns(xlsx, sheet, v::H_TASK_ID, v::H_TASK) {
+                    Ok(rows) => stated.extend(rows.into_iter().map(|(id, title)| Stated {
+                        file: xlsx_name.clone(),
+                        at: format!("sheet \"{sheet}\", {id}"),
+                        id,
+                        title,
+                    })),
+                    Err(e) => out.push(problem(
+                        &xlsx_name,
+                        &format!("sheet \"{sheet}\""),
+                        format!(
+                            "the sheet cannot be read to check each {} title against its ticket: {e}",
+                            v::TASK
+                        ),
+                    )),
+                }
+            }
+        }
+    }
+    stated.extend(
+        report
+            .tasks
+            .groups
+            .iter()
+            .flat_map(|g| &g.lines)
+            .map(|line| Stated {
+                file: "PDF data".to_string(),
+                at: format!("tasks, {}", line.task_id),
+                id: line.task_id.clone(),
+                title: line.title.clone(),
+            }),
+    );
+
+    for s in stated {
+        if names_nothing(&s.title) {
+            out.push(problem(
+                &s.file,
+                &s.at,
+                format!(
+                    "the {} title is {:?}, which names nothing: a {} is titled by what it fixes, as its ticket is",
+                    v::TASK,
+                    s.title,
+                    v::TASK
+                ),
+            ));
+        }
+        // A Task with no ticket is refused by checks 1 and 3; here only the title is compared.
+        if let Some(ticket) = ticket_title.get(s.id.as_str()) {
+            if crate::csv_cell::neutralize(&s.title) != *ticket {
+                out.push(problem(
+                    &s.file,
+                    &s.at,
+                    format!(
+                        "the {} title reads {:?} and its ticket's title is {ticket:?}: a {} has one title on every surface",
+                        v::TASK,
+                        s.title,
+                        v::TASK
+                    ),
+                ));
+            }
+        }
     }
     out
 }

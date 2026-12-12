@@ -266,6 +266,7 @@ fn each_class_of_files_not_read_in_the_record_is_said() {
                     extension: ".zzz".to_string(),
                     files: 2,
                     binary: false,
+                    compiled: false,
                 }],
                 ..ScanInputFacts::default()
             },
@@ -913,9 +914,17 @@ async fn the_pdf_prints_the_statement() {
     .await
     .expect("the PDF compiles");
     let text = pdf_extract::extract_text_from_mem(&pdf).expect("the PDF's text extracts");
-    // The PDF wraps lines; compare with every run of whitespace as one space.
+    // The PDF wraps lines; compare with every run of whitespace as one space. A page break can
+    // fall inside a line of the statement, and the extracted text then carries the page's footer
+    // (and the draft banner) in the middle of it, so that furniture is taken out first.
     let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-    let text = flat(&text);
+    let furniture = regex::Regex::new(concat!(
+        r"Confidential, prepared on \d{1,2} \w+ \d{4} inspection report ",
+        r"\(advisory, not a certification\), page \d+ ",
+        r"(DRAFT: not yet reviewed by a human reviewer )?",
+    ))
+    .unwrap();
+    let text = furniture.replace_all(&flat(&text), "").into_owned();
     let mapped = &statements[0];
     let mut expected = vec![
         format!("AI coverage, {REPO}: {}", mapped.headline),

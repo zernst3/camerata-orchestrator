@@ -298,6 +298,7 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
         SkipReason::Symlink,
         SkipReason::NameNotText,
         SkipReason::BinaryFile,
+        SkipReason::CompiledBuild,
         SkipReason::UnrecognizedType,
     ]
     .into_iter()
@@ -318,6 +319,7 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
             ),
             SkipReason::SmartContract => crate::onboard::files::smart_contract_in_a_list(),
             SkipReason::BinaryFile => crate::onboard::files::binary_in_a_list(),
+            SkipReason::CompiledBuild => crate::onboard::files::compiled_in_a_list(),
             SkipReason::UnrecognizedType => crate::onboard::files::unrecognized_type_in_a_list(),
             // Said as the other reasons are, in the middle of a list: "29 symbolic links (not read
             // through)".
@@ -419,8 +421,8 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
             crate::onboard::files::not_inspected_versions_in_a_list()
         ));
     }
-    // Smart contract files, binary files and files of a type not recognized are never opened
-    // either (#855, #861).
+    // Smart contract files, binary files, compiled code and packaged builds and files of a type
+    // not recognized are never opened either (#855, #861, #996).
     if totals.smart_contract > 0 {
         parts.push(format!(
             "{} {}",
@@ -433,6 +435,13 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
             "{} {}",
             totals.binary_file,
             crate::onboard::files::binary_in_a_list()
+        ));
+    }
+    if totals.compiled_build > 0 {
+        parts.push(format!(
+            "{} {}",
+            totals.compiled_build,
+            crate::onboard::files::compiled_in_a_list()
         ));
     }
     if totals.unrecognized_type > 0 {
@@ -451,6 +460,7 @@ fn secret_search_sentence(totals: &SkippedTotals, beyond: &str) -> Option<String
         + totals.not_inspected_versions_only
         + totals.smart_contract
         + totals.binary_file
+        + totals.compiled_build
         + totals.unrecognized_type;
     let mut out: Vec<String> = Vec::new();
     if totals.secret_searched > 0 {
@@ -598,7 +608,7 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
             .iter()
             .map(|t| RepoNoteJson {
                 repo: t.repo.clone(),
-                text: crate::onboard::files::type_line_in_group(t.binary, &t.extension, t.files),
+                text: crate::onboard::files::type_line_in_group(t.group(), &t.extension, t.files),
             })
             .collect(),
         rules_applied: Vec::new(),

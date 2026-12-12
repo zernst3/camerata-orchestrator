@@ -43,7 +43,11 @@ mod symbol_search;
 #[cfg(test)]
 mod binary_types_tests;
 #[cfg(test)]
+mod compiled_types_tests;
+#[cfg(test)]
 mod git_reads_tests;
+#[cfg(test)]
+mod well_known_docs_tests;
 
 // ── Re-exports (keep crate::onboard::X paths stable) ────────────────────────────
 pub use architectural::{arch_violation_to_finding, audit_architectural, ARCH_PREVIEW_TOOL};
@@ -2115,7 +2119,13 @@ fn stack_of_repo(
     ai_files: files::AiDetectionFiles,
 ) -> RepoStack {
     let mut stack = detect_stack_with_ai_manifests(spec, files, &ai_files.read);
-    stack.ai_files_not_read = ai_files.left_out;
+    // The walk also names manifests read for framework detection only (a `.sln`, #996); one the
+    // reader could not open says nothing about AI use, so only AI dependency files are named.
+    stack.ai_files_not_read = ai_files
+        .left_out
+        .into_iter()
+        .filter(|f| propose::is_ai_dependency_file(&f.file))
+        .collect();
     stack
 }
 

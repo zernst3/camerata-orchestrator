@@ -340,3 +340,160 @@ async fn a_merge_on_a_moved_row_records_the_stale_decision_it_replaces() {
     let s = after.standings.iter().find(|s| s.key == new_key).unwrap();
     assert!(s.stale.is_none(), "{s:?}");
 }
+
+// ── one stale list (#1012) ────────────────────────────────────────────────────────────────
+
+/// The row `key` of the latest inspection as the review screen serves it.
+async fn served_row(
+    app: &axum::Router,
+    pid: &str,
+    latest: &InspectionEntry,
+    key: &str,
+) -> camerata_api_types::review_view::SiteRow {
+    let sub = latest
+        .report
+        .findings
+        .iter()
+        .find(|f| f.site_key == key)
+        .unwrap()
+        .group_path
+        .last()
+        .unwrap()
+        .clone();
+    let (status, body) = call(
+        app,
+        "GET",
+        &format!("/api/projects/{pid}/review/sites?node={sub}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let page: camerata_api_types::review_view::SitesPage = serde_json::from_value(body).unwrap();
+    page.rows.into_iter().find(|r| r.site_key == key).unwrap()
+}
+
+/// A run history where the screen's stale list and the decision route's could disagree: the
+/// decision on the old row was stored before decisions carried a run id (so no run of its own
+/// links the move), and an edit on the same first run does. The screen shows the stale decision
+/// beside the moved row, so a press naming it must be recorded with it, never refused as
+/// `replaces_changed` on every press with no way forward.
+#[tokio::test]
+async fn a_stale_decision_the_screen_shows_is_the_one_a_press_on_the_row_replaces() {
+    let (state, app, pid) = app_with_project();
+    let first = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![
+                    row("SEC-1", "src/a.rs", 10, "let a = secret_a();"),
+                    row("SEC-1", "src/b.rs", 20, "let b = secret_b();"),
+                ],
+                "2026-11-02T10:00:00Z",
+            ),
+        ))
+        .unwrap();
+    let key_at = |entry: &InspectionEntry, path: &str| {
+        entry
+            .report
+            .findings
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap()
+            .site_key
+            .clone()
+    };
+    let old_key = key_at(&first, "src/a.rs");
+    // Stored with no run id, as a record from before decisions carried one.
+    let earlier = state
+        .decisions
+        .record_site(
+            &pid,
+            &site_req(&old_key, DecisionState::FalsePositive, EARLIER_REASON),
+            ctx(""),
+        )
+        .unwrap();
+    assert!(earlier.run_id.is_empty());
+    // An edit on the other row, made on the first run.
+    state
+        .edits
+        .record_edit(
+            &pid,
+            crate::edits::EditDraft {
+                key: key_at(&first, "src/b.rs"),
+                field: crate::edits::EditField::Severity,
+                old: "high".to_string(),
+                new: "low".to_string(),
+                reason: "not reachable".to_string(),
+                by: String::new(),
+                run_id: String::new(),
+                fingerprint: "fp".to_string(),
+            },
+            crate::edits::EditCtx {
+                run_id: &first.id,
+                now: "2026-11-02T11:00:00Z",
+            },
+        )
+        .unwrap();
+    let second = state
+        .inspections
+        .append(crate::export_rules::test_support::with_bundled_rules(
+            &state,
+            entry_of(
+                &pid,
+                vec![
+                    row("SEC-1", "src/a.rs", 11, "let a = secret_a(true);"),
+                    row("SEC-1", "src/b.rs", 20, "let b = secret_b();"),
+                ],
+                "2026-11-03T10:00:00Z",
+            ),
+        ))
+        .unwrap();
+    let new_key = key_at(&second, "src/a.rs");
+    assert_ne!(old_key, new_key, "the row moved");
+
+    // The screen shows the earlier decision waiting on the moved row.
+    let shown = served_row(&app, &pid, &second, &new_key).await;
+    let stale = shown
+        .stale_decision
+        .as_ref()
+        .expect("the screen shows the stale decision");
+    assert_eq!(stale.id, earlier.id);
+    // What the decision standings say waits on the row, checked after the press.
+    let waiting = standings(&app, &pid)
+        .await
+        .standings
+        .into_iter()
+        .find(|s| s.key == new_key)
+        .and_then(|s| s.stale.map(|d| d.decision_id));
+
+    // The press sends what the row showed, and is recorded with it.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/projects/{pid}/decisions"),
+        Some(to_json(&PostDecisionsReq::Decide(Box::new(
+            NewDecisionReq {
+                replaces: camerata_ui_core::edits::replaces::pending_stale_id(&shown),
+                ..site_req(&new_key, DecisionState::Confirmed, "")
+            },
+        )))),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a press naming the stale decision its row showed is recorded: {body}"
+    );
+    let done: DecisionRecorded = serde_json::from_value(body).unwrap();
+    assert_eq!(done.decision.replaces.as_deref(), Some(earlier.id.as_str()));
+    assert_eq!(done.replaced, 1);
+    assert_eq!(
+        waiting.as_deref(),
+        Some(earlier.id.as_str()),
+        "the standings and the screen read one stale list"
+    );
+    let after = served_row(&app, &pid, &second, &new_key).await;
+    assert!(after.stale_decision.is_none() && after.decision.is_some());
+}
