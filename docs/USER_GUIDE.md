@@ -827,8 +827,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      checked again when an inspection starts and before each use. A file or folder that is missing,
      added or changed since the install (contents or permission bits) means the tool is not run, with
      one sentence naming the tool and the first such file, for example "python was not run because
-     pinned/python-3.12.16/python/lib/python3.12/os.py was changed after Camerata installed it." The
-     sentence names the file, never what is in it.
+     pinned/python-3.12.16+20261110/python/lib/python3.12/os.py was changed after Camerata installed
+     it." The sentence names the file, never what is in it.
      - **When the inspection starts,** a changed install refuses it, client or internal, with that
        sentence, before any model call and before any tool is started.
      - **During a run** (the folder changed after the inspection started), the tool's part is a

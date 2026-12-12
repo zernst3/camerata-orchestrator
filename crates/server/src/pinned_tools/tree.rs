@@ -69,7 +69,7 @@ pub enum TreeChange {
 /// The first file of an install that differs from its record, in path order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeDifference {
-    /// The entry's path under the tooling folder (`pinned/python-3.12.16/python/lib/...`), with
+    /// The entry's path under the tooling folder (`pinned/python-3.12.16+20261110/python/lib/...`), with
     /// every byte that is not printable ASCII written as `%XX`, so a file name cannot carry a
     /// line break or a control character into a report.
     pub file: String,
