@@ -755,6 +755,72 @@ async fn a_removed_disclaimer_is_refused() {
     );
 }
 
+#[tokio::test]
+async fn a_changed_disclaimer_is_refused() {
+    let problems = tampered(|entries| {
+        let mut doc = inspection(entries);
+        doc["framework_references_note"] = Value::String(
+            "These references name the published framework items each finding relates to."
+                .to_string(),
+        );
+        entries.insert(
+            INSPECTION_JSON.to_string(),
+            serde_json::to_vec_pretty(&doc).expect("JSON"),
+        );
+    })
+    .await;
+    assert!(
+        problems.iter().any(|p| p.file == INSPECTION_JSON
+            && p.location == "framework_references_note"
+            && p.message.contains("is not the fixed sentence")),
+        "{problems:#?}"
+    );
+}
+
+/// Every finding carries the field with nothing in it, and the note is gone: the package shows
+/// the field without a reference, which is refused as such (not as a missing disclaimer).
+#[tokio::test]
+async fn findings_that_all_carry_an_empty_list_are_refused() {
+    let problems = tampered(|entries| {
+        let mut doc = inspection(entries);
+        for row in doc["findings"].as_array_mut().expect("findings") {
+            row["framework_references"] = Value::Array(Vec::new());
+        }
+        doc.as_object_mut()
+            .expect("an object")
+            .remove("framework_references_note");
+        entries.insert(
+            INSPECTION_JSON.to_string(),
+            serde_json::to_vec_pretty(&doc).expect("JSON"),
+        );
+    })
+    .await;
+    assert!(
+        problems.iter().any(|p| p.file == INSPECTION_JSON
+            && p.message
+                .contains("every finding carries an empty framework_references")),
+        "{problems:#?}"
+    );
+    assert!(
+        !problems
+            .iter()
+            .any(|p| p.location == "framework_references_note"),
+        "no reference, so no disclaimer is asked for: {problems:#?}"
+    );
+}
+
+/// A JSON value is read as its text: a number or a boolean as written, anything else as nothing.
+#[test]
+fn a_json_value_is_read_as_its_text() {
+    let row = serde_json::json!({ "s": "F-1", "n": 12, "b": true, "z": null, "a": [1] });
+    assert_eq!(super::text(&row, "s"), "F-1");
+    assert_eq!(super::text(&row, "n"), "12");
+    assert_eq!(super::text(&row, "b"), "true");
+    assert_eq!(super::text(&row, "z"), "");
+    assert_eq!(super::text(&row, "a"), "");
+    assert_eq!(super::text(&row, "missing"), "");
+}
+
 /// How the workbook writes `text` in its shared strings.
 fn xml_text(text: &str) -> String {
     text.replace('&', "&amp;")
