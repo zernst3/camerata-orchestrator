@@ -13296,8 +13296,11 @@ reached in this order:
    pieces still to run at the cost of the stored pieces, or, with none stored, at the pre-flight's
    cost of one piece (plus its joints calls). An agent finder run's later stages still open (the
    group review, the fix text of each repository) are priced from the plan's `later_stages` (#891):
-   each part's figure less what its stored calls already cost, never below $0.00, "projected at API
-   prices by the pre-flight". Their calls owed again are in that figure, so they are not priced
+   each part's figure less what its stored calls already cost, "projected at API prices by the
+   pre-flight". A part still open whose stored calls already cost its whole figure or more (the
+   pre-flight under-guessed) has work left of a cost no figure knows: it is named after "not
+   priced:" ("group review (its stored calls already cost its whole pre-flight figure, so what is
+   left is not known)"), never priced at $0.00. Their calls owed again are in that figure, so they are not priced
    twice. The agent finder calls no model for calibration, the alternatives or the detail (the
    finder rates and writes each finding itself), so those parts are not model work for it. A run
    with nothing stored, and a run whose finder and fix stage are done, both read "up to" with the
@@ -13306,10 +13309,12 @@ reached in this order:
    names what no figure made before the run can count. Tests: `run_store/tests/resume_cost.rs`
    (`an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan`,
    `a_partly_finished_agent_finder_run_prices_only_the_stages_left`,
-   `a_later_stage_with_no_figure_is_named_not_priced`).
+   `a_later_stage_with_no_figure_is_named_not_priced`,
+   `a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free`).
 
 Work nothing prices (no call stored to average, no pre-flight figure left, a later stage whose model
-has no list price, or the later stages of a plan kept before #891) is named after "not
+has no list price, a later stage whose stored calls already cost its whole figure, or the later
+stages of a plan kept before #891) is named after "not
 priced:", and the figure reads "at least $X", or "not known" when nothing at all is priced. A part
 that has not run is never shown as costing $0.00.
 

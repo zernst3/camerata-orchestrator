@@ -678,3 +678,34 @@ fn a_later_stage_with_no_figure_is_named_not_priced() {
         "an agent finder run calls no model for calibration: {estimate:?}"
     );
 }
+
+/// Review round 1 on #891: a later stage whose stored calls already cost its whole pre-flight
+/// figure (the pre-flight under-guessed) still has work left. What is left is not known, so it is
+/// named as not priced, never priced at $0.00 under "up to".
+#[test]
+#[serial_test::serial(process_env)]
+fn a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_later_stages(), PartStatus::Done);
+    store.set_part("", PartKind::GroupReview, PartStatus::Failed, None);
+    let model = priced_model();
+    store_call(
+        &store,
+        "a group review call",
+        PartKind::GroupReview,
+        good_call(&model, Some(0.4)),
+    );
+    let estimate = estimate_of(&store);
+    assert_eq!(estimate.not_priced.len(), 1, "{estimate:?}");
+    assert!(
+        estimate.not_priced[0].starts_with("group review ("),
+        "{estimate:?}"
+    );
+    let text = estimate.render();
+    let line = estimate_line(&text);
+    assert!(!line.contains("up to"), "{text}");
+    assert!(
+        line.contains("not known") || line.contains("at least"),
+        "{text}"
+    );
+}

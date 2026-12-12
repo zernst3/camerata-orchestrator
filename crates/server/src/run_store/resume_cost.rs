@@ -607,7 +607,8 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         }
     }
     // The stages after the agent finder, each at its pre-flight figure less what its stored
-    // calls already cost (#891).
+    // calls already cost (#891). A part whose stored calls cost its whole figure or more is named
+    // as not priced: it is still open, so its cost left is unknown, not nothing.
     let mut later_usd = 0.0f64;
     let mut later_priced: Vec<String> = Vec::new();
     for p in open.iter().filter(|p| p.kind != PartKind::Scan) {
@@ -623,8 +624,19 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                     })
                     .map(|(_, _, usd)| usd)
                     .sum();
-                later_usd += (full - paid).max(0.0);
-                later_priced.push(part_label(p));
+                let left = full - paid;
+                if left < NOTHING_USD {
+                    // The part is open, so work is left, but its stored calls already cost its
+                    // whole pre-flight figure: what is left is not known. Never priced at $0.00.
+                    not_priced.push(format!(
+                        "{} (its stored calls already cost its whole pre-flight figure, so what is \
+                         left is not known)",
+                        part_label(p)
+                    ));
+                } else {
+                    later_usd += left;
+                    later_priced.push(part_label(p));
+                }
             }
             None => not_priced.push(format!(
                 "{} (its model {} has no list price)",
