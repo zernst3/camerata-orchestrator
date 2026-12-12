@@ -13,7 +13,8 @@
 
 use camerata_api_types::review_view::{ReviewShellView, EARLIER_INSPECTION_READ_ONLY};
 use camerata_ui_core::tree::shell::{
-    held_text, is_empty_run, lane_for_key, lane_tabs, strip_text, tasks_text, Lane, NO_INSPECTION,
+    held_text, is_empty_run, lane_can_show, lane_for_key, lane_tabs, strip_text, tab_title,
+    tasks_text, Lane, NO_INSPECTION,
 };
 use camerata_ui_core::tree::ViewStatus;
 use dioxus::prelude::*;
@@ -34,6 +35,9 @@ pub(crate) struct NeedsDecisionRequest(pub Signal<bool>);
 
 /// The mark of the read-only banner's **Open latest** button (a value, so a click test finds it).
 pub(crate) const OPEN_LATEST: &str = "open-latest";
+
+/// The mark on the row of lane tabs, which takes the lane keys `1` to `6`.
+pub(crate) const LANE_TABS: &str = "lane-tabs";
 
 /// The inspection the review screens show, opened by its id (#790): `None` is the latest. #419's
 /// **Open** sets it; **Open latest** clears it.
@@ -70,7 +74,7 @@ pub(crate) fn ReviewShell(
                 match &status {
                     ViewStatus::Loading => rsx! {
                         div { class: "triage-switch",
-                            for lane in Lane::ALL {
+                            for lane in Lane::ALL.into_iter().filter(|l| lane_can_show(*l, None)) {
                                 button { key: "{lane.slug()}", class: "triage-tab", disabled: true, "{lane.label()}" }
                             }
                         }
@@ -96,6 +100,7 @@ pub(crate) fn ReviewShell(
                         }
                         div {
                             class: "triage-switch",
+                            "data-control": LANE_TABS,
                             role: "tablist",
                             "aria-label": "Review lanes",
                             onkeydown: move |e: KeyboardEvent| {
@@ -112,7 +117,7 @@ pub(crate) fn ReviewShell(
                                     class: if tab.active { "triage-tab active" } else { "triage-tab" },
                                     role: "tab",
                                     "aria-selected": "{tab.active}",
-                                    title: "Press {tab.lane.digit()} to switch to {tab.lane.label()}",
+                                    title: "{tab_title(tab.lane)}",
                                     onclick: move |_| on_lane.call(tab.lane),
                                     "{tab.label} "
                                     if let Some(count) = tab.count.clone() {
@@ -285,9 +290,10 @@ fn ShellOnInspection(
         super::palette::remember_focus();
         let id = *palette_serial.peek() + 1;
         palette_serial.set(id);
+        let lanes = shell.peek().ready().map(|v| v.lanes);
         palette_open.set(Some(super::palette::PaletteOpen {
             id,
-            entries: camerata_ui_core::palette::shell_entries(),
+            entries: camerata_ui_core::palette::shell_entries_for(lanes.as_ref()),
         }));
     });
     {
@@ -308,7 +314,30 @@ fn ShellOnInspection(
         });
     }
 
-    let active = lane();
+    // The AI lane shows only for a run with AI use (#759): a switch to it otherwise (its key `6`
+    // from any lane, the palette) is undone, back to the lane that was showing, so it does
+    // nothing. `shown` is the last lane that could show.
+    let mut shown = use_signal(|| Lane::Tree);
+    use_effect(move || {
+        let wanted = lane();
+        let lanes = shell.read().ready().map(|v| v.lanes);
+        if lane_can_show(wanted, lanes.as_ref()) {
+            if *shown.peek() != wanted {
+                shown.set(wanted);
+            }
+        } else {
+            lane.set(*shown.peek());
+        }
+    });
+    let active = {
+        let wanted = lane();
+        let lanes = shell.read().ready().map(|v| v.lanes);
+        if lane_can_show(wanted, lanes.as_ref()) {
+            wanted
+        } else {
+            shown()
+        }
+    };
     // The commit each repo was inspected at, for the code viewer and the stack the tree opens.
     let audited_shas = shell
         .read()
@@ -354,6 +383,7 @@ fn lane_body(
         Lane::EngineCheck => rsx! { EngineHost {} },
         Lane::Flat => flat.clone(),
         Lane::Settings => rsx! { SettingsLane {} },
+        Lane::Ai => rsx! { super::ai_lane::AiLaneHost { audited_shas } },
     }
 }
 
@@ -411,6 +441,9 @@ fn SettingsLane() -> Element {
 
 #[cfg(test)]
 mod read_only_tests;
+
+#[cfg(test)]
+mod ai_tab_tests;
 
 #[cfg(test)]
 mod tests {

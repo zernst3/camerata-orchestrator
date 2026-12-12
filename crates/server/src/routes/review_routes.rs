@@ -7,6 +7,8 @@
 //!   `show_below` is a view flag and writes nothing (U5).
 //! - `GET /api/projects/:id/review/engine-check` and `POST .../review/engine-check/:key`.
 //! - `GET /api/projects/:id/review/export-gate`: what the release gate refuses.
+//! - `GET /api/projects/:id/review/ai`: the AI lane (#759), the run's AI section as the package is
+//!   built from it; 409 `no_ai_use` for a run with no AI use.
 //! - `GET /api/projects/:id/review/settings`.
 //! - `POST /api/projects/:id/escalation-budget/preview`: the line for a proposed rate and floor;
 //!   writes nothing. `POST /api/projects/:id/escalation-budget`: the same, and saves the setting.
@@ -54,6 +56,7 @@ pub(crate) fn review_routes() -> Router<AppState> {
             post(post_engine_check_verdict),
         )
         .route("/api/projects/:id/review/export-gate", get(get_export_gate))
+        .route("/api/projects/:id/review/ai", get(get_ai_lane))
         .route("/api/projects/:id/review/settings", get(get_settings))
         .route(
             "/api/projects/:id/escalation-budget/preview",
@@ -446,6 +449,32 @@ pub(crate) async fn get_queue(
                 q.below_limit.unwrap_or(QUEUE_BELOW_PAGE_SIZE),
             ))
             .into_response()
+        },
+    )
+    .await
+}
+
+/// `GET /api/projects/:id/review/ai`: the AI lane (#759). The section is assembled by the same
+/// function the package's datasets call, so the lane and the export cannot disagree. A run with
+/// no AI use (no repo armed the `ai-app` domain, or a run saved before the AI layer) answers 409
+/// `no_ai_use`: the screen shows no AI tab for it, so a read here is a stale screen.
+pub(crate) async fn get_ai_lane(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<RunQuery>,
+) -> Response {
+    with_composer(
+        &state,
+        &id,
+        q.run_id.as_deref(),
+        q.inspection.as_deref(),
+        |c, _| match c.ai_lane() {
+            Some(view) => Json(view).into_response(),
+            None => refusal(
+                StatusCode::CONFLICT,
+                camerata_api_types::ai_inventory::NO_AI_USE_CODE,
+                camerata_api_types::ai_inventory::NO_AI_USE,
+            ),
         },
     )
     .await
