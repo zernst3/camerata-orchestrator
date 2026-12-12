@@ -12,7 +12,9 @@ use camerata_secrets::fixtures::wallet_hex_key;
 use super::guard_tests::{
     a_source_map_with_a_key, assert_whole_refusal_and_nothing_written, exclude, resave, PUT_BACK,
 };
-use super::tests::{a_model_free_run, a_model_free_run_excluding, origins, state_of, Saved};
+use super::tests::{
+    a_model_free_run, a_model_free_run_excluding, git, origins, state_of, write, Saved,
+};
 
 /// The refusal for `n` files of these classes left out now, when the inspection kept no count of
 /// them. Its wording goes to the product owner (round 3 review).
@@ -246,6 +248,62 @@ async fn an_unchanged_list_with_a_found_key_passes_and_records_it() {
             .iter()
             .any(|o| o.ends_with("dist/b.js.map, line 1")),
         "b's value was not recorded: {:?}",
+        origins(&saved.record())
+    );
+}
+
+// ── Round 5: a file flagged by its name alone is not a file in which a key was found ─────────
+
+/// A binary key store committed beside a source map with a key. The inspection flags the store
+/// by its name alone (`SEC-NO-SECRET-FILE-1`, which carries `secret-kind` like every secret
+/// row) and never opens it: no value can come from it, so the check must not count it as a
+/// file in which the inspection found a key, or it refuses an unchanged project every time.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_key_store_flagged_by_its_name_alone_does_not_refuse_an_unchanged_project() {
+    let _clear = camerata_test_env::EnvGuard::remove("CAMERATA_SCAN_EXCLUDE_DIRS");
+    let saved = Saved::new(&a_source_map_with_a_key(91));
+    // Not text: bytes that are not UTF-8, as a PKCS#12 store is.
+    write(
+        &saved.checkout,
+        "deploy/store.p12",
+        [0x30u8, 0x82, 0x0a, 0xff, 0xfe, 0x80, 0x00, 0x01, 0xc3, 0x28],
+    );
+    git(&saved.checkout, &["add", "-A"]);
+    git(&saved.checkout, &["commit", "-q", "-m", "A key store"]);
+    let sha = git(&saved.checkout, &["rev-parse", "HEAD"]);
+
+    let run = a_model_free_run(&saved).await;
+    let store_rows: Vec<&crate::onboard::Finding> = run
+        .findings
+        .iter()
+        .filter(|f| f.path == "deploy/store.p12")
+        .collect();
+    assert!(
+        store_rows
+            .iter()
+            .any(|f| f.rule_id == "SEC-NO-SECRET-FILE-1" && f.captures.contains_key("secret-kind")),
+        "the run flags the store by its name, with a secret kind: {:?}",
+        store_rows
+            .iter()
+            .map(|f| (&f.rule_id, f.captures.keys().collect::<Vec<_>>()))
+            .collect::<Vec<_>>()
+    );
+    let input = run.ledger.input().clone();
+    let findings = run.findings.clone();
+    resave(&saved, |report| {
+        report.ledger.record_input(input);
+        report.findings = findings;
+        report.provenance.audited_refs[0].sha = Some(sha);
+    });
+
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    assert!(
+        origins(&saved.record())
+            .iter()
+            .any(|o| o.ends_with("dist/app.js.map, line 1")),
+        "the map's value was not recorded: {:?}",
         origins(&saved.record())
     );
 }

@@ -62,24 +62,34 @@ pub struct BackfillSource {
 /// The rule the secret search reports key material under: the only rows a key value comes from.
 const KEY_RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
 
-/// The files of `repo` in which the saved inspection found a key: every saved row (kept or
-/// discarded) of the rule the search reports key material under, or that names a kind of key
-/// material (`secret-kind`), and each site merged into such a row under that rule. Values come
-/// only from these files, so the check must reach each of them: a list that leaves out one of
-/// them (a pattern swapped for another of the same class, which the counts cannot see) would
-/// write a record without its value. Repo-relative paths.
+// The rule that flags a file by its name alone; see `key_files_of`.
+use crate::onboard::audit::SECRET_FILE_RULE;
+
+/// The files of `repo` in which the saved inspection found a key: every saved place (a row, kept
+/// or discarded, and each site merged into one) of the rule the search reports key material
+/// under, or of a row that names a kind of key material (`secret-kind`). Values come only from
+/// these files, so the check must reach each of them: a list that leaves out one of them (a
+/// pattern swapped for another of the same class, which the counts cannot see) would write a
+/// record without its value. Repo-relative paths.
+///
+/// Each place is judged by its own rule. A place of the rule that flags a file by its name alone
+/// ([`SECRET_FILE_RULE`]: a committed `.p12` key store, say) is never counted, though its rows
+/// carry a `secret-kind`: the run applies that rule to files it does not read, so the check never
+/// reaches such a file and would refuse an unchanged project every time, and no value can come
+/// from it. Key material read from inside a file has its own row under [`KEY_RULE`].
 pub fn key_files_of(report: &crate::onboard::ScanReport, repo: &str) -> BTreeSet<String> {
     let repo = repo.trim();
     let mut paths = BTreeSet::new();
     for row in report.findings.iter().chain(&report.discarded) {
-        if row.rule_id != KEY_RULE && !row.captures.contains_key("secret-kind") {
-            continue;
-        }
-        if row.repo.trim() == repo && !row.path.is_empty() {
+        let row_counts = row.rule_id != SECRET_FILE_RULE
+            && (row.rule_id == KEY_RULE || row.captures.contains_key("secret-kind"));
+        if row_counts && row.repo.trim() == repo && !row.path.is_empty() {
             paths.insert(row.path.clone());
         }
         for site in &row.also_locations {
-            if site.rule_id == row.rule_id && site.repo.trim() == repo && !site.path.is_empty() {
+            let site_counts = site.rule_id != SECRET_FILE_RULE
+                && (site.rule_id == KEY_RULE || (row_counts && site.rule_id == row.rule_id));
+            if site_counts && site.repo.trim() == repo && !site.path.is_empty() {
                 paths.insert(site.path.clone());
             }
         }
