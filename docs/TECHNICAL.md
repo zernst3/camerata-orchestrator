@@ -697,14 +697,24 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   every run kept whole first), and `hides_a_rule` stops at the first that hides a rule, so a name
   left out makes no more readings (a name with six runs whose first reading spells `t?ken` makes
   one, not 12,500). A run is kept at shortened lengths 1 to `MAX_SHORTENED_RUN` only:
-  `LONGEST_COMPLETING_WORD` plus one, 12 since `development` (11 letters) became a word a
+  `LONGEST_COMPLETING_WORD` plus two, 13 since `development` (11 letters) became a word a
   placeholder may complete (the issue's 8 predates that). Past it a shortened run reads the same:
   every check is a window no longer than the longest word or a rule that sees a run only as there
-  or not there; a shortened run holds at most two `UNREAD` placeholders before its `OTHER_SCRIPT`
-  ones (three side by side always spell `key`, which its length-3 reading still reads); and once
-  it is that long no window reaches across it, and the windows at its ends see the same
-  characters at every longer length. The cap still counts every length as before, so which names
-  fail closed at it did not change. A reading that holds no watched word as it is skips the rules
+  or not there, and a shortened run keeps its `UNREAD` placeholders before its `OTHER_SCRIPT`
+  ones (an `UNREAD` one fits every window an `OTHER_SCRIPT` one fits). Two cases. (a) Files and
+  the last folder step (`hides_a_rule`) ask `could_hide_watched_word` of every reading, and three
+  `UNREAD` side by side always spell `key`, so a run with three or more leaves the name out at its
+  first reading; only runs with at most two matter, and once such a run is longer than the
+  longest word no window reaches across it, and the windows at its ends see the same characters
+  at every longer length. (b) The strong folder check (`hides_a_strong_folder_rule`) never asks
+  `could_hide_watched_word`, so there a shortened run may hold any number of `UNREAD` and a word
+  may be completed in the middle of it. What is left of the run on each side of that word is read
+  as a whole side (kept, removed, `.` or `-`), and at the bound even the longest word has room for
+  a placeholder on both sides, so the choices are the same as at every longer length: none left,
+  left only, right only or both. At longest plus one the longest word had no room for both, and
+  the answers stayed the same only because a shorter environment word does the same work for
+  every rule (round 1 review on PR 1088); plus two does not depend on that. The cap still counts
+  every length as before, so which names fail closed at it did not change. A reading that holds no watched word as it is skips the rules
   (`names::holds_watched_word`, `LookAlikePath::meets`): every rule needs one, which is also what
   makes `could_hide_watched_word` enough for a swapped letter, and
   `every_rule_needs_a_watched_word` holds the rules to it on every name in the copy tests. No
@@ -713,7 +723,12 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   the rules asked about every reading) and asserts it gives the same answer as the copy's
   (`LookAlikePath::PRUNED`) for `exclusion_rule` and `folder_rule` on every name in the copy
   tests' string literals that is not plain ASCII and on generated names with runs of 2 to 20
-  characters beside the letters of watched, qualifier and environment words. A per-thread count
+  characters beside the letters of watched, qualifier and environment words, and with folder
+  shaped names (`secrets{run}x`, `{run}secrets`, `key{run}x`) around runs of 3 to 20 `UNREAD`,
+  whole or broken by one CJK character. Because the answers alone would not show a bound one too
+  low today, `the_longest_word_is_read_with_a_placeholder_left_on_both_sides_in_the_middle_of_a_run`
+  asks the readings for the longest word with a placeholder left on both sides directly; it fails
+  at longest plus one. A per-thread count
   of readings made (test builds only) proves the first-match stop and the bound; a loose
   watchdog (120 s, about 2 s in a debug build) runs 432 multi-word names in Chinese, Japanese,
   Korean, Cyrillic and Greek. In a release build the worst copied name (six runs of two CJK

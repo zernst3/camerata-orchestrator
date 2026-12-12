@@ -335,13 +335,29 @@ pub(super) const COMPLETING_LISTS: [&[&str]; 3] =
 pub(super) const LONGEST_COMPLETING_WORD: usize = longest_word(&COMPLETING_LISTS);
 
 /// The longest shortened run [`readings`] reads (#1064). A run kept at a length past this one
-/// reads the same as at this one: every check is a window no longer than
+/// reads the same as at this one. Every check is a window no longer than
 /// [`LONGEST_COMPLETING_WORD`] or a rule that sees a run of placeholders only as there or not
-/// there, and once a shortened run (its placeholders that may imitate a Latin letter first, at
-/// most two of them, since three side by side always spell `key`) is this long, no window can
-/// reach across it and the windows at its ends see the same characters at every longer length.
-/// So a run is read at shortened lengths 1 to this, and kept whole as before.
-pub(super) const MAX_SHORTENED_RUN: usize = LONGEST_COMPLETING_WORD + 1;
+/// there, and a shortened run keeps its [`UNREAD`] placeholders before its [`OTHER_SCRIPT`] ones
+/// (an [`UNREAD`] one fits every window an [`OTHER_SCRIPT`] one fits). Two cases:
+///
+/// - Files and the last folder step (`hides_a_rule` in `copy.rs`) ask
+///   [`could_hide_watched_word`] of every reading, and three [`UNREAD`] side by side always
+///   spell `key`, so a run with three or more leaves the name out at its first reading. Only
+///   runs with at most two matter there, and once such a run is longer than the longest word no
+///   window reaches across it and the windows at its ends see the same characters at every
+///   longer length.
+/// - The strong folder check (`hides_a_strong_folder_rule`) never asks
+///   [`could_hide_watched_word`], so there a shortened run may hold any number of [`UNREAD`] and
+///   [`completes_a_word`] may place a word in the middle of it. What is left of the run on each
+///   side of that word is read as a whole side (kept, removed, `.` or `-`). At this length even
+///   the longest word has room for a placeholder on both sides, so the choices are the same as
+///   at every longer length: none left, left only, right only or both.
+///
+/// At the longest word plus one, the longest word had no room for both, and the answers stayed
+/// the same only because a shorter environment word does the same work for every rule (round 1
+/// review on PR 1088). Plus two does not depend on that. So a run is read at shortened lengths
+/// 1 to this, and kept whole as before.
+pub(super) const MAX_SHORTENED_RUN: usize = LONGEST_COMPLETING_WORD + 2;
 
 /// The length of the longest word of `lists`.
 const fn longest_word(lists: &[&[&str]]) -> usize {

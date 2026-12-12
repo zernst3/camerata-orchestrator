@@ -160,6 +160,39 @@ fn long_run_names() -> Vec<String> {
         names.push(format!("key{run}-{run}prod.js"));
         names.push(format!("{run}secrets{run}.md"));
     }
+    names.extend(folder_shaped_names());
+    names
+}
+
+/// Folder shaped names around runs of 3 or more placeholders that may imitate a Latin letter
+/// (round 1 review on PR 1088). The strong folder check never asks `could_hide_watched_word`, so
+/// on that path a shortened run with three or more of them is still read: these names reach the
+/// pruned lengths there.
+fn folder_shaped_names() -> Vec<String> {
+    const U: char = '\u{13C2}';
+    const O: char = '\u{53E3}';
+    let mut runs: Vec<String> = Vec::new();
+    for len in [3usize, 11, 12, 13, 14, 20] {
+        runs.push(std::iter::repeat_n(U, len).collect());
+        // Broken by one CJK character in the middle: for 14, six, one CJK, seven.
+        let before = (len - 1) / 2;
+        let mut broken: String = std::iter::repeat_n(U, before).collect();
+        broken.push(O);
+        broken.extend(std::iter::repeat_n(U, len - 1 - before));
+        runs.push(broken);
+    }
+    let mut names = Vec::new();
+    for run in &runs {
+        for before in ["secrets", "credentials", "key", ""] {
+            for after in ["x", "", "evelopment", "ev"] {
+                if before.is_empty() && after.is_empty() {
+                    continue;
+                }
+                names.push(format!("{before}{run}{after}"));
+            }
+        }
+        names.push(format!("{run}secrets"));
+    }
     names
 }
 
@@ -245,7 +278,42 @@ fn the_pruning_bound_is_above_every_word_a_placeholder_may_complete() {
         .unwrap();
     // `development` is the longest today.
     assert_eq!(longest, "development".len());
-    assert_eq!(names::MAX_SHORTENED_RUN, longest + 1);
+    // Room for the longest word with a placeholder left on both sides of it, as the strong
+    // folder check may read (round 1 review on PR 1088).
+    assert_eq!(names::MAX_SHORTENED_RUN, longest + 2);
+}
+
+#[test]
+fn the_longest_word_is_read_with_a_placeholder_left_on_both_sides_in_the_middle_of_a_run() {
+    // Round 1 review on PR 1088: the strong folder check never asks `could_hide_watched_word`,
+    // so a run of many placeholders that may imitate a Latin letter is read there, and a word
+    // may be completed in the middle of it with a placeholder left on each side. In these runs
+    // one CJK character breaks the placeholders, so the run kept whole has no window of the
+    // longest word: only a shortened run of the longest word plus two reads it with both sides
+    // left. Asked with that one word, the pruned readings must still read it.
+    const U: char = '\u{13C2}';
+    const O: char = '\u{53E3}';
+    let longest = completing_words()
+        .into_iter()
+        .max_by_key(|word| word.len())
+        .unwrap();
+    let wanted = format!("secrets-{longest}-x");
+    let both_sides = |r: &str| r == wanted;
+    for (left, right) in [(6, 7), (9, 10), (7, 7)] {
+        let mut run: String = std::iter::repeat_n(U, left).collect();
+        run.push(O);
+        run.extend(std::iter::repeat_n(U, right));
+        let folded = names::fold(&format!("secrets{run}x"));
+        let every_way = names::mixed_readings_every_way(&folded)
+            .unwrap()
+            .iter()
+            .any(|r| names::completes_a_word(r, &[longest], both_sides));
+        assert!(every_way, "the old path reads {wanted:?} in {folded:?}");
+        let pruned = names::readings(&folded)
+            .unwrap()
+            .any(|r| names::completes_a_word(&r, &[longest], both_sides));
+        assert!(pruned, "the pruned readings lose {wanted:?} in {folded:?}");
+    }
 }
 
 #[test]
