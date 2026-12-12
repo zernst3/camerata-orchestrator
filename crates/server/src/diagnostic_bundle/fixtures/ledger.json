@@ -88,6 +88,7 @@
       "smart_contract": 0,
       "unrecognized_type": 0,
       "binary_file": 0,
+      "compiled_build": 0,
       "secret_over_budget": 1,
       "secret_only": {
         "ran": true,
@@ -100,6 +101,7 @@
     "file_cap_hits": [{"repo": "acme-web", "not_scanned": 0, "limit": 2000}],
     "unrecognized_types": [
       {"repo": "acme-web", "extension": ".png", "files": 1, "binary": true},
+      {"repo": "acme-web", "extension": ".dll", "files": 1, "compiled": true},
       {"repo": "acme-web", "extension": ".zzz", "files": 2}
     ]
   },

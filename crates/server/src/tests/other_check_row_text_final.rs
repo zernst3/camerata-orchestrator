@@ -14,7 +14,8 @@ use std::collections::HashMap;
 
 use camerata_api_types::decisions::{Decision, DecisionState, Scope};
 use camerata_api_types::not_checked::{
-    not_reviewed_with_findings_from_other_checks, not_reviewed_with_no_finding_left,
+    not_reviewed_with_findings_from_other_checks, not_reviewed_with_no_finding_left_because,
+    PassNotRunWhy,
 };
 
 use crate::scan_ledger::RuleTier;
@@ -24,10 +25,11 @@ const REPO: &str = "acme/app";
 const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
 const PASS: &str = "commodity taint pass";
 
-/// The text the final rows call for: none left, singular or plural.
+/// The text the final rows call for: none left, singular or plural. With none left the row says
+/// why the pass did not run (#999): in these cases semgrep was never started on the repository.
 fn expected(final_findings: usize) -> String {
     if final_findings == 0 {
-        not_reviewed_with_no_finding_left(PASS)
+        not_reviewed_with_no_finding_left_because(PASS, Some(PassNotRunWhy::NotStarted))
     } else {
         not_reviewed_with_findings_from_other_checks(PASS, final_findings)
     }
