@@ -457,11 +457,12 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
         "{text}"
     );
     assert!(!text.contains("INCREMENTAL"), "{text}");
-    // The estimate is the Agent finder's: the finder stage, pieces and joints calls, and the
-    // line that says the rest is extra. Never the Engine's figure, tokens, passes or rule count.
+    // The estimate is the Agent finder's: the finder stage with its pieces and joints calls, the
+    // stages after it (#891), and the line that names what is extra. Never the Engine's figure,
+    // tokens, passes or rule count.
     let estimate = visible_text(&block(&html, "inspection-estimate"));
     assert!(
-        estimate.contains("Estimated cost of the finder stage"),
+        estimate.contains("Estimated cost") && estimate.contains("Finder stage about $4.20,"),
         "{estimate}"
     );
     assert!(estimate.contains("about $4.20"), "{estimate}");
@@ -477,7 +478,10 @@ async fn an_agent_project_shows_no_model_rows_a_locked_full_inspection_no_run_mo
     );
     assert!(!estimate.contains("most likely"), "{estimate}");
     assert!(estimate.contains("3 pieces, 1 joints call"), "{estimate}");
-    assert!(estimate.contains("Other stages are extra."), "{estimate}");
+    assert!(
+        estimate.contains(camerata_ui_core::scan::inspection_run::AGENT_ESTIMATE_EXTRA),
+        "{estimate}"
+    );
     // GitHub #336: the label shows its basis.
     assert!(
         estimate.contains("At API prices. The finder stage is not batched"),
@@ -877,7 +881,7 @@ async fn changing_the_finder_redraws_the_run_block_and_the_estimate_without_a_re
     screen.pump(900).await;
     assert!(!screen.html().contains("id=\"inspection-run-mode\""));
     assert!(visible_text(&block(&screen.html(), "inspection-estimate"))
-        .contains("Estimated cost of the finder stage"));
+        .contains("Finder stage about $4.20"));
 
     // The operator switches the finder in the Inspection settings on this same screen.
     screen.pick("is-model-finder", "engine");
@@ -908,8 +912,7 @@ async fn changing_the_finder_redraws_the_run_block_and_the_estimate_without_a_re
     screen.pump(900).await;
     let html = screen.html();
     assert!(!html.contains("id=\"inspection-run-mode\""), "{html}");
-    assert!(visible_text(&block(&html, "inspection-estimate"))
-        .contains("Estimated cost of the finder stage"));
+    assert!(visible_text(&block(&html, "inspection-estimate")).contains("Finder stage about $4.20"));
 }
 
 // ── The settings are on the screen after rules are proposed too ─────────────────────────────
@@ -1096,3 +1099,7 @@ fn the_navigation_item_reads_inspection() {
     assert!(text.contains("Inspection"), "{text}");
     assert!(!text.contains("Onboard repos"), "{text}");
 }
+
+/// Each stage's effort and the Agent finder's later stages in the estimate (#866, #891).
+#[path = "estimate_stage_tests.rs"]
+mod estimate_stage_tests;

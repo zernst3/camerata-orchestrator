@@ -2781,6 +2781,8 @@ pub(crate) async fn start_audit_job(
             return job_id;
         }
     };
+    // The same efforts, for the run's pre-flight estimate (#866): it prices each stage at them.
+    let preflight_stage_efforts = stage_efforts.clone();
     // The client-engagement lock, before any repository is located or read: the job fails at
     // once with the reason, and nothing is spawned.
     if let Some(why) = client_lock_refusal_for_scan(
@@ -3106,6 +3108,7 @@ pub(crate) async fn start_audit_job(
                     model: model.as_deref(),
                     calibration_model: calibration_model.as_deref(),
                     incremental: prior.is_some(),
+                    stage_efforts: preflight_stage_efforts.clone(),
                 };
                 match Box::pin(crate::preflight::new_run_preflight(
                     &run_controls,

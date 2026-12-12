@@ -91,6 +91,9 @@ pub(crate) async fn app_plan_inputs(
         req.calibration_model.as_deref(),
     );
     let backend = project.map(|p| p.backend).unwrap_or_default();
+    // The stage efforts the run would ask for (#866), read as the start reads them: a saved effort
+    // that cannot be read refuses the plan with the sentence that names it, as it refuses the run.
+    let stage_efforts = inspection_stage_efforts(project)?;
     let incremental = uses_prior_manifest(req.incremental, controls.review.finder)
         && project.is_some_and(|p| state.scan_cache.get(&p.id).is_some());
     Ok(crate::run_plan::PlanInputs {
@@ -109,6 +112,7 @@ pub(crate) async fn app_plan_inputs(
         // The routes treat no project as a client engagement.
         client_engagement: project.is_none_or(|p| p.client_engagement),
         start_warnings,
+        stage_efforts,
     })
 }
 

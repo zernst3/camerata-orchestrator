@@ -721,7 +721,9 @@ fn the_agent_finder_prints_its_own_estimate_never_the_engines() {
         let text = seen.lock().unwrap().clone();
         assert!(text.contains("PRE-FLIGHT ESTIMATE"), "{text}");
         assert!(
-            text.contains("finder: agent. Estimated cost of the finder stage only"),
+            // The figure is the finder stage and the stages after it (#891).
+            text.contains("finder: agent. Estimated cost: about $")
+                && text.contains("The finder stage is about $"),
             "{text}"
         );
         assert!(
