@@ -1073,3 +1073,17 @@ fn the_eslint_config_and_lockfile_come_from_the_binary() {
         std::fs::read_to_string(manifest.join("package-lock.json")).unwrap()
     );
 }
+
+/// PR 1094 round 1: resolving the `eslint` link can fail for a moment on macOS (`EINVAL`) while
+/// another run publishes a new generation. The tree check before use must read such a link as
+/// "not current", so the caller takes the lock and probes again, never as an I/O error that
+/// stops the inspection.
+#[tokio::test]
+async fn an_eslint_workspace_that_cannot_be_resolved_is_not_current_never_an_error() {
+    let tooling = TempDir::new().unwrap();
+    let link = eslint_workspace_dir(tooling.path());
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(tooling.path().join("eslint.gen/gone"), &link).unwrap();
+    let checked = eslint_tree_unchanged(&link).await;
+    assert_eq!(format!("{checked:?}"), "Ok(false)");
+}
