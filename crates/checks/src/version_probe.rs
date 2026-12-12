@@ -12,6 +12,7 @@
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
+use camerata_process_tree::TreeCommand;
 use tokio::process::Command;
 
 /// How long a `--version` probe may take before it is given up on.
@@ -54,8 +55,9 @@ pub fn show_deadline(deadline: Duration) -> String {
 /// Run `cmd --version` and return what it printed, or say why there is nothing to read.
 ///
 /// `cmd` is the program with everything that goes before `--version` (a launcher's own
-/// arguments, the child environment); this function appends `--version`, closes stdin and sets
-/// `kill_on_drop`, so the child is killed when the deadline passes and the wait is dropped.
+/// arguments, the child environment); this function appends `--version`, closes stdin and starts
+/// it through the process tree, so the child and everything it started are killed when the
+/// deadline passes and the wait is dropped (#867).
 /// `tool` names the tool in the error. A non-zero exit is returned as `Ok`: what it means is the
 /// caller's to decide.
 pub async fn run_version_probe(
@@ -63,9 +65,9 @@ pub async fn run_version_probe(
     tool: &str,
     deadline: Duration,
 ) -> Result<Output, VersionProbeError> {
-    cmd.arg("--version").stdin(Stdio::null()).kill_on_drop(true);
-    // On the deadline the `output()` future is dropped, and `kill_on_drop` kills the child.
-    match tokio::time::timeout(deadline, cmd.output()).await {
+    cmd.arg("--version").stdin(Stdio::null());
+    // On the deadline the `output_tree()` future is dropped, which kills the child's whole group.
+    match tokio::time::timeout(deadline, cmd.output_tree()).await {
         Ok(Ok(out)) => Ok(out),
         Ok(Err(error)) => Err(VersionProbeError::CouldNotStart {
             tool: tool.to_string(),

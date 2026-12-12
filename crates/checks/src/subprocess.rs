@@ -39,6 +39,7 @@
 use std::path::Path;
 
 use camerata_liveness::{spawn_mtime_probe, HeartbeatFn, MTIME_PROBE_INTERVAL};
+use camerata_process_tree::TreeCommand;
 use tokio::process::Command;
 
 /// Raw output from an arbitrary check command.
@@ -99,14 +100,12 @@ async fn run_with_heartbeat(
 ) -> std::io::Result<(String, bool)> {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
-    // ARCH-RESOURCE-LIFECYCLE-1: reap the child when our future is dropped
-    // (timeout / cancel). On normal completion the child has already exited
-    // so this is a no-op.
-    cmd.kill_on_drop(true);
-
+    // ARCH-RESOURCE-LIFECYCLE-1: the command starts through the process tree (#867), so a
+    // dropped future (timeout / cancel) kills the child and everything it started (cargo's
+    // rustc, the processes a manifest command's shell starts), not the direct child alone.
     match on_progress {
         None => {
-            let out = cmd.current_dir(worktree).output().await?;
+            let out = cmd.current_dir(worktree).output_tree().await?;
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
             let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
             Ok((format!("{stdout}\n{stderr}"), out.status.success()))
@@ -116,9 +115,9 @@ async fn run_with_heartbeat(
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
 
-            let mut child = cmd.spawn()?;
-            let stdout = child.stdout.take().expect("stdout is piped");
-            let stderr = child.stderr.take().expect("stderr is piped");
+            let mut child = cmd.spawn_tree()?;
+            let stdout = child.take_stdout().expect("stdout is piped");
+            let stderr = child.take_stderr().expect("stderr is piped");
             let mut out_lines = BufReader::new(stdout).lines();
             let mut err_lines = BufReader::new(stderr).lines();
             let mut stdout_acc = String::new();

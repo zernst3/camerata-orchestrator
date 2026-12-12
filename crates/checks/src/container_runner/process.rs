@@ -5,8 +5,8 @@
 //! no container. The real one:
 //! - starts the command with ONLY the environment it is given (`env_clear` first), so nothing of
 //!   the host's environment reaches the command line, let alone the container;
-//! - closes stdin and sets `kill_on_drop`, so when the runner's timeout drops the wait, the
-//!   command line is killed;
+//! - closes stdin and starts the command line through the process tree (#867), so when the
+//!   runner's timeout drops the wait, the command line and everything it started are killed;
 //! - keeps only the tail of each stream ([`TailBuffer`]) while still draining it, so a test that
 //!   floods its output cannot fill memory or stall on a full pipe.
 //!
@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use camerata_process_tree::TreeCommand;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
@@ -125,13 +126,13 @@ pub trait ContainerCli: Send + Sync {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemContainerCli;
 
-/// The command for `program` with only `env`, stdin closed and killed when dropped.
+/// The command for `program` with only `env` and stdin closed. Its callers start it through the
+/// process tree, so a dropped wait kills it and everything it started.
 fn bare_command(program: &str, env: &[(OsString, OsString)]) -> Command {
     let mut cmd = Command::new(program);
     cmd.env_clear()
         .envs(env.iter().map(|(k, v)| (k, v)))
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
+        .stdin(Stdio::null());
     cmd
 }
 
@@ -166,9 +167,9 @@ impl ContainerCli for SystemContainerCli {
         cmd.args(&inv.args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = cmd.spawn()?;
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+        let mut child = cmd.spawn_tree()?;
+        let stdout = child.take_stdout();
+        let stderr = child.take_stderr();
         let ((out, out_cut), (err, err_cut), status) = tokio::join!(
             read_tail(stdout, inv.output_cap, &inv.live),
             read_tail(stderr, inv.output_cap, &inv.live),
@@ -206,9 +207,9 @@ impl ContainerCli for SystemContainerCli {
     ) -> ProbeAnswer {
         let mut cmd = bare_command(program, env);
         cmd.args(args);
-        // On the deadline the `output()` future is dropped, and `kill_on_drop` kills the child.
+        // On the deadline the `output_tree()` future is dropped, which kills the child's group.
         answer_from(
-            match tokio::time::timeout(VERSION_PROBE_DEADLINE, cmd.output()).await {
+            match tokio::time::timeout(VERSION_PROBE_DEADLINE, cmd.output_tree()).await {
                 Ok(Ok(out)) => Ok(out),
                 Ok(Err(error)) => Err(VersionProbeError::CouldNotStart {
                     tool: program.to_string(),
@@ -312,10 +313,9 @@ pub const REMOVE_RETRY_DELAY: Duration = Duration::from_secs(2);
 /// when the engine has no such container.
 async fn remove_once(inv: &CliInvocation, container_name: &str) -> Result<bool, String> {
     let mut cmd = bare_command(&inv.program, &inv.env);
-    cmd.args(["rm", "-f", container_name])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    match tokio::time::timeout(REMOVE_DEADLINE, cmd.output()).await {
+    // stdout is captured and dropped (output_tree captures both streams).
+    cmd.args(["rm", "-f", container_name]);
+    match tokio::time::timeout(REMOVE_DEADLINE, cmd.output_tree()).await {
         Ok(Ok(out)) if out.status.success() => Ok(true),
         Ok(Ok(out)) => {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();

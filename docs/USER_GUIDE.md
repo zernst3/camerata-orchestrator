@@ -4373,6 +4373,21 @@ Closing the terminal it runs in (SIGHUP) is the same stop as SIGTERM and exits w
 failure report lists every batch by id, canceled or not. The run's own messages after that go
 nowhere because the terminal is gone; the stop still finishes. A run started with `nohup` keeps
 SIGHUP ignored: closing the terminal does not stop it.
+A stop also stops every program the run started and everything those programs started in turn: the
+Claude Code command line and its tools, the delegate agents a lead agent hands work to, a check's
+shell and what it runs, cargo and its compilers, npm, pip, git and the scan tools. The same holds
+for every other `camerata` command: Ctrl+C, SIGTERM or closing the terminal stops the programs it
+started before it exits (130, 143 or 129), and a program the app or a scan stops for any reason (a
+timeout, a Stop, a quit) is stopped with everything it started. Each is first asked to stop, then
+given up to 2 seconds before it is ended, so a stop or an exit can take that long. Nothing is left
+running, or billing, after it, except a background service a build tool starts on purpose to
+outlive it and share with other builds (the sccache server, the Gradle daemon): those keep
+running, as they would after a build you ran yourself.
+The programs Camerata starts cannot ask you anything in the terminal. git's prompt for a user name
+or password and ssh's prompts for a password, a key passphrase or a new host key are turned off:
+the command fails at once with git's or ssh's own message (`terminal prompts disabled`, `Host key
+verification failed.`). Store the credential where git and ssh find it without asking (a credential
+helper, the ssh agent, `known_hosts`).
 The command prints the run id and exits within 10 seconds, with code 130 after Ctrl+C or 143 after
 SIGTERM (the codes a shell gives a process those signals end); `camerata inspect --resume <ID>` runs
 what remains and gives the same result as an uninterrupted inspection. A batch the service would not

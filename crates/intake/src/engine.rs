@@ -573,6 +573,8 @@ pub(crate) fn stdin_prompt(prompt: &str) -> String {
 /// its own task so a child that answers before it has read everything cannot block on a full
 /// pipe. A write that ends early fails the call when the child exited successfully (its answer is
 /// to a truncated prompt); a child that exited with a failure is reported by its exit status.
+/// The child starts through the process tree (#867): a cancelled call stops it and every tool it
+/// started.
 pub(crate) async fn output_with_prompt(
     mut cmd: tokio::process::Command,
     prompt: &str,
@@ -580,9 +582,9 @@ pub(crate) async fn output_with_prompt(
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn()?;
+    let mut child = camerata_process_tree::TreeCommand::spawn_tree(&mut cmd)?;
     // Dropped (so aborted) on every way out of this function, a cancelled call included.
-    let writer = child.stdin.take().map(|stdin| {
+    let writer = child.take_stdin().map(|stdin| {
         camerata_api_types::claude_cli::PromptWriter::start(
             stdin,
             stdin_prompt(prompt).into_bytes(),
@@ -627,8 +629,7 @@ impl ClaudeLeadEngineer {
             .arg(READ_ONLY_TOOLS.join(" "))
             .arg("--dangerously-skip-permissions")
             .arg("--output-format")
-            .arg("json")
-            .kill_on_drop(true);
+            .arg("json");
         // Isolation: the repo as cwd when bound, else an empty engine-owned directory; never the
         // launcher's directory, and no project settings or operator memory.
         camerata_api_types::claude_cli::isolate_claude_call(

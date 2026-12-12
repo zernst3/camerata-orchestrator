@@ -103,6 +103,10 @@ impl Drop for EnvGuard {
     }
 }
 
+/// A grandchild planted under a command, to see that stopping the command stops it too (#867).
+#[cfg(unix)]
+pub mod planted;
+
 /// Whether the `typst` binary is installed and runs.
 fn typst_installed() -> bool {
     std::process::Command::new("typst")

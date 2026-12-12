@@ -458,9 +458,9 @@ fn other_projects_caching(state: &AppState, target: &GuardedTarget) -> Vec<Strin
 
 /// This machine's host name, for the client's record.
 async fn machine_name() -> String {
+    use camerata_process_tree::TreeCommand;
     let from_command = tokio::process::Command::new("hostname")
-        .kill_on_drop(true)
-        .output()
+        .output_tree()
         .await
         .ok()
         .filter(|o| o.status.success())

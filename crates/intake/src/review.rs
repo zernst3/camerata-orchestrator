@@ -342,8 +342,7 @@ impl ClaudeRefinementReviewer {
             .arg(crate::engine::READ_ONLY_TOOLS.join(" "))
             .arg("--dangerously-skip-permissions")
             .arg("--output-format")
-            .arg("json")
-            .kill_on_drop(true);
+            .arg("json");
         // Isolation: the repo as cwd when bound, else an empty engine-owned directory; never the
         // launcher's directory, and no project settings or operator memory.
         camerata_api_types::claude_cli::isolate_claude_call(

@@ -59,12 +59,14 @@ pub(super) fn build_cli_command(
     let req = &*req;
     // The finder's clean room may name its own `claude`; otherwise the shared lookup (the
     // `CAMERATA_CLAUDE_PROGRAM` override, then `claude` on `PATH`).
-    let mut cmd = match req.room_output.as_ref().and_then(|r| r.program.as_ref()) {
-        Some(program) => tokio::process::Command::new(program),
-        None => tokio::process::Command::new(camerata_api_types::claude_cli::claude_program()),
-    };
-    // kill_on_drop: a dropped future (timeout) kills the subprocess instead of
-    // leaving a stalled `claude` running in the background.
+    let program: std::ffi::OsString =
+        match req.room_output.as_ref().and_then(|r| r.program.as_ref()) {
+            Some(program) => program.into(),
+            None => camerata_api_types::claude_cli::claude_program(),
+        };
+    let mut cmd = tokio::process::Command::new(program);
+    // The command starts through the process tree ([`spawn_cli`], #867): a dropped future
+    // (timeout) kills `claude` and every tool it started instead of leaving them running.
     // stdin(piped): the prompt goes in on stdin (`claude -p` with no prompt argument reads it
     // until EOF), and `spawn_cli` closes it after the last byte. It must never be inherited:
     // `claude -p` blocks until EOF on its stdin, and the desktop app's inherited stdin is an
@@ -72,8 +74,7 @@ pub(super) fn build_cli_command(
     // The Cli backend is the SUBSCRIPTION path: it must never silently bill the API because an
     // `ANTHROPIC_API_KEY` from `.env` was inherited into this subprocess.
     camerata_api_types::claude_cli::scrub_anthropic_key_env(cmd.as_std_mut());
-    cmd.kill_on_drop(true)
-        .stdin(std::process::Stdio::piped())
+    cmd.stdin(std::process::Stdio::piped())
         .arg("-p")
         .arg("--model")
         .arg(model)
@@ -126,7 +127,7 @@ pub(crate) fn retry_reason_of(message: &str) -> crate::retry::RetryReason {
 fn spawn_cli(
     call: CliCall,
 ) -> std::io::Result<(
-    tokio::process::Child,
+    camerata_process_tree::TreeChild,
     camerata_api_types::claude_cli::PromptWriter,
     Option<camerata_api_types::claude_cli::SystemPromptFile>,
 )> {
@@ -135,10 +136,9 @@ fn spawn_cli(
         prompt,
         system_file,
     } = call;
-    let mut child = cmd.spawn()?;
+    let mut child = camerata_process_tree::TreeCommand::spawn_tree(&mut cmd)?;
     let stdin = child
-        .stdin
-        .take()
+        .take_stdin()
         .ok_or_else(|| std::io::Error::other("the claude CLI has no stdin pipe"))?;
     let writer = camerata_api_types::claude_cli::PromptWriter::start(stdin, prompt.into_bytes());
     Ok((child, writer, system_file))
@@ -329,11 +329,10 @@ pub fn kill_inflight_claude() {
     camerata_api_types::claude_cli::remove_live_system_prompts();
 }
 
-/// Best-effort SIGKILL by pid. Shared by every "the subprocess must not be leaked" path:
-/// the shutdown hook above, and the CLI timeouts below. `kill_on_drop(true)` on the
-/// `Command` already reaps the child when its owning future/value is dropped, but a hard
-/// timeout wants to be explicit and immediate rather than relying on drop timing — this
-/// is that explicit kill. Killing an already-exited pid is a harmless no-op.
+/// Best-effort SIGKILL by pid, for the shutdown hook above. The CLI timeouts below kill the
+/// call's whole process group instead (`TreeChild::start_kill`, #867), and the shutdown hook's
+/// caller kills every group too (`camerata_process_tree::stop_every_tree`). Killing an
+/// already-exited pid is a harmless no-op.
 fn kill_pid(pid: Option<u32>) {
     if let Some(pid) = pid {
         let _ = std::process::Command::new("kill")
@@ -539,7 +538,7 @@ pub(super) fn map_spawn_error(e: std::io::Error) -> anyhow::Error {
 /// against ANY child process that writes stream-json lines, not just a live `claude` CLI.
 #[cfg(test)]
 pub(super) async fn read_cli_stream(
-    child: tokio::process::Child,
+    child: camerata_process_tree::TreeChild,
     model: &str,
     idle: std::time::Duration,
     overall_timeout: std::time::Duration,
@@ -553,7 +552,7 @@ pub(super) async fn read_cli_stream(
 /// and the final result) to `capture`, as the raw line, in order. The record is handed over as it
 /// arrives, so a call that is later killed or abandoned has still left what it printed.
 async fn read_cli_stream_capturing(
-    mut child: tokio::process::Child,
+    mut child: camerata_process_tree::TreeChild,
     model: &str,
     idle: std::time::Duration,
     overall_timeout: std::time::Duration,
@@ -562,15 +561,14 @@ async fn read_cli_stream_capturing(
 ) -> anyhow::Result<LlmResponse> {
     use tokio::io::AsyncBufReadExt;
     let stdout = child
-        .stdout
-        .take()
+        .take_stdout()
         .ok_or_else(|| anyhow::anyhow!("claude CLI produced no stdout pipe"))?;
     // CRITICAL: drain stderr CONCURRENTLY. `--verbose` makes `claude` write a lot to
     // stderr; if we only read stdout, stderr's OS pipe buffer (~64KB) fills, the
     // subprocess BLOCKS on its next stderr write, stops producing stdout, and this
     // read loop hangs forever (observed: an 8-minute hang after a few tokens). A
     // spawned reader keeps stderr flowing so stdout never stalls.
-    let stderr_task = child.stderr.take().map(|stderr| {
+    let stderr_task = child.take_stderr().map(|stderr| {
         tokio::spawn(async move {
             use tokio::io::AsyncReadExt;
             let mut s = String::new();
@@ -601,7 +599,7 @@ async fn read_cli_stream_capturing(
         let now = tokio::time::Instant::now();
         if let Some(kind) = check_heartbeat(now, deadline, overall_deadline) {
             if kind == HeartbeatTimeout::Silent {
-                kill_pid(child.id());
+                let _ = child.start_kill();
             }
             return Err(heartbeat_timeout_error(kind, idle, overall_timeout));
         }
@@ -614,7 +612,7 @@ async fn read_cli_stream_capturing(
                 let kind = check_heartbeat(now, deadline, overall_deadline)
                     .unwrap_or(HeartbeatTimeout::Stalled);
                 if kind == HeartbeatTimeout::Silent {
-                    kill_pid(child.id());
+                    let _ = child.start_kill();
                 }
                 return Err(heartbeat_timeout_error(kind, idle, overall_timeout));
             }

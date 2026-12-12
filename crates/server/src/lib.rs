@@ -2627,9 +2627,11 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
         });
     }
 
-    // Shutdown hook: on Ctrl+C / SIGTERM, reap any in-flight `claude` audit subprocesses
-    // before exiting so a signal-driven quit never orphans them (kill_on_drop only covers
-    // graceful runtime shutdown). A hard SIGKILL of the app is uncatchable and not covered.
+    // Shutdown hook: on Ctrl+C / SIGTERM, reap any in-flight `claude` audit subprocesses and
+    // kill every child's process group (#867: scan tools, git, npm and what they started) before
+    // exiting, so a signal-driven quit never orphans them (`process::exit` runs no destructors,
+    // so no dropped child stops its tree). A hard SIGKILL of the app is uncatchable and not
+    // covered.
     tokio::spawn(async {
         let ctrl_c = async {
             let _ = tokio::signal::ctrl_c().await;
@@ -2649,6 +2651,7 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
             () = terminate => {},
         }
         crate::llm::kill_inflight_claude();
+        camerata_process_tree::stop_every_tree(camerata_process_tree::STOP_GRACE);
         std::process::exit(0);
     });
 

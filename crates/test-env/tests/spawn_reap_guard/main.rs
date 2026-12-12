@@ -1,12 +1,17 @@
-//! The spawn reap guard (#82): every production `tokio::process::Command` in the workspace is
-//! killed when the future waiting on it is dropped.
+//! The spawn reap guard (#82, #867): every production `tokio::process::Command` in the workspace
+//! is started so that stopping it stops its whole process tree.
 //!
 //! `tokio::process::Command` leaves its child running when the future is dropped (a timeout, a
 //! cancelled request, a closed window) unless `kill_on_drop(true)` is set. That default once
-//! left 52 `osv-scanner` processes running on a developer machine. The June fix set the flag at
-//! every spawn site; this test keeps it set. It reads the source of every crate and fails when a
-//! production function builds a tokio command without setting the flag and is not on the
-//! reviewed list ([`reviewed::REVIEWED`]) with a helper or owner that reaps the child.
+//! left 52 `osv-scanner` processes running on a developer machine. The flag kills only the direct
+//! child, though: a command under `sh -c`, rustc under cargo, the children of npm, pip and the
+//! `claude` command line lived on (#867). So every start now goes through
+//! `camerata-process-tree` (`spawn_tree`, `output_tree`, `status_tree`), which puts the child in
+//! a process group of its own and signals the whole group when it is stopped. This test reads
+//! the source of every crate and fails when a production function builds a tokio command and
+//! does not start it through the tree (or starts one with a plain `.spawn()`, `.output()` or
+//! `.status()`), unless it is on the reviewed list ([`reviewed::REVIEWED`]) with a helper or
+//! callers that do.
 //!
 //! It fails closed: a `Command` it cannot place as tokio's or std's, a construction outside a
 //! function, a re-export or public alias of `tokio::process` (at any visibility) or a reviewed
@@ -190,7 +195,7 @@ fn workspace_sources(root: &Path) -> Vec<(String, String, bool)> {
 }
 
 #[test]
-fn every_production_tokio_spawn_is_reaped_when_its_future_is_dropped() {
+fn every_production_tokio_spawn_stops_its_whole_process_tree() {
     let root = workspace_root();
     let sources = workspace_sources(&root);
     assert!(
@@ -231,7 +236,7 @@ fn run(files: &[(&str, &str)], test_only: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn a_planted_spawn_without_the_flag_fails() {
+fn a_planted_plain_start_fails() {
     let src = "async fn audit() {\n    let _ = tokio::process::Command::new(\"osv-scanner\")\n        .output()\n        .await;\n}\n";
     let problems = run(&[("crates/x/src/lib.rs", src)], &[]);
     assert_eq!(problems.len(), 1, "{problems:?}");
@@ -242,11 +247,34 @@ fn a_planted_spawn_without_the_flag_fails() {
 }
 
 #[test]
-fn a_flagged_spawn_passes_and_one_flag_does_not_cover_two_commands() {
-    let flagged = "use tokio::process::Command;\nfn probe() -> Command {\n    let mut c = Command::new(\"x\");\n    c.kill_on_drop( true );\n    c\n}\n";
-    assert!(run(&[("a.rs", flagged)], &[]).is_empty());
-    let two = "use tokio::process::Command;\nasync fn both() {\n    let a = Command::new(\"x\").kill_on_drop(true).spawn();\n    let b = Command::new(\"y\").spawn();\n}\n";
+fn a_tree_start_passes_and_one_start_does_not_cover_two_commands() {
+    let started = "use tokio::process::Command;\nfn probe() -> std::io::Result<TreeChild> {\n    let mut c = Command::new(\"x\");\n    c.spawn_tree ( )\n}\n";
+    assert!(run(&[("a.rs", started)], &[]).is_empty());
+    let awaited = "async fn go() { let _ = tokio::process::Command::new(\"x\").output_tree().await; }\nasync fn st() { let _ = tokio::process::Command::new(\"y\").status_tree().await; }\n";
+    assert!(run(&[("a.rs", awaited)], &[]).is_empty());
+    let two = "use tokio::process::Command;\nasync fn both() {\n    let a = Command::new(\"x\").spawn_tree();\n    let b = Command::new(\"y\");\n}\n";
     assert_eq!(run(&[("a.rs", two)], &[]).len(), 1);
+}
+
+/// The rule of #82 alone (the flag set, then tokio's own start) no longer passes (#867): the
+/// flag kills only the direct child, so what it started would run on.
+#[test]
+fn the_kill_on_drop_flag_with_a_plain_start_fails() {
+    for (start, src) in [
+        (".output()", "async fn audit() {\n    let _ = tokio::process::Command::new(\"sh\").kill_on_drop(true).output().await;\n}\n"),
+        (".spawn()", "use tokio::process::Command;\nfn go() {\n    let mut c = Command::new(\"cargo\");\n    c.kill_on_drop(true);\n    let _ = c.spawn();\n}\n"),
+        (".status()", "async fn go() {\n    let _ = tokio::process::Command::new(\"npm\").kill_on_drop(true).status().await;\n}\n"),
+    ] {
+        let problems = run(&[("a.rs", src)], &[]);
+        assert_eq!(problems.len(), 1, "{src:?}: {problems:?}");
+        assert!(
+            problems[0].contains(&format!("calls `{start}`, which kills only the direct child")),
+            "{problems:?}"
+        );
+    }
+    // A tree start next to a plain one still fails: the plain one escapes the tree.
+    let mixed = "use tokio::process::Command;\nasync fn go() {\n    let a = Command::new(\"x\").output_tree().await;\n    let b = Command::new(\"y\").output().await;\n    let c = Command::new(\"z\").spawn_tree();\n}\n";
+    assert_eq!(run(&[("a.rs", mixed)], &[]).len(), 1);
 }
 
 #[test]
@@ -295,9 +323,10 @@ fn what_the_guard_cannot_place_fails_closed() {
 fn a_reviewed_entry_is_rechecked_and_a_stale_one_fails() {
     use reviewed::{Reviewed, Verdict};
     let builder = "fn build() -> tokio::process::Command { tokio::process::Command::new(\"x\") }\nasync fn go() { runner(build()).await; }\n";
-    let helper_ok =
+    let helper_ok = "async fn runner(mut c: tokio::process::Command) { c.spawn_tree(); }\n";
+    let helper_plain =
         "async fn runner(mut c: tokio::process::Command) { c.kill_on_drop(true); c.spawn(); }\n";
-    let helper_lost = "async fn runner(mut c: tokio::process::Command) { c.spawn(); }\n";
+    let helper_lost = "async fn runner(mut c: tokio::process::Command) { drop(c); }\n";
     let entry = [Reviewed {
         file: "b.rs",
         func: "build",
@@ -322,11 +351,18 @@ fn a_reviewed_entry_is_rechecked_and_a_stale_one_fails() {
         ]
     };
     assert!(check(&files(helper_ok), &entry).is_empty());
+    let problems = check(&files(helper_plain), &entry);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("calls `.spawn()`, which kills only the direct child")),
+        "{problems:?}"
+    );
     let problems = check(&files(helper_lost), &entry);
     assert!(
         problems
             .iter()
-            .any(|p| p.contains("no longer sets kill_on_drop(true)")),
+            .any(|p| p.contains("no longer starts through the process tree")),
         "{problems:?}"
     );
     let stale = check(
@@ -338,6 +374,70 @@ fn a_reviewed_entry_is_rechecked_and_a_stale_one_fails() {
         &entry,
     );
     assert!(stale.iter().any(|p| p.contains("is stale")), "{stale:?}");
+}
+
+#[test]
+fn a_builder_holds_only_while_every_production_caller_starts_through_the_tree() {
+    use reviewed::{Reviewed, Verdict};
+    let entry = [Reviewed {
+        file: "b.rs",
+        func: "git",
+        verdict: Verdict::Builder,
+        why: "planted",
+    }];
+    let builder = "fn git() -> tokio::process::Command { tokio::process::Command::new(\"git\") }\n";
+    let check_with = |callers: &'static str, test_only: bool| {
+        check(
+            &[
+                Source {
+                    path: "b.rs",
+                    text: builder,
+                    test_only: false,
+                },
+                Source {
+                    path: "c.rs",
+                    text: callers,
+                    test_only,
+                },
+            ],
+            &entry,
+        )
+    };
+    let good = "async fn a() { git().output_tree().await; }\nasync fn b() { let mut c = git(); c.arg(\"x\"); c.status_tree().await; }\n";
+    assert!(check_with(good, false).is_empty());
+    let plain =
+        "async fn a() { git().output_tree().await; }\nasync fn b() { git().output().await; }\n";
+    let problems = check_with(plain, false);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("`b` in c.rs calls `.output()`")),
+        "{problems:?}"
+    );
+    let unstarted = "fn a() -> tokio::process::Command { let mut c = git(); c.arg(\"x\"); c }\n";
+    let problems = check_with(unstarted, false);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("calls `git` but starts nothing through the process tree")),
+        "{problems:?}"
+    );
+    // A test caller is out of scope: with no production caller nothing shows how it starts.
+    let problems = check_with(plain, true);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("no production function calls `git`")),
+        "{problems:?}"
+    );
+    // A longer name that ends in the builder's is not a call of it.
+    let problems = check_with("async fn a() { legit().output().await; }\n", false);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("no production function calls `git`")),
+        "{problems:?}"
+    );
 }
 
 #[test]
@@ -399,8 +499,8 @@ fn a_constructor_passed_as_a_function_is_a_construction() {
     assert!(problems[0].starts_with("a.rs:2: `all`"), "{problems:?}");
     let imported = "use tokio::process::Command;\nfn all(p: Vec<String>) -> Vec<Command> {\n    p.into_iter().map(Command::from).collect()\n}\n";
     assert_eq!(run(&[("a.rs", imported)], &[]).len(), 1);
-    let flagged = "use tokio::process::Command;\nfn all(p: &[&str]) -> Vec<Command> {\n    p.iter().map(Command::new).map(|mut c| { c.kill_on_drop(true); c }).collect()\n}\n";
-    assert!(run(&[("a.rs", flagged)], &[]).is_empty());
+    let started = "use tokio::process::Command;\nfn all(p: &[&str]) -> Vec<std::io::Result<TreeChild>> {\n    p.iter().map(Command::new).map(|mut c| c.spawn_tree()).collect()\n}\n";
+    assert!(run(&[("a.rs", started)], &[]).is_empty());
 }
 
 #[test]

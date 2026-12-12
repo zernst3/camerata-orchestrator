@@ -15,10 +15,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use camerata_process_tree::{TreeChild, TreeCommand};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::sync::{broadcast, watch};
 
 use crate::parser::{parse_dx_line, PreviewEvent};
@@ -76,7 +77,7 @@ impl PreviewLaunchConfig {
 /// A running (or just-exited) `dx serve` preview instance.
 pub struct PreviewServer {
     launch: PreviewLaunchConfig,
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<TreeChild>>,
     pid: u32,
     status_rx: watch::Receiver<PreviewStatus>,
     // Kept alive so subscribe_events() can always hand out a working receiver even after the
@@ -109,11 +110,12 @@ impl PreviewServer {
             command.arg("--verbose");
         }
         command
-            .kill_on_drop(false) // Drop below owns termination explicitly (SIGTERM-first).
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
 
-        let mut child = command.spawn().map_err(|e| {
+        // dx serve leads a process group of its own (#867): Drop below stops the group, so its
+        // cargo and rustc children stop with it (SIGTERM first, then SIGKILL).
+        let mut child = command.spawn_tree().map_err(|e| {
             anyhow::anyhow!(
                 "could not spawn `{} serve` in {}: {e}\n\
                  (set CAMERATA_DX_BIN to the dx CLI binary, or install it: `cargo install dioxus-cli`)",
@@ -125,8 +127,8 @@ impl PreviewServer {
             .id()
             .ok_or_else(|| anyhow::anyhow!("dx serve child has no pid immediately after spawn"))?;
 
-        let stdout = child.stdout.take().expect("stdout is piped");
-        let stderr = child.stderr.take().expect("stderr is piped");
+        let stdout = child.take_stdout().expect("stdout is piped");
+        let stderr = child.take_stderr().expect("stderr is piped");
 
         let (status_tx, status_rx) = watch::channel(PreviewStatus::Serving { url: launch.url() });
         let (events_tx, _) = broadcast::channel(256);
@@ -208,7 +210,8 @@ fn spawn_line_reader<R>(
     });
 }
 
-/// Start a detached `sh` watchdog that SIGTERMs the `dx serve` child if THIS process dies
+/// Start a detached `sh` watchdog that SIGTERMs the `dx serve` child's process group (the child
+/// leads it, so its id is the child's pid) if THIS process dies
 /// while it's still running -- mirrors `crates/ui/src/server_process.rs::spawn_watchdog`
 /// (see that module's docs for why Drop alone isn't sufficient: a host that exits via
 /// `std::process::exit`, e.g. a Dioxus/tao event loop, skips Rust destructors entirely).
@@ -219,7 +222,7 @@ fn spawn_watchdog(child_pid: u32) {
         "while kill -0 {parent_pid} 2>/dev/null && kill -0 {child_pid} 2>/dev/null; do \
              sleep 0.5; \
          done; \
-         kill -0 {parent_pid} 2>/dev/null || kill -TERM {child_pid} 2>/dev/null"
+         kill -0 {parent_pid} 2>/dev/null || kill -TERM -{child_pid} 2>/dev/null"
     );
     match std::process::Command::new("sh")
         .arg("-c")
@@ -241,6 +244,8 @@ impl Drop for PreviewServer {
     /// SIGTERM first (matches the spike's Q5 finding: plain SIGTERM was sufficient in every
     /// trial to kill `dx serve` AND its live `cargo`/`rustc` children, freeing the port within
     /// ~2s, no orphans), then poll briefly, then SIGKILL as an escalation if it didn't exit.
+    /// Both signals go to dx serve's whole process group (#867), so a `cargo` or `rustc` child
+    /// that outlives dx serve's own shutdown is stopped too.
     fn drop(&mut self) {
         let Ok(mut guard) = self.child.lock() else {
             return;
@@ -249,23 +254,7 @@ impl Drop for PreviewServer {
             return;
         };
         drop(guard);
-
-        #[cfg(unix)]
-        {
-            let _ = std::process::Command::new("kill")
-                .arg("-TERM")
-                .arg(self.pid.to_string())
-                .output();
-            let deadline = Instant::now() + Duration::from_millis(2000);
-            while Instant::now() < deadline {
-                match child.try_wait() {
-                    Ok(Some(_)) => return,
-                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                    Err(_) => break,
-                }
-            }
-        }
-        let _ = child.start_kill();
+        child.terminate(Duration::from_millis(2000));
     }
 }
 

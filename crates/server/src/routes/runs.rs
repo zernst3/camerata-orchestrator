@@ -2,6 +2,7 @@
 //! feedback, sign-off and clarifications.
 
 use crate::*;
+use camerata_process_tree::TreeCommand;
 
 /// Liveness plus the build identity and the folders the server runs on: the app compares
 /// `commit` with its own, and `data_dir` and `state_dir` with the folders its own environment
@@ -308,19 +309,19 @@ pub(crate) async fn revert_worktree(worktree_dir: &str, base_commit: Option<&str
     if let Some(base) = base_commit.filter(|b| !b.trim().is_empty()) {
         let _ = workspace::git_command(Some(dir), workspace::GitEnv::Isolated)
             .args(["reset", "--hard", base])
-            .output()
+            .output_tree()
             .await;
     } else {
         // No base commit recorded: discard tracked changes (uncommitted-only fallback).
         let _ = workspace::git_command(Some(dir), workspace::GitEnv::Isolated)
             .args(["checkout", "--", "."])
-            .output()
+            .output_tree()
             .await;
     }
     // Remove any new untracked files the agent left behind (a reset --hard leaves these).
     let _ = workspace::git_command(Some(dir), workspace::GitEnv::Isolated)
         .args(["clean", "-fd"])
-        .output()
+        .output_tree()
         .await;
 }
 
@@ -584,7 +585,7 @@ pub(crate) async fn spawn_brownfield_dev_run(
                 {
                     let base = workspace::git_command(Some(&wt_dir), workspace::GitEnv::Isolated)
                         .args(["rev-parse", "HEAD"])
-                        .output()
+                        .output_tree()
                         .await
                         .ok()
                         .filter(|o| o.status.success())

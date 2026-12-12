@@ -44,6 +44,7 @@
 
 use async_trait::async_trait;
 use camerata_core::{CheckOutcome, CheckRunner, Role, RuleId};
+use camerata_process_tree::TreeCommand;
 use std::path::Path;
 use tokio::process::Command;
 
@@ -264,9 +265,7 @@ struct ManifestCheckOutput {
 /// so it carries the fixed semgrep child environment (no vendor version check).
 fn manifest_check_command(worktree: &Path, command: &str) -> Command {
     let mut cmd = Command::new("sh");
-    cmd.args(["-c", command])
-        .current_dir(worktree)
-        .kill_on_drop(true);
+    cmd.args(["-c", command]).current_dir(worktree);
     camerata_core::apply_semgrep_env(cmd.as_std_mut());
     cmd
 }
@@ -275,7 +274,10 @@ async fn run_manifest_check(
     worktree: &Path,
     command: &str,
 ) -> std::io::Result<ManifestCheckOutput> {
-    let out = manifest_check_command(worktree, command).output().await?;
+    // Through the process tree (#867): a dropped check stops everything its shell started.
+    let out = manifest_check_command(worktree, command)
+        .output_tree()
+        .await?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     Ok(ManifestCheckOutput {
