@@ -652,9 +652,8 @@ pub(crate) async fn onboard_apply(
                     "repo": repo, "ok": true, "branch": crate::arm::ARM_BRANCH, "path": path
                 }));
             }
-            Err(e) => results.push(serde_json::json!({
-                "repo": repo, "ok": false, "message": format!("{e}")
-            })),
+            // A refused repository says so (#814), so the screen shows the notice under Apply.
+            Err(e) => results.push(crate::client_delivery::repo_failure(repo, &e)),
         }
     }
     // Applying the ruleset IS the completion act: mark the successfully-applied repos
@@ -1042,8 +1041,8 @@ pub(crate) async fn onboard_open_pr(
         .await
         {
             Ok(url) => results.push(serde_json::json!({ "repo": repo, "ok": true, "url": url })),
-            Err(e) => results
-                .push(serde_json::json!({ "repo": repo, "ok": false, "message": format!("{e}") })),
+            // A refused repository says so (#814): the notice under Open governance PR.
+            Err(e) => results.push(crate::client_delivery::repo_failure(repo, &e)),
         }
     }
     Json(serde_json::json!({ "ok": true, "results": results }))
@@ -2653,9 +2652,8 @@ pub(crate) async fn emit_project_local(
                 }
                 results.push(entry);
             }
-            Err(e) => results.push(serde_json::json!({
-                "repo": repo, "ok": false, "message": format!("{e}")
-            })),
+            // A refused push says so (#814): the notice under Emit rules locally.
+            Err(e) => results.push(crate::client_delivery::repo_failure(repo, &e)),
         }
     }
     Json(serde_json::json!({ "ok": true, "results": results }))

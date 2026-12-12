@@ -20,8 +20,10 @@ use std::collections::BTreeSet;
 /// Never panics: malformed TOML, a missing `[api]` table, or an empty/absent `schemas` array
 /// all fall back to the default set.
 pub fn parse_exposed_schemas(config_toml: &str) -> BTreeSet<String> {
-    let value: toml::Value = match config_toml.parse() {
-        Ok(v) => v,
+    // Behind the depth check (#990): a config nested too deep to parse safely is treated like a
+    // malformed one (the scan's file walk lists it as not read, so it never reaches here there).
+    let value = match camerata_ai_detect::toml_guard::parse_table(config_toml) {
+        Ok(table) => toml::Value::Table(table),
         Err(_) => return default_schemas(),
     };
     let schemas = value
