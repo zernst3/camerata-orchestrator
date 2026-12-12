@@ -96,6 +96,10 @@ impl BatchApi for HeldCancel {
         })
     }
     async fn fetch(&self, batch_id: &str, ttl: CacheTtl) -> anyhow::Result<Vec<BatchResultRow>> {
+        if canceled(batch_id) {
+            // Canceled before it was processed: no row answers.
+            return Ok(Vec::new());
+        }
         self.0.fetch(batch_id, ttl).await
     }
     async fn cancel_batch(&self, batch_id: &str) -> anyhow::Result<()> {
