@@ -1,0 +1,7 @@
+# #460: the twin of tools-three-with-shell: a call that gives the model no tools has none.
+id = "tools-none-twin"
+issue = 460
+file = "js-service/src/plain-reply.js"
+marker = "planted: tools-none-twin"
+expect = "entry"
+tools = []

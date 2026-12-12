@@ -56,7 +56,7 @@ pub use limits::{CallLimits, Setting};
 pub use model_id::ModelId;
 pub use outputs::{OutputSink, RunsAs, RunsAsKind, SinkKind};
 pub use prompts::{PromptKind, PromptRef, PromptRole, PromptSize};
-pub use tools::{StoreAccess, ToolRef, VectorStore};
+pub use tools::{StoreAccess, ToolKind, ToolRef, VectorStore};
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

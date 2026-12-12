@@ -1,0 +1,9 @@
+# #460: a vector store written by an ingest job and read by a chat route: one entry, by name,
+# with both accesses.
+id = "store-written-by-ingest"
+issue = 460
+file = "py-service/app/ingest/help_center.py"
+marker = "planted: store-written-by-ingest"
+expect = "entry"
+store = "acme-help-center"
+access = "read and write"

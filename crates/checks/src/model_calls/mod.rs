@@ -5,8 +5,10 @@
 //! call", from the code alone. Deterministic: no model, no network, no clock. It builds the AI
 //! surface map's call sites ([`AiInventory`], #457) and fills, for each one, the library, the
 //! provider, the operation and the model id. Then the call context extractor (#786,
-//! [`crate::ai_app::extractors::call_context`]) fills each call's runtime. Every other section
-//! stays "not extracted" for the stories that fill it (#459 to #461, #724, the rest of #786).
+//! [`crate::ai_app::extractors::call_context`]) fills each call's runtime, and the tools and
+//! stores extractor (#460, [`crate::ai_app::extractors::tools_and_stores`]) adds the vector
+//! stores and fills each call's tools and the stores it retrieves from. Every other section
+//! stays "not extracted" for the stories that fill it (#459, #461, #724, the rest of #786).
 //!
 //! The registry-shaped `ModelCallExtractor` is not public API: the entry point is
 //! [`model_call_inventory`].
@@ -137,13 +139,28 @@ pub fn model_call_inventory(
         return None;
     }
     let (call_sites, mut unread) = locate(repo);
+    let stores = crate::ai_app::extractors::tools_and_stores::scan_stores(repo);
+    unread.extend(stores.unread.iter().cloned());
     unread.sort();
+    unread.dedup();
     let mut map = AiInventory::build(Found {
         call_sites,
-        vector_stores: Vec::new(),
+        vector_stores: stores.entries.clone(),
     });
     crate::ai_app::extractors::call_context::fill_context(repo, &mut map);
+    crate::ai_app::extractors::tools_and_stores::fill(repo, &mut map, &stores);
     Some(ModelCallInventory { map, unread })
+}
+
+/// The identity scope of a JavaScript or TypeScript node, by the rule the call sites follow, so
+/// a vector store's id (#460) is derived the same way.
+pub(crate) fn ecma_scope(node: tree_sitter::Node<'_>, source: &str) -> Scope {
+    ecma_values::scope_of(node, source)
+}
+
+/// The identity scope of a Python node, by the rule the call sites follow.
+pub(crate) fn python_scope(node: tree_sitter::Node<'_>, source: &str) -> Scope {
+    python_values::scope_of(node, source)
 }
 
 /// The extractor in the AI map's registry shape ([`AiExtractor`]). Its slot is
@@ -277,7 +294,7 @@ fn read_file(path: &str, content: &str) -> Result<Vec<CallSite>, Reason> {
 }
 
 /// The map's language for a path, for the three languages the extractor reads.
-fn source_language(path: &str) -> Option<Language> {
+pub(crate) fn source_language(path: &str) -> Option<Language> {
     use crate::extract::{lang_for_path, SourceLang};
     match lang_for_path(path)? {
         SourceLang::TypeScript | SourceLang::Tsx => Some(Language::TypeScript),
@@ -288,7 +305,7 @@ fn source_language(path: &str) -> Option<Language> {
 }
 
 /// Test code, and vendored or built code, which is not the product's own.
-fn skipped(path: &str) -> bool {
+pub(crate) fn skipped(path: &str) -> bool {
     const FRAGMENTS: &[&str] = &[
         "/node_modules/",
         "/dist/",

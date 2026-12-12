@@ -79,6 +79,7 @@ fn filled_call() -> CallSite {
             line: 12,
         },
         write_capable: Fact::determined(false),
+        kind: Fact::determined(ToolKind::Function),
     }]);
     site.inputs = Traced::partial(
         vec![DataInput {
@@ -852,6 +853,7 @@ fn a_map_written_before_a_nested_fact_existed_reads_it_as_not_extracted() {
     drop(&mut site["prompts"]["items"][0], "size");
     drop(&mut site["prompts"]["items"][0], "includes_input");
     drop(&mut site["tools"]["items"][0], "write_capable");
+    drop(&mut site["tools"]["items"][0], "kind");
 
     let older = AiInventory::from_json(&value.to_string()).expect("an older map must load");
     let site = &older.call_sites()[0];
@@ -877,6 +879,7 @@ fn a_map_written_before_a_nested_fact_existed_reads_it_as_not_extracted() {
     );
     let tool = &site.tools.items[0];
     assert_eq!(tool.write_capable.reason().map(Reason::as_str), unextracted);
+    assert_eq!(tool.kind.reason().map(Reason::as_str), unextracted);
     assert_eq!(
         site.limits.output_cap,
         filled_call().limits.output_cap,

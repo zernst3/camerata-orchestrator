@@ -1,11 +1,317 @@
-//! Slot for #460: The tools each call gives a model, and the vector stores the code builds.
+//! The tools and vector stores extractor (#460): which tools each model call gives a model, and
+//! which vector stores the code reads and writes. Deterministic, like the call-site extractor
+//! (#458): every fact is read from the code, or set not determined with a plain reason, and a
+//! tool or store the extractor cannot resolve shows as not determined, never silently missing.
 //!
-//! Empty until #460 lands. Write the extractor in this file and return it from `register`;
-//! see [`crate::ai_app::registry`].
+//! # Tools (`CallSite::tools`)
+//!
+//! For each call site, the tool list the call passes ([`tools`], [`tool_shapes`]): `tools`
+//! (and OpenAI's older `functions`, Anthropic's `mcp_servers`, a Gemini `config`), and for a
+//! call that makes a model object (a LangChain chat model, a Gemini `GenerativeModel`) the tools
+//! this file binds to it (`bind_tools`, an agent factory). Each tool is named as the model sees
+//! it, with where it is defined and its kind (function, MCP server or provider tool). A list
+//! built at runtime is "tools set at runtime, not enumerated". A call that cannot take tools
+//! (an embedding, an image, a transcription) and a call that passes none have a complete,
+//! empty list.
+//!
+//! # Vector stores (`AiInventory::vector_stores`)
+//!
+//! Each store the code opens through a client of the table libraries ([`store_table`]:
+//! Pinecone, Chroma, Qdrant, Weaviate and the LangChain store classes), one entry per library
+//! and name, with access `read`, `write` or `read and write` from the methods the code calls
+//! ([`stores`]). pgvector is listed from a migration's `CREATE EXTENSION vector` with access not
+//! determined, since the code reaches it through SQL. A file that imports a store module but
+//! makes no client the table reads still gets an entry, not determined.
+//!
+//! # Which stores a call retrieves from (`CallSite::vector_stores`)
+//!
+//! A generation or agent call lists the stores read in its own function. The link is only that
+//! close: a read in another function whose results reach the call is not followed, so in a
+//! repository with any store the list is not determined (with the stores seen). In a repository
+//! with no store at all, every call's list is complete and empty.
+//!
+//! # Names only
+//!
+//! Tool and store names are literals copied from the client's code. They are bounded
+//! ([`names::MAX_NAME_CHARS`]) and a name that looks like a key, a token or an address is
+//! recorded as not determined, never copied. No endpoint, URL, key or host is ever read: the
+//! extractor reads only the name positions of [`store_table`] and the name fields of a tool.
 
+mod ecma_names;
+mod ecma_syntax;
+mod elsewhere;
+mod names;
+mod py_names;
+mod py_syntax;
+mod store_table;
+mod store_walk;
+mod stores;
+mod syntax;
+mod tool_shapes;
+mod tools;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+
+use tree_sitter::Node;
+
+use crate::ai_app::inventory::{
+    AiInventory, CallSite, EntryId, Found, Language, Operation, Reason, RepoPath, ToolRef, Traced,
+};
 use crate::ai_app::registry::AiExtractor;
+use crate::arch_checker::RepoView;
+use crate::model_calls::table::{self, SdkLang};
+
+pub use names::MAX_NAME_CHARS;
+pub use stores::StoreScan;
+pub use tools::RUNTIME as TOOLS_SET_AT_RUNTIME;
+
+use ecma_syntax::Ecma;
+use py_syntax::Py;
+use syntax::Syntax;
 
 /// This file's registration slot.
 pub fn register() -> Option<Box<dyn AiExtractor>> {
-    None
+    Some(Box::new(ToolsAndStoresExtractor))
+}
+
+/// The extractor in the registry's shape. Like the call-site extractor, the wire-up goes through
+/// [`crate::model_calls::model_call_inventory`], which also names the files it could not read.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ToolsAndStoresExtractor;
+
+impl AiExtractor for ToolsAndStoresExtractor {
+    fn locate(&self, repo: &RepoView<'_>, found: &mut Found) {
+        found.vector_stores.extend(scan_stores(repo).entries);
+    }
+
+    fn enrich(&self, repo: &RepoView<'_>, map: &mut AiInventory) {
+        let scan = scan_stores(repo);
+        fill(repo, map, &scan);
+    }
+}
+
+/// Every vector store in `repo`, before the map assigns ids.
+pub fn scan_stores(repo: &RepoView<'_>) -> StoreScan {
+    stores::scan(repo)
+}
+
+/// Fill each call site's tools and the stores it retrieves from. `scan` is what
+/// [`scan_stores`] returned for the same repository, whose entries the map was built with.
+pub fn fill(repo: &RepoView<'_>, map: &mut AiInventory, scan: &StoreScan) {
+    let ids = store_ids(map, scan);
+    let any_store = !map.vector_stores().is_empty();
+    let mut by_file: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, site) in map.call_sites().iter().enumerate() {
+        by_file
+            .entry(site.location().file.as_str().to_string())
+            .or_default()
+            .push(index);
+    }
+    for (path, indexes) in by_file {
+        let source = repo
+            .files
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, s)| s.as_str());
+        let filled: Vec<(usize, Traced<ToolRef>, Traced<EntryId>)> = match source {
+            Some(source) => {
+                let sites: Vec<&CallSite> = indexes.iter().map(|i| &map.call_sites()[*i]).collect();
+                let results = match sites.first().map(|s| s.language) {
+                    Some(Language::Python) => {
+                        fill_file::<Py>(repo, &path, source, &sites, scan, &ids, any_store)
+                    }
+                    Some(_) => {
+                        fill_file::<Ecma>(repo, &path, source, &sites, scan, &ids, any_store)
+                    }
+                    None => Vec::new(),
+                };
+                indexes
+                    .iter()
+                    .copied()
+                    .zip(results)
+                    .map(|(i, (t, s))| (i, t, s))
+                    .collect()
+            }
+            None => indexes
+                .iter()
+                .map(|i| {
+                    let reason = because("the file was not handed to the extractor");
+                    (
+                        *i,
+                        Traced::partial(Vec::new(), reason.clone()),
+                        Traced::partial(Vec::new(), reason),
+                    )
+                })
+                .collect(),
+        };
+        for (index, tools, stores) in filled {
+            let site = &mut map.call_sites_mut()[index];
+            site.tools = tools;
+            site.vector_stores = stores;
+        }
+    }
+    map.normalize();
+}
+
+/// The map id of each scanned entry, by its index in `scan.entries`.
+fn store_ids(map: &AiInventory, scan: &StoreScan) -> Vec<Option<EntryId>> {
+    scan.entries
+        .iter()
+        .map(|entry| {
+            map.vector_stores()
+                .iter()
+                .find(|s| {
+                    s.location() == entry.location()
+                        && s.library == entry.library
+                        && s.name == entry.name
+                })
+                .map(|s| s.id().clone())
+        })
+        .collect()
+}
+
+/// The tools and stores of the call sites of one file, in the order of `sites`.
+fn fill_file<S: Syntax>(
+    repo: &RepoView<'_>,
+    path: &str,
+    source: &str,
+    sites: &[&CallSite],
+    scan: &StoreScan,
+    ids: &[Option<EntryId>],
+    any_store: bool,
+) -> Vec<(Traced<ToolRef>, Traced<EntryId>)> {
+    let unreadable = |reason: Reason| {
+        sites
+            .iter()
+            .map(|_| {
+                (
+                    Traced::partial(Vec::new(), reason.clone()),
+                    Traced::partial(Vec::new(), reason.clone()),
+                )
+            })
+            .collect()
+    };
+    let Some(tree) = S::parse(path, source) else {
+        return unreadable(because(
+            "the file is too deeply nested to read again, so its tools and stores are not \
+             determined",
+        ));
+    };
+    let file = match RepoPath::new(path) {
+        Ok(file) => file,
+        Err(e) => return unreadable(because(format!("the path cannot be used ({e})"))),
+    };
+    let names = S::names(&tree, source);
+    let reader = tools::ToolReader::<S>::new(path, source, &names, repo.files, file);
+    let calls: Vec<Node<'_>> = crate::extract::ecma_walk::descendants(tree.root_node())
+        .into_iter()
+        .filter(|n| S::is_call(*n))
+        .collect();
+    let model_names = model_call_names(S::LANG);
+    sites
+        .iter()
+        .map(|site| {
+            let Some(node) = site_node::<S>(&calls, site, source, &model_names) else {
+                let reason = because(format!(
+                    "the call at line {} could not be found again, so its tools and stores are \
+                     not determined",
+                    site.location().line
+                ));
+                return (
+                    Traced::partial(Vec::new(), reason.clone()),
+                    Traced::partial(Vec::new(), reason),
+                );
+            };
+            let tools = reader.tools_at(node, &site.operation);
+            let stores = linked_stores::<S>(node, path, &site.operation, scan, ids, any_store);
+            (tools, stores)
+        })
+        .collect()
+}
+
+/// The stores a call retrieves from: those read in the call's own function.
+fn linked_stores<S: Syntax>(
+    node: Node<'_>,
+    path: &str,
+    operation: &crate::ai_app::inventory::Fact<Operation>,
+    scan: &StoreScan,
+    ids: &[Option<EntryId>],
+    any_store: bool,
+) -> Traced<EntryId> {
+    if let Some(op) = operation.value() {
+        if !matches!(op, Operation::Generation | Operation::AgentRun) {
+            return Traced::complete(Vec::new());
+        }
+    }
+    if !any_store {
+        return Traced::complete(Vec::new());
+    }
+    let function = S::function_around(node);
+    let items: Vec<EntryId> = scan
+        .reads
+        .iter()
+        .filter(|(read, _)| read.file == path && read.function == function)
+        .filter_map(|(_, index)| ids.get(*index).cloned().flatten())
+        .collect();
+    Traced::partial(
+        items,
+        because(
+            "a store is linked when it is read in the same function as the call; a read in \
+             another function whose results reach the call is not followed",
+        ),
+    )
+}
+
+/// The call node of a call site: the call starting at its line and column. Several calls can
+/// start there (`openai.chat.completions.create(...).then(...)`, `getClient().chat...`): the one
+/// whose callee ends in a name the SDK table lists wins, then the innermost.
+fn site_node<'t, S: Syntax>(
+    calls: &[Node<'t>],
+    site: &CallSite,
+    source: &str,
+    model_names: &[&str],
+) -> Option<Node<'t>> {
+    let at = site.location();
+    let mut candidates: Vec<Node<'t>> = calls
+        .iter()
+        .copied()
+        .filter(|n| {
+            let (line, column) = syntax::position(*n);
+            line == at.line && column == at.column
+        })
+        .collect();
+    candidates.sort_by_key(|n| n.byte_range().len());
+    let listed = candidates.iter().copied().find(|n| {
+        S::callee(*n).is_some_and(|c| {
+            let callee = syntax::text(c, source);
+            let last = callee.rsplit('.').next().unwrap_or(callee).trim();
+            model_names.contains(&last)
+        })
+    });
+    listed.or_else(|| candidates.first().copied())
+}
+
+/// Every last name segment of a method, constructor or function the SDK table lists.
+fn model_call_names(lang: SdkLang) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for sdk in table::sdks_for(lang) {
+        for shape in sdk
+            .methods
+            .iter()
+            .chain(sdk.constructors)
+            .chain(sdk.functions)
+        {
+            out.push(shape.name.rsplit('.').next().unwrap_or(shape.name));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+fn because(text: impl Into<String>) -> Reason {
+    Reason::new(text).unwrap_or_else(|_| Reason::not_extracted())
 }

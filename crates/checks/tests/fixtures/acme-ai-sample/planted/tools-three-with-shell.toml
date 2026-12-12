@@ -1,0 +1,7 @@
+# #460: three tools passed to one call, one of which runs a shell command (for the #375 rules).
+id = "tools-three-with-shell"
+issue = 460
+file = "js-service/src/support-agent.ts"
+marker = "planted: tools-three-with-shell"
+expect = "entry"
+tools = ["lookup_invoice", "refund_invoice", "run_shell"]

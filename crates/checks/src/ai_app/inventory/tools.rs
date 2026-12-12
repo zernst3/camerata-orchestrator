@@ -9,14 +9,34 @@ use serde::{Deserialize, Serialize};
 /// One tool passed to a call.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ToolRef {
-    /// The tool's name as the code gives it to the model.
+    /// The tool's name as the code gives it to the model: a function tool's name, an MCP
+    /// server's label, or a provider tool's name or type (`web_search`, `code_interpreter`).
     pub name: String,
     /// Where the tool is defined.
     pub defined_at: LineRef,
     /// Whether the tool can write data (a database write, a file write). A write-capable tool
-    /// is one leg of a trust-boundary path (#728).
+    /// is one leg of a trust-boundary path (#728). The tools extractor (#460) records names and
+    /// places only, so it leaves this not determined with its reason; the AI rules judge it.
     #[serde(default)]
     pub write_capable: Fact<bool>,
+    /// What kind of tool it is (#460). Added with a default, so a map written before it reads
+    /// it as not extracted and no schema bump is needed.
+    #[serde(default)]
+    pub kind: Fact<ToolKind>,
+}
+
+/// What kind of tool a call gives a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum ToolKind {
+    /// A function the product's own code defines and runs when the model asks.
+    #[serde(rename = "function")]
+    Function,
+    /// A Model Context Protocol server: every tool it serves is reachable through it.
+    #[serde(rename = "mcp server")]
+    McpServer,
+    /// A tool the model provider runs itself (web search, code execution, file search).
+    #[serde(rename = "provider tool")]
+    ProviderTool,
 }
 
 /// A vector store the code constructs. A store is shared (an ingest job writes it, a chat route
@@ -30,7 +50,9 @@ pub struct ToolRef {
 pub struct VectorStore {
     /// Stable id, derived like a call site's (see `identity`), with the store kind.
     pub(super) id: EntryId,
-    /// Where the client is constructed.
+    /// Where the store is first opened: the call that opens the index or collection (or the
+    /// store class construction), else the client construction when the code opens no store
+    /// through it, or the line that shows it (a pgvector migration, an import).
     pub(super) location: Location,
     /// The library as imported (`@pinecone-database/pinecone`, `chromadb`).
     pub library: String,
@@ -62,7 +84,7 @@ impl VectorStore {
         &self.id
     }
 
-    /// Where the store is constructed.
+    /// Where the store is first opened.
     pub fn location(&self) -> &Location {
         &self.location
     }
