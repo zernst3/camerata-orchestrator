@@ -138,7 +138,12 @@ fn holds(case: &PlantedCase, map: &AiInventory, report: &AiCheckReport) -> bool 
                             .is_none_or(|words| n.reason.as_str().contains(words))
                 })
         }
-        Expect::Entry => true,
+        // `entry` and `no entry` are map cases with no rule id, so `map_cases` never hands one
+        // here; a rule case that expects one is a key error, never a pass.
+        Expect::Entry | Expect::NoEntry => panic!(
+            "{}: a map rule case expects a finding, no finding or not determined, not {:?}",
+            case.id, case.expect
+        ),
     }
 }
 

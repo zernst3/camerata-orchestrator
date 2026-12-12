@@ -773,3 +773,95 @@ async fn a_partial_run_refusal_shows_the_servers_text_and_no_backend_setup_hint(
         "no setup hint for a partial run: {html}"
     );
 }
+
+// ── a refused plan on the banner (#892) ────────────────────────────────────────────
+
+thread_local! {
+    static BANNER_RESUMED: std::cell::RefCell<usize> = const { std::cell::RefCell::new(0) };
+}
+
+/// The real banner with a plan the server refused, its Start wired to count a resume.
+fn banner_with_a_refused_plan() -> Element {
+    rsx! {
+        IncompletePassesBanner {
+            failed_passes: vec![FailedPassView {
+                repo: "me/api".to_string(),
+                pass: "calibration".to_string(),
+                ..FailedPassView::default()
+            }],
+            compact: false,
+            run_id: Some("run-77".to_string()),
+            plan: Some(ResumePlanView {
+                text: "Resume: what remains".to_string(),
+                refusal: Some("the limit cannot count what the run already spent".to_string()),
+                saved_limit_usd: Some(5.0),
+            }),
+            on_resume: EventHandler::new(|_: (String, Option<f64>)| {
+                BANNER_RESUMED.with(|n| *n.borrow_mut() += 1);
+            }),
+        }
+    }
+}
+
+/// The banner draws a refused plan as the saved inspections panel does: the refusal line, and
+/// Start switched off with `aria-disabled`, its title and its description the line. The live
+/// Start and the limit field are not there, and Start has no handler: pressing every control the
+/// banner has but the diagnostic bundle (which asks the server) resumes nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_plan_on_the_banner_shows_start_switched_off_with_the_reason() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(banner_with_a_refused_plan);
+    let mut seen = Listeners::default();
+    seen.take(&vdom.rebuild_to_vec());
+    let html = dioxus_ssr::render(&vdom);
+    let line = "Cannot resume now: the limit cannot count what the run already spent";
+    assert!(
+        html.contains(&format!(
+            "<p id=\"scan-resume-refusal-run-77\" class=\"onboard-gate-b scan-resume-refusal\" \
+             role=\"alert\">{line}</p>"
+        )),
+        "{html}"
+    );
+    let start = html
+        .split("<button class=\"scan-resume-start-refused\"")
+        .nth(1)
+        .and_then(|rest| rest.split("</button>").next())
+        .unwrap_or_else(|| panic!("no switched-off Start: {html}"));
+    assert!(start.contains("aria-disabled=\"true\""), "{start}");
+    assert!(
+        start.contains("aria-describedby=\"scan-resume-refusal-run-77\""),
+        "{start}"
+    );
+    assert!(start.contains(&format!("title=\"{line}\"")), "{start}");
+    assert!(start.ends_with(">Start: run only these parts"), "{start}");
+    assert!(!html.contains("scan-resume-confirm"), "{html}");
+    assert!(!html.contains("scan-resume-limit"), "{html}");
+
+    // Every control with a handler, but the diagnostic bundle's: the copy button and Run what
+    // remains. The bundle is the third click listener, after those two.
+    let clicks: Vec<ElementId> = seen
+        .0
+        .iter()
+        .filter(|(n, _)| n == "click")
+        .map(|(_, id)| *id)
+        .collect();
+    assert_eq!(
+        clicks.len(),
+        3,
+        "copy, Run what remains, bundle: {:?}",
+        seen.0
+    );
+    for id in &clicks[..2] {
+        use std::any::Any;
+        use std::rc::Rc;
+        let data: Box<dyn Any> = Box::new(dioxus::html::SerializedMouseData::default());
+        let platform: Rc<dyn Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+        vdom.runtime().handle_event(
+            "click",
+            dioxus::dioxus_core::Event::new(platform, true),
+            *id,
+        );
+    }
+    pump(&mut vdom, 100).await;
+    assert_eq!(BANNER_RESUMED.with(|n| *n.borrow()), 0);
+}

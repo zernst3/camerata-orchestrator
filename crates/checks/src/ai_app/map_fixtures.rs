@@ -75,6 +75,7 @@ pub(crate) fn map_of(call_sites: Vec<CallSite>) -> AiInventory {
     AiInventory::build(Found {
         call_sites,
         vector_stores: Vec::new(),
+        unread: Vec::new(),
     })
 }
 

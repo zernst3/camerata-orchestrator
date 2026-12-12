@@ -11,6 +11,9 @@
 # A missing Chrome FAILS: these tests never skip. Point CAMERATA_CHROME at another Chrome binary if
 # yours is not in /Applications.
 #
+# CAMERATA_CLICK_CPU_SLOWDOWN=<N> runs every page N times slower than the machine can (Chrome's
+# own CPU throttling), to show the tests hold on a loaded machine (#917; try 6).
+#
 # Usage: scripts/clickthrough.sh [test name filter] [-- cargo test arguments]
 set -euo pipefail
 cd "$(dirname "$0")/.."

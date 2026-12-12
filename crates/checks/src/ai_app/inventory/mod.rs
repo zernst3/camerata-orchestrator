@@ -10,7 +10,7 @@
 //! # Shape
 //!
 //! ```text
-//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[] }
+//! AiInventory { schema_version, identity_version, call_sites[], vector_stores[], unread[] }
 //! CallSite    { id, location, language, library, provider, operation, model,
 //!               prompts, tools, vector_stores, inputs, outputs, runs_as, context, limits }
 //! ```
@@ -41,7 +41,10 @@ pub mod model_id;
 pub mod outputs;
 pub mod prompts;
 pub mod tools;
+pub mod unread;
 
+#[cfg(test)]
+mod saved_maps_tests;
 #[cfg(test)]
 mod tests;
 
@@ -57,6 +60,7 @@ pub use model_id::ModelId;
 pub use outputs::{OutputSink, RunsAs, RunsAsKind, SinkKind};
 pub use prompts::{PromptKind, PromptRef, PromptRole, PromptSize};
 pub use tools::{StoreAccess, ToolRef, VectorStore};
+pub use unread::UnreadFile;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -70,13 +74,18 @@ use std::collections::BTreeMap;
 /// a tool, an endpoint or a store is marked, so a new fact there follows the same rule.
 ///
 /// Bump it when a field is renamed or removed, a field's type changes, a field without a
-/// default is added or an enum gains a value: an older reader cannot read those.
+/// default is added or an enum gains a value: an older reader cannot read those. Bump it too
+/// when a new field's default reads as "complete" (an empty list of what was left out, say): an
+/// older reader would drop the field and read the map as complete, so it must refuse the map
+/// instead.
 ///
 /// Version 2 (#786): [`Runtime`] gained `worker`.
 /// Version 3 (#836): [`Operation`] gained `image`, `speech`, `transcription`, `translation` and
 /// `moderation`.
 /// Version 4 (#998): [`Operation`] gained `video` and `ocr`.
-pub const SCHEMA_VERSION: u32 = 4;
+/// Version 5 (#835): the map gained `unread`, and an older reader would read a map with unread
+/// files as complete.
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// The language of the file a call site is in. The extractors cover these three (#458).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -210,11 +219,14 @@ impl CallSite {
 }
 
 /// What the locating extractors produce before ids exist: the call sites and stores they
-/// found, in any order.
+/// found, and the files they could not read, in any order.
 #[derive(Debug, Clone, Default)]
 pub struct Found {
     pub call_sites: Vec<CallSite>,
     pub vector_stores: Vec<VectorStore>,
+    /// Files an extractor could not read, with the reason ([`unread`], #835). An extractor
+    /// that cannot read a file adds it here instead of dropping it, so the map keeps it.
+    pub unread: Vec<UnreadFile>,
 }
 
 /// The AI surface map of one repository.
@@ -233,6 +245,8 @@ pub struct AiInventory {
     identity_version: u32,
     call_sites: Vec<CallSite>,
     vector_stores: Vec<VectorStore>,
+    /// Files an extractor could not read, sorted by path, then reason ([`unread`]).
+    unread: Vec<UnreadFile>,
 }
 
 impl AiInventory {
@@ -241,6 +255,9 @@ impl AiInventory {
     pub fn build(found: Found) -> Self {
         let mut call_sites = found.call_sites;
         let mut vector_stores = found.vector_stores;
+        let mut unread = found.unread;
+        unread.sort();
+        unread.dedup();
         for site in &mut call_sites {
             site.normalize();
         }
@@ -263,6 +280,7 @@ impl AiInventory {
             identity_version: IDENTITY_VERSION,
             call_sites,
             vector_stores,
+            unread,
         }
     }
 
@@ -298,6 +316,12 @@ impl AiInventory {
     /// The vector stores, ordered by file, then line, then column.
     pub fn vector_stores(&self) -> &[VectorStore] {
         &self.vector_stores
+    }
+
+    /// The files the extractors could not read, with the reason, sorted by path. A call site in
+    /// one of them is not in the map; the coverage statement (#725) names them as not read.
+    pub fn unread(&self) -> &[UnreadFile] {
+        &self.unread
     }
 
     /// The vector stores, to fill their facts. Same rule as [`AiInventory::call_sites_mut`].
@@ -336,6 +360,9 @@ struct AiInventoryWire {
     identity_version: u32,
     call_sites: Vec<CallSite>,
     vector_stores: Vec<VectorStore>,
+    /// Absent from a map written before the channel existed (#835): reads as no unread file.
+    #[serde(default)]
+    unread: Vec<UnreadFile>,
 }
 
 /// Why a written map was refused.
@@ -356,31 +383,39 @@ pub enum MapReadError {
 impl TryFrom<AiInventoryWire> for AiInventory {
     type Error = MapReadError;
     fn try_from(wire: AiInventoryWire) -> Result<Self, Self::Error> {
-        if wire.schema_version > SCHEMA_VERSION {
-            return Err(MapReadError::NewerSchema {
-                found: wire.schema_version,
-                known: SCHEMA_VERSION,
-            });
-        }
-        if wire.identity_version > IDENTITY_VERSION {
-            return Err(MapReadError::NewerIdentity {
-                found: wire.identity_version,
-                known: IDENTITY_VERSION,
-            });
-        }
-        let pending = EntryId::pending();
-        let mut ids = (wire.call_sites.iter().map(CallSite::id))
-            .chain(wire.vector_stores.iter().map(VectorStore::id));
-        if ids.any(|id| *id == pending) {
-            return Err(MapReadError::PendingId);
-        }
-        Ok(AiInventory {
-            schema_version: wire.schema_version,
-            identity_version: wire.identity_version,
-            call_sites: wire.call_sites,
-            vector_stores: wire.vector_stores,
-        })
+        read_wire(wire, SCHEMA_VERSION)
     }
+}
+
+/// Read a written map as a reader that knows schema versions up to `known_schema`. This build
+/// reads with [`SCHEMA_VERSION`]; the tests read with an older version to show what an older
+/// build does with a map this build writes.
+fn read_wire(wire: AiInventoryWire, known_schema: u32) -> Result<AiInventory, MapReadError> {
+    if wire.schema_version > known_schema {
+        return Err(MapReadError::NewerSchema {
+            found: wire.schema_version,
+            known: known_schema,
+        });
+    }
+    if wire.identity_version > IDENTITY_VERSION {
+        return Err(MapReadError::NewerIdentity {
+            found: wire.identity_version,
+            known: IDENTITY_VERSION,
+        });
+    }
+    let pending = EntryId::pending();
+    let mut ids = (wire.call_sites.iter().map(CallSite::id))
+        .chain(wire.vector_stores.iter().map(VectorStore::id));
+    if ids.any(|id| *id == pending) {
+        return Err(MapReadError::PendingId);
+    }
+    Ok(AiInventory {
+        schema_version: wire.schema_version,
+        identity_version: wire.identity_version,
+        call_sites: wire.call_sites,
+        vector_stores: wire.vector_stores,
+        unread: wire.unread,
+    })
 }
 
 /// Sort entries by position, then by their whole content, so two entries an extractor reports
