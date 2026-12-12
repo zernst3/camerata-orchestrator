@@ -28,15 +28,6 @@ pub(in crate::cockpit) fn RulesView() -> Element {
     // Import repo scoping (multiselect): which repos the imported rules target. Empty = keep the
     // imported scoping as-is.
     let mut import_repos = use_signal(Vec::<String>::new);
-    let mut emitting_local = use_signal(|| false);
-    // Emitting writes into (and would re-clone) every repo's checkout, so it is off while any
-    // repo's source is deleted on purpose; the notice beside it carries the way back.
-    let source_block = crate::source_ui::use_scan_block();
-    // Emit cascade toggles (each requires the previous): commit to a managed branch → push it →
-    // open a PR. All off = write the ruleset into the local working copy only.
-    let mut emit_branch = use_signal(|| false);
-    let mut emit_push = use_signal(|| false);
-    let mut emit_pr = use_signal(|| false);
 
     // Shared context: the open rule in the detail modal (Tables 1 + 2 both write here).
     let detail_rule = use_signal(|| Option::<ProposedRuleView>::None);
@@ -319,71 +310,9 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                             rules: ci_rule_items_from_selections(&p_owned.ruleset.selections, &corpus),
                         }
 
-                        // Emit: write this project's ruleset (base selections + custom) into each
-                        // repo's LOCAL working copy. Rules ONLY ever emit locally; the cascade
-                        // toggles below escalate from there (each requires the previous):
-                        // commit onto a managed branch → push it → open a PR.
-                        div { class: "rules-emit",
-                            button {
-                                class: "btn-run",
-                                disabled: emitting_local() || source_block.is_some(),
-                                onclick: move |_| {
-                                    let id = pid_emit_local.clone();
-                                    let (b, pu, pr) = (emit_branch(), emit_push(), emit_pr());
-                                    emitting_local.set(true);
-                                    spawn(async move {
-                                        let (ok, msg) = emit_project_local(&id, b, pu, pr).await;
-                                        crate::toast::push_toast(
-                                            toasts,
-                                            if ok { crate::toast::ToastKind::Info } else { crate::toast::ToastKind::Error },
-                                            msg,
-                                        );
-                                        emitting_local.set(false);
-                                    });
-                                },
-                                if emitting_local() { "Emitting…" } else { "Emit rules locally" }
-                            }
-                            if let Some(block) = source_block.clone() {
-                                crate::source_ui::ScanBlockNotice { block }
-                            }
-                            // Cascading toggles. Unchecking a level clears the deeper ones so a
-                            // request can never be branch=false but push=true.
-                            label { class: "emit-toggle",
-                                input {
-                                    r#type: "checkbox",
-                                    checked: emit_branch(),
-                                    onchange: move |e| {
-                                        let on = e.checked();
-                                        emit_branch.set(on);
-                                        if !on { emit_push.set(false); emit_pr.set(false); }
-                                    },
-                                }
-                                "Save emits on a new branch"
-                            }
-                            label { class: if emit_branch() { "emit-toggle" } else { "emit-toggle disabled" },
-                                input {
-                                    r#type: "checkbox",
-                                    checked: emit_push(),
-                                    disabled: !emit_branch(),
-                                    onchange: move |e| {
-                                        let on = e.checked();
-                                        emit_push.set(on);
-                                        if !on { emit_pr.set(false); }
-                                    },
-                                }
-                                "Push to GitHub"
-                            }
-                            label { class: if emit_push() { "emit-toggle" } else { "emit-toggle disabled" },
-                                input {
-                                    r#type: "checkbox",
-                                    checked: emit_pr(),
-                                    disabled: !emit_push(),
-                                    onchange: move |e| emit_pr.set(e.checked()),
-                                }
-                                "Open a PR"
-                            }
-                            span { class: "rules-emit-hint", "Rebuilds each repo's AGENTS.md / CONVENTIONS.md / gate config from this project's ruleset into the local checkout. Custom rules are always carried through. Push and Open-a-PR require a connected GitHub token." }
-                        }
+                        // Emit: write this project's ruleset into each repo's LOCAL working copy,
+                        // with the cascade toggles (branch, push, PR) beside it.
+                        EmitControl { project_id: pid_emit_local }
 
                         // Reconcile: read what's ACTUALLY in the repos and rehydrate
                         // each rule's source (alternatives + context) from the rule-bank.

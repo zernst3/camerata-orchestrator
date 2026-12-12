@@ -80,6 +80,8 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
     let invest_assignees = invest_assignees_res.read().clone().unwrap_or_default();
     let mut invest_comment_body = use_signal(String::new);
     let mut invest_commenting = use_signal(|| false);
+    // The delivery notice under the work item's Post comment (#814), cleared on the next click.
+    let mut invest_comment_notice = use_signal(|| Option::<String>::None);
     let mut invest_mention_open = use_signal(|| false);
 
     // BUG A: the Investigation & Refinement phase had NO comments section at all — only
@@ -397,6 +399,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                         }
                     }
                 }
+                div { class: "delivery-control",
                 button {
                     class: "btn-run",
                     "data-control": crate::delivery_notice::CTRL_INVEST_POST_COMMENT,
@@ -410,6 +413,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                             let toasts = toasts_inv;
                             let mut invest_comments_refresh = invest_comments_refresh;
                             invest_commenting.set(true);
+                            invest_comment_notice.set(None);
                             spawn(async move {
                                 match comment_on_work_item(&wid, &body).await {
                                     Delivery::Done(_url) => {
@@ -423,13 +427,9 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                                         // instead of only appearing after an unrelated refresh.
                                         invest_comments_refresh += 1;
                                     }
-                                    Delivery::Refused(notice) => {
-                                        crate::toast::push_toast(
-                                            toasts,
-                                            crate::toast::ToastKind::Warning,
-                                            notice,
-                                        );
-                                    }
+                                    // Refused on a client engagement: the notice under the
+                                    // button, and the typed comment stays (#814).
+                                    Delivery::Refused(notice) => invest_comment_notice.set(Some(notice)),
                                     Delivery::Failed => {
                                         crate::toast::push_toast(
                                             toasts,
@@ -443,6 +443,10 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                         }
                     },
                     if invest_commenting() { "Posting…" } else { "Post comment" }
+                }
+                if let Some(notice) = invest_comment_notice() {
+                    crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_INVEST_POST_COMMENT.to_string() }
+                }
                 }
             }
 
