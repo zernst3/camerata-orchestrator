@@ -343,6 +343,17 @@ pub(crate) fn unlisted_method(path: &str) -> Fact<Operation> {
     )))
 }
 
+/// A function the table of SDK functions does not list, imported from a listed SDK module and
+/// called with a `model` key (#1025): the next function an SDK exports, or one the table left
+/// out.
+pub(crate) fn unlisted_function(name: &str, module: &str) -> Fact<Operation> {
+    Fact::not_determined(because(format!(
+        "the function `{name}` from `{module}` is not in the table of SDK functions this \
+         extractor reads, so the kind of call is not determined; it is listed because it names a \
+         model and comes from an SDK's module"
+    )))
+}
+
 /// The operation shared by every shape, or not determined when they disagree.
 pub(crate) fn shared_operation(shapes: &[&Shape]) -> Fact<Operation> {
     let first = shapes.first().and_then(|s| s.operation);

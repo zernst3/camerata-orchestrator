@@ -37,7 +37,9 @@
 //!   is followed to its class (#998). A method the table does not list, called on such a client
 //!   with a `model` key, is still an entry with the operation not determined (#998);
 //! - a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`,
-//!   `generateText({ model: openai("...") })`, `GenerativeModel("...")`);
+//!   `generateText({ model: openai("...") })`, `GenerativeModel("...")`). A function the table
+//!   does not list, exported by a listed SDK module and called with a `model` key, is still an
+//!   entry with the operation not determined (#1025);
 //! - a method whose path is a table method but whose client is made in another file
 //!   (`import { openai } from "./lib/openai"`), when the call names a model. The entry names the
 //!   library by the call's shape and says the provider is not determined, because imports are
