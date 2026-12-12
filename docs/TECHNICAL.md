@@ -6222,11 +6222,11 @@ when the default flips.
 **What it costs, measured.** `run/plan_rule_index_tests.rs` sizes every piece of the repository's
 own fixtures four ways with `api_agent::request_sizes` (the arithmetic of the context guard and
 `--plan-only`; no model call): no rule text, the whole checklist, the index with no rule file
-opened and the index with every rule file opened. On the 23 fixtures (one piece each, 103 rules a
-piece on average) the rule text is 37,093 tokens a piece with the whole checklist, 30,324 with the
-index and no rule opened (18 percent less) and 74,403 with every rule opened; each opened rule adds
-about 400 to 470 tokens, so the index saves tokens only while the agent opens fewer than 3.6 to 27.3
-rules a piece. The index lines are heavy because "When it applies" carries the whole `qualifies`
+opened and the index with every rule file opened. On the 23 fixtures (one piece each, a checklist
+of 103 routed rules on average) the rule text is 37,093 tokens a piece with the whole checklist,
+30,324 with the index and no rule opened (18 percent less) and 74,403 with every rule opened; each
+opened rule adds about 400 to 470 tokens, so the index saves tokens only while the agent opens
+fewer than 3.6 to 27.3 rules a piece. The index lines are heavy because "When it applies" carries the whole `qualifies`
 text (about 850 characters where a rule has one, longer than the average directive): cut to its
 first sentence the index would take 14,749 tokens, without it 8,649. Those two shapes are measured,
 not built. The test pins what holds on every fixture (the index alone is smaller than the whole
