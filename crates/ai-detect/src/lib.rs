@@ -39,6 +39,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod toml_guard;
+
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -392,7 +394,9 @@ fn pipfile(content: &str) -> Vec<Found> {
 /// legacy `dev-dependencies` and its `group.*` tables. Poetry's main `dependencies` table is
 /// runtime.
 fn pyproject(content: &str) -> Vec<Found> {
-    let Ok(root) = content.parse::<toml::Table>() else {
+    // Behind the depth check (#990): a manifest nested too deep to parse safely gives nothing
+    // here, and the server's file walk lists it as not read.
+    let Ok(root) = crate::toml_guard::parse_table(content) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -508,7 +512,9 @@ fn go_ai_require(entry: &str) -> Option<String> {
 /// target-specific), by its key or its `package = "..."` rename. `dev-dependencies` are dev
 /// dependencies; build dependencies are not.
 fn cargo_toml(content: &str) -> Vec<Found> {
-    let Ok(root) = content.parse::<toml::Table>() else {
+    // Behind the depth check (#990): a manifest nested too deep to parse safely gives nothing
+    // here, and the server's file walk lists it as not read.
+    let Ok(root) = crate::toml_guard::parse_table(content) else {
         return Vec::new();
     };
     fn crate_is_ai(name: &str) -> bool {
