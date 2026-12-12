@@ -532,7 +532,7 @@ pub(crate) async fn submit_round(
                             // Recorded as it arrives, so the spend gate of the next submission
                             // (a resubmission included) counts it.
                             if let Some(m) = ctx.meter {
-                                m.record_stage(Stage::ScanPass, &resp);
+                                m.record_batch_row(Stage::ScanPass, &resp);
                             }
                             out.results.insert(w.custom_id.clone(), Ok(resp));
                         }
@@ -547,7 +547,7 @@ pub(crate) async fn submit_round(
                             let refused = billed.is_some();
                             if let (Some(m), Some(mut billed)) = (ctx.meter, billed) {
                                 reprice(&mut billed);
-                                m.record_stage(Stage::ScanPass, &billed);
+                                m.record_batch_row(Stage::ScanPass, &billed);
                             }
                             // A credit or billing row (never billed) stops the run now, as in the
                             // stage runner, and is neither resubmitted nor second-tried.
