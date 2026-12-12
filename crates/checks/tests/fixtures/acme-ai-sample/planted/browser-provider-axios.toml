@@ -1,0 +1,7 @@
+# A client component that calls a model API through axios with a bound request: the url and the Authorization header are in a same-file binding.
+id = "browser-provider-axios"
+issue = 754
+rule_id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+file = "web/src/components/AxiosAsk.tsx"
+marker = "planted: browser-provider-axios"
+expect = "finding"

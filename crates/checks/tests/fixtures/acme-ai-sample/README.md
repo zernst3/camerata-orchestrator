@@ -39,3 +39,9 @@ domain the same way a client repository does.
 
 `crates/checks/src/ai_app/sample_tests.rs` reads every key file and checks that each marker
 appears exactly once in its file.
+
+The AI rules calibration run (#754, `crates/checks/tests/ai_rules_calibration.rs`) runs every
+AI rule over this app and `acme-no-ai-sample/` and pins the result in
+`crates/checks/tests/fixtures/ai-calibration/expected.json`. A new AI rule fails it until it has
+a planted finding and a twin here and the result is written again
+(`CAMERATA_WRITE_AI_CALIBRATION=1`).
