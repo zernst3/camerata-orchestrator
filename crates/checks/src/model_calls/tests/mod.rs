@@ -16,6 +16,7 @@ mod review_values;
 mod sample;
 mod sample_twins;
 mod silent_drops;
+mod unlisted_functions;
 mod unlisted_methods;
 
 use super::*;
