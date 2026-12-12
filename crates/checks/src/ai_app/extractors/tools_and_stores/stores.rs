@@ -24,11 +24,13 @@ use super::py_syntax::Py;
 use super::store_table::{self, Access};
 use super::store_walk::{because, Walk};
 use super::syntax::{position, Syntax};
-use crate::ai_app::inventory::{Fact, Location, RepoPath, Scope, StoreAccess, VectorStore};
+use crate::ai_app::inventory::{
+    Fact, Location, RepoPath, Scope, StoreAccess, UnreadFile, VectorStore,
+};
 use crate::arch_checker::RepoView;
 use crate::extract::ecma_walk::descendants;
 use crate::model_calls::table::SdkLang;
-use crate::model_calls::{skipped, source_language, UnreadFile};
+use crate::model_calls::{skipped, source_language};
 
 /// Where an event happened.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

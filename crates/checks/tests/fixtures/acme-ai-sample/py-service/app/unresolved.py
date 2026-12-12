@@ -6,3 +6,4 @@ from langchain_openai import ChatOpenAI
 from .settings import REMINDER_MODEL
 
 llm = ChatOpenAI(model=REMINDER_MODEL)  # planted: py-unresolved-model-id
+llm.get_num_tokens("acme ticket")  # planted: no-entry-twin-of-py-unresolved-model-id

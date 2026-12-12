@@ -100,7 +100,7 @@ export const ask = () => client.chat.completions.create({ model: "acme-chat-4", 
 // ── A store file the scan could not read (#460 review, round 1, must-fix 2) ──────────────────
 
 /// A list nested past the walkers' depth limit, so the file cannot be parsed.
-fn too_deep() -> String {
+pub(super) fn too_deep() -> String {
     let depth = crate::extract::nesting::MAX_TREE_NESTING + 600;
     format!("{}1{}", "[".repeat(depth), "]".repeat(depth))
 }
@@ -139,7 +139,7 @@ fn retrieval_complete_and_empty(files: &[(&str, &str)]) {
     assert!(site.vector_stores.items.is_empty());
 }
 
-const CHAT_PY: &str = r#"from openai import OpenAI
+pub(super) const CHAT_PY: &str = r#"from openai import OpenAI
 
 client = OpenAI()
 
@@ -147,7 +147,7 @@ def chat(question):
     return client.chat.completions.create(model="acme-chat-4", messages=[])
 "#;
 
-const CHAT_TS: &str = r#"import OpenAI from "openai";
+pub(super) const CHAT_TS: &str = r#"import OpenAI from "openai";
 const client = new OpenAI();
 export const chat = () => client.chat.completions.create({ model: "acme-chat-4", messages: [] });
 "#;

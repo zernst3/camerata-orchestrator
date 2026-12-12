@@ -4,6 +4,7 @@
 mod kinds;
 mod links;
 mod pgvector;
+mod registry;
 mod sample;
 mod secrets;
 mod stores_ecma;

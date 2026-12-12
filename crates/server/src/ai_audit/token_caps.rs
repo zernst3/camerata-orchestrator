@@ -79,6 +79,15 @@ pub(crate) fn run_stage_effort(stage: camerata_api_types::limits::InspectionStag
         .unwrap_or_else(|_| stage.default_effort())
 }
 
+/// The efforts of every stage the run estimate prices, as the current run asks for them
+/// ([`run_stage_effort`]): what an estimate made inside a run (the batch spend-limit gate) prices
+/// (#866). Outside a run, every stage's default.
+pub(crate) fn run_efforts() -> camerata_ui_core::scan::RunEfforts {
+    RUN_STAGE_EFFORTS
+        .try_with(camerata_ui_core::scan::RunEfforts::of)
+        .unwrap_or_default()
+}
+
 /// The effort each stage asks for (`output_config.effort`), or `None` for a stage that keeps the
 /// model's own default (the deep tier and the clone judge). Per STAGE, never per model: the
 /// registry's per-model default (Opus 5.5 and Haiku 5.5 default to `medium` and were forced to

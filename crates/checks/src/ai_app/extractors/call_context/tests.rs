@@ -226,6 +226,7 @@ fn the_registry_shape_fills_a_map_built_without_it() {
     let mut map = AiInventory::build(Found {
         call_sites: vec![site],
         vector_stores: Vec::new(),
+        unread: Vec::new(),
     });
     assert!(!map.call_sites()[0].context.runtime.is_determined());
     CallContextExtractor.enrich(&repo, &mut map);

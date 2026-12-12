@@ -501,8 +501,8 @@ pub fn prepare_page(html: &str, screen: &str) -> String {
 /// The page of a `-show-next` capture: `html` slid up so that its first "Show next" button (the
 /// row under a list that loads more, which sits thousands of rows down `tree/30k`) is 700 rows
 /// from the top of one `CAPTURE_HEIGHT` screenful, with the rows around it. The document is cut to
-/// the viewport and its body translated, because Chrome's `--screenshot` cannot scroll. A page
-/// with no such button slides to its end instead.
+/// the viewport and its body translated, because a screenshot photographs the top of the page,
+/// unscrolled. A page with no such button slides to its end instead.
 pub fn scrolled_to_show_next(html: &str) -> String {
     let style = format!(
         "<style>html {{ overflow: hidden !important; height: {CAPTURE_HEIGHT}px !important; }}</style>"

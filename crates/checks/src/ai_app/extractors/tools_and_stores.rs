@@ -60,6 +60,7 @@ mod tools;
 mod tests;
 
 use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 
 use tree_sitter::Node;
 
@@ -71,9 +72,9 @@ use crate::ai_app::registry::AiExtractor;
 use crate::arch_checker::RepoView;
 use crate::model_calls::table::{self, SdkLang};
 
-pub use names::MAX_NAME_CHARS;
 pub use stores::StoreScan;
-pub use tools::RUNTIME as TOOLS_SET_AT_RUNTIME;
+#[cfg(test)]
+pub(crate) use tools::RUNTIME as TOOLS_SET_AT_RUNTIME;
 
 use ecma_syntax::Ecma;
 use py_syntax::Py;
@@ -81,21 +82,58 @@ use syntax::Syntax;
 
 /// This file's registration slot.
 pub fn register() -> Option<Box<dyn AiExtractor>> {
-    Some(Box::new(ToolsAndStoresExtractor))
+    Some(Box::new(ToolsAndStoresExtractor::default()))
 }
 
-/// The extractor in the registry's shape. Like the call-site extractor, the wire-up goes through
-/// [`crate::model_calls::model_call_inventory`], which also names the files it could not read.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ToolsAndStoresExtractor;
+/// The extractor in the registry's shape: `locate` adds the stores and every file the store scan
+/// could not read (#835's unread channel, so an unread store file is never dropped), and
+/// `enrich` fills each call's tools and the stores it retrieves from.
+///
+/// `locate` keeps its scan for `enrich` of the same build, so each store file is parsed once.
+/// `enrich` takes it only when it was made from the same repository view (the same file list);
+/// otherwise it scans again, so a kept scan never fills another repository's map.
+#[derive(Debug, Default)]
+pub struct ToolsAndStoresExtractor {
+    kept: Mutex<Option<KeptScan>>,
+}
+
+/// A scan `locate` made, with the repository view it was made from.
+#[derive(Debug)]
+struct KeptScan {
+    spec: String,
+    files: (usize, usize),
+    scan: StoreScan,
+}
+
+/// Which file list a repository view holds: its address and length.
+fn files_of(repo: &RepoView<'_>) -> (usize, usize) {
+    (repo.files.as_ptr() as usize, repo.files.len())
+}
 
 impl AiExtractor for ToolsAndStoresExtractor {
     fn locate(&self, repo: &RepoView<'_>, found: &mut Found) {
-        found.vector_stores.extend(scan_stores(repo).entries);
+        let scan = scan_stores(repo);
+        found.vector_stores.extend(scan.entries.iter().cloned());
+        found.unread.extend(scan.unread.iter().cloned());
+        let kept = KeptScan {
+            spec: repo.spec.to_string(),
+            files: files_of(repo),
+            scan,
+        };
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(kept);
     }
 
     fn enrich(&self, repo: &RepoView<'_>, map: &mut AiInventory) {
-        let scan = scan_stores(repo);
+        let kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .filter(|k| k.spec == repo.spec && k.files == files_of(repo));
+        let scan = match kept {
+            Some(kept) => kept.scan,
+            None => scan_stores(repo),
+        };
         fill(repo, map, &scan);
     }
 }

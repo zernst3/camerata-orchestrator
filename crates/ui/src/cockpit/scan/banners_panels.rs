@@ -263,6 +263,27 @@ pub(in crate::cockpit) fn job_progress_label_for(
     }
 }
 
+/// A plan the server refused, as both places that show a resume plan draw it (this banner and
+/// the saved inspections panel): the refusal line, and **Start: run only these parts** switched
+/// off beside it (#892). Start is switched off with `aria-disabled`, not `disabled`, so it keeps
+/// focus and hover: its title and its description are the refusal line, the way the pre-flight's
+/// refused Start says why (#816). It has no handler, so pressing it sends nothing.
+pub(in crate::cockpit) fn refused_resume(run_id: &str, why: &str) -> Element {
+    let line = format!("Cannot resume now: {why}");
+    let said = format!("scan-resume-refusal-{run_id}");
+    rsx! {
+        p { id: "{said}", class: "onboard-gate-b scan-resume-refusal", role: "alert", "{line}" }
+        button {
+            class: "scan-resume-start-refused",
+            r#type: "button",
+            "aria-disabled": "true",
+            "aria-describedby": "{said}",
+            title: "{line}",
+            "Start: run only these parts"
+        }
+    }
+}
+
 /// The INCOMPLETE banner: renders whenever any pass or stage failed or did not run (a spend
 /// limit stop, a failed pass, a skipped stage) and nothing otherwise. Before this the desktop
 /// app showed no failed pass of any cause, so an incomplete scan read as a clean one.
@@ -413,7 +434,7 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                     div { class: "scan-resume-plan",
                         pre { class: "scan-resume-plan-text", "{plan.text}" }
                         if let Some(why) = plan.refusal.clone() {
-                            p { class: "onboard-gate-b scan-resume-refusal", "Cannot resume now: {why}" }
+                            {refused_resume(run_id.as_deref().unwrap_or_default(), &why)}
                         } else {
                             {
                                 let saved = plan.saved_limit_usd;

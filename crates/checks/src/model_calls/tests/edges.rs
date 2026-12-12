@@ -254,7 +254,7 @@ fn the_registry_shape_finds_the_same_call_sites_as_the_entry_point() {
     // (#786) after this one, as its slots order.
     let extractors: Vec<Box<dyn AiExtractor>> = vec![
         Box::new(ModelCallExtractor),
-        Box::new(crate::ai_app::extractors::tools_and_stores::ToolsAndStoresExtractor),
+        Box::new(crate::ai_app::extractors::tools_and_stores::ToolsAndStoresExtractor::default()),
         Box::new(crate::ai_app::extractors::call_context::CallContextExtractor),
     ];
     let via_registry = build_map(&repo, &extractors).unwrap();
