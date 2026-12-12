@@ -310,6 +310,20 @@ general reason), and `a_queue_library_named_only_in_a_comment_does_not_make_a_ta
 `imports_module` and `names_module` returning `true`: the older twins never reached the parse,
 because the file named no queue library at all. The fourth is the equivalent survivor above.
 
+## AI map checks: caller check and privacy notice (#726, #727)
+
+cargo-mutants 27.1.0 over the two checks and the notice finder, their own tests by name:
+
+```
+CARGO_INCREMENTAL=1 cargo mutants -p camerata-checks \
+  -f crates/checks/src/ai_app/checks/endpoint_caller_check.rs \
+  -f crates/checks/src/ai_app/checks/privacy_notice.rs \
+  -f crates/checks/src/ai_app/checks/privacy_notice/notice.rs \
+  -- --lib -- ai_app
+```
+
+First run (2026-12-11): 80 mutants, 71 caught, 0 missed, 9 unviable. No survivor to ledger.
+
 ## Browser rule, Gemini case (#810)
 
 The first run missed 24 mutants, most in the import reading: a client class is matched by its own

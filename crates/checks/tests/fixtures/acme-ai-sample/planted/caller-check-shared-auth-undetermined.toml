@@ -1,0 +1,9 @@
+# The caller check is in a package the repository does not hold: not determined at the call,
+# never a finding (#726).
+id = "caller-check-shared-auth-undetermined"
+issue = 726
+rule_id = "AI-APP-ENDPOINT-CALLER-CHECK-1"
+file = "supabase/functions/ask-shared-auth/index.ts"
+marker = "planted: caller-check-shared-auth-undetermined"
+expect = "not determined"
+reason = "Whether the edge function at supabase/functions/ask-shared-auth/index.ts"

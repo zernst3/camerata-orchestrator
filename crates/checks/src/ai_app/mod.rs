@@ -39,4 +39,8 @@ pub mod patterns;
 pub mod registry;
 
 #[cfg(test)]
+pub(crate) mod map_fixtures;
+#[cfg(test)]
+mod map_planted_tests;
+#[cfg(test)]
 mod sample_tests;
