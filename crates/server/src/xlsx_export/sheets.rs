@@ -1610,17 +1610,16 @@ fn ai_coverage_checked_lines(
 }
 
 /// The lines of one repo's AI coverage statement that say what was not seen, for Not checked:
-/// (what, why, rule id). Each file the map could not read, each AI rule that did not run and each
-/// thing the inspection does not cover in the AI layer.
+/// (what, why, rule id). Each file the map or AI detection could not read and each thing the
+/// inspection does not cover in the AI layer. An AI rule that did not run is not repeated here:
+/// its own "not run" row of Not checked says it (one row per fact, the round 1 ruling on #725);
+/// the PDF statement and the JSON still carry it.
 pub(super) fn ai_coverage_gaps(
     s: &crate::report_export::ai_coverage::AiCoverageJson,
 ) -> Vec<(String, String, String)> {
     let mut lines: Vec<(String, String, String)> = Vec::new();
     for file in &s.files_not_read {
         lines.push((file.file.clone(), file.reason.clone(), String::new()));
-    }
-    for rule in &s.rules_not_run {
-        lines.push((rule.title.clone(), rule.why.clone(), rule.rule_id.clone()));
     }
     for line in &s.not_covered {
         lines.push((line.clone(), String::new(), String::new()));

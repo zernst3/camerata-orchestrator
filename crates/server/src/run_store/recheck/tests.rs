@@ -441,6 +441,7 @@ async fn saved_run(spec: Spec) -> Saved {
             chain_libraries: Vec::new(),
             ai_signals_checked: Vec::new(),
             ai_map: None,
+            ai_files_not_read: Vec::new(),
         });
     }
     report.conventions = records;

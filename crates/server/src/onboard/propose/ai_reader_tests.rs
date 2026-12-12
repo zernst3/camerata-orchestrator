@@ -322,3 +322,79 @@ fn every_dependency_file_ai_detection_parses_reaches_it_in_a_real_inspection() {
         assert!(!super::is_ai_dependency_file(other), "{other}");
     }
 }
+
+/// #725 round 1, must-fix 2 (b): every dependency file the reader leaves out is kept with why, in
+/// the order it was named, so the AI coverage statement names it rather than dropping it.
+#[test]
+fn a_manifest_left_out_is_named_with_why() {
+    let dir = write_repo(&[
+        ("Gemfile", "gem \"ruby-openai\"\n"),
+        (
+            "Pipfile",
+            &"x".repeat(crate::onboard::files::MAX_FILE_BYTES + 1),
+        ),
+    ]);
+    std::fs::write(dir.path().join("build.sbt"), [0xc3_u8, 0x28, 0xa0, 0xa1]).unwrap();
+    let outside = write_repo(&[("go.mod", "require github.com/openai/openai-go v1\n")]);
+    std::os::unix::fs::symlink(outside.path().join("go.mod"), dir.path().join("go.mod")).unwrap();
+    let paths: Vec<String> = [
+        "Gemfile",
+        "Pipfile",
+        "build.sbt",
+        "go.mod",
+        "gone/Cargo.toml",
+    ]
+    .iter()
+    .map(|p| p.to_string())
+    .collect();
+    let got = crate::onboard::files::read_ai_detection_files(dir.path(), &paths);
+    assert_eq!(
+        got.read,
+        vec![("Gemfile".to_string(), "gem \"ruby-openai\"\n".to_string())]
+    );
+    let left_out: Vec<(&str, &str)> = got
+        .left_out
+        .iter()
+        .map(|f| (f.file.as_str(), f.reason.as_str()))
+        .collect();
+    assert_eq!(
+        left_out,
+        [
+            ("Pipfile", "it is over the 1 MB read limit"),
+            ("build.sbt", "it is not UTF-8 text"),
+            (
+                "go.mod",
+                "it is reached through a link, which the inspection does not follow"
+            ),
+            (
+                "gone/Cargo.toml",
+                "it was no longer in the repository when it was opened"
+            ),
+        ]
+    );
+}
+
+/// The scan records each dependency file it could not open on the repo's stack (#725), so the
+/// statement reads it from the run's own record. The walk names a `go.mod` that is not text for
+/// AI detection (it checks the name and the size), and the reader leaves it out.
+#[test]
+fn the_scan_records_a_manifest_it_could_not_open_on_the_stack() {
+    let dir = write_repo(&[("src/main.ts", "export {};\n")]);
+    std::fs::write(dir.path().join("go.mod"), [0xc3_u8, 0x28, 0xa0, 0xa1]).unwrap();
+    let sources = vec![("acme/app".to_string(), dir.path().to_path_buf())];
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let report = runtime.block_on(crate::onboard::scan_repos(
+        &sources,
+        Vec::new(),
+        &crate::onboard::scope::ScanScope::none(),
+    ));
+    let named: Vec<(&str, &str)> = report.stacks[0]
+        .ai_files_not_read
+        .iter()
+        .map(|f| (f.file.as_str(), f.reason.as_str()))
+        .collect();
+    assert_eq!(named, [("go.mod", "it is not UTF-8 text")]);
+}

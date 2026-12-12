@@ -527,11 +527,16 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
    **AI coverage in the package.** The package's Coverage section states, for each inspected
    repo, what the inspection saw of its AI use and what it could not see. A repo with no AI signal
-   reads "No AI use found. Signals checked: AI libraries named in dependency files, AI libraries
-   named as dev dependencies, model SDK imports in Deno code and calls to known model provider
-   hosts." followed by the four things those signals do not detect. An AI app reads "AI use
-   found." with its "Found in:" line. When the map of model call sites was built, the statement
-   counts the call sites, gives each field of the map (provider, model id, prompt and the rest) as
+   reads "No AI use found in the files this inspection read. Signals checked: AI libraries named in
+   dependency files, AI libraries named as dev dependencies, model SDK imports in Deno code and
+   calls to known model provider hosts." followed by the four things those signals do not detect.
+   When files of the repo were not read (skipped, past the file limit, of a type nothing reads or
+   a dependency file AI detection could not open), it adds "Files of this repository were not read
+   (listed under Not checked), so AI use in them is not ruled out." and names each dependency file
+   AI detection could not open. An AI app reads "AI use found." with its "Found in:" line. When
+   the map of model call sites was built, the statement counts the call sites, and when the map
+   could not read every file it says the count is "in the files it read" and how many files were
+   not read for model calls. It gives each field of the map (provider, model id, prompt and the rest) as
    determined or not determined with the reasons, names each AI rule applied with its sources and
    each AI rule not run with why, lists every file not read for model calls and names the languages
    and call shapes the map does not follow. No inspection builds the map yet, so an AI app reads

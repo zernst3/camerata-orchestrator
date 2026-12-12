@@ -10,16 +10,18 @@
 //!
 //! # The four states of a repo
 //!
-//! - **No AI use**: detection checked and found no signal. One line: "No AI use found" and the
-//!   signals that were checked (the PO ruling on #384: one line in the coverage section, no AI
-//!   section).
+//! - **No AI use**: detection checked the files the inspection read and found no signal. One
+//!   line: "No AI use found in the files this inspection read", the signals that were checked and
+//!   what they do not detect (the PO ruling on #384: one line in the coverage section, no AI
+//!   section). When the record shows files of the repo were not read, the line says AI use in
+//!   them is not ruled out, and each dependency file AI detection could not open is named.
 //! - **Not recorded**: the stack was saved before the kinds of signal checked were recorded. One
 //!   line saying the AI use is not stated. Never "No AI use found", which the record cannot back.
 //! - **Map not built**: AI use was found but the run holds no map of model call sites. The
 //!   statement says the map was not built and states no figure; it still names the AI rules
 //!   applied, what is not covered and the read-only line.
-//! - **Mapped**: the call site count, each field's determined and not determined counts with the
-//!   reasons, the AI rules applied with their sources, the AI rules that did not run, every file
+//! - **Mapped**: the call site count (in the files the map read, with how many it could not read
+//!   when there are any), each field's determined and not determined counts with the reasons, the AI rules applied with their sources, the AI rules that did not run, every file
 //!   the map could not read, what the map does not follow, what no code inspection covers and the
 //!   read-only line.
 //!
@@ -129,14 +131,19 @@ pub struct AiRuleNotRunJson {
     pub text: String,
 }
 
-/// One file the map could not read.
+/// One file the map of model call sites, or AI detection, could not read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AiFileNotReadJson {
     pub file: String,
     pub reason: String,
-    /// "<file> was not read for model calls: <reason>."
+    /// "<file> was not read for model calls: <reason>." or, for a dependency file stack detection
+    /// could not open, "<file> was not read for AI detection: <reason>."
     pub text: String,
 }
+
+/// The sentence after "No AI use found ..." when the record shows files of the repo were not read.
+pub const FILES_NOT_READ: &str = "Files of this repository were not read (listed under Not \
+                                  checked), so AI use in them is not ruled out.";
 
 /// The domain the AI rules belong to in the rule library.
 const AI_DOMAIN: &str = "ai-app";
@@ -201,17 +208,24 @@ fn repo_statement(
                 .iter()
                 .map(|k| k.checked_text())
                 .collect();
-            // What the signals cannot see is named with them, so "no AI use found" is never
-            // read as "this repo uses no AI".
+            // What the signals cannot see is named with them, and the finding is bounded by the
+            // files read, so "no AI use found" is never read as "this repo uses no AI".
             s.headline = format!(
-                "No AI use found. Signals checked: {}. These signals do not detect {}.",
+                "No AI use found in the files this inspection read. Signals checked: {}. These \
+                 signals do not detect {}.",
                 plain_list(&checked),
                 or_list(camerata_ai_detect::NOT_DETECTED)
             );
+            if files_of_repo_not_read(report, stack) {
+                s.headline.push(' ');
+                s.headline.push_str(FILES_NOT_READ);
+            }
+            s.files_not_read = detection_files_not_read(stack);
         }
         return s;
     }
     s.found_in = found_in(stack);
+    s.files_not_read = detection_files_not_read(stack);
     match &stack.ai_map {
         None => {
             s.state = AiCoverageState::MapNotBuilt;
@@ -224,33 +238,25 @@ fn repo_statement(
             s.state = AiCoverageState::Mapped;
             let sites = inventory.map.call_sites();
             s.call_sites = Some(sites.len());
-            s.headline = match sites.len() {
-                0 => "AI use found, but the inspection found no call to a model.".to_string(),
-                1 => "AI use found. The inspection found 1 model call site.".to_string(),
-                n => format!("AI use found. The inspection found {n} model call sites."),
-            };
+            s.headline = mapped_headline(sites.len(), inventory.unread.len());
             if !sites.is_empty() {
                 s.fields = FIELDS
                     .iter()
                     .map(|(field, reason_of)| figure(field, sites, *reason_of))
                     .collect();
             }
-            s.files_not_read = inventory
-                .unread
-                .iter()
-                .map(|u| {
-                    let reason = clean(u.reason.as_str());
-                    AiFileNotReadJson {
-                        text: format!(
-                            "{} was not read for model calls: {}.",
-                            u.file,
-                            reason.trim_end_matches('.')
-                        ),
-                        file: u.file.clone(),
-                        reason,
-                    }
-                })
-                .collect();
+            s.files_not_read.extend(inventory.unread.iter().map(|u| {
+                let reason = clean(u.reason.as_str());
+                AiFileNotReadJson {
+                    text: format!(
+                        "{} was not read for model calls: {}.",
+                        u.file,
+                        reason.trim_end_matches('.')
+                    ),
+                    file: u.file.clone(),
+                    reason,
+                }
+            }));
             s.not_covered.extend(
                 camerata_checks::model_calls::NOT_FOLLOWED
                     .iter()
@@ -269,6 +275,66 @@ fn repo_statement(
     );
     s.read_only = READ_ONLY.to_string();
     s
+}
+
+/// The first line of a mapped repo: the call sites the map found and, when it could not read
+/// every file, how many it could not read. Both counts are the record's own, so zero call sites
+/// with a file not read never reads as the clean "found no call to a model".
+fn mapped_headline(call_sites: usize, unread: usize) -> String {
+    if unread == 0 {
+        return match call_sites {
+            0 => "AI use found, but the inspection found no call to a model.".to_string(),
+            1 => "AI use found. The inspection found 1 model call site.".to_string(),
+            n => format!("AI use found. The inspection found {n} model call sites."),
+        };
+    }
+    let found = match call_sites {
+        0 => "no call to a model".to_string(),
+        1 => "1 model call site".to_string(),
+        n => format!("{n} model call sites"),
+    };
+    let not_read = if unread == 1 {
+        "1 file was not read for model calls and is listed under Not covered.".to_string()
+    } else {
+        format!("{unread} files were not read for model calls and are listed under Not covered.")
+    };
+    format!("AI use found. The inspection found {found} in the files it read. {not_read}")
+}
+
+/// Whether the run's record shows files of the repo of `stack` were not read: a file the walk
+/// skipped (named in the ledger, any reason), the file limit reached, a type of file nothing
+/// reads, a dependency file AI detection could not open or files counted but not named (the
+/// ledger does not say which repo those belong to, so every repo of the run says it).
+fn files_of_repo_not_read(report: &ScanReport, stack: &RepoStack) -> bool {
+    let input = report.ledger.input();
+    let repo = stack.repo.as_str();
+    let named: usize = input.skipped_files.len();
+    input.skipped_files.iter().any(|f| f.repo == repo)
+        || input.file_cap_hits.iter().any(|h| h.repo == repo)
+        || input.unrecognized_types.iter().any(|t| t.repo == repo)
+        || !stack.ai_files_not_read.is_empty()
+        || input.skipped_beyond_cap_total > 0
+        || input.skipped_totals.total() > named
+}
+
+/// Each dependency file stack detection could not open for AI detection, named with why.
+fn detection_files_not_read(stack: &RepoStack) -> Vec<AiFileNotReadJson> {
+    stack
+        .ai_files_not_read
+        .iter()
+        .map(|f| {
+            let reason = clean(&f.reason);
+            AiFileNotReadJson {
+                text: format!(
+                    "{} was not read for AI detection: {}.",
+                    f.file,
+                    reason.trim_end_matches('.')
+                ),
+                file: f.file.clone(),
+                reason,
+            }
+        })
+        .collect()
 }
 
 /// The framework label stack detection sets on a repo with AI use.

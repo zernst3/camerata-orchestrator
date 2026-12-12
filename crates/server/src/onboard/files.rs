@@ -247,29 +247,64 @@ pub fn read_for_secret_search(root: &std::path::Path, rel: &str) -> SecretRead {
 /// ([`ExtractedRepo::ai_detection_only`]) and return their text, by path, for
 /// `propose::detect_stack_with_ai_manifests` (#370). Called by stack detection and nothing else,
 /// so `camerata count` and the pre-start check never open them. A file that is gone, is reached
-/// through a link, has grown past [`MAX_FILE_BYTES`] or is not text is left out.
+/// through a link, has grown past [`MAX_FILE_BYTES`] or is not text is left out; the scan, which
+/// must say so, calls [`read_ai_detection_files`] instead.
 pub fn read_for_ai_detection(root: &std::path::Path, paths: &[String]) -> Vec<(String, String)> {
+    read_ai_detection_files(root, paths).read
+}
+
+/// The dependency files of one repo opened for AI detection: the text of each one read, and each
+/// one left out with why (#725), so the AI coverage statement names it instead of dropping it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct AiDetectionFiles {
+    pub read: Vec<(String, String)>,
+    pub left_out: Vec<super::AiFileNotRead>,
+}
+
+/// [`read_for_ai_detection`], keeping every file it leaves out with the reason, in path order.
+pub fn read_ai_detection_files(root: &std::path::Path, paths: &[String]) -> AiDetectionFiles {
+    let mut out = AiDetectionFiles::default();
+    for rel in paths {
+        match read_one_for_ai_detection(root, rel) {
+            Ok(text) => out.read.push((rel.clone(), text)),
+            Err(reason) => out.left_out.push(super::AiFileNotRead {
+                file: rel.clone(),
+                reason,
+            }),
+        }
+    }
+    out
+}
+
+/// One dependency file for AI detection: its text, or why it was not read.
+fn read_one_for_ai_detection(root: &std::path::Path, rel: &str) -> Result<String, String> {
     use std::io::Read;
-    paths
-        .iter()
-        .filter_map(|rel| {
-            let full = root.join(rel);
-            // Never through a link: it may point outside the repository.
-            if !is_regular_file_inside(root, &full) {
-                return None;
-            }
-            let mut bytes = Vec::new();
-            std::fs::File::open(&full)
-                .ok()?
-                .take(MAX_FILE_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-                .ok()?;
-            if bytes.len() > MAX_FILE_BYTES {
-                return None;
-            }
-            Some((rel.clone(), decode_text(&bytes)?))
-        })
-        .collect()
+    let full = root.join(rel);
+    // Never through a link: it may point outside the repository.
+    if !is_regular_file_inside(root, &full) {
+        let through_a_link = full.strip_prefix(root).is_ok_and(|inside| {
+            let mut at = root.to_path_buf();
+            inside.components().any(|part| {
+                at.push(part);
+                std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink())
+            })
+        });
+        return Err(if through_a_link {
+            "it is reached through a link, which the inspection does not follow".to_string()
+        } else if std::fs::symlink_metadata(&full).is_err() {
+            "it was no longer in the repository when it was opened".to_string()
+        } else {
+            "it is not a regular file inside the repository".to_string()
+        });
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&full)
+        .and_then(|f| f.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| "it could not be opened".to_string())?;
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(format!("it is over the {} read limit", max_file_label()));
+    }
+    decode_text(&bytes).ok_or_else(|| "it is not UTF-8 text".to_string())
 }
 
 /// The read limit as a client reads it ("1 MB"), taken from [`MAX_FILE_BYTES`] so a message,

@@ -97,6 +97,7 @@ pub(super) fn fixture_stack() -> crate::onboard::RepoStack {
         chain_libraries: Vec::new(),
         ai_signals_checked: Vec::new(),
         ai_map: None,
+        ai_files_not_read: Vec::new(),
     }
 }
 

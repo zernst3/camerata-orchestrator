@@ -25,6 +25,9 @@ const NOT_DETECTED: &str = "These signals do not detect a model reached through 
                             no dependency file entry, an AI library named only in a Gradle \
                             version catalog or a provider host named only in a shell script, \
                             notebook, YAML or .env file.";
+/// The sentence after "No AI use found ..." when files of the repo were not read.
+const NOT_READ: &str = "Files of this repository were not read (listed under Not checked), so AI \
+                        use in them is not ruled out.";
 const READ_ONLY: &str = "This is a read-only inspection. It finds the paths. It does not try to \
                          exploit them.";
 
@@ -144,9 +147,9 @@ fn a_repo_with_no_ai_use_shows_no_ai_use_found_and_the_signals_checked() {
     assert_eq!(
         s.headline,
         format!(
-            "No AI use found. Signals checked: AI libraries named in dependency files, AI \
-             libraries named as dev dependencies, model SDK imports in Deno code and calls to \
-             known model provider hosts. {NOT_DETECTED}"
+            "No AI use found in the files this inspection read. Signals checked: AI libraries \
+             named in dependency files, AI libraries named as dev dependencies, model SDK \
+             imports in Deno code and calls to known model provider hosts. {NOT_DETECTED}"
         )
     );
     // One line, nothing else: no figure, no rule list, no read-only line.
@@ -172,10 +175,157 @@ fn the_signals_checked_are_read_from_the_record() {
     assert_eq!(
         one(&report).headline,
         format!(
-            "No AI use found. Signals checked: AI libraries named in dependency files and calls \
-             to known model provider hosts. {NOT_DETECTED}"
+            "No AI use found in the files this inspection read. Signals checked: AI libraries \
+             named in dependency files and calls to known model provider hosts. {NOT_DETECTED}"
         )
     );
+}
+
+/// Must-fix 2 of round 1: detection only saw the files the inspection read. A file of the repo
+/// the inspection did not read is said after "No AI use found", from the record; clearing it from
+/// the saved record takes the sentence away.
+#[test]
+fn a_file_of_the_repo_not_read_is_said_after_no_ai_use_found() {
+    use crate::scan_ledger::{ScanInputFacts, SkipReason, SkippedFile};
+    let mut report = report_of(&[("src/app.ts", "export const a = 1;\n")]);
+    report.ledger.record_input(ScanInputFacts {
+        skipped_files: vec![SkippedFile {
+            repo: REPO.to_string(),
+            path: "src/huge.ts".to_string(),
+            reason: SkipReason::Oversize,
+            bytes: Some(2_000_000),
+        }],
+        ..ScanInputFacts::default()
+    });
+    let s = one(&report);
+    assert_eq!(s.state, AiCoverageState::NoAiUse);
+    assert!(
+        s.headline
+            .starts_with("No AI use found in the files this inspection read. Signals checked: "),
+        "{}",
+        s.headline
+    );
+    assert!(
+        s.headline.ends_with(&format!("{NOT_DETECTED} {NOT_READ}")),
+        "{}",
+        s.headline
+    );
+
+    // The record changes, the text changes.
+    let mut saved = serde_json::to_value(&report).unwrap();
+    let skipped = saved["ledger"]["input"]["skipped_files"]
+        .as_array_mut()
+        .expect("the skipped files in the saved record");
+    skipped.clear();
+    let cleared: ScanReport = serde_json::from_value(saved).unwrap();
+    let after = one(&cleared);
+    assert!(!after.headline.contains(NOT_READ), "{}", after.headline);
+    assert!(after.headline.ends_with(NOT_DETECTED), "{}", after.headline);
+}
+
+/// A skipped file of another repo says nothing about this one; each other class the record keeps
+/// of files not read does: the file limit, a type nothing reads and files counted but not named
+/// (which the record does not give per repo, so every repo of the run says it).
+#[test]
+fn each_class_of_files_not_read_in_the_record_is_said() {
+    use crate::scan_ledger::{
+        FileCapHit, ScanInputFacts, SkipReason, SkippedFile, UnrecognizedTypeCount,
+    };
+    let with = |input: ScanInputFacts| {
+        let mut report = report_of(&[("src/app.ts", "export const a = 1;\n")]);
+        report.ledger.record_input(input);
+        one(&report).headline
+    };
+    let other_repo = with(ScanInputFacts {
+        skipped_files: vec![SkippedFile {
+            repo: "acme/other".to_string(),
+            path: "src/huge.ts".to_string(),
+            reason: SkipReason::Oversize,
+            bytes: None,
+        }],
+        ..ScanInputFacts::default()
+    });
+    assert!(!other_repo.contains(NOT_READ), "{other_repo}");
+    for (class, input) in [
+        (
+            "the file limit",
+            ScanInputFacts {
+                file_cap_hits: vec![FileCapHit {
+                    repo: REPO.to_string(),
+                    not_scanned: 4,
+                    limit: 20_000,
+                }],
+                ..ScanInputFacts::default()
+            },
+        ),
+        (
+            "a type nothing reads",
+            ScanInputFacts {
+                unrecognized_types: vec![UnrecognizedTypeCount {
+                    repo: REPO.to_string(),
+                    extension: ".zzz".to_string(),
+                    files: 2,
+                    binary: false,
+                }],
+                ..ScanInputFacts::default()
+            },
+        ),
+        (
+            "files counted but not named",
+            ScanInputFacts {
+                skipped_beyond_cap_total: 3,
+                ..ScanInputFacts::default()
+            },
+        ),
+    ] {
+        let headline = with(input);
+        assert!(headline.ends_with(NOT_READ), "{class}: {headline}");
+    }
+}
+
+/// Must-fix 2 (b): a dependency file stack detection could not open is named on the stack by the
+/// reader, and the statement names it and says the repo's files were not all read.
+#[test]
+fn a_dependency_file_ai_detection_could_not_open_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(
+        outside.path().join("go.mod"),
+        "require github.com/openai/openai-go v1\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.path().join("go.mod"), dir.path().join("go.mod")).unwrap();
+    std::fs::write(
+        dir.path().join("Pipfile"),
+        "x".repeat(crate::onboard::files::MAX_FILE_BYTES + 1),
+    )
+    .unwrap();
+    let paths = vec!["Pipfile".to_string(), "go.mod".to_string()];
+    let read = crate::onboard::files::read_ai_detection_files(dir.path(), &paths);
+    assert!(read.read.is_empty(), "{read:?}");
+
+    let mut report = report_of(&[("src/app.ts", "export const a = 1;\n")]);
+    report.stacks[0].ai_files_not_read = read.left_out;
+    let s = one(&report);
+    assert_eq!(s.state, AiCoverageState::NoAiUse);
+    assert!(s.headline.ends_with(NOT_READ), "{}", s.headline);
+    let texts: Vec<&str> = s.files_not_read.iter().map(|f| f.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Pipfile was not read for AI detection: it is over the 1 MB read limit.",
+            "go.mod was not read for AI detection: it is reached through a link, which the \
+             inspection does not follow.",
+        ]
+    );
+    // Each is a row of Not checked, with its repo.
+    let rows = ai_rows(&workbook(&report), v::NOT_CHECKED);
+    for file in ["Pipfile", "go.mod"] {
+        assert!(
+            rows.iter().any(|r| r[1] == file && r[3] == REPO),
+            "{file}: {rows:?}"
+        );
+    }
 }
 
 #[test]
@@ -345,6 +495,30 @@ fn changing_the_saved_record_changes_the_text() {
         one(&fewer).headline,
         "AI use found. The inspection found 2 model call sites."
     );
+
+    // Two files not read in the record, then one: the count in the headline follows it.
+    let mut saved = serde_json::to_value(&fewer).unwrap();
+    saved["stacks"][0]["ai_map"]["unread"] = serde_json::json!([
+        {"file": "src/deep.ts", "reason": "the file is nested too deeply to walk safely"},
+        {"file": "worker/jobs.py", "reason": "the extractor stopped unexpectedly"},
+    ]);
+    let two: ScanReport = serde_json::from_value(saved).unwrap();
+    assert_eq!(
+        one(&two).headline,
+        "AI use found. The inspection found 2 model call sites in the files it read. 2 files \
+         were not read for model calls and are listed under Not covered."
+    );
+    let mut saved = serde_json::to_value(&two).unwrap();
+    saved["stacks"][0]["ai_map"]["unread"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    let one_unread: ScanReport = serde_json::from_value(saved).unwrap();
+    assert_eq!(
+        one(&one_unread).headline,
+        "AI use found. The inspection found 2 model call sites in the files it read. 1 file \
+         was not read for model calls and is listed under Not covered."
+    );
 }
 
 #[test]
@@ -365,6 +539,62 @@ fn an_ai_library_with_no_call_says_no_call_to_a_model_was_found() {
         "no figure over no call site: {:#?}",
         s.fields
     );
+}
+
+/// Must-fix 1 of round 1: no call site and a file not read is never the clean negative.
+#[test]
+fn no_call_site_with_a_file_not_read_is_never_a_clean_negative() {
+    let mut report = mapped_report(&[
+        ("package.json", r#"{"dependencies":{"openai":"^4.0.0"}}"#),
+        ("src/app.ts", "export const a = 1;\n"),
+    ]);
+    let map = report.stacks[0].ai_map.take().unwrap();
+    report.stacks[0].ai_map = Some(ModelCallInventory {
+        unread: vec![UnreadFile {
+            file: "src/app.ts".to_string(),
+            reason: Reason::new("the extractor stopped unexpectedly").unwrap(),
+        }],
+        ..map
+    });
+    let s = one(&report);
+    assert_eq!(s.call_sites, Some(0));
+    assert_ne!(
+        s.headline,
+        "AI use found, but the inspection found no call to a model."
+    );
+    assert_eq!(
+        s.headline,
+        "AI use found. The inspection found no call to a model in the files it read. 1 file was \
+         not read for model calls and is listed under Not covered."
+    );
+}
+
+/// A file the map could not read is a gap: nothing reads the Coverage gaps as empty while one is
+/// named.
+#[test]
+fn a_file_not_read_for_model_calls_is_a_coverage_gap() {
+    let mut report = mapped_report(&ai_app_files());
+    let gaps = |report: &ScanReport| {
+        crate::report_export::build_report_json(
+            &crate::report_export::ReviewedReport::unreviewed(
+                &report.clone().seal(),
+                &HashMap::new(),
+            ),
+            Some(crate::export_rules::test_support::bundled_rules()),
+            &crate::report_export::ReportOptions::default(),
+        )
+        .coverage_gaps
+    };
+    assert!(gaps(&report).is_empty(), "the control reads clean");
+    let map = report.stacks[0].ai_map.take().unwrap();
+    report.stacks[0].ai_map = Some(ModelCallInventory {
+        unread: vec![UnreadFile {
+            file: "src/deep.ts".to_string(),
+            reason: Reason::new("the file is nested too deeply to walk safely").unwrap(),
+        }],
+        ..map
+    });
+    assert!(!gaps(&report).is_empty());
 }
 
 #[test]
@@ -394,8 +624,14 @@ fn every_file_the_map_could_not_read_is_named() {
             "worker/jobs.py was not read for model calls: the extractor stopped unexpectedly.",
         ]
     );
+    // The headline counts them, from the record, and so does the Rules checked row.
+    let headline = "AI use found. The inspection found 3 model call sites in the files it read. \
+                    2 files were not read for model calls and are listed under Not covered.";
+    assert_eq!(s.headline, headline);
+    let bytes = workbook(&report);
+    assert_eq!(ai_rows(&bytes, v::RULES_CHECKED)[0][2], headline);
     // Each is a row of Not checked, with its repo and its reason.
-    let rows = ai_rows(&workbook(&report), v::NOT_CHECKED);
+    let rows = ai_rows(&bytes, v::NOT_CHECKED);
     for file in ["src/deep.ts", "worker/jobs.py"] {
         assert!(
             rows.iter()
@@ -472,6 +708,22 @@ fn an_ai_rule_that_did_not_run_is_named_with_why() {
         "{:#?}",
         s.rules_not_run
     );
+    // Round 1 ruling: one row per fact. The rule's own "not run" row of Not checked says it; the
+    // AI coverage rows do not repeat it.
+    let bytes = workbook(&report);
+    let ai = ai_rows(&bytes, v::NOT_CHECKED);
+    assert!(
+        !ai.iter().any(|r| r.iter().any(|c| c == BROWSER_RULE)),
+        "{ai:?}"
+    );
+    let all = crate::release_gate::xlsx_sheet_grid(&bytes, v::NOT_CHECKED).unwrap();
+    assert_eq!(
+        all.iter()
+            .filter(|r| r.iter().any(|c| c == BROWSER_RULE))
+            .count(),
+        1,
+        "{all:?}"
+    );
 }
 
 #[test]
@@ -527,11 +779,29 @@ fn every_string_follows_the_client_text_rules() {
     );
     let mut not_recorded = report_of(&[("src/app.ts", "export const a = 1;\n")]);
     not_recorded.stacks[0].ai_signals_checked.clear();
+    // A repo with no AI use whose files were not all read, and a map with a file it could not
+    // read: the round 1 sentences.
+    let mut not_all_read = report_of(&[("src/app.ts", "export const a = 1;\n")]);
+    not_all_read.stacks[0].ai_files_not_read = vec![crate::onboard::AiFileNotRead {
+        file: "go.mod".to_string(),
+        reason: "it is not UTF-8 text".to_string(),
+    }];
+    let mut unread = mapped.clone();
+    let map = unread.stacks[0].ai_map.take().unwrap();
+    unread.stacks[0].ai_map = Some(ModelCallInventory {
+        unread: vec![UnreadFile {
+            file: "worker/jobs.py".to_string(),
+            reason: Reason::new("the extractor stopped unexpectedly").unwrap(),
+        }],
+        ..map
+    });
     let reports = [
         report_of(&[("src/app.ts", "export const a = 1;\n")]),
         not_recorded,
         report_of(&ai_app_files()),
         mapped,
+        not_all_read,
+        unread,
     ];
     let library: Vec<String> = crate::export_rules::test_support::bundled_rules()
         .iter()
@@ -604,6 +874,15 @@ async fn the_pdf_prints_the_statement() {
         return;
     }
     let mut report = mapped_report(&ai_app_files());
+    // A file the map could not read, so the template's list of them is compiled with data.
+    let map = report.stacks[0].ai_map.take().unwrap();
+    report.stacks[0].ai_map = Some(ModelCallInventory {
+        unread: vec![UnreadFile {
+            file: "worker/jobs.py".to_string(),
+            reason: Reason::new("the extractor stopped unexpectedly").unwrap(),
+        }],
+        ..map
+    });
     report.ledger.record_rule(
         REPO,
         BROWSER_RULE,
@@ -647,6 +926,13 @@ async fn the_pdf_prints_the_statement() {
     ];
     expected.extend(mapped.fields.iter().map(|f| f.text.clone()));
     expected.extend(mapped.not_covered.iter().cloned());
+    assert_eq!(
+        mapped.files_not_read.len(),
+        1,
+        "{:#?}",
+        mapped.files_not_read
+    );
+    expected.push(mapped.files_not_read[0].text.clone());
     for line in expected {
         assert!(text.contains(&flat(&line)), "the PDF lacks {line:?}");
     }

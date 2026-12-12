@@ -442,6 +442,7 @@ pub fn detect_stack_with_ai_manifests(
         chain_libraries: chain_libraries.into_iter().map(String::from).collect(),
         ai_signals_checked: super::AiSignalKind::CHECKED.to_vec(),
         ai_map: None,
+        ai_files_not_read: Vec::new(),
     }
 }
 
