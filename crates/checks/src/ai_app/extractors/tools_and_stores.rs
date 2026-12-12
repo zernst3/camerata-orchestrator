@@ -9,8 +9,10 @@
 //! (and OpenAI's older `functions`, Anthropic's `mcp_servers`, a Gemini `config`), and for a
 //! call that makes a model object (a LangChain chat model, a Gemini `GenerativeModel`) the tools
 //! this file binds to it (`bind_tools`, an agent factory). Each tool is named as the model sees
-//! it, with where it is defined and its kind (function, MCP server or provider tool). A list
-//! built at runtime is "tools set at runtime, not enumerated". A call that cannot take tools
+//! it, with where it is defined and its kind (function, MCP server or provider tool; a vendor
+//! tool's kind comes from the reviewed table in [`tool_types`], and a type it does not list is
+//! not determined). A list built at runtime, or used anywhere but a tool slot ([`tools`]), is
+//! "tools set at runtime, not enumerated". A call that cannot take tools
 //! (an embedding, an image, a transcription) and a call that passes none have a complete,
 //! empty list.
 //!
@@ -28,14 +30,17 @@
 //! A generation or agent call lists the stores read in its own function. The link is only that
 //! close: a read in another function whose results reach the call is not followed, so in a
 //! repository with any store the list is not determined (with the stores seen). In a repository
-//! with no store at all, every call's list is complete and empty.
+//! with no store at all, every call's list is complete and empty, unless a file that may hold a
+//! store could not be read: then every list is not determined and names it. The map's store list
+//! carries the same answer (`AiInventory::vector_stores_status`, saved map version 6).
 //!
 //! # Names only
 //!
 //! Tool and store names are literals copied from the client's code. They are bounded
 //! ([`names::MAX_NAME_CHARS`]) and a name that looks like a key, a token or an address is
 //! recorded as not determined, never copied. No endpoint, URL, key or host is ever read: the
-//! extractor reads only the name positions of [`store_table`] and the name fields of a tool.
+//! extractor reads only the name positions of [`store_table`] and the name fields of a tool. A
+//! reason names a place and plain names only, never the code's own text ([`names::shown`]).
 
 mod ecma_names;
 mod ecma_syntax;
