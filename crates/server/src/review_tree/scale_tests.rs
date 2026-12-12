@@ -109,20 +109,30 @@ fn group_and_build(rows: Vec<Finding>, tools: &ToolMap) -> (crate::onboard::Scan
     (report, collapsed.collapsed.len())
 }
 
+/// A loose watchdog over each metered pass: it only stops a pass that would otherwise run on,
+/// never a speed bound (#1021); the speed check is the unit ratio. A pass takes about 5 s (15,000
+/// rows) and 10 s (30,000) in a debug build when quiet, and one took 204 s under 16 busy loops on
+/// 4 cores, so the old 120 s line failed with no bug; 600 s is the test budgets' value.
+const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// The pipeline over `n` rows, metered (#1021): the reference units the work meter counted while
 /// it ran, the cheapest of three runs. The rows are built and the result checked outside the
-/// metered window.
+/// metered window. Each pass runs on its own thread under [`WATCHDOG`].
 fn run(n: usize) -> u64 {
-    // A loose watchdog over each pass, far above its debug-build time: it only stops a pass that
-    // would otherwise run on, never a speed bound (#1021). The speed check is the unit ratio.
-    const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(120);
-    let tools = ToolMap::builtin();
     let mut cheapest = u64::MAX;
     for _ in 0..3 {
         let rows = synthetic_report(n);
         assert_eq!(rows.len(), n);
-        let m = camerata_test_env::work_meter::metered(|| group_and_build(rows, &tools));
-        assert!(m.elapsed < WATCHDOG, "{n} rows ran for {:?}", m.elapsed);
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let tools = ToolMap::builtin();
+            let _ = done.send(camerata_test_env::work_meter::metered(|| {
+                group_and_build(rows, &tools)
+            }));
+        });
+        let m = finished.recv_timeout(WATCHDOG).unwrap_or_else(|e| {
+            panic!("{n} rows did not finish within the {WATCHDOG:?} watchdog: {e}")
+        });
         let (report, collapsed) = m.value;
         let tree = report.tree.as_ref().unwrap();
         // Full coverage and uniqueness: the union of every node's members is exactly the row
