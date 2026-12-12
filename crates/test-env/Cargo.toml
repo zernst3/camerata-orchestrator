@@ -9,7 +9,9 @@ publish = false
 # TEST SUPPORT ONLY. A leaf crate with zero dependencies, consumed as a `[dev-dependencies]`
 # entry by crates whose tests mutate process-global environment variables or start programs.
 # It is never a regular dependency of any crate, optional or not, so no product build links it.
-# Its own integration tests also hold two workspace-wide source checks: the env discipline
-# (tests/env_discipline.rs) and the test-ignore allowlist (tests/ignore_allowlist, #361).
+# Its own integration tests also hold three workspace-wide checks: the env discipline
+# (tests/env_discipline.rs), the test-ignore allowlist (tests/ignore_allowlist, #361) and the
+# check that CI's light set on cloud builder branches keeps the full suite everywhere else
+# (tests/ci_light_set.rs, #1047).
 [lints]
 workspace = true

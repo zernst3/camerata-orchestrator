@@ -21,7 +21,10 @@
 //!   resolved only when exactly one file of the repository matches.
 //!
 //! A specifier that names a package outside the repository, or that more than one file could
-//! match, adds no file: the search never guesses. A changed file in another language (Go, Java
+//! match, adds no file: the search never guesses. A manifest that defines names imports use (a
+//! `Cargo.toml`, a `package.json`, a `pnpm-workspace.yaml` or a `tsconfig.json` or a config one
+//! extends) that the search cannot read is named in the note with the reason, since an import
+//! through a name it defines was not followed (#1003). A changed file in another language (Go, Java
 //! and the rest) has no importer search, and the re-inspection names how many such files there
 //! are rather than implying their importers were looked for.
 //!
@@ -46,12 +49,18 @@ pub const COVERED_LANGUAGES: &str = "Rust, TypeScript, JavaScript and Python";
 
 /// What the search follows and what it does not, as every ticked note ends. The search drops
 /// any import it cannot resolve to one file, so a file can import a changed file and still not
-/// be found; the note says so instead of claiming no such file exists. Following workspace
-/// crate names and monorepo package names is #1003.
+/// be found; the note says so instead of claiming no such file exists. Workspace crate names,
+/// workspace package names and `extends` are #1003.
 pub const NOT_FOLLOWED: &str = "The search follows imports inside one crate or package: Rust \
      crate::, self:: and super:: paths; TypeScript and JavaScript relative paths and \
-     tsconfig.json aliases; Python imports that exactly one file matches. An import through \
-     another crate's or package's name is not followed.";
+     tsconfig.json aliases, extends included; Python imports that exactly one file matches. It \
+     follows an import through another crate's or package's name when the name leads to one \
+     file the inspection reads: a Rust crate that the importing crate's Cargo.toml lists with a \
+     path, or an npm, pnpm or yarn workspace package. An import through a name that leads \
+     outside the repository, to a built file or to more than one file is not followed, and \
+     neither is a Python import more than one file could match. An import through a name \
+     defined in a manifest the inspection does not read or cannot parse is not followed \
+     either.";
 
 /// One file that did not change and imports a changed file directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +81,9 @@ pub struct ImporterSearch {
     /// Changed files in a language the search does not cover: their importers were not looked
     /// for.
     pub uncovered_changed: usize,
+    /// The manifests that define names imports use and that the search could not read, sorted
+    /// by path: an import through a name one of them defines was not followed (#1003).
+    pub unread_manifests: Vec<resolver::UnreadManifest>,
 }
 
 impl ImporterSearch {
@@ -98,6 +110,8 @@ pub fn direct_importers(current: &[(String, String)], changed: &HashSet<String>)
 
     let mut graph = resolver::build_import_graph(&files);
     graph.extend(resolver::module_name_edges(&files));
+    let by_name = resolver::workspace_name_edges(&files);
+    graph.extend(by_name.edges);
     let mut found: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for edge in &graph {
         if changed.contains(&edge.to_file)
@@ -134,6 +148,7 @@ pub fn direct_importers(current: &[(String, String)], changed: &HashSet<String>)
     ImporterSearch {
         importers,
         uncovered_changed,
+        unread_manifests: by_name.unread,
     }
 }
 
@@ -182,9 +197,49 @@ pub fn repo_note(repo: &str, search: &ImporterSearch) -> String {
             changed_files(search.uncovered_changed)
         ));
     }
+    if !search.unread_manifests.is_empty() {
+        note.push(' ');
+        note.push_str(&unread_sentence(&search.unread_manifests));
+    }
     note.push(' ');
     note.push_str(NOT_FOLLOWED);
     note
+}
+
+/// How many unread manifests a note names by path; the rest are counted.
+const UNREAD_NAMED: usize = 5;
+
+/// The sentence naming the manifests the search could not read (#1003): a few by path with the
+/// reason, the rest counted.
+fn unread_sentence(unread: &[resolver::UnreadManifest]) -> String {
+    let n = unread.len();
+    let (head, names) = if n == 1 {
+        (
+            "1 file that defines names imports use".to_string(),
+            "its names",
+        )
+    } else {
+        (
+            format!("{n} files that define names imports use"),
+            "those names",
+        )
+    };
+    let mut named: Vec<String> = unread
+        .iter()
+        .take(UNREAD_NAMED)
+        .map(|m| format!("{} ({})", m.path, m.reason))
+        .collect();
+    let list = if n > UNREAD_NAMED {
+        format!("{} and {} more", named.join(", "), n - UNREAD_NAMED)
+    } else {
+        let last = named.pop().unwrap_or_default();
+        if named.is_empty() {
+            last
+        } else {
+            format!("{} and {last}", named.join(", "))
+        }
+    };
+    format!("{head} could not be read, so imports through {names} were not followed: {list}.")
 }
 
 /// Every path a repository's re-inspection reads again: the changed files plus their importers.
@@ -223,3 +278,7 @@ pub(crate) fn lines(n: usize) -> String {
 #[cfg(test)]
 #[path = "importers_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "importers_workspace_tests.rs"]
+mod workspace_tests;
