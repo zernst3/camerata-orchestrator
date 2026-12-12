@@ -258,7 +258,7 @@ fn a_run_saved_before_the_folder_was_recorded_resumes_on_a_path_with_no_link() {
     let id = store.run_id();
     drop(store);
     let mut problems = Vec::new();
-    let mut resumes = |what: &str, problems: &mut Vec<String>| {
+    let resumes = |what: &str, problems: &mut Vec<String>| {
         if let Err(e) = open_for_resume(&id, &sources, &key(), &models(), &pin()) {
             problems.push(format!("{what}: refused: {e}"));
         }
