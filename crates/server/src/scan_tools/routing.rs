@@ -11,6 +11,16 @@ pub fn unrouted_note(rule_id: &str) -> CoverageNote {
     }
 }
 
+/// What the live view's deterministic panel says of the selected rules no tool here checks
+/// (#198): a count of rules, never of findings.
+pub fn unrouted_progress_reason(rules: usize) -> String {
+    format!(
+        "{rules} selected rule{} with no tool here to check {}; each enforces once wired into CI",
+        if rules == 1 { "" } else { "s" },
+        if rules == 1 { "it" } else { "them" }
+    )
+}
+
 const UNROUTED_NOTE_PREFIX: &str = "Could not preview ";
 const UNROUTED_NOTE_SUFFIX: &str =
     " \u{2014} no scan-runnable tool wired for its linter source; it enforces once wired into CI.";
