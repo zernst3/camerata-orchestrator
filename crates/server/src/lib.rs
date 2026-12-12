@@ -83,6 +83,7 @@ pub(crate) mod fix_verification_fixture;
 pub mod fix_verification_start;
 pub mod fix_work_counts;
 pub mod follow_reviewers;
+pub mod framework_refs;
 pub mod github_issues;
 mod governed_push;
 mod governed_rules;

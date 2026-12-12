@@ -1089,6 +1089,16 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      confirms. The link names a place; it contains no code. When the code on screen is the working
      tree (the amber banner), there is no commit to link to and `Y` says so instead of copying.
 
+   **Framework references.** Under **Recommended fix**, the detail pane, the **Full detail**
+   window and the Rule Hub show the same Framework references block as the review tree's site
+   detail (see "The site detail" in section 3a): the items the finding (in the Rule Hub, the rule)
+   relates to and the disclaimer once, read from the rules the inspection ran with. An unmapped
+   finding or rule shows no block. When the references cannot be read, including when the rules
+   the inspection ran with cannot be used (not kept, not verifying, holding no rules or short of
+   rules that did not load), the pane says so in one sentence ("The framework references of this
+   inspection could not be read." and the reason) rather than showing nothing, so on these
+   screens a missing block always means an unmapped finding.
+
    **Code under the evidence.** In the detail pane, the stored snippet under **Evidence** shows at
    once. When the cursor has rested on a finding for about a sixth of a second, the code around it
    fills in beneath the snippet: the finding's line and three lines either side, with the finding's
@@ -1613,6 +1623,21 @@ server refuses a blank reason either way.
    kept; an `edited` chip shows. A **Kind** edit can only move a row to the kind defect: a deviation
    needs the convention numbers the engine measured, so it cannot be set by hand. A severity must be
    critical, high, medium or low.
+
+   **Framework references.** Under **Fix**, a finding whose rule relates to a published framework
+   item shows a **Framework references** block: one line per item, as the package prints them
+   for the finding ("EU AI Act, Article 50 (relates to)"), then the disclaimer once ("These
+   references name the published framework items each finding relates to. They are material for
+   your own review and say nothing about whether your product or organization follows any
+   framework."). It is read from the rules the inspection ran with, never the current library.
+   The block is per finding, the unit you decide on. The workbook's All problems sheet has one row
+   per place, and its Framework references cell lists the references of every finding at that
+   place: where two mapped rules flag one line, each finding's block lists its own items and the
+   cell lists both. The block is text only: nothing in it can be edited or followed (hover a line
+   for the item's published title). A finding whose rule maps to nothing shows no block at all,
+   not "none". While the rules the inspection ran with cannot be used, no block shows here; an
+   export refuses and names that problem until the rules read. A long fix text, such as a spend
+   finding's "To keep quality:" sentence, is shown in full.
 5. **The severity line.** After the severity the screen may add two notes. First, when the group
    reviewer disagrees with stage 1 on severity: `stage 1 said high; stage 2 disagrees: medium, "why"`.
    Stage 1's value is never overwritten; the disagreement sits beside it. Second, **the rule's severity
@@ -2228,7 +2253,7 @@ This is the order of a paid run, with every control the scan screen shows.
 | **Scan mode** | A select: **Default (batch on the API backend, else parallel)**, **Parallel (real time)**, **Sequential (real time, slower, gentlest)**, **Background job (walk away, default mode)** or **Batch (50% off, async, API key required)**. The app picks for the scan's size and marks it "✓ auto-selected for this scan's size": Background job for more than one repo or more than 150 files, otherwise Default. The agent finder is not batched (each piece is a live conversation). |
 | **Full scan** | Tick **Re-scan every file (ignore the incremental cache)**. Off by default: a re-scan sends only files changed since the last scan and reuses the rest. The first scan is full regardless. It has no effect when the finder is Agent: an Agent run always reviews every file. |
 | **Spend limit (USD)** | Required for a client inspection; optional when **Client engagement** is off, where blank is "no limit". See step 4. A value that is not a positive amount is refused with "The spend limit "x" is not a positive dollar amount. Enter a number such as 25, or clear the field for no limit." A leading `$` and thousands commas are accepted. The pre-flight (step 3a) suggests a limit. |
-| **Deep compliance & security (opt-in)** | Adds about three extra whole-repo passes (SOC-2 gap analysis, deep security audit, threat model). The most expensive option; advisory only (§11). |
+| **Deep compliance & security (opt-in)** | Adds about three extra whole-repo passes (SOC-2 gap analysis, deep security audit, threat model). The most expensive option; advisory only (§11). In the client package's list of model stages it is named **Deep security review**: the package never says compliance (#487). |
 
 **Inspect code against selected rules** (the button at the rules table) opens the pre-flight (step
 3a); **Start inspection** in the pre-flight sends the inspection, and the button then shows
@@ -4076,7 +4101,7 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Glossary** | What every word and column means. It opens with the Key terms diagram: a Task, its Fixes, their problems and each problem's place, set in one step for each level, with the package's own counts ("This report: 14 Tasks covering 31 Fixes. It has 412 problems in all, not counting dependency advisories."). The rows under **Key terms** follow, the few words to know first in plain language; the PDF prints the same list and draws the same diagram, with the same counts, on one page after the executive summary. |
 | **Tasks** | One row per Task: one thing a developer needs to do, with its severity, how many Fixes and places it covers, what to do and the list of its Fixes, with a link to the first on the Fix plan. The rules run in this order: the dependency upgrades of a repository are one Task, the lint a tool fixes by itself is one Task for each repository and tool, the same rule in several Fixes or repositories is one Task (it names every repository and each Fix keeps its own text), and every other Fix is its own Task, titled as its ticket is: the rule, then what the Fix's places share. A Task has the same title here, on the Fix plan, in the PDF, in `json/inspection.json` and on its ticket, and the release gate holds a package where they differ or a title reads only "All". A Task that holds a Fix waiting for a decision reads Needs a decision, never First, and its ticket opens with each such Fix's reason. A ticket of several Fixes gives the true total of the estimate for its places and Fixes. `csv/tickets.csv` has the same rows, one ticket each. |
 | **Fix plan** | One row per fix, in the order to do them: First, Next or Later. **Task** names the Task the fix belongs to and links to its row on the Tasks sheet. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix covers, for example "One package upgrade, covers 2,500 advisories in 9 places", counted as the Places column counts (only what is still to fix). |
-| **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
+| **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. When the rule of a problem relates to a published framework item, a **Framework references** column names each item ("EU AI Act, Article 50 (relates to)", one per line, read from the rules the inspection ran with), so a client answering a questionnaire can filter for one item; the Fix plan has the same column for each fix, and the machine files carry `framework_references`. The disclaimer sits above the header. A package with no reference shows none of it. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
 | **Needs a decision** | The problems a reviewer must rule on before the client acts, with why each is waiting. |
 | **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |
 | **Departures** | One row per RULE, not per place, because the departure numbers are computed per rule. "2 of 47 places depart from URI-versioned endpoints" is adjacent columns (Places departing, Places checked). |
@@ -5658,6 +5683,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | An inspection saved before runs refused to start on a short library (#816) started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "<file> ... holds the wallet private key (or recovery phrase, Solana keypair or keystore ciphertext) the secret search found at <repo>: <path>, line N; no file may ship a key value the search found" (on an export, the PDF, the triage log, the deep report (as an error toast; no report opens) or `camerata inspect --export`) | Text in the export still carries a key value the inspection found in the code, written in a form the redaction did not mask (a model quoted it split over lines, with commas between the words or cut short). Nothing was written. The message names the file and the row, cell or line, never the value. | Open the named row and edit the text that quotes the key (or rule the row out), then export again. |
 | "This inspection was saved by a build that did not record the key values its secret search found, so no export of it can be checked for them yet. It needs the key-value check first..." / "The key values recorded with this inspection cannot be read (...), so no export of it can be checked for them yet. It needs the key-value check first..." | The inspection has no readable record of the key values it found, so the check above cannot run, and the export is refused rather than shipped unchecked. | The key-value check reads the saved inspection again with no model call and costs nothing; it is coming in an update of Camerata. Running the inspection again is not needed. |
+| "... the word \"certified\" (a form of \"certified\") in a client file; the package never implies that a client is compliant or certified with a framework (the framework wording contract)" or "\"meets\" (a form of \"meets\") in a sentence that names EU AI Act ..." (on an export, the PDF or `camerata inspect --export`) | Text in the export says a client is compliant, certified, conformant or accredited, or says in a sentence that names a framework that the code meets, satisfies, fulfills, passes, adheres to or is aligned with it, or that it was approved or audited against it (#487). The client's own names, file paths and quoted code are not held to this. Nothing was written. The message names the file, the row, cell or line and the word. | Edit the named row's text (or rule the row out), then export again. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |

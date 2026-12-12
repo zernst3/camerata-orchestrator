@@ -70,6 +70,7 @@ const SPEC_STATES: &[&str] = &[
     "detail/thrown-out",
     "detail/carrier",
     "detail/carried",
+    "detail/framework-references",
     "settings/defaults",
     "settings/rate-changed",
     "settings/invalid",

@@ -17,7 +17,7 @@ use super::{
 };
 
 /// Every id this module can build, in the order of the spec's section 12.
-pub const FIXTURE_IDS: [&str; 78] = [
+pub const FIXTURE_IDS: [&str; 79] = [
     "shell/empty",
     "shell/loading",
     "shell/error",
@@ -84,6 +84,7 @@ pub const FIXTURE_IDS: [&str; 78] = [
     "detail/thrown-out",
     "detail/carrier",
     "detail/carried",
+    "detail/framework-references",
     "settings/defaults",
     "settings/rate-changed",
     "settings/invalid",
@@ -744,6 +745,15 @@ pub fn fixture(id: &str) -> Option<StateFixture> {
         "detail/carried" => {
             let ds = base();
             detail(&ds, first_row(&ds, |r| r.carried_by.is_some()), None)
+        }
+        // #762: a plain row whose rule relates to two framework items.
+        "detail/framework-references" => {
+            let ds = base();
+            detail(
+                &ds,
+                first_row(&ds, is_plain).map(super::framework_refs::mapped),
+                None,
+            )
         }
         "tree/narrow" => {
             let ds = base();

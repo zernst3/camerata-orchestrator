@@ -342,6 +342,9 @@ pub const H_DECISION_SO_FAR: &str = "Decision so far";
 pub const H_WHY_IT_IS_WAITING: &str = "Why it is waiting";
 pub const H_SOURCE: &str = "Source";
 pub const H_STANDARD_CITED: &str = "Standard cited";
+/// #488: the framework items a problem's rule relates to, one label per line. On All problems and
+/// Fix plan, only in a package where a finding has a framework reference.
+pub const H_FRAMEWORK_REFERENCES: &str = "Framework references";
 pub const H_CODE_SEEN: &str = "Code seen";
 pub const H_FIX_TYPE: &str = "Fix type";
 pub const H_ALSO_FOUND_AT: &str = "Also found at";
@@ -1377,7 +1380,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     .key(12, "How sure the review is that a problem is real."),
     e(
         MODEL_STAGES,
-        "The stages of the inspection that called a model, listed as Inspection models by stage on the Start here sheet and in How this was done in the report. The stages are Finder (Finder and the checks across repos on a project of several repos), Rule matching (whether a problem the finder named itself matches a rule in the library), Group review, Duplicate check, Clone check, Fix text, Calibration, Problem detail, Alternative options and Deep compliance and security review. A stage that made no model call is left off. Each stage names the model it ran on, its reasoning effort and whether it ran in batch or live. Reasoning effort is how much the model was asked to think before it answered; it is not the Effort of a fix. Batch means the calls went through the model provider's batch service; live means each call was answered as it was made. A stage that says effort not recorded is from an inspection saved before the effort was recorded.",
+        "The stages of the inspection that called a model, listed as Inspection models by stage on the Start here sheet and in How this was done in the report. The stages are Finder (Finder and the checks across repos on a project of several repos), Rule matching (whether a problem the finder named itself matches a rule in the library), Group review, Duplicate check, Clone check, Fix text, Calibration, Problem detail, Alternative options and Deep security review. A stage that made no model call is left off. Each stage names the model it ran on, its reasoning effort and whether it ran in batch or live. Reasoning effort is how much the model was asked to think before it answered; it is not the Effort of a fix. Batch means the calls went through the model provider's batch service; live means each call was answered as it was made. A stage that says effort not recorded is from an inspection saved before the effort was recorded.",
         "Start here (Inspection models by stage); How this was done in the report",
     )
     .key(13, "The stages of the inspection that called a model. Each names the model it ran on and its reasoning effort. The list is in How this was done and on the Start here sheet."),

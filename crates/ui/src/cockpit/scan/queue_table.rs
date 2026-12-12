@@ -1555,6 +1555,7 @@ pub(in crate::cockpit) fn RuleHubModal(
                         "\u{2715}"
                     }
                 }
+                crate::cockpit::framework_refs::RuleFrameworkRefs { rule_id: hub.rule_id.clone() }
                 RuleHubStrip { hub, on_jump, alternatives, on_ruling, on_open_place }
             }
         }

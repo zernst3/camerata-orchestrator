@@ -686,8 +686,8 @@ pub fn confidentiality_marking(
 /// repositories the cover page names rather than one repository state.
 pub const AUDIT_REPORT_DISCLAIMER_MULTI: &str =
     "This report is an advisory architectural and security assessment based on static \
-     analysis of the repository states identified on the cover page. It is not a \
-     certification, warranty or guarantee of security. Findings reflect evidence present in \
+     analysis of the repository states identified on the cover page. It is not an \
+     assurance, warranty or guarantee of security. Findings reflect evidence present in \
      the inspected code at scan time and may not represent the live production systems. All \
      remediation should be validated by the client's engineering team against the live \
      environments. The preparing reviewer accepts no liability for actions taken on the basis \
@@ -708,8 +708,8 @@ pub fn audit_report_disclaimer(repo_count: usize) -> &'static str {
 /// paragraph, not a shouty ALL-CAPS block, and no em/en dashes.
 pub const AUDIT_REPORT_DISCLAIMER: &str =
     "This report is an advisory architectural and security assessment based on static \
-     analysis of the repository state identified on the cover page. It is not a \
-     certification, warranty or guarantee of security. Findings reflect evidence present in \
+     analysis of the repository state identified on the cover page. It is not an \
+     assurance, warranty or guarantee of security. Findings reflect evidence present in \
      the inspected code at scan time and may not represent the live production system. All \
      remediation should be validated by the client's engineering team against the live \
      environment. The preparing reviewer accepts no liability for actions taken on the basis \

@@ -1,0 +1,46 @@
+# Test data for #488 and #490 (framework references on each finding). Not mapping data: real
+# mappings are authored in the rule corpus (#481 to #484) and reviewed there. The tests copy the
+# named rules out of the bundled corpus and give each the `[[frameworks]]` blocks below, so the
+# result is a rule snapshot with two mapped rules on two frameworks.
+#
+# The blocks of SEC-NO-RAW-SQL-CONCAT-1 are written out of order on purpose: a package lists them
+# by framework in the registry's order (EU AI Act first), then by reference in natural order
+# (Article 9 before Article 50).
+
+[[rule]]
+id = "SEC-NO-RAW-SQL-CONCAT-1"
+
+[[rule.frameworks]]
+framework = "nist-ai-rmf"
+reference = "MEASURE 2.7"
+title = "AI system security and resilience are evaluated and documented"
+url = "https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf"
+relation = "relates to"
+confirmed = "2026-12-01"
+
+[[rule.frameworks]]
+framework = "eu-ai-act"
+reference = "Article 50"
+title = "Transparency obligations for providers and deployers of certain AI systems"
+url = "https://eur-lex.europa.eu/eli/reg/2024/1689/oj"
+relation = "relates to"
+confirmed = "2026-12-01"
+
+[[rule.frameworks]]
+framework = "eu-ai-act"
+reference = "Article 9"
+title = "Risk management system"
+url = "https://eur-lex.europa.eu/eli/reg/2024/1689/oj"
+relation = "relates to"
+confirmed = "2026-12-01"
+
+[[rule]]
+id = "ARCH-CURSOR-PAGINATION-1"
+
+[[rule.frameworks]]
+framework = "eu-ai-act"
+reference = "Article 50"
+title = "Transparency obligations for providers and deployers of certain AI systems"
+url = "https://eur-lex.europa.eu/eli/reg/2024/1689/oj"
+relation = "evidence for"
+confirmed = "2026-12-01"
