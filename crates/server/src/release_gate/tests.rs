@@ -121,21 +121,23 @@ pub(super) fn internal_package() -> ProductPackage {
 }
 
 fn package_with(options: &ReportOptions) -> ProductPackage {
-    package_of(scan_report(), options)
+    package_of(scan_report(), None, options)
 }
 
-/// The package of `report`, built by the production assembly around a stand-in PDF.
-pub(super) fn package_of(report: ScanReport, options: &ReportOptions) -> ProductPackage {
+/// The package of `report`, built by the production assembly around a stand-in PDF, with the
+/// rule `corpus` an export route passes (rule titles and text come from it).
+pub(super) fn package_of(
+    report: ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+    options: &ReportOptions,
+) -> ProductPackage {
     let sealed = report.seal();
-    let json = build_report_json(
-        &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
-        None,
-        options,
-    );
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let json = build_report_json(&reviewed, corpus, options);
     let data = render_data_json(&json).expect("data.json renders");
     assemble_package(
-        &crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new()),
-        None,
+        &reviewed,
+        corpus,
         options,
         STEM,
         (json, data, STAND_IN_PDF.to_vec()),

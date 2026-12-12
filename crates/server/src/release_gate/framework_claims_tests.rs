@@ -659,7 +659,7 @@ fn finding_in_a(rule: &str) -> crate::onboard::Finding {
 fn a_patterns_row_with_a_judged_not_a_problem_cell_is_released() {
     let report = three_repo_report(vec![finding_in_a("SEC-NO-RAW-SQL-CONCAT-1")]);
     assert_eq!(report.patterns_across_services.rows.len(), 1);
-    let released = match release(package_of(report, &client_options())) {
+    let released = match release(package_of(report, None, &client_options())) {
         Ok(released) => released,
         Err(ReleaseError::Blocked(failure)) => {
             panic!(
@@ -677,4 +677,70 @@ fn a_patterns_row_with_a_judged_not_a_problem_cell_is_released() {
             .contains("judged the rule's wording unmet here but not a problem")),
         "anti-vacuity: the cell's reason is on the Patterns across services sheet"
     );
+}
+
+/// A package with a finding under SEC-NO-SENSITIVE-DATA-IN-LOGS-1 (its reworded text printed)
+/// and one under ORCH-CONFORMANCE-1 (its id printed in rule lists, citations and the coverage
+/// files), exported with the bundled corpus as the export routes do, is released: a contract
+/// word inside a whole rule id of the bundled corpus is an identifier, not a claim.
+#[tokio::test]
+async fn findings_under_the_reworded_rules_and_orch_conformance_are_released() {
+    let corpus =
+        camerata_rules::load_corpus(std::path::Path::new(camerata_rules::DEFAULT_CORPUS_PATH))
+            .await
+            .expect("the bundled corpus loads");
+    let mut report = scan_report();
+    let rules = ["SEC-NO-SENSITIVE-DATA-IN-LOGS-1", "ORCH-CONFORMANCE-1"];
+    report.findings = rules
+        .iter()
+        .map(|rule| crate::onboard::Finding {
+            repo: "acme/portal".to_string(),
+            ..finding_in_a(rule)
+        })
+        .collect();
+    report.provenance.audited_rule_ids = rules.iter().map(ToString::to_string).collect();
+    let released = match release(package_of(report, Some(&corpus), &client_options())) {
+        Ok(released) => released,
+        Err(ReleaseError::Blocked(failure)) => {
+            panic!("refused: {:?}", claim_problems(&failure.report))
+        }
+        Err(other) => panic!("{other}"),
+    };
+    // Anti-vacuity: the id is printed, and so is the rule's own title from the corpus.
+    let entries = read_zip_entries(&released.bytes).expect("zip");
+    let coverage = String::from_utf8_lossy(&entries["json/coverage.json"]).into_owned();
+    assert!(coverage.contains("ORCH-CONFORMANCE-1"), "{coverage}");
+    let cells = super::archive::xlsx_cells(&entries[WORKBOOK]).expect("the workbook");
+    assert!(cells.iter().any(|c| c
+        .text
+        .contains("Codified architectural commitments are enforced gates")));
+}
+
+/// In a ticket's Labels cell only a label that is a bundled rule id (in the lower case the ticket
+/// writer gives it) is excused; any other label, and the same id written elsewhere in other
+/// case, is read.
+#[test]
+fn a_rule_id_label_is_excused_and_every_other_label_is_read() {
+    assert!(crate::xlsx_export::tickets::TICKET_HEADERS
+        .contains(&super::framework_claims::TICKET_LABELS_HEADER));
+    let ctx = ClaimContext::new(&[]);
+    let csv = "Title,Labels\nA ticket,\"camerata,orch-conformance-1,certified\"\n";
+    let problems = csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].message.contains("\"certified\""),
+        "{problems:?}"
+    );
+    let csv = "Title,Labels\nA ticket,\"camerata,orch-conformance-1x\"\n";
+    assert_eq!(
+        csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx).len(),
+        1
+    );
+    let csv = "Title,Notes\nA ticket,orch-conformance-1\n";
+    assert_eq!(
+        csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx).len(),
+        1
+    );
+    let csv = "Title,Notes\nA ticket,ORCH-CONFORMANCE-1\n";
+    assert!(csv_problems("csv/tickets.csv", csv.as_bytes(), &ctx).is_empty());
 }

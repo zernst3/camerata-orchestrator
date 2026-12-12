@@ -28,8 +28,8 @@ pub use candidates::{CandidateLocator, Candidates};
 
 mod lock;
 pub use lock::{
-    check_lock, corpus_lock_path, corpus_version, CorpusLock, LockEntry, LockError, LockProblem,
-    RULE_HASH_PREFIX,
+    bundled_rule_ids, check_lock, corpus_lock_path, corpus_version, CorpusLock, LockEntry,
+    LockError, LockProblem, RULE_HASH_PREFIX,
 };
 
 mod freshness;

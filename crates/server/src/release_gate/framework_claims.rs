@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 
 use camerata_api_types::package_paths::INSPECTION_JSON;
-use camerata_rules::{framework_claim_hits, ClaimHit, FrameworkRegistry};
+use camerata_rules::{ClaimHit, FrameworkRegistry};
 use serde_json::Value;
 
 use super::archive::{xlsx_cells, xlsx_header_footers, xlsx_sheet_names, xlsx_strings};
@@ -66,12 +66,19 @@ pub const OWNED_KEYS: &[&str] = &[
     "branch",
 ];
 
+/// The ticket file's Labels column ([`crate::xlsx_export::tickets::TICKET_HEADERS`]).
+pub(crate) const TICKET_LABELS_HEADER: &str = "Labels";
+
 /// What the check reads every text against: the registry, and the client's own names.
 pub struct ClaimContext {
     registry: Result<FrameworkRegistry, String>,
     /// The client's own names that themselves hold a contract word (only those can excuse a
     /// hit), with white space removed.
     owned: Vec<String>,
+    /// The rule ids of the bundled corpus that hold a contract word (`ORCH-CONFORMANCE-1`): an
+    /// id is an identifier, not wording, so a hit inside a whole occurrence of one is excused
+    /// (PO ruling on #487: whole occurrences on word boundaries, matched exactly).
+    rule_ids: Vec<String>,
 }
 
 impl ClaimContext {
@@ -95,7 +102,20 @@ impl ClaimContext {
                 .collect(),
             Err(_) => Vec::new(),
         };
-        Self { registry, owned }
+        // A compiled-in lock that does not parse excuses no id: every hit stays refused.
+        let rule_ids = match (&registry, camerata_rules::bundled_rule_ids()) {
+            (Ok(reg), Ok(ids)) => ids
+                .iter()
+                .filter(|id| holds_a_contract_word(id, reg))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        Self {
+            registry,
+            owned,
+            rule_ids,
+        }
     }
 
     /// The context for a package's members: the client's own names come from its
@@ -114,7 +134,8 @@ impl ClaimContext {
         let Ok(registry) = &self.registry else {
             return Vec::new();
         };
-        let hits = framework_claim_hits(text, registry);
+        let ids: Vec<&str> = self.rule_ids.iter().map(String::as_str).collect();
+        let hits = camerata_rules::framework_claim_hits_outside_rule_ids(text, registry, &ids);
         if hits.is_empty() || self.owned.is_empty() {
             return hits;
         }
@@ -122,6 +143,21 @@ impl ClaimContext {
         hits.into_iter()
             .filter(|h| !owned.iter().any(|&(a, b)| a <= h.start && h.end <= b))
             .collect()
+    }
+
+    /// A ticket file's Labels cell less every label that is a rule id of [`Self::rule_ids`] in
+    /// the form the ticket writer gives it (the id in lower case): such a label is that rule's
+    /// tag, an identifier. Every other label (the category words) is kept and read.
+    fn without_rule_id_labels(&self, cell: &str) -> String {
+        cell.split(',')
+            .filter(|label| {
+                !self
+                    .rule_ids
+                    .iter()
+                    .any(|id| label.trim() == id.to_ascii_lowercase())
+            })
+            .collect::<Vec<_>>()
+            .join(",")
     }
 
     /// The problem that stands for the whole check when the registry cannot be read.
@@ -369,6 +405,12 @@ pub fn csv_problems(file: &str, bytes: &[u8], ctx: &ClaimContext) -> Vec<Problem
                 continue;
             }
             let at = format!("row {}, column {column:?}", i + 1);
+            let cell = if column == TICKET_LABELS_HEADER {
+                ctx.without_rule_id_labels(cell)
+            } else {
+                cell.to_string()
+            };
+            let cell = cell.as_str();
             let trimmed = cell.trim_start();
             let nested = (trimmed.starts_with('[') || trimmed.starts_with('{'))
                 .then(|| serde_json::from_str::<Value>(cell).ok())
