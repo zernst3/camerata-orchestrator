@@ -38,6 +38,11 @@ const DEFAULT_READ_LINES: usize = 2_000;
 /// agent to read them from the folder (a process argument has a size limit).
 const MAX_INLINE_BYTES: usize = 400_000;
 
+/// How often a running call is checked for new stream records. A record that shows the model at
+/// work moves the run's activity clock, so the live view's stall warning (two minutes of
+/// silence) never fires over a piece that is working (#195).
+const PROGRESS_TICK: Duration = Duration::from_secs(15);
+
 /// What the agent is told about the layout, after the brief or the follow-up message.
 const LAYOUT_NOTE: &str = "The files of this part are in the folder `code/`. Every path in these instructions (in `_camerata/context/tree.txt`, `neighbours.md` and `context-files.txt`, and the `path` of a problem, a lead and `unread.json`) is relative to `code/`, so the file `src/a.rs` is `code/src/a.rs` on disk. The `_camerata/` folder is beside `code/`, not inside it.";
 
@@ -65,9 +70,24 @@ pub struct CliPieceAgent {
     trace_dir: Option<PathBuf>,
     /// The calls made so far, to number the trace files.
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The run's meter: a call's progress moves the activity clock of the job it follows.
+    /// `None` = nobody watches (a run outside the app).
+    clock: Option<ActivityClock>,
+    /// How often a running call is checked for progress ([`PROGRESS_TICK`] in a run).
+    progress_tick: Duration,
     /// What passes the bound in a test, in place of the timer (see [`CallDeadline`]).
     #[cfg(test)]
     deadline: Option<CallDeadline>,
+}
+
+/// The run's meter, as the transport uses it: only to say the run is moving.
+#[derive(Clone)]
+struct ActivityClock(std::sync::Arc<crate::ai_audit::UsageMeter>);
+
+impl std::fmt::Debug for ActivityClock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ActivityClock")
+    }
 }
 
 /// A test's stand-in for the timer that ends a call at its wall-clock bound: given the bound and
@@ -104,9 +124,27 @@ impl CliPieceAgent {
             wall_clock: None,
             trace_dir: None,
             calls: std::sync::Arc::default(),
+            clock: None,
+            progress_tick: PROGRESS_TICK,
             #[cfg(test)]
             deadline: None,
         }
+    }
+
+    /// Note the progress of every call on the run's meter (the activity clock of the job it
+    /// follows), as the API transport records each turn there.
+    #[must_use]
+    pub fn with_meter(mut self, meter: std::sync::Arc<crate::ai_audit::UsageMeter>) -> Self {
+        self.clock = Some(ActivityClock(meter));
+        self
+    }
+
+    /// Check a running call for progress every `tick` instead of [`PROGRESS_TICK`].
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_progress_tick(mut self, tick: Duration) -> Self {
+        self.progress_tick = tick;
+        self
     }
 
     /// Run this `claude` program (the desktop app ships a newer one than a terminal install).
@@ -243,8 +281,14 @@ impl CliPieceAgent {
         // the bound is stopped, not left running. Production uses `tokio::time::timeout`, whose
         // timer is checked even when the call never yields (a child that floods its output
         // without pause cannot starve it). Only a test's own deadline is raced with a `select!`,
-        // the call polled first as `timeout` does.
-        let call = llm.complete(request);
+        // the call polled first as `timeout` does. Inside the bound, the call's stream moves the
+        // run's activity clock while it runs (`noting_progress`).
+        let call = noting_progress(
+            self.clock.as_ref(),
+            &sink,
+            self.progress_tick,
+            llm.complete(request),
+        );
         let reply = match self.test_deadline(bound, &sink) {
             None => tokio::time::timeout(bound, call)
                 .await
@@ -382,6 +426,58 @@ impl CliPieceAgent {
             shown_in_full: Vec::new(),
             conversation: handle,
         })
+    }
+}
+
+/// Whether a stream record shows the model at work: a message from the model, or a tool result
+/// handed back to it. Keepalive records (`system`, a rate limit status) do not: a call queued
+/// behind a rate limit prints them while nothing moves, and the reader's own idle check ignores
+/// them for the same reason.
+fn shows_progress(record: &str) -> bool {
+    serde_json::from_str::<Value>(record)
+        .ok()
+        .and_then(|v| {
+            v["type"]
+                .as_str()
+                .map(|t| matches!(t, "assistant" | "user"))
+        })
+        .unwrap_or(false)
+}
+
+/// Run `call` while checking, every `tick`, whether it printed a record that shows progress
+/// since the last check; when it did, the run's activity clock moves. A call that prints nothing
+/// moves nothing, so a silent child still reads as a stall (fail closed). With no clock the call
+/// just runs.
+async fn noting_progress<F: std::future::Future>(
+    clock: Option<&ActivityClock>,
+    sink: &SessionSink,
+    tick: Duration,
+    call: F,
+) -> F::Output {
+    let Some(ActivityClock(meter)) = clock else {
+        return call.await;
+    };
+    tokio::pin!(call);
+    // Records already read, by session id: each record is read once.
+    let mut read: HashMap<String, usize> = HashMap::new();
+    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + tick, tick);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            out = &mut call => return out,
+            _ = ticker.tick() => {
+                let mut moved = false;
+                for session in sink.snapshot() {
+                    let from = read.get(&session.session_id).copied().unwrap_or(0);
+                    let new = sink.stream_lines_since(&session.session_id, from);
+                    moved |= new.iter().any(|r| shows_progress(r));
+                    read.insert(session.session_id, from + new.len());
+                }
+                if moved {
+                    meter.note_activity();
+                }
+            }
+        }
     }
 }
 
@@ -1020,3 +1116,7 @@ fn split_read(
 #[cfg(test)]
 #[path = "cli_agent_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "cli_agent_progress_tests.rs"]
+mod progress_tests;
