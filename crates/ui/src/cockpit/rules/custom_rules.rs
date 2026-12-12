@@ -1,16 +1,48 @@
 use super::*;
 
+/// What one Emit came to (#814): the delivery notice to show under the control when a push or a
+/// pull request was refused, and the one line to toast about everything else.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::cockpit) struct EmitAnswer {
+    /// The notice, when the server refused the push or pull request on a client engagement:
+    /// for the whole request, or for one repository of it.
+    pub notice: Option<String>,
+    /// `(ok, line)` for the toast. `None` when the refusal is all there is to say.
+    pub summary: Option<(bool, String)>,
+}
+
+impl EmitAnswer {
+    fn summary(ok: bool, line: impl Into<String>) -> Self {
+        Self {
+            notice: None,
+            summary: Some((ok, line.into())),
+        }
+    }
+
+    /// The answer as one `(ok, line)`, for a caller that asked for a local-only write (which
+    /// sends nothing, so it is never refused) and reports the outcome in its own words. Should a
+    /// notice come back anyway, it fails with the notice's words.
+    pub(in crate::cockpit) fn into_line(self) -> (bool, String) {
+        match (self.notice, self.summary) {
+            (Some(notice), _) => (false, notice),
+            (None, Some(line)) => line,
+            (None, None) => (false, String::new()),
+        }
+    }
+}
+
 /// Emit the project's ruleset into its repos' LOCAL working copies (POST
 /// /api/projects/:id/emit-local). Writes AGENTS.md + CONVENTIONS.md + the gate config. The
 /// cascade flags escalate (each requires the previous): `branch` commits onto the managed
 /// branch, `push` pushes it to origin, `open_pr` opens a PR. All false = write the files in
-/// place for the architect to review. Returns `(ok, summary)` for a single toast.
+/// place for the architect to review. A refused push or pull request comes back as the notice
+/// (shown under the control); the rest is summarized into one line for a single toast.
 pub(in crate::cockpit) async fn emit_project_local(
     project_id: &str,
     branch: bool,
     push: bool,
     open_pr: bool,
-) -> (bool, String) {
+) -> EmitAnswer {
     let body = serde_json::json!({ "branch": branch, "push": push, "open_pr": open_pr });
     let resp = reqwest::Client::new()
         .post(format!(
@@ -23,12 +55,19 @@ pub(in crate::cockpit) async fn emit_project_local(
         .await;
     let v: serde_json::Value = match resp {
         Ok(r) => r.json().await.unwrap_or_default(),
-        Err(e) => return (false, format!("Network error: {e}")),
+        Err(e) => return EmitAnswer::summary(false, format!("Network error: {e}")),
     };
+    // The whole request refused on a client engagement (#785): the notice, nothing else.
+    if let Some(notice) = crate::delivery_notice::refusal_notice(&v) {
+        return EmitAnswer {
+            notice: Some(notice),
+            summary: None,
+        };
+    }
     let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
     // A top-level message means an early return (no such project / token required / no local path).
     if let Some(msg) = v.get("message").and_then(|m| m.as_str()) {
-        return (ok, msg.to_string());
+        return EmitAnswer::summary(ok, msg);
     }
     // Otherwise summarize the per-repo results into one line.
     let results = v
@@ -37,16 +76,23 @@ pub(in crate::cockpit) async fn emit_project_local(
         .cloned()
         .unwrap_or_default();
     if results.is_empty() {
-        return (
+        return EmitAnswer::summary(
             false,
-            "Nothing emitted (no repo-local or custom rules for the configured repos).".to_string(),
+            "Nothing emitted (no repo-local or custom rules for the configured repos).",
         );
     }
     let mut all_ok = true;
     let mut lines = Vec::new();
+    let mut notice = None;
     for r in &results {
         let repo = r.get("repo").and_then(|s| s.as_str()).unwrap_or("?");
         let rok = r.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+        // One repository refused on a client engagement (#814): it goes under the control as
+        // the notice, not into the toast as a failure. It does not count against the others.
+        if let Some(n) = crate::delivery_notice::refusal_notice(r) {
+            notice.get_or_insert(n);
+            continue;
+        }
         all_ok &= rok;
         if !rok {
             let m = r
@@ -62,7 +108,10 @@ pub(in crate::cockpit) async fn emit_project_local(
             lines.push(format!("{repo}: emitted locally"));
         }
     }
-    (all_ok, lines.join(" · "))
+    EmitAnswer {
+        notice,
+        summary: (!lines.is_empty()).then(|| (all_ok, lines.join(" · "))),
+    }
 }
 
 /// Add or edit (by name) a custom rule on a project, scoped to `repos` (empty = all repos).

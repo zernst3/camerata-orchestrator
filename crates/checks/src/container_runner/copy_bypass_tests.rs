@@ -206,7 +206,9 @@ fn a_folder_holding_a_secret_word_with_a_suffix_leaves_out_its_non_source_files(
         ("secrets-old/prod.json", ExclusionRule::SecretFolder),
         ("secret_files/x.txt", ExclusionRule::FileInSecretNamedFolder),
         ("credentials_2024/aws.json", ExclusionRule::SecretFolder),
-        ("secrets2/prod.yml", ExclusionRule::FileInSecretNamedFolder),
+        // A digit joined to the secret word is read as the word (#1026, item 3): the folder is
+        // named for secrets, so the strong rule.
+        ("secrets2/prod.yml", ExclusionRule::SecretFolder),
         (
             "src/secret-store/dev.yml",
             ExclusionRule::FileInSecretNamedFolder,
