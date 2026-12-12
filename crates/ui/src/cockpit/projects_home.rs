@@ -94,6 +94,19 @@ pub(super) fn imported_toast(limits: Option<&ImportedLimits>) -> String {
     }
 }
 
+/// How long the toast after an import stays (#1010). An overwrite that changed limits lists every
+/// one of them, and that list stays until the person dismisses it, so a long one cannot close
+/// before it is read. Every other import toast (a new project, an overwrite that changed nothing)
+/// closes on the shared timer.
+pub(super) fn imported_toast_life(limits: Option<&ImportedLimits>) -> crate::toast::ToastLife {
+    match limits {
+        Some(limits) if limits.overwrite && !limits.brought_in.is_empty() => {
+            crate::toast::ToastLife::UntilDismissed
+        }
+        _ => crate::toast::ToastLife::Timed,
+    }
+}
+
 /// Remove a project from the list by id. This does not delete its data: the server refuses
 /// while the project still holds any, and `Err` carries the server's sentence for that (or a
 /// generic one when the server could not be reached).
@@ -332,7 +345,7 @@ pub(super) fn ProjectsHome() -> Element {
                                                     // Set the imported project active so the
                                                     // cockpit and chat ground on it.
                                                     let _ = set_active_project(&p.id).await;
-                                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, imported_toast(limits.as_ref()));
+                                                    crate::toast::push_toast_with(toasts, crate::toast::ToastKind::Info, imported_toast(limits.as_ref()), imported_toast_life(limits.as_ref()));
                                                     refresh += 1;
                                                     screen.set(CockpitScreen::InProject);
                                                 }
@@ -591,7 +604,7 @@ pub(super) fn ProjectsHome() -> Element {
                                         // Set the imported project active so the cockpit and
                                         // chat ground on it (mirrors the "Open" button path).
                                         let _ = set_active_project(&p.id).await;
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, imported_toast(limits.as_ref()));
+                                        crate::toast::push_toast_with(toasts, crate::toast::ToastKind::Info, imported_toast(limits.as_ref()), imported_toast_life(limits.as_ref()));
                                         refresh += 1;
                                         screen.set(CockpitScreen::InProject);
                                     }

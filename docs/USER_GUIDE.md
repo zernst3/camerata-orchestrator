@@ -366,7 +366,8 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
   machine** instead (§5a).
 - **Import** a project config; it **upserts** into the operator's local projects. If the operator already has a
   project with the same name, Camerata **warns before overwriting**. The operator's own workspace settings are
-  never touched. The toast lists the Run limits the import brought in. After import the repos have
+  never touched. The toast lists the Run limits the import brought in; after an overwrite that changed
+  limits it stays until the operator dismisses it (§17, Limits). After import the repos have
   no local paths yet; resolve them in the Rules view (§5).
 
 **Project config vs. project data:** the exported JSON contains only the project's transferable
@@ -748,7 +749,16 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    the inspection, sent to a model, billed or counted. The secret checks still search its
    contents by pattern, never by the model, so a token or key inside it is found and reported with
    its path and line, masked like any other. With "AI review only" the security floor is off, so
-   the warning says the file is not searched for secrets in this run. Add the file to Excluded by agreement if you want it
+   the warning says the file is not searched for secrets in this run. A TOML file (a `Cargo.toml`,
+   `pyproject.toml` or any other `.toml`) nested more than 32 levels deep is treated the same way:
+   no real manifest nests that deep, and reading one could stop the inspection, so it is not read,
+   listed as "nested more than 32 levels deep, too deep to read safely" before the start and under
+   Coverage, and still searched for secrets. A lockfile (`Cargo.lock`, `poetry.lock`, `uv.lock`)
+   or a `Pipfile` nested that deep is listed with the same reason, because the dependency checks
+   that read it cannot read it either; a `Pipfile` is then not listed as a file whose declared
+   versions are checked. A `Pipfile` or `pyproject.toml` too deep to read beside a Python
+   lockfile cannot show that Django is not a direct dependency, so the Django version in the
+   lockfile beside it is still checked. Add the file to Excluded by agreement if you want it
    left alone completely; it is then never opened. Searching holds for a file up to 20 MB, and for 200 MB of such files in all in one run (the secret search budget): files are searched in path order, and a file that does not fit in what is left of the budget is checked by name only, with its own warning before the start. Coverage
    counts these files in one sentence ("4 files were
    not read for the inspection: ...") and then says how many of them were still searched for
@@ -3353,12 +3363,13 @@ code to the client's repository from any control.
   the baseline file) or Tech debt (it files a ticket), the CI story buttons and **Emit rules
   locally** when **Push to GitHub** or **Open a PR** is ticked. Emitting locally with neither
   ticked only writes into your working copy and still works.
-- **Pull request comments:** the Ship panel's **Comment link on story**. Signing off a run still
+- **Pull request comments:** **Post PR comment** in the PR panel and the Ship panel's **Comment
+  link** (it stays enabled even though no pull request can open). Signing off a run still
   records your sign-off, but the evidence comment it would post on the pull request is skipped, and
   the unit's history carries the notice.
-- **Issue writes on the client's repository:** commenting on an issue, assigning it, setting its
-  parent and publishing a unit or a design as issues. A clarifying question you post stays in
-  Camerata and is not written back to the tracker.
+- **Issue writes on the client's repository:** commenting on an issue (**Post comment** in Intake
+  and in Investigation), assigning it, setting its parent and publishing a unit or a design as
+  issues. A clarifying question you post stays in Camerata and is not written back to the tracker.
 - **Create App** when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have.
 
 **It is decided by the repository.** Camerata sends to a repository only when one of your own
@@ -3366,7 +3377,9 @@ projects lists it and no client engagement lists it. A repository that any clien
 is closed whichever project is open, and so is a repository that no project lists, a name that is
 not written as `owner/repo` and any spelling of a client repository (a URL, a `.git` suffix, other
 capital letters). If a client engagement lists an entry Camerata cannot read, every repository is
-closed until you correct that entry.
+closed until you correct that entry. When applying the ruleset, **Open governance PR** or **Emit
+rules locally** covers several repositories and only some are closed, the notice shows under the
+control for those and the others are reported as usual.
 
 **What you see.** Every one of these controls stays visible and enabled, so it can explain itself.
 Click it and nothing is sent. A notice appears directly under the control: "Not sent. On a client
@@ -5199,9 +5212,13 @@ An import that overwrites a project replaces every travelling row, so a row the 
 carry goes back to its default, even a cap you had tightened on this machine. The toast then names
 every limit whose value changed, with the value it had before, after the number of rows changed,
 for example "Imported. Limits changed (2): Agents at once 3 runs (was 1), Usage line 90 percent
-(was 50). Resolve the repo paths in the Rules view." With nothing changed it says "No limits changed." Check the list before you start
-a run: a limit you tightened on purpose and that now shows its default is one to set again in
-Settings.
+(was 50). Resolve the repo paths in the Rules view." This toast stays on screen until you close it
+with its **Dismiss** button (the **×** at its right; Tab to it and press Enter or Space from the
+keyboard), so a long list does not close before you have read it. A screen reader announces each
+new toast, this one included, once it has finished what it is saying. Every other toast still
+closes on its own after ten seconds. With nothing changed it says "No limits changed." and closes on its own
+like any other toast. Check the list before you start a run: a limit you tightened on purpose and
+that now shows its default is one to set again in Settings.
 
 An export made before this rule may still carry a budget; the toast then adds "Not imported, each
 machine sets its own: Per-unit budget." (naming each one).

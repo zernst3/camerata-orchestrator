@@ -81,6 +81,8 @@ pub struct SkippedTotals {
     #[serde(default)]
     pub long_line: u64,
     #[serde(default)]
+    pub too_deeply_nested: u64,
+    #[serde(default)]
     pub generated: u64,
     #[serde(default)]
     pub generated_unsearched: u64,
@@ -98,6 +100,7 @@ impl SkippedTotals {
             + self.not_text
             + self.excluded_by_agreement
             + self.long_line
+            + self.too_deeply_nested
             + self.generated
             + self.generated_unsearched
             + self.not_inspected_type

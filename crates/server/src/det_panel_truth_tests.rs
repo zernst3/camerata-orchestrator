@@ -101,7 +101,7 @@ fn the_job_store_keeps_a_not_checked_tool_with_its_reason() {
 #[test]
 #[serial_test::serial(process_env)]
 fn an_app_inspection_shows_its_dependency_audit_as_not_checked() {
-    crate::cockpit_stop_resume_tests::on_big_stacks(async {
+    crate::cockpit_stop_resume_tests::on_runtime_workers(async {
         let rig = crate::cockpit_stop_resume_tests::rig();
         let mut req = crate::cockpit_stop_resume_tests::request(None);
         req.run_ai_review = false;
