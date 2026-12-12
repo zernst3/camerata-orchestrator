@@ -12985,8 +12985,23 @@ same patterns; none keeps a wall time, and each new check fails on the regressio
   holds `decorate` to the budget it is given.
 - `highlight.rs` (`every_language_yields_keyword_string_and_comment_spans` and four more tests that
   read spans at the 250 ms default budget): they now highlight within the same 600 s
-  `TEST_HIGHLIGHT_BUDGET`, since their subject is what the highlighter marks, not how fast. `a_zero_budget_is_skipped_not_slow` and the watchdog test still
-  hold the budget, and the skip tests still go through `highlight` at the default.
+  `TEST_HIGHLIGHT_BUDGET`, since their subject is what the highlighter marks, not how fast.
+  `a_zero_budget_is_skipped_not_slow` and the watchdog test still hold the budget, and
+  `highlight_asks_for_the_default_budget` holds `highlight` to `DEFAULT_BUDGET` (250 ms): a test
+  build records the budget `highlight_with_budget` was last asked for, so no clock is read.
+- `api_base_tests.rs` (three "under 2 s" against the dead address): a count, as in
+  `clickthrough/app_server.rs`. Each call's requests reached the dead address exactly once, so
+  nothing waited on a retry (60 s watchdogs).
+- `part_c_tests.rs` (`complete_cli_backend_still_kills_a_genuinely_wedged_process`, under 15 s
+  across four 1 s windows): order. Each try of the fake `claude` writes its pid and sleeps 600 s,
+  so a call that returns before the 120 s watchdog was ended by its own window, and every written
+  pid must be gone afterwards (the kill).
+- `review_tree/scale_tests.rs` (30,000 rows within 3.5 times the wall time of 15,000):
+  the work meter. Both sizes are metered (the cheapest of three runs each), and 30,000 rows must
+  cost under 3.5 times the reference units of 15,000 (about 2.0 when quiet: 4,754 against 2,350).
+  A ratio of two wall times measured at different moments failed when load hit one run and not the
+  other. The 120 s bound stays as a watchdog only.
+
 
 Two cross-cutting GATES sit alongside those three tiers rather than inside them. Both are described
 in full in section 6b and are only summarised here so this section is not misleading by omission:
