@@ -328,7 +328,7 @@ fn read(repo: &gix::Repository) -> Result<TreeState, String> {
             both(&version);
             both(&[0u8]);
             if status.submodule.is_some() || status.index_commit.is_some() {
-                v3.update(submodule_content(workdir, path.as_bstr())?);
+                v3.update(submodule_content(workdir, path.as_bstr(), file_mode)?);
                 v3.update([0u8]);
             }
         }
@@ -390,13 +390,85 @@ fn untracked_content(
     content_on_disk(&full, path, file_mode)
 }
 
-/// A submodule's own version 3 digest: what is checked out in it, its edits and its untracked
-/// files by content. Empty when the submodule is not checked out (no folder there).
-fn submodule_content(workdir: Option<&Path>, path: &BStr) -> Result<Vec<u8>, String> {
-    match on_disk(workdir, path)? {
-        Some(full) if full.join(".git").exists() => repository_content(&full, path),
-        _ => Ok(b"not checked out".to_vec()),
+/// What is at a submodule's path now, for version 3, read without following a link (review round
+/// 2 of #987): the submodule's own version 3 digest (what is checked out in it, its edits and its
+/// untracked files by content) when a real folder holding a `.git` is there; a link's target or a
+/// file's bytes when one is there instead; `not checked out` when nothing is there or a folder
+/// without `.git`. A folder on the way that is a link now counts by that link's target, and is
+/// never followed.
+///
+/// Followed, a link back into the tree (`sub` linked to `.`, or a folder on the way linked to
+/// `..`) opened the OUTER repository, whose status names the submodule again: a read with no end.
+/// And a file put in a submodule's place was never read, so an edit to it was no change.
+fn submodule_content(
+    workdir: Option<&Path>,
+    path: &BStr,
+    file_mode: bool,
+) -> Result<Vec<u8>, String> {
+    let (Some(workdir), Some(full)) = (workdir, on_disk(workdir, path)?) else {
+        return Ok(b"not checked out".to_vec());
+    };
+    match folders_on_the_way(workdir, &full, path)? {
+        OnTheWay::Folders => {}
+        OnTheWay::Missing => return Ok(b"not checked out".to_vec()),
+        OnTheWay::Link(link) => {
+            let mut out = b"beyond a link ".to_vec();
+            out.extend_from_slice(&content_on_disk(&link, path, file_mode)?);
+            return Ok(out);
+        }
     }
+    let unreadable = |e: std::io::Error| format!("{path} could not be read: {e}");
+    let meta = match std::fs::symlink_metadata(&full) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(b"not checked out".to_vec())
+        }
+        Err(e) => return Err(unreadable(e)),
+    };
+    if !meta.is_dir() {
+        // A link or a file in the submodule's place: its target or its bytes.
+        let mut out = b"in its place ".to_vec();
+        out.extend_from_slice(&content_on_disk(&full, path, file_mode)?);
+        return Ok(out);
+    }
+    if full.join(".git").exists() {
+        return repository_content(&full, path);
+    }
+    Ok(b"not checked out".to_vec())
+}
+
+/// What lies between the working folder and a path in it.
+enum OnTheWay {
+    /// Every folder on the way is a real folder.
+    Folders,
+    /// A folder on the way is not there, or is a file: nothing is at the path.
+    Missing,
+    /// A folder on the way is a link now: the first such.
+    Link(std::path::PathBuf),
+}
+
+/// The folders between `workdir` and `full` (its path `shown` in the tree), each read without
+/// following a link.
+fn folders_on_the_way(workdir: &Path, full: &Path, shown: &BStr) -> Result<OnTheWay, String> {
+    let Ok(relative) = full.strip_prefix(workdir) else {
+        return Err(format!("{shown} is not inside the working folder"));
+    };
+    let mut at = workdir.to_path_buf();
+    let mut parts = relative.components().peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            break;
+        }
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return Ok(OnTheWay::Link(at)),
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Ok(OnTheWay::Missing),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(OnTheWay::Missing),
+            Err(e) => return Err(format!("{shown} could not be read: {e}")),
+        }
+    }
+    Ok(OnTheWay::Folders)
 }
 
 /// A repository inside the tree at `full` (`shown` is its path in the tree): its commit and its own
@@ -409,6 +481,17 @@ fn submodule_content(workdir: Option<&Path>, path: &BStr) -> Result<Vec<u8>, Str
 /// opened must have `full` as its own working folder; any other is refused, and the tree is unread.
 fn repository_content(full: &Path, shown: &BStr) -> Result<Vec<u8>, String> {
     let unreadable = |why: String| format!("the repository at {shown} could not be read: {why}");
+    // Never through a link (review round 2 of #987): a link back into the tree leads to the outer
+    // repository, and the check below compares resolved folders, so it would pass.
+    match std::fs::symlink_metadata(full) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => {
+            return Err(unreadable(
+                "its path is a link or a file, not a folder of its own".to_string(),
+            ))
+        }
+        Err(e) => return Err(unreadable(e.to_string())),
+    }
     let repo = open_trusted(full).map_err(unreadable)?;
     let own = repo.workdir().and_then(|folder| folder.canonicalize().ok());
     if own.is_none() || own != full.canonicalize().ok() {

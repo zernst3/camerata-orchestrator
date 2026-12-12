@@ -32,7 +32,7 @@ use crate::client_source::remote::no_git_tests::{
 };
 
 /// System git in `dir` with the test identity and none of the machine's configuration.
-fn system(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+pub(super) fn system(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let out = Command::new("git")
         .current_dir(dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")

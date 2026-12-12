@@ -11100,7 +11100,11 @@ path, its content (kind, executable bit under `core.fileMode`, a hash of the byt
 or of the link target; an untracked folder entry, entry by entry; an untracked repository inside
 the tree, which git names as one folder, its commit and its own version 3 digest). A submodule the
 status names adds its own version 3 digest too, so an untracked file inside it counts by content as
-well. Ignored files still never count, and an untracked file that cannot be read makes the tree
+well. A submodule's path is read without following a link (#987 review round 2): a link or a file
+in its place counts by its target or its bytes, and a folder on the way to it that is a link now
+counts by that link's target. Followed, a link back into the tree (`sub` linked to `.`) opened the
+outer repository, whose status names the submodule again, and a file in a submodule's place was
+never read, so editing it was no change. Ignored files still never count, and an untracked file that cannot be read makes the tree
 unread, which is refused. One pass computes both version 2 and version 3. `tree_state::compare`
 reads every version: a version 3 digest is compared as is; a version 2 digest is compared with the
 tree's version 2 digest now, then read under the content rule: it matches only when the tree has no
@@ -13416,7 +13420,9 @@ cockpit; each refusal is a plain sentence naming what differs). In the order the
    refuses a repository whose working folder is not the folder it was asked about, because opening
    searches upward and an empty `.git` folder or a `.git` file naming a missing gitdir would
    otherwise open the outer repository again (an endless recursion through a staged submodule).
-   Such a tree is unread and refused.
+   Such a tree is unread and refused. A nested repository is never opened through a link either
+   (round 2): `repository_content` refuses a path that is a link, and `submodule_content` reads a
+   link or a file at a submodule's path by its target or its bytes (`tree_moves_tests.rs`).
 4. **A repository's commit differs:** "repository R is at commit C now; run <id> was made at commit D.
    Check out that commit to resume it, or start a new run".
 5. **The files changed.** The tree's digest (status, diff and the content of every untracked file;

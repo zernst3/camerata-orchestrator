@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::tree_state_tests::{
     add_submodule, check, git_fixture, git_tree_state, key, models, new_run, run, saved,
-    skipped_without_git, state_dir, write,
+    skipped_without_git, state_dir, system, write,
 };
 use super::{open_for_resume, read_record, tree_state, RunStore, RunStoreError};
 
@@ -494,5 +494,95 @@ fn an_untracked_folder_whose_git_file_names_a_missing_gitdir_counts_its_files() 
         tree_state(&dir).digest,
         before.digest,
         "an edit inside it is a change"
+    );
+}
+
+/// Review round 2 of #987: a staged submodule path that is a link now is never followed into a
+/// repository. `sub` linked to `.` led back to the outer repository, whose status names `sub`
+/// again: a read with no end. A link counts by its target and a file put in its place by its
+/// bytes, so pointing the link elsewhere, or editing the file, is a change and a resume refuses.
+/// A folder on the way to a staged submodule that is a link now (`up` linked to `..`, so
+/// `up/acme-api` is the outer repository again) is never followed either.
+#[cfg(unix)]
+#[test]
+#[serial_test::serial(process_env)]
+fn a_staged_submodule_path_that_is_a_link_or_a_file_now_counts_by_what_is_there() {
+    if skipped_without_git(
+        "a_staged_submodule_path_that_is_a_link_or_a_file_now_counts_by_what_is_there",
+    ) {
+        return;
+    }
+    let (_home, _guards) = crate::test_git::isolated_git_config();
+    let (_state, _state_guard) = state_dir();
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dir = tmp.path().join("acme-api");
+    git_fixture(&dir);
+    let first = add_submodule(&tmp.path().join("acme-lib"), &dir);
+    // A staged move of the submodule: the status names it from the index.
+    run(&dir.join("sub"), &["checkout", "-q", &first]);
+    run(&dir, &["add", "sub"]);
+    let outer = tree_state(&dir);
+    std::fs::remove_dir_all(dir.join("sub")).unwrap();
+
+    // The link back to the repository's own folder.
+    std::os::unix::fs::symlink(".", dir.join("sub")).unwrap();
+    let to_itself = tree_state(&dir);
+    assert_eq!(to_itself.unread, None, "the tree is read");
+    assert_ne!(to_itself.digest, outer.digest);
+    let store = RunStore::create(new_run(&dir)).unwrap();
+    let id = store.run_id();
+    drop(store);
+    std::fs::remove_file(dir.join("sub")).unwrap();
+    std::os::unix::fs::symlink("../acme-lib", dir.join("sub")).unwrap();
+    assert_ne!(
+        tree_state(&dir).digest,
+        to_itself.digest,
+        "pointing the link at another folder is a change"
+    );
+    let message = refusal(&id, &dir, "the link pointed elsewhere");
+    assert!(
+        message.contains("changes that were not there") && message.contains("sub"),
+        "{message}"
+    );
+
+    // A file in its place, then edited.
+    std::fs::remove_file(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub"), "a file now\n").unwrap();
+    let store = RunStore::create(new_run(&dir)).unwrap();
+    let id = store.run_id();
+    drop(store);
+    let file = tree_state(&dir);
+    std::fs::write(dir.join("sub"), "a file now, edited\n").unwrap();
+    assert_ne!(
+        tree_state(&dir).digest,
+        file.digest,
+        "an edit to the file is a change"
+    );
+    let message = refusal(&id, &dir, "the file was edited");
+    assert!(
+        message.contains("changes that were not there") && message.contains("sub"),
+        "{message}"
+    );
+
+    // A folder on the way that is a link now: `up/acme-api` leads back to the repository.
+    let commit = String::from_utf8(system(&dir, &["rev-parse", "HEAD"]).unwrap()).unwrap();
+    run(
+        &dir,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{},up/acme-api", commit.trim()),
+        ],
+    );
+    std::os::unix::fs::symlink("..", dir.join("up")).unwrap();
+    let up = tree_state(&dir);
+    assert_eq!(up.unread, None, "the tree is read");
+    std::fs::remove_file(dir.join("up")).unwrap();
+    std::os::unix::fs::symlink("../acme-lib", dir.join("up")).unwrap();
+    assert_ne!(
+        tree_state(&dir).digest,
+        up.digest,
+        "pointing the folder's link elsewhere is a change"
     );
 }

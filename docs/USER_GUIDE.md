@@ -4284,7 +4284,7 @@ Everything else is the saved run's.
 A resume refuses, in plain words, when its stored answers would no longer fit: the repository is at
 another commit; a file was edited or added (an untracked file, one not yet added to git, counts by
 its content too, so editing it between attempts refuses the resume, though git itself shows no
-change); the repository's folder leads to another folder than the one the run read (a link moved); the models or the rules differ; or this is another
+change, and so does a link or a file put where a submodule was); the repository's folder leads to another folder than the one the run read (a link moved); the models or the rules differ; or this is another
 build of Camerata (the build that starts an inspection must finish it: a different commit, a build
 with uncommitted changes where the run began clean, or changed prompts or rule library all refuse). It also refuses while another process works on the same run. A run that is
 already complete says so and does nothing.
