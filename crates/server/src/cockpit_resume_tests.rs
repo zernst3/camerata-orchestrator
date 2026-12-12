@@ -148,7 +148,8 @@ pub(crate) async fn finished(state: &AppState, id: &str) -> crate::jobs::JobStat
     let started = std::time::Instant::now();
     loop {
         let job = state.jobs.get(id).expect("the job exists");
-        if job.status != "running" {
+        // A stopping job has not ended yet: it reads cancelled once its run's lock is free (#947).
+        if !crate::jobs::job_status::is_live(&job.status) {
             return job;
         }
         assert!(
