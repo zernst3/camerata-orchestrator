@@ -17,7 +17,7 @@ use tokio::sync::{Notify, Semaphore};
 
 use super::*;
 use crate::ai_audit::{BatchApi, BatchSeam};
-use crate::cockpit_stop_resume_tests::{on_big_stacks, request, rig};
+use crate::cockpit_stop_resume_tests::{on_runtime_workers, request, rig, WORKER_STACK};
 use crate::llm::{
     BatchItem, BatchRequestCounts, BatchResultRow, BatchStatus, CacheTtl, LlmPort, LlmRequest,
     LlmResponse,
@@ -174,7 +174,7 @@ fn live_runs() -> Vec<String> {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_stopped_app_inspection_reads_stopping_until_its_run_lock_is_free() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("a_stopped_app_inspection_reads_stopping") {
             return;
         }
@@ -423,7 +423,7 @@ impl crate::ai_audit::agent_finder::PieceAgent for FindsOne {
 #[test]
 #[serial_test::serial(process_env)]
 fn a_stop_whose_cancel_the_provider_never_answers_reads_cancelled_after_the_bound() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("a_stop_whose_cancel_the_provider_never") {
             return;
         }
@@ -539,11 +539,13 @@ fn a_stop_whose_cancel_the_provider_never_answers_reads_cancelled_after_the_boun
     });
 }
 
-/// [`on_big_stacks`] on a current-thread runtime: a task the test spawns runs only once the test
-/// itself waits, so the test can act between the spawn and the task's first poll.
-fn on_one_big_stack<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
+/// [`on_runtime_workers`] on a current-thread runtime, on a thread with the same 2 MiB stack: a
+/// task the test spawns runs only once the test itself waits, so the test can act between the
+/// spawn and the task's first poll.
+fn on_one_runtime_worker<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
     std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
+        .name("runtime-worker".to_string())
+        .stack_size(WORKER_STACK)
         .spawn(move || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -553,7 +555,7 @@ fn on_one_big_stack<F: std::future::Future<Output = ()> + Send + 'static>(fut: F
         })
         .unwrap()
         .join()
-        .unwrap();
+        .expect("the work finishes on a 2 MiB runtime worker");
 }
 
 /// #947: a Stop that lands after the job is started but before its task has first run. The job's
@@ -563,7 +565,7 @@ fn on_one_big_stack<F: std::future::Future<Output = ()> + Send + 'static>(fut: F
 #[test]
 #[serial_test::serial(process_env)]
 fn a_stop_before_the_job_first_runs_reads_stopping_then_cancelled() {
-    on_one_big_stack(async {
+    on_one_runtime_worker(async {
         if !camerata_test_env::python3_on_path_for("a_stop_before_the_job_first_runs") {
             return;
         }
