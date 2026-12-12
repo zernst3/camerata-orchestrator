@@ -494,6 +494,7 @@ pub(crate) fn SiteDetailView(
                         for action in line.actions.clone() {
                             button {
                                 key: "{action.label()}",
+                                id: stale_decision_button_id(action),
                                 class: "btn-edit-sm site-detail-line-action",
                                 onclick: move |_| on_event.call(DetailEvent::StaleDecision(action)),
                                 "{action.label()}"
@@ -631,6 +632,15 @@ pub(crate) fn decide_button_id(state: TriageState) -> &'static str {
         TriageState::FalsePositive => "site-detail-decide-false-positive",
         TriageState::MergedInto => "site-detail-decide-merged",
         TriageState::Unresolved => "site-detail-decide-unresolved",
+    }
+}
+
+/// The DOM id of a stale decision's Reapply or Discard button, so a test or a click-through can
+/// press the real one.
+pub(crate) fn stale_decision_button_id(action: LineAction) -> &'static str {
+    match action {
+        LineAction::Reapply => "site-detail-stale-decision-reapply",
+        LineAction::Discard => "site-detail-stale-decision-discard",
     }
 }
 

@@ -770,11 +770,18 @@ pub(crate) fn notes_the_ledger_backs(
 pub(crate) fn tool_coverage_disclosures_for(
     notes: &[crate::onboard::CoverageNote],
     ledger: &crate::scan_ledger::ScanLedger,
+    repo_count: usize,
 ) -> Vec<String> {
-    tool_coverage_disclosures(&notes_the_ledger_backs(notes, ledger))
+    tool_coverage_disclosures(&notes_the_ledger_backs(notes, ledger), repo_count)
 }
 
-pub(crate) fn tool_coverage_disclosures(notes: &[crate::onboard::CoverageNote]) -> Vec<String> {
+/// One line per tool with a note, in the client's words. `repo_count` is how many repositories
+/// the inspection covers: in a package of several, the private-copy notes name their repository
+/// and stay one line per repository ([`private_copy_lines`], #992).
+pub(crate) fn tool_coverage_disclosures(
+    notes: &[crate::onboard::CoverageNote],
+    repo_count: usize,
+) -> Vec<String> {
     let tools: std::collections::BTreeSet<&str> = notes
         .iter()
         .filter(|n| n.tool != "osv-scanner" && n.tool != crate::RULE_CORPUS_COVERAGE_TOOL)
@@ -782,8 +789,13 @@ pub(crate) fn tool_coverage_disclosures(notes: &[crate::onboard::CoverageNote]) 
         .collect();
     tools
         .into_iter()
-        .map(|tool| {
-            if tool == "unrouted" {
+        .flat_map(|tool| {
+            if tool == crate::scan_mirror::MIRROR_NOTE_TOOL && repo_count > 1 {
+                // Files that could not be copied into the private copy, in a package of several
+                // repositories: one line per repository, each naming it (#992).
+                return private_copy_lines(notes);
+            }
+            vec![if tool == "unrouted" {
                 // Not a tool name a client would recognize: these notes mean "a selected
                 // check had no scan-time tool available at all".
                 NO_PREVIEW_TOOL_LINE.to_string()
@@ -803,7 +815,8 @@ pub(crate) fn tool_coverage_disclosures(notes: &[crate::onboard::CoverageNote]) 
                 client_tooling_text(notes, tool)
             } else if tool == crate::scan_mirror::MIRROR_NOTE_TOOL {
                 // Not a tool either: files that could not be copied into the private copy the
-                // tools run on. The note already names them in client words.
+                // tools run on. The note already names them in client words. A one-repo package
+                // keeps these words: the note can only mean that repository.
                 every_note_text(notes, tool)
             } else if crate::runtime_audit::is_runtime_note_tool(tool) {
                 // Not a tool either: the runtime end-of-life and runtime vulnerability pass. Its
@@ -814,8 +827,38 @@ pub(crate) fn tool_coverage_disclosures(notes: &[crate::onboard::CoverageNote]) 
                     "The {tool} static-analysis checks did not fully run this scan; \
                      anything they would have reported is not reflected in this report."
                 )
-            }
+            }]
         })
+        .collect()
+}
+
+/// The private-copy notes of a package of several repositories (#992), one line per repository in
+/// the order the notes first name it: that repository's notes, in order and deduplicated, after
+/// "In acme/api: " ([`crate::dep_audit::in_repo`]). Notes of different repositories are never
+/// merged, even when their words are the same. Notes stored without a repository say "In one of
+/// the repos in this inspection: " and are one line, since they cannot be told apart.
+fn private_copy_lines(notes: &[crate::onboard::CoverageNote]) -> Vec<String> {
+    let mut by_repo: Vec<(Option<&str>, Vec<&str>)> = Vec::new();
+    for n in notes
+        .iter()
+        .filter(|n| n.tool == crate::scan_mirror::MIRROR_NOTE_TOOL)
+    {
+        let repo = n.repo.as_deref().filter(|r| !r.trim().is_empty());
+        let at = match by_repo.iter().position(|(r, _)| *r == repo) {
+            Some(at) => at,
+            None => {
+                by_repo.push((repo, Vec::new()));
+                by_repo.len() - 1
+            }
+        };
+        let messages = &mut by_repo[at].1;
+        if !messages.contains(&n.message.as_str()) {
+            messages.push(n.message.as_str());
+        }
+    }
+    by_repo
+        .into_iter()
+        .map(|(repo, messages)| crate::dep_audit::in_repo(repo, &messages.join(" ")))
         .collect()
 }
 

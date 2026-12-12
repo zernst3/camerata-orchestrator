@@ -101,6 +101,10 @@ mod framework_refs;
 #[path = "clickthrough/framework_refs_detail.rs"]
 mod framework_refs_detail;
 
+/// #1007: the Queue table's undo bar says a decision replaced an earlier one.
+#[path = "clickthrough/queue_replaced.rs"]
+mod queue_replaced;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

@@ -2641,8 +2641,11 @@ pub fn build_workbook_with_counts(
     let sorted_deps = sheets::sorted_deps(&dep_rows);
     let coverage_rows = build_coverage_rows(report, &rows, corpus, reviewed.dispositions());
     let rules_applied_rows = build_rules_applied_rows(report, corpus);
-    let tool_coverage_notes =
-        crate::report_export::tool_coverage_disclosures_for(&report.coverage_notes, &report.ledger);
+    let tool_coverage_notes = crate::report_export::tool_coverage_disclosures_for(
+        &report.coverage_notes,
+        &report.ledger,
+        report.repos.len(),
+    );
     let mut rules_not_run: Vec<(String, String)> = report
         .ledger
         .excluded_rules()
