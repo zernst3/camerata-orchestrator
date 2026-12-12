@@ -47,6 +47,8 @@ pub(in crate::cockpit) fn IntakePhaseView(
     let assignees = assignees_res.read().clone().unwrap_or_default();
     let mut comment_body = use_signal(String::new);
     let mut commenting = use_signal(|| false);
+    // The delivery notice under the issue's Post comment (#814), cleared on the next click.
+    let mut comment_notice = use_signal(|| Option::<String>::None);
     let mut mention_open = use_signal(|| false);
 
     // Fetch comments for the story inline display. `comments_refresh` (BUG A) is bumped
@@ -444,6 +446,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
                 div { class: "uow-comment-box",
                     textarea {
                         class: "clarify-q",
+                        "data-control": crate::delivery_notice::CTRL_INTAKE_COMMENT_TEXT,
                         value: "{comment_body}",
                         rows: "3",
                         placeholder: "Write a comment to post on the issue… (type @ to mention)",
@@ -483,8 +486,10 @@ pub(in crate::cockpit) fn IntakePhaseView(
                         }
                     }
                 }
+                div { class: "delivery-control",
                 button {
                     class: "btn-run",
+                    "data-control": crate::delivery_notice::CTRL_INTAKE_POST_COMMENT,
                     disabled: commenting(),
                     onclick: move |_| {
                         let wid = item.read().id.clone();
@@ -494,6 +499,7 @@ pub(in crate::cockpit) fn IntakePhaseView(
                         }
                         let toasts = toasts;
                         commenting.set(true);
+                        comment_notice.set(None);
                         spawn(async move {
                             match comment_on_work_item(&wid, &body).await {
                                 Delivery::Done(_url) => {
@@ -506,13 +512,9 @@ pub(in crate::cockpit) fn IntakePhaseView(
                                     // BUG A: re-fetch so the new comment shows immediately.
                                     comments_refresh += 1;
                                 }
-                                Delivery::Refused(notice) => {
-                                    crate::toast::push_toast(
-                                        toasts,
-                                        crate::toast::ToastKind::Warning,
-                                        notice,
-                                    );
-                                }
+                                // Refused on a client engagement: the notice under the button,
+                                // and the typed comment stays (#814).
+                                Delivery::Refused(notice) => comment_notice.set(Some(notice)),
                                 Delivery::Failed => {
                                     crate::toast::push_toast(
                                         toasts,
@@ -525,6 +527,10 @@ pub(in crate::cockpit) fn IntakePhaseView(
                         });
                     },
                     if commenting() { "Posting…" } else { "Post comment" }
+                }
+                if let Some(notice) = comment_notice() {
+                    crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_INTAKE_POST_COMMENT.to_string() }
+                }
                 }
             }
 
