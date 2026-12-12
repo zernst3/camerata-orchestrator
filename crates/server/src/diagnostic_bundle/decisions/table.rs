@@ -214,6 +214,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("not_text", Number),
             ("excluded_by_agreement", Number),
             ("long_line", Number),
+            ("too_deeply_nested", Number),
             ("excluded_never_read", Number),
             ("generated", Number),
             ("generated_unsearched", Number),

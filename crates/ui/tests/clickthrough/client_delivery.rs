@@ -102,3 +102,59 @@ fn a_client_engagement_refuses_push_and_ship_in_repository_workspace_and_sends_n
     assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), DOCS.tab);
     stack.assert_no_model_calls();
 }
+
+/// #814, Tier 4: on the Rules screen of a client engagement, Emit rules locally with **Save emits
+/// on a new branch** and **Push to GitHub** ticked sends the one request, the real server refuses
+/// it before it reads the token or touches the clone, and the notice shows under Emit with its
+/// link button. The clone keeps its commit and branch.
+#[test]
+fn a_client_engagement_refuses_emit_with_push_on_the_rules_screen_and_sends_nothing() {
+    use super::full_app::RULES;
+    let stack = Stack::open_app(Seed::ClientEngagement);
+    stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_screen(&RULES);
+    let head_before = git(&stack.clone, &["rev-parse", "HEAD"]);
+    let branch_before = git(&stack.clone, &["rev-parse", "--abbrev-ref", "HEAD"]);
+
+    stack.click("[data-control='emit-branch']", "");
+    stack.wait_for(
+        "Push to GitHub to be enabled",
+        "!!document.querySelector(\"[data-control='emit-push']:not([disabled])\")",
+    );
+    stack.click("[data-control='emit-push']", "");
+    stack.wait_for(
+        "Emit to be enabled",
+        "!!document.querySelector(\"[data-control='emit-local']:not([disabled])\")",
+    );
+    let before = stack.mark();
+    stack.click("[data-control='emit-local']", "Emit rules locally");
+    stack.wait_text("[data-control='delivery-notice:emit-local']", NOTICE);
+    stack.wait_text(
+        "[data-control='delivery-docs-link:emit-local']",
+        "What the approval step will do",
+    );
+    let sent: Vec<String> = stack
+        .requests_since(before)
+        .into_iter()
+        .filter(|r| r.method == "POST")
+        .map(|r| r.path().to_string())
+        .collect();
+    assert_eq!(sent.len(), 1, "the one emit and nothing else: {sent:?}");
+    assert!(sent[0].ends_with("/emit-local"), "{sent:?}");
+
+    // Local work is untouched: the same commit on the same branch.
+    assert_eq!(git(&stack.clone, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        git(&stack.clone, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        branch_before
+    );
+
+    stack.click(
+        "[data-control='delivery-docs-link:emit-local']",
+        "What the approval step will do",
+    );
+    stack.wait_for("the Docs view", "!!document.querySelector('.docs-view')");
+    stack.wait_text(".docs-view", "Delivery to a client's repository");
+    assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), DOCS.tab);
+    stack.assert_no_model_calls();
+}

@@ -141,6 +141,28 @@ impl Mounted {
             .handle_event("input", dioxus::dioxus_core::Event::new(data, true), id);
     }
 
+    /// Tick (`"true"`) or untick (`"false"`) the checkbox marked `data-control=<control>` with
+    /// the real change event (a checkbox reads its state from the event's value).
+    pub(crate) fn change(&self, control: &str, value: &str) {
+        let mark = format!("data-control={control}");
+        let id = {
+            let marks = self.marks.borrow();
+            self.listeners
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(name, id)| name == "change" && marks.get(id).is_some_and(|m| *m == mark))
+                .map(|(_, id)| *id)
+                .unwrap_or_else(|| panic!("no checkbox {mark}: {:?}", marks))
+        };
+        let data: Rc<dyn std::any::Any> = Rc::new(dioxus::html::PlatformEventData::new(Box::new(
+            dioxus::html::SerializedFormData::new(value.to_string(), Vec::new()),
+        )));
+        self.vdom
+            .runtime()
+            .handle_event("change", dioxus::dioxus_core::Event::new(data, true), id);
+    }
+
     /// The Docs section the link button asked for.
     pub(crate) fn docs_section(&self) -> Option<&'static str> {
         self.vdom.in_scope(ScopeId::APP, || *DOCS_SECTION.peek())
@@ -234,4 +256,77 @@ pub(crate) async fn assert_refused_and_nothing_else_sent(
         all_before,
         "the link sent nothing"
     );
+}
+
+/// What a refused control must show, for a screen whose other requests are not all reads (#814):
+/// the owner's sentence once, inside the notice under `control` (so not also in a toast), the
+/// link button under the same control, and a click on the link asking for the Docs delivery
+/// section and sending nothing. The caller asserts which requests the click itself sent.
+pub(crate) async fn assert_notice_under(page: &mut Mounted, server: &MockServer, control: &str) {
+    let html = page
+        .until("the notice", |h| {
+            h.contains(&format!("delivery-notice:{control}"))
+        })
+        .await;
+    assert!(
+        notice_follows_control(&html, control),
+        "the notice sits directly under {control}: {html}"
+    );
+    let notice = notice_block(&html, control);
+    assert!(notice.contains(&escaped(NOTICE)), "{notice}");
+    assert!(
+        notice.contains(&format!("delivery-docs-link:{control}")),
+        "the link sits under {control}: {notice}"
+    );
+    assert!(notice.contains(DOCS_LINK_LABEL), "{notice}");
+    assert_eq!(
+        html.matches(&escaped(NOTICE)).count(),
+        1,
+        "the sentence shows once, under the control, never also in a toast: {html}"
+    );
+    let all_before = posts(server).await.len();
+    page.click(&format!("delivery-docs-link:{control}"));
+    page.pump(100).await;
+    assert_eq!(
+        page.docs_section(),
+        Some(DOCS_SECTION_HEADING),
+        "the link button asks for the Docs delivery section"
+    );
+    assert_eq!(
+        posts(server).await.len(),
+        all_before,
+        "the link sent nothing"
+    );
+}
+
+/// The notice element under `control`, from its opening tag to the end of its link button.
+fn notice_block(html: &str, control: &str) -> String {
+    let mark = format!("data-control=\"delivery-notice:{control}\"");
+    let at = html
+        .find(&mark)
+        .unwrap_or_else(|| panic!("no notice under {control}: {html}"));
+    let start = html[..at].rfind("<div").expect("the notice element");
+    let end = html[at..]
+        .find("</button>")
+        .map(|e| at + e + "</button>".len())
+        .unwrap_or_else(|| panic!("no link button under {control}: {html}"));
+    html[start..end].to_string()
+}
+
+/// The control marked `control` and the notice under it share one parent (the
+/// `delivery-control` wrapper), so the notice sits directly under that control: the text
+/// between the control's mark and the notice's mark closes no element but the control itself.
+fn notice_follows_control(html: &str, control: &str) -> bool {
+    let Some(ctrl) = html.find(&format!("data-control=\"{control}\"")) else {
+        return false;
+    };
+    let Some(notice) = html.find(&format!("data-control=\"delivery-notice:{control}\"")) else {
+        return false;
+    };
+    if notice < ctrl {
+        return false;
+    }
+    let between = &html[ctrl..notice];
+    // The control's own closing tag, then the notice's opening tag, and nothing else closed.
+    between.matches("</").count() == 1
 }

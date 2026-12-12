@@ -24,6 +24,8 @@ struct Recorded {
     /// What the mount source held when each phase started.
     copy_had_marker: Vec<bool>,
     copy_dirs: Vec<std::path::PathBuf>,
+    /// Every file the mount source held when each phase started, from its root.
+    copy_files: Vec<Vec<String>>,
     removed: Vec<String>,
     /// Every probe asked, as the command line it would be.
     probes: Vec<String>,
@@ -61,6 +63,27 @@ fn value_of(args: &[String], flag: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
 
+/// Every file below `root`, as a path from it with `/` between parts.
+fn files_below(root: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if let Ok(rel) = path.strip_prefix(root) {
+                files.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
 fn mount_source(args: &[String]) -> std::path::PathBuf {
     let mount = value_of(args, "--mount").unwrap();
     let source = mount
@@ -79,6 +102,7 @@ impl ContainerCli for FakeCli {
             recorded
                 .copy_had_marker
                 .push(copy.join(COPY_MARKER).is_file());
+            recorded.copy_files.push(files_below(&copy));
             recorded.copy_dirs.push(copy);
             recorded.runs.push(inv.clone());
             self.replies.lock().unwrap().remove(0)
@@ -848,3 +872,6 @@ async fn a_failure_with_no_manifest_left_out_does_not_blame_the_copy() {
     );
     assert_eq!(runner.last_record().unwrap().manifest_break_note, None);
 }
+
+#[path = "runner_source_break_tests.rs"]
+mod source_break_tests;

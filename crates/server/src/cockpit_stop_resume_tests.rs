@@ -346,16 +346,23 @@ impl Rig {
     }
 }
 
-/// Run `fut` on a runtime whose worker threads have a large stack: the job runs the whole
-/// pipeline on a worker as one deep chain of futures, and a 2 MiB worker stack overflows in a
-/// debug build (the command line's agent finder tests run on a big stack for the same reason).
-pub(crate) fn on_big_stacks<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
+/// The stack of a tokio runtime worker (tokio's default, which the app's runtime keeps) and of a
+/// spawned Rust thread. Never raised: a test runs on what production gives the job.
+pub(crate) const WORKER_STACK: usize = 2 * 1024 * 1024;
+
+/// Run `fut` on a multi-thread runtime whose workers have the 2 MiB stack production gives them,
+/// from a waiting thread with the same stack. A job runs the whole pipeline on a worker as one
+/// chain of futures; its body and stages are boxed (#738), and the resume path starts the same
+/// job body (`start_audit_job`), so a fresh job and "Run what remains" both fit (#991). An
+/// overflow aborts the test binary, so a regression shows as a crashed run.
+pub(crate) fn on_runtime_workers<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
     std::thread::Builder::new()
-        .stack_size(64 * 1024 * 1024)
+        .name("runtime-workers".to_string())
+        .stack_size(WORKER_STACK)
         .spawn(move || {
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
-                .thread_stack_size(64 * 1024 * 1024)
+                .thread_stack_size(WORKER_STACK)
                 .enable_all()
                 .build()
                 .unwrap()
@@ -363,7 +370,7 @@ pub(crate) fn on_big_stacks<F: std::future::Future<Output = ()> + Send + 'static
         })
         .unwrap()
         .join()
-        .unwrap();
+        .expect("the work finishes on 2 MiB runtime workers");
 }
 
 fn client_export_locked(report: &crate::onboard::ScanReport) -> bool {
@@ -389,7 +396,7 @@ fn pieces_of(seen: &[String], key: &str) -> usize {
 #[serial_test::serial(process_env)]
 fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_runs_only_what_remains(
 ) {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("an_app_inspection_paused_by_its_spend_limit") {
             return;
         }
@@ -506,7 +513,7 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
 #[test]
 #[serial_test::serial(process_env)]
 fn an_app_inspection_stopped_for_credit_resumes_only_the_unfinished_parts() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("an_app_inspection_stopped_for_credit") {
             return;
         }
@@ -603,7 +610,7 @@ async fn post_json(app: axum::Router, uri: &str) -> (StatusCode, serde_json::Val
 #[test]
 #[serial_test::serial(process_env)]
 fn a_failed_part_of_an_app_inspection_offers_the_diagnostic_bundle() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("a_failed_part_of_an_app_inspection_offers") {
             return;
         }
@@ -675,7 +682,7 @@ fn live_runs() -> Vec<String> {
 #[test]
 #[serial_test::serial(process_env)]
 fn an_app_job_reads_its_end_only_after_its_run_lock_is_let_go() {
-    on_big_stacks(async {
+    on_runtime_workers(async {
         if !camerata_test_env::python3_on_path_for("an_app_job_reads_its_end_only_after") {
             return;
         }
