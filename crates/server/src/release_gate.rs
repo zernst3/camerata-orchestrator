@@ -1166,6 +1166,9 @@ mod rule_id_minors_tests;
 mod rule_id_round1_tests;
 
 #[cfg(test)]
+mod task_title_tests;
+
+#[cfg(test)]
 mod patterns_tests;
 
 #[cfg(test)]
