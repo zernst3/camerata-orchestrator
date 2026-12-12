@@ -73,7 +73,7 @@ fn code_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 /// The refusal, if any, for one `uses:` line: `owner/repo[/path]@<40 hex> # <version>`.
 fn pin_problem(line: &str) -> Option<String> {
     let after = line.split("uses:").nth(1)?.trim();
-    let (action, comment) = match after.split_once('#') {
+    let (action, comment) = match after.split_once(" #") {
         Some((a, c)) => (a.trim(), c.trim()),
         None => (after, ""),
     };
