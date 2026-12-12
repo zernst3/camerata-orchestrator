@@ -1675,8 +1675,12 @@ detail then reads "Replaces the earlier False positive of 11-05: <reason>." with
 full. The earlier decision and its reason stay in the record's history; nothing is retired without
 being shown. A decision on several rows at once (**Confirm all**, **False positive all** and the
 other group decisions, or the checked cards of the stacked view) does the same for each row, and
-its bar adds "N of them replace an earlier decision." **Reapply** and **Discard** still work as
-before. If the stale decision a row showed is no longer the one waiting on it when the decision
+its bar adds "N of them replace an earlier decision." The Queue table's **Confirm all N**, **False
+positive all N** and toolbar buttons say it on the undo bar under the detail once the store has
+recorded the rows: "Confirmed 3 findings. 2 of them replace an earlier decision." **Reapply** and
+**Discard** still work as before. The stale decision a row shows is always the one the server
+checks the decision against (the screen and the server read one list), so a row that shows a stale
+decision can always be decided. If the stale decision a row showed is no longer the one waiting on it when the decision
 reaches the server (someone else decided or discarded it meanwhile), nothing is recorded and the
 app says: "The earlier decision this row showed is no longer the one waiting on it. Nothing was
 recorded. Read the row again and decide." The lane reads its rows again at once, so the row shows
