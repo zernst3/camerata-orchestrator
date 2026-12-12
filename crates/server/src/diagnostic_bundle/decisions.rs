@@ -59,6 +59,15 @@ pub mod enums {
         "smart_contract",
         "unrecognized_type",
         "binary_file",
+        "compiled_build",
+    ];
+    /// `scan_ledger::PassNotRun::why` (#999).
+    pub const PASS_NOT_RUN_WHY: &[&str] = &[
+        "turned_off_by_setting",
+        "tool_failed",
+        "tool_could_not_run",
+        "not_started",
+        "inspection_stopped",
     ];
     pub const STAGE: &[&str] = &[
         "scan_pass",
