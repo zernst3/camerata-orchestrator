@@ -73,6 +73,18 @@ pub fn replaced_count_sentence(count: usize) -> Option<String> {
     }
 }
 
+/// What the Queue table's undo bar adds after a decision on `decided` rows, `replaced` of which
+/// replaced a stale decision (#1007): the group decision bar's sentence for several rows, and
+/// the general words for one (the table does not hold the stale decision's state and date).
+/// `None` when none did.
+pub fn undo_bar_note(decided: usize, replaced: usize) -> Option<String> {
+    match (decided, replaced) {
+        (_, 0) => None,
+        (0 | 1, _) => Some("It replaces an earlier decision.".to_string()),
+        (_, n) => replaced_count_sentence(n),
+    }
+}
+
 /// The detail's line under a decision that replaced another: `Replaces the earlier Confirmed of
 /// 11-05: the status comes from the query string.`, with the earlier reason in full, or `no
 /// reason given` when it had none (Confirmed and Tech debt may be recorded without one).
@@ -128,6 +140,19 @@ mod tests {
         );
         let plain = TreeUndo::for_site("d", TriageState::Confirmed, 0).with_note(None);
         assert_eq!(plain.message, "1 row confirmed.");
+    }
+
+    #[test]
+    fn the_queue_tables_bar_uses_the_group_sentence_for_several_rows() {
+        assert_eq!(undo_bar_note(3, 0), None);
+        assert_eq!(
+            undo_bar_note(3, 2).as_deref(),
+            Some("2 of them replace an earlier decision.")
+        );
+        assert_eq!(
+            undo_bar_note(1, 1).as_deref(),
+            Some("It replaces an earlier decision.")
+        );
     }
 
     #[test]
