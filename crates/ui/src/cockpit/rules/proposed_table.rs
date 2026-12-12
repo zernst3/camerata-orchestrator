@@ -226,6 +226,11 @@ pub(in crate::cockpit) fn ProposedRulesTable(
     });
     let mut arming = use_signal(|| false);
     let mut opening_pr = use_signal(|| false);
+    // The delivery notice under Apply and under Open governance PR (#814): set when the server
+    // refuses delivery on a client engagement (the whole request or one repository of it),
+    // cleared when the control is clicked again.
+    let mut apply_notice = use_signal(|| Option::<String>::None);
+    let mut gov_pr_notice = use_signal(|| Option::<String>::None);
     // Apply-overwrite confirm gate: when the pre-apply preflight finds hand-written governance
     // files that Apply would clobber, we stash the conflict list + the resolved apply payload
     // here and show a confirm modal. The architect must explicitly acknowledge before we
@@ -274,9 +279,14 @@ pub(in crate::cockpit) fn ProposedRulesTable(
             Vec<FindingView>,
         )| {
             arming.set(true);
+            apply_notice.set(None);
             spawn(async move {
                 match apply_rules(&arm_reqs, &custom_reqs, &findings).await {
-                    Some((ok, message, results)) => {
+                    // Refused on a client engagement: the notice under Apply, nothing else (#814).
+                    crate::delivery_notice::Delivery::Refused(notice) => {
+                        apply_notice.set(Some(notice))
+                    }
+                    crate::delivery_notice::Delivery::Done((ok, message, results)) => {
                         if !ok && results.is_empty() {
                             crate::toast::push_toast(
                                 toasts,
@@ -290,7 +300,12 @@ pub(in crate::cockpit) fn ProposedRulesTable(
                         } else {
                             let mut done = Vec::new();
                             for r in results {
-                                if r.ok {
+                                if r.is_refused() {
+                                    // One repository refused (#814): the notice under Apply.
+                                    if apply_notice.peek().is_none() {
+                                        apply_notice.set(Some(r.notice()));
+                                    }
+                                } else if r.ok {
                                     let branch = r.branch.unwrap_or_default();
                                     let path = r.path.unwrap_or_default();
                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("{}: applied to branch '{branch}' (local + pushed, no PR) — {path}", r.repo));
@@ -308,7 +323,7 @@ pub(in crate::cockpit) fn ProposedRulesTable(
                             }
                         }
                     }
-                    None => crate::toast::push_toast(
+                    crate::delivery_notice::Delivery::Failed => crate::toast::push_toast(
                         toasts,
                         crate::toast::ToastKind::Error,
                         "Apply failed — set a workspace folder + connect GitHub (Contents write).",
@@ -587,8 +602,10 @@ pub(in crate::cockpit) fn ProposedRulesTable(
                     "Inspect code against selected rules"
                 }
             }
+            div { class: "delivery-control",
             button {
                 class: "btn-run",
+                "data-control": crate::delivery_notice::CTRL_APPLY_RULES,
                 disabled: arming() || scan_block.is_some(),
                 title: unresolved_hint.clone(),
                 onclick: move |_| {
@@ -716,6 +733,11 @@ pub(in crate::cockpit) fn ProposedRulesTable(
                 },
                 if arming() { "Applying…" } else { "Add rules to repo(s) (branch + push)" }
             }
+            if let Some(notice) = apply_notice() {
+                crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_APPLY_RULES.to_string() }
+            }
+            }
+            div { class: "delivery-control",
             button {
                 class: "btn-run",
                 "data-control": crate::delivery_notice::CTRL_OPEN_GOV_PR,
@@ -726,14 +748,21 @@ pub(in crate::cockpit) fn ProposedRulesTable(
                     if repos.is_empty() && client_engagement { repos = pr_fallback_repos.clone(); }
                     if repos.is_empty() { return; }
                     opening_pr.set(true);
+                    gov_pr_notice.set(None);
                     spawn(async move {
                         match open_governance_pr(&repos).await {
-                            // The owner's notice, word for word: the server refuses delivery on a
-                            // client engagement and the button stays enabled to say so (#785).
-                            crate::delivery_notice::Delivery::Refused(notice) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, notice),
+                            // The owner's notice, word for word, under the button: the server
+                            // refuses delivery on a client engagement and the button stays
+                            // enabled to say so (#785, #814).
+                            crate::delivery_notice::Delivery::Refused(notice) => gov_pr_notice.set(Some(notice)),
                             crate::delivery_notice::Delivery::Done(results) => {
                                 for r in results {
-                                    if r.ok {
+                                    if r.is_refused() {
+                                        // One repository refused (#814): the notice under the button.
+                                        if gov_pr_notice.peek().is_none() {
+                                            gov_pr_notice.set(Some(r.notice()));
+                                        }
+                                    } else if r.ok {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, format!("{}: governance PR → {}", r.repo, r.url.unwrap_or_default()));
                                     } else {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, format!("{}: {}", r.repo, r.message.unwrap_or_default()));
@@ -746,6 +775,10 @@ pub(in crate::cockpit) fn ProposedRulesTable(
                     });
                 },
                 if opening_pr() { "Opening PR…" } else { "Open governance PR" }
+            }
+            if let Some(notice) = gov_pr_notice() {
+                crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_OPEN_GOV_PR.to_string() }
+            }
             }
             // Export CSV goes last, consistently with the FindingsTable toolbar.
             button {
