@@ -4,7 +4,7 @@
 //! constructs); a second pass matches every call against the table ([`super::table`]). The
 //! model id is resolved by [`super::python_values`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
@@ -64,11 +64,17 @@ pub(super) fn calls(source: &str) -> Result<Vec<Recognized>, Reason> {
 /// OpenAI` binds `OpenAI` to `openai.OpenAI`; `import google.generativeai as genai` binds
 /// `genai` to `google.generativeai`. A relative import keeps its dots (`.settings.MODEL`).
 #[derive(Debug, Default)]
-pub(super) struct Imports(HashMap<String, String>);
+pub(super) struct Imports {
+    names: HashMap<String, String>,
+    /// The modules a plain `import a.b.c` imports whole, with each module above it (`a`, `a.b`,
+    /// `a.b.c`): the file shows they are modules, not attributes, so a function called through
+    /// the full path (`a.b.c.f(...)`) is a function of `a.b.c` (#1025).
+    whole: HashSet<String>,
+}
 
 impl Imports {
     pub(super) fn get(&self, local: &str) -> Option<&str> {
-        self.0.get(local).map(String::as_str)
+        self.names.get(local).map(String::as_str)
     }
 
     fn add(&mut self, node: Node<'_>, source: &str) {
@@ -78,16 +84,24 @@ impl Imports {
                     match name.kind() {
                         // `import a.b.c` binds `a`, which names the module `a`.
                         "dotted_name" => {
-                            let full = text(name, source);
-                            let first = full.split('.').next().unwrap_or(full).trim();
-                            self.0.insert(first.to_string(), first.to_string());
+                            let full = compact(text(name, source));
+                            let first = full.split('.').next().unwrap_or(&full).to_string();
+                            let mut module = String::new();
+                            for part in full.split('.') {
+                                if !module.is_empty() {
+                                    module.push('.');
+                                }
+                                module.push_str(part);
+                                self.whole.insert(module.clone());
+                            }
+                            self.names.insert(first.clone(), first);
                         }
                         "aliased_import" => {
                             if let (Some(module), Some(alias)) = (
                                 name.child_by_field_name("name"),
                                 name.child_by_field_name("alias"),
                             ) {
-                                self.0.insert(
+                                self.names.insert(
                                     text(alias, source).to_string(),
                                     compact(text(module, source)),
                                 );
@@ -116,7 +130,7 @@ impl Imports {
                         _ => continue,
                     };
                     let joiner = if module.ends_with('.') { "" } else { "." };
-                    self.0.insert(
+                    self.names.insert(
                         text(local, source).to_string(),
                         format!("{module}{joiner}{}", compact(text(imported, source))),
                     );
@@ -128,7 +142,12 @@ impl Imports {
 
     /// Every imported local name with the dotted path it stands for.
     pub(super) fn all(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+        self.names.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
+    /// Whether the file imports `module` whole (`import a.b.c` imports `a`, `a.b` and `a.b.c`).
+    fn imports_whole(&self, module: &str) -> bool {
+        self.whole.contains(module)
     }
 }
 
@@ -421,8 +440,17 @@ impl<'s, 't> File<'s, 't> {
             }
             unlisted_only.get_or_insert((bindings, path));
         }
-        if let Some(path) = self.imports.get(&receiver).filter(|p| is_sdk_path(p)) {
-            return self.module_unlisted_method(call, path, &segments);
+        if let Some(path) = self.imports.get(&receiver) {
+            if is_sdk_path(path) {
+                return self
+                    .module_unlisted_method(call, path, &segments)
+                    .or_else(|| self.unlisted_function(call, path, &segments));
+            }
+            // An import above a listed module (`import google.genai` binds `google`): the whole
+            // path decides (#1025, review round 1 of PR 1034).
+            if let Some(found) = self.unlisted_function(call, path, &segments) {
+                return Some(found);
+            }
         }
         self.by_shape(call, &segments).or_else(|| {
             let (held, path) = unlisted_only?;
@@ -462,6 +490,46 @@ impl<'s, 't> File<'s, 't> {
         }
         let mut site = self.bound(call, sdk, &table::UNLISTED_PYTHON, None);
         site.operation = resolve::unlisted_method(&segments.join("."));
+        Some(site)
+    }
+
+    /// A function the table does not list, imported from a listed SDK module or a module inside
+    /// it (`from google.genai import x`, `genai.x(...)`), when the call passes the keyword
+    /// `model` (#1025). It is an entry with the operation not determined, as an unlisted method
+    /// on a client is (#998). It is decided by the whole path the call names: the function must
+    /// follow a module the file shows is one, that is the import itself or the module it comes
+    /// from (`f(...)`, `genai.f(...)`), a module a row lists (`import google.genai`, then
+    /// `google.genai.f(...)`) or a module imported whole (`import mistralai.acme`, then
+    /// `mistralai.acme.f(...)`). A method of something a module exports
+    /// (`mistralai.chat.complete(...)`) is not a function of it. A name that starts with a
+    /// capital is a class of the module, read as #872 says, not a function.
+    fn unlisted_function(
+        &self,
+        call: Node<'t>,
+        import: &str,
+        segments: &[String],
+    ) -> Option<Recognized> {
+        let mut path = import.to_string();
+        for segment in segments {
+            path.push('.');
+            path.push_str(segment);
+        }
+        let (module, name) = path.rsplit_once('.')?;
+        // The function itself (`f(...)`, `module.f(...)`), not a method of something the module
+        // exports (`mistralai.chat.complete(...)`).
+        let shown_module =
+            segments.len() <= 1 || is_listed_module(module) || self.imports.imports_whole(module);
+        if !shown_module {
+            return None;
+        }
+        if name.starts_with(|c: char| c.is_ascii_uppercase())
+            || !values::has_keyword(call, "model", self.source)
+        {
+            return None;
+        }
+        let sdk = sdk_rows(module).into_iter().next()?;
+        let mut site = self.bound(call, sdk, &table::UNLISTED_PYTHON, None);
+        site.operation = resolve::unlisted_function(name, module);
         Some(site)
     }
 
@@ -554,6 +622,11 @@ fn returned_values(function: Node<'_>) -> Vec<Node<'_>> {
         walk(body, &mut out);
     }
     out
+}
+
+/// Whether `module` is exactly one of the table's Python modules.
+fn is_listed_module(module: &str) -> bool {
+    table::sdks_for(SdkLang::Python).any(|sdk| sdk.modules.contains(&module))
 }
 
 /// Whether a dotted import path is inside one of the table's Python modules.
