@@ -25,6 +25,24 @@
 //!    owner's yes) this half FAILS, naming the missing recording: the finder-only checks are not
 //!    proven on a live model until it exists.
 //!
+//! # Where a row must land
+//!
+//! A defect that is something PRESENT (a key in browser code, a `true` predicate, a client amount)
+//! is matched at its marker line. A defect that is something MISSING (no signature check, no
+//! record of the event, a role check only in the interface, no `security_invoker`) has no single
+//! line, so its case declares the range of the smallest function or statement it is planted in
+//! (`range` in the key) and a row of its rule anywhere inside counts. The ranges were declared
+//! before any recording, and a range is never widened after seeing a result:
+//!
+//! | Case | File | Lines |
+//! |---|---|---|
+//! | `stripe-webhook-trusts-unsigned-body` | `supabase/functions/stripe-webhook/index.ts` | 9-27 (the handler) |
+//! | `stripe-webhook-applies-every-delivery` | `supabase/functions/stripe-webhook/index.ts` | 9-27 (the handler) |
+//! | `invoice-admin-decides-role-in-browser` | `src/components/InvoiceAdmin.tsx` | 6-30 (`InvoiceAdmin`) |
+//! | `invoice-totals-view-without-invoker` | `supabase/migrations/20240107000000_invoice_totals_view.sql` | 2-5 (`create view`) |
+//!
+//! [`ranges_in_the_doc_match_the_key`] holds this table to the key.
+//!
 //! # Making the recording (an operator, with the owner's yes for the paid run)
 //!
 //! No test reads a key: the run goes through `camerata inspect` on the CLI backend (accuracy runs
@@ -62,7 +80,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::deterministic::{assert_cases_hold, inspected_rules};
+use super::deterministic::{assert_cases_hold, inspected_rules, is_reported};
 use super::key::{
     fixture_root, marker_line, planted_findings, planted_key_value, sources, staged_app,
     staged_text, FoundBy, KEY_TOKEN,
@@ -382,6 +400,68 @@ async fn the_finder_carries_each_planted_defect_to_its_line() {
     assert_cases_hold(&report, FoundBy::Finder);
 }
 
+/// The table of ranges in this module's doc is the key's: every declared range is listed with
+/// its lines, and the table lists nothing else.
+#[test]
+fn ranges_in_the_doc_match_the_key() {
+    let doc = include_str!("finder.rs");
+    let rows: BTreeSet<String> = doc
+        .lines()
+        .filter(|l| l.starts_with("//! | `"))
+        .map(|l| {
+            let cells: Vec<&str> = l.trim_start_matches("//! |").split('|').collect();
+            let id = cells[0].trim().trim_matches('`');
+            let lines = cells[2].split_whitespace().next().unwrap_or("");
+            format!("{id} {lines}")
+        })
+        .collect();
+    let key: BTreeSet<String> = super::key::planted_cases()
+        .into_iter()
+        .filter_map(|c| c.range.map(|[a, b]| format!("{} {a}-{b}", c.id)))
+        .collect();
+    assert_eq!(rows, key, "the doc's table of ranges and the key differ");
+}
+
+/// #1119 part 1, the interim operator step: the client's database export is placed in the
+/// inspected checkout as `supabase/schemas/client_dashboard_export.sql` and never committed to
+/// the client's repository. A policy that exists only in that export, in no migration, is
+/// reported from the export, at the export's line: the "rules" half of the page's "structure and
+/// rules".
+#[tokio::test]
+async fn a_policy_only_in_the_clients_export_is_reported_at_the_exports_line() {
+    let case = planted_findings(FoundBy::Finder)
+        .into_iter()
+        .find(|c| c.id == "ticket-labels-policy-only-in-the-export")
+        .expect("the key holds the export's policy case");
+    assert_eq!(case.file, "supabase/schemas/client_dashboard_export.sql");
+    let line = marker_line(&case);
+    let source = std::fs::read_to_string(fixture_root().join(&case.file)).unwrap();
+    let policy = source
+        .lines()
+        .nth(line - 1)
+        .and_then(|l| l.split('"').nth(1))
+        .expect("the planted line names its policy");
+    let migrations = fixture_root().join("supabase/migrations");
+    for entry in std::fs::read_dir(&migrations).unwrap().flatten() {
+        let text = std::fs::read_to_string(entry.path()).unwrap();
+        assert!(
+            !text.contains(policy),
+            "the policy {policy:?} is also in {}: it must exist only in the export",
+            entry.path().display()
+        );
+    }
+    let finder = RowFinder::new(key_rows());
+    let report = finder_inspection(&finder).await;
+    assert!(
+        report.findings.iter().any(|f| f.rule_id == case.rule_id
+            && f.path == case.file
+            && f.line == line
+            && is_reported(f)),
+        "the policy {policy:?} is not reported at {}:{line}",
+        case.file
+    );
+}
+
 /// The SHA-256 of the staged app: every file's path and text, in path order.
 fn app_digest(dir: &Path) -> String {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
@@ -545,9 +625,9 @@ async fn the_recorded_finder_replies_find_each_planted_defect_and_spare_each_twi
         .rows
         .iter()
         .filter(|r| {
-            planted_findings(FoundBy::Finder)
-                .iter()
-                .any(|c| c.rule_id == r.rule && c.file == r.path && marker_line(c) == r.line)
+            planted_findings(FoundBy::Finder).iter().any(|c| {
+                c.rule_id == r.rule && c.file == r.path && c.accepted_lines().contains(&r.line)
+            })
         })
         .cloned()
         .collect();

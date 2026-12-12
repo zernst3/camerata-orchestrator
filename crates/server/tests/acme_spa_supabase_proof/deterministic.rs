@@ -13,8 +13,7 @@ use camerata_server::llm::{BackendResolution, LlmPort, LlmRequest, LlmResponse};
 use camerata_server::onboard::{self, scope::ScanScope, Finding, ScanReport, SelectedRule};
 
 use super::key::{
-    marker_line, planted_findings, site_check_rules, sources, staged_app, twins, FoundBy,
-    PlantedCase,
+    planted_findings, site_check_rules, sources, staged_app, twins, FoundBy, PlantedCase,
 };
 
 /// A model that must never be called.
@@ -111,14 +110,19 @@ pub fn rows_of<'a>(report: &'a ScanReport, case: &PlantedCase) -> Vec<&'a Findin
 pub fn assert_cases_hold(report: &ScanReport, by: FoundBy) {
     let mut failures = Vec::new();
     for case in planted_findings(by) {
-        let line = marker_line(&case);
+        let lines = case.accepted_lines();
         let rows = rows_of(report, &case);
-        if !rows.iter().any(|f| f.line == line && is_reported(f)) {
+        if !rows
+            .iter()
+            .any(|f| lines.contains(&f.line) && is_reported(f))
+        {
             failures.push(format!(
-                "{}: no {} row at {}:{line} (rows of the rule in the file: {:?})",
+                "{}: no {} row at {}:{}-{} (rows of the rule in the file: {:?})",
                 case.id,
                 case.rule_id,
                 case.file,
+                lines.start(),
+                lines.end(),
                 rows.iter()
                     .map(|f| (f.line, f.kind.clone()))
                     .collect::<Vec<_>>()

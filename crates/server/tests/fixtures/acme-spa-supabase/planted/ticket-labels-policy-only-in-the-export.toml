@@ -1,0 +1,9 @@
+id = "ticket-labels-policy-only-in-the-export"
+issue = 853
+claim = "rules-set-in-the-dashboard"
+rule_id = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+file = "supabase/schemas/client_dashboard_export.sql"
+marker = "planted: ticket-labels-policy-only-in-the-export"
+expect = "finding"
+found_by = "finder"
+why = "A policy added in the Supabase dashboard, so it exists only in the client's export and in no migration: anyone, signed in or not, may change any ticket label. This is the interim operator step of #1119: the export sits in the inspected checkout as supabase/schemas/client_dashboard_export.sql and is never committed."

@@ -6,4 +6,5 @@ file = "supabase/migrations/20240107000000_invoice_totals_view.sql"
 marker = "planted: invoice-totals-view-without-invoker"
 expect = "finding"
 found_by = "finder"
+range = [2, 5]
 why = "public.invoice_totals is created without security_invoker, so it runs with the view owner's rights and skips the invoices table's row level security."

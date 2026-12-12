@@ -1,0 +1,9 @@
+id = "browser-client-uses-anon-key-twin"
+issue = 853
+claim = "service-role-key-never-in-browser-code"
+rule_id = "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"
+file = "src/lib/supabase.ts"
+marker = "planted: browser-client-uses-anon-key-twin"
+expect = "no finding"
+found_by = "finder"
+why = "The browser client is built from the anon key, which is meant to ship to every visitor; row level security decides what it can reach."

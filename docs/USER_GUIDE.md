@@ -391,6 +391,18 @@ assistant bubble (§8). Before any project is open, the Projects home has its ow
 
 ---
 
+### A client's Supabase database export (interim step)
+
+Rules set in the Supabase dashboard (row level security switched off, a policy added by hand)
+never land in a migration, so the repository alone does not show what the live database enforces.
+Until the app has an input for it (#1119), ask the client for an export of the database's
+structure and rules (`supabase db dump --schema public`) and put it in the checkout you inspect as
+`supabase/schemas/client_dashboard_export.sql`. Never commit it to the client's repository. The
+inspection reads `supabase/schemas/` after the migrations, so a table or policy the export shows
+wins over the migration history, and a policy that exists only in the export is inspected like any
+other. Say in the report summary that the database rules come from the client's export and give
+its date.
+
 ## 2a. Guided inspection (the walkthrough)
 
 A short guided mode for the Inspection, from an empty app to an exported package. A small popup

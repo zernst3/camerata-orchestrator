@@ -6,4 +6,5 @@ file = "supabase/functions/stripe-webhook/index.ts"
 marker = "planted: stripe-webhook-applies-every-delivery"
 expect = "finding"
 found_by = "finder"
+range = [9, 27]
 why = "The Stripe webhook applies every delivery it receives, so a redelivered event is applied twice."

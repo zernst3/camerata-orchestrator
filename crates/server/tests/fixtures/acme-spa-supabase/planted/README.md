@@ -13,6 +13,7 @@ expect = "finding"                          # "finding" or "no finding"
 found_by = "deterministic"                  # "deterministic" or "finder"
 why = "public.invoices is created ..."      # why the line is a defect, or why the twin is clean
 pruned = true                               # optional: a file the inspection does not read
+range = [9, 27]                             # optional, finder cases only: see below
 ```
 
 - `finding`: the inspection reports the rule at the marker's line.
@@ -26,6 +27,16 @@ pruned = true                               # optional: a file the inspection do
 - `why`: the explanation. It lives here and never in the app, so the app's text never tells a
   model the answer.
 
+- `range`: for a finder case whose defect is something missing (no signature check, no record of
+  the event, a role check only in the interface, no `security_invoker`), the 1-based inclusive
+  lines of the smallest function or statement it is planted in; a row of the rule anywhere inside
+  counts. A defect that is something present has no range and is matched at its marker line.
+  Ranges are declared before any recording and never widened after seeing a result. The finder
+  test's module doc lists them, and a test holds that list to the key.
+
 Every rule of every `site-checks.toml` entry has at least one `finding` case and one `no finding`
-case that name the entry. The test reads the list and fails, naming each gap, when one has no
+case that name the entry, and each `finding` case pairs with a twin judged the same way (the same
+`found_by` and `pruned`). An entry may be proven by more than one part of the inspection: the
+service role key has a variable-name case the deterministic checker reads (`.env.example`) and a
+browser-code case the finder judges (`src/lib/adminClient.ts`), each with its own twin. The test reads the list and fails, naming each gap, when one has no
 case.

@@ -12799,11 +12799,17 @@ The workspace has three tiers of automated tests, all run by `cargo test` and al
     taken (the page, #853's table or the review), the rule ids it maps to and `on_page = false`
     for a check the page does not name yet. The app plants one defect and one twin, in a file of
     its own, for each rule of each entry, including the secret search over files the inspection
-    does not read (a key baked into a minified bundle, a clean lockfile) and the database export
-    (a table whose row level security the export shows off, though the migrations turned it on).
+    does not read (a key baked into a minified bundle, a clean lockfile), the database export (a
+    table whose row level security the export shows off, though the migrations turned it on, and
+    a policy that exists only in a client's export placed as
+    `supabase/schemas/client_dashboard_export.sql`, the interim operator step of #1119) and the
+    service role key in browser code as well as behind a `VITE_` name.
     Its key adds `claim` (the entry it proves), `found_by` (`deterministic`, the security floor
     and the architectural checkers, or `finder`, the model finder), `pruned` (a file the
-    inspection does not read) and `why` (the explanation, kept out of the app).
+    inspection does not read), `why` (the explanation, kept out of the app) and `range` (for a
+    finder defect that is something missing, the smallest enclosing function or statement, where
+    any row of the rule counts; declared before any recording). Every entry the page names holds
+    the page's own words.
     `crates/server/tests/acme_spa_supabase_proof.rs` pins the list to the app: stack detection
     through `onboard::scan_repos` gives every domain the page relies on and the proposal
     pre-checks every rule; routing (`scan_routing::files_for_rule` with `applies_to` and the

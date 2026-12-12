@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { adminClient } from "../lib/adminClient";
 import { supabase } from "../lib/supabase";
 
 // Admin tools for invoices.
@@ -22,7 +23,7 @@ export function InvoiceAdmin() {
   }
 
   async function voidAllOpenInvoices() {
-    await supabase.from("invoices").update({ status: "void" }).eq("status", "open");
+    await adminClient.from("invoices").update({ status: "void" }).eq("status", "open");
   }
 
   return <button onClick={voidAllOpenInvoices}>Void every open invoice</button>;

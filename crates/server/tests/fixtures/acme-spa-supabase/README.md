@@ -19,8 +19,10 @@ file is planted and which is the twin.
   `planted/README.md` for the format.
 - `src/`: the React and Vite client (`src/lib/` helpers, `src/components/` screens).
 - `supabase/migrations/`: tables, policies, views and `SECURITY DEFINER` functions.
-- `supabase/schemas/`: an export of the database (`supabase db dump`), read after the migrations,
-  for the rules set in the Supabase dashboard.
+- `supabase/schemas/`: exports of the database (`supabase db dump`), read after the migrations,
+  for the rules set in the Supabase dashboard. `client_dashboard_export.sql` stands for a client's
+  export placed the interim way (#1119 part 1): put in the inspected checkout under that name and
+  never committed to the client's repository. It holds a policy that exists in no migration.
 - `public/assets/` (a minified bundle) and `yarn.lock`: files the inspection does not read, for the
   secret search over them.
 - `supabase/functions/`: the Deno edge functions (Stripe webhooks, checkout, the assistant proxy

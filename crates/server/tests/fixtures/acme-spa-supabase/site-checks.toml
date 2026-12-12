@@ -1,25 +1,24 @@
-# The checks the site's app-builder page names, one entry per page sentence, in the page's
-# order, and the rule ids each sentence maps to. The proof tests read their check list from this
+# The checks the site's app-builder page names, one entry per check the page names, in the
+# page's order, and the rule ids each maps to. The page packs several checks into one sentence,
+# so an entry quotes its clause. The proof tests read their check list from this
 # file (crates/server/tests/acme_spa_supabase_proof/key.rs), and every entry must have a planted
 # case and a twin in planted/ that name it.
 #
 # When the page changes, this file changes in the same week.
 #
-# `words` is the sentence as the page words it. `words_from` says where the words were taken:
-#   "page"   the page's own sentence, quoted by the reviewer who read the page
-#   "issue"  the check as issue #853's table words it (the page's exact sentence is still to be
-#            pasted in)
-#   "review" the round 1 review's description of a page section (the exact sentence is still to
-#            be pasted in)
-# `on_page = false` marks a check the fixture proves before the page names it.
+# `words` is the clause as the page words it. `words_from` says where the words were taken:
+#   "page"   the page's own words, quoted by the reviewer who read the page
+#   "issue"  the check as issue #853's table words it: only for an entry the page does not name
+#            yet (`on_page = false`, a check the fixture proves before the page names it)
+# A test holds every `on_page = true` entry to `words_from = "page"`.
 
 page = "the site's app-builder page"
-read_at = "site commit 3f5b539 of 2026-12-11, as read for the round 1 review of PR 1072"
+read_at = "site commit 3f5b539 of 2026-12-11 (unchanged at site commit 4ccddec), as quoted in the round 2 review of PR 1072"
 
 [[claim]]
 id = "rls-on-every-exposed-table"
-words = "RLS on for every exposed table"
-words_from = "issue"
+words = "every table your app exposes has row-level security switched on"
+words_from = "page"
 on_page = true
 rules = [
   "SUPABASE-RLS-ENABLED-1",
@@ -29,50 +28,50 @@ rules = [
 
 [[claim]]
 id = "no-policy-waves-everyone-through"
-words = "No policy waves everyone through"
-words_from = "issue"
+words = "no policy waves everyone through"
+words_from = "page"
 on_page = true
 rules = ["SUPABASE-RLS-PERMISSIVE-TRUE-1"]
 
 [[claim]]
 id = "no-policy-trusts-user-editable-metadata"
-words = "No policy trusts user-editable metadata"
-words_from = "issue"
+words = "no policy trusts profile data users can edit themselves"
+words_from = "page"
 on_page = true
 rules = ["SUPABASE-RLS-USER-METADATA-1"]
 
 [[claim]]
 id = "views-keep-base-table-rules"
-words = "Views keep base-table rules"
-words_from = "issue"
+words = "views don't quietly skip the rules of the tables underneath them"
+words_from = "page"
 on_page = true
 rules = ["SUPABASE-RLS-VIEW-INVOKER-1"]
 
 [[claim]]
 id = "privileged-functions-check-the-caller"
-words = "Privileged writing functions check the caller"
-words_from = "issue"
+words = "database functions which run with elevated rights and write data check who is calling them"
+words_from = "page"
 on_page = true
 rules = ["SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"]
 
 [[claim]]
 id = "no-secret-behind-public-prefix"
-words = "No secret behind VITE_"
-words_from = "issue"
+words = "no secret carries a public prefix"
+words_from = "page"
 on_page = true
 rules = ["JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"]
 
 [[claim]]
 id = "service-role-key-never-in-browser-code"
-words = "Service role key never in browser code"
-words_from = "issue"
+words = "the service role key never appears in code that runs in the browser"
+words_from = "page"
 on_page = true
 rules = ["SUPABASE-KEY-SERVICE-ROLE-CLIENT-1"]
 
 [[claim]]
 id = "no-hardcoded-credentials"
-words = "No hardcoded credentials"
-words_from = "issue"
+words = "no credential is written into the code itself"
+words_from = "page"
 on_page = true
 rules = ["SEC-NO-HARDCODED-SECRETS-1"]
 
@@ -85,36 +84,42 @@ rules = ["SEC-NO-HARDCODED-SECRETS-1"]
 
 [[claim]]
 id = "rules-set-in-the-dashboard"
-words = "Rules set in the Supabase dashboard: the inspection reads an export of the database's structure and rules."
-words_from = "review"
+words = "Before the inspection I ask for an export of your database's structure and rules, so the inspection reads what your live database enforced on the day you exported it, not just what the repository says."
+words_from = "page"
 on_page = true
-rules = ["SUPABASE-RLS-ENABLED-1"]
+rules = ["SUPABASE-RLS-ENABLED-1", "SUPABASE-RLS-PERMISSIVE-TRUE-1"]
 
 [[claim]]
+# The page adds "Those checks read your Supabase edge functions too." about the three payment
+# checks; it needs no entry of its own: their planted cases and twins are all edge functions.
 id = "webhook-verifies-the-signature"
-words = "Webhook verifies the signature (Deno)"
-words_from = "issue"
+words = "every payment webhook verifies the provider's signature before trusting the event"
+words_from = "page"
 on_page = true
 rules = ["ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"]
 
 [[claim]]
+# The page adds "Those checks read your Supabase edge functions too." about the three payment
+# checks; it needs no entry of its own: their planted cases and twins are all edge functions.
 id = "each-webhook-event-applied-once"
-words = "Each webhook event applied once (Deno)"
-words_from = "issue"
+words = "each event is applied once, however many times it arrives"
+words_from = "page"
 on_page = true
 rules = ["ARCH-WEBHOOK-EVENT-DEDUP-1"]
 
 [[claim]]
+# The page adds "Those checks read your Supabase edge functions too." about the three payment
+# checks; it needs no entry of its own: their planted cases and twins are all edge functions.
 id = "amount-computed-on-the-server"
-words = "Amount computed on the server (Deno)"
-words_from = "issue"
+words = "the amount charged comes from your server, not from the browser"
+words_from = "page"
 on_page = true
 rules = ["ARCH-SERVER-COMPUTED-AMOUNT-1"]
 
 [[claim]]
 id = "permission-decisions-not-only-in-the-ui"
-words = "Permission decisions not only in the UI"
-words_from = "issue"
+words = "every decision about who can do what is made on the server or in the database, with the interface only reflecting it"
+words_from = "page"
 on_page = true
 rules = ["ARCH-SERVER-AUTHZ-1"]
 

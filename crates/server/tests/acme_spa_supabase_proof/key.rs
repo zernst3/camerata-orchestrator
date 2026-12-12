@@ -84,6 +84,26 @@ pub struct PlantedCase {
     /// secret search reaches it, and no model is ever sent it.
     #[serde(default)]
     pub pruned: bool,
+    /// For a finder case whose defect is something MISSING (no signature check, no event record,
+    /// a role check only in the interface): the 1-based, inclusive lines of the smallest function
+    /// or statement it is planted in. A row of the rule anywhere inside counts. A defect that is
+    /// something PRESENT has no range and is matched at its marker line. Declared before any
+    /// recording and never widened after seeing one.
+    #[serde(default)]
+    pub range: Option<[usize; 2]>,
+}
+
+impl PlantedCase {
+    /// The lines a row of the case's rule must fall in: the declared range, or the marker line.
+    pub fn accepted_lines(&self) -> std::ops::RangeInclusive<usize> {
+        match self.range {
+            Some([start, end]) => start..=end,
+            None => {
+                let line = marker_line(self);
+                line..=line
+            }
+        }
+    }
 }
 
 /// What the inspection must produce for a planted case.
@@ -301,13 +321,26 @@ fn the_site_check_list_names_its_page_and_marks_what_the_page_does_not_say() {
         assert!(ids.insert(claim.id.clone()), "{} is listed twice", claim.id);
         assert!(!claim.words.trim().is_empty(), "{}", claim.id);
         assert!(!claim.rules.is_empty(), "{} maps to no rule", claim.id);
-        assert!(
-            ["page", "issue", "review"].contains(&claim.words_from.as_str()),
-            "{}: words_from {:?}",
-            claim.id,
-            claim.words_from
-        );
     }
+    // An entry the page names holds the page's own words; only a check the page does not name
+    // yet may keep the issue's.
+    let not_page_words: Vec<String> = checks
+        .claim
+        .iter()
+        .filter(|c| {
+            let allowed: &[&str] = if c.on_page {
+                &["page"]
+            } else {
+                &["page", "issue"]
+            };
+            !allowed.contains(&c.words_from.as_str())
+        })
+        .map(|c| format!("{} (words_from {:?})", c.id, c.words_from))
+        .collect();
+    assert!(
+        not_page_words.is_empty(),
+        "entries without the page's own words: {not_page_words:?}"
+    );
     let off_page: Vec<&str> = checks
         .claim
         .iter()
@@ -350,13 +383,20 @@ fn every_site_check_has_a_planted_case_and_a_twin() {
                     "{rule}: the twin {} shares its file with a planted case",
                     twin.id
                 );
-                assert!(
-                    planted
-                        .iter()
-                        .all(|p| p.found_by == twin.found_by && p.pruned == twin.pruned),
-                    "{rule}: the twin {} names another part of the inspection",
-                    twin.id
-                );
+            }
+            // A claim may be proven by more than one part of the inspection (the service role
+            // key: a variable name the deterministic checker reads, and browser code the finder
+            // judges). Each planted case pairs with a twin judged the same way.
+            for case in &planted {
+                if !twins
+                    .iter()
+                    .any(|t| t.found_by == case.found_by && t.pruned == case.pruned)
+                {
+                    missing.push(format!(
+                        "{} ({rule}): {} has no twin found the same way",
+                        claim.id, case.id
+                    ));
+                }
             }
         }
     }
@@ -437,6 +477,33 @@ fn the_staged_app_holds_the_key_value_and_not_the_key() {
             !staged_line.trim().is_empty() && committed_line.starts_with(staged_line),
             "{}: the planted line lost its code",
             case.id
+        );
+    }
+}
+
+/// A declared range belongs to a finder case that expects a finding, holds the marker line and
+/// lies inside its file.
+#[test]
+fn every_declared_range_holds_its_marker_line() {
+    for case in planted_cases() {
+        let Some([start, end]) = case.range else {
+            continue;
+        };
+        assert!(
+            case.found_by == FoundBy::Finder && case.expect == Expect::Finding,
+            "{}: only a finder case that expects a finding declares a range",
+            case.id
+        );
+        let lines = std::fs::read_to_string(fixture_root().join(&case.file))
+            .unwrap()
+            .lines()
+            .count();
+        let marker = marker_line(&case);
+        assert!(
+            1 <= start && start <= marker && marker <= end && end <= lines,
+            "{}: the range {start}-{end} must hold the marker line {marker} inside {} lines",
+            case.id,
+            lines
         );
     }
 }
