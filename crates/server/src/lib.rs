@@ -2895,6 +2895,10 @@ pub(crate) async fn start_audit_job(
     // A test's stand-in finder agent, read here and carried into the job's own task (production
     // sets none).
     let agent_override = crate::ai_audit::agent_finder::run::current_agent_override();
+    // #942: the job reads done or failed only once the body has ended and let go of what it held
+    // (the run store, which holds the run's lock): its end is held until then. Held here, before
+    // the spawn, so a Stop that lands before the task first runs reads stopping too (#947).
+    jobs.hold_end(&jid);
     let job_body = async move {
         // PANIC GUARD (see `run_job_body_with_panic_guard`'s doc comment for the full
         // rationale): everything below runs the entire AI + deterministic pipeline in this
@@ -2904,9 +2908,6 @@ pub(crate) async fn start_audit_job(
         // never got to handle.
         let body_jobs = jobs.clone();
         let body_jid = jid.clone();
-        // #942: the job reads done or failed only once the body has ended and let go of what it
-        // held (the run store, which holds the run's lock): its end is held until then.
-        jobs.hold_end(&jid);
         let sweep = crate::transcript::SweepOnDrop::new(transcripts.clone(), SCAN_AUDIT_KEY);
         // Boxed (#738): the panic guard, the agent override and the stage efforts each hold the
         // body by value, and in a debug build every one of their poll frames keeps a slot the
@@ -5763,6 +5764,10 @@ mod cockpit_resume_tests;
 
 #[cfg(test)]
 mod cockpit_stop_resume_tests;
+
+/// #947: the cockpit's Stop reads "stopping" until the run's lock is free.
+#[cfg(test)]
+mod cockpit_stopping_tests;
 
 #[cfg(test)]
 mod live_scan_view_tests;

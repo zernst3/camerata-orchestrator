@@ -50,9 +50,10 @@ fn state_folder_block(folder: &StateFolder) -> Element {
     }
 }
 
-/// Wait until the audit job `job_id` is no longer running (done, failed or cancelled), or until it
-/// has vanished (the server restarted). `status` asks the server for the job's status, `None` when
-/// the job is unknown; `pause` waits between asks. The Bombe is held by the caller.
+/// Wait until the audit job `job_id` is no longer running or stopping (done, failed or
+/// cancelled), or until it has vanished (the server restarted). `status` asks the server for the
+/// job's status, `None` when the job is unknown; `pause` waits between asks. The Bombe is held by
+/// the caller.
 pub(super) async fn wait_until_job_ends<S, SF, P, PF>(mut status: S, mut pause: P)
 where
     S: FnMut() -> SF,
@@ -66,7 +67,8 @@ where
         match status().await {
             Some(state) => {
                 misses = 0;
-                if state != "running" {
+                // A stopped job reads `stopping` until its run's lock is free (#947).
+                if !super::scan::job_is_live(&state) {
                     return;
                 }
             }
@@ -1001,6 +1003,21 @@ mod tests {
         )
         .await;
         assert_eq!(asks.get(), 3, "kept asking while it ran");
+
+        // A stopped job reads `stopping` while its run still holds the lock (#947): the wait goes
+        // on through it and ends at `cancelled`.
+        let asks = Cell::new(0u32);
+        wait_until_job_ends(
+            || {
+                asks.set(asks.get() + 1);
+                let state = ["running", "stopping", "stopping", "cancelled"]
+                    [(asks.get() as usize - 1).min(3)];
+                async move { Some(state.to_string()) }
+            },
+            || async {},
+        )
+        .await;
+        assert_eq!(asks.get(), 4, "kept asking while the job was stopping");
 
         let asks = Cell::new(0u32);
         wait_until_job_ends(

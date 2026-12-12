@@ -60,11 +60,15 @@ mod limits_settings;
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;
+
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #800: the Queue's group headers, the Rule options view and the G / Esc keys.
 #[path = "clickthrough/queue_headers.rs"]
 mod queue_headers;
+/// #947: Stop scan reads Stopping until the run lets go of its lock.
+#[path = "clickthrough/stopping.rs"]
+mod stopping;
 
 /// #877: an export and import carries every travelling Run limit and no budget.
 #[path = "clickthrough/project_import_limits.rs"]

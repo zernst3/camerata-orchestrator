@@ -278,6 +278,9 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
     #[props(default)] plan: Option<ResumePlanView>,
     // True while the resume job runs.
     #[props(default)] busy: bool,
+    // True while the scan reads "stopping" (#947): Stop was clicked and the run still holds its
+    // lock, so "Run what remains" is off, with a note saying why.
+    #[props(default)] stopping: bool,
     #[props(default)] on_plan: Option<EventHandler<String>>,
     // The run and the spend limit to resume at: `None` keeps the limit the run was saved with.
     #[props(default)] on_resume: Option<EventHandler<(String, Option<f64>)>>,
@@ -355,8 +358,10 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                 button {
                     class: "scan-run-what-remains",
                     r#type: "button",
-                    disabled: run_id.is_none() || busy,
-                    title: if run_id.is_some() {
+                    disabled: run_id.is_none() || busy || stopping,
+                    title: if stopping {
+                        STOPPING_NOTE
+                    } else if run_id.is_some() {
                         "Show what would run again and what it should cost. Nothing is sent until you confirm."
                     } else {
                         "This scan was not saved, so it cannot be resumed. Run it again."
@@ -370,6 +375,9 @@ pub(in crate::cockpit) fn IncompletePassesBanner(
                         }
                     },
                     "Run what remains"
+                }
+                if stopping {
+                    p { class: "onboard-gate-hint scan-resume-stopping", {STOPPING_NOTE} }
                 }
                 button {
                     class: "scan-diagnostic-bundle",
