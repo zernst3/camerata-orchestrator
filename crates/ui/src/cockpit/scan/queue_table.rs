@@ -1046,6 +1046,10 @@ pub(in crate::cockpit) fn ProcessGate(
     processing: bool,
     /// Invoked when the button is clicked. The caller owns the commit itself.
     on_process: Callback<()>,
+    /// The delivery notice to show under the button when the server refused an Ignore or a
+    /// Tech debt on a client engagement (#814).
+    #[props(default)]
+    notice: Option<String>,
 ) -> Element {
     let outstanding = counts.outstanding();
     rsx! {
@@ -1069,12 +1073,17 @@ pub(in crate::cockpit) fn ProcessGate(
                      report export; neither commits anything to a repository."
                 }
             }
-            button {
-                class: "btn-run",
-                "data-control": crate::delivery_notice::CTRL_PROCESS_TRIAGE,
-                disabled: processing || !counts.can_process(),
-                onclick: move |_| on_process.call(()),
-                if processing { "Processing\u{2026}" } else { "Process ignored + tech-debt buckets" }
+            div { class: "delivery-control",
+                button {
+                    class: "btn-run",
+                    "data-control": crate::delivery_notice::CTRL_PROCESS_TRIAGE,
+                    disabled: processing || !counts.can_process(),
+                    onclick: move |_| on_process.call(()),
+                    if processing { "Processing\u{2026}" } else { "Process ignored + tech-debt buckets" }
+                }
+                if let Some(notice) = notice {
+                    crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_PROCESS_TRIAGE.to_string() }
+                }
             }
         }
     }
